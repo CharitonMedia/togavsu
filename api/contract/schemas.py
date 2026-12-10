@@ -71,6 +71,7 @@ def _trust_reversal_schema() -> dict:
             "method": _PAY_METHOD,
             "description": {"type": "string"},
             "reverses_entry_id": _uuid("The ledger row this reverses. That row is never edited."),
+            **_trust_check_details(read=True),
             "included": _ref("Included"),
         },
         [
@@ -91,6 +92,36 @@ def _trust_reversal_schema() -> dict:
     )
 
 
+def _trust_check_details(*, read: bool) -> dict:
+    """Check number and effective date from trust_ledger_details (batch 3 PRD 7.3, TRC-01)."""
+    if read:
+        return {
+            "check_number": {
+                "type": "string",
+                "description": "The check's number. Absent when the entry has none.",
+            },
+            "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded.",
+            },
+        }
+    return {
+        "check_number": {
+            "type": "string",
+            "description": (
+                "The check's number. Required on a withdrawal or refund paid by check, allowed on other entries paid by check, "
+                "and refused when method isn't check."
+            ),
+        },
+        "effective_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone.",
+        },
+    }
+
+
 def _trust_entry_schema(*, read: bool, adjustment: bool) -> dict:
     non_adjust = ["deposit", "withdrawal", "transfer_to_operating", "refund"]
     properties = {
@@ -100,6 +131,7 @@ def _trust_entry_schema(*, read: bool, adjustment: bool) -> dict:
         "method": _PAY_METHOD,
         "description": {"type": "string", "minLength": 1} if not read else {"type": "string"},
         "reverses_entry_id": _null(_uuid()),
+        **_trust_check_details(read=read),
     }
     required = ["trust_account_id", "client_id", "matter_id", "entry_type", "amount_cents", "method", "description"]
     if adjustment:
@@ -488,6 +520,31 @@ SCHEMAS = _register(
                 "effective_to": _null(_date()),
             },
             ["contact_id", "e164"],
+        ),
+        "PhoneLookupMatter": _obj(
+            {
+                "id": _uuid(),
+                "number": {"type": "string"},
+                "name": {"type": "string"},
+                "status": {"type": "string", "enum": ["open", "on_hold"]},
+            },
+            ["id", "number", "name", "status"],
+            "An open or on-hold matter the caller may read.",
+        ),
+        "PhoneLookupContact": _obj(
+            {
+                "contact_id": _uuid(),
+                "name": {"type": "string", "description": "The contact's display name."},
+                "phone_id": _uuid(),
+                "matters": {"type": "array", "items": _ref("PhoneLookupMatter")},
+            },
+            ["contact_id", "name", "phone_id", "matters"],
+            "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out.",
+        ),
+        "PhoneLookupResult": _obj(
+            {"data": {"type": "array", "items": _ref("PhoneLookupContact")}},
+            ["data"],
+            "Every contact holding the number, by name.",
         ),
         "ContactTag": _meta(
             {"contact_id": _uuid(), "tag": {"type": "string", "minLength": 1}},
@@ -1206,14 +1263,23 @@ SCHEMAS = _register(
             {
                 "amount_cents": _cents(),
                 "reason": {"type": "string", "minLength": 1},
-                "reference_number": {"type": "string"},
+                "reference_number": {
+                    "type": "string",
+                    "description": "For a trust payment made by check, the refund check's number. Completing that refund needs it.",
+                },
                 "status": _enum(["pending", "completed"]),
             },
             ["amount_cents", "reason"],
             "Creates a refund on a completed payment. status defaults to pending. Zero or more than the remaining amount is refund_exceeds_payment.",
         ),
         "PaymentRefundStatusWrite": _obj(
-            {"status": _enum(["pending", "completed", "failed"])},
+            {
+                "status": _enum(["pending", "completed", "failed"]),
+                "reference_number": {
+                    "type": "string",
+                    "description": "Sent only with status completed. For a trust payment made by check, the refund check's number; it replaces the number the refund was created with. Completing that refund needs a number here or on the refund.",
+                },
+            },
             ["status"],
             "Pending may become completed or failed. The same status is idempotent. A refund_authorization grant may replace the viewer.",
         ),
@@ -1815,6 +1881,10 @@ SCHEMAS = _register(
                     "type": "boolean",
                     "description": "Firm library file. When true, matter_id and contact_id are null. Firm roles only; Doc Tender doesn't process it.",
                 },
+                "record": {
+                    "type": "boolean",
+                    "description": "Kept as a record. Set only when the file is published and never cleared. A record's content never changes: a new version, a restored version, trash, purge and a move to another matter are refused for every caller, admins included. Its name, folder, status and sharing can still change.",
+                },
                 "source": {"type": "string"},
                 "arrived_as": {"type": "string", "description": "Name the file arrived with. Kept for audit and page order. Not the display name."},
                 "locked_fields": _arr(_enum(["name", "category", "matter", "grouping"])),
@@ -1825,7 +1895,7 @@ SCHEMAS = _register(
                 "warnings": _arr(_obj({"code": {"type": "string"}, "detail": {"type": "string"}}, ["code", "detail"])),
                 "included": _ref("Included"),
             },
-            ["name", "extension", "origin", "attorney_only", "shared_with_client", "library", "source", "locked_fields", "warnings"],
+            ["name", "extension", "origin", "attorney_only", "shared_with_client", "library", "record", "source", "locked_fields", "warnings"],
             "A core file record. Bytes live on a storage backend under an opaque key that this API doesn't return. financial_classification is server-owned: an expense receipt or a stored invoice PDF. Write requests can't set it. library is a firm-shared file with no matter or contact.",
         ),
         "FileRename": _obj({"name": {"type": "string", "minLength": 1}}, ["name"], "The extension stays. Each rename goes into the file's history."),
@@ -1943,6 +2013,10 @@ SCHEMAS = _register(
                 "library": {
                     "type": "boolean",
                     "description": "When true, matter_id and contact_id must be null. Publishes a firm library file.",
+                },
+                "record": {
+                    "type": "boolean",
+                    "description": "When true, the new file is kept as a record: its content can never be replaced, and nobody, admins included, can trash, purge or move it to another matter. Only this publish can set it, and nothing clears it. Use it for received messages filed in full. A client portal user can't set it: a client publish with record true is refused with 403.",
                 },
             },
             ["upload_id"],
@@ -3012,6 +3086,14 @@ SCHEMAS = _register(
             "Mail filing task authorization, valid for 15 minutes.",
         ),
 
+        "FileShareLink": _obj(
+            {
+                "url": {"type": "string", "format": "uri", "description": "Absolute address that serves the file once. Shown only in this response."},
+                "expires_at": {"type": "string", "format": "date-time"},
+            },
+            ["url", "expires_at"],
+            "A short-lived single-file address (CORE-44).",
+        ),
         "ModuleMailResult": _obj(
             {
                 "results": _arr({"$ref": "#/components/schemas/ModuleMailRecipientResult"}),
@@ -3259,9 +3341,15 @@ SCHEMAS = _register(
                 "balance_cents": _null({"type": "integer", "description": "The balance after the entry, in cents. A negative value is below zero."}),
                 "trust_entry_id": _null(_uuid("Ledger row that left the balance below zero.")),
                 "balance_scope": _null(_enum(["matter", "client", "account"])),
+                "invoice_id": _null(_uuid("invoices.* and payments.*: the invoice the event is about.")),
+                "plan_id": _null(_uuid("payments.plan_*: the payment plan.")),
+                "occurrence_id": _null(_uuid("payments.plan_occurrence_*: the installment.")),
+                "autopay_id": _null(_uuid("payments.autopay_*: the autopay source.")),
+                "payment_id": _null(_uuid("payments.*: the recorded payment, when there is one.")),
+                "amount_cents": _null({"type": "integer", "description": "invoices.*: the invoice's balance due when the event was queued. payments.*: the amount of the installment or charge. In cents."}),
             },
             ["id", "type", "occurred_at", "actor_kind", "record_type", "record_id", "summary"],
-            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\n" + MODULE_SENDER_DESCRIPTION,
+            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\nCore update 3 (CORE-41) adds invoices.sent (sent beside invoice.sent), invoices.due_soon (once a day for each open invoice due today or in the next 14 days), calendar.event_created, calendar.event_updated, and calendar.event_deleted (sent beside calendar_event.*), and the payments.* plan and autopay events. They need the same read scope as the record they name (invoices:read, calendar:read, payments:read) and follow the same wall rules. invoices.* and payments.* add invoice_id, plan_id, occurrence_id, autopay_id, payment_id, and amount_cents where they apply. None carries card or bank details. An event sent under a second name has its own id, so a module that subscribes to both names gets both.\n\n" + MODULE_SENDER_DESCRIPTION,
         ),
         "Backup": _meta(
             {
@@ -4286,6 +4374,11 @@ def _query(name: str, schema: dict, description: str, required: bool = False) ->
 
 QUERY = {
  "phone_id": _query("phone_id", _ref("Uuid"), "Contact phone id."),
+    "e164": _query(
+        "e164",
+        {"type": "string", "pattern": "^\\+[1-9][0-9]{6,14}$"},
+        "Phone number in E.164 form, such as +15555550100. Encode the plus as %2B.",
+    ),
     "page": _query(
         "page",
         {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "default": "home"},
@@ -4456,6 +4549,7 @@ PARAM_SCHEMA = {
         ]
     ),
     "secret": {"type": "string", "minLength": 20},
+    "share_token": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
     "name": {
         "type": "string",
         "pattern": "^[a-z0-9/_-]{1,128}$",

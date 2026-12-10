@@ -31,7 +31,12 @@ type PullResult struct {
 const UntitledEvent = "Untitled event"
 
 // SyncLink pulls one linked calendar now (PRD 6.5): changes made outside come into
-// Togavsu, and on the first pull Togavsu's events in the window go out to it.
+// Togavsu, and on the first pull Togavsu's events in the window go out to it. An
+// outside calendar refusing a write the pull makes (a protected event put back, or a
+// change passed on to another linked calendar) is recorded on that one copy, which
+// waits in the queue and is marked failed after calendar.sync_retry_limit tries; the
+// rest of the list still comes in and the sync token is saved. Only an error in
+// Togavsu's own store stops a pull.
 func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error) {
 	e.pullMu.Lock()
 	defer e.pullMu.Unlock()
@@ -51,6 +56,11 @@ func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error)
 	if err != nil {
 		return res, err
 	}
+	limit, err := e.number(ctx, SettingRetryLimit)
+	if err != nil {
+		return res, err
+	}
+	lk.run = &pullRun{limit: limit, link: link.ID}
 	if link.LastSyncAt.IsZero() {
 		if err := e.backfill(ctx, lk, win, &res); err != nil {
 			return res, err
@@ -78,7 +88,7 @@ func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error)
 	if link, err = e.d.Store.Link(ctx, id); err != nil {
 		return res, err
 	}
-	link.SyncToken, link.LastSyncAt, link.LastError = ch.NextToken, e.now(), ""
+	link.SyncToken, link.LastSyncAt, link.LastError = ch.NextToken, e.now(), lk.run.lastError
 	if err := e.d.Store.PutLink(ctx, link); err != nil {
 		return res, err
 	}
@@ -112,7 +122,7 @@ func (e *Engine) backfill(ctx context.Context, lk linked, win Window, res *PullR
 			if t.link.ID != lk.link.ID {
 				continue
 			}
-			w := &write{e: e}
+			w := &write{e: e, pull: lk.run}
 			c, err := e.newCopy(row.ID, t.link.ID)
 			if err != nil {
 				return err
@@ -132,14 +142,23 @@ func (e *Engine) backfill(ctx context.Context, lk linked, win Window, res *PullR
 			if err := w.Save(ctx); err != nil {
 				return err
 			}
-			res.Sent++
+			if paused || len(w.steps) > 0 {
+				// A refused copy waits in the queue instead.
+				res.Sent++
+			}
 		}
 	}
 	return nil
 }
 
 // local finds the Togavsu event an outside event stands for, and its copy on this link.
-func (e *Engine) local(ctx context.Context, lk linked, r Remote) (calendar.Event, Copy, bool, error) {
+// An outside event with no copy here is matched by its private Togavsu id only when
+// this link is one Togavsu sends that event to, or already holds a copy of it waiting
+// for its first outside id. Anyone who can write the outside calendar can set that
+// property, so an id this link has no claim to, or one whose copy here already stands
+// for another outside event, is dropped from r: the event then counts as made outside
+// on this calendar (PRD 6.5) and the Togavsu event it names is never read from it.
+func (e *Engine) local(ctx context.Context, lk linked, r *Remote) (calendar.Event, Copy, bool, error) {
 	c, err := e.d.Store.CopyByExternal(ctx, lk.link.ID, r.ID)
 	switch {
 	case err == nil:
@@ -165,19 +184,37 @@ func (e *Engine) local(ctx context.Context, lk linked, r Remote) (calendar.Event
 		return calendar.Event{}, Copy{}, false, err
 	}
 	for _, c := range copies {
-		if c.LinkID == lk.link.ID {
-			c.ExternalID = r.ID
-			return row, c, true, nil
+		if c.LinkID != lk.link.ID {
+			continue
 		}
+		if c.ExternalID != "" {
+			// This link's copy is another outside event; it is never repointed.
+			r.TogavsuID = ""
+			return calendar.Event{}, Copy{}, false, nil
+		}
+		c.ExternalID = r.ID
+		return row, c, true, nil
 	}
-	c, err = e.newCopy(row.ID, lk.link.ID)
-	c.ExternalID = r.ID
-	return row, c, err == nil, err
+	targets, err := e.targets(ctx, row, copies)
+	if err != nil {
+		return calendar.Event{}, Copy{}, false, err
+	}
+	for _, t := range targets {
+		if t.link.ID != lk.link.ID {
+			continue
+		}
+		c, err := e.newCopy(row.ID, lk.link.ID)
+		c.ExternalID, c.Busy = r.ID, t.detail == DetailBusy
+		return row, c, err == nil, err
+	}
+	// Togavsu doesn't send this event here.
+	r.TogavsuID = ""
+	return calendar.Event{}, Copy{}, false, nil
 }
 
 // applyRemote brings one outside change into Togavsu.
 func (e *Engine) applyRemote(ctx context.Context, lk linked, r Remote, win Window, res *PullResult) error {
-	row, c, have, err := e.local(ctx, lk, r)
+	row, c, have, err := e.local(ctx, lk, &r)
 	if err != nil {
 		return err
 	}
@@ -203,12 +240,15 @@ func (e *Engine) applyRemote(ctx context.Context, lk linked, r Remote, win Windo
 	return e.outsideAdded(ctx, lk, r, res)
 }
 
-// who names the person a provider gives for a change.
+// who names the person a provider gives for a change, or says why it names no one.
 func who(r Remote) string {
-	if r.ChangedBy == "" {
-		return ""
+	switch {
+	case r.ChangedBy != "":
+		return " by " + r.ChangedBy
+	case r.ChangedByWhy != "":
+		return " (no email is shown because " + r.ChangedByWhy + ")"
 	}
-	return " by " + r.ChangedBy
+	return ""
 }
 
 // outsideAdded brings in an event that exists only outside (PRD 6.5 Events made
@@ -279,7 +319,7 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 	}
 	if localChanged && row.UpdatedAt.After(r.Updated) {
 		// Togavsu's change is the later one: it stays and goes back out.
-		w, err := e.reconcile(ctx, row, row, "")
+		w, err := e.reconcile(ctx, row, row, "", lk.run)
 		if err != nil {
 			return err
 		}
@@ -291,7 +331,7 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 		summary += "; it was later than the change made in Togavsu"
 	}
 	next.UpdatedAt = now
-	w, err := e.reconcile(ctx, row, next, lk.link.ID)
+	w, err := e.reconcile(ctx, row, next, lk.link.ID, lk.run)
 	if err != nil {
 		return err
 	}
@@ -328,7 +368,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 	}
 	if !protected {
 		summary := "Deleted in " + label + who(r)
-		w, err := e.reconcile(ctx, row, calendar.Event{}, lk.link.ID)
+		w, err := e.reconcile(ctx, row, calendar.Event{}, lk.link.ID, lk.run)
 		if err != nil {
 			return err
 		}
@@ -355,7 +395,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 			detail = t.detail
 		}
 	}
-	w := &write{e: e}
+	w := &write{e: e, pull: lk.run}
 	c.ExternalID, c.ETag = "", ""
 	paused, err := e.Paused(ctx)
 	if err != nil {
@@ -371,13 +411,23 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 	}
 	kind := strings.ToLower(calendar.KindLabel(row.Kind))
 	notice := fmt.Sprintf("A %s was deleted in %s and Togavsu put it back.", kind, label)
-	if err := e.cal.SyncApply(ctx, system(), row, row, "Deleted in "+label+who(r)+"; Togavsu put it back", w); err != nil {
+	summary := "Deleted in " + label + who(r) + "; Togavsu put it back"
+	refused := !paused && len(w.steps) == 0
+	if refused {
+		// The calendar refused the put-back: the copy waits in the queue to be sent
+		// again, and the event stays in Togavsu.
+		notice = fmt.Sprintf("A %s was deleted in %s. Togavsu kept it but couldn't put it back on that calendar yet.", kind, label)
+		summary = "Deleted in " + label + who(r) + "; Togavsu couldn't put it back yet"
+	}
+	if err := e.cal.SyncApply(ctx, system(), row, row, summary, w); err != nil {
 		return err
 	}
 	if err := e.notifyPutBack(ctx, row, notice); err != nil {
 		return err
 	}
-	res.PutBack++
+	if !refused {
+		res.PutBack++
+	}
 	return nil
 }
 
@@ -552,8 +602,9 @@ func (e *Engine) watches(ctx context.Context) error {
 
 // Pushed handles one push notice for a link: a token that matches the stored hash
 // starts a pull of that calendar in the background and returns, so the provider gets
-// its answer at once. A wrong token is refused and changes nothing. Nothing from the
-// notice is kept; the pull reads the changes from the provider.
+// its answer at once: the pull sends the waiting changes, in order, and then reads the
+// calendar. A wrong token is refused and changes nothing. Nothing from the notice is
+// kept; the pull reads the changes from the provider.
 func (e *Engine) Pushed(ctx context.Context, link domain.ID, token string) error {
 	l, err := e.d.Store.Link(ctx, link)
 	if err != nil || l.WatchTokenHash == "" || token == "" ||
@@ -565,7 +616,9 @@ func (e *Engine) Pushed(ctx context.Context, link domain.ID, token string) error
 }
 
 // startPull pulls link in the background, unless a pull of it already waits to start.
-// A failed pull is recorded on the link and in the audit log by SyncLink.
+// The waiting changes go out first, the way the scheduled run and Sync now do. Flush
+// records a refused send on its copy, and SyncLink records a failed pull on the link
+// and in the audit log.
 func (e *Engine) startPull(link domain.ID) {
 	e.pendMu.Lock()
 	if e.pending[link] {
@@ -580,7 +633,9 @@ func (e *Engine) startPull(link domain.ID) {
 		e.pendMu.Lock()
 		delete(e.pending, link)
 		e.pendMu.Unlock()
-		_, _ = e.SyncLink(context.Background(), link)
+		ctx := context.Background()
+		_ = e.Flush(ctx)
+		_, _ = e.SyncLink(ctx, link)
 	})
 }
 

@@ -151,11 +151,15 @@ type App struct {
 	// billing own their reports ahead of practice's mirrored ones.
 	domains []*http.ServeMux
 	// uiMuxes are the ui's help and dashboard routes, for MCP's mounted check.
-	uiMuxes  []*http.ServeMux
-	mux      *http.ServeMux
-	ready    atomic.Bool
-	mailMu   sync.Mutex
-	stopMail context.CancelFunc
+	uiMuxes []*http.ServeMux
+	mux     *http.ServeMux
+	ready   atomic.Bool
+	mailMu  sync.Mutex
+	// dueSoon guards the daily invoices.due_soon pass.
+	dueSoon dueSoon
+	// portalPlanCheck guards plan portal links (SetPortalPlanCheck).
+	portalPlanCheck func(ctx context.Context, p domain.Principal, plan domain.ID) error
+	stopMail        context.CancelFunc
 
 	// CORE-30: per-operation service-call rate counters (modules.service_call_limit.*).
 	svcHitMu sync.Mutex
@@ -173,6 +177,11 @@ type App struct {
 	// revokeDevicesForUser, when set, overrides Modules.RevokeDevicesForUser after
 	// deactivate (tests inject a failure to assert the error reaches the client).
 	revokeDevicesForUser func(context.Context, domain.Principal, domain.ID) error
+
+	// now is the core's clock (Config.Now), for CORE-44 share link expiry.
+	now func() time.Time
+	// domainName is the firm's public host (Config.Domain), for absolute share links.
+	domainName string
 }
 
 // Migrate applies every embedded core migration to dsn in schema core.
@@ -334,7 +343,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(fmt.Errorf("core: practice load: %w", err))
 	}
-	app := &App{setupKey: append([]byte(nil), cfg.Key...),
+	app := &App{setupKey: append([]byte(nil), cfg.Key...), now: now, domainName: cfg.Domain,
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
@@ -387,6 +396,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	})
 	// CORE-05: absolute links and delivery through the system mail router.
 	app.Trust.FirmDomain = cfg.Domain
+	app.Billing.PortalLink = app.invoicePortalLink
 	app.Trust.MailSender = sysMail.AsSender()
 	if cli == "" {
 		cli = WordcraftCLI

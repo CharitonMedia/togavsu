@@ -44,6 +44,10 @@ var (
 // Error is a failed Google call. Plain() is the sentence a person sees; Error() adds
 // Google's own message so the provider's words reach the screen (CAL-02). Neither ever
 // carries the key, the signed assertion or an access token.
+//
+// An Error with Local set was made by this client before any request was sent, such as a
+// watch address that isn't https. Its Message is Togavsu's own sentence, and neither
+// Plain() nor Error() says "Google said" or reads as Google turning anything down.
 type Error struct {
 	Op         string // events.insert, token, ...
 	Kind       Kind
@@ -52,11 +56,21 @@ type Error struct {
 	Message    string // Google's message, as sent
 	Subject    string // the delegated user, when there is one
 	Account    string // the service account email
+	Local      bool   // made by the client; nothing was sent to Google
 	cause      error
+}
+
+// localError is an Error the client makes itself, with no request sent. message is a
+// plain sentence in Togavsu's own words.
+func localError(op string, kind Kind, message string) *Error {
+	return &Error{Op: op, Kind: kind, Message: message, Local: true}
 }
 
 func (e *Error) Error() string {
 	msg := e.Plain()
+	if e.Local {
+		return msg
+	}
 	if e.Message != "" && e.Kind != KindNetwork {
 		msg += " Google said: " + strings.TrimSpace(e.Message)
 	}
@@ -87,6 +101,12 @@ func (e *Error) Is(target error) bool {
 
 // Plain is the error in plain words, with what to do about it.
 func (e *Error) Plain() string {
+	if e.Local {
+		if m := strings.TrimSpace(e.Message); m != "" {
+			return m
+		}
+		return "Togavsu stopped this request before sending it to Google."
+	}
 	switch e.Kind {
 	case KindKey:
 		return "The service account key can't be read. Download a new JSON key for the service account in Google Cloud and enter it again."
@@ -97,7 +117,7 @@ func (e *Error) Plain() string {
 		if e.Subject != "" {
 			who = e.Subject
 		}
-		return "Google Workspace hasn't let the service account act for " + who + ". In the Google Admin console, add the service account's client id under domain-wide delegation with the calendar scope, or check that the email is a Workspace user."
+		return "Google Workspace hasn't let the service account act for " + who + ". In the Google Admin console, add the service account's client id under domain-wide delegation with the calendar scope (the audit log scope is optional), or check that the email is a Workspace user."
 	case KindForbidden:
 		share := "the service account"
 		if e.Account != "" {

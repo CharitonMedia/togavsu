@@ -80,7 +80,7 @@ type channelBody struct {
 // lifetime is Google's default; Togavsu sets none.
 func (c *Client) Watch(ctx context.Context, calendarID, address string, ch Channel) (Channel, error) {
 	if !strings.HasPrefix(address, "https://") {
-		return Channel{}, &Error{Op: "events.watch", Kind: KindInvalid, Message: "Google only sends change notices to an https address. Set the firm's public address to an https one."}
+		return Channel{}, localError("events.watch", KindInvalid, "Google only sends change notices to an https address, so Togavsu didn't ask. Set the firm's public address to an https one.")
 	}
 	var out channelBody
 	in := channelBody{ID: ch.ID, Type: "web_hook", Address: address, Token: ch.Token}

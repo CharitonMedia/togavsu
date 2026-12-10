@@ -16,6 +16,8 @@ The invoice page shows the lines, totals, payments, and balance due. **Download 
 
 A draft goes out in two steps, and both take an attorney or admin. Click **Approve** first. Then click **Send by email** to mail it, or **Mark sent (download)** to mark it sent and send it yourself.
 
+When the client portal module is on, the email also links to the invoice in the client's portal. The client has to sign in to see it; the link never signs anyone in. Modules that text or email clients use the same link.
+
 While it's a draft, **Edit draft** lets you add unbilled work on the matter, add a fee item or a line, remove lines, or set an adjustment. Click **Save draft**. Saving clears the approval; approve it again before you send it.
 
 The Collections panel handles the balance. Apply trust, Apply late interest, and Write off show only for an attorney or admin.
@@ -100,6 +102,8 @@ Money > Payments lists payments you can see. Each row shows the date received, m
 
 A reversal undoes a payment and keeps its row, with the status changed to reversed. No screen in Togavsu has a button for it. An attorney or admin reverses a payment through the API and has to give a reason. Refund a card payment made through LawPay in the LawPay console.
 
+Refunds also go through the API. A refund on a trust payment made by check needs the refund check's number as its reference number. Give it when you create the refund, or when you mark a pending refund completed.
+
 ## Billing reports {#billing-report}
 <!-- template: billing/report.html | path: /billing/reports/{report} | where: Money > Billing / Generate > Reports | keywords: unbilled time, time by user, ar aging, payments received, write-offs, csv -->
 The Reports tab sits above every billing screen, Money > Invoices included. It opens on AR aging. The other reports are unbilled time, time by user, payments received, and write-offs.
@@ -124,6 +128,8 @@ Set **Starting invoice number** on the Time and billing tab before you import. I
 The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. An attorney or admin fixes one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one.
 
 To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Staff can post deposits. Withdrawals, transfers to operating, refunds, and adjustments take an attorney or admin. An adjustment also needs a direction, credit or debit.
+
+A withdrawal or refund paid by check needs the check number. A check deposit can have one too, and other methods can't. **Check or slip date** is the date on the check or deposit slip. It starts at today. The ledger and its CSV show both. Entries posted before Togavsu kept check numbers show them blank.
 
 An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the lead attorney.
 
@@ -153,7 +159,7 @@ When the flat fee reads Ready to apply, attorneys and admins get an Apply flat f
 
 Under Evergreen minimum, type the lowest balance the matter should hold, or 0 for none, and click **Save minimum**. A drop under that amount opens a replenishment request.
 
-Post to this matter takes a deposit, withdrawal, transfer to operating, or refund for this matter alone. The same role rules apply as on the ledger. The Ledger section lists this matter's entries. **Download client ledger CSV** gets a copy.
+Post to this matter takes a deposit, withdrawal, transfer to operating, or refund for this matter alone. The same role and check number rules apply as on the ledger. The Ledger section lists this matter's entries. **Download client ledger CSV** gets a copy.
 
 ## Trust Replenishment {#trust-replenishment}
 <!-- template: trust/replenishment.html | path: /trust/replenishment | where: Money > Trust > Trust Replenishment | keywords: evergreen, request, satisfy, cancel -->

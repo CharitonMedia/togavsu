@@ -40,7 +40,7 @@ func newEnv(t *testing.T) *env {
 	f.Share(firmCal, saEmail, "writer")
 	f.AddUser(jordan, zone)
 	f.AddUser(riley, zone)
-	c, err := google.New(google.Config{Key: key, HTTP: f.Client(), BaseURL: f.BaseURL(), TokenURL: f.TokenURL(), Now: f.Now})
+	c, err := google.New(google.Config{Key: key, HTTP: f.Client(), BaseURL: f.BaseURL(), TokenURL: f.TokenURL(), ReportsURL: f.ReportsURL(), Now: f.Now})
 	if err != nil {
 		t.Fatal(err)
 	}

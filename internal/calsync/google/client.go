@@ -28,8 +28,9 @@ type Config struct {
 	Key []byte
 	// HTTP sends every request. Nil uses http.DefaultClient. No request deadline is added.
 	HTTP *http.Client
-	// BaseURL and TokenURL override Google's addresses. Tests point them at the fake.
-	BaseURL, TokenURL string
+	// BaseURL, TokenURL and ReportsURL override Google's addresses. Tests point them at
+	// the fake.
+	BaseURL, TokenURL, ReportsURL string
 	// Now is the clock for JWT times and token expiry. Nil uses time.Now.
 	Now func() time.Time
 }
@@ -39,9 +40,11 @@ type Config struct {
 type Client struct {
 	sa       *serviceAccount
 	subject  string
+	scope    string // CalendarScope, or ReportsScope for the audit log lookup
 	tokens   *tokenCache
 	http     *http.Client
 	base     string
+	reports  string // the Reports API root
 	tokenURL string
 	now      func() time.Time
 }
@@ -52,7 +55,8 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{sa: sa, tokens: &tokenCache{tokens: map[string]token{}, inflight: map[string]chan struct{}{}}, http: cfg.HTTP, base: BaseURL, tokenURL: TokenURL, now: cfg.Now}
+	c := &Client{sa: sa, scope: CalendarScope, tokens: &tokenCache{tokens: map[string]token{}, inflight: map[string]chan struct{}{}}, http: cfg.HTTP,
+		base: BaseURL, reports: ReportsURL, tokenURL: TokenURL, now: cfg.Now}
 	if c.http == nil {
 		c.http = http.DefaultClient
 	}
@@ -61,6 +65,9 @@ func New(cfg Config) (*Client, error) {
 	}
 	if cfg.TokenURL != "" {
 		c.tokenURL = cfg.TokenURL
+	}
+	if cfg.ReportsURL != "" {
+		c.reports = strings.TrimRight(cfg.ReportsURL, "/")
 	}
 	if c.now == nil {
 		c.now = time.Now
@@ -108,7 +115,7 @@ func (c *Client) call(ctx context.Context, op, method, path string, q url.Values
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return nil, &Error{Op: op, Kind: KindInvalid, Message: err.Error()}
+			return nil, localError(op, KindInvalid, "Togavsu couldn't put this request into the form Google takes, so nothing was sent to Google.")
 		}
 		body = b
 	}
@@ -158,7 +165,7 @@ func (c *Client) call(ctx context.Context, op, method, path string, q url.Values
 	}
 	if out != nil && resp.StatusCode != http.StatusNoContent {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			return resp, &Error{Op: op, Kind: KindServer, HTTPStatus: resp.StatusCode, Message: "unreadable answer", Subject: c.subject, Account: c.sa.email}
+			return resp, &Error{Op: op, Kind: KindServer, HTTPStatus: resp.StatusCode, Subject: c.subject, Account: c.sa.email}
 		}
 	}
 	return resp, nil

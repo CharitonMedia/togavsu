@@ -1,6 +1,7 @@
 package billing
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -82,8 +83,10 @@ func TestTrustPaymentRefund(t *testing.T) {
 	f := newFx(t)
 	m, client := f.matter("Trust Refund", billingHourly, 0, 0)
 	pay := f.deposit(m.ID, client, 100_00)
+	// The deposit was paid by check, so the refund check's number goes in ReferenceNumber
+	// (TRC-01, PRD batch 3 section 7.3).
 	ref, err := f.svc.CreatePaymentRefund(f.ctx, f.attorney, pay.ID, RefundInput{
-		AmountCents: 40_00, Reason: "overpayment", Status: RefundCompleted,
+		AmountCents: 40_00, Reason: "overpayment", Status: RefundCompleted, ReferenceNumber: "2001",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -94,5 +97,42 @@ func TestTrustPaymentRefund(t *testing.T) {
 	pay, _ = f.svc.Payment(f.ctx, f.attorney, pay.ID)
 	if pay.RefundedCents != 40_00 || pay.RefundState != RefundPartial {
 		t.Fatalf("trust payment: %+v", pay)
+	}
+}
+
+// TRC-01: a pending trust refund on a check payment gets the refund check's number when it
+// is completed. Completing it with no number is refused and posts nothing; a number with
+// any other status is refused; with a number the trust posting carries it.
+func TestTRC01PendingTrustCheckRefundCompletes(t *testing.T) {
+	f := newFx(t)
+	m, client := f.matter("Pending Check Refund", billingHourly, 0, 0)
+	pay := f.deposit(m.ID, client, 100_00)
+	pending, err := f.svc.CreatePaymentRefund(f.ctx, f.attorney, pay.ID, RefundInput{AmountCents: 30_00, Reason: "overpayment"})
+	if err != nil || pending.Status != RefundPending {
+		t.Fatalf("pending refund: %+v %v", pending, err)
+	}
+	posted := len(f.trust.entries(f.ctx))
+	err = mustErr(f.svc.SetPaymentRefundStatus(f.ctx, f.attorney, pay.ID, pending.ID, RefundStatusInput{Status: RefundCompleted}, ""))
+	wantCode(t, err, domain.CodeValidation)
+	if !strings.Contains(err.Error(), "reference_number") {
+		t.Fatalf("field: %v", err)
+	}
+	wantCode(t, mustErr(f.svc.SetPaymentRefundStatus(f.ctx, f.attorney, pay.ID, pending.ID,
+		RefundStatusInput{Status: RefundFailed, ReferenceNumber: "2002"}, "")), domain.CodeValidation)
+	if len(f.trust.entries(f.ctx)) != posted {
+		t.Fatal("a refused completion posted to trust")
+	}
+	done, err := f.svc.SetPaymentRefundStatus(f.ctx, f.attorney, pay.ID, pending.ID, RefundStatusInput{Status: RefundCompleted, ReferenceNumber: "2002"}, "")
+	if err != nil || done.Status != RefundCompleted || done.ReferenceNumber != "2002" || done.TrustEntryID.IsZero() {
+		t.Fatalf("completed: %+v %v", done, err)
+	}
+	var check string
+	for _, e := range f.trust.entries(f.ctx) {
+		if e.ID == done.TrustEntryID {
+			check = e.Check
+		}
+	}
+	if check != "2002" {
+		t.Fatalf("trust posting check number: %q", check)
 	}
 }

@@ -247,6 +247,19 @@ type linked struct {
 	link     Link
 	account  Account
 	provider Provider
+	// run is set on the calendar a pull is reading: outside writes the pull makes
+	// record a refusal on the one copy and go on (see write.refused).
+	run *pullRun
+}
+
+// pullRun is what one pull keeps about outside writes refused along the way.
+type pullRun struct {
+	// limit is calendar.sync_retry_limit.
+	limit int
+	// link is the calendar being pulled, and lastError the last refusal of a write to
+	// it, which stays on the link after the pull.
+	link      domain.ID
+	lastError string
 }
 
 func (l linked) label() string { return ProviderLabel(l.account.Provider) }
@@ -418,19 +431,27 @@ func (e *Engine) times(ctx context.Context, r Remote) (time.Time, time.Time) {
 // --- push (calendar.Sync) ---
 
 // PushCreate writes a new event to its outside calendars before it is saved.
+// A restored event is created under its own id, so the same write drops its
+// deleted-outside snapshot (PRD 6.5): the event and the list of deleted events never
+// disagree.
 func (e *Engine) PushCreate(ctx context.Context, row calendar.Event) (calendar.SyncWrite, error) {
-	return e.reconcile(ctx, calendar.Event{}, row, "")
+	w, err := e.reconcile(ctx, calendar.Event{}, row, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	w.undelete = row.ID
+	return w, nil
 }
 
 // PushUpdate brings an event's outside copies in line with next, last inside the
 // update's transaction.
 func (e *Engine) PushUpdate(ctx context.Context, prev, next calendar.Event) (calendar.SyncWrite, error) {
-	return e.reconcile(ctx, prev, next, "")
+	return e.reconcile(ctx, prev, next, "", nil)
 }
 
 // PushDelete deletes an event's outside copies before the event is deleted.
 func (e *Engine) PushDelete(ctx context.Context, row calendar.Event) (calendar.SyncWrite, error) {
-	return e.reconcile(ctx, row, calendar.Event{}, "")
+	return e.reconcile(ctx, row, calendar.Event{}, "", nil)
 }
 
 // step is one outside write of a reconcile, kept so it can be undone.
@@ -453,10 +474,19 @@ type write struct {
 	notes []auditNote
 	// deleted keeps an event deleted outside so it can be restored.
 	deleted *Deleted
+	// undelete drops the deleted-outside snapshot of an event created again.
+	undelete domain.ID
+	// pull is set when a pull makes these writes; nil for a person's own write.
+	pull *pullRun
 }
 
 // Save records the copies (and their audit rows, which never carry notes).
 func (w *write) Save(ctx context.Context) error {
+	if !w.undelete.IsZero() {
+		if err := w.e.d.Store.DropDeleted(ctx, w.undelete); err != nil {
+			return err
+		}
+	}
 	for _, id := range w.drops {
 		if err := w.e.d.Store.DeleteCopy(ctx, id); err != nil {
 			return err
@@ -504,13 +534,15 @@ func (w *write) Undo(ctx context.Context) error {
 
 // reconcile works out the outside writes that take an event from prev to next (a zero
 // next ID deletes it) and, unless writes are paused, makes them now in Unified's
-// order. skip names a link left alone: the one a pulled change came from.
-func (e *Engine) reconcile(ctx context.Context, prev, next calendar.Event, skip domain.ID) (*write, error) {
+// order. skip names a link left alone: the one a pulled change came from. run is set
+// when a pull makes the change: an outside calendar refusing its copy then doesn't stop
+// the change (see write.refused).
+func (e *Engine) reconcile(ctx context.Context, prev, next calendar.Event, skip domain.ID, run *pullRun) (*write, error) {
 	id := next.ID
 	if id.IsZero() {
 		id = prev.ID
 	}
-	w := &write{e: e}
+	w := &write{e: e, pull: run}
 	if id.IsZero() {
 		return w, nil
 	}
@@ -526,10 +558,12 @@ func (e *Engine) reconcile(ctx context.Context, prev, next calendar.Event, skip 
 	if err != nil {
 		return nil, err
 	}
-	if !paused {
+	if !paused && run == nil {
 		// Changes made while paused go first, in the order they were made. The replay
 		// commits on its own, outside this write's transaction, because what it sends
-		// outside stays sent whatever happens to this write.
+		// outside stays sent whatever happens to this write. A pull doesn't replay here:
+		// whatever starts a pull replays the queue once first (Tick, SyncNow, Pushed),
+		// so a change the pull itself left waiting gets one try per run.
 		if err := e.Flush(detached(ctx)); err != nil {
 			return nil, err
 		}
@@ -609,9 +643,10 @@ func (e *Engine) queue(ctx context.Context, w *write, c Copy, op string, busy bo
 
 // pushOne inserts or patches one copy.
 func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, next calendar.Event) error {
+	busy := t.detail == DetailBusy
 	lk, err := e.open(ctx, t.link)
 	if err != nil {
-		return e.failed(ctx, t.link, next.ID, err)
+		return w.refused(ctx, c, createOrUpdate(c), busy, t.link, next.ID, err)
 	}
 	pay, err := e.render(ctx, next, t.detail)
 	if err != nil {
@@ -635,7 +670,7 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 		}
 	}
 	if err != nil {
-		return e.failed(ctx, t.link, next.ID, err)
+		return w.refused(ctx, c, createOrUpdate(c), busy, t.link, next.ID, err)
 	}
 	s := step{op: op, target: lk, copy: c, remote: r, detail: t.detail}
 	if op == OpUpdate && !prev.ID.IsZero() {
@@ -671,16 +706,62 @@ func (e *Engine) deleteOne(ctx context.Context, w *write, c Copy) error {
 		}
 		lk, err := e.open(ctx, link)
 		if err != nil {
-			return e.failed(ctx, link, c.EventID, err)
+			return w.refused(ctx, c, OpDelete, c.Busy, link, c.EventID, err)
 		}
 		if err := lk.provider.Delete(ctx, link.ExternalCalendarID, c.ExternalID); err != nil && !errors.Is(err, ErrNotFound) {
-			return e.failed(ctx, link, c.EventID, err)
+			return w.refused(ctx, c, OpDelete, c.Busy, link, c.EventID, err)
 		}
 		w.steps = append(w.steps, step{op: OpDelete, target: lk, copy: c})
 		w.notes = append(w.notes, auditNote{link: link.ID, field: "push", text: fmt.Sprintf("Deleted event %s from %s", c.EventID, lk.label())})
 	}
 	w.drops = append(w.drops, c.ID)
 	return nil
+}
+
+// createOrUpdate is the waiting change a copy's insert or patch leaves when it is refused.
+func createOrUpdate(c Copy) string {
+	if c.ExternalID == "" {
+		return OpCreate
+	}
+	return OpUpdate
+}
+
+// refused handles an outside calendar refusing one copy's write. The refusal is
+// recorded on the link and in the audit log. In a person's own write it is returned, so
+// the write rolls back with the provider's message (PRD 6.2). In a pull it belongs to
+// that one copy alone, the way a refused change in the queue does (Flush): the copy
+// waits in the queue with the try counted, is marked failed after
+// calendar.sync_retry_limit tries, and the pull goes on with the rest of the list. Only
+// an error in Togavsu's own store is returned then.
+func (w *write) refused(ctx context.Context, c Copy, op string, busy bool, link Link, event domain.ID, err error) error {
+	err = w.e.failed(ctx, link, event, err)
+	if w.pull == nil {
+		return err
+	}
+	if c.Pending == "" {
+		seq, serr := w.e.d.Store.NextSeq(ctx)
+		if serr != nil {
+			return serr
+		}
+		c.Seq = seq
+	}
+	c.State, c.Pending, c.Busy, c.LastError = StateNotSent, op, busy, plainError(err)
+	c.Attempts++
+	if c.Attempts >= w.pull.limit {
+		c.State = StateFailed
+		w.notes = append(w.notes, gaveUp(c))
+	}
+	w.saves = append(w.saves, c)
+	if link.ID == w.pull.link {
+		w.pull.lastError = c.LastError
+	}
+	return nil
+}
+
+// gaveUp is the audit row for a copy marked failed.
+func gaveUp(c Copy) auditNote {
+	return auditNote{link: c.LinkID, field: "failure",
+		text: fmt.Sprintf("Event %s: gave up after %d tries and marked it failed: %s", c.EventID, c.Attempts, c.LastError)}
 }
 
 // failed records a provider failure on the link and in the audit log, outside the
@@ -791,8 +872,7 @@ func (e *Engine) markFailed(ctx context.Context, c Copy, limit int, err error) e
 		return errors.Join(err, perr)
 	}
 	if c.State == StateFailed {
-		return e.auditNote(ctx, auditNote{link: c.LinkID, field: "failure",
-			text: fmt.Sprintf("Event %s: gave up after %d tries and marked it failed: %s", c.EventID, c.Attempts, c.LastError)})
+		return e.auditNote(ctx, gaveUp(c))
 	}
 	return nil
 }

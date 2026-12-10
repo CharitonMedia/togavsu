@@ -1,5 +1,6 @@
-// Package googlefake is an in-process stand-in for Google's OAuth token endpoint and the
-// Calendar API v3 endpoints Togavsu's calendar sync calls. It follows Google's published
+// Package googlefake is an in-process stand-in for Google's OAuth token endpoint, the
+// Calendar API v3 endpoints Togavsu's calendar sync calls, and the Admin SDK Reports API's
+// calendar audit log (activities.list), which names who changed an event. It follows Google's published
 // reference for paths, query parameters, JSON shapes and error bodies, keeps its state in
 // memory, and lets a test change that state the way a person editing in Google would.
 //
@@ -34,6 +35,7 @@ import (
 // Google's fixed values.
 const (
 	CalendarScope = "https://www.googleapis.com/auth/calendar"
+	ReportsScope  = "https://www.googleapis.com/auth/admin.reports.audit.readonly"
 	Audience      = "https://oauth2.googleapis.com/token"
 	jwtBearer     = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 
@@ -119,12 +121,20 @@ type Notice struct {
 type account struct {
 	email, clientID, keyID string
 	pub                    *rsa.PublicKey
-	delegation             bool
+	delegation             bool // the calendar scope is listed for domain-wide delegation
+	auditScope             bool // ReportsScope is listed too
 }
 
 type tokenState struct {
 	principal string
+	scopes    string // the scope claim the token was issued for
 	expires   time.Time
+}
+
+// activity is one calendar audit log record: who did what to which event, and when.
+type activity struct {
+	at                     time.Time
+	actor, name, cal, item string
 }
 
 type stored struct {
@@ -137,13 +147,13 @@ type calendar struct {
 	id, summary, tz string
 	acl             map[string]string
 	events          map[string]*stored
-	expiredBefore   int64 // sync tokens at or below this are refused with 410
 }
 
 type syncState struct {
-	cal    string
-	seq    int64
-	single bool
+	cal     string
+	seq     int64
+	single  bool
+	expired bool // refused with 410 fullSyncRequired, as after ExpireSyncTokens
 }
 
 type pageState struct {
@@ -173,6 +183,8 @@ type Server struct {
 	now        time.Time
 	accounts   map[string]*account
 	users      map[string]bool
+	admins     map[string]bool
+	activities []activity
 	tokens     map[string]tokenState
 	calendars  map[string]*calendar
 	lists      map[string]map[string]bool
@@ -196,7 +208,7 @@ var (
 
 // New starts a fake with its clock at now.
 func New(now time.Time) *Server {
-	s := &Server{now: now.UTC(), accounts: map[string]*account{}, users: map[string]bool{}, tokens: map[string]tokenState{},
+	s := &Server{now: now.UTC(), accounts: map[string]*account{}, users: map[string]bool{}, admins: map[string]bool{}, tokens: map[string]tokenState{},
 		calendars: map[string]*calendar{}, lists: map[string]map[string]bool{}, syncTokens: map[string]syncState{},
 		pageTokens: map[string]*pageState{}, channels: map[string]*channel{}, tokenLife: tokenSeconds}
 	// Patterns are built from the method constants so the core's route scans don't take
@@ -213,6 +225,7 @@ func New(now time.Time) *Server {
 	mux.HandleFunc(http.MethodPatch+" /calendar/v3/calendars/{cal}/events/{event}", s.authed("events.patch", s.patchEvent))
 	mux.HandleFunc(http.MethodDelete+" /calendar/v3/calendars/{cal}/events/{event}", s.authed("events.delete", s.deleteEvent))
 	mux.HandleFunc(http.MethodPost+" /calendar/v3/channels/stop", s.authed("channels.stop", s.stopChannel))
+	mux.HandleFunc(http.MethodGet+" /admin/reports/v1/activity/users/{user}/applications/{app}", s.authed(opActivities, s.listActivities))
 	s.srv = httptest.NewServer(mux)
 	u, _ := url.Parse(s.srv.URL)
 	s.host = u.Host
@@ -227,6 +240,9 @@ func (s *Server) BaseURL() string { return s.srv.URL + "/calendar/v3" }
 
 // TokenURL is the token endpoint to give the client.
 func (s *Server) TokenURL() string { return s.srv.URL + "/token" }
+
+// ReportsURL is the Admin SDK Reports API root to give the client.
+func (s *Server) ReportsURL() string { return s.srv.URL + "/admin/reports/v1" }
 
 // Client is an HTTP client that reaches only this fake. Any other host is refused.
 func (s *Server) Client() *http.Client {
@@ -265,11 +281,15 @@ func (s *Server) SetTokenLifetime(seconds int64) { s.mu.Lock(); s.tokenLife = se
 func (s *Server) ExpireTokens() { s.mu.Lock(); s.tokens = map[string]tokenState{}; s.mu.Unlock() }
 
 // ExpireSyncTokens makes every sync token issued so far for a calendar answer 410.
+// Tokens issued afterwards, such as the one from the full re-read, keep working.
 func (s *Server) ExpireSyncTokens(calID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c := s.calendars[calID]; c != nil {
-		c.expiredBefore = s.seq
+	for tok, st := range s.syncTokens {
+		if st.cal == calID {
+			st.expired = true
+			s.syncTokens[tok] = st
+		}
 	}
 }
 
@@ -297,13 +317,38 @@ func (s *Server) AddServiceAccount(email string) ([]byte, error) {
 	})
 }
 
-// AllowDelegation turns on domain-wide delegation for a service account.
+// AllowDelegation turns on domain-wide delegation for a service account, with the
+// calendar scope listed for its client id.
 func (s *Server) AllowDelegation(saEmail string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if a := s.accounts[saEmail]; a != nil {
 		a.delegation = true
 	}
+}
+
+// AllowAuditScope lists ReportsScope beside the calendar scope for a service account's
+// domain-wide delegation, as a Workspace admin would in the Google Admin console.
+func (s *Server) AllowAuditScope(saEmail string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a := s.accounts[saEmail]; a != nil {
+		a.auditScope = true
+	}
+}
+
+// MakeAdmin makes a Workspace user an admin who can read the audit log.
+func (s *Server) MakeAdmin(email string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.admins[email] = true
+}
+
+// ForgetActivity empties the audit log, as before Google has written a change to it.
+func (s *Server) ForgetActivity() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.activities = nil
 }
 
 // AddUser adds a Workspace user with a primary calendar whose id is the email.
@@ -350,7 +395,8 @@ func (s *Server) Share(calID, principal, role string) {
 
 // Fail makes the next call to op answer with a Google error body. op is token,
 // calendarList.list, calendarList.insert, calendarList.get, events.insert, events.list,
-// events.get, events.patch, events.delete, events.watch or channels.stop.
+// events.get, events.patch, events.delete, events.watch, channels.stop or
+// activities.list (the audit log).
 func (s *Server) Fail(op string, status int, reason, message string) {
 	s.mu.Lock()
 	s.failures = append(s.failures, failure{op: op, mode: "status", status: status, reason: reason, detail: message})
@@ -418,13 +464,16 @@ func (s *Server) PutEvent(calID string, ev Event, by string) (Event, error) {
 		return Event{}, err
 	}
 	ev.Creator, ev.Organizer = &Person{Email: by}, &Person{Email: by}
-	return s.store(c, ev, true), nil
+	out := s.store(c, ev, true)
+	s.audit(by, "create_event", calID, out.ID)
+	return out, nil
 }
 
-// EditEvent changes an event the way a person would in Google Calendar. by names that
-// person for the test's own reading only: Google's Events resource keeps no record of who
-// edited an event (creator and organizer are read-only and never change on an edit, and
-// updated is only a time), so the fake stores nothing from by either (CAL-05).
+// EditEvent changes an event the way a person would in Google Calendar, as by. Google's
+// Events resource keeps no record of who edited an event (creator and organizer are
+// read-only and never change on an edit, and updated is only a time), so the event stores
+// nothing from by (CAL-05). Like Google Workspace, the fake writes by to the calendar audit
+// log, which only the Reports API reads.
 func (s *Server) EditEvent(calID, eventID, by string, change func(*Event)) (Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -440,6 +489,7 @@ func (s *Server) EditEvent(calID, eventID, by string, change func(*Event)) (Even
 		return Event{}, err
 	}
 	ev.Sequence++
+	s.audit(by, "change_event", calID, eventID)
 	return s.store(c, ev, false), nil
 }
 
@@ -641,11 +691,11 @@ func (s *Server) authed(op string, h handler) http.HandlerFunc {
 		body, _ := io.ReadAll(r.Body)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		principal := ""
+		principal, scopes := "", ""
 		auth := r.Header.Get("Authorization")
 		if tok, ok := strings.CutPrefix(auth, "Bearer "); ok {
 			if st, ok := s.tokens[tok]; ok && s.now.Before(st.expires) {
-				principal = st.principal
+				principal, scopes = st.principal, st.scopes
 			}
 		}
 		s.requests = append(s.requests, Request{Op: op, Method: r.Method, Path: r.URL.Path, Query: r.URL.Query(), Principal: principal, Body: body, IfMatch: r.Header.Get("If-Match")})
@@ -654,6 +704,14 @@ func (s *Server) authed(op string, h handler) http.HandlerFunc {
 				"code": http.StatusUnauthorized, "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.",
 				"errors": []map[string]string{{"message": "Invalid Credentials", "domain": "global", "reason": "authError", "location": "Authorization", "locationType": "header"}},
 				"status": "UNAUTHENTICATED"}})
+			return
+		}
+		need := CalendarScope
+		if op == opActivities {
+			need = ReportsScope
+		}
+		if !strings.Contains(" "+scopes+" ", " "+need+" ") {
+			writeErr(w, http.StatusForbidden, "insufficientPermissions", "Request had insufficient authentication scopes.")
 			return
 		}
 		f, failing := s.takeFailure(op)
@@ -732,13 +790,26 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope, _ := claims["scope"].(string)
-	if !strings.Contains(" "+scope+" ", " "+CalendarScope+" ") {
+	scopes := strings.Fields(scope)
+	if len(scopes) == zero {
 		tokErr(http.StatusBadRequest, "invalid_scope", "Invalid OAuth scope or ID token audience provided.")
 		return
 	}
+	wantsAudit := false
+	for _, sc := range scopes {
+		switch sc {
+		case CalendarScope:
+		case ReportsScope:
+			wantsAudit = true
+		default:
+			tokErr(http.StatusBadRequest, "invalid_scope", "Invalid OAuth scope or ID token audience provided.")
+			return
+		}
+	}
 	principal := iss
 	if sub, _ := claims["sub"].(string); sub != "" {
-		if !a.delegation {
+		// With delegation, every scope asked for must be listed for the client id.
+		if !a.delegation || (wantsAudit && !a.auditScope) {
 			tokErr(http.StatusUnauthorized, "unauthorized_client", "Client is unauthorized to retrieve access tokens using this method, or client not authorized for any of the scopes requested.")
 			return
 		}
@@ -750,7 +821,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	}
 	s.claims = append(s.claims, claims)
 	tok := "ya29.fake-" + newID()
-	s.tokens[tok] = tokenState{principal: principal, expires: time.Unix(s.now.Unix()+s.tokenLife, zero)}
+	s.tokens[tok] = tokenState{principal: principal, scopes: scope, expires: time.Unix(s.now.Unix()+s.tokenLife, zero)}
 	writeJSON(w, http.StatusOK, map[string]any{"access_token": tok, "expires_in": s.tokenLife, "token_type": "Bearer"})
 }
 
@@ -1081,7 +1152,7 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request, principal st
 			writeErr(w, http.StatusBadRequest, "invalid", "Invalid sync token value.")
 			return
 		}
-		if st.seq <= c.expiredBefore {
+		if st.expired {
 			writeErr(w, http.StatusGone, "fullSyncRequired", "Sync token is no longer valid, a full sync is required.")
 			return
 		}
@@ -1187,15 +1258,27 @@ func (s *Server) expand(c *calendar, ev Event, single bool, timeMin, timeMax tim
 	}
 	length := end.Sub(start)
 	var out []Event
-	for i, at := zero, start; ; i++ {
+	// n counts the series' real instances, listed or not, for COUNT. Candidates the rule
+	// skips (a month without the start's day) don't count, as RFC 5545 says.
+	n := zero
+	for i := zero; ; i++ {
+		at := rule.nth(start, i)
 		// ponytail: ceiling: with no timeMax (an incremental list, or a list with no window)
 		// an open-ended series stops after instanceCap instances listed; Google's reference
 		// gives no stopping point for that case. Upgrade path: match Google's own limit once
 		// it is measured. trigger: a sync test needs an open-ended series listed without
 		// timeMax past instanceCap instances.
-		if (rule.count > zero && i >= rule.count) || (!rule.until.IsZero() && at.After(rule.until)) || (!timeMax.IsZero() && !at.Before(timeMax)) || (timeMax.IsZero() && len(out) >= instanceCap) {
+		if (rule.count > zero && n >= rule.count) || (!rule.until.IsZero() && at.After(rule.until)) || (!timeMax.IsZero() && !at.Before(timeMax)) || (timeMax.IsZero() && len(out) >= instanceCap) {
 			break
 		}
+		// A monthly candidate that Go carried into the next month (the 31st in a 30-day
+		// month, the 29th to 31st in February) is a date that doesn't exist: RFC 5545 and
+		// Google skip it rather than move it. A carried candidate is never earlier than the
+		// real instances after it, so the bounds above still stop at the right place.
+		if rule.freq == "MONTHLY" && at.Day() != start.Day() {
+			continue
+		}
+		n++
 		if overlaps(at, at.Add(length), timeMin, timeMax) {
 			inst := ev
 			inst.ID = ev.ID + "_" + at.UTC().Format("20060102T150405Z")
@@ -1208,7 +1291,6 @@ func (s *Server) expand(c *calendar, ev Event, single bool, timeMin, timeMax tim
 			}
 			out = append(out, inst)
 		}
-		at = rule.next(at)
 	}
 	return out
 }
@@ -1287,16 +1369,25 @@ func parseRule(lines []string) (rule, error) {
 	return r, nil
 }
 
-// next is the following start. Days and weeks are calendar days in t's zone, so a series
-// keeps its wall-clock time across a daylight saving change, as Google expands it.
-func (r rule) next(t time.Time) time.Time {
+// nth is the i-th candidate start, counted from the series start rather than stepped from
+// the one before, so a skipped or shifted candidate never moves the ones after it. Days,
+// weeks and months are calendar steps in start's zone, so a series keeps its wall-clock
+// time across a daylight saving change, as Google expands it. A candidate that falls in a
+// spring-forward gap (02:30 on the day clocks jump from 02:00 to 03:00) is a choice the
+// fake makes: it keeps the instance at Go's normalization of that local time (in
+// America/Chicago, 01:30 standard time, which is 02:30 read with the offset after the
+// gap), and the next day is 02:30 again. RFC 5545 reads a nonexistent local time with the
+// offset before the gap (03:30), and its recurrence rule section drops such an instance;
+// the fake's reference notes don't say what Google does, so a test should not depend on
+// that one instance.
+func (r rule) nth(start time.Time, i int) time.Time {
 	switch r.freq {
 	case "WEEKLY":
-		return t.AddDate(zero, zero, r.interval*daysPerWeek)
+		return start.AddDate(zero, zero, i*r.interval*daysPerWeek)
 	case "MONTHLY":
-		return t.AddDate(zero, r.interval, zero)
+		return start.AddDate(zero, i*r.interval, zero)
 	default:
-		return t.AddDate(zero, zero, r.interval)
+		return start.AddDate(zero, zero, i*r.interval)
 	}
 }
 
@@ -1351,4 +1442,86 @@ func (s *Server) stopChannel(w http.ResponseWriter, _ *http.Request, _ string, b
 	}
 	delete(s.channels, in.ID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- audit log (Admin SDK Reports API) ----
+
+// opActivities is the audit log's activities.list.
+const opActivities = "activities.list"
+
+// audit writes one calendar audit log record (lock held). A change made with no person
+// named writes none.
+func (s *Server) audit(actor, name, calID, eventID string) {
+	if actor == "" {
+		return
+	}
+	s.activities = append(s.activities, activity{at: s.now, actor: actor, name: name, cal: calID, item: eventID})
+}
+
+// listActivities is activities.list for applicationName calendar: the records whose
+// event matches every filters entry (only name==value is modeled) and whose time is in
+// [startTime, endTime), newest first, on one page. Only a Workspace admin may read it;
+// anyone else gets Google's 401.
+func (s *Server) listActivities(w http.ResponseWriter, r *http.Request, principal string, _ []byte) {
+	if !s.admins[principal] {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]any{
+			"code": http.StatusUnauthorized, "message": "Access denied. You are not authorized to read activity records.",
+			"errors": []map[string]string{{"message": "Access denied. You are not authorized to read activity records.", "domain": "global", "reason": "authError", "location": "Authorization", "locationType": "header"}}}})
+		return
+	}
+	if r.PathValue("app") != "calendar" || r.PathValue("user") != "all" {
+		writeErr(w, http.StatusBadRequest, "invalid", "Bad Request")
+		return
+	}
+	q := r.URL.Query()
+	var from, to time.Time
+	for _, p := range []struct {
+		name string
+		at   *time.Time
+	}{{"startTime", &from}, {"endTime", &to}} {
+		if v := q.Get(p.name); v != "" {
+			t, err := time.Parse(time.RFC3339Nano, v)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, "invalid", "Invalid value for: "+p.name)
+				return
+			}
+			*p.at = t
+		}
+	}
+	want := map[string]string{}
+	if f := q.Get("filters"); f != "" {
+		for _, part := range strings.Split(f, ",") {
+			k, v, ok := strings.Cut(part, "==")
+			if !ok {
+				writeErr(w, http.StatusBadRequest, "invalid", "Invalid value for: filters")
+				return
+			}
+			want[k] = v
+		}
+	}
+	items := []map[string]any{}
+	for i := len(s.activities) - one; i >= zero; i-- {
+		a := s.activities[i]
+		params := map[string]string{"event_id": a.item, "calendar_id": a.cal}
+		if (!from.IsZero() && a.at.Before(from)) || (!to.IsZero() && !a.at.Before(to)) {
+			continue
+		}
+		match := true
+		for k, v := range want {
+			if params[k] != v {
+				match = false
+			}
+		}
+		if !match {
+			continue
+		}
+		items = append(items, map[string]any{
+			"kind":  "admin#reports#activity",
+			"id":    map[string]any{"time": a.at.UTC().Format("2006-01-02T15:04:05.000Z"), "uniqueQualifier": strconv.Itoa(i + one), "applicationName": "calendar", "customerId": "C0examplelaw"},
+			"actor": map[string]any{"email": a.actor, "profileId": "1" + strconv.Itoa(i)},
+			"events": []map[string]any{{"type": "event_change", "name": a.name, "parameters": []map[string]string{
+				{"name": "event_id", "value": a.item}, {"name": "calendar_id", "value": a.cal}}}},
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"kind": "admin#reports#activities", "items": items})
 }

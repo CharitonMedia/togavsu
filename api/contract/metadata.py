@@ -1259,6 +1259,18 @@ SUBSCRIBED_EVENT_SCOPES = {
         )
     },
     **{f"invoice.{name}": ["invoices:read"] for name in ("paid", "send_undone", "viewed")},
+    # CORE-41 (core update 3): module bus names. invoices.sent and calendar.event_* go out
+    # beside invoice.sent and calendar_event.*; invoices.due_soon comes from the daily pass;
+    # the payment plan work emits payments.*.
+    **{f"invoices.{name}": ["invoices:read"] for name in ("sent", "due_soon")},
+    **{f"calendar.event_{name}": ["calendar:read"] for name in ("created", "updated", "deleted")},
+    **{
+        f"payments.{name}": ["payments:read"]
+        for name in (
+            "plan_offered", "plan_activated", "plan_occurrence_paid", "plan_occurrence_failed",
+            "plan_completed", "plan_cancelled", "autopay_scheduled", "autopay_failed",
+        )
+    },
 }
 
 def publish_event_scopes(spec: dict) -> None:

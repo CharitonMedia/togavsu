@@ -34,6 +34,7 @@ type fakeEntry struct {
 	Invoice  domain.ID
 	Flagged  bool
 	FlatFee  bool
+	Check    string
 }
 
 func (f *fakeTrust) entries(ctx context.Context) []fakeEntry {
@@ -89,7 +90,7 @@ func (f *fakeTrust) Post(ctx context.Context, p domain.Principal, in TrustPostin
 	if in.EntryType != "deposit" {
 		signed = -signed
 	}
-	e := fakeEntry{ID: id, Type: in.EntryType, Matter: in.MatterID, Client: in.ClientID, Account: in.AccountID, Signed: signed, Payment: in.PaymentID, Invoice: in.InvoiceID}
+	e := fakeEntry{ID: id, Type: in.EntryType, Matter: in.MatterID, Client: in.ClientID, Account: in.AccountID, Signed: signed, Payment: in.PaymentID, Invoice: in.InvoiceID, Check: in.CheckNumber}
 	e.Flagged = f.balance(ctx, in.MatterID, in.ClientID)+signed < 0
 	if err := f.st.Put(ctx, "fake_trust", string(id), e); err != nil {
 		return TrustPosted{}, err

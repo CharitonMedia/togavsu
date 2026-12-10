@@ -387,10 +387,10 @@ func (s *Service) ListEvents(ctx context.Context, p domain.Principal, f EventFil
 	var out []Event
 	if isSet(int64(f.Max)) {
 		// Ordered batches until Max readable events: a page of a large calendar does not
-		// read every event.
+		// read every event, and a matter's list reads only that matter's events.
 		var after Event
 		for {
-			rows, err := s.d.Store.EventsAfter(ctx, f.From, f.To, after, f.Max)
+			rows, err := s.d.Store.EventsAfter(ctx, f.From, f.To, f.MatterID, after, f.Max)
 			if err != nil {
 				return nil, err
 			}

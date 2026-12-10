@@ -28,6 +28,9 @@ const (
 	// CodeRefundExceeds is a refund amount of zero or more than the payment's
 	// remaining refundable balance (CORE-24).
 	CodeRefundExceeds = "refund_exceeds_payment"
+	// CodeGone is a link that worked once and no longer does: a used or expired file
+	// share link (CORE-44).
+	CodeGone = "gone"
 )
 
 // APIError is the JSON body the API wave should return.
@@ -69,6 +72,8 @@ func (e *APIError) HTTPStatus() int {
 		return http.StatusTooManyRequests
 	case CodeBatchRejected:
 		return http.StatusUnprocessableEntity
+	case CodeGone:
+		return http.StatusGone
 	default:
 		return http.StatusInternalServerError
 	}

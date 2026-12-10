@@ -542,7 +542,8 @@ func (e *Engine) canRestore(ctx context.Context, p domain.Principal, row calenda
 }
 
 // RestoreDeleted brings back an event deleted from an outside calendar, under its own
-// id, and sends it out again.
+// id, and sends it out again. The write that restores it also drops it from the
+// deleted list (PushCreate), so a failure leaves both as they were.
 func (e *Engine) RestoreDeleted(ctx context.Context, p domain.Principal, id domain.ID) (calendar.Event, error) {
 	if err := staff(p); err != nil {
 		return calendar.Event{}, err
@@ -554,11 +555,7 @@ func (e *Engine) RestoreDeleted(ctx context.Context, p domain.Principal, id doma
 	if err := e.canRestore(ctx, p, d.Event); err != nil {
 		return calendar.Event{}, err
 	}
-	row, err := e.cal.RestoreEvent(ctx, p, d.Event)
-	if err != nil {
-		return calendar.Event{}, err
-	}
-	return row, e.d.Store.DropDeleted(ctx, id)
+	return e.cal.RestoreEvent(ctx, p, d.Event)
 }
 
 // DeletedEvent reads one deleted event the caller may restore.

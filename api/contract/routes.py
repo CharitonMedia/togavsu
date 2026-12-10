@@ -1229,6 +1229,30 @@ def _practice(api: Contract) -> None:
             events={"created": "contact.updated", "updated": "contact.updated"},
         )
     api.add(
+        "get",
+        "/api/v1/contacts/lookup-phone",
+        operation_id="lookupContactPhone",
+        summary="Find contacts by phone number",
+        description=(
+            "CORE-43. Returns every contact whose current phone number, read as E.164, is e164, with each "
+            "contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. "
+            "Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters "
+            "are walled comes back with its name and no matter. A module may call it with a viewer or with its "
+            "own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164; "
+            "the running core sends the code validation."
+        ),
+        tag="Contacts",
+        features=["contacts", "contact-channels"],
+        roles=STAFF,
+        scopes=["contacts:read"],
+        query=["e164"],
+        required_query=["e164"],
+        response="PhoneLookupResult",
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "validation"],
+        extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
+    )
+    api.add(
         "post",
         "/api/v1/contacts/{contact_id}/merge",
         operation_id="mergeContact",
@@ -2521,7 +2545,9 @@ def _billing(api: Contract) -> None:
         description=(
             "Pending can become completed or failed. Sending the same status again writes nothing. Call it with a "
             "viewer, or with no viewer and the refund_authorization grant from payment.refund_authorized. "
-            "Completing a trust refund needs trust:withdraw before the ledger write. A real change emits "
+            "Completing a trust refund needs trust:withdraw before the ledger write. Completing a trust refund on a "
+            "payment made by check also needs the refund check's number, sent as reference_number with status "
+            "completed or set when the refund was created. A real change emits "
             "payment.refunded or payment.refund_failed; a replay emits nothing."
         ),
         tag="Billing",
@@ -3114,7 +3140,7 @@ def _files(api: Contract) -> None:
         ("post", "/api/v1/files/{file_id}/rename", "renameFile", "Rename a file", "FileRename", "file.updated", "Changes the name only. The extension stays unless an editor save converts the file to DOCX. A person may rename a locked file; Doc Tender still can't replace that name."),
         ("post", "/api/v1/files/{file_id}/move", "moveFile", "Move a file between folders", "FileMove", "file.updated", "Changes the folder record. The bytes stay on the same storage key."),
         ("post", "/api/v1/files/{file_id}/status", "markFileStatus", "Mark a file status", "FileStatusWrite", "file.updated", "Sets draft, final, executed, filed, or received. A file the core takes in from a client or an outside party starts as received. A module service with approved files:write may mark its own published files on matters it can reach, and the signature module may mark its signed fee-agreement file executed."),
-        ("post", "/api/v1/files/{file_id}/trash", "trashFile", "Trash a file", None, "file.trashed", "The file stays listed and restorable."),
+        ("post", "/api/v1/files/{file_id}/trash", "trashFile", "Trash a file", None, "file.trashed", "The file stays listed and restorable. A record file (record true) is refused with conflict for every caller, admins included."),
         ("post", "/api/v1/files/{file_id}/restore", "restoreFile", "Restore a file from trash", None, "file.updated", "Clears trashed_at."),
     ):
         api.add(
@@ -3143,7 +3169,9 @@ def _files(api: Contract) -> None:
             "person with files:write may change a field another person locked; Doc Tender and other automated "
             "actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get "
             "not_found for an attorney-only file or a file on a walled matter. Moving the file to another matter "
-            "needs access to both matters, and a flag in the request can't stand in for that check."
+            "needs access to both matters, and a flag in the request can't stand in for that check. A record file "
+            "can't move to another matter (conflict); one with no matter yet can be filed on one once. record "
+            "itself isn't writable here."
         ),
         tag="Files",
         features=["files"],
@@ -3159,7 +3187,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/purge",
         operation_id="purgeFile",
         summary="Empty a file from the trash",
-        description="Admin only, after the caller types the file name. The audit row stays. A module row that still points at the file blocks the purge with conflict and names the module.",
+        description="Admin only, after the caller types the file name. The audit row stays. A module row that still points at the file blocks the purge with conflict and names the module. A record file (record true) is refused with conflict for every caller, admins included.",
         tag="Files",
         features=["files"],
         roles=ADMIN,
@@ -3195,7 +3223,8 @@ def _files(api: Contract) -> None:
         description=(
             "Attaches one staged upload as a new version in one transaction and marks the upload published. The "
             "upload must have status staged. No new file record is created. A failed attach leaves the upload "
-            "staged."
+            "staged. record in the body is ignored here; a record file's new version is refused with conflict "
+            "for every caller, admins included."
         ),
         tag="Files",
         features=["file-versions", "file-uploads"],
@@ -3298,11 +3327,61 @@ def _files(api: Contract) -> None:
         extra_access={**SHARED, **FILE_DOWNLOAD},
     )
     api.add(
+        "get",
+        "/api/v1/files/{file_id}/share-link",
+        operation_id="getFileShareLink",
+        summary="Get a file share link",
+        description=(
+            "Returns url and expires_at: a short-lived address that serves this file's current version once, with "
+            "no sign-in, so a module can hand a picture or PDF to an outside service such as a texting provider. "
+            "Needs files:read and files:share. The caller must be able to read the file: walls and attorney-only "
+            "rules apply, and a hidden file answers not_found. A trashed or quarantined file can't be shared. "
+            "The link stops working after files.share_link_minutes (60 by default) or after its first use. "
+            "Togavsu keeps only a hash of it; the address shows in this response and nowhere else, so it never "
+            "appears in the audit log, events or another response. Returns the code validation on the firm domain "
+            "when the install has no domain set."
+        ),
+        tag="Files",
+        features=["file-share-links"],
+        roles=STAFF,
+        scopes=["files:read", "files:share"],
+        response="FileShareLink",
+        writes=False,
+        error_codes=["validation"],
+        extra_access={**FILE_WALL, "module_delegation": "delegated_viewer_or_service_principal"},
+    )
+    api.add(
+        "get",
+        "/share/f/{share_token}",
+        operation_id="downloadFileShareLink",
+        summary="Open a file share link",
+        description=(
+            "The address from getFileShareLink is the credential. The first request within "
+            "files.share_link_minutes returns the file's current version. Later requests, and any request after "
+            "the time runs out, return 410 gone. An address Togavsu never made returns not_found. The file is "
+            "checked again for the person or module that made the link, so a file walled, trashed or quarantined "
+            "since then isn't served. A HEAD request gets the same headers with no body and doesn't use the link. "
+            "The file goes out like a signed-in download: a plain preview type (PDF, raster image, audio, video, "
+            "plain text) opens inline, and anything else, HTML and SVG included, is an attachment with "
+            "Content-Security-Policy sandbox; default-src 'none'. Every answer has nosniff. The bytes are checked "
+            "against the version's SHA-256 as they stream, and a failed check breaks the transfer."
+        ),
+        tag="Files",
+        features=["file-share-links"],
+        roles=None,
+        scopes=[],
+        public=True,
+        response_content={"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
+        writes=False,
+        events=["file.downloaded"],
+        error_codes=["gone"],
+    )
+    api.add(
         "post",
         "/api/v1/files/{file_id}/versions/{version_id}/restore",
         operation_id="restoreFileVersion",
         summary="Restore an older version",
-        description="Copies the chosen version forward as a new version. The old version stays.",
+        description="Copies the chosen version forward as a new version. The old version stays. A record file (record true) is refused with conflict for every caller, admins included.",
         tag="Files",
         features=["file-versions"],
         roles=STAFF,
@@ -3495,7 +3574,9 @@ def _files(api: Contract) -> None:
         description=(
             "Creates the file and its first version from one staged upload in one transaction, then marks the "
             "upload published. Run completeFileUpload first. A failed publish leaves the upload staged, creates "
-            "no file, and emits nothing. After the commit, the new version emits file.version_created."
+            "no file, and emits nothing. After the commit, the new version emits file.version_created. record true "
+            "keeps the file as a record: only this publish sets it, nothing clears it, and its content, trash state "
+            "and matter can't change afterwards. A client portal user can't set record true; that publish is refused with 403."
         ),
         tag="Files",
         features=["files", "file-uploads"],
@@ -4115,6 +4196,46 @@ def _shell(api: Contract) -> None:
         response="ClientNavContext",
         writes=False,
         extra_access={**VIEWER, "client": "own"},
+    )
+    api.add(
+        "get",
+        "/api/v1/portal/links",
+        operation_id="getPortalLink",
+        summary="Get a client portal address",
+        description=(
+            "CORE-42. Returns the client portal address for one record so a module that texts or emails a client "
+            "never builds one. kind invoice gives the address the core's invoice email carries, "
+            "https://{firm host}/portal/client-portal/invoices?invoice_id={id}; it needs the client portal module "
+            "turned on. kind plan gives /portal/plans/{id} and kind payment_method gives /portal/plans/{id}/method "
+            "on the same host. For an invoice the caller must be able to read it, so walls apply. A plan or "
+            "payment_method link is checked against a plan record only once the payment plan work registers its "
+            "check; until then any well-formed id gets an address. A bad id or kind returns the code validation. "
+            "Every address needs "
+            "the client to sign in; none signs anyone in. 409 when the firm's host isn't set or, for an invoice, "
+            "the client portal module is off. invoices:read covers all three kinds because the address carries "
+            "no record data."
+        ),
+        tag="Modules",
+        features=["client-portal", "modules"],
+        roles=STAFF,
+        scopes=["invoices:read"],
+        response_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "id", "url"],
+            "properties": {
+                "kind": {"type": "string", "enum": ["invoice", "plan", "payment_method"]},
+                "id": {"$ref": "#/components/schemas/Uuid"},
+                "url": {"type": "string", "format": "uri", "description": "Absolute https address on the firm's host."},
+            },
+        },
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "not_found", "validation", "conflict"],
+        extra_parameters=[
+            {"name": "kind", "in": "query", "required": True, "schema": {"type": "string", "enum": ["invoice", "plan", "payment_method"]}, "description": "The record the address is for."},
+            {"name": "id", "in": "query", "required": True, "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "The invoice or payment plan id."},
+        ],
+        extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
     )
     api.add(
         "get",
