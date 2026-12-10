@@ -52,6 +52,11 @@ type ModuleData interface {
 	// a thaw that unpauses them. A backup holds a module still from before the
 	// database dump until its volume is copied, so its files match its rows.
 	FreezeModules(ctx context.Context, modules []string) (thaw func(), err error)
+	// HoldModules stops the running containers of the named modules and returns a
+	// release that starts them again. A restore holds a module down from before the
+	// database swap until its volume is written, so the module never runs against
+	// restored rows with files from before the restore.
+	HoldModules(ctx context.Context, modules []string) (release func(context.Context) error, err error)
 	// ExportModuleVolume writes the volume's contents to w as a tar whose top
 	// folder is togavsu-data. A running module is paused for the copy.
 	ExportModuleVolume(ctx context.Context, v ModuleVolume, w io.Writer) error
@@ -207,6 +212,11 @@ func (d *DockerRuntime) ListModuleVolumes(ctx context.Context) ([]ModuleVolume, 
 // so a supervisor that dies mid-write starts them again at its next start.
 const helperRestart = "togavsu.helper.restart"
 
+// helperVolume labels a module data helper with the volume it mounts. The volume
+// name carries this installation's prefix, so recovery leaves another stack's
+// helpers on the same engine alone.
+const helperVolume = "togavsu.helper.volume"
+
 func (d *DockerRuntime) FreezeModules(ctx context.Context, modules []string) (func(), error) {
 	var paused []string
 	var once sync.Once
@@ -240,9 +250,72 @@ func (d *DockerRuntime) FreezeModules(ctx context.Context, modules []string) (fu
 	return thaw, nil
 }
 
-// RecoverModuleData undoes what a supervisor that stopped mid-copy left behind: it
-// starts the module containers a restore's write had stopped, removes the helper
-// containers, and unpauses any paused module container. Nothing else pauses one.
+func (d *DockerRuntime) HoldModules(ctx context.Context, modules []string) (func(context.Context) error, error) {
+	type hold struct {
+		module, marker string
+		stopped        []string
+	}
+	var holds []*hold
+	var once sync.Once
+	var released error
+	release := func(ctx context.Context) error {
+		once.Do(func() {
+			var errs []error
+			for _, h := range holds {
+				for _, id := range h.stopped {
+					if err := d.Start(ctx, id); err != nil && !errors.Is(err, errDockerNotModified) {
+						errs = append(errs, fmt.Errorf("start module %s: %w", h.module, err))
+					}
+				}
+				d.removeHelper(ctx, h.marker)
+			}
+			released = errors.Join(errs...)
+		})
+		return released
+	}
+	for _, module := range modules {
+		if err := safeModule(module); err != nil {
+			_ = release(context.WithoutCancel(ctx))
+			return nil, err
+		}
+		running, err := d.runningModuleContainers(ctx, module)
+		if err != nil {
+			_ = release(context.WithoutCancel(ctx))
+			return nil, err
+		}
+		if len(running) == 0 {
+			continue
+		}
+		vol, err := d.ensureModuleVolume(ctx, module)
+		if err != nil {
+			_ = release(context.WithoutCancel(ctx))
+			return nil, err
+		}
+		// The marker names the containers this hold stops, so a supervisor that
+		// dies before the release starts them again (RecoverModuleData).
+		marker, err := d.moduleDataHelper(ctx, module, vol, true, nil, map[string]string{helperRestart: strings.Join(running, ",")})
+		if err != nil {
+			_ = release(context.WithoutCancel(ctx))
+			return nil, err
+		}
+		h := &hold{module: module, marker: marker}
+		holds = append(holds, h)
+		for _, id := range running {
+			if err := d.Stop(ctx, id); err != nil && !errors.Is(err, errDockerNotModified) {
+				_ = release(context.WithoutCancel(ctx))
+				return nil, fmt.Errorf("stop module %s: %w", module, err)
+			}
+			h.stopped = append(h.stopped, id)
+		}
+	}
+	return release, nil
+}
+
+// RecoverModuleData undoes what a supervisor that stopped mid-copy left behind on
+// this installation: it starts the module containers a restore's write had
+// stopped, removes the helper containers, and unpauses any paused container of a
+// module with a data volume. Nothing else pauses one. Helpers and containers of
+// another stack on the same engine are left alone.
 func (d *DockerRuntime) RecoverModuleData(ctx context.Context) error {
 	var errs []error
 	helpers, err := d.listByLabel(ctx, "togavsu.role=module-data-helper", "")
@@ -250,30 +323,44 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context) error {
 		return err
 	}
 	for _, h := range helpers {
+		module := h.Labels["togavsu.helper.module"]
+		if safeModule(module) != nil || h.Labels[helperVolume] != d.ModuleVolumeName(module) {
+			continue
+		}
 		for _, id := range strings.Split(h.Labels[helperRestart], ",") {
 			if id == "" {
 				continue
 			}
 			if err := d.Start(ctx, id); err != nil && !errors.Is(err, errDockerNotModified) && !errors.Is(err, ErrNotFound) {
-				errs = append(errs, fmt.Errorf("start module %s: %w", h.Labels["togavsu.helper.module"], err))
+				errs = append(errs, fmt.Errorf("start module %s: %w", module, err))
 				continue
 			}
-			slog.Warn("started a module a stopped restore left stopped", "module", h.Labels["togavsu.helper.module"], "container", id)
+			slog.Warn("started a module a stopped restore left stopped", "module", module, "container", id)
 		}
 		if err := d.Remove(ctx, h.ID); err != nil && !errors.Is(err, ErrNotFound) {
 			errs = append(errs, err)
 		}
 	}
-	paused, err := d.listByLabel(ctx, "togavsu.module", "paused")
+	vols, err := d.ListModuleVolumes(ctx)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
-	for _, c := range paused {
-		if err := d.call(ctx, http.MethodPost, dockerAPI+"/containers/"+c.ID+"/unpause", nil, nil); err != nil {
-			errs = append(errs, fmt.Errorf("unpause module %s: %w", c.Labels["togavsu.module"], err))
+	for _, v := range vols {
+		found, err := d.list(ctx, map[string][]string{"label": {"togavsu.module=" + v.Module}}, false)
+		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		slog.Warn("unpaused a module a stopped backup left paused", "module", c.Labels["togavsu.module"], "container", c.ID)
+		for _, c := range found {
+			if c.State != "paused" {
+				continue
+			}
+			if err := d.call(ctx, http.MethodPost, dockerAPI+"/containers/"+c.ID+"/unpause", nil, nil); err != nil {
+				errs = append(errs, fmt.Errorf("unpause module %s: %w", v.Module, err))
+				continue
+			}
+			slog.Warn("unpaused a module a stopped backup left paused", "module", v.Module, "container", c.ID)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -425,7 +512,7 @@ func (d *DockerRuntime) moduleDataHelper(ctx context.Context, module, volume str
 	if readOnly {
 		bind += ":ro"
 	}
-	labels := map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": module}
+	labels := map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": module, helperVolume: volume}
 	for k, v := range extra {
 		labels[k] = v
 	}

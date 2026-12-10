@@ -143,6 +143,12 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"Name": body.Name})
+	case r.Method == http.MethodGet && p == "/volumes":
+		var vols []map[string]any
+		for name, labels := range e.volumes {
+			vols = append(vols, map[string]any{"Name": name, "Labels": labels})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"Volumes": vols})
 	case r.Method == http.MethodDelete && strings.HasPrefix(p, "/volumes/"):
 		name := strings.TrimPrefix(p, "/volumes/")
 		if _, ok := e.volumes[name]; !ok {
@@ -610,12 +616,27 @@ func TestFreezeModulesPausesUntilThaw(t *testing.T) {
 func TestRecoverModuleDataUndoesAnInterruptedCopy(t *testing.T) {
 	rt, engine, c := moduleEngine(t)
 	c.state = "exited"
-	engine.containers["h1"] = &fakeContainer{id: "h1", labels: map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": "matter-clock", helperRestart: "m1"},
+	engine.volumes = map[string]map[string]string{
+		"togavsu_mod_matter-clock_data": {"togavsu.role": "module-data", "togavsu.module": "matter-clock"},
+		"togavsu_mod_intake_data":       {"togavsu.role": "module-data", "togavsu.module": "intake"},
+		"other_mod_intake_data":         {"togavsu.role": "module-data", "togavsu.module": "intake"},
+	}
+	engine.containers["h1"] = &fakeContainer{id: "h1", labels: map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": "matter-clock",
+		helperVolume: "togavsu_mod_matter-clock_data", helperRestart: "m1"},
 		files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: map[string]any{}}
 	engine.containers["m2"] = &fakeContainer{id: "m2", labels: map[string]string{"togavsu.module": "intake"},
 		files: map[string]*tar.Header{}, data: map[string]string{}, state: "paused", networks: map[string]any{"togavsu_modules": map[string]any{}}}
 	engine.containers["m3"] = &fakeContainer{id: "m3", labels: map[string]string{"togavsu.module": "wiki"},
 		files: map[string]*tar.Header{}, data: map[string]string{}, state: "exited", networks: map[string]any{"togavsu_modules": map[string]any{}}}
+	// Another stack on the same engine: its helper, the module it stopped, and its
+	// paused module stay as they are.
+	engine.containers["oh"] = &fakeContainer{id: "oh", labels: map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": "intake",
+		helperVolume: "other_mod_intake_data", helperRestart: "om"},
+		files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: map[string]any{}}
+	engine.containers["om"] = &fakeContainer{id: "om", labels: map[string]string{"togavsu.module": "intake"},
+		files: map[string]*tar.Header{}, data: map[string]string{}, state: "exited", networks: map[string]any{"other_modules": map[string]any{}}}
+	engine.containers["op"] = &fakeContainer{id: "op", labels: map[string]string{"togavsu.module": "intake"},
+		files: map[string]*tar.Header{}, data: map[string]string{}, state: "paused", networks: map[string]any{"other_modules": map[string]any{}}}
 	if err := rt.RecoverModuleData(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -627,5 +648,37 @@ func TestRecoverModuleDataUndoesAnInterruptedCopy(t *testing.T) {
 	}
 	if _, ok := engine.containers["h1"]; ok {
 		t.Fatal("helper left behind")
+	}
+	if _, ok := engine.containers["oh"]; !ok || engine.containers["om"].state != "exited" || engine.containers["op"].state != "paused" {
+		t.Fatal("recovery touched another stack's containers")
+	}
+}
+
+func TestHoldModulesStopsUntilRelease(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	release, err := rt.HoldModules(context.Background(), []string{"matter-clock", "intake"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.state == "running" {
+		t.Fatal("module still running during the hold")
+	}
+	var marker *fakeContainer
+	for _, h := range engine.containers {
+		if h.labels["togavsu.role"] == "module-data-helper" {
+			marker = h
+		}
+	}
+	if marker == nil || marker.labels[helperRestart] != "m1" || marker.labels[helperVolume] != "togavsu_mod_matter-clock_data" {
+		t.Fatalf("no crash marker naming the held module: %+v", marker)
+	}
+	if err := release(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c.state != "running" {
+		t.Fatalf("module %s after release", c.state)
+	}
+	if _, ok := engine.containers[marker.id]; ok {
+		t.Fatal("marker left behind")
 	}
 }

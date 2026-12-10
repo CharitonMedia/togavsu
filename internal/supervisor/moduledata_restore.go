@@ -18,6 +18,16 @@ type keptModuleData struct {
 	// safety is the backup this restore took first; it holds the module data that
 	// was there before.
 	safety string
+	// release starts the module containers the restore stopped before the swap.
+	release func(context.Context) error
+}
+
+// releaseModules starts what the hold stopped, once.
+func (k keptModuleData) releaseModules(ctx context.Context) error {
+	if k.release == nil {
+		return nil
+	}
+	return k.release(ctx)
 }
 
 // moduleData is the runtime's module data copier, or nil when it has none.
@@ -26,12 +36,15 @@ func (o *Operations) moduleData() ModuleData {
 	return md
 }
 
-func (o *Operations) keepModuleData(id string, entries []RestoredModuleData, safety string) error {
+// keepModuleData spools the restore's module data and stops the modules it holds,
+// so none of them runs from the database swap until its volume is written.
+func (o *Operations) keepModuleData(ctx context.Context, id string, entries []RestoredModuleData, safety string) error {
 	dir, cleanup, err := o.Store.plaintextWorkspace("restore-modules-")
 	if err != nil {
 		return err
 	}
 	kept := make([]RestoredModuleData, 0, len(entries))
+	modules := make([]string, 0, len(entries))
 	for _, e := range entries {
 		dest := filepath.Join(dir, e.Module+".tar")
 		if err := os.Rename(e.Path, dest); err != nil {
@@ -39,12 +52,18 @@ func (o *Operations) keepModuleData(id string, entries []RestoredModuleData, saf
 			return err
 		}
 		kept = append(kept, RestoredModuleData{Module: e.Module, Path: dest})
+		modules = append(modules, e.Module)
+	}
+	release, err := o.moduleData().HoldModules(ctx, modules)
+	if err != nil {
+		cleanup()
+		return err
 	}
 	o.jobsMu.Lock()
 	if o.moduleSpool == nil {
 		o.moduleSpool = map[string]keptModuleData{}
 	}
-	o.moduleSpool[id] = keptModuleData{entries: kept, cleanup: cleanup, safety: safety}
+	o.moduleSpool[id] = keptModuleData{entries: kept, cleanup: cleanup, safety: safety, release: release}
 	o.jobsMu.Unlock()
 	return nil
 }
@@ -82,6 +101,9 @@ func (o *Operations) takeModuleDataForImport(id string) (keptModuleData, bool, f
 // failed before the swap.
 func (o *Operations) dropModuleData(id string) {
 	if k, ok := o.takeModuleData(id); ok {
+		if err := k.releaseModules(context.Background()); err != nil {
+			slog.Error("restore: modules not started again", "restore", id, "err", err)
+		}
 		k.cleanup()
 	}
 }
@@ -127,6 +149,11 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 		}
 		lines = append(lines, e.Module+": put back from the backup")
 		slog.Info("restore: module data put back", "restore", rec.ID, "module", e.Module)
+	}
+	if err := kept.releaseModules(context.WithoutCancel(ctx)); err != nil {
+		failed = true
+		lines = append(lines, "not started again after the restore: "+Scrub(err.Error()))
+		slog.Error("restore: modules not started again", "restore", rec.ID, "err", err)
 	}
 	if md != nil {
 		if vols, err := md.ListModuleVolumes(ctx); err == nil {

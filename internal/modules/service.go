@@ -1614,9 +1614,10 @@ func backupHolds(b Backup, quietSince int64) error {
 	return nil
 }
 
-// freshBackup locks the module's login, so nothing writes between the backup and the
-// drop, and takes a full backup. If the backup fails, the login is unlocked again and
-// the module keeps running.
+// freshBackup locks the module's login and stops its container, so nothing writes
+// its rows or its data folder between the backup and the delete, and takes a full
+// backup. If the backup fails, the login is unlocked again and the module starts
+// again.
 func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, error) {
 	exists, err := s.schemas.SchemaExists(ctx, r.ID)
 	if err != nil {
@@ -1629,9 +1630,19 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, error) {
 		}
 		locked = true
 	}
-	b, err := s.d.Backups.Create(ctx, "before deleting module "+r.ID+" data")
-	if err == nil && (b.ID == "" || b.SHA256 == "") {
-		err = errors.New("the backup is incomplete")
+	stopped := false
+	if r.Enabled && s.d.Runtime != nil {
+		if err = s.d.Runtime.Stop(ctx, r.ID); err != nil {
+			err = fmt.Errorf("stop the module: %w", err)
+		}
+		stopped = err == nil
+	}
+	var b Backup
+	if err == nil {
+		b, err = s.d.Backups.Create(ctx, "before deleting module "+r.ID+" data")
+		if err == nil && (b.ID == "" || b.SHA256 == "") {
+			err = errors.New("the backup is incomplete")
+		}
 	}
 	if err != nil {
 		if locked && r.Enabled {
@@ -1639,9 +1650,27 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, error) {
 				log.Printf("modules: unlock %s after a failed backup: %v", r.ID, uerr)
 			}
 		}
+		if stopped {
+			if derr := s.redeploy(ctx, r); derr != nil {
+				log.Printf("modules: start %s after a failed backup: %v", r.ID, derr)
+			}
+		}
 		return Backup{}, domain.Conflict("the backup failed, so the module data wasn't deleted: " + err.Error())
 	}
 	return b, nil
+}
+
+// redeploy starts the module's container again from its installed package.
+func (s *Service) redeploy(ctx context.Context, r modRow) error {
+	pkg, err := s.loadPackage(ctx, r.PackageID)
+	if err != nil {
+		return err
+	}
+	dep, err := s.deployment(ctx, r, pkg.Manifest)
+	if err != nil {
+		return err
+	}
+	return s.d.Runtime.Deploy(ctx, dep)
 }
 
 // UninstallInput is the API contract's ModuleUninstall.

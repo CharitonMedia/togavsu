@@ -712,7 +712,7 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 		// they can be written after the swap, once the database they match is live.
 		moduleData := len(payload.ModuleData) > 0 && o.moduleData() != nil
 		if moduleData {
-			if err := o.keepModuleData(rec.ID, payload.ModuleData, safety.ID); err != nil {
+			if err := o.keepModuleData(ctx, rec.ID, payload.ModuleData, safety.ID); err != nil {
 				return err
 			}
 		}

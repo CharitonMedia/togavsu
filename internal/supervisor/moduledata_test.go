@@ -26,6 +26,8 @@ type dataRuntime struct {
 	events []string
 	// onImport runs before each import.
 	onImport func(module string)
+	// failRelease is what the restore's release of held modules returns.
+	failRelease error
 }
 
 func (r *dataRuntime) FreezeModules(_ context.Context, modules []string) (func(), error) {
@@ -39,6 +41,27 @@ func (r *dataRuntime) FreezeModules(_ context.Context, modules []string) (func()
 			r.events = append(r.events, "thaw")
 			r.mu.Unlock()
 		})
+	}, nil
+}
+
+func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(context.Context) error, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, "hold:"+strings.Join(modules, ","))
+	if r.scriptRuntime != nil {
+		r.add("hold:" + strings.Join(modules, ","))
+	}
+	var once sync.Once
+	return func(context.Context) error {
+		once.Do(func() {
+			r.mu.Lock()
+			r.events = append(r.events, "release")
+			if r.scriptRuntime != nil {
+				r.add("release")
+			}
+			r.mu.Unlock()
+		})
+		return r.failRelease
 	}, nil
 }
 
@@ -198,6 +221,10 @@ func TestRestorePutsModuleDataBackWithTheDatabase(t *testing.T) {
 	got := strings.Join(*order, ",")
 	if strings.Index(got, "dump") > strings.Index(got, "module-data:docs") || strings.LastIndex(got, "start") > strings.Index(got, "module-data:docs") {
 		t.Fatalf("module data went back before the database and the core: %s", got)
+	}
+	// The module is down from before the swap until its files are back.
+	if h, r := strings.Index(got, "hold:docs"), strings.Index(got, "release"); h < 0 || h > strings.Index(got, "dump") || r < strings.Index(got, "module-data:docs") {
+		t.Fatalf("the module ran between the swap and its files going back: %s", got)
 	}
 	want := []string{"docs: put back from the backup", "intake: kept as it was; the backup has no files for it"}
 	if strings.Join(rec.ModuleData, "|") != strings.Join(want, "|") {
@@ -363,5 +390,36 @@ func TestRestoreHoldsTheCoreUntilModuleFilesAreBack(t *testing.T) {
 	}
 	if hold, err := ops.FileHold(); err != nil || hold {
 		t.Fatalf("core still held after the restore: %v %v", hold, err)
+	}
+}
+
+func TestRestoreReportsModulesThatDidNotStartAgain(t *testing.T) {
+	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
+	rt.failRelease = errors.New("start module docs: no such image")
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if !strings.Contains(strings.Join(rec.ModuleData, "\n"), "not started again after the restore: start module docs") {
+		t.Fatalf("lines %q", rec.ModuleData)
+	}
+	notes, _ := ops.Outbox.List()
+	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" {
+		t.Fatalf("notices %+v", notes)
+	}
+}
+
+func TestFailedRestoreStartsHeldModulesAgain(t *testing.T) {
+	ops, rt, id, order := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
+	ops.ApplyDump = func(context.Context, io.Reader) error { return errors.New("database refused the dump") }
+	if _, err := ops.Restore(context.Background(), id); err == nil {
+		t.Fatal("restore succeeded")
+	}
+	got := strings.Join(*order, ",")
+	if !strings.Contains(got, "hold:docs") || !strings.Contains(got, "release") {
+		t.Fatalf("held module not started again after a failed restore: %s", got)
+	}
+	if len(rt.importLog) != 0 {
+		t.Fatalf("module files written after a failed restore: %v", rt.importLog)
 	}
 }

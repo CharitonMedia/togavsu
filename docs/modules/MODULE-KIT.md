@@ -397,8 +397,8 @@ most 200 characters, and outside the system folders (`/proc`, `/sys`, `/dev`, `/
 `data=delete` removes the volume; `data=keep` leaves it for a reinstall.
 
 The supervisor pauses the container from just before a backup's database dump until the
-folder is copied, and stops it while a restore writes the folder, so your files and your
-rows always come from the same moment.
+folder is copied. A restore stops it before the database swap and starts it again once
+the folder is written, so your files and your rows always come from the same moment.
 
 ## Network access
 
