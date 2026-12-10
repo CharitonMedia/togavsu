@@ -487,6 +487,9 @@ func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id dom
 			if err := s.applyToInvoice(t, row.InvoiceID, -row.AmountCents); err != nil {
 				return err
 			}
+		} else if err := s.unapplyPlanPayment(t, row, row.RefundedCents, row.AmountCents-row.RefundedCents); err != nil {
+			// An operating plan payment gives back what refunds haven't already.
+			return err
 		}
 		now := s.now()
 		row.Status, row.ReversedAt, row.ReverseReason, row.UpdatedAt = PayReversed, &now, reason, now

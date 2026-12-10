@@ -1213,3 +1213,33 @@ func TestPLN58ModuleUnclearOutcomeOnlyFromOwnSession(t *testing.T) {
 		t.Fatalf("plan after its own unclear setup and installment: %v", got.Raw)
 	}
 }
+
+// TestPLN08ModuleChargeReportedAfterCancel: the module charged an installment just before
+// the plan was cancelled and reports it after the cancel. Its push is still recorded: the
+// installment, one payment and its trust deposit, with the plan kept cancelled
+// (PRD 5.6, 5.8).
+func TestPLN08ModuleChargeReportedAfterCancel(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 90000, 0, 3, "month", planDay(10))
+	if r := c.AuthorizeModulePlan(c.Client, plan.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize: %d %s", r.Code, r.Body)
+	}
+	if r, _ := pp.Finish(pp.LastSession(plan.ID).ID, "active", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("finish: %d %s", r.Code, r.Body)
+	}
+	dues := planDues(t, c.GetPaymentPlan(c.Attorney, plan.ID))
+	if got := c.Attorney.Must(http.StatusOK, "POST", "/api/v1/payment-plans/"+plan.ID+"/cancel", nil); got.JSON["status"] != "cancelled" || !pp.Cancelled(plan.ID) {
+		t.Fatalf("cancel: %s", got.Body)
+	}
+	paid, _ := pp.Occurrence(plan.ID, true, coretest.PlanOccurrence{ProviderOccurrenceID: "synthetic-late-occ", DueOn: dues[0], AmountCents: 30000, Attempts: 1, TransactionID: "synthetic-late-tx"})
+	if paid.Code != http.StatusNoContent {
+		t.Fatalf("installment reported after the cancel: %d %s", paid.Code, paid.Body)
+	}
+	got := c.GetPaymentPlan(c.Attorney, plan.ID)
+	if got.Status != "cancelled" || installmentStatus(t, got, 1) != "paid" || got.Raw["paid_cents"] != float64(30000) {
+		t.Fatalf("plan after a late installment: %v", got.Raw)
+	}
+	if c.Count(`SELECT count(*) FROM core.payments WHERE source = 'synthetic-plans' AND reference_number = 'synthetic-late-tx' AND trust_entry_id IS NOT NULL`) != 1 {
+		t.Fatal("the late installment isn't one trust deposit")
+	}
+}

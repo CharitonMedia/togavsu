@@ -978,14 +978,14 @@ func (s *Service) recordModuleOccurrence(t *txn, plan PaymentPlan, event string,
 		}
 	}
 	if prev.OccurrenceID == "" {
-		c, err := s.planConn(t.ctx)
+		// The module's installment ids are its own: LawPay or another module may use the
+		// same id, so only this module's installments can conflict.
+		other, err := t.occurrencePlan(plan.Processor, in.ProviderOccurrenceID)
 		if err != nil {
 			return nil, false, err
 		}
-		var other string
-		err = c.QueryRowContext(t.ctx, `SELECT plan_id FROM payment_plan_occurrences WHERE provider_occurrence_id = $1`, in.ProviderOccurrenceID).Scan(&other)
-		if err == nil && other != string(plan.ID) {
-			return nil, false, domain.Conflict("That provider_occurrence_id belongs to another plan.")
+		if other != "" && other != plan.ID {
+			return nil, false, domain.Conflict("That provider_occurrence_id belongs to another plan on this payment module.")
 		}
 	}
 	if plan.Status == PlanOffered {
@@ -1005,7 +1005,7 @@ func (s *Service) recordModuleOccurrence(t *txn, plan PaymentPlan, event string,
 	if event == EventModulePlanPaid {
 		o.Status, o.TransactionID = adapters.OccurrencePaid, optString(in.TransactionID)
 	}
-	row, changed, err := s.recordOccurrence(t, plan, prev, o, s.planTrustID(t.ctx))
+	row, changed, err := s.recordOccurrence(t, plan, prev, o, "", s.planTrustID(t.ctx))
 	if err != nil {
 		return nil, false, err
 	}

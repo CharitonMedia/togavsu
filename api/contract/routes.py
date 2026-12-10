@@ -6900,7 +6900,7 @@ def _payment_plans(api: Contract) -> None:
         "post", "/api/v1/payment-plans/{plan_id}/cancel", operation_id="cancelPaymentPlan", summary="Cancel a payment plan",
         description="Calls LawPay's cancel for the recurring charge and, once LawPay confirms, marks the plan cancelled. Past payments stay. Staff with billing write access or the paying client may cancel. Emits payments.plan_cancelled." + rules,
         tag="Billing", features=["payment-plans"], roles=DIRECTORY, scopes=["payments:write"], response_schema=plan, events=["payments.plan_cancelled"],
-        error_codes=plan_errors + ["lawpay_unavailable", "cancel_not_confirmed"] + module_errors, extra_access=access,
+        error_codes=plan_errors + ["lawpay_unavailable", "cancel_not_confirmed", "cancel_not_recorded"] + module_errors, extra_access=access,
     )
     api.add(
         "get", "/api/v1/payment-plans/{plan_id}/occurrences", operation_id="listPaymentPlanOccurrences", summary="List what LawPay reported for a plan's installments",

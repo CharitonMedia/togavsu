@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -575,13 +576,16 @@ func (a *App) checkedPlanPost(w http.ResponseWriter, r *http.Request) {
 // ---- Hosted Fields pages: phone enrollment, taking an installment, the client's pages ----
 
 type planCardView struct {
-	Action, CSRF, Key, Button, Hosted, Return string
-	Plan                                      billing.PaymentPlan
-	AuthText                                  string
-	Authorize                                 string
-	OccurrenceID                              string
-	Amount                                    domain.Cents
-	Portal                                    bool
+	// Hosted and PublicKey are LawPay's Hosted Fields script and public key. The form
+	// carries them, so a LawPay plan loads LawPay's fields whatever payments.processor
+	// names now: a plan stays with the processor recorded on it.
+	Action, CSRF, Key, Button, Hosted, PublicKey, Return string
+	Plan                                                 billing.PaymentPlan
+	AuthText                                             string
+	Authorize                                            string
+	OccurrenceID                                         string
+	Amount                                               domain.Cents
+	Portal                                               bool
 }
 
 var planCard = template.Must(template.New("card").Funcs(planFuncs).Parse(`<link rel="stylesheet" href="/portal/pay/hostedfields.css">
@@ -595,11 +599,16 @@ var planCard = template.Must(template.New("card").Funcs(planFuncs).Parse(`<link 
 </dl>{{end}}
 {{if .Amount}}<p>This charges {{money .Amount}} once. LawPay's schedule for the other installments doesn't change.</p>{{end}}
 {{if .AuthText}}<p class="card" id="plan-authorization">{{.AuthText}}</p>{{end}}
-<form id="plan-form" class="card" method="post" action="{{.Action}}">
+<form id="plan-form" class="card" method="post" action="{{.Action}}" data-hosted-fields="{{.Hosted}}" data-public-key="{{.PublicKey}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="idempotency_key" value="{{.Key}}">
 <input type="hidden" name="token_id" value="">
 {{if .OccurrenceID}}<input type="hidden" name="occurrence_id" value="{{.OccurrenceID}}">{{end}}
+<fieldset id="plan-pay-with"><legend>Pay with</legend>
+<label><input type="radio" name="pay_with" value="card" checked> Card</label>
+<label><input type="radio" name="pay_with" value="bank"> Bank account (ACH)</label>
+</fieldset>
+<fieldset id="plan-card"><legend>Card</legend>
 <p><label>Name on card<br><input id="billing-name" required autocomplete="off"></label></p>
 <p><label>Email<br><input id="billing-email" type="email" required autocomplete="off"></label></p>
 <p><label>Billing address<br><input id="billing-address" required autocomplete="off"></label></p>
@@ -608,11 +617,20 @@ var planCard = template.Must(template.New("card").Funcs(planFuncs).Parse(`<link 
 <p><label>Expiration month<br><input id="exp-month" inputmode="numeric" required autocomplete="off"></label></p>
 <p><label>Expiration year<br><input id="exp-year" inputmode="numeric" required autocomplete="off"></label></p>
 <p><label>CVV<div id="card-cvv" class="lawpay-field"></div></label></p>
+</fieldset>
+<fieldset id="plan-bank" disabled hidden><legend>Bank account</legend>
+<p><label>Account holder<br><select id="bank-holder"><option value="individual">A person</option><option value="business">A business</option></select></label></p>
+<p id="bank-person"><label>First name<br><input id="bank-given-name" required autocomplete="off"></label><br><label>Last name<br><input id="bank-surname" required autocomplete="off"></label></p>
+<p id="bank-company" hidden><label>Business name<br><input id="bank-business-name" required disabled autocomplete="off"></label></p>
+<p><label>Account type<br><select id="bank-account-type"><option value="checking">Checking</option><option value="savings">Savings</option></select></label></p>
+<p><label>Routing number<div id="routing-number" class="lawpay-field"></div></label></p>
+<p><label>Bank account number<div id="bank-account-number" class="lawpay-field"></div></label></p>
+</fieldset>
 {{if .Authorize}}<p><label><input type="checkbox" name="authorize" value="true" required> {{.Authorize}}</label></p>{{end}}
 <p id="plan-error" role="alert"></p>
 <button id="plan-submit" type="submit" disabled>{{.Button}}</button>
 </form>
-<p>Payments processed securely by LawPay. Card details go straight to LawPay and never reach Togavsu.</p>
+<p>Payments processed securely by LawPay. Card and bank account details go straight to LawPay and never reach Togavsu.</p>
 <p><a href="{{.Return}}">Back</a></p>`))
 
 // planModuleCard is the form for a plan on a payment module (payment.plans.v1). The core
@@ -661,7 +679,11 @@ func (a *App) renderPlanCard(w http.ResponseWriter, r *http.Request, title strin
 		planFail(w, r, view.Portal, err)
 		return
 	}
-	view.Hosted, view.CSRF, view.Key = hosted, csrfOf(r), pageKey()
+	public, _ := a.Settings.Get(r.Context(), "lawpay.public_key")
+	if demo.Enabled {
+		public = ""
+	}
+	view.Hosted, view.PublicKey, view.CSRF, view.Key = hosted, public, csrfOf(r), pageKey()
 	var buf bytes.Buffer
 	if err := planCard.Execute(&buf, view); err != nil {
 		planFail(w, r, view.Portal, err)
@@ -844,7 +866,7 @@ var portalPlanSummary = template.Must(template.New("portal").Funcs(planFuncs).Pa
 <table><thead><tr><th>Installment</th><th>Date</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
 {{range .Installments}}<tr><td>{{.Number}}</td><td>{{day .DueOn}}</td><td class="num">{{money .AmountCents}}</td><td>{{.Status}}</td></tr>
 {{end}}</tbody></table>{{end}}
-{{if .Running}}<p><a class="button" href="/portal/plans/{{.Plan.ID}}/method">Change card</a></p>
+{{if .Running}}<p><a class="button" href="/portal/plans/{{.Plan.ID}}/method">Change card or bank account</a></p>
 <form class="card" method="post" action="/portal/plans/{{.Plan.ID}}/cancel">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="idempotency_key" value="{{.Key}}">
@@ -913,7 +935,7 @@ func (a *App) portalMethodPage(w http.ResponseWriter, r *http.Request) {
 		planOutcome(w, r, true, "Change card", "", domain.Conflict("Only a running plan's card can be changed."), planLink{self, "Open your payment plan"})
 		return
 	}
-	button := "Use this card"
+	button := "Use this card or bank account"
 	if plan.Processor != billing.BuiltinLawPay {
 		button = "Change it on the payment module's page"
 	}
@@ -934,7 +956,7 @@ func (a *App) portalMethodPost(w http.ResponseWriter, r *http.Request) {
 	}
 	a.planCardPost(w, r, true, "Change card", "updatePaymentPlanMethod/"+string(id), in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
 		return a.Billing.UpdatePlanMethod(ctx, p, id, in, r.UserAgent())
-	}, "Your card is changed. LawPay uses it for the rest of your installments.", back)
+	}, "Your card or bank account is changed. LawPay uses it for the rest of your installments.", back)
 }
 
 func (a *App) portalCancelPost(w http.ResponseWriter, r *http.Request) {
@@ -965,23 +987,35 @@ func (a *App) portalCancelPost(w http.ResponseWriter, r *http.Request) {
 }
 
 // planHostedFields fills a plan form's token_id from LawPay's Hosted Fields, then posts the
-// form. The card number and CVV stay in LawPay's frames; the other card inputs have no name,
-// so the browser never sends them to Togavsu.
+// form. The payer picks a card or a bank account (ACH); each has its own Hosted Fields, as
+// 8am documents: the card number and CVV, or the routing and account numbers, stay in
+// LawPay's frames, and the other inputs have no name, so the browser never sends them to
+// Togavsu. The script address and public key come from the form, which only a LawPay plan
+// renders, so the firm's current payments.processor never stops a LawPay plan's fields.
 const planHostedFields = `(function () {
  var form=document.getElementById('plan-form'); if(!form)return;
- var out=document.getElementById('plan-error'),button=document.getElementById('plan-submit'),fields,ready=false,sent=false;
- function value(id){return document.getElementById(id).value;}
- fetch('/api/v1/payments/hosted-fields').then(async function(r){var data=await r.json();if(!r.ok)throw new Error(data.error||data.message||'Card entry is unavailable right now.');return data;}).then(function(config){
-  if(config.processor!=='lawpay'){out.textContent='Payment plans need LawPay or a payment module that supports plans.';return;}
-  var script=document.createElement('script');script.src=config.hosted_fields_url;
-  script.onload=function(){try{fields=window.AffiniPay.HostedFields.initializeFields({publicKey:config.public_key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){ready=state.isReady;button.disabled=!ready||sent;});}catch(err){out.textContent=err.message;}};
-  script.onerror=function(){out.textContent='Card entry could not load. Reload the page and try again.';};document.head.appendChild(script);
- }).catch(function(err){out.textContent=err.message;});
+ var out=document.getElementById('plan-error'),button=document.getElementById('plan-submit'),card,bank,api,ready={card:false,bank:false},sent=false;
+ var cardSet=document.getElementById('plan-card'),bankSet=document.getElementById('plan-bank'),key=form.getAttribute('data-public-key');
+ function el(id){return document.getElementById(id);}
+ function value(id){return el(id).value;}
+ function method(){var on=form.querySelector('input[name=pay_with]:checked');return on?on.value:'card';}
+ function business(){return value('bank-holder')==='business';}
+ function show(){var m=method(),b=business();cardSet.disabled=cardSet.hidden=m!=='card';bankSet.disabled=bankSet.hidden=m!=='bank';
+  el('bank-person').hidden=b;el('bank-given-name').disabled=el('bank-surname').disabled=b;el('bank-company').hidden=!b;el('bank-business-name').disabled=!b;
+  button.disabled=!ready[m]||sent;}
+ function loadBank(){if(bank||!api)return;try{bank=api.initializeFields({publicKey:key,fields:[{selector:'#routing-number',input:{type:'routing_number'}},{selector:'#bank-account-number',input:{type:'bank_account_number'}}]},function(state){ready.bank=state.isReady;show();});}catch(err){out.textContent=err.message;}}
+ var script=document.createElement('script');script.src=form.getAttribute('data-hosted-fields');
+ script.onload=function(){try{api=window.AffiniPay.HostedFields;card=api.initializeFields({publicKey:key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){ready.card=state.isReady;show();});if(method()==='bank')loadBank();}catch(err){out.textContent=err.message;}};
+ script.onerror=function(){out.textContent='Card and bank account entry could not load. Reload the page and try again.';};document.head.appendChild(script);
+ Array.prototype.forEach.call(form.querySelectorAll('input[name=pay_with]'),function(r){r.addEventListener('change',function(){out.textContent='';if(method()==='bank')loadBank();show();});});
+ el('bank-holder').addEventListener('change',show);show();
  form.addEventListener('submit',async function(event){
   if(form.elements.token_id.value)return;
-  event.preventDefault();if(sent||!ready||!fields)return;sent=true;button.disabled=true;
-  try{var token=await fields.getPaymentToken({name:value('billing-name'),email:value('billing-email'),address1:value('billing-address'),postal_code:value('billing-postal'),exp_month:value('exp-month'),exp_year:value('exp-year')});
+  event.preventDefault();var m=method(),fields=m==='bank'?bank:card;if(sent||!ready[m]||!fields)return;sent=true;button.disabled=true;
+  try{var extra={name:value('billing-name'),email:value('billing-email'),address1:value('billing-address'),postal_code:value('billing-postal'),exp_month:value('exp-month'),exp_year:value('exp-year')};
+   if(m==='bank'){extra={account_holder_type:business()?'business':'individual',account_type:value('bank-account-type')};if(business()){extra.name=value('bank-business-name');}else{extra.given_name=value('bank-given-name');extra.surname=value('bank-surname');}}
+   var token=await fields.getPaymentToken(extra);
    form.elements.token_id.value=token.id;form.submit();
-  }catch(err){sent=false;button.disabled=!ready;out.textContent=err.message;}
+  }catch(err){sent=false;show();out.textContent=err.message;}
  });
 })();`

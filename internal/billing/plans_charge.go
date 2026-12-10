@@ -302,6 +302,28 @@ func (s *Service) applyPlanInvoices(t *txn, plan PaymentPlan, row *Payment) erro
 	return nil
 }
 
+// unapplyPlanPayment takes amount of an operating plan payment back off the plan's
+// invoices it was applied to (PlanApplications), as a refund or a reversal of a payment
+// with one invoice takes its amount back off that invoice. done is how much of the
+// payment earlier refunds already took back. The money comes back in the opposite order
+// it went on: the unapplied excess first, which is on no invoice, then the applications,
+// the last applied first. A payment with no applications changes no invoice.
+func (s *Service) unapplyPlanPayment(t *txn, pay Payment, done, amount domain.Cents) error {
+	from, to := done, done+amount
+	at := pay.UnappliedCents
+	for i := len(pay.PlanApplications) - planOne; i >= planZero; i-- {
+		a := pay.PlanApplications[i]
+		lo, hi := at, at+a.AmountCents
+		at = hi
+		if part := min(hi, to) - max(lo, from); positive(int64(part)) {
+			if err := s.applyToInvoice(t, a.InvoiceID, -part); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // UpdatePlanMethod sends the client's new card or bank account token to LawPay for the
 // plan's later installments (PLN-06). A past due installment stays past due.
 func (s *Service) UpdatePlanMethod(ctx context.Context, p domain.Principal, id domain.ID, in AuthorizeInput, ua string) (PaymentPlan, error) {
@@ -415,6 +437,24 @@ func (s *Service) CancelPlan(ctx context.Context, p domain.Principal, id domain.
 		if rec.Status != adapters.RecurringCancelled {
 			return PaymentPlan{}, &PaymentError{Message: "LawPay didn't confirm the cancel, so the plan is still running. Check the plan in LawPay.", Code: "cancel_not_confirmed", HTTPStatus: http.StatusBadGateway}
 		}
+		// LawPay may have charged an installment since the last poll, and a cancelled plan
+		// is never polled again, so its occurrences are read and recorded now, before the
+		// plan is marked cancelled. If that read fails the plan stays running in Togavsu and
+		// polls keep reading it; a cancel again sends LawPay the same idempotency key.
+		if running(plan.Status) {
+			if err := s.recordPlan(ctx, plan); err != nil {
+				logPlan("read plan %s before marking it cancelled: %v", plan.ID, err)
+				return PaymentPlan{}, &PaymentError{Message: "LawPay cancelled the plan, but Togavsu couldn't read its last installments, so the plan still shows as running here. Nothing more will be charged. Cancel it again in a few minutes to finish.",
+					Code: "cancel_not_recorded", HTTPStatus: http.StatusBadGateway}
+			}
+			if plan, err = s.loadPlan(ctx, id); err != nil {
+				return PaymentPlan{}, err
+			}
+			if !running(plan.Status) {
+				// The last installments paid the plan in full: it is completed, not cancelled.
+				return s.GetPlan(ctx, p, id)
+			}
+		}
 	}
 	before := plan
 	now := s.now()
@@ -496,7 +536,7 @@ func (s *Service) TakeInstallment(ctx context.Context, p domain.Principal, id do
 		if err := t.putOccurrence(*occ); err != nil {
 			return err
 		}
-		if err := t.event(EventPlanOccurrencePaid, RecordPlanOccurrence, domain.ID(occ.OccurrenceID), plan.MatterID, "Plan installment of "+planMoney(occ.AmountCents)+" taken by staff", false); err != nil {
+		if err := t.occurrenceEvent(plan, EventPlanOccurrencePaid, occ.OccurrenceID, "Plan installment of "+planMoney(occ.AmountCents)+" taken by staff"); err != nil {
 			return err
 		}
 		return s.settlePlanStatus(t, plan)

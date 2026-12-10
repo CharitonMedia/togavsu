@@ -34,6 +34,8 @@ CREATE TABLE payment_plans (
 );
 CREATE INDEX payment_plans_matter ON payment_plans (matter_id, status);
 CREATE UNIQUE INDEX payment_plans_recurring ON payment_plans (processor, recurring_id) WHERE recurring_id <> '';
+-- Lets an occurrence row carry its plan's processor (the foreign key below).
+CREATE UNIQUE INDEX payment_plans_processor ON payment_plans (id, processor);
 
 CREATE TABLE payment_plan_invoices (
   plan_id TEXT NOT NULL REFERENCES payment_plans (id),
@@ -43,19 +45,26 @@ CREATE TABLE payment_plan_invoices (
   UNIQUE (plan_id, position)
 );
 
+-- LawPay and payment modules each number their own installments and transactions, and
+-- plans on several processors run side by side, so an installment id and a transaction
+-- id are unique only within the processor that reported them. processor is always the
+-- plan's own recorded processor.
 CREATE TABLE payment_plan_occurrences (
-  plan_id TEXT NOT NULL REFERENCES payment_plans (id),
-  provider_occurrence_id TEXT NOT NULL UNIQUE,
+  plan_id TEXT NOT NULL,
+  processor TEXT NOT NULL,
+  provider_occurrence_id TEXT NOT NULL,
   due_on DATE NOT NULL,
   amount_cents BIGINT NOT NULL CHECK (amount_cents >= 0),
   status TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'failed', 'taken')),
   attempts INTEGER NOT NULL DEFAULT 0,
   lawpay_transaction_id TEXT NOT NULL DEFAULT '',
   payment_id TEXT NOT NULL DEFAULT '',
-  last_read_at TIMESTAMPTZ NOT NULL
+  last_read_at TIMESTAMPTZ NOT NULL,
+  FOREIGN KEY (plan_id, processor) REFERENCES payment_plans (id, processor),
+  UNIQUE (processor, provider_occurrence_id)
 );
 CREATE INDEX payment_plan_occurrences_plan ON payment_plan_occurrences (plan_id, due_on);
-CREATE UNIQUE INDEX payment_plan_occurrences_transaction ON payment_plan_occurrences (lawpay_transaction_id) WHERE lawpay_transaction_id <> '';
+CREATE UNIQUE INDEX payment_plan_occurrences_transaction ON payment_plan_occurrences (processor, lawpay_transaction_id) WHERE lawpay_transaction_id <> '';
 
 -- +goose Down
 DROP TABLE payment_plan_occurrences;

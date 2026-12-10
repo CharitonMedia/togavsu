@@ -80078,6 +80078,7 @@
           "conflict",
           "lawpay_unavailable",
           "cancel_not_confirmed",
+          "cancel_not_recorded",
           "module_unreachable",
           "module_unavailable",
           "module_refused",

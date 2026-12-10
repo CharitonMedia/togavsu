@@ -182,7 +182,7 @@ func (f *LawPay) newRecurring(r adapters.Recurring, token string, scheduled bool
 	if scheduled {
 		prefix = "sc"
 	}
-	r.ID, r.Status, r.MethodType = f.id(prefix), adapters.RecurringActive, "card"
+	r.ID, r.Status, r.MethodType = f.id(prefix), adapters.RecurringActive, methodType(token)
 	start, _ := time.ParseInLocation(adapters.DateLayout, r.Schedule.Start, f.zone)
 	rec := &recurring{r: r, token: token, start: start}
 	rec.r.NextPayment = r.Schedule.Start
@@ -329,6 +329,9 @@ func (f *LawPay) ListOccurrences(_ context.Context, id string) ([]adapters.Occur
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.count("ListOccurrences")
+	if f.take("list_network") != "" {
+		return nil, ErrNetwork
+	}
 	rec, err := f.lookup(id)
 	if err != nil {
 		return nil, err
@@ -386,7 +389,7 @@ func (f *LawPay) UpdateRecurringMethod(_ context.Context, id, tokenID, key strin
 		if err := f.active(rec); err != nil {
 			return err
 		}
-		rec.token = tokenID
+		rec.token, rec.r.MethodType = tokenID, methodType(tokenID)
 		return nil
 	})
 }
