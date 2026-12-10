@@ -149,12 +149,14 @@ func (a *App) portalSignaturePage(w http.ResponseWriter, r *http.Request) {
 // rather than to the portal home. It only ever holds a /portal/signatures/{id} path.
 const signingReturnCookie = "togavsu_signing_return"
 
-// rememberSigning keeps r's signing address for after sign-in, for 30 minutes.
+// rememberSigning keeps r's signing address for after sign-in, for the browser session.
+// It is used once and cleared, and it only ever leads back to a page the client must
+// still be allowed to open.
 func rememberSigning(w http.ResponseWriter, r *http.Request) {
 	if !signingReturnPath(r.URL.Path) {
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: signingReturnCookie, Value: r.URL.Path, Path: "/", MaxAge: 1800,
+	http.SetCookie(w, &http.Cookie{Name: signingReturnCookie, Value: r.URL.Path, Path: "/",
 		HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteLaxMode})
 }
 
