@@ -267,8 +267,9 @@ ORDER BY e.starts_at, e.id`, to.UnixMicro(), from.UnixMicro())
 	return out, rows.Err()
 }
 
-// EventsAfter reads one ordered batch through the start index of migration 1263.
-func (p *Postgres) EventsAfter(ctx context.Context, from, to time.Time, after Event, limit int) ([]Event, error) {
+// EventsAfter reads one ordered batch through the start index of migration 1263, of one
+// matter's events when matter is set.
+func (p *Postgres) EventsAfter(ctx context.Context, from, to time.Time, matter domain.ID, after Event, limit int) ([]Event, error) {
 	lo, hi := int64(math.MinInt64), int64(math.MaxInt64)
 	if !from.IsZero() {
 		lo = from.UnixMicro()
@@ -278,9 +279,13 @@ func (p *Postgres) EventsAfter(ctx context.Context, from, to time.Time, after Ev
 	}
 	where := `WHERE starts_at < $1 AND (ends_at > $2 OR starts_at >= $2)`
 	args := []any{hi, lo}
+	if !matter.IsZero() {
+		args = append(args, string(matter))
+		where += ` AND matter_id = $` + strconv.Itoa(len(args))
+	}
 	if after.ID != "" {
-		where += ` AND (starts_at > $3 OR starts_at = $3 AND id > $4)`
 		args = append(args, after.StartsAt, string(after.ID))
+		where += ` AND (starts_at > $` + strconv.Itoa(len(args)-1) + ` OR starts_at = $` + strconv.Itoa(len(args)-1) + ` AND id > $` + strconv.Itoa(len(args)) + `)`
 	}
 	return p.eventsTail(ctx, where, " LIMIT "+strconv.Itoa(limit), args...)
 }
