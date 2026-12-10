@@ -378,6 +378,27 @@ signed, ip, err := modulekit.BuildInstallable(priv, files)
 c.Install(signed)
 ```
 
+## Keeping files on disk
+
+A module's container loses anything it writes when the supervisor replaces it, as an
+update does. Keep records in your schema. For files that have to live on disk,
+name one folder in the manifest:
+
+```yaml
+container:
+  data_dir: /var/lib/my-module
+```
+
+The supervisor mounts a Docker volume there, owned by the module's user (65532), and keeps
+it across updates and restarts. Every backup copies it, and a restore puts it back after
+the database, so your files and your rows match. The path must be absolute and clean, at
+most 200 characters, and outside the system folders (`/proc`, `/sys`, `/dev`, `/run`,
+`/etc`, `/bin`, `/sbin`, `/lib*`, `/usr`, `/boot`, `/var/run`). Uninstalling with
+`data=delete` removes the volume; `data=keep` leaves it for a reinstall.
+
+The supervisor pauses the container while a backup copies the folder and stops it while a
+restore writes it, so a write never lands half in one copy and half in the other.
+
 ## Network access
 
 Declare the internet addresses the module uses in `togavsu-module.yaml`:

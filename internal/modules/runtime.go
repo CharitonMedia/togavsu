@@ -28,6 +28,9 @@ type Deployment struct {
 	Digest  string            `json:"digest"`
 	Port    int               `json:"port"`
 	Secrets map[string]string `json:"secrets"`
+	// DataDir is the manifest's container.data_dir; the supervisor mounts the
+	// module's data volume there.
+	DataDir string `json:"data_dir,omitempty"`
 }
 
 // Runtime starts and stops module containers through the supervisor.
@@ -37,6 +40,12 @@ type Runtime interface {
 	Remove(ctx context.Context, module string) error
 	// BaseURL is where the core reaches the module's HTTP server inside the stack.
 	BaseURL(module string) string
+}
+
+// DataRemover deletes a module's data volume. The supervisor client implements it;
+// Uninstall with data=delete calls it after the backup that holds that data.
+type DataRemover interface {
+	RemoveData(ctx context.Context, module string) error
 }
 
 // Backup is one supervisor backup.
@@ -171,6 +180,12 @@ func (s *Supervisor) Stop(ctx context.Context, module string) error {
 // Remove deletes the module container (DELETE /v1/modules/{name}).
 func (s *Supervisor) Remove(ctx context.Context, module string) error {
 	return s.call(ctx, http.MethodDelete, "/v1/modules/"+url.PathEscape(module), nil, nil)
+}
+
+// RemoveData deletes the module's data volume (DELETE /v1/modules/{name}/data);
+// a module that never had one has nothing to remove.
+func (s *Supervisor) RemoveData(ctx context.Context, module string) error {
+	return s.call(ctx, http.MethodDelete, "/v1/modules/"+url.PathEscape(module)+"/data", nil, nil)
 }
 
 // BaseURL is the module's address on the stack network.

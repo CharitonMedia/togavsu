@@ -45,8 +45,8 @@ func DumpCommand(bin, databaseURL string) func(context.Context, io.Writer) error
 // installed is this installation's field key: before the swap the archive's field
 // key is kept in the loaded copy under it (adoptFieldKey), and anything still sealed
 // with a key the archive did not carry goes to WithFieldKeyReport.
-// File bytes, module volumes, and remote storage objects are not written
-// back. An archive that carries file bytes is refused before that swap.
+// File bytes, module data volumes, and remote storage objects are not written
+// here; the restore operation puts module data back after the swap. An archive that carries file bytes is refused before that swap.
 //
 // ponytail: database-only restore, ceiling: file-bearing archives are rejected,
 // upgrade: a storage-backend adapter that writes each verified RestoredFile,

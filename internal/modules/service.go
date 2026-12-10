@@ -1105,7 +1105,7 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 	if err != nil {
 		return Deployment{}, err
 	}
-	return Deployment{Egress: "proxy", Module: r.ID, Version: m.Version, Image: m.Container.Image, Digest: m.Container.Digest, Port: m.Container.Port,
+	return Deployment{Egress: "proxy", Module: r.ID, Version: m.Version, Image: m.Container.Image, Digest: m.Container.Digest, Port: m.Container.Port, DataDir: m.Container.DataDir,
 		Secrets: map[string]string{"togavsu_api_token": token, "togavsu_webhook_secret": webhook, "togavsu_db_role": r.DBRole,
 			"togavsu_db_password": pass, "togavsu_db_schema": SchemaFor(r.ID)}}, nil
 }
@@ -1728,6 +1728,12 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			r.SchemaState, r.DataQuietSince = "locked", s.now().UnixMicro()
 		}
 		if err != nil {
+			return View{}, err
+		}
+	}
+	// The module's data volume, if it had one, is in the same backup as its schema.
+	if rm, ok := s.d.Runtime.(DataRemover); ok && in.Data == "delete" {
+		if err := rm.RemoveData(ctx, id); err != nil {
 			return View{}, err
 		}
 	}

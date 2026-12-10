@@ -25,6 +25,7 @@ func NewMux(token string, ops *Operations, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /v1/updates", h.listUpdates)
 	mux.HandleFunc("PUT /v1/modules/{name}", h.putModule)
 	mux.HandleFunc("DELETE /v1/modules/{name}", h.deleteModule)
+	mux.HandleFunc("DELETE /v1/modules/{name}/data", h.deleteModuleData)
 	mux.HandleFunc("POST /v1/modules/{name}/start", h.module("start"))
 	mux.HandleFunc("POST /v1/modules/{name}/stop", h.module("stop"))
 	mux.HandleFunc("POST /v1/backups", h.postBackup)
@@ -139,6 +140,21 @@ func (h *handlers) deleteModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := rt.RemoveModule(r.Context(), r.PathValue("name")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteModuleData removes the module's data volume. The core calls it only when an
+// uninstall deletes the module's data, after the backup that holds that data.
+func (h *handlers) deleteModuleData(w http.ResponseWriter, r *http.Request) {
+	md, ok := h.ops.Runtime.(ModuleData)
+	if !ok {
+		writeErr(w, ErrNotFound)
+		return
+	}
+	if err := md.RemoveModuleVolume(r.Context(), r.PathValue("name")); err != nil {
 		writeErr(w, err)
 		return
 	}

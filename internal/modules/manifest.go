@@ -120,6 +120,10 @@ type Container struct {
 	Events string `json:"events"`
 	// SystemMail is the module path that receives core system mail (CORE-05).
 	SystemMail string `json:"system_mail"`
+	// DataDir is the folder where the module keeps its own files, if any. The
+	// supervisor gives it a volume that survives updates and copies it into every
+	// backup. A module that keeps everything in its database schema leaves it out.
+	DataDir string `json:"data_dir,omitempty"`
 }
 
 // Permission is one requested API scope. Required defaults to true.
@@ -390,6 +394,10 @@ func (m Manifest) validate(report func(error) bool) {
 		},
 		func() bool {
 			return (m.Container.Port > zero && m.Container.Port <= limits().MaxPort) || ok(invalid("container.port", "container port is required"))
+		},
+		func() bool {
+			return m.Container.DataDir == "" || domain.ValidModuleDataDir(m.Container.DataDir) ||
+				ok(invalid("container.data_dir", "data folder must be an absolute path such as /data, outside system folders"))
 		},
 		func() bool {
 			return m.Price.validate() == nil || ok(m.Price.validate())

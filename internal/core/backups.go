@@ -142,6 +142,8 @@ type supRestore struct {
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished,omitempty"`
 	Reenter  []string  `json:"reenter,omitempty"`
+	// ModuleData is the supervisor's line per module data volume.
+	ModuleData []string `json:"module_data,omitempty"`
 }
 
 // supError is a supervisor error answer, passed to the caller with its status.
@@ -898,6 +900,9 @@ func restoreJSON(rec supRestore, by string) map[string]any {
 		"status": status, "error": rec.Error, "interrupts_users": true}
 	if len(rec.Reenter) > 0 {
 		out["reenter"] = labelReenter(rec.Reenter)
+	}
+	if len(rec.ModuleData) > 0 {
+		out["module_data"] = rec.ModuleData
 	}
 	return out
 }

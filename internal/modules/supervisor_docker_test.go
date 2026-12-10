@@ -2,9 +2,12 @@ package modules_test
 
 import (
 	"context"
+	"io"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +110,112 @@ func TestModuleContainerOnDocker(t *testing.T) {
 	}
 }
 
+// TestModuleDataBackupRestoreOnDocker is a module's own files through a real backup
+// and restore on a real Docker engine: the module declares a data folder, the module
+// user writes files there, a backup copies them into the encrypted archive, the files
+// change, and the restore puts back exactly what the backup held (hidden files,
+// folders, links and owner included) and starts the module again. Deleting the data
+// removes the volume. scripts/ci/test-module-container.sh sets the env.
+func TestModuleDataBackupRestoreOnDocker(t *testing.T) {
+	image, digest, network := os.Getenv("TOGAVSU_MODULE_IT_IMAGE"), os.Getenv("TOGAVSU_MODULE_IT_DIGEST"), os.Getenv("TOGAVSU_MODULE_IT_NETWORK")
+	if image == "" || digest == "" || network == "" {
+		t.Skip("TOGAVSU_MODULE_IT_IMAGE, _DIGEST and _NETWORK are unset; run scripts/ci/test-module-container.sh")
+	}
+	socket := os.Getenv("DOCKER_SOCKET")
+	if socket == "" {
+		socket = "/var/run/docker.sock"
+	}
+	prefix := "togavsu-it-" + strconv.Itoa(os.Getpid()) + "_mod_"
+	rt := &supervisor.DockerRuntime{Client: supervisor.DockerSocketClient(socket), Network: network, ModuleNetwork: network,
+		ModuleVolumePrefix: prefix, HelperImage: "busybox:1.36"}
+	vol := rt.ModuleVolumeName("matter-clock")
+	sup := httptest.NewServer(supervisor.NewMux("synthetic-supervisor-token", &supervisor.Operations{Runtime: rt}, nil))
+	defer sup.Close()
+	client := &modules.Supervisor{URL: sup.URL, Secret: "synthetic-supervisor-token", ModuleURL: "http://togavsu-mod-%s:%d", Ports: func(string) int { return 8080 }}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	const name = "togavsu-mod-matter-clock"
+	t.Cleanup(func() {
+		_ = client.Remove(context.Background(), "matter-clock")
+		_ = exec.Command("docker", "volume", "rm", "-f", vol).Run()
+	})
+	dep := modules.Deployment{Egress: "proxy", Module: "matter-clock", Version: "1.0.0", Image: image, Digest: digest, Port: 8080, DataDir: "/data",
+		Secrets: map[string]string{"togavsu_api_token": "synthetic-token", "togavsu_webhook_secret": "synthetic-webhook", "togavsu_db_role": "mod_matter_clock_it",
+			"togavsu_db_password": "synthetic-db-password", "togavsu_db_schema": "mod_matter_clock"}}
+	if err := client.Deploy(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	probe(t, network, client.BaseURL("matter-clock")+"/healthz")
+	if got := docker(t, "inspect", "--format", "{{range .Mounts}}{{.Name}}:{{.Destination}}{{end}}", name); got != vol+":/data" {
+		t.Fatalf("module mounts %q", got)
+	}
+	// The module user owns the folder, so it can write there.
+	asModule := func(script string) string {
+		return docker(t, "run", "--rm", "--network", "none", "--user", supervisor.ModuleUser, "-v", vol+":/data", "busybox:1.36", "sh", "-c", script)
+	}
+	asModule("echo backed-up > /data/note.txt && mkdir /data/sub && echo hidden > /data/sub/.secret && ln -s note.txt /data/link")
+
+	state := t.TempDir()
+	store := &supervisor.Store{Dir: filepath.Join(state, "backups"), Passphrase: "synthetic-passphrase", ModuleData: rt,
+		Dump: func(_ context.Context, w io.Writer) error {
+			_, err := io.WriteString(w, "-- synthetic dump\n")
+			return err
+		}}
+	meta, err := store.Create(ctx, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := docker(t, "inspect", "--format", "{{.State.Status}}", name); st != "running" {
+		t.Fatalf("module %s after the backup copy", st)
+	}
+
+	// After the backup the module changes its files.
+	asModule("echo changed > /data/note.txt && rm -r /data/sub && echo new > /data/after.txt")
+
+	ops := &supervisor.Operations{Store: store, Gate: &supervisor.Gate{}, Runtime: rt,
+		Passphrase: func() (string, error) { return store.Passphrase, nil },
+		ApplyDump:  func(context.Context, io.Reader) error { return nil },
+		Journal:    supervisor.OpenJournal(filepath.Join(state, "journal.jsonl")),
+		Ledger:     supervisor.OpenLedger(filepath.Join(state, "ledger.jsonl")),
+		Outbox:     supervisor.OpenOutbox(filepath.Join(state, "outbox.jsonl"))}
+	rec, err := ops.Restore(ctx, meta.ID)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if strings.Join(rec.ModuleData, "|") != "matter-clock: put back from the backup" {
+		t.Fatalf("module data lines %q", rec.ModuleData)
+	}
+	got := asModule("cat /data/note.txt /data/sub/.secret; readlink /data/link; stat -c %u:%g /data /data/note.txt; ls /data/after.txt 2>&1 || true")
+	want := "backed-up\nhidden\nnote.txt\n65532:65532\n65532:65532\nls: /data/after.txt: No such file or directory"
+	if got != want {
+		t.Fatalf("restored folder:\n%s\nwant:\n%s", got, want)
+	}
+	if st := docker(t, "inspect", "--format", "{{.State.Status}}", name); st != "running" {
+		t.Fatalf("module %s after the restore", st)
+	}
+	probe(t, network, client.BaseURL("matter-clock")+"/healthz")
+	if out := docker(t, "ps", "-aq", "--filter", "label=togavsu.role=module-data-helper"); out != "" {
+		t.Fatalf("copy helpers left behind: %s", out)
+	}
+
+	// Uninstall with data delete: container first, then the volume.
+	if err := client.Remove(ctx, "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	if out := docker(t, "volume", "ls", "-q", "--filter", "name="+vol); out != vol {
+		t.Fatalf("removing the container removed the data: %q", out)
+	}
+	if err := client.RemoveData(ctx, "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	if out := docker(t, "volume", "ls", "-q", "--filter", "name="+vol); out != "" {
+		t.Fatalf("volume left after the data delete: %q", out)
+	}
+	if err := client.RemoveData(ctx, "matter-clock"); err != nil {
+		t.Fatalf("second data delete: %v", err)
+	}
+}
+
 func docker(t *testing.T, args ...string) string {
 	t.Helper()
 	out, err := exec.Command("docker", args...).CombinedOutput()
@@ -165,7 +274,7 @@ func TestSupervisorClientMatchesSupervisorAPI(t *testing.T) {
 	client := &modules.Supervisor{URL: sup.URL, Secret: "synthetic-supervisor-token"}
 	ctx := context.Background()
 	d := modules.Deployment{Egress: "proxy", Module: "matter-clock", Version: "1.0.0", Image: "ghcr.io/example/matter-clock", Digest: "sha256:" + strings.Repeat("a", 64),
-		Port: 8080, Secrets: map[string]string{"togavsu_api_token": "synthetic", "togavsu_db_schema": "mod_matter_clock"}}
+		Port: 8080, DataDir: "/data", Secrets: map[string]string{"togavsu_api_token": "synthetic", "togavsu_db_schema": "mod_matter_clock"}}
 	if err := client.Deploy(ctx, d); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +287,7 @@ func TestSupervisorClientMatchesSupervisorAPI(t *testing.T) {
 	if got := strings.Join(rec.calls, ","); got != "deploy matter-clock,start matter-clock,stop matter-clock,remove matter-clock" {
 		t.Fatal(got)
 	}
-	if rec.dep.Image != d.Image || rec.dep.Digest != d.Digest || rec.dep.Port != 8080 || rec.dep.Secrets["togavsu_api_token"] != "synthetic" {
+	if rec.dep.Image != d.Image || rec.dep.Digest != d.Digest || rec.dep.Port != 8080 || rec.dep.DataDir != "/data" || rec.dep.Secrets["togavsu_api_token"] != "synthetic" {
 		t.Fatalf("deployment %+v", rec.dep)
 	}
 	// A tag instead of a digest is refused before the runtime.

@@ -132,7 +132,7 @@ The core then logs `module_egress=enabled` at startup and clears the admin notic
 
 ## Backups run every night and before every update
 
-A backup holds the database, every module's tables included, and the file bytes from every storage backend that has backups turned on. Local copies stay on the backup volume for 30 days by default.
+A backup holds the database, every module's tables included, the file bytes from every storage backend that has backups turned on, and the data folder of each module that keeps files on disk. Local copies stay on the backup volume for 30 days by default.
 
 On the 1st of each month, by default, the supervisor restores the newest backup into a temporary database and compares record counts. Each backup gets a checksum when it's written and again when it's copied. A failed backup or test restore is emailed to every admin, the same as a failed update.
 
@@ -141,8 +141,6 @@ Administrative > Backups and logs sets the backup time, the test-restore day, an
 The backup API calls are in [Six jobs that run only through the API](#six-jobs-that-run-only-through-the-api). A destination gets a copy of every automatic backup and keeps its own retention. It can be a local or network path, S3-compatible storage, or SFTP.
 
 **Keep at least one copy off this computer.** A dead disk takes every backup stored on it.
-
-Module data volumes aren't in any backup yet.
 
 Each backup carries the field encryption key, sealed with the backup passphrase. That key locks the firm's saved secrets, such as the mail server password, AI provider keys, storage backend credentials, module secrets, and two-factor sign-in, so a restore on another computer opens them with no extra step.
 
@@ -167,7 +165,9 @@ A restore interrupts everyone. Tell staff before you start; Togavsu doesn't warn
 2. Start the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase.
 3. Follow it with `GET /api/v1/restores/{restore_id}`.
 
-The supervisor checks the file and takes a safety backup of the current state. Then it restores the database and the file bytes and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work. Module data volumes stay as they are, since no backup holds them.
+The supervisor checks the file and takes a safety backup of the current state. Then it restores the database, the file bytes, and each module's data folder, and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work.
+
+The restore's status lists each module's data folder under `module_data`. A module installed after the backup keeps its folder as it is. If a module's folder can't be put back, the rest of the restore still finishes, the status says which module, and every admin gets an email naming the safety backup that holds the folder from before the restore. Run the restore again once the module is fixed.
 
 To move Togavsu to a new computer, install it there ([Install](#install)), finish first-run setup with a throwaway admin, and restore the latest backup from the old computer. The restored firm's users, settings, and files replace the throwaway setup.
 

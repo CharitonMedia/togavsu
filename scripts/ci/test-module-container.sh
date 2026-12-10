@@ -2,7 +2,9 @@
 # Module container integration (PRD 6, 9.3): builds the Matter Clock sample image,
 # publishes it to a throwaway local registry so it has a registry digest, drops the
 # local copy so the supervisor really pulls by digest, then runs
-# TestModuleContainerOnDocker: core supervisor client -> supervisor API -> Docker.
+# TestModuleContainerOnDocker: core supervisor client -> supervisor API -> Docker,
+# and TestModuleDataBackupRestoreOnDocker: a module data volume through a real
+# backup and restore.
 # Needs a Docker engine; uses synthetic secrets only.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
@@ -31,4 +33,4 @@ digest=$(docker image inspect "$repo:it" --format '{{range .RepoDigests}}{{print
 [ -n "$digest" ] || { echo "no registry digest for $repo:it" >&2; exit 1; }
 docker image rm -f "$repo:it" "$repo@$digest" >/dev/null 2>&1 || true
 TOGAVSU_MODULE_IT_IMAGE=$repo TOGAVSU_MODULE_IT_DIGEST=$digest TOGAVSU_MODULE_IT_NETWORK=$net \
-  go test -count=1 -timeout 0 -v -run '^TestModuleContainerOnDocker$' ./internal/modules/
+  go test -count=1 -timeout 0 -v -run '^(TestModuleContainerOnDocker|TestModuleDataBackupRestoreOnDocker)$' ./internal/modules/

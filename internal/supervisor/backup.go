@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -68,9 +69,12 @@ type Store struct {
 	// the archive carries sealed with the passphrase. A nil key writes an archive
 	// without one; an error fails the backup.
 	FieldKey func(ctx context.Context) ([]byte, error)
-	Now      func() time.Time
-	Book     *DestinationBook
-	Outbox   *Outbox
+	// ModuleData, when set, copies every module data volume into the archive,
+	// the safety backup a restore takes included. A failure fails the backup.
+	ModuleData ModuleData
+	Now        func() time.Time
+	Book       *DestinationBook
+	Outbox     *Outbox
 	// MaxImportBytes bounds an uploaded or destination-fetched archive. Zero
 	// uses DefaultMaxImportBytes.
 	MaxImportBytes int64
@@ -217,6 +221,14 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 		}
 	}
 
+	var moduleData []ManifestModuleData
+	if s.ModuleData != nil {
+		moduleData, err = s.storeModuleData(ctx, work)
+		if err != nil {
+			return BackupMeta{}, err
+		}
+	}
+
 	dumpForCounts, err := os.Open(dumpPath)
 	if err != nil {
 		return BackupMeta{}, err
@@ -235,6 +247,7 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 		DumpSHA256:   dumpHash,
 		Files:        files,
 		FileBytes:    fileBytes,
+		ModuleData:   moduleData,
 	}
 	if s.FieldKey != nil {
 		key, err := s.FieldKey(ctx)
@@ -339,6 +352,44 @@ func (s *Store) storeFileBytes(ctx context.Context, work string) (*ManifestFileB
 		return nil, errors.New("the core returned an empty file export")
 	}
 	return &ManifestFileBytes{Name: fileBytesName, SHA256: hex.EncodeToString(h.Sum(nil)), Bytes: cw.n}, nil
+}
+
+// storeModuleData copies each module data volume to modules/{module}/data.tar.
+func (s *Store) storeModuleData(ctx context.Context, work string) ([]ManifestModuleData, error) {
+	vols, err := s.ModuleData.ListModuleVolumes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("module data: %w", err)
+	}
+	sort.Slice(vols, func(i, j int) bool { return vols[i].Module < vols[j].Module })
+	var out []ManifestModuleData
+	for _, v := range vols {
+		if err := safeModule(v.Module); err != nil {
+			return nil, fmt.Errorf("module data %q: %w", v.Module, err)
+		}
+		name := moduleDataName(v.Module)
+		dest := filepath.Join(work, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+			return nil, err
+		}
+		f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.New()
+		cw := &countWriter{w: io.MultiWriter(f, h)}
+		if err := s.ModuleData.ExportModuleVolume(ctx, v, cw); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("module %s data: %w", v.Module, err)
+		}
+		if err := f.Close(); err != nil {
+			return nil, err
+		}
+		if cw.n == 0 {
+			return nil, fmt.Errorf("module %s data: the copy was empty", v.Module)
+		}
+		out = append(out, ManifestModuleData{Module: v.Module, Name: name, SHA256: hex.EncodeToString(h.Sum(nil)), Bytes: cw.n})
+	}
+	return out, nil
 }
 
 type countWriter struct {
@@ -1925,6 +1976,8 @@ type RestorePayload struct {
 	// FieldKey is the firm's field key opened from Manifest.FieldKey, or nil
 	// when the archive does not carry one. It lives only in memory.
 	FieldKey []byte
+	// ModuleData is each module data volume's checked copy, in manifest order.
+	ModuleData []RestoredModuleData
 }
 
 // RestoredFile is one logical file version recovered from the archive.
@@ -2103,6 +2156,11 @@ func (s *Store) decryptLocked(rc io.Reader, id, passphrase string) (RestorePaylo
 			return fail(ErrChecksum)
 		}
 	}
+	moduleData, err := checkManifestModuleData(work, man.ModuleData)
+	if err != nil {
+		cleanupWork()
+		return fail(err)
+	}
 	var fieldKey []byte
 	if man.FieldKey != nil {
 		fieldKey, err = openFieldKey(passphrase, id, man.FieldKey)
@@ -2116,7 +2174,7 @@ func (s *Store) decryptLocked(rc io.Reader, id, passphrase string) (RestorePaylo
 		cleanupWork()
 		return fail(err)
 	}
-	payload := RestorePayload{Dump: f, Manifest: man, Files: files, FileBytes: fileBytes, FieldKey: fieldKey}
+	payload := RestorePayload{Dump: f, Manifest: man, Files: files, FileBytes: fileBytes, FieldKey: fieldKey, ModuleData: moduleData}
 	return payload, func() {
 		f.Close()
 		clear(fieldKey)

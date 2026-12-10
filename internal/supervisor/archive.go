@@ -40,6 +40,10 @@ type Manifest struct {
 	// still open the secrets and fields sealed with it. Nil for an archive from an
 	// older supervisor or one that had no installation key.
 	FieldKey *ManifestFieldKey `json:"field_key,omitempty"`
+	// ModuleData is one entry per module data volume, each stored as
+	// modules/{module}/data.tar. Empty for an archive from an installation whose
+	// modules keep no files of their own, or from an older supervisor.
+	ModuleData []ManifestModuleData `json:"module_data,omitempty"`
 }
 
 // ManifestFieldKey is the field key sealed for the archive: AES-256-GCM under

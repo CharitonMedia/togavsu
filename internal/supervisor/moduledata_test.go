@@ -1,0 +1,300 @@
+package supervisor
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// dataRuntime is the restore test runtime plus module data volumes held in memory.
+type dataRuntime struct {
+	*scriptRuntime
+	mu        sync.Mutex
+	vols      map[string][]byte
+	failOut   map[string]error
+	failIn    map[string]error
+	exported  []string
+	importLog []string
+}
+
+func (r *dataRuntime) ListModuleVolumes(context.Context) ([]ModuleVolume, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []ModuleVolume
+	for m := range r.vols {
+		out = append(out, ModuleVolume{Module: m, Volume: "togavsu_mod_" + m + "_data"})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Module < out[j].Module })
+	return out, nil
+}
+
+func (r *dataRuntime) ExportModuleVolume(_ context.Context, v ModuleVolume, w io.Writer) error {
+	r.mu.Lock()
+	raw, err := r.vols[v.Module], r.failOut[v.Module]
+	r.exported = append(r.exported, v.Module)
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(raw)
+	return err
+}
+
+func (r *dataRuntime) ImportModuleVolume(_ context.Context, module string, in io.Reader) error {
+	raw, err := io.ReadAll(in)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.failIn[module]; err != nil {
+		return err
+	}
+	if r.scriptRuntime != nil {
+		r.add("module-data:" + module)
+	}
+	r.importLog = append(r.importLog, module)
+	r.vols[module] = raw
+	return nil
+}
+
+func (r *dataRuntime) RemoveModuleVolume(_ context.Context, module string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.vols, module)
+	return nil
+}
+
+// dataTar is a module data copy as the engine returns it: everything under togavsu-data.
+func dataTar(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: moduleDataRoot + "/", Mode: 0o700, Uid: 65532, Gid: 65532}); err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		body := files[n]
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: n, Mode: 0o600, Size: int64(len(body)), Uid: 65532, Gid: 65532}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(tw, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func moduleDataOps(t *testing.T, vols map[string][]byte, withData bool) (*Operations, *dataRuntime, string, *[]string) {
+	t.Helper()
+	store := testStore(t)
+	order := &[]string{}
+	rt := &dataRuntime{scriptRuntime: &scriptRuntime{order: order, cores: []ContainerInfo{{ID: "core-1", Name: "core", Image: "img"}}}, vols: vols}
+	if withData {
+		store.ModuleData = rt
+	}
+	meta, err := store.Create(context.Background(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.ModuleData = rt
+	state := t.TempDir()
+	ops := &Operations{
+		Store:      store,
+		Gate:       &Gate{},
+		Now:        store.Now,
+		Passphrase: func() (string, error) { return store.Passphrase, nil },
+		ApplyDump:  func(context.Context, io.Reader) error { *order = append(*order, "dump"); return nil },
+		Runtime:    rt,
+		Journal:    OpenJournal(filepath.Join(state, "restore-journal.jsonl")),
+		Ledger:     OpenLedger(filepath.Join(state, "ledger.jsonl")),
+		Outbox:     OpenOutbox(filepath.Join(state, "outbox.jsonl")),
+	}
+	return ops, rt, meta.ID, order
+}
+
+func TestValidModuleDataDir(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/data": true, "/var/lib/module": true, "/srv/app-data_1": true, "/home/app/.cache": true,
+		"": false, "/": false, "data": false, "/data/": false, "/data/../etc": false, "/a//b": false,
+		"/etc": false, "/etc/app": false, "/run/secrets": false, "/proc/x": false, "/usr/local/data": false,
+		"/var/run": false, "/var/run/app": false, "/togavsu-data": false, "/da ta": false, "/data;rm": false,
+		"/" + strings.Repeat("a", 200): false,
+	} {
+		if got := ValidModuleDataDir(p); got != want {
+			t.Errorf("ValidModuleDataDir(%q) = %v", p, got)
+		}
+	}
+}
+
+func TestDeploymentRefusesABadDataDir(t *testing.T) {
+	dep := ModuleDeployment{Egress: "proxy", Module: "docs", Image: "img", Digest: "sha256:" + strings.Repeat("a", 64), Port: 8080, DataDir: "/etc"}
+	if err := dep.Validate("docs"); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("a data folder over /etc was accepted: %v", err)
+	}
+	dep.DataDir = "/data"
+	if err := dep.Validate("docs"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A backup holds each module's data, a restore puts it back after the database and the
+// core restart, and a module whose data isn't in the backup keeps what it has.
+func TestRestorePutsModuleDataBackWithTheDatabase(t *testing.T) {
+	before := dataTar(t, map[string]string{"togavsu-data/note.txt": "kept in the backup", "togavsu-data/.hidden": "dot file"})
+	ops, rt, id, order := moduleDataOps(t, map[string][]byte{"docs": before}, true)
+	// After the backup the module changes its files and another module is installed.
+	rt.vols["docs"] = dataTar(t, map[string]string{"togavsu-data/note.txt": "written after the backup"})
+	rt.vols["intake"] = dataTar(t, map[string]string{"togavsu-data/draft.txt": "intake files"})
+	intake := rt.vols["intake"]
+
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v (order %v)", rec, err, *order)
+	}
+	if !bytes.Equal(rt.vols["docs"], before) {
+		t.Fatal("docs module files are not the backup's")
+	}
+	if !bytes.Equal(rt.vols["intake"], intake) {
+		t.Fatal("a module the backup has no files for was changed")
+	}
+	got := strings.Join(*order, ",")
+	if strings.Index(got, "dump") > strings.Index(got, "module-data:docs") || strings.LastIndex(got, "start") > strings.Index(got, "module-data:docs") {
+		t.Fatalf("module data went back before the database and the core: %s", got)
+	}
+	want := []string{"docs: put back from the backup", "intake: kept as it was; the backup has no files for it"}
+	if strings.Join(rec.ModuleData, "|") != strings.Join(want, "|") {
+		t.Fatalf("module data lines %q", rec.ModuleData)
+	}
+	// The safety backup taken before the swap holds the files the restore replaced.
+	if strings.Count(strings.Join(rt.exported, ","), "docs") != 2 {
+		t.Fatalf("the safety backup did not copy module data: %v", rt.exported)
+	}
+	if item, ok := ops.journalItem(rec.ID); !ok || item.ModuleData != "" {
+		t.Fatalf("journal still says module data is pending: %+v", item)
+	}
+}
+
+// An archive from before module data was backed up restores exactly as it did.
+func TestRestoreOfAnOlderArchiveLeavesModuleDataAlone(t *testing.T) {
+	now := dataTar(t, map[string]string{"togavsu-data/a.txt": "current"})
+	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": now}, false)
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if len(rt.importLog) != 0 || !bytes.Equal(rt.vols["docs"], now) {
+		t.Fatalf("an archive without module data wrote module data: %v", rt.importLog)
+	}
+	if len(rec.ModuleData) != 0 {
+		t.Fatalf("lines %q for an archive without module data", rec.ModuleData)
+	}
+}
+
+// One module that can't take its files back doesn't undo the restore or stop the
+// others; the admin is told which and where the previous files are.
+func TestRestoreReportsAModuleWhoseFilesDidNotGoBack(t *testing.T) {
+	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{
+		"docs":   dataTar(t, map[string]string{"togavsu-data/a": "a"}),
+		"intake": dataTar(t, map[string]string{"togavsu-data/b": "b"}),
+	}, true)
+	rt.failIn = map[string]error{"docs": errors.New("volume busy")}
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	lines := strings.Join(rec.ModuleData, "\n")
+	if !strings.Contains(lines, "docs: not put back: volume busy") || !strings.Contains(lines, "intake: put back from the backup") {
+		t.Fatalf("lines %q", rec.ModuleData)
+	}
+	notes, _ := ops.Outbox.List()
+	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" || !strings.Contains(notes[len(notes)-1].Body, "taken just before this restore") {
+		t.Fatalf("notices %+v", notes)
+	}
+}
+
+// A module copy holding anything outside togavsu-data, or not a tar at all, fails the
+// restore before the database is touched.
+func TestRestoreRefusesUnsafeModuleData(t *testing.T) {
+	var evil bytes.Buffer
+	tw := tar.NewWriter(&evil)
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "etc/passwd", Mode: 0o644, Size: 1})
+	_, _ = tw.Write([]byte("x"))
+	_ = tw.Close()
+	for name, raw := range map[string][]byte{"outside the data folder": evil.Bytes(), "not a tar": []byte("not a tar at all, just bytes")} {
+		t.Run(name, func(t *testing.T) {
+			ops, _, id, order := moduleDataOps(t, map[string][]byte{"docs": raw}, true)
+			rec, err := ops.Restore(context.Background(), id)
+			if err == nil || rec.Status != "failed" || rec.Error != "invalid_backup" {
+				t.Fatalf("restore %+v %v", rec, err)
+			}
+			if strings.Contains(strings.Join(*order, ","), "dump") {
+				t.Fatalf("unsafe module data reached the database swap: %v", *order)
+			}
+		})
+	}
+}
+
+// A module whose files can't be copied fails the backup and names the module, so no
+// backup ever looks complete without them.
+func TestBackupFailsWhenAModuleCopyFails(t *testing.T) {
+	store := testStore(t)
+	store.ModuleData = &dataRuntime{vols: map[string][]byte{"docs": nil}, failOut: map[string]error{"docs": errors.New("engine gone")}}
+	if _, err := store.Create(context.Background(), reasonManual); err == nil || !strings.Contains(err.Error(), "module docs data") {
+		t.Fatalf("backup %v", err)
+	}
+	store.ModuleData = &dataRuntime{vols: map[string][]byte{"docs": nil}}
+	if _, err := store.Create(context.Background(), reasonManual); err == nil || !strings.Contains(err.Error(), "empty") {
+		t.Fatalf("an empty copy was accepted: %v", err)
+	}
+}
+
+// A supervisor that restarts after the swap no longer has the spooled module files.
+// The restore still finishes on the restored database, and the record says the module
+// files weren't put back and how to get them.
+func TestRestoreAfterASupervisorRestartSaysModuleFilesWerentPutBack(t *testing.T) {
+	ops, rt, id, order := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
+	rt.health = errors.New("core not healthy")
+	rec, err := ops.Restore(context.Background(), id)
+	if err == nil || rec.Status != "running" {
+		t.Fatalf("restore %+v %v (order %v)", rec, err, *order)
+	}
+	if item, ok := ops.journalItem(rec.ID); !ok || item.ModuleData != filesPending || item.ModuleDataSafety == "" {
+		t.Fatalf("journal does not say module data is pending: %+v", item)
+	}
+	rt.health = nil
+	next := &Operations{
+		Store: ops.Store, Gate: &Gate{}, Now: ops.Now, Passphrase: ops.Passphrase, ApplyDump: ops.ApplyDump,
+		Runtime: rt, Journal: ops.Journal, Ledger: ops.Ledger, Outbox: ops.Outbox,
+	}
+	if err := next.Recover(context.Background()); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	got, ok := next.Job(rec.ID)
+	if !ok {
+		item, _ := next.journalItem(rec.ID)
+		got = item.Record
+	}
+	if got.Status != "completed" || len(got.ModuleData) != 1 || !strings.Contains(got.ModuleData[0], "supervisor restarted") {
+		t.Fatalf("record %+v", got)
+	}
+	notes, _ := next.Outbox.List()
+	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" {
+		t.Fatalf("notices %+v", notes)
+	}
+}

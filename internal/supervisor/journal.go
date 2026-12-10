@@ -48,6 +48,12 @@ type journalRecord struct {
 	// it, so a recovery that finds Files pending with no spool rolls back to it.
 	Files       string `json:"files,omitempty"`
 	FilesSafety string `json:"files_safety,omitempty"`
+	// ModuleData is "pending" from the moment a restore spools module data volumes,
+	// before the swap, until they are written. A recovery that finds it pending with
+	// no spool reports that module files weren't put back; ModuleDataSafety is the
+	// backup that still holds the files that were there before.
+	ModuleData       string `json:"module_data,omitempty"`
+	ModuleDataSafety string `json:"module_data_safety,omitempty"`
 }
 
 type containerIntent struct {

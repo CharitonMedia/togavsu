@@ -119,6 +119,9 @@ type RestoreRecord struct {
 	// from another computer without its field key, so what was sealed with that
 	// key does not open here. Empty when nothing was lost.
 	Reenter []string `json:"reenter,omitempty"`
+	// ModuleData has one line per module data volume: put back from the backup,
+	// not put back and why, or kept as it was because the backup had none for it.
+	ModuleData []string `json:"module_data,omitempty"`
 }
 
 // Catalog reads live database names. An error means the catalog was not
@@ -159,6 +162,8 @@ type Operations struct {
 	// files holds each running restore's kept file export until the core is
 	// back to take it.
 	files map[string]keptFiles
+	// moduleSpool holds a restore's checked module data until it is written.
+	moduleSpool map[string]keptModuleData
 	// rollingBack counts file rollbacks in progress. Their record is already
 	// failed, so the journal alone would let users back into the restored core
 	// while the safety backup is still being put back.
@@ -652,6 +657,7 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 			o.PutJob(done)
 		}
 	}()
+	defer o.dropModuleData(rec.ID)
 	opCtx, cancel := context.WithTimeout(context.Background(), o.restoreTimeout())
 	defer cancel()
 	rec.Status = "running"
@@ -696,6 +702,14 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 				return err
 			}
 			if err := o.keepFiles(rec.ID, payload.FileBytes, safety.ID); err != nil {
+				return err
+			}
+		}
+		// Module data volumes were checked with the archive; they are spooled here so
+		// they can be written after the swap, once the database they match is live.
+		moduleData := len(payload.ModuleData) > 0 && o.moduleData() != nil
+		if moduleData {
+			if err := o.keepModuleData(rec.ID, payload.ModuleData, safety.ID); err != nil {
 				return err
 			}
 		}
@@ -764,10 +778,16 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 			return herr
 		})
 		var spooled func(*journalRecord)
-		if payload.FileBytes != "" {
+		if payload.FileBytes != "" || moduleData {
 			spooled = func(cur *journalRecord) {
-				cur.Files = filesPending
-				cur.FilesSafety = safety.ID
+				if payload.FileBytes != "" {
+					cur.Files = filesPending
+					cur.FilesSafety = safety.ID
+				}
+				if moduleData {
+					cur.ModuleData = filesPending
+					cur.ModuleDataSafety = safety.ID
+				}
 			}
 		}
 		if _, perr := o.persist(o.current(rec.ID, rec), phaseApplying, spooled); perr != nil {
@@ -821,10 +841,11 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 	if done {
 		return rec, ferr
 	}
+	rec = o.importModuleData(rec)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Finished = o.now().UTC()
-	saved, perr := o.persist(rec, phaseCompleted, nil)
+	saved, perr := o.persist(rec, phaseCompleted, clearModuleData)
 	if perr != nil {
 		return o.keepPending(rec, phaseApplied, "journal_unpersisted", errors.Join(persistErr, perr))
 	}
@@ -901,13 +922,14 @@ func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, e
 	if done {
 		return rec, ferr
 	}
+	rec = o.importModuleData(rec)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Finished = o.now().UTC()
 	if cleared {
 		rec.Error = ""
 		rec.Cleanup = ""
-		saved, perr := o.persist(rec, phaseCompleted, nil)
+		saved, perr := o.persist(rec, phaseCompleted, clearModuleData)
 		if perr != nil {
 			rec.Error = "cleanup_pending"
 			rec.Cleanup = "pending"
@@ -936,7 +958,7 @@ func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, e
 		}
 		_ = o.Outbox.Notify(context.Background(), "Restore cleanup failed", body+Scrub(cause.Error()))
 	}
-	saved, perr := o.persist(rec, phaseCompleted, nil)
+	saved, perr := o.persist(rec, phaseCompleted, clearModuleData)
 	if perr != nil {
 		return o.keepPending(rec, phaseApplied, "journal_unpersisted", perr)
 	}
@@ -1647,10 +1669,11 @@ func (o *Operations) recoverOne(ctx context.Context, item journalRecord) error {
 			}
 			return nil
 		}
+		rec = o.importModuleData(rec)
 		rec.Status = "completed"
 		rec.Recovery = ""
 		rec.Finished = o.now().UTC()
-		if _, err := o.persist(rec, phaseCompleted, nil); err != nil {
+		if _, err := o.persist(rec, phaseCompleted, clearModuleData); err != nil {
 			_, perr := o.keepPending(rec, phaseApplied, "journal_unpersisted", err)
 			return errors.Join(err, perr)
 		}
@@ -1755,12 +1778,13 @@ func (o *Operations) recoverCommitted(item journalRecord) error {
 		}
 		return nil
 	}
+	rec = o.importModuleData(rec)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Cleanup = ""
 	rec.Error = ""
 	rec.Finished = o.now().UTC()
-	if _, err := o.persist(rec, phaseCompleted, nil); err != nil {
+	if _, err := o.persist(rec, phaseCompleted, clearModuleData); err != nil {
 		_, perr := o.keepPending(rec, phaseApplied, "journal_unpersisted", err)
 		return errors.Join(err, perr)
 	}
@@ -2042,6 +2066,8 @@ func (o *Operations) persist(rec RestoreRecord, phase string, mutate func(*journ
 			cur.Database = prev.Database
 			cur.Files = prev.Files
 			cur.FilesSafety = prev.FilesSafety
+			cur.ModuleData = prev.ModuleData
+			cur.ModuleDataSafety = prev.ModuleDataSafety
 		}
 	}
 	cur.Record = rec

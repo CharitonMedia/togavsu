@@ -27,6 +27,7 @@ type fakeEngine struct {
 	failPut    bool
 	failLogs   bool
 	next       int
+	volumes    map[string]map[string]string
 }
 
 type fakeContainer struct {
@@ -113,6 +114,31 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		_ = json.NewEncoder(w).Encode(out)
+	case r.Method == http.MethodPost && p == "/volumes/create":
+		var body struct {
+			Name   string
+			Labels map[string]string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		if e.volumes == nil {
+			e.volumes = map[string]map[string]string{}
+		}
+		if _, ok := e.volumes[body.Name]; !ok {
+			e.volumes[body.Name] = body.Labels
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]string{"Name": body.Name})
+	case r.Method == http.MethodDelete && strings.HasPrefix(p, "/volumes/"):
+		name := strings.TrimPrefix(p, "/volumes/")
+		if _, ok := e.volumes[name]; !ok {
+			http.Error(w, "no such volume", http.StatusNotFound)
+			return
+		}
+		delete(e.volumes, name)
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/networks/") && strings.HasSuffix(p, "/connect"):
 		var body struct {
 			Container      string
@@ -298,6 +324,9 @@ func TestModuleDeployCreatesPinnedContainerWithSecretFiles(t *testing.T) {
 	if res, raw := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock", ""); res.StatusCode != http.StatusNoContent {
 		t.Fatalf("delete %d %s", res.StatusCode, raw)
 	}
+	if len(engine.volumes) != 0 {
+		t.Fatalf("a module without a data folder got a volume: %v", engine.volumes)
+	}
 	if len(engine.containers) != 0 {
 		t.Fatalf("containers left %d", len(engine.containers))
 	}
@@ -433,5 +462,55 @@ func TestModuleDeploymentReplacesLegacyDefaultContainer(t *testing.T) {
 	c := engine.only(t, "matter-clock")
 	if c.id == "legacy" || len(c.networks) != 1 || c.networks["togavsu_modules"] == nil {
 		t.Fatalf("replacement networks: %v", c.networks)
+	}
+}
+
+// A module that declares a data folder gets one named volume there, owned by the module
+// user, and keeps it through a redeploy and a container removal; only the data delete
+// route removes it.
+func TestModuleDataFolderIsAVolumeThatOutlivesTheContainer(t *testing.T) {
+	engine := newFakeEngine()
+	srv, _ := moduleAPI(t, engine)
+	var dep ModuleDeployment
+	_ = json.Unmarshal([]byte(clockDeployment("tok-synthetic-one")), &dep)
+	dep.DataDir = "/data"
+	raw, _ := json.Marshal(dep)
+	for i := 0; i < 2; i++ {
+		if res, body := authJSON(t, srv.URL, http.MethodPut, "/v1/modules/matter-clock", string(raw)); res.StatusCode != http.StatusOK {
+			t.Fatalf("put %d %s", res.StatusCode, body)
+		}
+	}
+	labels, ok := engine.volumes["togavsu_mod_matter-clock_data"]
+	if !ok || len(engine.volumes) != 1 || labels["togavsu.role"] != "module-data" || labels["togavsu.module"] != "matter-clock" {
+		t.Fatalf("volumes %v", engine.volumes)
+	}
+	c := engine.only(t, "matter-clock")
+	body, _ := json.Marshal(c.body)
+	for _, want := range []string{`"Binds":["togavsu_mod_matter-clock_data:/data"]`, `"togavsu.module.data_dir":"/data"`} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("create body lacks %s: %s", want, body)
+		}
+	}
+	if h := c.files["/data/"]; h == nil || h.Uid != 65532 || h.Mode != 0o700 {
+		t.Fatalf("data folder owner %+v", h)
+	}
+	if res, body := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock", ""); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete %d %s", res.StatusCode, body)
+	}
+	if len(engine.volumes) != 1 {
+		t.Fatal("removing the container removed the module's data")
+	}
+	for i := 0; i < 2; i++ {
+		if res, body := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock/data", ""); res.StatusCode != http.StatusNoContent {
+			t.Fatalf("delete data %d %s", res.StatusCode, body)
+		}
+	}
+	if len(engine.volumes) != 0 {
+		t.Fatalf("volumes %v", engine.volumes)
+	}
+	dep.DataDir = "/run/secrets"
+	raw, _ = json.Marshal(dep)
+	if res, _ := authJSON(t, srv.URL, http.MethodPut, "/v1/modules/matter-clock", string(raw)); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a data folder over the secrets was accepted: %d", res.StatusCode)
 	}
 }

@@ -1,0 +1,157 @@
+package supervisor
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// keptModuleData is a restore's checked module data, moved out of the archive's
+// workspace so it outlives Store.Restore.
+type keptModuleData struct {
+	entries []RestoredModuleData
+	cleanup func()
+	// safety is the backup this restore took first; it holds the module data that
+	// was there before.
+	safety string
+}
+
+// moduleData is the runtime's module data copier, or nil when it has none.
+func (o *Operations) moduleData() ModuleData {
+	md, _ := o.Runtime.(ModuleData)
+	return md
+}
+
+func (o *Operations) keepModuleData(id string, entries []RestoredModuleData, safety string) error {
+	dir, cleanup, err := o.Store.plaintextWorkspace("restore-modules-")
+	if err != nil {
+		return err
+	}
+	kept := make([]RestoredModuleData, 0, len(entries))
+	for _, e := range entries {
+		dest := filepath.Join(dir, e.Module+".tar")
+		if err := os.Rename(e.Path, dest); err != nil {
+			cleanup()
+			return err
+		}
+		kept = append(kept, RestoredModuleData{Module: e.Module, Path: dest})
+	}
+	o.jobsMu.Lock()
+	if o.moduleSpool == nil {
+		o.moduleSpool = map[string]keptModuleData{}
+	}
+	o.moduleSpool[id] = keptModuleData{entries: kept, cleanup: cleanup, safety: safety}
+	o.jobsMu.Unlock()
+	return nil
+}
+
+func (o *Operations) takeModuleData(id string) (keptModuleData, bool) {
+	o.jobsMu.Lock()
+	defer o.jobsMu.Unlock()
+	k, ok := o.moduleSpool[id]
+	delete(o.moduleSpool, id)
+	return k, ok
+}
+
+// dropModuleData removes a spool that no step wrote, such as after a restore that
+// failed before the swap.
+func (o *Operations) dropModuleData(id string) {
+	if k, ok := o.takeModuleData(id); ok {
+		k.cleanup()
+	}
+}
+
+func clearModuleData(cur *journalRecord) {
+	cur.ModuleData = ""
+	cur.ModuleDataSafety = ""
+}
+
+// importModuleData writes each module's data volume from the restored backup, once
+// the database and core files are back, so module files match module records. A
+// module that fails is reported and the others still go back; the restore itself
+// stays completed, since the database and core files are in place. A module whose
+// volume is here but not in the backup is left as it was.
+func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
+	item, _ := o.journalItem(rec.ID)
+	kept, ok := o.takeModuleData(rec.ID)
+	md := o.moduleData()
+	if !ok {
+		if item.ModuleData != filesPending {
+			return rec
+		}
+		line := "Module files weren't put back because the supervisor restarted during the restore. Restore this backup again to bring them back."
+		rec.ModuleData = []string{line}
+		o.noteModuleData(rec, item.ModuleDataSafety, true)
+		return rec
+	}
+	defer kept.cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), o.restoreTimeout())
+	defer cancel()
+	var lines []string
+	failed := false
+	inBackup := map[string]bool{}
+	for _, e := range kept.entries {
+		inBackup[e.Module] = true
+		err := importOne(ctx, md, e)
+		if err != nil {
+			failed = true
+			lines = append(lines, e.Module+": not put back: "+Scrub(err.Error()))
+			slog.Error("restore: module data not put back", "restore", rec.ID, "module", e.Module, "err", err)
+			continue
+		}
+		lines = append(lines, e.Module+": put back from the backup")
+		slog.Info("restore: module data put back", "restore", rec.ID, "module", e.Module)
+	}
+	if md != nil {
+		if vols, err := md.ListModuleVolumes(ctx); err == nil {
+			var extra []string
+			for _, v := range vols {
+				if !inBackup[v.Module] {
+					extra = append(extra, v.Module)
+				}
+			}
+			sort.Strings(extra)
+			for _, m := range extra {
+				lines = append(lines, m+": kept as it was; the backup has no files for it")
+				slog.Info("restore: module data kept; not in the backup", "restore", rec.ID, "module", m)
+			}
+		}
+	}
+	rec.ModuleData = lines
+	phase := item.Phase
+	if phase == "" {
+		phase = phaseApplied
+	}
+	if saved, err := o.persist(rec, phase, clearModuleData); err == nil {
+		rec = saved
+	}
+	o.noteModuleData(rec, kept.safety, failed)
+	return rec
+}
+
+func importOne(ctx context.Context, md ModuleData, e RestoredModuleData) error {
+	if md == nil {
+		return ErrNotFound
+	}
+	f, err := os.Open(e.Path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return md.ImportModuleVolume(ctx, e.Module, f)
+}
+
+// noteModuleData emails the admin when a module's files weren't put back.
+func (o *Operations) noteModuleData(rec RestoreRecord, safety string, failed bool) {
+	if !failed || o.Outbox == nil {
+		return
+	}
+	body := "The backup's database and core files were restored. Some module files weren't:\n\n" + strings.Join(rec.ModuleData, "\n")
+	if safety != "" {
+		body += "\n\nBackup " + safety + ", taken just before this restore, holds the module files that were there before."
+	}
+	_ = o.Outbox.Notify(context.Background(), "Restore needs attention: module files", body)
+}

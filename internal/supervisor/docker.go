@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
@@ -60,6 +61,15 @@ type DockerRuntime struct {
 	// LogDir is the supervisor's log folder (Config.LogDir). When set, a core or module
 	// container's logs are saved there before the supervisor removes it.
 	LogDir string
+	// ModuleVolumePrefix starts each module data volume's name; empty reads
+	// TOGAVSU_MODULE_VOLUME_PREFIX, then DefaultModuleVolumePrefix.
+	ModuleVolumePrefix string
+	// HelperImage runs the short-lived containers that copy module data; empty
+	// reads TOGAVSU_HELPER_IMAGE, then uses the supervisor's own image.
+	HelperImage string
+
+	helperMu       sync.Mutex
+	helperResolved string
 }
 
 // CoreEnv is the process environment shared by Compose and by containers

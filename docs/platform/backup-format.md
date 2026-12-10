@@ -47,8 +47,7 @@ Retention deletes a receipt's archive and its sidecar together, and counts the d
 - `files/bytes.tar`: the core's file export (`file_bytes` in the manifest: name, SHA-256, size). See below.
 - `files/{sha256}`: content-addressed blobs (`files` in the manifest). Current backups don't write them, and restore refuses an archive that lists them (see Restore).
 - `field_key` in the manifest (optional): the firm's field key, sealed. See [Field key](#field-key).
-
-Module data volumes aren't in the archive.
+- `modules/{module}/data.tar`: one module's data volume (`module_data` in the manifest: module, name, SHA-256, size). See [Module data](#module-data).
 
 ### The file export
 
@@ -61,7 +60,12 @@ Each version or rendition is copied once per archive; they never change. The cor
 
 The safety backup a restore takes while the core is stopped has no `file_bytes`. It doesn't need them: a restore never deletes stored file bytes, and the files that rollback point names are still in storage.
 
-### Field key
+### Module data
+
+A module that keeps files on disk names a folder in its manifest, `container.data_dir`. The supervisor mounts a named volume there, `{prefix}{module}_data`, labeled `togavsu.role=module-data` and `togavsu.module=<module>`. The prefix comes from `TOGAVSU_MODULE_VOLUME_PREFIX`; Compose sets it to the project name plus `_mod_`. The volume outlives the container, so an update or a restart keeps the data. Uninstalling with `data=delete` removes it; `data=keep` leaves it.
+
+Every backup, the safety backup before a restore included, copies each module volume into the archive. The supervisor pauses that module's running container while it reads, so the copy holds still, and unpauses it after. The copy runs in a short-lived helper container with no network, mounting the volume at `/togavsu-data`. The helper uses `TOGAVSU_HELPER_IMAGE` when set and otherwise the supervisor's own image. A failed or empty copy fails the backup. An archive from before this field has no `module_data` and restores as it always did.
+
 
 The field key is the 32-byte key that seals the SMTP password, AI provider keys, storage backend credentials, module secrets, two-factor secrets, and sealed client identifiers. Install generates it into `/appsecrets/field_key`. It isn't in the database, so a dump alone can't open what it sealed on another computer.
 
@@ -99,6 +103,7 @@ Restore refuses an archive with any of these, before writers stop and before the
 - A manifest that lists `files` blobs
 - A `file_bytes` export when no core file import is wired
 - A `file_bytes` export whose size or SHA-256 differs from the manifest (caught at decrypt)
+- A `module_data` entry with a bad module name, a name other than `modules/{module}/data.tar`, a size or SHA-256 that differs from the manifest, or a tar entry outside `togavsu-data/` or of a kind other than a folder, file, or link (caught at decrypt)
 
 ### After writers stop, before the database swap
 
@@ -109,6 +114,10 @@ The supervisor reads the whole file export. `files-manifest.json` must come firs
 The database is replaced and the core restarts. The supervisor sends `files/bytes.tar` to the core's `PUT /internal/v1/file-bytes`, retrying for up to three minutes while the core starts.
 
 The core's `RestoreBytes` writes each object to the backend and key the restored database names, with that location's encryption. It checks the SHA-256 there against the `file_versions` or `file_renditions` row. An object that already reads back correctly is left alone. A file purged from the trash stays purged. Only the running core can write the bytes: it holds the storage backends' credentials and reads each object's location from the restored database.
+
+Next the supervisor puts each module's data back. Each `modules/{module}/data.tar` was checked at decrypt and spooled to a scratch workspace before the swap, and the journal records that it's pending. For each module in the backup, the supervisor stops its container, empties its volume, writes the backup's copy, and starts the container again if it was running. A module with no volume yet gets one. The restore record's `module_data` lists one line per module: put back, not put back with the reason, or kept as it was because the backup has no copy for it. A volume for a module the backup doesn't hold is left alone.
+
+One module that fails doesn't fail the restore or roll it back. The record names it, and every admin gets a "Restore needs attention: module files" email naming the safety backup, which holds that module's files from before the restore. If the supervisor restarts mid-restore, the spool is gone; the record says the module files weren't put back and to restore again.
 
 ### If the file write fails
 

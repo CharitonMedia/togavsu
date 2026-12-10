@@ -92,6 +92,9 @@ func TestManifestRefusals(t *testing.T) {
 		"no digest":             {"  digest: sha256:", "  digest: md5:"},
 		"page outside module":   {"    path: /widget", "    path: //evil.example/widget"},
 		"unknown record":        {"      record: matter\n      table", "      record: wiki\n      table"},
+		"data folder relative":  {"  port: 8080\n", "  port: 8080\n  data_dir: data\n"},
+		"data folder system":    {"  port: 8080\n", "  port: 8080\n  data_dir: /etc/clock\n"},
+		"data folder secrets":   {"  port: 8080\n", "  port: 8080\n  data_dir: /run/secrets\n"},
 	}
 	for name, c := range cases {
 		if !strings.Contains(base, c.from) {
@@ -105,6 +108,10 @@ func TestManifestRefusals(t *testing.T) {
 	ok := strings.Replace(base, "settings:\n", "replaces: trust\nemits: [trust.flag_raised]\nsettings:\n", 1)
 	if _, err := modules.ParseManifest([]byte(ok)); err != nil {
 		t.Fatalf("trust replacement with flag: %v", err)
+	}
+	withData := strings.Replace(base, "  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n", 1)
+	if m, err := modules.ParseManifest([]byte(withData)); err != nil || m.Container.DataDir != "/var/lib/clock" {
+		t.Fatalf("data folder: %+v %v", m.Container, err)
 	}
 }
 

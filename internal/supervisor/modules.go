@@ -26,6 +26,10 @@ type ModuleDeployment struct {
 	Digest  string            `json:"digest"`
 	Port    int               `json:"port"`
 	Secrets map[string]string `json:"secrets"`
+	// DataDir, when set, is the folder in the container where the module keeps its
+	// own files. It is a named volume that outlives the container and is copied into
+	// every backup.
+	DataDir string `json:"data_dir,omitempty"`
 }
 
 // ModuleRuntime creates and removes module containers. DockerRuntime implements it.
@@ -75,6 +79,9 @@ func (d ModuleDeployment) Validate(name string) error {
 	if d.Port < 1 || d.Port > 65535 {
 		return fmt.Errorf("%w: module port", ErrBadRequest)
 	}
+	if d.DataDir != "" && !ValidModuleDataDir(d.DataDir) {
+		return fmt.Errorf("%w: module data folder %q", ErrBadRequest, d.DataDir)
+	}
 	if len(d.Secrets) > maxModuleSecrets {
 		return fmt.Errorf("%w: too many module secrets", ErrBadRequest)
 	}
@@ -102,10 +109,16 @@ func safeSecretName(s string) bool {
 }
 
 // moduleSecretsTar is the archive uploaded into the created, not yet started,
-// container: one 0400 file per secret owned by the module user.
-func moduleSecretsTar(secrets map[string]string, now time.Time) ([]byte, error) {
+// container: one 0400 file per secret owned by the module user and, when the module
+// keeps data, its data folder owned by the module user so a new volume is writable.
+func moduleSecretsTar(secrets map[string]string, dataDir string, now time.Time) ([]byte, error) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
+	if dataDir != "" {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: strings.TrimPrefix(dataDir, "/") + "/", Mode: 0o700, Uid: moduleUID, Gid: moduleUID, ModTime: now}); err != nil {
+			return nil, err
+		}
+	}
 	dir := strings.TrimPrefix(ModuleSecretsDir, "/") + "/"
 	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: dir, Mode: 0o500, Uid: moduleUID, Gid: moduleUID, ModTime: now}); err != nil {
 		return nil, err
@@ -148,21 +161,31 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 	}
 	name := ModuleContainerName(dep.Module)
 	port := strconv.Itoa(dep.Port) + "/tcp"
+	labels := map[string]string{
+		"togavsu.role":           "module",
+		"togavsu.module":         dep.Module,
+		"togavsu.module.version": dep.Version,
+	}
+	host := map[string]any{
+		"NetworkMode":   d.ModuleNetwork,
+		"CapDrop":       []string{"ALL"},
+		"SecurityOpt":   []string{"no-new-privileges:true"},
+		"RestartPolicy": map[string]any{"Name": "unless-stopped"},
+	}
+	if dep.DataDir != "" {
+		vol, err := d.ensureModuleVolume(ctx, dep.Module)
+		if err != nil {
+			return err
+		}
+		host["Binds"] = []string{vol + ":" + dep.DataDir}
+		labels["togavsu.module.data_dir"] = dep.DataDir
+	}
 	body := map[string]any{
-		"Image": ref,
-		"User":  ModuleUser,
-		"Labels": map[string]string{
-			"togavsu.role":           "module",
-			"togavsu.module":         dep.Module,
-			"togavsu.module.version": dep.Version,
-		},
+		"Image":        ref,
+		"User":         ModuleUser,
+		"Labels":       labels,
 		"ExposedPorts": map[string]any{port: map[string]any{}},
-		"HostConfig": map[string]any{
-			"NetworkMode":   d.ModuleNetwork,
-			"CapDrop":       []string{"ALL"},
-			"SecurityOpt":   []string{"no-new-privileges:true"},
-			"RestartPolicy": map[string]any{"Name": "unless-stopped"},
-		},
+		"HostConfig":   host,
 		"NetworkingConfig": map[string]any{
 			"EndpointsConfig": map[string]any{
 				d.ModuleNetwork: map[string]any{"Aliases": []string{name}},
@@ -179,7 +202,7 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 	if err := d.call(ctx, http.MethodPost, dockerAPI+"/containers/create?name="+url.QueryEscape(name), body, &created); err != nil {
 		return fmt.Errorf("create module container: %w", err)
 	}
-	archive, err := moduleSecretsTar(dep.Secrets, time.Now())
+	archive, err := moduleSecretsTar(dep.Secrets, dep.DataDir, time.Now())
 	if err != nil {
 		return errors.Join(err, d.Remove(ctx, created.ID))
 	}

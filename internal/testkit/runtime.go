@@ -46,6 +46,7 @@ type Runtime struct {
 	deployments []modules.Deployment
 	requests    map[string][]*http.Request
 	stopped     []string
+	dataRemoved []string
 	dbs         []*sql.DB
 }
 
@@ -132,6 +133,22 @@ func (f *Runtime) Stop(_ context.Context, module string) error {
 
 // Remove implements modules.Runtime.
 func (f *Runtime) Remove(ctx context.Context, module string) error { return f.Stop(ctx, module) }
+
+// RemoveData implements modules.DataRemover: it records the module whose data
+// volume an uninstall deleted.
+func (f *Runtime) RemoveData(_ context.Context, module string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dataRemoved = append(f.dataRemoved, module)
+	return nil
+}
+
+// DataRemoved is every module whose data volume was deleted so far, in order.
+func (f *Runtime) DataRemoved() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.dataRemoved...)
+}
 
 // BaseURL implements modules.Runtime: the running server's URL, or an address that
 // refuses connections when the module is not running.
