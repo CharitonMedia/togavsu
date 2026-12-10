@@ -163,7 +163,7 @@ func (e *supError) Error() string {
 var errNoSupervisor = errors.New("backups: the supervisor is not configured")
 
 func (b *backups) call(ctx context.Context, method, path, ctype string, body io.Reader, out any) error {
-	res, err := b.send(ctx, method, path, ctype, body)
+	res, err := b.send(ctx, method, path, ctype, body, nil)
 	if err != nil {
 		return err
 	}
@@ -176,8 +176,8 @@ func (b *backups) call(ctx context.Context, method, path, ctype string, body io.
 }
 
 // send makes one supervisor request and turns an error status into supError.
-// hdr adds request headers, such as a download's Range.
-func (b *backups) send(ctx context.Context, method, path, ctype string, body io.Reader, hdr ...string) (*http.Response, error) {
+// hdr adds request headers, such as a download's Range; nil adds none.
+func (b *backups) send(ctx context.Context, method, path, ctype string, body io.Reader, hdr http.Header) (*http.Response, error) {
 	if demo.Enabled {
 		return nil, domain.Forbidden(demo.Unavailable)
 	}
@@ -192,8 +192,8 @@ func (b *backups) send(ctx context.Context, method, path, ctype string, body io.
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
 	}
-	for i := 0; i+1 < len(hdr); i += 2 {
-		req.Header.Set(hdr[i], hdr[i+1])
+	for name, values := range hdr {
+		req.Header[name] = values
 	}
 	res, err := b.client.Do(req)
 	if err != nil {
@@ -496,15 +496,15 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rg := r.Header.Get("Range")
-	var hdr []string
+	var hdr http.Header
 	if rg != "" {
 		if !byteRange.MatchString(rg) {
 			writeErr(w, domain.Invalid("Range", "Range must be one byte range, such as bytes=0-8388607 or bytes=8388608-"))
 			return
 		}
-		hdr = []string{"Range", rg}
+		hdr = http.Header{"Range": {rg}}
 	}
-	res, err := b.send(r.Context(), http.MethodGet, "/v1/backups/"+id+"/archive", "", nil, hdr...)
+	res, err := b.send(r.Context(), http.MethodGet, "/v1/backups/"+id+"/archive", "", nil, hdr)
 	var se *supError
 	if errors.As(err, &se) && se.Status == http.StatusRequestedRangeNotSatisfiable {
 		problem(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", se.Message)

@@ -551,10 +551,11 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/core/backups.go"):
 		// Private file modes for the passphrase and uploaded archives, a page size of at
 		// least one, a positive retention, the TCP port range, the length of an upload
-		// token and subtle.ConstantTimeCompare's 1 for equal. None is a firm setting; the
-		// firm's backup tunables are backups.* settings the supervisor reads.
+		// token, a part upload's first offset of 0 and subtle.ConstantTimeCompare's 1 for
+		// equal. None is a firm setting; the firm's backup tunables are backups.* settings
+		// the supervisor reads.
 		switch fn {
-		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "supervisor":
+		case "syncPassphrase", "page", "download", "apply", "upload", "uploadChunk", "createRestore", "supervisor":
 			return true
 		}
 		return false
