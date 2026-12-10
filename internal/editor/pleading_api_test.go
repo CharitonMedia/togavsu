@@ -124,6 +124,19 @@ func TestCreatePleadingRunsInTheIdempotencyHook(t *testing.T) {
 	if gotOp != "createPleading/"+string(m.open) || gotKey != "replay" || gotBody != body {
 		t.Fatalf("hook got op %q key %q body %q", gotOp, gotKey, gotBody)
 	}
+	// A stored answer is not replayed once the matter is behind a wall the caller is not on.
+	gotOp = ""
+	req, _ := http.NewRequest("POST", srv.URL+"/api/v1/matters/"+string(m.walled)+"/pleadings", strings.NewReader(body))
+	req.Header.Set("X-Test-User", "staff")
+	req.Header.Set("Idempotency-Key", "replay")
+	walledRes, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	walledRes.Body.Close()
+	if walledRes.StatusCode != 404 || gotOp != "" {
+		t.Fatalf("replay on a walled matter: %d (hook ran for %q)", walledRes.StatusCode, gotOp)
+	}
 	// A fresh key runs the service; its refusal comes back as the caller's error.
 	res, b = send("fresh")
 	if !ran || res.StatusCode != 400 || !strings.Contains(b, "add the client to the matter's parties first") {

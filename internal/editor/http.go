@@ -136,7 +136,8 @@ type Idem func(ctx context.Context, p domain.Principal, op, key string, body []b
 // createPleading is New pleading over the API and /mcp (createPleading): the same
 // service call as the matter's New pleading form, so roles, the matter wall and the
 // form's validation messages are the same. The same Idempotency-Key and body answer
-// with the first file and make no second one.
+// with the first file and make no second one, while the caller can still reach the
+// matter.
 func (h *Handler) createPleading(w http.ResponseWriter, r *http.Request) {
 	p, err := h.who(r)
 	if err != nil {
@@ -144,6 +145,12 @@ func (h *Handler) createPleading(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	matter := domain.ID(r.PathValue("matter_id"))
+	// Access is checked on every call, before the Idempotency-Key lookup, so a stored
+	// answer is not replayed to a caller who has since lost the role or the matter.
+	if err := h.Svc.CanPlead(r.Context(), p, matter); err != nil {
+		writeErr(w, err)
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
 	if err != nil {
 		writeErr(w, domain.Invalid("body", "the request body couldn't be read; it may be over 4 MiB"))
