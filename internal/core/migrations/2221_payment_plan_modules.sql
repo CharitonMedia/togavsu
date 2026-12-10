@@ -10,7 +10,10 @@
 -- replayed for a new intent. A create_plan call's session_ended is set once the core
 -- ends its session before the plan's terms change or the plan is withdrawn: a finished
 -- session the core no longer stands behind never starts the plan, and any down payment
--- it charged is recorded and flagged for staff (earlier_session_finished). Each event row
+-- it charged is recorded and flagged for staff (earlier_session_finished). A call's outcome
+-- is the first finish reported for its own session; an installment starts an offered plan
+-- only when one of its create_plan calls that isn't session_ended finished outcome_unknown,
+-- whatever the plan's attention says, since Mark as checked clears that. Each event row
 -- keeps the recurring_id it reported, and set_aside marks one the core didn't count toward
 -- the plan: a finish of an ended or unknown session, a card change from a session the core
 -- didn't open for the plan's schedule, or an installment from a schedule that isn't the

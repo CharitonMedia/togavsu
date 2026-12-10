@@ -480,10 +480,15 @@ func (s *Service) currentMethodSession(t *txn, plan PaymentPlan, session string)
 
 // ownSchedule reports whether an installment the module reports with recurring counts
 // toward the plan. Once the plan has a schedule, only that schedule's installments do. An
-// offered plan has none yet: an installment can start it only while the session for its
-// current offer ended with an unclear setup (authorization_unknown), and only when the
+// offered plan has none yet: an installment can start it only when a create_plan session
+// for its current offer finished with an unclear setup (outcome_unknown) and the core
+// hasn't ended that session for a change of terms or a withdraw, and only when the
 // recurring id isn't one the core set aside for this plan, such as the schedule of an
-// earlier version the client finished after the plan was changed or withdrawn.
+// earlier version the client finished after the plan was changed or withdrawn. The
+// session's recorded outcome decides, not the plan's attention flag: Mark as checked
+// clears the flag once staff have checked with the module, and the module may well have
+// set the schedule up, so its installments must still count (payment.plans.v1: after an
+// unclear create_plan the core records every occurrence event for the plan).
 func (s *Service) ownSchedule(t *txn, plan PaymentPlan, recurring string) (bool, error) {
 	if recurring == "" {
 		return false, nil
@@ -491,7 +496,7 @@ func (s *Service) ownSchedule(t *txn, plan PaymentPlan, recurring string) (bool,
 	if plan.RecurringID != "" {
 		return recurring == plan.RecurringID, nil
 	}
-	if plan.Status != PlanOffered || plan.AttentionCode != attentionAuthorization {
+	if plan.Status != PlanOffered {
 		return false, nil
 	}
 	c, err := s.planConn(t.ctx)
@@ -794,8 +799,12 @@ func (s *Service) recordFinished(t *txn, plan PaymentPlan, in planFinished) (aft
 	if err != nil {
 		return nil, false, err
 	}
-	if _, err := c.ExecContext(t.ctx, `UPDATE payment_plan_module_calls SET outcome = $3, updated_at = $4 WHERE module_id = $1 AND session_id = $2`,
-		plan.Processor, in.SessionID, in.Outcome, s.now()); err != nil {
+	// The outcome is kept on this plan's own call of this operation that opened the
+	// session, and only the first finish counts, as the module sends one per session:
+	// ownSchedule reads it to decide whether an unclear setup's installments start the
+	// plan, so another plan's or another operation's session must never set it.
+	if _, err := c.ExecContext(t.ctx, `UPDATE payment_plan_module_calls SET outcome = $4, updated_at = $5 WHERE plan_id = $1 AND module_id = $2 AND session_id = $3 AND operation = $6 AND outcome = ''`,
+		string(plan.ID), plan.Processor, in.SessionID, in.Outcome, s.now(), in.Operation); err != nil {
 		return nil, false, err
 	}
 	switch in.Operation + "/" + in.Outcome {

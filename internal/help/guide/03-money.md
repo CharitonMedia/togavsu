@@ -138,6 +138,8 @@ The module charges the installments on its own dates and reports each one. Togav
 
 If the module can't say whether a plan was set up or a new card was saved, or doesn't know the plan when you cancel it, the plan page and the Billing tab say what to check. Check the plan with the module, then click **Mark as checked** on the plan page.
 
+If the module couldn't say whether a plan was set up and then reports an installment on the schedule it set up for that plan, Togavsu starts the plan and counts the installment. That's the same before and after you click **Mark as checked**, unless you changed or withdrew the plan in between.
+
 If you change or withdraw a plan while the client has the module's page open, Togavsu ends that page. If the module still reports that the client finished it, Togavsu doesn't start the plan on the old terms. If the module then charges installments on the old version's schedule, Togavsu doesn't count them toward the plan either. In both cases it records any money the module charged and flags the plan. Check with the module and cancel anything it set up for the old version, then click **Mark as checked**.
 
 If the plan's module is turned off, removed or loses a permission it needs, the plan page and the Billing tab say the module can't be reached. Changes and cancel are refused until an admin fixes the module on the Modules tab. The plan keeps its status, because the module may still charge on its own dates.
