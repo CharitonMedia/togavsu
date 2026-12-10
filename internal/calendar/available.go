@@ -141,7 +141,9 @@ func (s *Service) AvailableDates(ctx context.Context, p domain.Principal, in Ava
 	}
 	var busy []Event
 	for _, e := range events {
-		if hasID(e.Attendees, in.UserID) && (e.Kind == KindCourtDate || e.Kind == KindBlock || e.AllDay) {
+		// CORE-45: an event imported from the user's outside calendar is busy time too.
+		mine := hasID(e.Attendees, in.UserID) || e.ExternalOwner == in.UserID
+		if mine && (e.Kind == KindCourtDate || e.Kind == KindBlock || e.AllDay || e.IsExternal()) {
 			busy = append(busy, e)
 		}
 	}

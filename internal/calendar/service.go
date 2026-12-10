@@ -82,6 +82,9 @@ type Deps struct {
 	// Leads gives each user's own event and deadline reminder lead times. Nil uses the
 	// firm's calendar.event_reminder_days and deadline offsets for everyone.
 	Leads Leads
+	// Sync sends event writes to connected outside calendars (calsync). Nil keeps
+	// every write inside Togavsu.
+	Sync Sync
 	// BaseURL prefixes iCal links, such as https://firm.example. Empty gives a path.
 	BaseURL string
 	Now     func() time.Time

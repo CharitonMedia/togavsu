@@ -33,8 +33,12 @@ func eventJSON(e Event) map[string]any {
 		"starts_at": fmtTime(e.StartsAt), "ends_at": fmtTime(e.EndsAt), "all_day": e.AllDay,
 		"matter_id": nullID(e.MatterID), "location": e.Location, "travel_minutes": e.TravelMinutes,
 		"notes": e.Notes, "attendee_user_ids": att, "video": e.Video,
+		"origin": originOf(e), "external_owner_user_id": nullID(e.ExternalOwner), "external_busy_only": e.BusyOnly,
 	}
 }
+
+// EventJSON is the contract CalendarEvent body for e, for other packages' handlers.
+func EventJSON(e Event) map[string]any { return eventJSON(e) }
 
 func deadlineJSON(d Deadline) map[string]any {
 	offsets := d.Offsets
@@ -403,7 +407,8 @@ func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request, p domain.Pr
 	}
 	var status int
 	var enc []byte
-	err = h.Svc.d.Audit.Atomic(r.Context(), func(ctx context.Context) error {
+	ctx, undo := collectUndo(r.Context())
+	err = undo.finish(ctx, h.Svc.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 		var out any
 		var err error
 		if status, out, err = run(ctx); err != nil {
@@ -414,7 +419,7 @@ func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request, p domain.Pr
 		}
 		enc = append(enc, '\n')
 		return store.IdemPut(ctx, scope, IdemRecord{Hash: hash, Status: status, Body: enc})
-	})
+	}))
 	if err != nil {
 		writeErr(w, err)
 		return
