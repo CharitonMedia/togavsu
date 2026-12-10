@@ -83,6 +83,9 @@ type ReconEntry struct {
 	MatchID     domain.ID `json:"match_id,omitempty"`
 	MatterLabel string    `json:"matter_label"`
 	ClientName  string    `json:"client_name"`
+	// matchCheck is the check number matching compares: the entry's own, or for an entry
+	// made before trust_ledger_details existed, one its description plainly names.
+	matchCheck string
 }
 
 // MarshalJSON is UnmatchedTrustEntry: the entry as the ledger API shows it, with the
@@ -698,11 +701,16 @@ func (s *Service) loadBook(ctx context.Context, account domain.ID) (*book, error
 		return nil, err
 	}
 	for _, e := range entries {
-		on := e.EffectiveOn
+		// Every entry with a details row has an effective date. One without is from before
+		// the update (PRD 7.3): matching falls back to its created date and description.
+		on, check := e.EffectiveOn, e.CheckNumber
 		if on == "" {
 			on = dateIn(e.CreatedAt, b.zone)
+			if check == "" {
+				check = describedCheck(e.Description)
+			}
 		}
-		b.entries = append(b.entries, ReconEntry{Entry: e, BookOn: on, Status: MatchStateUnmatched})
+		b.entries = append(b.entries, ReconEntry{Entry: e, BookOn: on, Status: MatchStateUnmatched, matchCheck: check})
 		if e.ReversesEntryID != nil {
 			b.reversed[*e.ReversesEntryID] = true
 			b.reversed[e.ID] = true
@@ -831,6 +839,33 @@ func containsID(ids []domain.ID, id domain.ID) bool {
 	return false
 }
 
+// describedCheck is the check number a description plainly names, such as "Check 1001",
+// "Ck #1001" or "check no. 1001": the number must follow the word check, chk or ck, with
+// at most a #, "no." or "number" between. A number that runs on into a decimal, date or
+// range ("check 12/01", "check 250.00") is not taken, and a description naming two
+// different checks gives none, so matching never guesses.
+func describedCheck(desc string) string {
+	var found string
+	for _, m := range describedCheckRE.FindAllStringSubmatch(desc, -1) {
+		if m[describedTail] != "" {
+			continue
+		}
+		n := checkKey(m[describedNum])
+		if n == "" {
+			continue
+		}
+		if found != "" && found != n {
+			return ""
+		}
+		found = n
+	}
+	return found
+}
+
+var describedCheckRE = regexp.MustCompile(`(?i)\b(?:check|chk|ck)\b\.?(?:\s*(?:no\.?|num\.?|number|#))?\s*[#:]?\s*(?P<num>[0-9]+)(?P<tail>[./,-][0-9]+)?\b`)
+
+var describedNum, describedTail = describedCheckRE.SubexpIndex("num"), describedCheckRE.SubexpIndex("tail")
+
 // checkKey compares check numbers without spaces or leading zeros, as banks pad them.
 func checkKey(s string) string {
 	return strings.TrimLeft(strings.TrimSpace(s), "0")
@@ -855,7 +890,7 @@ func daysApart(a, b string) (int, bool) {
 
 // fits reports whether an unmatched ledger entry fits a bank line one to one: same
 // amount and direction, book date within days of the bank date, and the same check
-// number when both have one.
+// number when both have one. An old entry's check number may come from its description.
 func fits(l BankLine, e ReconEntry, days int) bool {
 	if int64(e.Signed) != l.AmountCents {
 		return false
@@ -863,7 +898,7 @@ func fits(l BankLine, e ReconEntry, days int) bool {
 	if d, ok := daysApart(l.PostedOn, e.BookOn); !ok || d > days {
 		return false
 	}
-	if a, b := checkKey(l.CheckNumber), checkKey(e.CheckNumber); a != "" && b != "" && a != b {
+	if a, b := checkKey(l.CheckNumber), checkKey(e.matchCheck); a != "" && b != "" && a != b {
 		return false
 	}
 	return true

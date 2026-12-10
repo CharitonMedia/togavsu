@@ -384,6 +384,91 @@ func checkNumbersDiffer(t *testing.T) {
 	}
 }
 
+// oldEntry inserts a ledger row as one made before trust_ledger_details existed: no
+// details row, so matching falls back to its created date and description (PRD 7.3).
+func (e *env) oldEntry(typ string, signed int64, created time.Time, desc string) domain.ID {
+	e.t.Helper()
+	id := mustID(e.t)
+	if _, err := e.db.ExecContext(e.ctx, `INSERT INTO trust_ledger (id, created_at, updated_at, created_by, trust_account_id, client_id, matter_id, entry_type, amount_cents, method, description)
+		VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,'check',$9)`,
+		string(id), created.UnixMicro(), string(e.staff.UserID), string(e.account), string(e.clientID), string(e.matter.ID), typ, signed, desc); err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+// TRC-04 with entries from before the update: an old entry's described check number
+// keeps it off a different check's bank line and lets the matching check through, and
+// an old entry whose description names no check still matches by amount and date.
+func TestPGTRCMatchOldEntryDescribedCheck(t *testing.T) {
+	e := newEnv(t)
+	e.dated(e.staff, TypeDeposit, 100000, "2026-10-01", "check", "")
+	created := time.Date(2026, 11, 10, 17, 0, 0, 0, time.UTC)
+	described := e.oldEntry(TypeWithdrawal, -25000, created, "Check 1001 to court")
+	plain := e.oldEntry(TypeWithdrawal, -4000, created, "Filing fee 2026-0001, receipt 4471")
+	if err := e.svc.RebuildBalances(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	file := ofxFile("2026-11-30", "710.00",
+		ofxLine{"O1", "2026-11-12", "-250.00", "Check", "1005"},
+		ofxLine{"O2", "2026-11-13", "-250.00", "Check", "1001"},
+		ofxLine{"O3", "2026-11-11", "-40.00", "Check", "1007"},
+	)
+	res, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "nov.ofx", ContentBase64: base64.StdEncoding.EncodeToString(file)}, "")
+	if err != nil || res.AutoMatched != 2 || res.NeedsPick != 0 {
+		t.Fatalf("import %+v %v", res, err)
+	}
+	page, err := e.svc.BankLines(e.ctx, e.staff, e.account, BankLineFilter{})
+	if err != nil || len(page.Items) != 3 {
+		t.Fatalf("lines %+v %v", page, err)
+	}
+	matchedTo := map[string]domain.ID{}
+	for _, l := range page.Items {
+		switch l.CheckNumber {
+		case "1005":
+			if l.Status != MatchStateUnmatched || len(l.CandidateEntryIDs) != 0 {
+				t.Fatalf("check 1005 line took the entry described as check 1001: %+v", l)
+			}
+			continue
+		}
+		groups, err := e.svc.matchGroups(e.ctx, e.account, l.MatchID)
+		if err != nil || l.Status != MatchStateMatched || len(groups) != 1 || len(groups[0].LedgerIDs) != 1 || !groups[0].Automatic {
+			t.Fatalf("line %+v match %+v %v", l, groups, err)
+		}
+		matchedTo[l.CheckNumber] = groups[0].LedgerIDs[0]
+	}
+	if matchedTo["1001"] != described || matchedTo["1007"] != plain {
+		t.Fatalf("matched %v, want 1001 to %s and 1007 to %s", matchedTo, described, plain)
+	}
+}
+
+// The check number read from an old entry's description: only one plainly named after
+// the word check, never an amount, date, case number or a guess between two checks.
+func TestTRCMatchDescribedCheck(t *testing.T) {
+	for desc, want := range map[string]string{
+		"Check 1001 to court":                   "1001",
+		"Ck #1001":                              "1001",
+		"check no. 1001 to Testcounty clerk":    "1001",
+		"CHK#001001":                            "1001",
+		"Check number 1001":                     "1001",
+		"Check: 1001, refund":                   "1001",
+		"Paid by check 1001; check 1001 voided": "1001",
+		"Filing fee 2026-0001, receipt 4471":    "",
+		"Check for $250.00":                     "",
+		"Check 250.00 refund":                   "",
+		"check 12/01/2026":                      "",
+		"Checks 1001 and 1002":                  "",
+		"Check 1001 replaces check 998":         "",
+		"Deposit 1001":                          "",
+		"Recheck 1001":                          "",
+		"Paycheck 1001":                         "",
+	} {
+		if got := describedCheck(desc); got != want {
+			t.Errorf("describedCheck(%q) = %q, want %q", desc, got, want)
+		}
+	}
+}
+
 // TRC-05: card deposits of 100, 250 and 650 on one day and a bank deposit of 1,000 the
 // next day give one suggestion covering all four, accepted with one click.
 func TestPGTRC05SettlementSuggestion(t *testing.T) {
