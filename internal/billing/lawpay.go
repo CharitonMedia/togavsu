@@ -251,6 +251,10 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 		return PayResult{}, domain.Invalid("token_id", "token_id and session_token required")
 	}
 	if s.setting(ctx, "payments.processor") != BuiltinLawPay {
+		if in.Autopay {
+			// payment.plans.v1 has no autopay, so a processor module never gets one.
+			return PayResult{}, errAutopayModule()
+		}
 		return PayResult{}, domain.Conflict("Use the selected payment processor module")
 	}
 	v, err := s.verifyPaySession(ctx, in.SessionToken)

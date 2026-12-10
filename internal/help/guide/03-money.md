@@ -116,6 +116,10 @@ If the invoice is paid, voided or written off before its date, the charge is can
 
 Money > Payments > **Invoice autopay** lists each client's autopay with its limit. Open one to see what the client agreed to and every charge. **Turn off autopay** cancels every charge still scheduled for it. The client can turn it off from the portal too. To change the card, the client pays any amount with the box ticked again, and that payment becomes the new source. Agents use `list_invoice_autopay` and `stop_invoice_autopay`. Only the client can turn autopay on.
 
+Autopay works only when the firm takes payments with LawPay. With a payment module as the processor, the pay page shows no autopay box and Togavsu schedules no new autopay charge. A charge already scheduled with LawPay is still cancelled if its invoice changes, and recorded if LawPay runs it.
+
+On a walled matter, the autopay emails name the matter only to people on the wall. A client outside the wall gets a short note to contact the firm.
+
 ## Billing reports {#billing-report}
 <!-- template: billing/report.html | path: /billing/reports/{report} | where: Money > Billing / Generate > Reports | keywords: unbilled time, time by user, ar aging, payments received, write-offs, csv -->
 The Reports tab sits above every billing screen, Money > Invoices included. It opens on AR aging. The other reports are unbilled time, time by user, payments received, and write-offs.

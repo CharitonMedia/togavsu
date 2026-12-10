@@ -42,6 +42,8 @@ Neither table holds a card or bank number, a Hosted Fields token or a LawPay key
 
 A client sees only their own autopay. Staff need payment access to the matter, and a walled matter answers 404 to anyone outside the wall.
 
+The over-limit and failed-charge emails follow the wall too. On a walled matter, someone outside the wall gets no matter name, client name, invoice link or amount. The client gets a short note to contact the firm, and a lead attorney outside the wall gets nothing.
+
 ## Screens
 
 - The core pay page (`/portal/pay`) shows the box, the limit and the words for a client.
@@ -55,7 +57,12 @@ A client sees only their own autopay. Staff need payment access to the matter, a
 
 ## Another processor
 
-Autopay is offered only with built-in LawPay. A processor module would need `payment.plans.v1` (CORE-40), and no such module is built in this batch, so the box doesn't show while a module is the processor.
+Autopay is offered only with built-in LawPay. `payment.plans.v1` covers payment plans only: it reserves `schedule_invoice` and `cancel_scheduled` for a later contract version and has no autopay operations. So while `payments.processor` names a processor module:
+
+- The pay page shows no autopay box, whatever `payments.autopay_enabled` says, and `pay/init` answers `offered: false`.
+- `POST /api/v1/portal/pay` with `autopay` set is refused with 409 `autopay_unavailable` before any charge, with a message saying autopay works only with LawPay.
+- The core schedules no autopay charge and sends no over-limit email. It never asks a module to schedule or cancel an invoice charge.
+- A charge LawPay already holds from before the switch still follows its invoice. It is cancelled at LawPay when the invoice is paid, voided, written off or changes, and the read still records it when LawPay runs it, so a paid charge is never left unrecorded. **Turn off autopay** still cancels it.
 
 ## Tests
 

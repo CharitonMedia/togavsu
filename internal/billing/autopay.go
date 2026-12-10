@@ -64,9 +64,10 @@ func inAutopay(ctx context.Context) bool { return ctx.Value(autopayKey{}) != nil
 
 func (s *Service) autopayOn() bool { return s.autopayDB != nil }
 
-// Offer reports whether the pay page shows the autopay box now. Only built-in LawPay can
-// schedule a charge from an earlier one; a processor module needs payment.plans.v1,
-// which no module provides in this batch (PRD 5.8).
+// Offer reports whether the pay page shows the autopay box now. Only built-in LawPay
+// offers autopay. payment.plans.v1 covers plans only and reserves schedule_invoice and
+// cancel_scheduled, so with a processor module autopay isn't offered and the core never
+// asks a module to schedule or cancel an invoice charge.
 func (s *Service) autopayOffer(ctx context.Context) AutopayOffer {
 	out := AutopayOffer{DefaultCapCents: domain.Cents(s.settingInt(ctx, "payments.autopay_default_cap_cents")),
 		AuthorizationText: s.autopayText(ctx)}
@@ -76,6 +77,12 @@ func (s *Service) autopayOffer(ctx context.Context) AutopayOffer {
 
 func (s *Service) autopayText(ctx context.Context) string {
 	return strings.ReplaceAll(s.setting(ctx, "payments.autopay_authorization_text"), "{firm_name}", s.setting(ctx, "firm.name"))
+}
+
+// errAutopayModule refuses autopay while a processor module takes payments. Autopay is
+// offered only with built-in LawPay (payment.plans.v1 covers plans only).
+func errAutopayModule() error {
+	return &PaymentError{Message: "Autopay works only when the firm takes payments with LawPay, and this firm uses a payment module. No charge was made. Untick the autopay box and pay again.", Code: "autopay_unavailable", HTTPStatus: http.StatusConflict}
 }
 
 // checkAutopayInput runs before the charge, so a pay request whose autopay part can't be
@@ -91,6 +98,9 @@ func (s *Service) checkAutopayInput(ctx context.Context, p domain.Principal, in 
 	// token and a module acting for the client can't tick the box for them (PRD 5.10).
 	if !ClientOnly(p) || p.SessionID.IsZero() || !p.TokenID.IsZero() || p.ModuleID != "" {
 		return domain.Forbidden("Only the client can turn on autopay, from the pay page in their portal. No charge was made.")
+	}
+	if s.setting(ctx, "payments.processor") != BuiltinLawPay {
+		return errAutopayModule()
 	}
 	if !s.autopayOffer(ctx).Offered {
 		return &PaymentError{Message: "Autopay isn't offered right now, so no charge was made. Untick the autopay box and pay again.", Code: "autopay_unavailable", HTTPStatus: http.StatusConflict}
@@ -204,13 +214,14 @@ func (s *Service) syncMatter(ctx context.Context, matter domain.ID) {
 // syncInvoice compares what LawPay should hold for the invoice with the charge it holds.
 // sent is true when the invoice was just sent: only a send schedules a new charge. A
 // charge whose date has come is left to the poll, since LawPay may be charging it.
+// With a processor module nothing new is scheduled and no over-limit email goes out, but
+// a charge LawPay already holds still follows its invoice: it is kept while it matches
+// and cancelled when the invoice is paid, voided, written off or changes.
 func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) error {
+	lawpay := s.setting(ctx, "payments.processor") == BuiltinLawPay
 	cur, err := s.scheduledCharge(ctx, id)
-	if err != nil || cur == nil && !sent {
+	if err != nil || cur == nil && (!sent || !lawpay) {
 		return err
-	}
-	if s.setting(ctx, "payments.processor") != BuiltinLawPay {
-		return nil
 	}
 	today := s.today(ctx)
 	if cur != nil && cur.ScheduledFor <= today {
@@ -249,6 +260,9 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 		if err := s.cancelCharge(ctx, *cur, "Invoice "+inv.Number+" changed before its autopay date"); err != nil {
 			return err
 		}
+	}
+	if !lawpay {
+		return nil
 	}
 	if over {
 		s.overLimitEmail(ctx, *ap, inv)
@@ -380,8 +394,10 @@ func (s *Service) PollAutopay(ctx context.Context) error {
 	return s.pollCharges(ctx, func(AutopayCharge) bool { return true })
 }
 
+// A charge LawPay already holds is read and recorded whatever payments.processor says
+// now, so a switch to a processor module never leaves a paid charge unrecorded.
 func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool) error {
-	if !s.autopayOn() || s.setting(ctx, "payments.processor") != BuiltinLawPay {
+	if !s.autopayOn() {
 		return nil
 	}
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
@@ -733,7 +749,7 @@ func (s *Service) AutopayChargeDetail(ctx context.Context, id domain.ID) (*Autop
 // The autopay emails go through system mail, best effort, like the missed-charge email:
 // a failed send is logged and nothing retries it.
 
-func (s *Service) contactEmail(ctx context.Context, contact domain.ID) string {
+func (s *Service) autopayContactEmail(ctx context.Context, contact domain.ID) string {
 	today := s.today(ctx)
 	pick := ""
 	for _, e := range s.d.Practice.Emails(contact) {
@@ -749,6 +765,17 @@ func (s *Service) contactEmail(ctx context.Context, contact domain.ID) string {
 	}
 	return pick
 }
+
+// autopayWallOK reports whether user may be told about matter in an autopay email. On a
+// walled matter only people on the wall may; an error counts as outside it.
+func (s *Service) autopayWallOK(ctx context.Context, user, matter domain.ID) bool {
+	v, err := s.d.Walls.View(ctx, domain.Principal{UserID: user}, matter)
+	return err == nil && (!v.Walled || v.Allows)
+}
+
+// autopayWalledText is what an autopay email says to someone outside a walled matter's
+// wall: no matter, no client and no link, only that something needs a look.
+const autopayWalledText = "An autopay charge at %s needs attention. The matter is walled, so this email doesn't name it. Please contact the firm."
 
 func (s *Service) attorneyEmail(ctx context.Context, m domain.Matter) string {
 	if s.lawpay.Users == nil || m.ResponsibleAttorneyID.IsZero() {
@@ -796,9 +823,16 @@ func (s *Service) overLimitEmail(ctx context.Context, ap InvoiceAutopay, inv Inv
 		client = c.FullName
 	}
 	subject := "Invoice " + inv.Number + " is over the autopay limit"
-	s.autopayMail(ctx, s.contactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
-		"Invoice %s from %s on %s has a balance of %s, which is over your autopay limit of %s per invoice. It won't be charged automatically. Please pay it from your client portal or contact the firm.%s",
-		inv.Number, firm, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), s.portalLine(ctx, inv.ID)))
+	if !s.autopayWallOK(ctx, ap.ClientUserID, m.ID) {
+		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), "An autopay charge needs attention", fmt.Sprintf(autopayWalledText, firm))
+	} else {
+		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
+			"Invoice %s from %s on %s has a balance of %s, which is over your autopay limit of %s per invoice. It won't be charged automatically. Please pay it from your client portal or contact the firm.%s",
+			inv.Number, firm, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), s.portalLine(ctx, inv.ID)))
+	}
+	if !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
+		return
+	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
 		"Invoice %s on %s %s has a balance of %s, which is over the autopay limit of %s per invoice that %s set. Nothing was scheduled. The client got an email asking them to pay it another way.",
 		inv.Number, m.Number, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), client))
@@ -815,9 +849,16 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 		client = ct.FullName
 	}
 	subject := "Autopay for invoice " + inv.Number + " didn't go through"
-	s.autopayMail(ctx, s.contactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
-		"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open and won't be charged again automatically. Please pay it from your client portal or contact the firm.%s",
-		dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, s.portalLine(ctx, inv.ID)))
+	if !s.autopayWallOK(ctx, ap.ClientUserID, m.ID) {
+		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), "An autopay charge needs attention", fmt.Sprintf(autopayWalledText, firm))
+	} else {
+		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
+			"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open and won't be charged again automatically. Please pay it from your client portal or contact the firm.%s",
+			dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, s.portalLine(ctx, inv.ID)))
+	}
+	if !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
+		return
+	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
 		"The autopay charge of %s for invoice %s on %s %s, set for %s, didn't go through. %s got an email. The invoice is still open and Togavsu won't try the charge again.",
 		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, client))

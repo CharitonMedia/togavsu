@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"log"
 	"net/http"
 	"net/url"
@@ -588,5 +589,118 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 	}
 	if f.count(`SELECT count(*) FROM core.invoice_autopay_charges`) != 2 {
 		t.Fatal("expected two charges")
+	}
+}
+
+// TestAutopayNotOfferedWithAProcessorModule: payment.plans.v1 covers plans only, so with
+// a processor module the pay page offers no autopay, the API refuses it, nothing new is
+// scheduled and no over-limit email goes out. Charges LawPay already holds still follow
+// their invoices and are recorded when they run.
+func TestAutopayNotOfferedWithAProcessorModule(t *testing.T) {
+	g := fake.NewLawPay()
+	x := newExt(t, func(c *Config) { c.LawPayGateway = func(string, string) adapters.LawPay { return g } })
+	f := x.fin
+	for k, v := range map[string]string{"lawpay.webhook_token": "synthetic-hook", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": f.account} {
+		f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
+	}
+	matter, contact := f.matter("Sample v. Placeholder", apClientEmail, nil)
+	c := pmsClient(t, f, contact, apClientEmail)
+	r := &autopayRig{f: f, g: g, matter: matter, contact: contact, client: c}
+	r.autopayID, r.sourceTx = r.pay(t, c, matter, apCapCents)
+	changed, _ := r.invoice(t, matter, 25, 300_00)
+	runs, due := r.invoice(t, matter, 20, 300_00)
+	if g.RecurringCalls["ScheduleFromCharge"] != 2 {
+		t.Fatalf("schedule calls before the switch %v", g.RecurringCalls)
+	}
+
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Handle("pay-proc", &processorInbox{})
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extProcessorManifest))); problem != "" {
+		t.Fatalf("install pay-proc: %s", problem)
+	}
+	x.approveOnTab("pay-proc")
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "pay-proc"})
+
+	init := c.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": matter, "amount_cents": 10000})
+	if offer, ok := init.json["autopay"].(map[string]any); ok && offer["offered"] == true {
+		t.Fatalf("autopay offered with a module: %s", init.body)
+	}
+	charges := g.ChargeCalls
+	res := c.do("POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": "synthetic-session", "amount_cents": 10000,
+		"autopay": true, "autopay_cap_cents": apCapCents, "autopay_authorization_text": "Synthetic terms"})
+	if res.code != http.StatusConflict || !strings.Contains(res.body, "autopay_unavailable") || !strings.Contains(res.body, "works only when the firm takes payments with LawPay") {
+		t.Fatalf("autopay with a module %d %s", res.code, res.body)
+	}
+	if g.ChargeCalls != charges {
+		t.Fatal("refused autopay charged")
+	}
+
+	// New invoices, under or over the limit, schedule nothing and email nobody.
+	mails := len(f.smtp.messages())
+	r.invoice(t, matter, 25, 300_00)
+	r.invoice(t, matter, 25, 1000_00)
+	if g.RecurringCalls["ScheduleFromCharge"] != 2 || len(f.smtp.messages()) != mails {
+		t.Fatalf("scheduled or emailed with a module: %v, %d new mails", g.RecurringCalls, len(f.smtp.messages())-mails)
+	}
+
+	// A charge LawPay holds is cancelled when its invoice changes, not moved.
+	f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+changed+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	if _, _, status, _ := r.charge(t, changed); status != "cancelled" || g.RecurringCalls["ScheduleFromCharge"] != 2 {
+		t.Fatalf("changed invoice's charge %s, calls %v", status, g.RecurringCalls)
+	}
+
+	// And one that runs is still recorded.
+	charge, _, _, _ := r.charge(t, runs)
+	r.reach(t, due)
+	r.poll(t)
+	if f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid' AND payment_id <> ''`, charge) != 1 {
+		t.Fatal("paid charge not recorded after the switch")
+	}
+}
+
+// TestAutopayEmailsKeepTheWall: on a walled matter the autopay emails name the matter
+// only to people on the wall. A client outside it gets a short note, and an attorney
+// outside it gets nothing.
+func TestAutopayEmailsKeepTheWall(t *testing.T) {
+	r := newAutopayRig(t)
+	f := r.f
+	small, due := r.invoice(t, r.matter, 25, 300_00)
+	if err := f.app.Practice.SetWall(context.Background(), domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	seen := len(f.smtp.to(apClientEmail))
+	big, _ := r.invoice(t, r.matter, 25, 1000_00)
+	var number string
+	if err := f.app.Pool.QueryRow(`SELECT number FROM core.invoices WHERE id=$1`, big).Scan(&number); err != nil {
+		t.Fatal(err)
+	}
+	if !mailWith(f.smtp.to(attyEmail), "Invoice "+number+" is over the autopay limit") {
+		t.Fatal("attorney on the wall got no over-limit email")
+	}
+	news := f.smtp.to(apClientEmail)[seen:]
+	if !mailWith(news, "needs attention") {
+		t.Fatal("client outside the wall got no note")
+	}
+	for _, leak := range []string{"Placeholder", number, "/portal"} {
+		if mailWith(news, leak) {
+			t.Fatalf("client outside the wall was told %q", leak)
+		}
+	}
+
+	// With the attorney outside the wall too, a failed charge tells them nothing.
+	if err := f.app.Practice.SetWall(context.Background(), domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.adminID)}); err != nil {
+		t.Fatal(err)
+	}
+	attyMails, clientMails := len(f.smtp.to(attyEmail)), len(f.smtp.to(apClientEmail))
+	_, sid, _, _ := r.charge(t, small)
+	r.g.OccurrenceOutcomes(sid, fake.Decline)
+	r.reach(t, due)
+	r.poll(t)
+	if len(f.smtp.to(attyEmail)) != attyMails {
+		t.Fatal("attorney outside the wall was emailed")
+	}
+	news = f.smtp.to(apClientEmail)[clientMails:]
+	if !mailWith(news, "needs attention") || mailWith(news, "Placeholder") {
+		t.Fatal("client failure note on a walled matter")
 	}
 }
