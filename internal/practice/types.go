@@ -41,6 +41,7 @@ const (
 
 	WarnUnpaidInvoice = "unpaid_invoice"
 	WarnNonzeroTrust  = "nonzero_trust"
+	WarnActivePlan    = "active_payment_plan"
 
 	MarkerProBono   = "Pro bono"
 	MarkerZeroFee   = "Zero fee"

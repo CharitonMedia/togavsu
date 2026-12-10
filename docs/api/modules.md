@@ -336,6 +336,12 @@ The targeted envelope carries `id`, `contract`, `consumer_id`, `occurred_at`, `a
 
 Both kinds bind `X-Togavsu-Sender` to the provider that pushed them, through unlinking and retries ([sender binding](#every-delivery-names-its-sender-in-a-signed-header)). Neither the sender header nor payload data grants read access to core records.
 
+## Payment plans contract
+
+`payment.plans.v1` has no consumer module: the core is the consumer. A processor module that has the contract's setup (enabled, `payment_processor` declared, all five operations provided, `contracts:provide` and `payments:write` approved) runs the payment plans saved with it. The core calls the module's declared paths itself, signed with the module's webhook secret and the core's own sender (`X-Togavsu-Sender: core`, `X-Togavsu-Contract-Consumer: core`), with no context token, after it checks roles and walls. There's no contract link to make, and `callModuleContract` doesn't carry this contract.
+
+The module pushes `plan.authorization_finished`, `plan.occurrence_paid` and `plan.occurrence_failed` in the broadcast envelope to `POST /api/v1/modules/contracts/payment.plans.v1/events`, with `contracts:provide` and `payments:write` on its bearer. The targeted envelope is refused. The core records the event in the same request and forwards it to no module: 204 once recorded or for a repeat `event_id`, 404 for an unknown `plan_id`, 403 when the plan is recorded with another module or the pushing module lacks its setup. See [Payment plans](../payments/payment-plans.md) for what each event records.
+
 ## Processor payment contract
 
 `processor.payment.v1` lets a consumer start an operating payment before a matter exists. The [contract definitions](../contracts/README.md) cover the authorize and recover protocol.

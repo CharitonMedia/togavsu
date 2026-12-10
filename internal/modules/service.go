@@ -105,6 +105,9 @@ type Service struct {
 
 	// mailMatchingCheck verifies a match_token on createAiCall (CORE-27).
 	mailMatchingCheck func(ctx context.Context, p domain.Principal, credential string) error
+
+	// planEvents records a payment.plans.v1 event in the core (batch 3 PRD 5.8).
+	planEvents func(ctx context.Context, ev PlanEvent) error
 }
 
 // SetMailMatchingCheck wires CORE-27 mail_matching grant verification for AI calls.

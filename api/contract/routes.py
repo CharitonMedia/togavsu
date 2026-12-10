@@ -237,6 +237,7 @@ def add_routes(api: Contract) -> None:
     _admin(api)
     _modules(api)
     _payments(api)
+    _payment_plans(api)
     finalize(api.spec)
 
 
@@ -6633,3 +6634,224 @@ def _payments(api: Contract) -> None:
     ]:
         api.add(method, path, operation_id=op, summary="Read an intake operating receipt" if method=="get" else "Report failed module intake recording after an approved charge", description="Only the originating module, the one that started the intake, can read the core receipt. The core stores an operating payment, made before any matter exists, bound to contact_id or the module's intake_reference. A failure report uses the core's amount and transaction id, logs PAY-DB-POST, and sends the missed-charge email to the admins and any extra Payments-tab recipients. It returns 500 post_charge_write_failed with the contact-the-firm message and the transaction id. No charge or retry follows, and the stored receipt stays as it was.", tag="Billing", features=["payments"], roles=STAFF, scopes=scopes, body_schema=obj({"error_message":ident}) if method=="post" else None, response_schema=result, extra_access={"module_delegation":"delegated_viewer_or_service_principal"})
     api.add("post", "/hooks/lawpay", operation_id="receiveLawPayWebhook", summary="Log every LawPay webhook", description="Needs the URL token the admin entered. An unset, missing, or wrong token gets 401, and nothing is stored or changed. Only application/json is accepted (415 otherwise), and a body over 1 MiB gets 413. An accepted delivery returns 200. The hook saves the raw payload first. Only a known pending LawPay payment can become completed or failed. Completed, failed and reversed payments remain untouched. An unknown transaction id is logged and nothing more. Never writes the trust ledger or calls LawPay.", tag="Billing", features=["payments"], roles=None, scopes=[], public=True, body_schema=result, response_schema=result, extra_responses={"401":{"description":"Webhook token unset, missing, or wrong. Nothing stored or changed."},"413":{"description":"Body exceeds 1 MiB."},"415":{"description":"Content-Type must be application/json."}}, extra_parameters=[{"name":"token", "in":"query", "required":True, "schema":{"type":"string"}, "description":"Sealed runtime webhook token from Admin > Payments."}])
+
+
+def _payment_plans(api: Contract) -> None:
+    """Payment plans (batch 3 PRD 5.4 to 5.6, 5.8 and 5.10)."""
+    ident = {"type": "string"}
+    cents = {"type": "integer", "minimum": 0}
+
+    def obj(properties, required=()):
+        return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
+
+    installment = obj(
+        {
+            "number": {"type": "integer"},
+            "occurrence_id": ident,
+            "due_on": {"type": "string", "format": "date"},
+            "amount_cents": cents,
+            "status": {"type": "string", "enum": ["pending", "paid", "failed", "taken", "upcoming"]},
+            "attempts": {"type": "integer"},
+            "lawpay_transaction_id": ident,
+            "payment_id": ident,
+        },
+        ["number", "due_on", "amount_cents", "status", "attempts"],
+    )
+    plan = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": [
+            "id", "matter_id", "payer_contact_id", "total_cents", "down_payment_cents", "installment_cents",
+            "installment_count", "interval", "first_on", "destination", "status", "invoice_ids", "installments", "paid_cents",
+        ],
+        "properties": {
+            "id": ident,
+            "matter_id": ident,
+            "payer_contact_id": ident,
+            "created_by": ident,
+            "total_cents": cents,
+            "down_payment_cents": cents,
+            "installment_cents": cents,
+            "installment_count": {"type": "integer", "minimum": 1},
+            "interval": {"type": "string", "enum": ["week", "two_weeks", "month"]},
+            "first_on": {"type": "string", "format": "date"},
+            "destination": {"type": "string", "enum": ["trust", "operating"]},
+            "note": {"type": "string"},
+            "status": {"type": "string", "enum": ["offered", "active", "past_due", "completed", "cancelled", "setup_failed", "withdrawn"]},
+            "processor": {"type": "string", "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."},
+            "recurring_id": {"type": "string", "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."},
+            "down_payment_id": ident,
+            "authorization_text": {"type": "string", "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."},
+            "authorized_at": {"type": "string", "format": "date-time"},
+            "authorized_by_user_id": ident,
+            "authorized_kind": {"type": "string", "enum": ["client_portal", "staff_phone"]},
+            "authorized_ip": {"type": "string"},
+            "recorded_by": ident,
+            "cancelled_at": {"type": "string", "format": "date-time"},
+            "cancelled_by": ident,
+            "created_at": {"type": "string", "format": "date-time"},
+            "updated_at": {"type": "string", "format": "date-time"},
+            "invoice_ids": {"type": "array", "items": ident},
+            "invoices": {"type": "array", "items": obj({"id": ident, "number": {"type": "string"}}, ["id", "number"])},
+            "matter_number": {"type": "string"},
+            "matter_name": {"type": "string"},
+            "payer_name": {"type": "string"},
+            "paid_cents": cents,
+            "installments": {"type": "array", "items": installment},
+            "attention": {"type": "string", "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."},
+            "authorization_url": {
+                "type": "string", "format": "uri",
+                "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it.",
+            },
+        },
+    }
+    plan_list = obj({"data": {"type": "array", "items": plan}, "page": {"$ref": "#/components/schemas/Page"}}, ["data", "page"])
+    occurrence = obj(
+        {
+            "plan_id": ident,
+            "occurrence_id": ident,
+            "due_on": {"type": "string", "format": "date"},
+            "amount_cents": cents,
+            "status": {"type": "string", "enum": ["pending", "paid", "failed", "taken"]},
+            "attempts": {"type": "integer"},
+            "lawpay_transaction_id": ident,
+            "payment_id": ident,
+            "last_read_at": {"type": "string", "format": "date-time"},
+        },
+        ["plan_id", "occurrence_id", "due_on", "amount_cents", "status", "attempts", "last_read_at"],
+    )
+    occurrence_list = obj({"data": {"type": "array", "items": occurrence}, "page": {"$ref": "#/components/schemas/Page"}}, ["data", "page"])
+    plan_write = obj(
+        {
+            "matter_id": ident,
+            "payer_contact_id": {**ident, "description": "A contact on the matter with an email. Defaults to the primary client party."},
+            "total_cents": {"type": "integer", "minimum": 1, "description": "What the plan collects, down payment included."},
+            "down_payment_cents": {**cents, "description": "Charged when the client authorizes. Leftover cents are added to it."},
+            "installment_cents": {**cents, "description": "Send this or installment_count; the other is worked out."},
+            "installment_count": {"type": "integer", "minimum": 0},
+            "interval": {"type": "string", "enum": ["week", "two_weeks", "month"]},
+            "first_on": {"type": "string", "format": "date", "description": "Tomorrow or later in the firm's time zone."},
+            "destination": {"type": "string", "enum": ["trust", "operating"]},
+            "invoice_ids": {"type": "array", "items": ident, "description": "The invoices an operating plan pays, oldest first."},
+            "note": {"type": "string", "description": "Shown to the client on the plan page."},
+        },
+        ["total_cents", "interval", "first_on", "destination"],
+    )
+    token = obj(
+        {
+            "token_id": {**ident, "description": "The one-time Hosted Fields token from the browser. Never stored. Required for a LawPay plan; a plan on a payment module takes none."},
+            "authorize": {"type": "boolean", "description": "The I authorize these charges box. Required true when authorizing."},
+        },
+        [],
+    )
+    take = obj({"occurrence_id": ident, "token_id": {**ident, "description": "The one-time Hosted Fields token from the staff page. Never stored."}}, ["occurrence_id", "token_id"])
+    plan_errors = ["validation_failed", "not_found", "forbidden", "conflict"]
+    module_errors = ["module_unreachable", "module_unavailable", "module_refused", "already_active", "plan_ended"]
+    charge_errors = plan_errors + ["card_declined", "payment_outcome_unknown", "post_charge_write_failed"] + module_errors
+    rules = (
+        " Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with "
+        "\"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, "
+        "bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor "
+        "doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan "
+        "is never treated as cancelled."
+    )
+    access = {**WALL, "client": "own", "module_delegation": "delegated_viewer"}
+    staff_access = {**WALL, "module_delegation": "delegated_viewer"}
+    api.add(
+        "get", "/api/v1/payment-plans", operation_id="listPaymentPlans", summary="List payment plans",
+        description="Plans the caller may read, oldest first. Staff see plans on matters they can read; a client sees only plans they pay, never a withdrawn one. Filter by matter_id and status." + rules,
+        tag="Billing", features=["payment-plans"], roles=ANY, scopes=["payments:read"], paginate=True, query=["matter_id", "status"],
+        response_schema=plan_list, extra_access=access,
+    )
+    api.add(
+        "post", "/api/v1/payment-plans", operation_id="createPaymentPlan", summary="Offer a payment plan",
+        description=(
+            "Saves a plan with status offered and emails the payer the CORE-42 portal link to review and authorize it. Installments are equal; "
+            "when the total less the down payment doesn't divide evenly, the leftover cents are added to the down payment. The first installment "
+            "is tomorrow or later. An operating plan needs payments.plan_allow_operating and the invoices it pays. An agent can offer a plan but "
+            "can't authorize one. Emits payments.plan_offered." + rules
+        ),
+        tag="Billing", features=["payment-plans"], roles=STAFF, scopes=["payments:write"], body_schema=plan_write, response_schema=plan,
+        success="201", events=["payments.plan_offered"], error_codes=plan_errors, extra_access=staff_access,
+    )
+    api.add(
+        "post", "/api/v1/payment-plans/preview", operation_id="previewPaymentPlan", summary="Work out a payment plan without saving it",
+        description="Returns the plan the same body would create, with the down payment, installment amount and dates, so the form shows them before saving. Writes nothing." + rules,
+        tag="Billing", features=["payment-plans"], roles=STAFF, scopes=["payments:write"], body_schema=plan_write, response_schema=plan,
+        writes=False, error_codes=plan_errors, extra_access=staff_access,
+    )
+    api.add(
+        "get", "/api/v1/payment-plans/{plan_id}", operation_id="getPaymentPlan", summary="Read a payment plan",
+        description="One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay." + rules,
+        tag="Billing", features=["payment-plans"], roles=ANY, scopes=["payments:read"], response_schema=plan, extra_access=access,
+    )
+    api.add(
+        "patch", "/api/v1/payment-plans/{plan_id}", operation_id="updatePaymentPlan", summary="Change an offered payment plan",
+        description="Replaces the terms of a plan that's still offered and emails the payer again. Once a plan is active, only the client's new card or bank account and cancel change it (409)." + rules,
+        tag="Billing", features=["payment-plans"], roles=STAFF, scopes=["payments:write"], body_schema=plan_write, response_schema=plan,
+        events=["payment_plan.updated"], error_codes=plan_errors, extra_access=staff_access,
+    )
+    api.add(
+        "post", "/api/v1/payment-plans/{plan_id}/withdraw", operation_id="withdrawPaymentPlan", summary="Withdraw an offered payment plan",
+        description="Takes back a plan the client hasn't authorized. Nothing was charged. An active plan is cancelled instead (409)." + rules,
+        tag="Billing", features=["payment-plans"], roles=STAFF, scopes=["payments:write"], response_schema=plan, error_codes=plan_errors,
+        events=["payment_plan.withdrawn"], extra_access=staff_access,
+    )
+    api.add(
+        "post", "/api/v1/payment-plans/{plan_id}/cancel", operation_id="cancelPaymentPlan", summary="Cancel a payment plan",
+        description="Calls LawPay's cancel for the recurring charge and, once LawPay confirms, marks the plan cancelled. Past payments stay. Staff with billing write access or the paying client may cancel. Emits payments.plan_cancelled." + rules,
+        tag="Billing", features=["payment-plans"], roles=DIRECTORY, scopes=["payments:write"], response_schema=plan, events=["payments.plan_cancelled"],
+        error_codes=plan_errors + ["lawpay_unavailable", "cancel_not_confirmed", "cancel_not_recorded"] + module_errors, extra_access=access,
+    )
+    api.add(
+        "get", "/api/v1/payment-plans/{plan_id}/occurrences", operation_id="listPaymentPlanOccurrences", summary="List what LawPay reported for a plan's installments",
+        description="One row per installment LawPay has reached: due date, amount, status, attempts, LawPay transaction id and the payment recorded for it." + rules,
+        tag="Billing", features=["payment-plans"], roles=ANY, scopes=["payments:read"], paginate=True, response_schema=occurrence_list, extra_access=access,
+    )
+    api.add(
+        "post", "/api/v1/payment-plans/{plan_id}/authorize", operation_id="authorizePaymentPlan", summary="Authorize a payment plan with Hosted Fields",
+        description=(
+            "Only from the client's plan page (/portal/plans/{plan_id}) or the staff phone page, with a browser session: an API token, a module or an "
+            "agent gets 403, so an agent can never authorize a plan. With a down payment, one LawPay charge pays it and sets up the installments "
+            "with max_occurrences equal to the installment count and max_amount equal to the total less the down payment; with none, one recurring "
+            "charge is created. The plan stores the frozen authorization text, time, user and IP. When LawPay charges the down payment but returns "
+            "no recurring charge id, the down payment stays recorded, the plan is setup_failed and the responsible attorney and admins get the "
+            "missed-charge email. Nothing is ever charged again. Phone enrollment needs payments.plan_allow_staff_enrollment. Emits "
+            "payments.plan_activated. For a plan on a payment module no token is sent: Togavsu records the authorization, calls the "
+            "module's create_plan and answers with authorization_url, the module's page where the payer enters card or bank details; "
+            "the plan becomes active when the module reports plan.authorization_finished." + rules
+        ),
+        tag="Billing", features=["payment-plans"], roles=DIRECTORY, scopes=["payments:write"], body_schema=token, response_schema=plan,
+        events=["payments.plan_activated", "payment.created", "payment.completed"], error_codes=charge_errors, extra_access=access,
+    )
+    api.add(
+        "post", "/api/v1/payment-plans/{plan_id}/method", operation_id="updatePaymentPlanMethod", summary="Change a plan's card or bank account",
+        description=(
+            "The paying client, from /portal/plans/{plan_id}/method with a browser session, sends a new Hosted Fields token; Togavsu passes it to "
+            "LawPay for later installments. A past due installment stays past due. For a plan on a payment module no token is sent: Togavsu "
+            "calls the module's update_method and answers with authorization_url." + rules
+        ),
+        tag="Billing", features=["payment-plans"], roles=CLIENT, scopes=["payments:write"], body_schema=token, response_schema=plan,
+        events=["payment_plan.method_changed"], error_codes=charge_errors, extra_access=access,
+    )
+    api.add(
+        "post", "/api/v1/payment-plans/{plan_id}/take-installment", operation_id="takePaymentPlanInstallment", summary="Take a past due installment as a one-time payment",
+        description="Staff charge one failed installment once, from the plan page with Hosted Fields and a browser session. The payment counts toward the plan. LawPay's schedule is unchanged. Emits payments.plan_occurrence_paid." + rules,
+        tag="Billing", features=["payment-plans"], roles=STAFF, scopes=["payments:write"], body_schema=take, response_schema=plan,
+        events=["payments.plan_occurrence_paid", "payment.created", "payment.completed"], error_codes=charge_errors, extra_access=staff_access,
+    )
+    api.add(
+        "post", "/api/v1/payment-plans/{plan_id}/checked", operation_id="markPaymentPlanChecked", summary="Mark a payment plan as checked with its payment module",
+        description=(
+            "Clears a plan's attention flag once staff have checked the plan with its payment module, after the module couldn't say whether "
+            "the plan was set up, whether a new card or bank account was saved, or didn't know the plan when asked to cancel it. Changes "
+            "nothing else. 409 when nothing is waiting to be checked." + rules
+        ),
+        tag="Billing", features=["payment-plans"], roles=STAFF, scopes=["payments:write"], response_schema=plan, error_codes=plan_errors,
+        events=["payment_plan.checked"], extra_access=staff_access,
+    )
+    hook = api.spec["paths"]["/hooks/lawpay"]["post"]
+    hook["description"] = hook["description"].replace(
+        "Never writes the trust ledger or calls LawPay.",
+        "Never writes the trust ledger itself. A delivery that names a running payment plan's recurring charge makes the core read that plan's occurrences from LawPay and record what LawPay reports, keyed by transaction id, so a repeat writes nothing.",
+    )

@@ -33,6 +33,8 @@ type Service struct {
 	paymentReadable func(context.Context, domain.Principal, domain.Event) bool
 	fileSearch      func(context.Context, domain.Principal, string, int) ([]SearchHit, error)
 	mailFiling      func(ctx context.Context, p domain.Principal, matter domain.ID) error
+	// runningPlans names the matter's active or past due payment plans (SetPlanWarnings).
+	runningPlans func(ctx context.Context, matter domain.ID) ([]string, error)
 }
 
 type wallSource struct{ s *Service }

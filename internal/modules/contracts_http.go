@@ -116,11 +116,24 @@ func (h *Handler) pushContractEvent(w http.ResponseWriter, r *http.Request, c Ca
 			writeErr(w, err)
 			return
 		}
+		if strings.TrimSpace(r.PathValue("contract")) == PaymentPlansContract {
+			// payment.plans.v1: the core is the consumer and records the event itself.
+			if err := h.Svc.pushPlanEvent(r.Context(), c, in); err != nil {
+				writeErr(w, err)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if err := h.Svc.pushBindingContractEvent(r.Context(), c.Principal, r.PathValue("contract"), in, raw); err != nil {
 			writeErr(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if strings.TrimSpace(r.PathValue("contract")) == PaymentPlansContract {
+		writeErr(w, domain.Invalid("body", "send payment.plans.v1 events in the broadcast envelope: contract, event, event_id, occurred_at and data"))
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))

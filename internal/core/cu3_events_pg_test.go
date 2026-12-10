@@ -212,7 +212,7 @@ func TestCU303PortalLink(t *testing.T) {
 	asModule := newClient(t, x.srv.URL)
 	asModule.bearer = x.rt.Last("client-portal").Secrets["togavsu_api_token"]
 
-	open, _ := x.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
+	open, payer := x.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
 	walled, _ := x.matter("Walled v. Placeholder", "walled.sample@client.example", nil)
 	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
 		t.Fatal(err)
@@ -248,7 +248,12 @@ func TestCU303PortalLink(t *testing.T) {
 		t.Fatalf("sign-in page: %d %s", page.code, page.body)
 	}
 
-	plan, _ := domain.NewID()
+	// A plan link needs a plan the caller can see (batch 3 PRD 5.10).
+	if r := asModule.do("GET", "/api/v1/portal/links?kind=plan&id=01900000-0000-7000-8000-000000000001", nil); r.code != http.StatusNotFound {
+		t.Errorf("link for a plan that doesn't exist: %d %s", r.code, r.body)
+	}
+	plan := domain.ID(str(t, x.staff.must(http.StatusCreated, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": open, "payer_contact_id": payer, "total_cents": 60000,
+		"installment_count": 2, "interval": "month", "first_on": time.Now().AddDate(0, 0, 10).Format(time.DateOnly), "destination": "trust"}).json, "id"))
 	if got := str(t, asModule.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=plan&id="+string(plan), nil).json, "url"); got != "https://firm.example/portal/plans/"+string(plan) {
 		t.Errorf("plan link %q", got)
 	}
