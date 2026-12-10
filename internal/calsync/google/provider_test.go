@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/calsync"
 	"github.com/CharitonMedia/togavsu/internal/calsync/google"
+	"github.com/CharitonMedia/togavsu/internal/calsync/google/googlefake"
 )
 
 // CAL-05 on the adapter: a change list marks each change made in Google for the
@@ -85,5 +87,68 @@ func TestProviderEditorLookup(t *testing.T) {
 		if l != lists[0] {
 			t.Fatalf("the change list depends on the audit log:\n%s\n%s", lists[0], l)
 		}
+	}
+}
+
+// connectAs signs in to the fake through the engine's connector, with admin as the
+// delegated Workspace admin (empty for none).
+func connectAs(t *testing.T, e *env, admin string) calsync.Provider {
+	t.Helper()
+	connect := google.Connector(google.Options{HTTP: e.fake.Client(), BaseURL: e.fake.BaseURL(), TokenURL: e.fake.TokenURL(),
+		ReportsURL: e.fake.ReportsURL(), Now: e.fake.Now})
+	p, err := connect(ctx, calsync.Account{Provider: calsync.ProviderGoogle, DelegatedAdmin: admin}, string(e.key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// PRD 6.5: an event made in Google that moves past the window's end still reaches the
+// engine on the next incremental read, so an event it brought in follows the move.
+func TestProviderPassesMovesPastTheWindow(t *testing.T) {
+	e := newEnv(t)
+	p := connectAs(t, e, "")
+	made, err := e.fake.PutEvent(firmCal, fakeTimed("Bar association lunch", start.Add(48*time.Hour), 60), jordan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	win := calsync.Window{From: start.AddDate(0, 0, -1), To: start.AddDate(0, 0, 30)}
+	first, err := p.ListChanges(ctx, firmCal, "", win)
+	if err != nil || len(first.Events) != 1 || first.Events[0].TogavsuID != "" {
+		t.Fatalf("full read %+v %v", first.Events, err)
+	}
+	far := start.AddDate(0, 0, 60)
+	if _, err := e.fake.EditEvent(firmCal, made.ID, riley, func(ev *googlefake.Event) {
+		ev.Start.DateTime, ev.End.DateTime = far.Format(time.RFC3339), far.Add(time.Hour).Format(time.RFC3339)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := p.ListChanges(ctx, firmCal, first.NextToken, win)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch.Full || len(ch.Events) != 1 || ch.Events[0].ID != made.ID || !ch.Events[0].Start.Equal(far) {
+		t.Fatalf("changes %+v", ch)
+	}
+}
+
+// CAL-05: a refusal of the audit log holds for the rest of one lookup only. Once the
+// Workspace admin grants the audit log scope, the next lookup names the person, with
+// no restart.
+func TestProviderEditorLookupAsksAgainAfterARefusal(t *testing.T) {
+	e := newEnv(t)
+	workspace(e, false)
+	p := connectAs(t, e, jordan)
+	q := movedByRiley(t, e)
+	finder := p.(calsync.EditorFinder)
+	change := calsync.EditorChange{EventID: q.EventID, Changed: q.Changed}
+	got := finder.FindEditors(ctx, firmCal, []calsync.EditorChange{change, change})
+	if len(got) != 2 || got[0].Why != google.WhyNoScope || got[1].Why != google.WhyNoScope {
+		t.Fatalf("refused lookup %+v", got)
+	}
+	e.fake.AllowAuditScope(saEmail)
+	got = finder.FindEditors(ctx, firmCal, []calsync.EditorChange{change})
+	if len(got) != 1 || got[0].Email != riley {
+		t.Fatalf("after the scope was granted %+v", got)
 	}
 }

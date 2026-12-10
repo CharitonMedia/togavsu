@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -48,12 +47,10 @@ type EditorQuery struct {
 // EditorLookup names who made changes in Google Calendar from the Google Workspace audit
 // log (Admin SDK Reports API, calendar activity). It is separate from Sync and never
 // fails: when the audit log can't answer, each Editor says why, and calendar sync goes on
-// as before. It is safe for concurrent use.
+// as before. It keeps nothing between calls, so a scope the admin grants later counts on
+// the next call. It is safe for concurrent use.
 type EditorLookup struct {
 	c *Client // signed in as the Workspace admin with ReportsScope; nil with no admin
-
-	mu     sync.Mutex
-	denied string // set once Google refuses the audit log; later lookups don't ask again
 }
 
 // Editors returns a lookup that reads the audit log as admin, the Workspace admin email
@@ -72,46 +69,44 @@ func (c *Client) Editors(admin string) *EditorLookup {
 }
 
 // Find looks up each change and returns one Editor per query in the same order. Once
-// Google refuses the audit log, the rest answer at once without asking again. It runs
-// only as long as ctx allows and adds no time limit of its own.
+// Google refuses the audit log, the rest of this call's changes answer at once without
+// asking again; the next call asks again. It runs only as long as ctx allows and adds no
+// time limit of its own.
 func (l *EditorLookup) Find(ctx context.Context, qs []EditorQuery) []Editor {
 	out := make([]Editor, len(qs))
+	var denied string
 	for i, q := range qs {
-		if l.c == nil {
+		switch {
+		case l.c == nil:
 			out[i] = Editor{Why: WhyNoWorkspace}
-			continue
+		case denied != "":
+			out[i] = Editor{Why: denied}
+		default:
+			out[i], denied = l.one(ctx, q)
 		}
-		out[i] = l.one(ctx, q)
 	}
 	return out
 }
 
-// one looks up a single change.
-func (l *EditorLookup) one(ctx context.Context, q EditorQuery) Editor {
-	l.mu.Lock()
-	denied := l.denied
-	l.mu.Unlock()
-	if denied != "" {
-		return Editor{Why: denied}
-	}
+// one looks up a single change. It returns the reason too when Google refused the audit
+// log itself, so asking again in the same call won't help.
+func (l *EditorLookup) one(ctx context.Context, q EditorQuery) (Editor, string) {
 	email, err := l.c.auditEditor(ctx, q)
 	if err != nil {
 		why, deny := whyNoEditor(err)
 		if deny {
-			l.mu.Lock()
-			l.denied = why
-			l.mu.Unlock()
+			return Editor{Why: why}, why
 		}
-		return Editor{Why: why}
+		return Editor{Why: why}, ""
 	}
 	if email == "" {
-		return Editor{Why: WhyNoActivity}
+		return Editor{Why: WhyNoActivity}, ""
 	}
-	return Editor{Email: email}
+	return Editor{Email: email}, ""
 }
 
 // whyNoEditor turns a failed audit log read into its reason, and says whether Google
-// refused the audit log itself, so asking again won't help.
+// refused the audit log itself, so asking again in the same lookup won't help.
 func whyNoEditor(err error) (string, bool) {
 	e, ok := err.(*Error)
 	if !ok {

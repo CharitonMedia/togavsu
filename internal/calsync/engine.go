@@ -83,7 +83,9 @@ type Engine struct {
 	pendMu  sync.Mutex
 	pending map[domain.ID]bool
 	pulls   sync.WaitGroup
-	spawn   func(func())
+	// bg and spawn are where that background work runs (UseBackground).
+	bg    context.Context
+	spawn func(func()) bool
 }
 
 var _ calendar.Sync = (*Engine)(nil)
@@ -114,12 +116,19 @@ func New(d Deps) (*Engine, error) {
 	if d.Providers == nil {
 		d.Providers = map[string]Connector{}
 	}
-	return &Engine{d: d, conns: map[domain.ID]Provider{}, pending: map[domain.ID]bool{}, spawn: func(f func()) { go f() }}, nil
+	return &Engine{d: d, conns: map[domain.ID]Provider{}, pending: map[domain.ID]bool{}, bg: context.Background(),
+		spawn: func(f func()) bool { go f(); return true }}, nil
 }
 
-// UseBackground runs the pulls push notices start on the core's background group, so
-// a stopping core waits for them.
-func (e *Engine) UseBackground(spawn func(func())) {
+// UseBackground runs the pulls push notices start, and the lookups of who made an
+// outside change, on the core's background group under ctx. A stopping core cancels
+// ctx, which ends a call to a provider that is still waiting, and then waits for the
+// group. spawn returns false once the group no longer takes work; the notice or lookup
+// is then dropped, and the next poll or full read picks up the changes.
+func (e *Engine) UseBackground(ctx context.Context, spawn func(func()) bool) {
+	if ctx != nil {
+		e.bg = ctx
+	}
 	if spawn != nil {
 		e.spawn = spawn
 	}
@@ -780,6 +789,10 @@ func gaveUp(c Copy) auditNote {
 // failed records a provider failure on the link and in the audit log, outside the
 // calendar write's transaction so the record outlives its rollback, and returns err.
 func (e *Engine) failed(ctx context.Context, link Link, event domain.ID, err error) error {
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		// The work was stopped (a stopping core), not refused: nothing to record.
+		return err
+	}
 	bg := detached(ctx)
 	if l, rerr := e.d.Store.Link(bg, link.ID); rerr == nil {
 		l.LastError = plainError(err)

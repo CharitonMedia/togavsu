@@ -58,19 +58,37 @@ type documents struct {
 	filesH    *files.Handler
 	handlers  []http.Handler
 	mail      adminMail
-	// bg is work started by a request that outlives it (a storage move); Close cancels
-	// it and waits.
+	// bg is work started by a request that outlives it (a storage move, a pull a push
+	// notice starts); Close cancels it and waits.
 	bgCtx  context.Context
 	stopBg context.CancelFunc
 	bg     sync.WaitGroup
+	// bgClosed, under bgMu, says close has begun, so calendar sync starts no more work.
+	bgMu     sync.Mutex
+	bgClosed bool
 }
 
 // close stops request-started background work and waits for it.
 func (d *documents) close() {
+	d.bgMu.Lock()
+	d.bgClosed = true
+	d.bgMu.Unlock()
 	if d.stopBg != nil {
 		d.stopBg()
 	}
 	d.bg.Wait()
+}
+
+// background runs f on the background group and returns true, or returns false once
+// close has begun. The lock keeps every start before close's wait.
+func (d *documents) background(f func()) bool {
+	d.bgMu.Lock()
+	defer d.bgMu.Unlock()
+	if d.bgClosed {
+		return false
+	}
+	spawn(&d.bg, f)
+	return true
 }
 
 // systemPrincipal is the actor for work no person started: Doc Tender's saves, drop
@@ -246,6 +264,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	svc *practice.Service, users calendar.Users, domainName string, cfg documentsConfig,
 	p func(*http.Request) (domain.Principal, error), now func() time.Time) error {
 	fsvc, mail, walls := d.Files, d.mail, svc.Policy.Walls
+	d.bgCtx, d.stopBg = context.WithCancel(context.Background())
 	// Calendar sync and the calendar need each other: the calendar pushes each write
 	// through the engine, and the engine writes pulled changes through the calendar.
 	engine, err := calsync.New(calsync.Deps{
@@ -262,7 +281,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	if err != nil {
 		return err
 	}
-	engine.UseBackground(func(f func()) { spawn(&d.bg, f) })
+	engine.UseBackground(d.bgCtx, d.background)
 	cal, err := calendar.New(calendar.Deps{
 		Store: calendar.NewPostgres(pool), Policy: svc.Policy, Matters: calendar.PracticeMatters{Svc: svc}, Users: users,
 		Settings: reg, Audit: aud, Mailer: mail, Leads: dashboard.PG{DB: pool}, BaseURL: "https://" + domainName, Now: now, Sync: engine,
@@ -325,7 +344,6 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	if err != nil {
 		return err
 	}
-	d.bgCtx, d.stopBg = context.WithCancel(context.Background())
 	d.filesH = fh
 	fh.BackgroundContext = d.bgCtx
 	fh.Background = func(f func()) { spawn(&d.bg, f) }

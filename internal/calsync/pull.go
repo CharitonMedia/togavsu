@@ -278,10 +278,13 @@ func (e *Engine) findEditors(lk linked) {
 	}
 	notes, calendarID := lk.run.editors, lk.link.ExternalCalendarID
 	lk.run.editors = nil
+	ctx := e.bg
+	if ctx.Err() != nil {
+		return
+	}
 	e.pulls.Add(pgTrue)
-	e.spawn(func() {
+	started := e.spawn(func() {
 		defer e.pulls.Done()
-		ctx := context.Background()
 		changes := make([]EditorChange, len(notes))
 		for i, n := range notes {
 			changes[i] = n.change
@@ -297,6 +300,10 @@ func (e *Engine) findEditors(lk linked) {
 			_ = e.cal.SyncNote(ctx, system(), n.event, n.matter, line)
 		}
 	})
+	if !started {
+		// The core is stopping: the changes are saved, and only the names are lost.
+		e.pulls.Done()
+	}
 }
 
 // outsideAdded brings in an event that exists only outside (PRD 6.5 Events made
@@ -671,11 +678,16 @@ func (e *Engine) Pushed(ctx context.Context, link domain.ID, token string) error
 	return nil
 }
 
-// startPull pulls link in the background, unless a pull of it already waits to start.
+// startPull pulls link in the background, unless a pull of it already waits to start
+// or the core is stopping.
 // The waiting changes go out first, the way the scheduled run and Sync now do. Flush
 // records a refused send on its copy, and SyncLink records a failed pull on the link
 // and in the audit log.
 func (e *Engine) startPull(link domain.ID) {
+	ctx := e.bg
+	if ctx.Err() != nil {
+		return
+	}
 	e.pendMu.Lock()
 	if e.pending[link] {
 		e.pendMu.Unlock()
@@ -684,15 +696,23 @@ func (e *Engine) startPull(link domain.ID) {
 	e.pending[link] = true
 	e.pendMu.Unlock()
 	e.pulls.Add(pgTrue)
-	e.spawn(func() {
+	started := e.spawn(func() {
 		defer e.pulls.Done()
-		e.pendMu.Lock()
-		delete(e.pending, link)
-		e.pendMu.Unlock()
-		ctx := context.Background()
+		e.unpend(link)
 		_ = e.Flush(ctx)
 		_, _ = e.SyncLink(ctx, link)
 	})
+	if !started {
+		// The core is stopping: drop the notice, and the next poll reads the changes.
+		e.unpend(link)
+		e.pulls.Done()
+	}
+}
+
+func (e *Engine) unpend(link domain.ID) {
+	e.pendMu.Lock()
+	delete(e.pending, link)
+	e.pendMu.Unlock()
 }
 
 // ReadPush asks the link's provider to read a push notice's token and handshake text.

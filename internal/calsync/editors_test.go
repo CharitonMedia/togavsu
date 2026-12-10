@@ -2,9 +2,12 @@ package calsync_test
 
 import (
 	"context"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/calendar"
 	. "github.com/CharitonMedia/togavsu/internal/calsync"
 	"github.com/CharitonMedia/togavsu/internal/calsync/calfake"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -66,7 +69,7 @@ func TestCAL05EditorLookupNeverHoldsThePull(t *testing.T) {
 			s := useFinder(f)
 			id, moved := movedOutside(f)
 			spawned := 0
-			f.sync.UseBackground(func(fn func()) { spawned++; go fn() })
+			f.sync.UseBackground(context.Background(), func(fn func()) bool { spawned++; go fn(); return true })
 			res := f.pull(f.firm)
 			// The pull is back while the lookup still waits for its answer.
 			asked := <-s.asked
@@ -111,4 +114,90 @@ func (f *fixture) eventOf(outsideID string) domain.ID {
 	}
 	f.t.Fatalf("no outside event %s", outsideID)
 	return ""
+}
+
+// stallingList is the in-memory provider with a change list that waits until its
+// context ends, like a provider that stopped answering.
+type stallingList struct {
+	*calfake.Fake
+	listing chan struct{}
+}
+
+func (s *stallingList) ListChanges(ctx context.Context, _, _ string, _ Window) (Changes, error) {
+	s.listing <- struct{}{}
+	<-ctx.Done()
+	return Changes{}, ctx.Err()
+}
+
+// A pull a push notice started stops when the core's background context ends, and the
+// stop is no failure on the link. Once the background group takes no more work, a
+// notice is dropped and leaves nothing waiting, so a later notice still pulls.
+func TestPushPullStopsWithTheCore(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingPush, "true")
+	if err := f.sync.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := f.mem.Link(f.ctx, f.firm.ID)
+	token := f.fake.WatchToken(l.WatchID)
+	s := &stallingList{Fake: f.fake, listing: make(chan struct{}, 1)}
+	f.provider = s
+	f.sync.Forget(f.acct.ID)
+	bg, stop := context.WithCancel(context.Background())
+	var mu sync.Mutex
+	closed := false
+	f.sync.UseBackground(bg, func(fn func()) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if closed {
+			return false
+		}
+		go fn()
+		return true
+	})
+	if err := f.sync.Pushed(f.ctx, l.ID, token); err != nil {
+		t.Fatal(err)
+	}
+	<-s.listing
+	stop()
+	f.sync.WaitPulls()
+	if l, _ := f.mem.Link(f.ctx, f.firm.ID); l.LastError != "" {
+		t.Fatalf("the stop left a failure: %q", l.LastError)
+	}
+	for _, h := range f.history() {
+		if strings.Contains(h, "canceled") {
+			t.Fatalf("the stop reached the history: %v", f.history())
+		}
+	}
+	// A notice after the stop starts nothing.
+	if err := f.sync.Pushed(f.ctx, l.ID, token); err != nil {
+		t.Fatal(err)
+	}
+	f.sync.WaitPulls()
+	// The group no longer takes work: the notice is dropped, not left waiting.
+	f.sync.UseBackground(context.Background(), nil)
+	mu.Lock()
+	closed = true
+	mu.Unlock()
+	if err := f.sync.Pushed(f.ctx, l.ID, token); err != nil {
+		t.Fatal(err)
+	}
+	f.sync.WaitPulls()
+	select {
+	case <-s.listing:
+		t.Fatal("a notice after close read the calendar")
+	default:
+	}
+	// A later notice on an open group pulls as before.
+	f.provider = nil
+	f.sync.Forget(f.acct.ID)
+	f.sync.UseBackground(context.Background(), func(fn func()) bool { go fn(); return true })
+	f.fake.OutsideAdd(firmCal, Remote{Title: "Office closed", Start: f.at(24, 0), End: f.at(25, 0), AllDay: true}, "jordan@example-law.test")
+	if err := f.sync.Pushed(f.ctx, l.ID, token); err != nil {
+		t.Fatal(err)
+	}
+	f.sync.WaitPulls()
+	if rows, _ := f.cal.ListEvents(f.ctx, f.riley, calendar.EventFilter{Origin: calendar.OriginExternal}); len(rows) != 1 || rows[0].Title != "Office closed" {
+		t.Fatalf("the later notice didn't pull: %+v", rows)
+	}
 }

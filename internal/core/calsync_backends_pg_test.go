@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -869,5 +870,107 @@ func TestCalendarSyncGoogleEditorLookup(t *testing.T) {
 		if fmt.Sprint(results[i]) != fmt.Sprint(results[0]) {
 			t.Fatalf("CAL-05 the pull's results depend on the audit log: %v and %v", results[0], results[i])
 		}
+	}
+}
+
+// An event made in Google that Togavsu brought in follows a move to past the window's
+// end on the next pull, rather than staying at its old time until the next day's full
+// read (PRD 6.5 Events made outside).
+func TestCalendarSyncGoogleOutsideEventMovedPastWindow(t *testing.T) {
+	b := newGoogleBackend(t)
+	s := newSyncSuite(t, b)
+	s.setting(calsync.SettingWindowAhead, 30)
+	day := time.Now().UTC().AddDate(0, 0, 9).Truncate(24 * time.Hour)
+	id := b.outsideAdd(s.firmCal, calsync.Remote{Title: "Bar association lunch", Start: day.Add(17 * time.Hour), End: day.Add(18 * time.Hour)}, "riley@firm.example")
+	s.sync(s.admin, s.firm)
+	window := "&from_time=" + day.Format(time.RFC3339) + "&to_time=" + day.AddDate(0, 0, 1).Format(time.RFC3339)
+	rows := s.admin.must(http.StatusOK, "GET", "/api/v1/calendar-events?origin=external"+window, nil).json["data"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["title"] != "Bar association lunch" {
+		t.Fatalf("brought in %v", rows)
+	}
+	event := str(t, rows[0].(map[string]any), "id")
+	moved := day.AddDate(0, 0, 51).Add(17 * time.Hour)
+	b.outsideEdit(s.firmCal, id, "riley@firm.example", func(r *calsync.Remote) {
+		r.Start, r.End = moved, moved.Add(time.Hour)
+	})
+	res := s.sync(s.admin, s.firm)
+	got := s.admin.must(http.StatusOK, "GET", "/api/v1/calendar-events/"+event, nil).json
+	if got["starts_at"] != moved.Format(time.RFC3339) {
+		t.Fatalf("after the move past the window: %v (pull %v)", got["starts_at"], res)
+	}
+}
+
+// stallingGoogle is the Google backend with a client whose event reads, once stall is
+// on, wait until the call's context ends, like a Google that stopped answering.
+type stallingGoogle struct {
+	*googleBackend
+	stall   atomic.Bool
+	waiting chan struct{}
+}
+
+func (b *stallingGoogle) connectors() map[string]calsync.Connector {
+	hc := b.f.Client()
+	next := hc.Transport
+	hc.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if b.stall.Load() && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/events") {
+			b.waiting <- struct{}{}
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		return next.RoundTrip(r)
+	})
+	c := google.Connector(google.Options{HTTP: hc, BaseURL: b.f.BaseURL(), TokenURL: b.f.TokenURL(), ReportsURL: b.f.ReportsURL(), Now: b.f.Now})
+	return map[string]calsync.Connector{calsync.ProviderGoogle: c}
+}
+
+// Closing the core while a pull a push notice started waits on Google: Close cancels
+// the pull's call and returns, and the stop leaves no failure on the link.
+func TestCalendarSyncCloseStopsAPushPull(t *testing.T) {
+	b := &stallingGoogle{googleBackend: newGoogleBackend(t).(*googleBackend), waiting: make(chan struct{}, 1)}
+	s := newSyncSuite(t, b)
+	s.setting(calsync.SettingPush, true)
+	if err := s.app.CalSync.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().UTC().AddDate(0, 0, 3).Truncate(24 * time.Hour)
+	b.outsideAdd(s.firmCal, calsync.Remote{Title: "Bar association lunch", Start: day.Add(17 * time.Hour), End: day.Add(18 * time.Hour)}, "riley@firm.example")
+	b.stall.Store(true)
+	codes := b.deliver(t, s.srv.URL, s.firmCal)
+	if len(codes) == 0 {
+		t.Fatal("no push registration sent a notice")
+	}
+	for _, code := range codes {
+		if code != http.StatusAccepted {
+			t.Fatalf("notice answers %v", codes)
+		}
+	}
+	<-b.waiting
+	if err := s.app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b.stall.Store(false)
+	app, err := Open(context.Background(), s.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.app = app
+	h := app.Handler()
+	s.handler.Store(&h)
+	found := false
+	for _, l := range s.admin.must(http.StatusOK, "GET", "/api/v1/calendar/links", nil).json["data"].([]any) {
+		if link := l.(map[string]any); link["id"] == s.firm {
+			found = true
+			if link["last_error"] != "" {
+				t.Fatalf("the stop left a failure on the link: %v", link["last_error"])
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the firm calendar's link is gone")
+	}
+	// The next pull reads what the stopped one didn't.
+	s.sync(s.admin, s.firm)
+	if body := s.admin.must(http.StatusOK, "GET", "/api/v1/calendar-events?origin=external", nil).body; !strings.Contains(body, "Bar association lunch") {
+		t.Fatalf("the next pull missed the change: %s", body)
 	}
 }

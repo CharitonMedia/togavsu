@@ -82,7 +82,8 @@ func splitState(state string) (string, string) {
 	return day, token
 }
 
-// ListChanges is a full or incremental sync with recurring series expanded.
+// ListChanges is a full or incremental sync with recurring series expanded. Every
+// change comes back, inside the window or not.
 func (p *Provider) ListChanges(ctx context.Context, calendarID, state string, w calsync.Window) (calsync.Changes, error) {
 	day := w.From.UTC().Format(time.DateOnly)
 	have, token := splitState(state)
@@ -97,7 +98,9 @@ func (p *Provider) ListChanges(ctx context.Context, calendarID, state string, w 
 		return calsync.Changes{}, err
 	}
 	out := calsync.Changes{NextToken: syncState(day, res.NextSyncToken), Full: res.Full}
-	for _, ev := range res.Events {
+	// Changes to events made outside Togavsu that now sit outside the window go to the
+	// engine too: an event it brought in follows the move, and the rest are counted.
+	for _, ev := range append(res.Events, res.Outside...) {
 		r, err := p.remote(ctx, calendarID, ev)
 		if err != nil {
 			return calsync.Changes{}, err
@@ -169,7 +172,8 @@ func (p *Provider) editor(r *calsync.Remote) {
 
 // FindEditors names who made each change from the Google Workspace audit log, as the
 // delegated admin with the audit log scope only. It never fails: a change it can't name
-// says why, and once Google refuses the audit log the rest answer without asking again.
+// says why, and once Google refuses the audit log the rest of this batch answer without
+// asking again. The next batch asks again, so a scope granted since then counts.
 func (p *Provider) FindEditors(ctx context.Context, _ string, changes []calsync.EditorChange) []calsync.Editor {
 	qs := make([]EditorQuery, len(changes))
 	for i, c := range changes {
