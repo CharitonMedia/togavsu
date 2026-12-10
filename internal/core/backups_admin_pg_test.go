@@ -20,7 +20,7 @@ import (
 
 // backupsAdminApp opens a core on a fake supervisor that also answers the update routes,
 // and returns the server, an admin and a staff user.
-func backupsAdminApp(t *testing.T) (*fakeSupervisor, chan bool, *client, *client) {
+func backupsAdminApp(t *testing.T) (*App, *fakeSupervisor, chan bool, *client, *client) {
 	t.Helper()
 	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
 	inner := sup.handler(t)
@@ -64,7 +64,7 @@ func backupsAdminApp(t *testing.T) (*fakeSupervisor, chan bool, *client, *client
 	t.Cleanup(func() { srv.Close(); _ = app.Close() })
 	admin := firstRun(t, srv.URL)
 	staff, _ := enrollUser(t, app, srv.URL, admin, "Uma", "uma@firm.example", domain.RoleStaff)
-	return sup, forced, admin, staff
+	return app, sup, forced, admin, staff
 }
 
 // formOutcome reads the notice or error a tab form redirected back with.
@@ -114,7 +114,7 @@ func restoreUpload(t *testing.T, c *client, fields url.Values, name string, arch
 // runs the API's own handler as the signed-in admin, so the supervisor sees the same
 // calls and the audit log the same rows; staff get neither the screens nor the forms.
 func TestBackupsAndUpdatesTabs(t *testing.T) {
-	sup, forced, admin, staff := backupsAdminApp(t)
+	app, sup, forced, admin, staff := backupsAdminApp(t)
 	const held = "20261112T090000Z-0123456789abcdef"
 
 	page := admin.must(http.StatusOK, "GET", "/admin?tab=backups", nil).body
@@ -245,8 +245,15 @@ func TestBackupsAndUpdatesTabs(t *testing.T) {
 	}
 
 	// Restore from a backup file from elsewhere: uploaded under its file name, then
-	// restored by its token.
+	// restored by its token. A refused restore leaves no uploaded copy behind.
 	const other = "20261101T020000Z-fedcba9876543210"
+	_, e = formOutcome(t, restoreUpload(t, admin, url.Values{"passphrase": {"wrong"}, "confirm": {"yes"}}, other+".tgbk", []byte("FOREIGN")))
+	if !strings.Contains(e, "passphrase") {
+		t.Fatalf("upload with a wrong passphrase: %q", e)
+	}
+	if left, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*")); len(left) != 0 {
+		t.Fatalf("a refused restore left its upload: %v", left)
+	}
 	n, e = formOutcome(t, restoreUpload(t, admin, url.Values{"passphrase": {"synthetic-backup-passphrase"}, "confirm": {"yes"}}, other+".tgbk", []byte("FOREIGN")))
 	if e != "" || !strings.Contains(n, "Restore started") {
 		t.Fatalf("restore from a file: %q %q", n, e)

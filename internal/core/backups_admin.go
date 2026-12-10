@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -364,7 +366,7 @@ func (a *backupsAdmin) restore(r *http.Request) (string, error) {
 		}
 		in[restoreDelayField] = minutes
 	}
-	backup := r.FormValue("backup_id")
+	backup, token := r.FormValue("backup_id"), ""
 	file, header, ferr := r.FormFile("archive")
 	hasFile := ferr == nil && header != nil && header.Filename != ""
 	if ferr == nil {
@@ -376,8 +378,8 @@ func (a *backupsAdmin) restore(r *http.Request) (string, error) {
 	case backup != "":
 		in["backup_id"] = backup
 	case hasFile:
-		token, err := a.upload(r, file, header)
-		if err != nil {
+		var err error
+		if token, err = a.upload(r, file, header); err != nil {
 			return "", err
 		}
 		in["upload_token"] = token
@@ -389,12 +391,25 @@ func (a *backupsAdmin) restore(r *http.Request) (string, error) {
 		Status string `json:"status"`
 	}
 	if err := a.call(r, http.MethodPost, "/api/v1/restores", "application/json", bytes.NewReader(body), &rec); err != nil {
+		// The form's upload is the form's alone: a refused restore (a wrong passphrase,
+		// say) removes it, as a finished restore does, so a retry doesn't leave a second
+		// copy of a large archive on the data volume.
+		a.dropUpload(token)
 		return "", err
 	}
 	if rec.Status == "scheduled" {
 		return "Restore scheduled. Everyone signed in sees the warning now, and the restore starts when the countdown ends.", nil
 	}
 	return "Restore started. Togavsu is down until it's done; this page comes back when it is.", nil
+}
+
+// dropUpload removes an archive this form uploaded and its name file.
+func (a *backupsAdmin) dropUpload(token string) {
+	if !uploadToken.MatchString(token) || a.app.backups == nil {
+		return
+	}
+	_ = os.Remove(filepath.Join(a.app.backups.uploads, token+".tgbk"))
+	_ = os.Remove(filepath.Join(a.app.backups.uploads, token+".id"))
 }
 
 // upload sends an archive the admin chose to POST /api/v1/backup-uploads, named by its
