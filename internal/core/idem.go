@@ -137,7 +137,11 @@ func (a *App) idemStored(ctx context.Context, p domain.Principal, op, key string
 	if err != nil {
 		return idemResult{}, false, err
 	}
-	if !domain.FromUnixMicro(at).Add(time.Duration(hours) * time.Hour).After(time.Now().UTC()) {
+	keep, err := time.ParseDuration(strconv.Itoa(hours) + "h")
+	if err != nil {
+		return idemResult{}, false, err
+	}
+	if !domain.FromUnixMicro(at).Add(keep).After(time.Now().UTC()) {
 		return idemResult{}, false, nil
 	}
 	sum := sha256.Sum256(body)
