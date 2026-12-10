@@ -20166,13 +20166,17 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "headers": [
+          "Range"
+        ],
         "result": {
           "encoding": "base64",
           "media_type": "application/octet-stream"
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "headers"
         ]
       }
     },
@@ -20468,6 +20472,9 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "headers": [
+          "Content-Range"
+        ],
         "body": {
           "encoding": "base64",
           "media_type": "application/octet-stream"
@@ -20480,6 +20487,7 @@
           "path",
           "query",
           "idempotency_key",
+          "headers",
           "body_base64"
         ]
       }

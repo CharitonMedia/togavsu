@@ -1458,6 +1458,13 @@ func (s *Store) observedUncertainCleanup(ctx context.Context, dest Destination, 
 
 // Open verifies the sidecar checksum and returns the encrypted bytes.
 func (s *Store) Open(id string) (io.ReadCloser, BackupMeta, error) {
+	return s.OpenArchive(id, true)
+}
+
+// OpenArchive returns the encrypted archive as a seekable file. With verify it
+// first checks the sidecar checksum, as Open does. A ranged read past byte 0
+// skips that check, so a download in many ranges hashes the archive once.
+func (s *Store) OpenArchive(id string, verify bool) (*os.File, BackupMeta, error) {
 	meta, err := s.lookup(id)
 	if err != nil {
 		return nil, BackupMeta{}, err
@@ -1466,12 +1473,14 @@ func (s *Store) Open(id string) (io.ReadCloser, BackupMeta, error) {
 	if err != nil {
 		return nil, BackupMeta{}, err
 	}
-	sum, err := hashFile(path)
-	if err != nil {
-		return nil, BackupMeta{}, err
-	}
-	if sum != meta.SHA256 {
-		return nil, BackupMeta{}, ErrChecksum
+	if verify {
+		sum, err := hashFile(path)
+		if err != nil {
+			return nil, BackupMeta{}, err
+		}
+		if sum != meta.SHA256 {
+			return nil, BackupMeta{}, ErrChecksum
+		}
 	}
 	f, err := os.Open(path)
 	if err != nil {

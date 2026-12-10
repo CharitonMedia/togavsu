@@ -17,7 +17,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -55,6 +57,9 @@ type backups struct {
 	uploads  string
 	client   *http.Client
 	now      func() time.Time
+	// chunks holds one lock per chunked upload token, so two chunks of the
+	// same upload are never written at once.
+	chunks sync.Map
 }
 
 func newBackups(app *App, cfg Config, dataDir string, now func() time.Time) *backups {
@@ -171,7 +176,8 @@ func (b *backups) call(ctx context.Context, method, path, ctype string, body io.
 }
 
 // send makes one supervisor request and turns an error status into supError.
-func (b *backups) send(ctx context.Context, method, path, ctype string, body io.Reader) (*http.Response, error) {
+// hdr adds request headers, such as a download's Range.
+func (b *backups) send(ctx context.Context, method, path, ctype string, body io.Reader, hdr ...string) (*http.Response, error) {
 	if demo.Enabled {
 		return nil, domain.Forbidden(demo.Unavailable)
 	}
@@ -185,6 +191,9 @@ func (b *backups) send(ctx context.Context, method, path, ctype string, body io.
 	req.Header.Set("Authorization", "Bearer "+b.secret)
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	res, err := b.client.Do(req)
 	if err != nil {
@@ -470,8 +479,13 @@ func (b *backups) remove(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// download streams the encrypted archive to the admin's computer. Taking a
-// copy of every record is recorded in the audit log.
+// byteRange is the one Range form downloadBackup takes: a single range,
+// bytes=start-end or bytes=start-.
+var byteRange = regexp.MustCompile(`^bytes=([0-9]{1,19})-([0-9]{0,19})$`)
+
+// download streams the encrypted archive to the admin's computer, or one byte
+// range of it. Taking a copy of every record is recorded in the audit log, and
+// so is each range.
 func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 	p, ok := b.admin(w, r)
 	if !ok {
@@ -481,22 +495,46 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := b.send(r.Context(), http.MethodGet, "/v1/backups/"+id+"/archive", "", nil)
+	rg := r.Header.Get("Range")
+	var hdr []string
+	if rg != "" {
+		if !byteRange.MatchString(rg) {
+			writeErr(w, domain.Invalid("Range", "Range must be one byte range, such as bytes=0-8388607 or bytes=8388608-"))
+			return
+		}
+		hdr = []string{"Range", rg}
+	}
+	res, err := b.send(r.Context(), http.MethodGet, "/v1/backups/"+id+"/archive", "", nil, hdr...)
+	var se *supError
+	if errors.As(err, &se) && se.Status == http.StatusRequestedRangeNotSatisfiable {
+		problem(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", se.Message)
+		return
+	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	defer res.Body.Close()
-	if err := b.record(r.Context(), p, "backup", id, "downloaded", "true"); err != nil {
+	got := "true"
+	if res.StatusCode == http.StatusPartialContent {
+		got = res.Header.Get("Content-Range")
+	}
+	if err := b.record(r.Context(), p, "backup", id, "downloaded", got); err != nil {
 		fail(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+id+`.tgbk"`)
+	w.Header().Set("Accept-Ranges", "bytes")
 	if res.ContentLength >= 0 {
 		w.Header().Set("Content-Length", fmt.Sprint(res.ContentLength))
 	}
-	w.WriteHeader(http.StatusOK)
+	status := http.StatusOK
+	if res.StatusCode == http.StatusPartialContent {
+		status = http.StatusPartialContent
+		w.Header().Set("Content-Range", res.Header.Get("Content-Range"))
+	}
+	w.WriteHeader(status)
 	_, _ = io.Copy(w, res.Body)
 }
 
@@ -827,6 +865,10 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("backup_id", "backup_id is the archive's file name, such as 20261112T090000Z-0123456789abcdef"))
 		return
 	}
+	if r.Header.Get("Content-Range") != "" || r.URL.Query().Get("upload_token") != "" {
+		b.uploadChunk(w, r, p, named)
+		return
+	}
 	if err := os.MkdirAll(b.uploads, 0o700); err != nil {
 		fail(w, err)
 		return
@@ -877,7 +919,179 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"upload_token": token, "checksum": sum, "bytes": n})
+	writeJSON(w, http.StatusCreated, map[string]any{"upload_token": token, "checksum": sum, "bytes": n, "next_offset": n, "complete": true})
+}
+
+// contentRange is the Content-Range form one chunk of an upload takes.
+var contentRange = regexp.MustCompile(`^bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19})$`)
+
+// chunkMeta sits beside an unfinished chunked upload ({token}.part.json).
+type chunkMeta struct {
+	Total    int64  `json:"total"`
+	BackupID string `json:"backup_id,omitempty"`
+}
+
+// uploadChunk takes an archive in pieces, as /mcp must: each request carries
+// Content-Range "bytes start-end/total". The first chunk starts at 0 and gets
+// the upload_token; each later one sends that token and starts where the last
+// ended. Bytes collect in {token}.part, which no restore takes. The last chunk
+// renames it to {token}.tgbk and writes the same checksum and audit row as a
+// whole upload.
+func (b *backups) uploadChunk(w http.ResponseWriter, r *http.Request, p domain.Principal, named string) {
+	m := contentRange.FindStringSubmatch(r.Header.Get("Content-Range"))
+	var start, end, total int64
+	var perr error
+	if m != nil {
+		for i, dst := range []*int64{&start, &end, &total} {
+			if *dst, perr = strconv.ParseInt(m[i+1], 10, 64); perr != nil {
+				break
+			}
+		}
+	}
+	if m == nil || perr != nil || end < start || end >= total || total > maxBackupUpload {
+		writeErr(w, domain.Invalid("Content-Range", "Content-Range must be bytes start-end/total for this chunk, such as bytes 0-2097151/9000000"))
+		return
+	}
+	token := r.URL.Query().Get("upload_token")
+	first := token == ""
+	var meta chunkMeta
+	if first {
+		if start != 0 {
+			writeErr(w, domain.Invalid("upload_token", "a chunk after the first needs the upload_token the first chunk returned"))
+			return
+		}
+		if err := os.MkdirAll(b.uploads, 0o700); err != nil {
+			fail(w, err)
+			return
+		}
+		var raw [32]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			fail(w, err)
+			return
+		}
+		token = hex.EncodeToString(raw[:])
+		meta = chunkMeta{Total: total, BackupID: named}
+		f, err := os.OpenFile(filepath.Join(b.uploads, token+".part"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			err = f.Close()
+		}
+		if err == nil {
+			raw, _ := json.Marshal(meta)
+			err = os.WriteFile(filepath.Join(b.uploads, token+".part.json"), raw, 0o600)
+		}
+		if err != nil {
+			b.dropChunks(token)
+			fail(w, err)
+			return
+		}
+	} else if !uploadToken.MatchString(token) {
+		writeErr(w, domain.NotFound("backup upload"))
+		return
+	}
+	lock, _ := b.chunks.LoadOrStore(token, &sync.Mutex{})
+	mu := lock.(*sync.Mutex)
+	if !mu.TryLock() {
+		writeErr(w, domain.Conflict("another chunk of this upload is being written; send this one again when it finishes"))
+		return
+	}
+	defer mu.Unlock()
+	part := filepath.Join(b.uploads, token+".part")
+	if !first {
+		raw, err := os.ReadFile(filepath.Join(b.uploads, token+".part.json"))
+		if err != nil || json.Unmarshal(raw, &meta) != nil {
+			writeErr(w, domain.NotFound("backup upload"))
+			return
+		}
+		if named != "" && named != meta.BackupID {
+			writeErr(w, domain.Invalid("backup_id", "send backup_id with the first chunk only, or the same one again"))
+			return
+		}
+		if total != meta.Total {
+			writeErr(w, domain.Invalid("Content-Range", fmt.Sprintf("the total must stay %d, as the first chunk said", meta.Total)))
+			return
+		}
+	}
+	st, err := os.Stat(part)
+	if err != nil {
+		writeErr(w, domain.NotFound("backup upload"))
+		return
+	}
+	if start != st.Size() {
+		writeErr(w, domain.Conflict(fmt.Sprintf("the upload has %d bytes; send the chunk that starts at byte %d", st.Size(), st.Size())))
+		return
+	}
+	want := end - start + 1
+	f, err := os.OpenFile(part, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, want))
+	var tooLong *http.MaxBytesError
+	if errors.As(err, &tooLong) {
+		err = domain.Invalid("body", fmt.Sprintf("the chunk is longer than the %d bytes Content-Range says", want))
+	} else if err == nil && n != want {
+		err = domain.Invalid("body", fmt.Sprintf("the chunk has %d bytes; Content-Range says %d", n, want))
+	}
+	if err != nil {
+		// Drop what this chunk wrote, so the same chunk can be sent again.
+		_ = f.Truncate(start)
+		_ = f.Close()
+		var api *domain.APIError
+		if !errors.As(err, &api) {
+			err = domain.Invalid("body", "the chunk upload did not finish")
+		}
+		if first {
+			b.dropChunks(token)
+		}
+		writeErr(w, err)
+		return
+	}
+	if err := f.Close(); err != nil {
+		fail(w, err)
+		return
+	}
+	status := http.StatusOK
+	if first {
+		status = http.StatusCreated
+	}
+	if end+1 < total {
+		writeJSON(w, status, map[string]any{"upload_token": token, "checksum": nil, "bytes": end + 1, "next_offset": end + 1, "complete": false})
+		return
+	}
+	// The last chunk: the archive is whole.
+	path := filepath.Join(b.uploads, token+".tgbk")
+	sum, err := fileSHA(part)
+	if err == nil && meta.BackupID != "" {
+		err = os.WriteFile(filepath.Join(b.uploads, token+".id"), []byte(meta.BackupID), 0o600)
+	}
+	if err == nil {
+		err = os.Rename(part, path)
+	}
+	id, nerr := domain.NewID()
+	if err == nil {
+		err = nerr
+	}
+	if err == nil {
+		err = b.record(r.Context(), p, "backup_upload", string(id), "uploaded", sum)
+	}
+	if err != nil {
+		b.dropChunks(token)
+		_ = os.Remove(path)
+		_ = os.Remove(filepath.Join(b.uploads, token+".id"))
+		fail(w, err)
+		return
+	}
+	_ = os.Remove(filepath.Join(b.uploads, token+".part.json"))
+	b.chunks.Delete(token)
+	writeJSON(w, status, map[string]any{"upload_token": token, "checksum": sum, "bytes": total, "next_offset": total, "complete": true})
+}
+
+// dropChunks removes an unfinished chunked upload.
+func (b *backups) dropChunks(token string) {
+	_ = os.Remove(filepath.Join(b.uploads, token+".part"))
+	_ = os.Remove(filepath.Join(b.uploads, token+".part.json"))
+	b.chunks.Delete(token)
 }
 
 func restoreJSON(rec supRestore, by string) map[string]any {
@@ -976,7 +1190,11 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 		}
 		path := filepath.Join(b.uploads, in.UploadToken+".tgbk")
 		if _, serr := os.Stat(path); serr != nil {
-			problem(w, http.StatusUnprocessableEntity, "validation_failed", "upload_token is not an upload")
+			msg := "upload_token is not an upload"
+			if _, perr := os.Stat(filepath.Join(b.uploads, in.UploadToken+".part")); perr == nil {
+				msg = "the upload is not finished; send its remaining chunks first"
+			}
+			problem(w, http.StatusUnprocessableEntity, "validation_failed", msg)
 			return
 		}
 		if err := b.record(r.Context(), p, "restore", in.UploadToken[:32], "started", "upload"); err != nil {

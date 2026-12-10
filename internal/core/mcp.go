@@ -3,7 +3,9 @@ package core
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,6 +23,14 @@ type tool struct {
 	Transfer struct {
 		Headers   []string `json:"headers"`
 		Arguments []string `json:"arguments"`
+		Body      struct {
+			Encoding  string `json:"encoding"`
+			MediaType string `json:"media_type"`
+		} `json:"body"`
+		Result struct {
+			Encoding   string            `json:"encoding"`
+			MediaTypes map[string]string `json:"media_types"`
+		} `json:"result"`
 	} `json:"transfer"`
 	Name        string              `json:"name"`
 	Description string              `json:"description,omitempty"`
@@ -39,6 +49,62 @@ func (t tool) requiredScopes(r *http.Request) []string {
 		return scopes
 	}
 	return t.Scopes
+}
+
+// binaryResult reports whether the contract sends this response media type
+// as base64. A JSON body, such as a problem, never is.
+func (t tool) binaryResult(contentType string) bool {
+	media, _, _ := strings.Cut(contentType, ";")
+	media = strings.ToLower(strings.TrimSpace(media))
+	if media == "application/json" || media == "application/problem+json" {
+		return false
+	}
+	switch t.Transfer.Result.Encoding {
+	case "base64":
+		return true
+	case "per_media_type":
+		return t.Transfer.Result.MediaTypes[media] == "base64"
+	}
+	return false
+}
+
+// mayBeBinary reports whether any answer of this tool can be base64.
+func (t tool) mayBeBinary() bool {
+	if t.Transfer.Result.Encoding == "base64" {
+		return true
+	}
+	for _, enc := range t.Transfer.Result.MediaTypes {
+		if enc == "base64" {
+			return true
+		}
+	}
+	return false
+}
+
+// mcpBinaryLimit is the most bytes one /mcp call returns as base64. A larger
+// file is read in parts with a Range header where the operation takes one.
+const mcpBinaryLimit = 16 << 20
+
+var errResponseTooLarge = errors.New("mcp: response is over the binary limit")
+
+// capRecorder records a response and stops taking body bytes past limit, so a
+// large download can't fill the core's memory.
+type capRecorder struct {
+	*httptest.ResponseRecorder
+	limit int
+	over  bool
+}
+
+func (c *capRecorder) Write(p []byte) (int, error) {
+	if c.over || c.Body.Len()+len(p) > c.limit {
+		c.over = true
+		return 0, errResponseTooLarge
+	}
+	return c.ResponseRecorder.Write(p)
+}
+
+func (c *capRecorder) WriteString(s string) (int, error) {
+	return c.Write([]byte(s))
 }
 
 func loadTools(raw []byte) ([]tool, error) {
@@ -244,6 +310,9 @@ func (a *App) listTools() []map[string]any {
 		if slices.Contains(t.Transfer.Arguments, "idempotency_key") {
 			properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars}
 		}
+		if slices.Contains(t.Transfer.Arguments, "body_base64") {
+			properties["body_base64"] = map[string]any{"type": "string", "contentEncoding": "base64"}
+		}
 		if len(t.Transfer.Headers) > 0 {
 			headers := map[string]any{}
 			for _, name := range t.Transfer.Headers {
@@ -277,6 +346,7 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 			ContextToken   string            `json:"context_token"`
 			IdempotencyKey string            `json:"idempotency_key"`
 			Body           json.RawMessage   `json:"body"`
+			BodyBase64     *string           `json:"body_base64"`
 		} `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -320,8 +390,29 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 		path += "?" + q.Encode()
 	}
 	var body []byte
+	ctype := "application/json"
 	if len(params.Arguments.Body) > 0 && string(params.Arguments.Body) != "null" {
 		body = params.Arguments.Body
+	}
+	if params.Arguments.BodyBase64 != nil {
+		if !slices.Contains(t.Transfer.Arguments, "body_base64") {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "body_base64 is not allowed for this operation"})
+			return
+		}
+		if body != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "send body or body_base64, not both"})
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(*params.Arguments.BodyBase64)
+		if err != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "body_base64 is not valid base64"})
+			return
+		}
+		body = raw
+		ctype = t.Transfer.Body.MediaType
+		if ctype == "" || strings.Contains(ctype, "*") {
+			ctype = "application/octet-stream"
+		}
 	}
 	// Fresh caller memo: the /mcp POST may already have a memo poisoned by the
 	// password-change gate's authenticate of path /mcp (not a contract route).
@@ -359,13 +450,41 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 		inner.Header.Set(modules.ContextHeader, params.Arguments.ContextToken)
 	}
 	if body != nil {
-		inner.Header.Set("Content-Type", "application/json")
+		inner.Header.Set("Content-Type", ctype)
 	}
 	if t.Name == "getInvoicePdf" {
 		inner.Header.Set("Accept", "application/pdf")
 	}
-	rec := httptest.NewRecorder()
+	rec := &capRecorder{ResponseRecorder: httptest.NewRecorder(), limit: int(^uint(0) >> 1)}
+	if t.mayBeBinary() {
+		rec.limit = mcpBinaryLimit
+	}
 	a.Handler().ServeHTTP(rec, inner)
+	if rec.over {
+		text, _ := json.Marshal(map[string]any{"code": "response_too_large", "status": http.StatusRequestEntityTooLarge,
+			"message": "The answer is over 16 MiB, more than /mcp returns in one call. Ask for part of it with a Range header where the operation takes one."})
+		var problem map[string]any
+		_ = json.Unmarshal(text, &problem)
+		rpcReply(w, req.ID, map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": string(text)}},
+			"isError":           true,
+			"structuredContent": problem,
+		}, nil)
+		return
+	}
+	if rec.Code < http.StatusBadRequest && t.binaryResult(rec.Header().Get("Content-Type")) {
+		encoded := base64.StdEncoding.EncodeToString(rec.Body.Bytes())
+		structured := map[string]any{"body_base64": encoded, "media_type": rec.Header().Get("Content-Type"), "bytes": rec.Body.Len()}
+		if cr := rec.Header().Get("Content-Range"); cr != "" {
+			structured["content_range"] = cr
+		}
+		rpcReply(w, req.ID, map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": encoded}},
+			"isError":           false,
+			"structuredContent": structured,
+		}, nil)
+		return
+	}
 	text := rec.Body.String()
 	result := map[string]any{
 		"content": []map[string]any{{"type": "text", "text": text}},

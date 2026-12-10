@@ -34,6 +34,7 @@ A `tools/call` looks like this:
 | `path` | Every path parameter. A missing one is error `-32602`. |
 | `query` | Query parameters. Values that aren't strings are sent as JSON text. |
 | `body` | The JSON request body. |
+| `body_base64` | The request body as base64, for an operation that takes bytes. See [Raw files](#raw-files). |
 | `idempotency_key` | Sent as `Idempotency-Key`. Refused on an operation that doesn't list it. |
 | `headers` | Only the headers the operation declares. `Authorization` and `Host` are always refused. |
 | `context_token` | Sent only as `X-Togavsu-Context-Token`, for a call made on a user's behalf. |
@@ -46,7 +47,7 @@ The `/mcp` request's own `Authorization`, `Cookie`, `X-CSRF-Token`, `Idempotency
 
 A tool call that reaches its operation always comes back as a JSON-RPC `result`, even when the operation fails:
 
-- `content`: one text item holding the operation's response body.
+- `content`: one text item holding the operation's response body, or its bytes in base64 (see [Raw files](#raw-files)).
 - `structuredContent`: the parsed body when it is JSON. A JSON array or plain value is wrapped as `{"result": ...}`.
 - `isError`: `true` when the operation answered HTTP 400 or higher. Then `structuredContent` is the problem+json body.
 
@@ -56,17 +57,17 @@ Every method except `notifications/initialized` needs a session or a bearer toke
 
 ## Raw files
 
-`/mcp` sends JSON bodies only and returns the operation's response body as one text item. Use the REST routes for binary uploads and downloads.
+`/mcp` moves file bytes as base64, as each operation's `transfer` object in the OpenAPI document says.
 
-The OpenAPI document gives some operations base64 arguments and results. `/mcp` ignores those arguments and returns raw bytes as text:
+- **Bytes in.** An operation whose `transfer.arguments` lists `body_base64` takes its request body that way: `putFileChunk`, `createBackupUpload`, and `postInboundWebhook`. `/mcp` decodes it and sends the bytes as the operation's body. Bad base64 is error `-32602`, and so are `body_base64` on any other operation and `body_base64` sent with `body`.
+- **Bytes out.** An answer the contract marks base64 comes back with `content` holding one text item, the bytes in base64. `structuredContent` holds `body_base64` (the same text), `media_type`, `bytes` (the count before encoding), and `content_range` for a 206. That covers `downloadFileVersion`, `downloadFileRendition`, `getInvoicePdf`, `createFileArchive`, `getHelpGuidePdf`, `downloadBackup`, the PDF from `getReconciliationReport`, and a binary answer from `postInboundWebhook`. A JSON or text answer, and every error, comes back as described under Answers. For `getInvoicePdf`, `/mcp` asks for `application/pdf`.
+- **Size.** One `/mcp` request is at most 4 MiB, so one `body_base64` part holds about 3 MiB of bytes. One base64 answer holds at most 16 MiB of bytes. A larger one is refused with `isError: true`, `status` 413, and code `response_too_large`, and its bytes are not returned.
 
-- `body_base64` request bodies: `putFileChunk`, `createBackupUpload`, and `postInboundWebhook`.
-- `package_base64` module packages: `installModule` and `updateModule`. Their JSON `body` works through `/mcp`.
-- Base64 results: `downloadFileVersion`, `downloadFileRendition`, `getInvoicePdf`, `createFileArchive`, `getHelpGuidePdf`, `downloadBackup`, and `postInboundWebhook`. For `getInvoicePdf`, `/mcp` asks for `application/pdf`.
+`package_base64` for `installModule` and `updateModule` is still ignored: send a module package to the REST route. Their JSON `body` works through `/mcp`.
 
 Sixteen payment, file, and AI-call operations also take a `task_authorization` argument; `api/openapi/v1/mcp-tools.json` lists it in each one's `transfer.arguments`. `/mcp` ignores that argument. Send the task authorization as the `X-Togavsu-Task-Authorization` header on the `/mcp` request.
 
-Here is the OpenAPI shape for a chunk upload. `/mcp` reads `path`, `query`, `idempotency_key`, `headers`, and `context_token` from it, and ignores `body_base64` and `task_authorization`:
+Here is the OpenAPI shape for a chunk upload. `/mcp` reads `path`, `query`, `idempotency_key`, `headers`, `context_token`, and `body_base64` from it, and ignores `task_authorization`. A file chunk may be smaller than `chunk_size_bytes`, so over `/mcp` send 2 MiB chunks to stay under the 4 MiB request limit:
 
 ```json
 {
@@ -79,7 +80,7 @@ Here is the OpenAPI shape for a chunk upload. `/mcp` reads `path`, `query`, `ide
       "path": {"upload_id": "018f..."},
       "query": {},
       "idempotency_key": "chunk-0",
-      "headers": {"Content-Range": "bytes 0-8388607/9000000"},
+      "headers": {"Content-Range": "bytes 0-2097151/9000000"},
       "body_base64": "AAECAw==",
       "context_token": "signed-context",
       "task_authorization": "signed-task"
@@ -87,6 +88,49 @@ Here is the OpenAPI shape for a chunk upload. `/mcp` reads `path`, `query`, `ide
   }
 }
 ```
+
+### Backup files
+
+A backup archive is often larger than one call carries, so a bot moves it in parts. The bytes stay the encrypted archive; restoring still needs the backup passphrase.
+
+To download, read the size from `getBackup` (`bytes`), then call `downloadBackup` once per range, with a `Range` header in `headers`. 8 MiB parts work well:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "tools/call",
+  "params": {
+    "name": "downloadBackup",
+    "arguments": {
+      "path": {"backup_id": "20261112T090000Z-0123456789abcdef"},
+      "headers": {"Range": "bytes=0-8388607"}
+    }
+  }
+}
+```
+
+Join the parts in order and compare their SHA-256 with `checksum` from `getBackup`. A range that starts at byte 0 also has the supervisor check the archive first. A range past the end is `range_not_satisfiable` (416). Each range is a `downloaded` row in the audit log. A call with no `Range` for an archive over 16 MiB is refused as `response_too_large`, and it still writes its `downloaded` row.
+
+To upload, call `createBackupUpload` once per part, 2 MiB parts or smaller. Each part has `Content-Range` in `headers` and its bytes in `body_base64`. Send `backup_id` in `query` with the first part, which starts at 0. Its answer holds `upload_token`. Send each later part with `upload_token` in `query`, starting at `next_offset`:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "method": "tools/call",
+  "params": {
+    "name": "createBackupUpload",
+    "arguments": {
+      "query": {"upload_token": "9f2c..."},
+      "headers": {"Content-Range": "bytes 2097152-4194303/9000000"},
+      "body_base64": "AAECAw=="
+    }
+  }
+}
+```
+
+A part that doesn't start at `next_offset` is `conflict` and writes nothing, so a part that failed can be sent again. The last part's answer has `complete: true` and `checksum`. Then call `createRestore` with `upload_token` and `passphrase`.
 
 ## Where the tool list comes from
 

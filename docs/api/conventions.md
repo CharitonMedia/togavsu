@@ -221,6 +221,8 @@ A quarantined version needs confirmation: `confirm=true` on the query for a vers
 
 `createBackupUpload` takes an encrypted archive, including one from `downloadBackup`, and returns `upload_token`. `createRestore` needs `passphrase` and either `backup_id` or that token.
 
+Both move the archive in parts too. `downloadBackup` reads one byte range when the request has a `Range` header, such as `bytes=0-8388607`, and answers 206 with `Content-Range`. A range that starts past the end is 416, code `range_not_satisfiable`. `createBackupUpload` takes one part per request when it has `Content-Range: bytes start-end/total`. The first part starts at 0 and answers 201 with `upload_token`. Each later part sends that token as the `upload_token` query parameter and starts at `next_offset`; it answers 200. A later part that starts anywhere else is `conflict`, and nothing is written. The answer has `complete: true` and `checksum` after the last byte. Until then `createRestore` refuses the token. Each download, whole or ranged, writes a `downloaded` row to the audit log; an upload writes its `uploaded` row when it's complete.
+
 ## Money
 
 ### Invoice drafts

@@ -148,7 +148,7 @@ Each backup carries the field encryption key, sealed with the backup passphrase.
 
 ## Six jobs that run only through the API
 
-These have no screen in the alpha. Make a token under Administrative > Agents and API with the scope listed. Send it in an `Authorization: Bearer <token>` header, to `https://<your address>` plus the path shown. The update and backup calls also work over `/mcp`, except downloading or uploading a backup file; those two need the REST routes.
+These have no screen in the alpha. Make a token under Administrative > Agents and API with the scope listed. Send it in an `Authorization: Bearer <token>` header, to `https://<your address>` plus the path shown. The update and backup calls also work over `/mcp`, downloading and uploading a backup file included. Over `/mcp` the file moves in parts: download with a `Range` header and upload with `Content-Range` (see [docs/api/mcp.md](../api/mcp.md#raw-files)).
 
 | Job | Call | Scope |
 |---|---|---|
@@ -163,7 +163,7 @@ These have no screen in the alpha. Make a token under Administrative > Agents an
 
 A restore interrupts everyone. Tell staff before you start; Togavsu doesn't warn them for you. Restores run only through the API, since the dashboard has no restore screen.
 
-1. Find the backup. `GET /api/v1/backups` lists the ones this install holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`. The answer holds an `upload_token`.
+1. Find the backup. `GET /api/v1/backups` lists the ones this install holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`. The answer holds an `upload_token`. A large file can go in parts, each with a `Content-Range` header; the restore takes the token once `complete` is `true`.
 2. Start the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase.
 3. Follow it with `GET /api/v1/restores/{restore_id}`.
 

@@ -95,6 +95,38 @@ func TestAPIAuthBackupAndRedaction(t *testing.T) {
 	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/octet-stream" {
 		t.Fatalf("download %d %s", res.StatusCode, res.Header.Get("Content-Type"))
 	}
+	whole, _ := io.ReadAll(res.Body)
+	// A Range header reads one part of the archive; the parts join to the whole.
+	ranged := func(rg string) (int, string, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/backups/"+meta.ID+"/archive", nil)
+		req.Header.Set("Authorization", "Bearer local-token")
+		req.Header.Set("Range", rg)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, res.Header.Get("Content-Range"), body
+	}
+	mid := len(whole) / 2
+	code, cr, head := ranged(fmt.Sprintf("bytes=0-%d", mid-1))
+	if code != http.StatusPartialContent || cr != fmt.Sprintf("bytes 0-%d/%d", mid-1, len(whole)) {
+		t.Fatalf("first range %d %q", code, cr)
+	}
+	code, cr, tail := ranged(fmt.Sprintf("bytes=%d-", mid))
+	if code != http.StatusPartialContent || cr != fmt.Sprintf("bytes %d-%d/%d", mid, len(whole)-1, len(whole)) || !bytes.Equal(append(head, tail...), whole) {
+		t.Fatalf("second range %d %q, parts join to %d of %d bytes", code, cr, len(head)+len(tail), len(whole))
+	}
+	if code, cr, _ := ranged(fmt.Sprintf("bytes=%d-", len(whole))); code != http.StatusRequestedRangeNotSatisfiable || cr != fmt.Sprintf("bytes */%d", len(whole)) {
+		t.Fatalf("range past the end %d %q", code, cr)
+	}
+	for _, bad := range []string{"bytes=0-1,4-5", "bytes=-5", "bytes=9-2", "items=0-1"} {
+		if code, _, _ := ranged(bad); code != http.StatusBadRequest {
+			t.Fatalf("Range %q answered %d", bad, code)
+		}
+	}
 
 	spec := `{"id":"share","kind":"s3","endpoint":"http://127.0.0.1:9","region":"us-east-1","bucket":"b","access_key":"AKIA","secret_key":"super-secret-value"}`
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/backup-destinations", strings.NewReader(spec))
