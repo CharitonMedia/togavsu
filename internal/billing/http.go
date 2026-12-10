@@ -1241,7 +1241,8 @@ func (h *Handler) createRefund(w http.ResponseWriter, r *http.Request, p domain.
 
 func (h *Handler) refundStatus(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
-		Status string `json:"status"`
+		Status          string `json:"status"`
+		ReferenceNumber string `json:"reference_number"`
 	}
 	h.write(w, r, p, &body, func() (int, any, error) {
 		payID := domain.ID(r.PathValue("payment_id"))
@@ -1258,7 +1259,8 @@ func (h *Handler) refundStatus(w http.ResponseWriter, r *http.Request, p domain.
 				}
 			}
 		}
-		row, err := h.Svc.UpdatePaymentRefundStatus(r.Context(), p, payID, refundID, body.Status, grant)
+		row, err := h.Svc.SetPaymentRefundStatus(r.Context(), p, payID, refundID,
+			RefundStatusInput{Status: body.Status, ReferenceNumber: body.ReferenceNumber}, grant)
 		return http.StatusOK, RefundView(row), err
 	})
 }

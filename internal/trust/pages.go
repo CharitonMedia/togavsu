@@ -307,7 +307,8 @@ func (h *Handler) ledgerPost(w http.ResponseWriter, r *http.Request) {
 	}
 	in := PostInput{TrustAccountID: domain.ID(r.FormValue("trust_account_id")), MatterID: domain.ID(r.FormValue("matter_id")),
 		ClientID: domain.ID(r.FormValue("client_id")), EntryType: r.FormValue("entry_type"), AmountCents: amount,
-		Method: r.FormValue("method"), Description: r.FormValue("description")}
+		Method: r.FormValue("method"), Description: r.FormValue("description"),
+		CheckNumber: r.FormValue("check_number"), EffectiveOn: r.FormValue("effective_on")}
 	if in.ClientID.IsZero() {
 		in.ClientID = h.Svc.primaryClient(in.MatterID)
 	}

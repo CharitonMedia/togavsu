@@ -89,7 +89,7 @@ func TestLedgersSealedForApplicationRole(t *testing.T) {
 				t.Fatalf("%s: %s owned by %q", stage, tbl, owner)
 			}
 			before := f.count(`SELECT count(*) FROM core.` + tbl)
-			if tbl == "audit_log" || tbl == "trust_ledger" || tbl == "events" {
+			if tbl == "audit_log" || tbl == "trust_ledger" || tbl == "trust_ledger_details" || tbl == "events" {
 				if before == 0 {
 					t.Fatalf("%s: %s has no rows to protect", stage, tbl)
 				}

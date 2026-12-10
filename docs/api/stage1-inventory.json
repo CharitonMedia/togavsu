@@ -79,7 +79,7 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "e6f39b410ed24b3e25c84d627b6d5cc95ef0dabf762e4a4a0d111e2b3bcdd64c",
+    "api/openapi/v1/openapi.json": "37274dff181d8267d7ab3effcb514bbd10f3e3956f9e4acdfbc45ff198e1cb44",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
     "api/openapi/v1/mcp-tools.json": "728e5f02c168fde19c6b93f5780fe4253ba169ae727408a3c15c0be883f6bda5",
     "docs/api/coverage.md": "bdab908548ebd66ff249eba99e64bc0b81772294e7250f0a640262d0d8d8f2df"
@@ -284,6 +284,13 @@
         "api/openapi/v1/mcp-tools.json"
       ],
       "change": "Setting keys outside updates, backups, and logs match internal/settings/definitions.go, and ModuleManifest and its parts use the field names internal/modules/manifest.go reads. Descriptions drop the notes that named the old keys."
+    },
+    {
+      "id": "trust-check-details",
+      "files": [
+        "api/openapi/v1/openapi.json"
+      ],
+      "change": "Batch 3 PRD 7.3 (TRC-01): TrustEntryWrite gains optional check_number and effective_on (date, default today in the firm's time zone). A withdrawal or refund paid by check needs check_number; a check_number on an entry not paid by check is refused. TrustEntry and its reversal shape gain optional check_number and effective_on, absent on entries made before the details table. PaymentRefundWrite.reference_number describes its use as the refund check's number."
     }
   ],
   "intentional_corrections": [
