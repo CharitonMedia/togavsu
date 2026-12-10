@@ -99,6 +99,8 @@ type RestoreRow struct {
 	Status    string
 	Error     string
 	Reenter   []string
+	// ModuleData says, per module, whether its data folder was put back.
+	ModuleData []string
 }
 
 // StatusLabel is the restore's status in plain words.

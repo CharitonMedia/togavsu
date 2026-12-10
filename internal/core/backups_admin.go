@@ -183,12 +183,13 @@ func (a *backupsAdmin) Backups(r *http.Request, p domain.Principal) (*dashboard.
 		v.Destinations = append(v.Destinations, dashboard.DestinationRow{ID: d.ID, Kind: d.Kind, Name: d.Name, RetentionDays: d.RetentionDays})
 	}
 	var restores apiList[struct {
-		ID        string   `json:"id"`
-		CreatedAt string   `json:"created_at"`
-		BackupID  *string  `json:"backup_id"`
-		Status    string   `json:"status"`
-		Error     string   `json:"error"`
-		Reenter   []string `json:"reenter"`
+		ID         string   `json:"id"`
+		CreatedAt  string   `json:"created_at"`
+		BackupID   *string  `json:"backup_id"`
+		Status     string   `json:"status"`
+		Error      string   `json:"error"`
+		Reenter    []string `json:"reenter"`
+		ModuleData []string `json:"module_data"`
 	}]
 	if msg, err := shown(a.call(r, http.MethodGet, "/api/v1/restores", "", nil, &restores)); err != nil {
 		return nil, err
@@ -197,7 +198,7 @@ func (a *backupsAdmin) Backups(r *http.Request, p domain.Principal) (*dashboard.
 	}
 	for i := len(restores.Data) - 1; i >= 0; i-- {
 		rs := restores.Data[i]
-		row := dashboard.RestoreRow{ID: rs.ID, CreatedAt: parseTime(rs.CreatedAt), Status: rs.Status, Error: rs.Error, Reenter: rs.Reenter}
+		row := dashboard.RestoreRow{ID: rs.ID, CreatedAt: parseTime(rs.CreatedAt), Status: rs.Status, Error: rs.Error, Reenter: rs.Reenter, ModuleData: rs.ModuleData}
 		if rs.BackupID != nil {
 			row.BackupID = *rs.BackupID
 		}

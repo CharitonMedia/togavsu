@@ -337,7 +337,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
   <div><button type="submit" class="danger">Restore</button></div>
 </form>
 {{if .Restores}}<h3>Past restores</h3><table class="restores"><thead><tr><th>Started</th><th>Backup</th><th>Status</th><th></th></tr></thead><tbody>
-{{range .Restores}}<tr id="restore-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{if .BackupID}}<code>{{.BackupID}}</code>{{else}}Uploaded file{{end}}</td><td>{{.StatusLabel}}</td><td>{{if .Error}}{{.Error}}{{end}}{{if .Reenter}}<p>Enter these again under Administrative:</p><ul>{{range .Reenter}}<li>{{.}}</li>{{end}}</ul>{{end}}</td></tr>{{end}}</tbody></table>{{end}}
+{{range .Restores}}<tr id="restore-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{if .BackupID}}<code>{{.BackupID}}</code>{{else}}Uploaded file{{end}}</td><td>{{.StatusLabel}}</td><td>{{if .Error}}{{.Error}}{{end}}{{if .Reenter}}<p>Enter these again under Administrative:</p><ul>{{range .Reenter}}<li>{{.}}</li>{{end}}</ul>{{end}}{{if .ModuleData}}<p>Module data:</p><ul>{{range .ModuleData}}<li>{{.}}</li>{{end}}</ul>{{end}}</td></tr>{{end}}</tbody></table>{{end}}
 {{end}}
 {{else if eq $id "update-history"}}{{with .UpdatesTab}}
 <form method="post" action="/admin/updates/update-now" class="inline" id="update-now"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="primary">Update now</button></form>
