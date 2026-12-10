@@ -461,3 +461,152 @@ func TestPLN58ModulePlanWalls(t *testing.T) {
 		t.Fatalf("walled plan after the event: %v", got.Raw)
 	}
 }
+
+// lastPlanCall is the newest call the core made to the plan processor.
+func lastPlanCall(t *testing.T, pp *coretest.PlanProcessor) coretest.PlanCall {
+	t.Helper()
+	calls := pp.Calls()
+	if len(calls) == 0 {
+		t.Fatal("the core made no call to the plan processor")
+	}
+	return calls[len(calls)-1]
+}
+
+// TestPLN58ModuleCancelRetryStaysWithItsIntent: withdraw's cancel_plan reaches the module
+// but its answer is lost, so the plan stays offered. The client then authorizes and the
+// module activates a schedule. A later cancel is a new intent: it sends a new request_id,
+// never the old one whose kept answer said cancelled before any schedule existed, and the
+// core marks the plan cancelled only once the module confirms (PRD 5.8, PLN-08).
+func TestPLN58ModuleCancelRetryStaysWithItsIntent(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 0, 2, "month", planDay(10))
+	if r := c.AuthorizeModulePlan(c.Client, plan.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize: %d %s", r.Code, r.Body)
+	}
+	first := pp.LastSession(plan.ID)
+
+	pp.LoseNextAnswer("cancel_plan")
+	if r := c.Attorney.Do("POST", "/api/v1/payment-plans/"+plan.ID+"/withdraw", nil); r.Code < 500 || r.JSON["code"] != "module_unavailable" {
+		t.Fatalf("withdraw with a lost cancel answer: %d %s", r.Code, r.Body)
+	}
+	lost := lastPlanCall(t, pp)
+	if lost.Operation != "cancel_plan" || pp.LastSession(plan.ID).Open {
+		t.Fatalf("withdraw's cancel_plan: %+v, session %+v", lost, pp.LastSession(plan.ID))
+	}
+	if got := c.GetPaymentPlan(c.Attorney, plan.ID); got.Status != "offered" {
+		t.Fatalf("plan after a lost cancel answer: %v", got.Raw)
+	}
+
+	// The client authorizes again: the new create_plan retires the waiting cancel.
+	if r := c.AuthorizeModulePlan(c.Client, plan.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize again: %d %s", r.Code, r.Body)
+	}
+	second := pp.LastSession(plan.ID)
+	if second.ID == first.ID || !second.Open || second.Operation != "create_plan" {
+		t.Fatalf("second session: %+v", second)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payment_plan_module_calls WHERE request_id = $1 AND status = 'abandoned'`, lost.RequestID); n != 1 {
+		t.Fatalf("the lost cancel_plan call is still waiting (%d abandoned)", n)
+	}
+	if r, _ := pp.Finish(second.ID, "active", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("finish: %d %s", r.Code, r.Body)
+	}
+	active := c.GetPaymentPlan(c.Attorney, plan.ID)
+	if active.Status != "active" || active.RecurringID == "" || active.RecurringID != pp.RecurringID(plan.ID) {
+		t.Fatalf("plan after the module set up the schedule: %v", active.Raw)
+	}
+
+	// Staff cancel. The first try gets no answer and nothing changes.
+	pp.FailNext("cancel_plan", "unavailable")
+	if r := c.Attorney.Do("POST", "/api/v1/payment-plans/"+plan.ID+"/cancel", nil); r.Code < 500 {
+		t.Fatalf("cancel with no answer: %d %s", r.Code, r.Body)
+	}
+	try := lastPlanCall(t, pp)
+	if try.Operation != "cancel_plan" || try.RequestID == lost.RequestID || try.Input["recurring_id"] != active.RecurringID {
+		t.Fatalf("staff cancel reused the old request_id or lost the schedule: %+v, old %s", try, lost.RequestID)
+	}
+	if got := c.GetPaymentPlan(c.Attorney, plan.ID); got.Status != "active" || pp.Cancelled(plan.ID) {
+		t.Fatalf("plan cancelled with no answer from the module: %v", got.Raw)
+	}
+
+	// The next try is the same intent and sends the same request_id; the module cancels
+	// the schedule and confirms, and only then is the plan cancelled.
+	cancelled := c.Attorney.Must(http.StatusOK, "POST", "/api/v1/payment-plans/"+plan.ID+"/cancel", nil)
+	if again := lastPlanCall(t, pp); again.RequestID != try.RequestID {
+		t.Fatalf("a retry of the same cancel sent a new request_id: %s, then %s", try.RequestID, again.RequestID)
+	}
+	if cancelled.JSON["status"] != "cancelled" || !pp.Cancelled(plan.ID) {
+		t.Fatalf("cancel: %s, processor cancelled %v", cancelled.Body, pp.Cancelled(plan.ID))
+	}
+}
+
+// TestPLN58ModuleMethodRetryStaysWithItsIntent: a card change that gets no answer is sent
+// again with the same request_id only while it means the same thing. Once the session it
+// opened has finished, or the plan's status changes, the next card change sends a new
+// request_id and gets a working page (PRD 5.8, PLN-06).
+func TestPLN58ModuleMethodRetryStaysWithItsIntent(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 0, 2, "month", planDay(10))
+	c.AuthorizeModulePlan(c.Client, plan.ID)
+	if r, _ := pp.Finish(pp.LastSession(plan.ID).ID, "active", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("finish: %d %s", r.Code, r.Body)
+	}
+	method := func() coretest.Resp {
+		return c.Client.Do("POST", "/api/v1/payment-plans/"+plan.ID+"/method", map[string]any{})
+	}
+
+	// Same intent: a lost answer is followed by a retry with the same request_id.
+	pp.LoseNextAnswer("update_method")
+	if r := method(); r.Code < 500 {
+		t.Fatalf("card change with a lost answer: %d %s", r.Code, r.Body)
+	}
+	lost := lastPlanCall(t, pp)
+	opened := pp.LastSession(plan.ID)
+	r := method()
+	if again := lastPlanCall(t, pp); r.Code != http.StatusOK || again.RequestID != lost.RequestID || r.JSON["authorization_url"] != opened.URL {
+		t.Fatalf("retry of the same card change: %d %s, %s then %s", r.Code, r.Body, lost.RequestID, again.RequestID)
+	}
+
+	// The session the lost call opened ends before the client tries again.
+	pp.LoseNextAnswer("update_method")
+	if r := method(); r.Code < 500 {
+		t.Fatalf("card change with a lost answer: %d %s", r.Code, r.Body)
+	}
+	lost = lastPlanCall(t, pp)
+	opened = pp.LastSession(plan.ID)
+	if opened.Operation != "update_method" || !opened.Open {
+		t.Fatalf("session the lost call opened: %+v", opened)
+	}
+	if r, _ := pp.Finish(opened.ID, "ended", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("session ended: %d %s", r.Code, r.Body)
+	}
+	r = method()
+	next := pp.LastSession(plan.ID)
+	if again := lastPlanCall(t, pp); r.Code != http.StatusOK || again.RequestID == lost.RequestID || next.ID == opened.ID || !next.Open || r.JSON["authorization_url"] != next.URL {
+		t.Fatalf("card change after the session ended: %d %s, request %s then %s, session %+v", r.Code, r.Body, lost.RequestID, again.RequestID, next)
+	}
+
+	// The plan's status changes while a card change waits for an answer.
+	pp.LoseNextAnswer("update_method")
+	if r := method(); r.Code < 500 {
+		t.Fatalf("card change with a lost answer: %d %s", r.Code, r.Body)
+	}
+	lost = lastPlanCall(t, pp)
+	dues := planDues(t, c.GetPaymentPlan(c.Attorney, plan.ID))
+	if r, _ := pp.Occurrence(plan.ID, false, coretest.PlanOccurrence{ProviderOccurrenceID: "synthetic-occ-intent-1", DueOn: dues[0], AmountCents: 30000, Attempts: 1, Reason: "Synthetic card declined."}); r.Code != http.StatusNoContent {
+		t.Fatalf("occurrence failed: %d %s", r.Code, r.Body)
+	}
+	if got := c.GetPaymentPlan(c.Attorney, plan.ID); got.Status != "past_due" {
+		t.Fatalf("plan after a failed installment: %v", got.Raw)
+	}
+	r = method()
+	if again := lastPlanCall(t, pp); r.Code != http.StatusOK || again.RequestID == lost.RequestID || r.JSON["authorization_url"] != pp.LastSession(plan.ID).URL {
+		t.Fatalf("card change after the status changed: %d %s, request %s then %s", r.Code, r.Body, lost.RequestID, again.RequestID)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payment_plan_module_calls WHERE plan_id = $1 AND status = 'abandoned' AND operation = 'update_method'`, plan.ID); n != 2 {
+		t.Fatalf("abandoned card changes: %d, want 2", n)
+	}
+	if pp.Refused() != 0 {
+		t.Fatalf("the module refused %d core calls", pp.Refused())
+	}
+}
