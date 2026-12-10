@@ -305,6 +305,8 @@ func TestUpdateWithoutReleaseKeyIsRefusedWithoutNotice(t *testing.T) {
 	}
 }
 
+// A migration runner that doesn't report its versions can't be undone in place, so
+// the failed update restores the pre-update backup.
 func TestUpdateHealthFailureRestoresBackup(t *testing.T) {
 	var order []string
 	rt := &scriptRuntime{
@@ -317,10 +319,10 @@ func TestUpdateHealthFailureRestoresBackup(t *testing.T) {
 	if !errors.Is(err, ErrHealth) {
 		t.Fatalf("got %v", err)
 	}
-	if got.Restored || !got.MigrationRan || got.Rollback != "preserved_writes" {
+	if !got.Restored || !got.MigrationRan || got.Rollback != "backup_restored" {
 		t.Fatalf("result %+v", got)
 	}
-	if !containsStep(order, "pull:"+testReleaseImage) || containsStep(order, "restore") {
+	if !containsStep(order, "pull:"+testReleaseImage) || !containsStep(order, "restore") {
 		t.Fatalf("order %v", order)
 	}
 	stoppedNew := false
@@ -488,7 +490,7 @@ func TestRollbackFailureIsReported(t *testing.T) {
 	var order []string
 	rt := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Labels: map[string]string{"togavsu.version": "1.0.0"}}}, health: errors.New("unhealthy")}
 	up := testUpdater(t, rt, &order)
-	up.Rollback = func(context.Context, string) error { return errors.New("restore exploded") }
+	up.Restore = func(context.Context, string) error { return errors.New("restore exploded") }
 	_, err := up.Apply(context.Background(), true)
 	if err == nil || !strings.Contains(err.Error(), "restore exploded") {
 		t.Fatalf("got %v", err)

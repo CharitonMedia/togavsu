@@ -184,9 +184,9 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 			store.Passphrase = pass
 			return store.Create(ctx, reason)
 		},
-		Rollback: func(context.Context, string) error {
-			return supervisor.ErrPreserveWrites
-		},
+		// A failed update undoes its own migrations in place; Restore (set below,
+		// once ops exists) is the fallback when a migration can't be undone.
+		Reverter: supervisor.DockerMigrator{Docker: docker},
 		Proxy: &supervisor.CaddyProxy{AdminURL: "http://localhost", AdminSocket: cfg.CaddyAdminSocket, UpstreamFile: cfg.UpstreamFile},
 		Notify: func(ctx context.Context, subject, body string) {
 			_ = outbox.Notify(ctx, subject, body)
@@ -214,6 +214,7 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 		},
 		Measure: supervisor.MeasureCommand("psql", cfg.AdminDatabaseURL),
 	}
+	updater.Restore = ops.RestoreForUpdate
 	return ops, live, nil
 }
 

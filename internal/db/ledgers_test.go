@@ -32,13 +32,25 @@ func TestWrapLedgerMigration(t *testing.T) {
 		t.Fatalf("handoff should name only audit_log:\n%s", got)
 	}
 	// Every role switch ends back on the application role, so goose's version row is
-	// written as it, and the Down section is untouched.
-	if !strings.HasSuffix(got, "-- +goose Down\nALTER TABLE audit_log DROP COLUMN x;\n") {
-		t.Fatalf("down section changed:\n%s", got)
-	}
-	upPart := got[:down]
+	// written and removed as it. A Down section that does something gets the same
+	// handoff, so undoing the migration can change the ledger too.
+	upPart, downPart := got[:down], got[down:]
 	if strings.LastIndex(upPart, `SET ROLE "togavsu_app"`) < strings.LastIndex(upPart, "RESET ROLE") {
 		t.Fatalf("the Up section does not end as the application role:\n%s", upPart)
+	}
+	dUnseal := strings.Index(downPart, "$unseal$")
+	dStmt := strings.Index(downPart, "DROP COLUMN x")
+	dSeal := strings.Index(downPart, "OWNER TO "+LedgerOwner)
+	if !(dUnseal > 0 && dUnseal < dStmt && dStmt < dSeal) {
+		t.Fatalf("down section order unseal=%d stmt=%d seal=%d:\n%s", dUnseal, dStmt, dSeal, downPart)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(downPart), `SET ROLE "togavsu_app";`) {
+		t.Fatalf("the Down section does not end as the application role:\n%s", downPart)
+	}
+	// A placeholder Down section is left as it is.
+	placeholder := "-- +goose Up\nALTER TABLE audit_log ADD COLUMN y TEXT;\n-- +goose Down\nSELECT 1;\n"
+	if got := wrapLedgerMigration(placeholder, "togavsu_app"); !strings.HasSuffix(got, "-- +goose Down\nSELECT 1;\n") {
+		t.Fatalf("placeholder down section changed:\n%s", got)
 	}
 	// A migration with no annotation is wrapped in the Up section goose adds.
 	bare := wrapLedgerMigration("INSERT INTO events (id) VALUES ('x');", "togavsu_app")

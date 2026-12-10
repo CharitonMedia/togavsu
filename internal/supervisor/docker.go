@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -720,7 +721,7 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 	if err := m.Docker.Pull(ctx, image); err != nil {
 		return migrationStatus{Name: name}, err
 	}
-	id, err := m.createOrFind(ctx, image, name)
+	id, err := m.createOrFind(ctx, image, name, []string{"migrate"})
 	if err != nil {
 		pending, cerr := m.finishMigrationContainer(name)
 		if pending || cerr != nil {
@@ -758,6 +759,7 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 	}
 	st.Known = true
 	st.Ran = strings.Contains(logs, "migrated=true")
+	st.Applied = appliedVersions(logs)
 	if cerr != nil {
 		return st, cerr
 	}
@@ -767,12 +769,86 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 	return st, nil
 }
 
-func (m DockerMigrator) createOrFind(ctx context.Context, image, name string) (string, error) {
+// appliedVersions reads the applied=<v1,v2,...> line core migrate prints when its
+// migrations committed. A missing or unreadable line gives nil: the versions are
+// unknown, so a rollback restores the backup instead of undoing them in place.
+func appliedVersions(logs string) []int {
+	for _, line := range strings.Split(logs, "\n") {
+		var raw string
+		for _, field := range strings.Fields(line) {
+			if v, ok := strings.CutPrefix(field, "applied="); ok {
+				raw = v
+			}
+		}
+		if raw == "" {
+			continue
+		}
+		var out []int
+		for _, part := range strings.Split(raw, ",") {
+			v, err := strconv.Atoi(strings.TrimSpace(part))
+			if err != nil || v < 1 {
+				return nil
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	return nil
+}
+
+// Revert runs `core migrate-down` in a one-shot container of image, which undoes
+// versions with that image's down sections in one transaction. Exit status 3 means
+// one of them has no down section and nothing changed (ErrMigrationNotReversible).
+// The container's output is saved to the log folder like a migration's.
+func (m DockerMigrator) Revert(ctx context.Context, image, name string, versions []int) error {
+	if m.Docker == nil || m.Docker.Client == nil {
+		return ErrMigratorUnconfigured
+	}
+	if len(versions) == 0 {
+		return nil
+	}
+	list := make([]string, len(versions))
+	for i, v := range versions {
+		list[i] = strconv.Itoa(v)
+	}
+	id, err := m.createOrFind(ctx, image, name, []string{"migrate-down", strings.Join(list, ",")})
+	if err != nil {
+		_, cerr := m.finishMigrationContainer(name)
+		return errors.Join(err, cerr)
+	}
+	if err := m.Docker.Start(ctx, id); err != nil {
+		info, ierr := m.Docker.Inspect(ctx, id)
+		if ierr != nil || !info.Running {
+			_, cerr := m.finishMigrationContainer(id)
+			return errors.Join(err, cerr)
+		}
+	}
+	var waited struct {
+		StatusCode int `json:"StatusCode"`
+	}
+	werr := m.Docker.call(ctx, http.MethodPost, dockerAPI+"/containers/"+id+"/wait", nil, &waited)
+	_, cerr := m.finishMigrationContainer(id)
+	switch {
+	case werr != nil:
+		return errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, werr), cerr)
+	case waited.StatusCode == exitNotReversible:
+		return errors.Join(ErrMigrationNotReversible, cerr)
+	case waited.StatusCode != 0:
+		return errors.Join(fmt.Errorf("migrate-down exited %d", waited.StatusCode), cerr)
+	}
+	return cerr
+}
+
+// exitNotReversible is core migrate-down's exit status when a migration has no down
+// section.
+const exitNotReversible = 3
+
+func (m DockerMigrator) createOrFind(ctx context.Context, image, name string, cmd []string) (string, error) {
 	env := append([]string{}, m.Docker.coreEnv()...)
 	body := map[string]any{
 		"Image": image,
 		"User":  "65532:65532",
-		"Cmd":   []string{"migrate"},
+		"Cmd":   cmd,
 		"Env":   env,
 		"Tty":   true,
 		"HostConfig": map[string]any{

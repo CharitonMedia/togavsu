@@ -1,0 +1,377 @@
+package supervisor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// versionMigrator is a migration runner that commits versions, as core migrate does
+// when it prints applied=.
+type versionMigrator struct {
+	order   *[]string
+	applied []int
+	err     error
+}
+
+func (m versionMigrator) Apply(context.Context, string) (bool, error) {
+	return len(m.applied) > 0, m.err
+}
+
+func (m versionMigrator) RunMigration(_ context.Context, image, name string, _ func(phase, id string) error) (migrationStatus, error) {
+	*m.order = append(*m.order, "migrate:"+image)
+	return migrationStatus{Known: true, Ran: len(m.applied) > 0, Applied: m.applied, Name: name}, m.err
+}
+
+type scriptReverter struct {
+	order    *[]string
+	err      error
+	versions []int
+	image    string
+}
+
+func (r *scriptReverter) Revert(_ context.Context, image, name string, versions []int) error {
+	*r.order = append(*r.order, "revert:"+name)
+	r.versions = versions
+	r.image = image
+	return r.err
+}
+
+func rollbackUpdater(t *testing.T, order *[]string, health error, rev *scriptReverter) (*Updater, *scriptRuntime) {
+	t.Helper()
+	rt := &scriptRuntime{order: order, cores: []ContainerInfo{{ID: "old", Image: "togavsu-core:1.0.0", Labels: map[string]string{"togavsu.version": "1.0.0"}}}, health: health}
+	up := testUpdater(t, rt, order)
+	up.Migrator = versionMigrator{order: order, applied: []int{3000, 3001}}
+	up.Journal = OpenUpdateJournal(t.TempDir() + "/updates.jsonl")
+	if rev != nil {
+		up.Reverter = rev
+	}
+	return up, rt
+}
+
+func mailed(t *testing.T, up *Updater) []string {
+	t.Helper()
+	notes, err := upOutbox(t, up).List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, n := range notes {
+		out = append(out, n.Subject+": "+n.Body)
+	}
+	return out
+}
+
+func stepIndex(order []string, prefix string) int {
+	return slices.IndexFunc(order, func(s string) bool { return strings.HasPrefix(s, prefix) })
+}
+
+// The new core fails its health check after the migrations committed: the
+// supervisor removes it, undoes exactly those migrations in place while the
+// previous core keeps serving, restores nothing and tells the admin.
+func TestHealthFailureUndoesMigrationsInPlace(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+	got, err := up.Apply(context.Background(), true)
+	if !errors.Is(err, ErrHealth) {
+		t.Fatalf("got %v", err)
+	}
+	if got.Rollback != "migrations_reversed" || got.Restored || !got.MigrationRan {
+		t.Fatalf("result %+v", got)
+	}
+	if !slices.Equal(rev.versions, []int{3000, 3001}) || rev.image != testReleaseImage {
+		t.Fatalf("reverted %v with %q", rev.versions, rev.image)
+	}
+	if containsStep(order, "restore") || containsStep(order, "stop:old") {
+		t.Fatalf("the previous core was disturbed or the backup replayed: %v", order)
+	}
+	if removed, reverted := stepIndex(order, "remove:new-"), stepIndex(order, "revert:"); removed < 0 || reverted < removed {
+		t.Fatalf("migrations undone before the new core was gone: %v", order)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: database changes reversed") || !strings.Contains(notes[0], "health check") || !strings.Contains(notes[0], testReleaseImage) {
+		t.Fatalf("notes %q", notes)
+	}
+	evs, err := up.Ledger.List("update")
+	if err != nil || len(evs) != 1 || evs[0].Fields["rollback"] != "migrations_reversed" {
+		t.Fatalf("history %+v %v", evs, err)
+	}
+	rec, ok, err := up.Journal.Latest(got.BackupID)
+	if err != nil || !ok || rec.RevertName != "" || !rec.terminal() {
+		t.Fatalf("journal %+v %v %v", rec, ok, err)
+	}
+}
+
+// A migration without a down section can't be undone in place, so the
+// pre-update backup is restored instead, and the email says what was lost.
+func TestNotReversibleMigrationRestoresBackup(t *testing.T) {
+	for name, revErr := range map[string]error{
+		"no down section": ErrMigrationNotReversible,
+		"undo failed":     errors.New("migrate-down exited 1"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var order []string
+			rev := &scriptReverter{order: &order, err: revErr}
+			up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+			got, err := up.Apply(context.Background(), true)
+			if !errors.Is(err, ErrHealth) {
+				t.Fatalf("got %v", err)
+			}
+			if got.Rollback != "backup_restored" || !got.Restored {
+				t.Fatalf("result %+v", got)
+			}
+			if reverted, restored := stepIndex(order, "revert:"), stepIndex(order, "restore"); reverted < 0 || restored < reverted {
+				t.Fatalf("order %v", order)
+			}
+			notes := mailed(t, up)
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: pre-update backup restored") || !strings.Contains(notes[0], got.BackupID) || !strings.Contains(notes[0], "safety backup") {
+				t.Fatalf("notes %q", notes)
+			}
+		})
+	}
+}
+
+// With atomic migrations a failed migration leaves nothing to undo: no revert,
+// no restore, one email that says the database is unchanged.
+func TestFailedMigrationLeavesDatabaseUnchanged(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, _ := rollbackUpdater(t, &order, nil, rev)
+	up.Migrator = versionMigrator{order: &order, err: errors.New("migrate exited 1")}
+	got, err := up.Apply(context.Background(), true)
+	if err == nil || got.Reason != "migration" || got.MigrationRan || got.Restored || got.Rollback != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if containsStep(order, "restore") || stepIndex(order, "revert:") >= 0 || stepIndex(order, "start:") >= 0 {
+		t.Fatalf("order %v", order)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database migration failed") || !strings.Contains(notes[0], "none of them stayed") {
+		t.Fatalf("notes %q", notes)
+	}
+}
+
+// A migration run that committed and then failed (the seal check after it, say)
+// is undone like a failed health check.
+func TestMigrationErrorAfterCommitIsUndone(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, _ := rollbackUpdater(t, &order, nil, rev)
+	up.Migrator = versionMigrator{order: &order, applied: []int{3000}, err: errors.New("seal check failed")}
+	got, err := up.Apply(context.Background(), true)
+	if err == nil || got.Rollback != "migrations_reversed" || !slices.Equal(rev.versions, []int{3000}) {
+		t.Fatalf("%+v %v reverted %v", got, err, rev.versions)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.Contains(notes[0], "database changes failed") && !strings.Contains(notes[0], "finishing its database changes failed") {
+		t.Fatalf("notes %q", notes)
+	}
+}
+
+// Caddy refusing the new core after the migrations committed also undoes them.
+func TestPreviousCoreStillServingUndoesMigrations(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, _ := rollbackUpdater(t, &order, nil, rev)
+	up.Proxy = errProxy{errors.New("caddy refused the new upstream")}
+	got, err := up.Apply(context.Background(), true)
+	if err == nil || got.Reason != "proxy" || got.Rollback != "migrations_reversed" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if removed, reverted := stepIndex(order, "remove:new-"), stepIndex(order, "revert:"); removed < 0 || reverted < removed {
+		t.Fatalf("order %v", order)
+	}
+}
+
+// With no way to undo the change and no backup, the admin is told how to go back.
+func TestNoUndoAndNoBackupPreservesWrites(t *testing.T) {
+	var order []string
+	up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), nil)
+	up.Restore = nil
+	got, err := up.Apply(context.Background(), true)
+	if !errors.Is(err, ErrHealth) || got.Rollback != "preserved_writes" || got.Restored {
+		t.Fatalf("%+v %v", got, err)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database changes not undone") {
+		t.Fatalf("notes %q", notes)
+	}
+}
+
+// A supervisor that stopped while it was undoing an update removes the one-shot
+// container when it starts again and tells the admin.
+func TestRecoverCleansUpInterruptedRevert(t *testing.T) {
+	var order []string
+	up, rt := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order})
+	rt.removed = map[string]bool{}
+	if err := up.Journal.Put(updateIntent{ID: "op1", Status: "failed", Phase: "failed", RevertName: "togavsu-migrate-abc", BackupID: "op1"}); err != nil {
+		t.Fatal(err)
+	}
+	// A terminal record with a revert in flight must still count as incomplete.
+	rec, _, _ := up.Journal.Latest("op1")
+	rec.Status = "running"
+	if err := up.Journal.Put(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := up.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !containsStep(order, "remove:togavsu-migrate-abc") {
+		t.Fatalf("order %v", order)
+	}
+	got, _, _ := up.Journal.Latest("op1")
+	if got.RevertName != "" || !got.terminal() {
+		t.Fatalf("journal %+v", got)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update needs attention: undoing it was interrupted") {
+		t.Fatalf("notes %q", notes)
+	}
+}
+
+func TestAppliedVersions(t *testing.T) {
+	logs := "2026-12-09T10:00:01Z migrated=true\r\n2026-12-09T10:00:01Z applied=3000,3001\r\n"
+	if got := appliedVersions(logs); !slices.Equal(got, []int{3000, 3001}) {
+		t.Fatalf("got %v", got)
+	}
+	for _, bad := range []string{"migrated=false\n", "applied=3000,x\n", "applied=0\n"} {
+		if got := appliedVersions(bad); got != nil {
+			t.Fatalf("%q gave %v", bad, got)
+		}
+	}
+}
+
+// DockerMigrator.Revert runs core migrate-down with the versions in a one-shot
+// container of the new image, saves its logs, removes it, and maps exit status 3 to
+// ErrMigrationNotReversible.
+func TestDockerRevertRunsMigrateDown(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		want error
+	}{{0, nil}, {3, ErrMigrationNotReversible}, {1, nil}} {
+		var mu sync.Mutex
+		var cmd []string
+		gone := false
+		mux := http.NewServeMux()
+		mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Cmd []string `json:"Cmd"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			cmd = body.Cmd
+			mu.Unlock()
+			if r.URL.Query().Get("name") != "togavsu-migrate-undo" {
+				http.Error(w, "name", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"Id": "rev"})
+		})
+		mux.HandleFunc("/v1.44/containers/rev/start", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		mux.HandleFunc("/v1.44/containers/rev/stop", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotModified) })
+		mux.HandleFunc("/v1.44/containers/rev/wait", func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]int{"StatusCode": tc.code})
+		})
+		mux.HandleFunc("/v1.44/containers/rev/logs", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("reverted=3000,3001\n")) })
+		mux.HandleFunc("/v1.44/containers/rev/json", func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			if gone {
+				http.Error(w, "no such container", http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"Id":"rev","State":{"Status":"exited","Running":false},"Config":{"Tty":true}}`))
+		})
+		mux.HandleFunc("/v1.44/containers/rev", func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			gone = true
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		})
+		srv := httptest.NewServer(mux)
+		dir := filepath.Join(t.TempDir(), "logs")
+		err := (DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, LogDir: dir}}).Revert(context.Background(), testReleaseImage, "togavsu-migrate-undo", []int{3000, 3001})
+		srv.Close()
+		switch {
+		case tc.code == 0 && err != nil, tc.want != nil && !errors.Is(err, tc.want), tc.code == 1 && (err == nil || errors.Is(err, ErrMigrationNotReversible)):
+			t.Fatalf("exit %d: %v", tc.code, err)
+		}
+		if !slices.Equal(cmd, []string{"migrate-down", "3000,3001"}) || !gone {
+			t.Fatalf("exit %d: cmd %v removed %v", tc.code, cmd, gone)
+		}
+		if files, _ := filepath.Glob(filepath.Join(dir, "migrate-*.log")); len(files) != 1 {
+			t.Fatalf("exit %d: saved logs %v", tc.code, files)
+		}
+	}
+}
+
+// A failed update whose migrations can't be undone in place restores the pre-update
+// backup through Operations while Update still holds the gate: every core stops while
+// the dump loads and starts again after, and the gate is free once Update returns.
+func TestFailedUpdateRestoresBackupUnderTheUpdateGate(t *testing.T) {
+	store := testStore(t)
+	var order []string
+	state := t.TempDir()
+	script := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Name: "core", Image: "togavsu-core:1.0.0", Labels: map[string]string{"togavsu.version": "1.0.0"}}}}
+	rt := newCoreUnhealthy{script}
+	ops := &Operations{
+		Store:         store,
+		Gate:          &Gate{},
+		Now:           store.Now,
+		Passphrase:    func() (string, error) { return store.Passphrase, nil },
+		ApplyDump:     func(context.Context, io.Reader) error { order = append(order, "dump"); return nil },
+		Runtime:       rt,
+		Ledger:        OpenLedger(filepath.Join(state, "ledger.jsonl")),
+		Outbox:        OpenOutbox(filepath.Join(state, "outbox.jsonl")),
+		Journal:       OpenJournal(filepath.Join(state, "restores.jsonl")),
+		UpdateJournal: OpenUpdateJournal(filepath.Join(state, "updates.jsonl")),
+	}
+	up := testUpdater(t, script, &order)
+	up.Runtime = rt
+	up.Migrator = versionMigrator{order: &order, applied: []int{3000}}
+	up.Reverter = &scriptReverter{order: &order, err: ErrMigrationNotReversible}
+	up.Backup = func(ctx context.Context, reason string) (BackupMeta, error) { return store.Create(ctx, reason) }
+	up.Restore = ops.RestoreForUpdate
+	ops.Updater = up
+	got, err := ops.Update(context.Background(), true)
+	if !errors.Is(err, ErrHealth) || got.Rollback != "backup_restored" || !got.Restored {
+		t.Fatalf("%+v %v (order %v)", got, err, order)
+	}
+	stop, dump, restart := slices.Index(order, "stop:old"), slices.Index(order, "dump"), slices.Index(order, "restart:old")
+	if stop < 0 || dump < stop || restart < dump {
+		t.Fatalf("the core was not stopped around the dump: %v", order)
+	}
+	release, ok := ops.Gate.Acquire(context.Background())
+	if !ok {
+		t.Fatal("the gate is still held after the update")
+	}
+	release()
+	evs, err := ops.Ledger.List("restore")
+	if err != nil || len(evs) == 0 || evs[len(evs)-1].Fields["source"] != RestoreSourceUpdate || evs[len(evs)-1].Fields["backup"] != got.BackupID {
+		t.Fatalf("restore history %+v %v", evs, err)
+	}
+}
+
+// newCoreUnhealthy fails the health check of the update's new core only, so the
+// previous core comes back healthy after a restore.
+type newCoreUnhealthy struct{ *scriptRuntime }
+
+func (r newCoreUnhealthy) WaitHealthy(ctx context.Context, id string, timeout time.Duration) error {
+	if err := r.scriptRuntime.WaitHealthy(ctx, id, timeout); err != nil {
+		return err
+	}
+	if strings.HasPrefix(id, "new-") {
+		return errors.New("unhealthy")
+	}
+	return nil
+}

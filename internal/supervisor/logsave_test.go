@@ -186,32 +186,36 @@ func (r *slowSaveRuntime) SaveLogs(context.Context, string, string) {
 	r.saved = time.Now()
 }
 
-// The rollback after a failed health check gets its full cleanup time, counted
-// from after the new core's removal and log save, not before.
+// Putting the database back after a failed health check starts after the new
+// core's removal and log save, and has no deadline: a canceled request or a slow log
+// save can't cut the restore short.
 func TestAbortRollbackContextStartsAfterLogSave(t *testing.T) {
 	var order []string
 	script := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Labels: map[string]string{"togavsu.version": "1.0.0"}}}, health: errors.New("unhealthy")}
 	up := testUpdater(t, script, &order)
 	rt := &slowSaveRuntime{scriptRuntime: script, delay: 300 * time.Millisecond}
 	up.Runtime = rt
-	var deadline time.Time
+	var hasDeadline bool
 	var ctxErr error
-	called := false
-	up.Rollback = func(ctx context.Context, _ string) error {
-		called = true
-		deadline, _ = ctx.Deadline()
+	var called time.Time
+	up.Restore = func(ctx context.Context, _ string) error {
+		called = time.Now()
+		_, hasDeadline = ctx.Deadline()
 		ctxErr = ctx.Err()
-		return ErrPreserveWrites
+		return nil
 	}
-	_, _ = up.Apply(context.Background(), true)
-	if !called || rt.saved.IsZero() {
-		t.Fatalf("rollback called %v, logs saved at %v: %v", called, rt.saved, order)
+	ctx, cancel := context.WithCancel(context.Background())
+	up.Notify = func(context.Context, string, string) {}
+	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	_, _ = up.Apply(ctx, true)
+	if called.IsZero() || rt.saved.IsZero() {
+		t.Fatalf("restore called at %v, logs saved at %v: %v", called, rt.saved, order)
 	}
-	if ctxErr != nil {
-		t.Fatalf("rollback context already done: %v", ctxErr)
+	if called.Before(rt.saved) {
+		t.Fatalf("restore at %v began before the log save at %v", called, rt.saved)
 	}
-	if earliest := rt.saved.Add(updateCleanupTimeout - 100*time.Millisecond); deadline.Before(earliest) {
-		t.Fatalf("rollback deadline %v is before %v; its time started before the log save", deadline, earliest)
+	if ctxErr != nil || hasDeadline {
+		t.Fatalf("restore context done %v, deadline %v", ctxErr, hasDeadline)
 	}
 }
 

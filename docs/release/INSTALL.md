@@ -87,7 +87,9 @@ In a load test, an update with no database change swapped cores with zero failed
 
 If the signature check, a migration, or the health check fails, the update stops. The old version keeps running. Every admin gets an email about the failure once mail is set up; until then, the notice waits in the supervisor's outbox (`mail-outbox.jsonl` in the `mail_outbox` volume).
 
-**A failed migration isn't undone for you.** The supervisor keeps every change made after its pre-update backup. It doesn't replay that backup. If a migration fails, restore the pre-update backup yourself (see Restore a backup). Togavsu can't roll back a failed migration on its own.
+A failed update puts the database back by itself. Each release's database changes run in one transaction, so if one of them fails, none of them stay. If the changes went in and a later step fails (the new core won't start, fails its health check, or Caddy won't switch to it), the supervisor undoes them in place with each change's down step. The old core keeps serving the whole time, and anything staff saved during the update stays.
+
+When a change has no down step, the supervisor restores the pre-update backup instead. That stops Togavsu while the backup loads, and anything saved after the backup is gone from the live database. The supervisor takes a safety backup just before the restore, so that work is still in Backups. The admin email says which of the two happened. If the supervisor has no pre-update backup to fall back on, the email says the changes are still in place and tells the admin which backup to restore.
 
 Administrative > Updates sets the window and has **Pause automatic updates**. The supervisor reads them before each scheduled update, in the firm's time zone, so a change needs no restart. Starting an update now and reading the update history are API calls; see [Six jobs that run only through the API](#six-jobs-that-run-only-through-the-api). An update an admin starts runs right away, even outside the window or while updates are paused. Nothing else updates outside the window.
 

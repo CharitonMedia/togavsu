@@ -12,21 +12,23 @@ import (
 // updateIntent is the durable update and migration lifecycle. It is written
 // before Docker creates or starts a container and is reread after a restart.
 type updateIntent struct {
-	ID            string    `json:"id"`
-	Status        string    `json:"status"`
-	Phase         string    `json:"phase"`
-	MigrationName string    `json:"migration_name,omitempty"`
-	MigrationID   string    `json:"migration_id,omitempty"`
-	MigrationRan  string    `json:"migration_ran,omitempty"`
-	CurrentID     string    `json:"current_id,omitempty"`
-	CurrentName   string    `json:"current_name,omitempty"`
-	NextName      string    `json:"next_name,omitempty"`
-	NextID        string    `json:"next_id,omitempty"`
-	SwitchTo      string    `json:"switch_to,omitempty"`
-	Cleanup       string    `json:"cleanup,omitempty"`
-	BackupID      string    `json:"backup_id,omitempty"`
-	Started       time.Time `json:"started"`
-	Finished      time.Time `json:"finished,omitempty"`
+	ID            string `json:"id"`
+	Status        string `json:"status"`
+	Phase         string `json:"phase"`
+	MigrationName string `json:"migration_name,omitempty"`
+	MigrationID   string `json:"migration_id,omitempty"`
+	MigrationRan  string `json:"migration_ran,omitempty"`
+	// RevertName is the one-shot container that undoes the update's migrations.
+	RevertName  string    `json:"revert_name,omitempty"`
+	CurrentID   string    `json:"current_id,omitempty"`
+	CurrentName string    `json:"current_name,omitempty"`
+	NextName    string    `json:"next_name,omitempty"`
+	NextID      string    `json:"next_id,omitempty"`
+	SwitchTo    string    `json:"switch_to,omitempty"`
+	Cleanup     string    `json:"cleanup,omitempty"`
+	BackupID    string    `json:"backup_id,omitempty"`
+	Started     time.Time `json:"started"`
+	Finished    time.Time `json:"finished,omitempty"`
 }
 
 func (r updateIntent) terminal() bool {

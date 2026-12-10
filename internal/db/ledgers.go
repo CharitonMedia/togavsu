@@ -37,19 +37,51 @@ var ErrNotSuperuser = errors.New("db: ledger ownership needs a superuser connect
 // migration rolls the handoff back with everything else. A migration that names no
 // append-only table runs as app with no handoff and takes no lock on the ledgers.
 func ApplySealed(ctx context.Context, admin *sql.DB, app string, spec ApplySpec) (int, error) {
+	versions, err := ApplySealedVersions(ctx, admin, app, spec)
+	return len(versions), err
+}
+
+// ApplySealedVersions is ApplySealed that returns the versions applied, in order.
+func ApplySealedVersions(ctx context.Context, admin *sql.DB, app string, spec ApplySpec) ([]int, error) {
+	var versions []int
+	err := asApp(ctx, admin, app, func(conn *sql.Conn) error {
+		var err error
+		versions, err = ApplyVersionsConn(ctx, conn, sealedSpec(spec, app))
+		return err
+	})
+	return versions, err
+}
+
+// RevertSealed undoes versions as app, with the same ledger handoff ApplySealed uses,
+// in one transaction (RevertConn). It returns ErrNotReversible, having changed nothing,
+// when any of them has no down section.
+func RevertSealed(ctx context.Context, admin *sql.DB, app string, spec ApplySpec, versions []int) error {
+	return asApp(ctx, admin, app, func(conn *sql.Conn) error {
+		return RevertConn(ctx, conn, sealedSpec(spec, app), versions)
+	})
+}
+
+// asApp holds one superuser session switched to app for run, and hands it back to the
+// pool as the superuser it came out as.
+func asApp(ctx context.Context, admin *sql.DB, app string, run func(*sql.Conn) error) error {
 	if err := needSuper(ctx, admin); err != nil {
-		return 0, err
+		return err
 	}
 	conn, err := admin.Conn(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, `SET ROLE `+quoteIdent(app)); err != nil {
-		return 0, err
+		return err
 	}
-	// The session goes back to the pool as the superuser it came out as.
 	defer func() { _, _ = conn.ExecContext(context.Background(), `RESET ROLE`) }()
+	return run(conn)
+}
+
+// sealedSpec wraps each migration for the ledger handoff, keeping the checksum of the
+// text as written.
+func sealedSpec(spec ApplySpec, app string) ApplySpec {
 	sealed := spec
 	sealed.Migrations = make([]Migration, len(spec.Migrations))
 	for i, m := range spec.Migrations {
@@ -60,7 +92,7 @@ func ApplySealed(ctx context.Context, admin *sql.DB, app string, spec ApplySpec)
 		m.SQL = wrapLedgerMigration(m.SQL, app)
 		sealed.Migrations[i] = m
 	}
-	return ApplyCountConn(ctx, conn, sealed)
+	return sealed
 }
 
 // ledgersNamed lists the append-only tables whose names appear in sqlText. Matching a
@@ -79,8 +111,10 @@ func ledgersNamed(sqlText string) []string {
 // wrapLedgerMigration puts the ledger handoff inside the Up section of a migration that
 // names an append-only table: RESET ROLE to the superuser, hand the named tables that
 // LedgerOwner owns to app, SET ROLE app for the migration's own statements, then RESET
-// ROLE, run the seal and SET ROLE app again for goose's version row. Other migrations
-// come back unchanged. The checksum is taken before wrapping.
+// ROLE, run the seal and SET ROLE app again for goose's version row. A Down section that
+// does something (HasDown) gets the same handoff, so undoing the migration can touch
+// the ledgers too. Other migrations come back unchanged. The checksum is taken before
+// wrapping.
 func wrapLedgerMigration(sqlText, app string) string {
 	named := ledgersNamed(sqlText)
 	if len(named) == 0 {
@@ -114,20 +148,21 @@ func wrapLedgerMigration(sqlText, app string) string {
 		"      EXECUTE format('ALTER TABLE core.%I OWNER TO %I', t, " + lit + ");\n" +
 		"    END IF;\n  END LOOP;\nEND $unseal$;\n-- +goose StatementEnd\nSET ROLE " + a + ";\n"
 	post := "\nRESET ROLE;\n-- +goose StatementBegin\n" + ledgerseal.Script(app) + "-- +goose StatementEnd\nSET ROLE " + a + ";\n"
+	wrapDown := down < len(lines) && HasDown(body)
 	var b strings.Builder
 	for i, l := range lines {
 		if i == down {
 			b.WriteString(post)
 		}
 		b.WriteString(l)
-		if i == up {
+		if i == up || (wrapDown && i == down) {
 			if !strings.HasSuffix(l, "\n") {
 				b.WriteString("\n")
 			}
 			b.WriteString(pre)
 		}
 	}
-	if down == len(lines) {
+	if down == len(lines) || wrapDown {
 		b.WriteString(post)
 	}
 	return b.String()
