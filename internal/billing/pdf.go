@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pdffont"
 )
 
 // pdfLayout is the invoice page design in PDF points on US Letter: margins, columns, line
@@ -78,9 +79,8 @@ var (
 // renderPDF draws the invoice on US Letter pages: the firm's logo and contact details, the
 // invoice block, the matter and client, the lines in headed Time, Expenses, Flat fees and
 // Adjustments sections with subtotals, the totals, and the payment terms on every page.
-// ponytail: ceiling: a built-in text PDF writer with the standard Helvetica fonts; characters
-// outside Latin-1 print as "?". The logo is drawn when it is a JPEG or PNG. Upgrade path: a PDF
-// library with embedded fonts. Trigger: a firm name or client name outside Latin-1.
+// Latin-1 text prints in the standard Helvetica fonts; every other character comes from the
+// Unicode fonts internal/pdffont embeds. The logo is drawn when it is a JPEG or PNG.
 func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	L, err := loadLayout()
 	if err != nil {
@@ -304,7 +304,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		p.text(L.Margin, L.FooterY, fontRegular, L.SmallSize, mutedColor, terms)
 		p.textRight(L.Right, L.FooterY, fontRegular, L.SmallSize, mutedColor, fmt.Sprintf("Invoice %s · Page %d of %d", inv.Number, i+1, len(doc.pages)))
 	}
-	return doc.bytes(logo), nil
+	return doc.bytes(logo)
 }
 
 // firmLogo loads the logo file named by firm.logo_file_id. No setting, no reader, or a file
@@ -429,22 +429,33 @@ func textWidth(s string, f pdfFont, size float64) float64 {
 		case r == '·':
 			units += fonts.MiddleDot
 		case unicode.IsControl(r):
-		default:
+		case pdffont.Standard(r):
 			units += fonts.Other
+		default:
+			if font, g, _, ok := pdffont.Lookup(r, f == fontBold); ok {
+				units += font.Width(g)
+			} else {
+				units += widths['?'-' ']
+			}
 		}
 	}
 	return float64(units) * size / 1000
 }
 
-type pdfDoc struct{ pages []*pdfPage }
+// pdfDoc is the pages of one PDF and the embedded fonts they draw with.
+type pdfDoc struct {
+	pages []*pdfPage
+	fonts pdffont.Set
+}
 
 type pdfPage struct {
+	doc   *pdfDoc
 	buf   bytes.Buffer
 	image bool
 }
 
 func (d *pdfDoc) page() *pdfPage {
-	p := &pdfPage{}
+	p := &pdfPage{doc: d}
 	d.pages = append(d.pages, p)
 	return p
 }
@@ -469,11 +480,32 @@ func latin1(s string) string {
 	return b.String()
 }
 
+// text draws s at x, y. Latin-1 runs print in Helvetica (F1, F2) as before; other runs print
+// in the embedded fonts (E1, E2, ...) as glyph ids. Bold text in a font with no bold cut gets
+// a thin outline stroke in the same color.
 func (p *pdfPage) text(x, y float64, f pdfFont, size float64, c rgb, s string) {
 	if s == "" {
 		return
 	}
-	fmt.Fprintf(&p.buf, "BT %.3f %.3f %.3f rg /F%d %.1f Tf %.2f %.2f Td (%s) Tj ET\n", c.r, c.g, c.b, int(f)+1, size, x, y, latin1(s))
+	runs := pdffont.Split(s, f == fontBold)
+	if len(runs) == 1 && runs[0].Font == nil {
+		fmt.Fprintf(&p.buf, "BT %.3f %.3f %.3f rg /F%d %.1f Tf %.2f %.2f Td (%s) Tj ET\n", c.r, c.g, c.b, int(f)+1, size, x, y, latin1(runs[0].Text))
+		return
+	}
+	fmt.Fprintf(&p.buf, "BT %.3f %.3f %.3f rg %.2f %.2f Td", c.r, c.g, c.b, x, y)
+	for _, r := range runs {
+		if r.Font == nil {
+			fmt.Fprintf(&p.buf, " /F%d %.1f Tf (%s) Tj", int(f)+1, size, latin1(r.Text))
+			continue
+		}
+		res := p.doc.fonts.Use(r)
+		if r.FakeBold {
+			fmt.Fprintf(&p.buf, " %.3f %.3f %.3f RG %.3f w 2 Tr /%s %.1f Tf %s Tj 0 Tr", c.r, c.g, c.b, size*0.03, res, size, r.Hex())
+			continue
+		}
+		fmt.Fprintf(&p.buf, " /%s %.1f Tf %s Tj", res, size, r.Hex())
+	}
+	p.buf.WriteString(" ET\n")
 }
 
 // textRight right-aligns s at x by its measured width.
@@ -494,7 +526,7 @@ func (p *pdfPage) imageAt(w, h, x, y float64) {
 	fmt.Fprintf(&p.buf, "q %.2f 0 0 %.2f %.2f %.2f cm /Im1 Do Q\n", w, h, x, y)
 }
 
-func (d *pdfDoc) bytes(logo *pdfImage) []byte {
+func (d *pdfDoc) bytes(logo *pdfImage) ([]byte, error) {
 	var out bytes.Buffer
 	var offsets []int
 	obj := func(body string) {
@@ -509,7 +541,7 @@ func (d *pdfDoc) bytes(logo *pdfImage) []byte {
 	}
 	out.WriteString("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
 	// 1 catalog, 2 pages, 3 and 4 fonts, 5 image and 6 its alpha mask (or placeholders),
-	// then content+page pairs.
+	// then content+page pairs, then the embedded fonts.
 	n := len(d.pages)
 	kids := make([]string, n)
 	for i := range d.pages {
@@ -536,17 +568,33 @@ func (d *pdfDoc) bytes(logo *pdfImage) []byte {
 		obj("null")
 		obj("null")
 	}
+	// The embedded fonts follow the pages.
+	fontObjs, fontRes, err := d.fonts.Objects(7 + 2*n)
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range d.pages {
 		content := p.buf.Bytes()
 		offsets = append(offsets, out.Len())
 		fmt.Fprintf(&out, "%d 0 obj\n<< /Length %d >>\nstream\n", len(offsets), len(content))
 		out.Write(content)
 		out.WriteString("endstream\nendobj\n")
-		res := "/Font << /F1 3 0 R /F2 4 0 R >>"
+		res := "/Font << /F1 3 0 R /F2 4 0 R"
+		if fontRes != "" {
+			res += " " + fontRes
+		}
+		res += " >>"
 		if p.image && logo != nil {
 			res += " /XObject << /Im1 5 0 R >>"
 		}
 		obj(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << %s >> /Contents %d 0 R >>", res, len(offsets)))
+	}
+	for _, o := range fontObjs {
+		if o.Stream != nil {
+			stream(o.Dict, o.Stream)
+		} else {
+			obj(o.Dict)
+		}
 	}
 	xref := out.Len()
 	fmt.Fprintf(&out, "xref\n0 %d\n0000000000 65535 f \n", len(offsets)+1)
@@ -554,7 +602,7 @@ func (d *pdfDoc) bytes(logo *pdfImage) []byte {
 		fmt.Fprintf(&out, "%010d 00000 n \n", off)
 	}
 	fmt.Fprintf(&out, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets)+1, xref)
-	return out.Bytes()
+	return out.Bytes(), nil
 }
 
 // pdfImage is a logo ready to embed: a JPEG's own bytes under DCTDecode, or a PNG's pixels

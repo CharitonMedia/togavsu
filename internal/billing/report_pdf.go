@@ -195,5 +195,5 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 		p.text(L.Margin, L.FooterY, fontRegular, L.SmallSize, mutedColor, r.Footer)
 		p.textRight(L.Right, L.FooterY, fontRegular, L.SmallSize, mutedColor, fmt.Sprintf("Page %d of %d", i+1, len(doc.pages)))
 	}
-	return doc.bytes(logo), nil
+	return doc.bytes(logo)
 }

@@ -1,0 +1,286 @@
+package pdffont
+
+import (
+	"bytes"
+	"compress/gzip"
+	"compress/zlib"
+	"crypto/sha256"
+	"embed"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf16"
+)
+
+// The fonts come from scripts/fonts/build_pdf_fonts.py, which pins the Noto sources and
+// strips them to the tables a PDF needs. All are under the SIL Open Font License 1.1
+// (fonts/OFL.txt).
+//
+//go:embed fonts/*.ttf.gz
+var fontFiles embed.FS
+
+func load(file, name string, bold bool) func() *Font {
+	return sync.OnceValue(func() *Font {
+		zf, err := fontFiles.Open("fonts/" + file)
+		if err != nil {
+			panic(fmt.Sprintf("pdffont: %s: %v", file, err))
+		}
+		defer zf.Close()
+		zr, err := gzip.NewReader(zf)
+		if err != nil {
+			panic(fmt.Sprintf("pdffont: %s: %v", file, err))
+		}
+		data, err := io.ReadAll(zr)
+		if err != nil {
+			panic(fmt.Sprintf("pdffont: %s: %v", file, err))
+		}
+		f, err := parse(name, data, bold)
+		if err != nil {
+			panic(fmt.Sprintf("pdffont: %s: %v", file, err))
+		}
+		return f
+	})
+}
+
+var (
+	sansRegular = load("NotoSans-Regular.ttf.gz", "NotoSans-Regular", false)
+	sansBold    = load("NotoSans-Bold.ttf.gz", "NotoSans-Bold", true)
+	chinese     = load("NotoSansSC-Regular.ttf.gz", "NotoSansSC-Regular", false)
+	hangul      = load("NotoSansKR-Hangul.ttf.gz", "NotoSansKR-Regular", false)
+)
+
+// face is one font in the fallback order. The CJK fonts have no bold cut, so bold text in
+// them is drawn with a thin outline stroke.
+type face struct {
+	font     func() *Font
+	fakeBold bool
+}
+
+var (
+	regularFaces = []face{{sansRegular, false}, {chinese, false}, {hangul, false}}
+	boldFaces    = []face{{sansBold, false}, {chinese, true}, {hangul, true}}
+)
+
+// Standard reports whether r prints in the standard Helvetica fonts, which cover Latin-1.
+func Standard(r rune) bool { return r <= unicode.MaxLatin1 }
+
+// Lookup is the embedded font and glyph that draw r, in the first font of the fallback order
+// that has it: Noto Sans (Latin Extended, Greek, Cyrillic), then Noto Sans SC (Chinese and
+// Japanese), then Noto Sans KR (Hangul). ok is false when none has r. A later font is only
+// loaded when an earlier one lacks the character.
+func Lookup(r rune, bold bool) (f *Font, g uint16, fakeBold, ok bool) {
+	faces := regularFaces
+	if bold {
+		faces = boldFaces
+	}
+	for _, fc := range faces {
+		font := fc.font()
+		if g, ok := font.Glyph(r); ok {
+			return font, g, fc.fakeBold, true
+		}
+	}
+	return nil, 0, false, false
+}
+
+// Run is a stretch of text drawn in one font. Font is nil for text in the standard font;
+// Text then holds it. Otherwise Glyphs holds the glyph ids and Runes the characters.
+type Run struct {
+	Font     *Font
+	FakeBold bool
+	Text     string
+	Glyphs   []uint16
+	Runes    []rune
+}
+
+// Split breaks s into runs: Latin-1 text stays in the standard font, every other character
+// comes from Lookup, and a character no font has becomes "?" in the standard font.
+func Split(s string, bold bool) []Run {
+	var runs []Run
+	add := func(r rune) {
+		if Standard(r) {
+			if n := len(runs); n > 0 && runs[n-1].Font == nil {
+				runs[n-1].Text += string(r)
+				return
+			}
+			runs = append(runs, Run{Text: string(r)})
+			return
+		}
+		f, g, fake, ok := Lookup(r, bold)
+		if !ok {
+			if n := len(runs); n > 0 && runs[n-1].Font == nil {
+				runs[n-1].Text += "?"
+				return
+			}
+			runs = append(runs, Run{Text: "?"})
+			return
+		}
+		if n := len(runs); n > 0 && runs[n-1].Font == f && runs[n-1].FakeBold == fake {
+			runs[n-1].Glyphs = append(runs[n-1].Glyphs, g)
+			runs[n-1].Runes = append(runs[n-1].Runes, r)
+			return
+		}
+		runs = append(runs, Run{Font: f, FakeBold: fake, Glyphs: []uint16{g}, Runes: []rune{r}})
+	}
+	for _, r := range s {
+		add(r)
+	}
+	return runs
+}
+
+// Width is the printed width of a run's glyphs in 1/1000 em. Standard-font runs measure 0;
+// the caller measures them with its own metrics.
+func (r Run) Width() int {
+	var w int
+	for _, g := range r.Glyphs {
+		w += r.Font.Width(g)
+	}
+	return w
+}
+
+// Hex is the run's glyph ids as a PDF hex string for Identity-H, e.g. <0041002A>.
+func (r Run) Hex() string {
+	var b strings.Builder
+	b.WriteByte('<')
+	for _, g := range r.Glyphs {
+		fmt.Fprintf(&b, "%04X", g)
+	}
+	b.WriteByte('>')
+	return b.String()
+}
+
+// Set records the embedded fonts and glyphs one PDF draws, and writes their PDF objects.
+type Set struct {
+	uses []*use
+}
+
+type use struct {
+	font   *Font
+	glyphs map[uint16]rune
+}
+
+// Use records the run's glyphs and returns the font's resource name in the PDF: E1 for the
+// first embedded font the document uses, E2 for the next, and so on.
+func (s *Set) Use(r Run) string {
+	var u *use
+	i := 0
+	for i = range s.uses {
+		if s.uses[i].font == r.Font {
+			u = s.uses[i]
+			break
+		}
+	}
+	if u == nil {
+		u = &use{font: r.Font, glyphs: map[uint16]rune{}}
+		s.uses = append(s.uses, u)
+		i = len(s.uses) - 1
+	}
+	for j, g := range r.Glyphs {
+		if _, ok := u.glyphs[g]; !ok {
+			u.glyphs[g] = r.Runes[j]
+		}
+	}
+	return fmt.Sprintf("E%d", i+1)
+}
+
+// Object is one PDF object: a dictionary or other value, or a stream when Stream is set (Dict
+// then holds the stream dictionary's entries without /Length).
+type Object struct {
+	Dict   string
+	Stream []byte
+}
+
+// ObjectsPerFont is how many objects Objects writes for each font.
+const ObjectsPerFont = 5
+
+// Objects returns the PDF objects of every font the set used, numbered from first, and the
+// font resource entries that name them (e.g. "/E1 12 0 R"). Each font is a Type 0 font, its
+// CIDFontType2 descendant with widths, a font descriptor, the subset font file and a
+// ToUnicode map, in that order.
+func (s *Set) Objects(first int) ([]Object, string, error) {
+	var objs []Object
+	var res []string
+	for i, u := range s.uses {
+		n := first + ObjectsPerFont*i
+		f := u.font
+		gids := make([]uint16, 0, len(u.glyphs))
+		used := map[uint16]bool{}
+		for g := range u.glyphs {
+			gids = append(gids, g)
+			used[g] = true
+		}
+		sort.Slice(gids, func(a, b int) bool { return gids[a] < gids[b] })
+		name := tag(f.Name, gids) + "+" + f.Name
+		var w strings.Builder
+		for _, g := range gids {
+			fmt.Fprintf(&w, "%d [%d] ", g, f.Width(g))
+		}
+		var file bytes.Buffer
+		zw := zlib.NewWriter(&file)
+		sub := f.Subset(used)
+		if _, err := zw.Write(sub); err != nil {
+			return nil, "", err
+		}
+		if err := zw.Close(); err != nil {
+			return nil, "", err
+		}
+		flags, stem := 32, 80
+		if f.bold {
+			flags, stem = 32|1<<18, 140
+		}
+		objs = append(objs,
+			Object{Dict: fmt.Sprintf("<< /Type /Font /Subtype /Type0 /BaseFont /%s /Encoding /Identity-H /DescendantFonts [%d 0 R] /ToUnicode %d 0 R >>",
+				name, n+1, n+4)},
+			Object{Dict: fmt.Sprintf("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /%s /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor %d 0 R /CIDToGIDMap /Identity /DW 1000 /W [%s] >>",
+				name, n+2, strings.TrimSpace(w.String()))},
+			Object{Dict: fmt.Sprintf("<< /Type /FontDescriptor /FontName /%s /Flags %d /FontBBox [%d %d %d %d] /ItalicAngle 0 /Ascent %d /Descent %d /CapHeight %d /StemV %d /FontFile2 %d 0 R >>",
+				name, flags, f.bbox[0], f.bbox[1], f.bbox[2], f.bbox[3], f.ascent, f.descent, f.capHeight, stem, n+3)},
+			Object{Dict: fmt.Sprintf("/Filter /FlateDecode /Length1 %d", len(sub)), Stream: file.Bytes()},
+			Object{Dict: "", Stream: toUnicode(gids, u.glyphs)},
+		)
+		res = append(res, fmt.Sprintf("/E%d %d 0 R", i+1, n))
+	}
+	return objs, strings.Join(res, " "), nil
+}
+
+// tag is the six capital letters that mark a subset font's name, taken from a hash of the
+// font and its glyphs so the same subset always gets the same tag.
+func tag(name string, gids []uint16) string {
+	h := sha256.New()
+	h.Write([]byte(name))
+	for _, g := range gids {
+		h.Write([]byte{byte(g >> 8), byte(g)})
+	}
+	sum := h.Sum(nil)
+	b := make([]byte, 6)
+	for i := range b {
+		b[i] = 'A' + sum[i]%26
+	}
+	return string(b)
+}
+
+// toUnicode is the CMap that maps each glyph id back to its character, so text copied or
+// searched in the PDF reads as written.
+func toUnicode(gids []uint16, runes map[uint16]rune) []byte {
+	var b bytes.Buffer
+	b.WriteString("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n" +
+		"/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n" +
+		"/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n" +
+		"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
+	for start := 0; start < len(gids); start += 100 {
+		end := min(start+100, len(gids))
+		fmt.Fprintf(&b, "%d beginbfchar\n", end-start)
+		for _, g := range gids[start:end] {
+			fmt.Fprintf(&b, "<%04X> <", g)
+			for _, u := range utf16.Encode([]rune{runes[g]}) {
+				fmt.Fprintf(&b, "%04X", u)
+			}
+			b.WriteString(">\n")
+		}
+		b.WriteString("endbfchar\n")
+	}
+	b.WriteString("endcmap\nCMapName currentdict /CIDResource defineresource pop\nend\nend\n")
+	return b.Bytes()
+}
