@@ -2884,6 +2884,7 @@ class ContractTest(unittest.TestCase):
                 "warnings": [],
                 "financial_classification": classification,
                 "library": False,
+                "record": False,
                 "matter_id": matter,
                 "matter_walled": False,
             }

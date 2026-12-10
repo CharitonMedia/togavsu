@@ -50,6 +50,8 @@
       }).then(function () {
         var pub = {upload_id: up.id};
         if (box.dataset.folder) { pub.folder_id = box.dataset.folder; }
+        var keep = document.getElementById("keep-record");
+        if (keep && keep.checked) { pub.record = true; }
         return api("POST", "/api/v1/files", pub);
       }).then(function (f) {
         li.textContent = f.name + ": uploaded" + (f.warnings && f.warnings.length ? " (a file with the same contents is already on this matter)" : "");

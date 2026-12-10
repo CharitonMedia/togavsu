@@ -43505,7 +43505,7 @@
       "post": {
         "operationId": "publishFile",
         "summary": "Publish a staged upload as a file",
-        "description": "Creates the file and its first version from one staged upload in one transaction, then marks the upload published. Run completeFileUpload first. A failed publish leaves the upload staged, creates no file, and emits nothing. After the commit, the new version emits file.version_created.",
+        "description": "Creates the file and its first version from one staged upload in one transaction, then marks the upload published. Run completeFileUpload first. A failed publish leaves the upload staged, creates no file, and emits nothing. After the commit, the new version emits file.version_created. record true keeps the file as a record: only this publish sets it, nothing clears it, and its content, trash state and matter can't change afterwards. A client portal user can't set record true; that publish is refused with 403.",
         "tags": [
           "Files"
         ],
@@ -43876,7 +43876,7 @@
       "patch": {
         "operationId": "updateFileMetadata",
         "summary": "Update file metadata",
-        "description": "Sets attorney_only, shared_with_client, category, matter, or contact without adding a version. A person with files:write may change a field another person locked; Doc Tender and other automated actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get not_found for an attorney-only file or a file on a walled matter. Moving the file to another matter needs access to both matters, and a flag in the request can't stand in for that check.",
+        "description": "Sets attorney_only, shared_with_client, category, matter, or contact without adding a version. A person with files:write may change a field another person locked; Doc Tender and other automated actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get not_found for an attorney-only file or a file on a walled matter. Moving the file to another matter needs access to both matters, and a flag in the request can't stand in for that check. A record file can't move to another matter (conflict); one with no matter yet can be filed on one once. record itself isn't writable here.",
         "tags": [
           "Files"
         ],
@@ -45093,7 +45093,7 @@
       "post": {
         "operationId": "trashFile",
         "summary": "Trash a file",
-        "description": "The file stays listed and restorable.",
+        "description": "The file stays listed and restorable. A record file (record true) is refused with conflict for every caller, admins included.",
         "tags": [
           "Files"
         ],
@@ -45385,7 +45385,7 @@
       "post": {
         "operationId": "purgeFile",
         "summary": "Empty a file from the trash",
-        "description": "Admin only, after the caller types the file name. The audit row stays. A module row that still points at the file blocks the purge with conflict and names the module.",
+        "description": "Admin only, after the caller types the file name. The audit row stays. A module row that still points at the file blocks the purge with conflict and names the module. A record file (record true) is refused with conflict for every caller, admins included.",
         "tags": [
           "Files"
         ],
@@ -45756,7 +45756,7 @@
       "post": {
         "operationId": "addFileVersion",
         "summary": "Add a file version from a finished upload",
-        "description": "Attaches one staged upload as a new version in one transaction and marks the upload published. The upload must have status staged. No new file record is created. A failed attach leaves the upload staged.",
+        "description": "Attaches one staged upload as a new version in one transaction and marks the upload published. The upload must have status staged. No new file record is created. A failed attach leaves the upload staged. record in the body is ignored here; a record file's new version is refused with conflict for every caller, admins included.",
         "tags": [
           "Files"
         ],
@@ -46962,7 +46962,7 @@
       "post": {
         "operationId": "restoreFileVersion",
         "summary": "Restore an older version",
-        "description": "Copies the chosen version forward as a new version. The old version stays.",
+        "description": "Copies the chosen version forward as a new version. The old version stays. A record file (record true) is refused with conflict for every caller, admins included.",
         "tags": [
           "Files"
         ],
@@ -83798,6 +83798,10 @@
             "type": "boolean",
             "description": "Firm library file. When true, matter_id and contact_id are null. Firm roles only; Doc Tender doesn't process it."
           },
+          "record": {
+            "type": "boolean",
+            "description": "Kept as a record. Set only when the file is published and never cleared. A record's content never changes: a new version, a restored version, trash, purge and a move to another matter are refused for every caller, admins included. Its name, folder, status and sharing can still change."
+          },
           "source": {
             "type": "string"
           },
@@ -83898,6 +83902,7 @@
           "attorney_only",
           "shared_with_client",
           "library",
+          "record",
           "source",
           "locked_fields",
           "warnings"
@@ -84409,6 +84414,10 @@
           "library": {
             "type": "boolean",
             "description": "When true, matter_id and contact_id must be null. Publishes a firm library file."
+          },
+          "record": {
+            "type": "boolean",
+            "description": "When true, the new file is kept as a record: its content can never be replaced, and nobody, admins included, can trash, purge or move it to another matter. Only this publish can set it, and nothing clears it. Use it for received messages filed in full. A client portal user can't set it: a client publish with record true is refused with 403."
           }
         },
         "required": [

@@ -12,6 +12,14 @@ docker=${DOCKER:-docker}
 project=${TOGAVSU_CI_PROJECT:-togavsu-firstrun}
 base=${TOGAVSU_CI_BASE:-https://localhost}
 work=$(mktemp -d)
+# Git Bash on Windows: Docker Desktop reads paths in a Compose file and in container
+# arguments as Windows paths, and Git Bash would rewrite /usr/local/... arguments into
+# its own install folder. Use C:/... paths and turn that rewriting off.
+if command -v cygpath >/dev/null 2>&1; then
+  export MSYS_NO_PATHCONV=1
+  root=$(cygpath -m "$root")
+  work=$(cygpath -m "$work")
+fi
 # Synthetic mail configuration for the startup check; this test sends no author mail.
 python3 - "$root/deploy/marketplace/config.json" "$work/marketplace-config.json" <<'PYCONFIG'
 import json, sys
