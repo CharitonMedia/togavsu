@@ -2,6 +2,7 @@ package coretest_test
 
 import (
 	"bytes"
+	"database/sql"
 	"io"
 	"log"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
 )
@@ -332,6 +335,67 @@ func TestPLN58ModulePlanUnclearOutcomes(t *testing.T) {
 	if r.Code != http.StatusConflict || !strings.Contains(r.Body, "autopay") || c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'synthetic-tx-a'`) != 0 {
 		t.Fatalf("autopay occurrence: %d %s", r.Code, r.Body)
 	}
+}
+
+// TestPLN58ModuleSessionEndClearsFlagOnRollback: withdrawing an offered plan ends the
+// module's open session first. When the module answers that cancel with not_found, the
+// cancel_not_found flag the core set is cleared again on its own, so a withdraw whose own
+// write then fails and rolls back still leaves the offered plan with nothing to check.
+func TestPLN58ModuleSessionEndClearsFlagOnRollback(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 0, 2, "month", planDay(10))
+	if r := c.AuthorizeModulePlan(c.Client, plan.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize: %d %s", r.Code, r.Body)
+	}
+
+	// The withdraw's own write fails: a trigger refuses the plan's move to withdrawn.
+	super := planSuperuser(t, c)
+	for _, q := range []string{
+		`CREATE FUNCTION core.plan_test_refuse_withdraw() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic plan write failure'; END $$`,
+		`CREATE TRIGGER plan_test_refuse_withdraw BEFORE UPDATE ON core.payment_plans FOR EACH ROW WHEN (NEW.status = 'withdrawn') EXECUTE FUNCTION core.plan_test_refuse_withdraw()`,
+	} {
+		if _, err := super.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pp.FailNext("cancel_plan", "not_found")
+	if r := c.Attorney.Do("POST", "/api/v1/payment-plans/"+plan.ID+"/withdraw", nil); r.Code < 500 {
+		t.Fatalf("withdraw with a failing write: %d %s", r.Code, r.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payment_plans WHERE id = $1 AND status = 'offered' AND attention = ''`, plan.ID); n != 1 {
+		t.Fatalf("plan after the rolled-back withdraw: %v", c.GetPaymentPlan(c.Attorney, plan.ID).Raw)
+	}
+
+	if _, err := super.Exec(`DROP TRIGGER plan_test_refuse_withdraw ON core.payment_plans`); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Attorney.Do("POST", "/api/v1/payment-plans/"+plan.ID+"/withdraw", nil); r.Code != http.StatusOK {
+		t.Fatalf("withdraw: %d %s", r.Code, r.Body)
+	}
+	if got := c.GetPaymentPlan(c.Attorney, plan.ID); got.Status != "withdrawn" || got.Raw["attention"] != nil && got.Raw["attention"] != "" {
+		t.Fatalf("plan after withdraw: %v", got.Raw)
+	}
+}
+
+// planSuperuser opens the test's database as the superuser, for a trigger that makes a
+// write fail.
+func planSuperuser(t *testing.T, c *coretest.Core) *sql.DB {
+	t.Helper()
+	app, err := url.Parse(c.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(testkit.AdminURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = app.Path
+	super, err := db.OpenPostgres(u.String(), "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = super.Close() })
+	return super
 }
 
 // TestPLN58ModulePlanStaysWithItsModule: changing payments.processor doesn't move a live

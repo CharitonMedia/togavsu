@@ -379,8 +379,12 @@ func (s *Service) endModuleSessions(ctx context.Context, p domain.Principal, pla
 	var pay *PaymentError
 	if errors.As(err, &pay) && pay.Code == "not_found" {
 		// The module never received the plan, so no session can be open. Clear the
-		// attention cancelOnModule set: an offered plan has nothing to check.
-		err = s.setAttention(audit.Detach(context.WithoutCancel(ctx)), planActor(p), plan, attentionNone)
+		// attention cancelOnModule set: an offered plan has nothing to check. plan is the
+		// copy from before that write, so name the flag it set; the clear commits on its
+		// own, so it holds even when the change or withdraw that follows rolls back.
+		flagged := plan
+		flagged.AttentionCode = attentionCancel
+		err = s.setAttention(audit.Detach(context.WithoutCancel(ctx)), planActor(p), flagged, attentionNone)
 	}
 	if err != nil {
 		return err
