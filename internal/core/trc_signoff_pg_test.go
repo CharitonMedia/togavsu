@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -104,25 +105,38 @@ func TestTRC09SignoffReportPDF(t *testing.T) {
 func TestTRC12SignoffOverMCP(t *testing.T) {
 	f := newFin(t)
 	rec, _, _ := trcSignoffFixture(t, f)
-	reader := newClient(t, f.srv.URL)
-	reader.bearer = str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "trust reader", "scopes": []string{"trust:read"}}).json, "secret")
+	// The admin's tokens: one with trust:read alone, one with trust:write too. The admin's
+	// role may sign, so only the scope stops the first.
+	token := func(name string, scopes ...string) *client {
+		c := newClient(t, f.srv.URL)
+		c.bearer = str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": name, "scopes": scopes}).json, "secret")
+		return c
+	}
+	reader, writer := token("trust reader", "trust:read"), token("trust writer", "trust:read", "trust:write")
+	path := map[string]any{"reconciliation_id": rec}
 	if r := reader.do("POST", "/api/v1/trust/reconciliations/"+rec+"/signoff", map[string]any{}); r.code != http.StatusForbidden {
 		t.Fatalf("trust:read token signed: %d %s", r.code, r.body)
+	}
+	if r := mcpCall(reader, "sign_reconciliation", map[string]any{"path": path, "body": map[string]any{}, "idempotency_key": "trc12-reader"}); !strings.Contains(r.body, `"isError":true`) {
+		t.Fatalf("trust:read token signed over MCP: %s", r.body)
 	}
 	if n := f.count(`SELECT count(*) FROM trust_reconciliation_signoffs`); n != 0 {
 		t.Fatalf("refused sign-off stored %d rows", n)
 	}
 	// The accountant can't sign until the firm adds the role.
-	path := map[string]any{"reconciliation_id": rec}
 	if r := mcpCall(f.acct, "sign_reconciliation", map[string]any{"path": path, "body": map[string]any{}, "idempotency_key": "trc12-acct"}); !strings.Contains(r.body, `"isError":true`) || !strings.Contains(r.body, "role can't sign") {
 		t.Fatalf("accountant signed over MCP: %s", r.body)
 	}
-	r := mcpCall(f.atty, "sign_reconciliation", map[string]any{"path": path, "body": map[string]any{}, "idempotency_key": "trc12-sign"})
+	// Not signed yet: the sign-off and the report are not_found through the API.
+	if r := f.acct.do("GET", "/api/v1/trust/reconciliations/"+rec+"/signoff", nil); r.code != http.StatusNotFound {
+		t.Fatalf("unsigned sign-off %d %s", r.code, r.body)
+	}
+	r := mcpCall(writer, "sign_reconciliation", map[string]any{"path": path, "body": map[string]any{}, "idempotency_key": "trc12-sign"})
 	if !strings.Contains(r.body, `"isError":false`) || !strings.Contains(r.body, `\"version\":1`) || !strings.Contains(r.body, `\"balanced\":true`) {
 		t.Fatalf("sign_reconciliation over MCP: %s", r.body)
 	}
 	got := mcpCall(f.acct, "getReconciliationSignoff", map[string]any{"path": path})
-	if !strings.Contains(got.body, `"isError":false`) || !strings.Contains(got.body, `\"signer_name\":\"Ada Attorney\"`) {
+	if !strings.Contains(got.body, `"isError":false`) || !strings.Contains(got.body, `\"signer_name\":\"Avery Admin\"`) {
 		t.Fatalf("getReconciliationSignoff over MCP: %s", got.body)
 	}
 	report := mcpCall(f.acct, "getReconciliationReport", map[string]any{"path": path, "query": map[string]any{"format": "csv", "section": "deposits_in_transit"}})
@@ -157,9 +171,23 @@ func TestTRC12SignoffOverMCP(t *testing.T) {
 		t.Fatalf("reopen result %v %s", err, reopen.body)
 	}
 	f.acct.must(http.StatusOK, "POST", "/api/v1/trust/matches/"+group+"/unmatch", nil)
-	// The first version's report still opens.
+	// The first version's report still opens, through the API and MCP, and the API's
+	// sign-off shows the reopen.
 	if r := f.acct.must(http.StatusOK, "GET", "/api/v1/trust/reconciliations/"+rec+"/report", nil); !strings.HasPrefix(r.body, "%PDF") {
 		t.Fatal("first report after reopen")
+	}
+	if pdf := mcpCall(f.acct, "getReconciliationReport", map[string]any{"path": path}); !strings.Contains(pdf.body, `"isError":false`) {
+		t.Fatalf("getReconciliationReport PDF over MCP: %s", pdf.body)
+	}
+	first := f.acct.must(http.StatusOK, "GET", "/api/v1/trust/reconciliations/"+rec+"/signoff", nil)
+	if first.json["reopened"] != true || str(t, first.json, "reopen_reason") != "Synthetic statement correction" {
+		t.Fatalf("first sign-off after reopen %s", first.body)
+	}
+	// Reopen through the API: attorneys are refused; the second version is reopened by
+	// the admin further down.
+	next := out.Result.Structured.Reconciliation.ID
+	if r := f.atty.do("POST", "/api/v1/trust/reconciliations/"+rec+"/reopen", map[string]any{"reason": "Synthetic"}); r.code != http.StatusForbidden {
+		t.Fatalf("attorney reopened through the API %d %s", r.code, r.body)
 	}
 	// Once the firm adds the accountant, the accountant signs the new version.
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/trust.recon_signoff_roles", map[string]any{"value": "attorney,admin,accountant"})
@@ -171,7 +199,26 @@ func TestTRC12SignoffOverMCP(t *testing.T) {
 	if num(t, v2.json, "version") != 2 || str(t, v2.json, "signer_name") != "Ari Accountant" {
 		t.Fatalf("second version %s", v2.body)
 	}
-	if strings.Contains(r.body+got.body+report.body+reopen.body+v2.body, "5550004") {
-		t.Fatal("a response shows the full account number")
+	again := f.admin.must(http.StatusOK, "POST", "/api/v1/trust/reconciliations/"+next+"/reopen", map[string]any{"reason": "Synthetic second correction"})
+	if !strings.Contains(again.body, `"reopened":true`) || str(t, again.json["reconciliation"].(map[string]any), "id") == next {
+		t.Fatalf("reopen through the API %s", again.body)
+	}
+	// B3-ALL-04: no response, report or sign-off row holds the bank account or routing
+	// number, as text, hex or base64.
+	bodies := r.body + got.body + report.body + reopen.body + v2.body + first.body + again.body
+	for _, q := range []string{"/signoff", "/report", "/report?format=csv&section=summary", "/report?format=csv&section=match_groups"} {
+		bodies += f.acct.must(http.StatusOK, "GET", "/api/v1/trust/reconciliations/"+rec+q, nil).body
+	}
+	var rows string
+	if err := f.app.Pool.QueryRow(`SELECT string_agg(row_to_json(s)::text, '') FROM trust_reconciliation_signoffs s`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"5550004242", "111000025"} {
+		for _, enc := range []string{n, hex.EncodeToString([]byte(n)), base64.StdEncoding.EncodeToString([]byte(n)), base64.StdEncoding.EncodeToString([]byte(" " + n)), base64.StdEncoding.EncodeToString([]byte("  " + n))} {
+			enc = strings.TrimRight(enc, "=")
+			if len(enc) > 8 && (strings.Contains(bodies, enc[2:len(enc)-2]) || strings.Contains(rows, enc[2:len(enc)-2])) {
+				t.Fatalf("a response or sign-off row holds %s as %s", n, enc)
+			}
+		}
 	}
 }

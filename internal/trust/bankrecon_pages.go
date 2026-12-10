@@ -61,6 +61,9 @@ type bankLineRow struct {
 	BankLine
 	Cands    []ReconEntry
 	NewEntry string
+	// Locked is set when the line is in a signed period: it can't be matched, so the row
+	// offers no Match form and no Create ledger entry link.
+	Locked bool
 }
 
 type matchRow struct {
@@ -179,7 +182,10 @@ func (h *Handler) bankLinesPage(w http.ResponseWriter, r *http.Request) {
 		if l.Status != MatchStateUnmatched {
 			continue
 		}
-		row := bankLineRow{BankLine: l, NewEntry: newEntryLink(b.account.ID, l, v.CanDeposit, v.CanWithdraw)}
+		row := bankLineRow{BankLine: l, Locked: b.inSignedPeriod(l)}
+		if !row.Locked {
+			row.NewEntry = newEntryLink(b.account.ID, l, v.CanDeposit, v.CanWithdraw)
+		}
 		for _, id := range l.CandidateEntryIDs {
 			if e, ok := b.entry(id); ok {
 				row.Cands = append(row.Cands, named(e))

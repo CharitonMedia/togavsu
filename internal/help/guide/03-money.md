@@ -194,7 +194,7 @@ It lists outstanding checks, deposits in transit, and bank lines with no ledger 
 
 ## Sign off a reconciliation {#trust-signoff}
 <!-- template: trust/signoff.html, trust/worksheet.html | path: /trust/reconciliations/{reconciliation_id}, /trust/bank/{trust_account_id}/worksheet | where: Money > Trust > Bank statements > Worksheet > Sign off | keywords: sign off, signed, reopen, report, PDF, CSV, explanation, version -->
-When the worksheet is right, click **Sign off** at the bottom of it. Togavsu saves the reconciliation, keeps a copy of every figure and every match in the period, and saves the report as a PDF with the trust records. After that, matches in the period can't change.
+When the worksheet is right, click **Sign off** at the bottom of it. Togavsu saves the reconciliation, keeps a copy of every figure and every match in the period, and saves the report as a PDF with the trust records. After that, matches in the period can't change. On the Bank statements tab, bank lines and matches in a signed period show **Signed** instead of Match, Unmatch or Create ledger entry.
 
 Attorneys and admins can sign. **Who can sign reconciliations** on the Trust tab of the Administrative page changes that. If it doesn't balance, write why in the box before you sign. The explanation prints on the report. A firm can turn off **Allow signing when it doesn't balance** to refuse sign-off until it balances.
 

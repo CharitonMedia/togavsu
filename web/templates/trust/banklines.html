@@ -33,7 +33,7 @@
 <tr id="line-{{.ID}}"><td>{{.PostedOn}}</td><td>{{.Description}}</td><td>{{.CheckNumber}}</td><td class="num {{if lt .AmountCents 0}}debit{{end}}">{{money .AmountCents}}</td>
 <td>{{range .Cands}}
   <div>{{.BookOn}} {{.MatterLabel}}, {{.ClientName}}, {{.Description}}{{if .CheckNumber}}, check {{.CheckNumber}}{{end}}
-  {{if $b.CanMatch}}<form method="post" action="/trust/bank/{{$b.Account.ID}}/match" class="inline">
+  {{if and $b.CanMatch (not $line.Locked)}}<form method="post" action="/trust/bank/{{$b.Account.ID}}/match" class="inline">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     <input type="hidden" name="idempotency_key" value="{{$b.Key}}-{{$line.ID}}-{{.ID}}">
     <input type="hidden" name="bank_line_id" value="{{$line.ID}}">
@@ -41,7 +41,7 @@
     <button type="submit">Match</button>
   </form>{{end}}</div>
 {{else}}<span class="muted">None</span>{{end}}</td>
-{{if $b.CanMatch}}<td>{{if not .Cands}}{{if .NewEntry}}<a href="{{.NewEntry}}">Create ledger entry</a>{{else}}<span class="muted">An attorney or admin creates this entry.</span>{{end}}{{end}}</td>{{end}}</tr>
+{{if $b.CanMatch}}<td>{{if .Locked}}<span class="muted">Signed</span>{{else if not .Cands}}{{if .NewEntry}}<a href="{{.NewEntry}}">Create ledger entry</a>{{else}}<span class="muted">An attorney or admin creates this entry.</span>{{end}}{{end}}</td>{{end}}</tr>
 {{else}}<tr><td colspan="6">Every imported bank line is matched.</td></tr>{{end}}
 </tbody>
 </table></div>
@@ -55,7 +55,7 @@
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="idempotency_key" value="{{$b.Key}}-hand">
   <fieldset><legend>Bank lines</legend>
-  {{range $b.Lines}}<label><input type="checkbox" name="bank_line_id" value="{{.ID}}"> {{.PostedOn}} {{.Description}} {{money .AmountCents}}</label>{{else}}<p class="muted">No unmatched bank lines.</p>{{end}}
+  {{range $b.Lines}}{{if not .Locked}}<label><input type="checkbox" name="bank_line_id" value="{{.ID}}"> {{.PostedOn}} {{.Description}} {{money .AmountCents}}</label>{{end}}{{else}}<p class="muted">No unmatched bank lines.</p>{{end}}
   </fieldset>
   <fieldset><legend>Ledger entries</legend>
   {{range $b.Entries}}<label><input type="checkbox" name="ledger_id" value="{{.ID}}"> {{.BookOn}} {{.MatterLabel}}, {{.ClientName}}, {{.Description}} {{.Signed}}</label>{{else}}<p class="muted">No unmatched ledger entries.</p>{{end}}

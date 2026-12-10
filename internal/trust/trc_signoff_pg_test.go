@@ -3,6 +3,7 @@ package trust
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -479,5 +480,105 @@ func TestPGTRCSignoffPages(t *testing.T) {
 	code, page, _ = attorney.do("GET", h.Get("Location"), nil)
 	if code != http.StatusOK || !strings.Contains(string(page), "Synthetic bank error of 10.00") || !strings.Contains(string(page), "Version 1") {
 		t.Fatalf("version 2 page %s", page)
+	}
+}
+
+// TRC-08 for lines no one matched before sign-off: a bank line in the signed period
+// shows as signed on the bank lines screen, with no Match form, no box in Match by
+// hand and no Create ledger entry link; matching it is refused, and a later statement
+// file's line in the period isn't matched automatically. B3-ALL-04: the bank account
+// and routing numbers, and a long number in a line's text, appear in no sign-off row,
+// response, saved report, CSV or screen, as text, hex or base64.
+func TestPGTRC08SignedLinesStayLocked(t *testing.T) {
+	e := newEnv(t)
+	f := e.withReports()
+	dep := e.in(TypeDeposit, 50000)
+	dep.Description, dep.EffectiveOn = "Retainer Avery Sample", "2026-11-05"
+	e.post(e.staff, dep)
+	const wire = "4400123456789"
+	file := ofxFile("2026-11-30", "1700.00",
+		ofxLine{"L1", "2026-11-05", "500.00", "Deposit", ""},
+		ofxLine{"L2", "2026-11-20", "1200.00", "Wire from " + wire, ""},
+	)
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "nov-" + fullAccountNumber + ".ofx", ContentBase64: base64.StdEncoding.EncodeToString(file)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := e.svc.BankLines(e.ctx, e.staff, e.account, BankLineFilter{Status: MatchStateUnmatched})
+	if err != nil || len(lines.Items) != 1 || lines.Items[0].AmountCents != 120000 {
+		t.Fatalf("unmatched lines %+v %v", lines, err)
+	}
+	open := lines.Items[0]
+	rec := e.reconcile(e.attorney, "2026-11-30", 170000)
+	srv := e.server(t)
+	attorney, staff := e.as(t, srv, "attorney"), e.as(t, srv, "staff")
+	code, body, _ := attorney.do("POST", "/api/v1/trust/reconciliations/"+string(rec.ID)+"/signoff", SignoffInput{Explanation: "Synthetic wire not yet booked."}, "Idempotency-Key", "lines-sign")
+	if code != http.StatusCreated {
+		t.Fatalf("sign %d %s", code, body)
+	}
+	numbers := []string{fullAccountNumber, "111000025", wire}
+	seen := map[string][]byte{"sign response": body}
+	_, seen["sign-off"], _ = attorney.do("GET", "/api/v1/trust/reconciliations/"+string(rec.ID)+"/signoff", nil)
+	_, seen["report"], _ = attorney.do("GET", "/api/v1/trust/reconciliations/"+string(rec.ID)+"/report", nil)
+	for _, sec := range ReportSections {
+		_, seen["CSV "+sec], _ = attorney.do("GET", "/api/v1/trust/reconciliations/"+string(rec.ID)+"/report?format=csv&section="+sec, nil)
+	}
+	_, seen["reconciliation page"], _ = attorney.do("GET", "/trust/reconciliations/"+string(rec.ID), nil)
+	_, seen["history"], _ = attorney.do("GET", "/trust/reconciliation", nil)
+	code, page, _ := staff.do("GET", "/trust/bank/"+string(e.account), nil)
+	seen["bank lines"] = page
+	var row []byte
+	if err := e.db.QueryRowContext(e.ctx, `SELECT row_to_json(s)::text FROM trust_reconciliation_signoffs s`).Scan(&row); err != nil {
+		t.Fatal(err)
+	}
+	seen["sign-off row"] = row
+	for name, b := range seen {
+		if n := holdsNumber(b, numbers...); n != "" {
+			t.Fatalf("%s shows %s", name, n)
+		}
+	}
+	if !strings.Contains(string(seen["sign-off"]), "Wire from ****6789") {
+		t.Fatalf("the frozen worksheet lacks the masked wire line: %s", seen["sign-off"])
+	}
+
+	// The screen: the line shows as signed and offers nothing that would fail.
+	if code != http.StatusOK || !strings.Contains(string(page), `<tr id="line-`+string(open.ID)+`">`) {
+		t.Fatalf("bank lines %d %s", code, page)
+	}
+	rowHTML := string(page)[strings.Index(string(page), `<tr id="line-`+string(open.ID)+`">`):]
+	rowHTML = rowHTML[:strings.Index(rowHTML, "</tr>")]
+	if !strings.Contains(rowHTML, "Signed") || strings.Contains(rowHTML, "Create ledger entry") || strings.Contains(rowHTML, "<form") {
+		t.Fatalf("signed line row %s", rowHTML)
+	}
+	for _, forms := range pageForms(t, page) {
+		for _, form := range forms {
+			for _, id := range formValues(form)["bank_line_id"] {
+				if id == string(open.ID) {
+					t.Fatalf("a form offers the signed line: %v", form)
+				}
+			}
+		}
+	}
+	if strings.Contains(string(page), `value="`+string(open.ID)+`"`) {
+		t.Fatal("Match by hand offers the signed line")
+	}
+
+	// The service refuses, and a later file's line in the period isn't matched.
+	wired := e.in(TypeDeposit, 120000)
+	wired.Description, wired.EffectiveOn = "Wire Avery Sample", "2026-11-20"
+	entry := e.post(e.staff, wired)
+	matches := e.count("trust_matches")
+	if _, err := e.svc.Match(e.ctx, e.staff, MatchInput{TrustAccountID: e.account, BankLineIDs: []domain.ID{open.ID}, LedgerIDs: []domain.ID{entry.Entry.ID}}, ""); apiCode(err) != "conflict" {
+		t.Fatalf("match in a signed period: %v", err)
+	}
+	late := e.in(TypeDeposit, 7500)
+	late.Description, late.EffectiveOn = "Late deposit", "2026-11-25"
+	e.post(e.staff, late)
+	more := ofxFile("2026-11-30", "1775.00", ofxLine{"L3", "2026-11-25", "75.00", "Late deposit", ""})
+	res, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "late.ofx", ContentBase64: base64.StdEncoding.EncodeToString(more)}, "")
+	if err != nil || res.AutoMatched != 0 || e.count("trust_matches") != matches {
+		t.Fatalf("a line in the signed period was matched: %+v %v", res, err)
+	}
+	if f.count() != 1 {
+		t.Fatalf("reports %d", f.count())
 	}
 }
