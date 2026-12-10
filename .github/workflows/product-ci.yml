@@ -7,8 +7,8 @@ on:
 permissions:
   contents: read
 jobs:
-  supervisor:
-    name: Supervisor tests
+  supervisor-suite:
+    name: Supervisor suite
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -21,6 +21,17 @@ jobs:
       # sudo, a real sshd, a non-root user and the Docker CLI, the same container anyone can run
       # locally with this script, instead of whatever the runner happens to have installed.
       - run: sh scripts/ci/test-supervisor-container.sh
+
+  supervisor-checks:
+    name: Supervisor checks and UI QC
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.27"
       # cmd/core's tests need Postgres; the Core tests job runs them with every other package.
       - run: go test -timeout 0 ./internal/settings/ ./internal/bootstrap/ ./internal/domain/ ./internal/repository/
       - run: sh scripts/ci/test-bootstrap.sh
@@ -28,7 +39,48 @@ jobs:
       - run: sh scripts/ci/pending-gate.sh
       - run: python3 scripts/ci/check-compose.py
       - run: sh scripts/ci/ui-qc.sh
+
+  supervisor-update-load:
+    name: Supervisor update under load
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.27"
+      # The same build as scripts/ci/build-core-image.sh, with LawCraft and the runtime layers
+      # from GitHub's cache (written by "Core image build"); later builds in this job reuse it.
+      - name: Core image from the build cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/core.Dockerfile
+          load: true
+          tags: togavsu-core:local
+          cache-from: type=gha,scope=togavsu-core
       - run: sh scripts/ci/update-load.sh
+
+  # The required check. Green only when every supervisor job above passed.
+  supervisor:
+    name: Supervisor tests
+    if: ${{ always() }}
+    permissions:
+      actions: read
+      contents: read
+    needs: [supervisor-suite, supervisor-checks, supervisor-update-load]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Every supervisor job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          GATE_JOBS: Supervisor (suite|checks and UI QC|update under load)
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci/needs-gate.sh
 
   postgres:
     name: Backup integration
@@ -98,6 +150,16 @@ jobs:
         run: docker build -f Dockerfile -t togavsu-supervisor:local .
       - name: SFTP client is in the supervisor image
         run: docker run --rm --entrypoint /bin/sh togavsu-supervisor:local -c 'command -v sftp >/dev/null'
+      # The same build as scripts/ci/build-core-image.sh, with LawCraft and the runtime layers
+      # from GitHub's cache (written by "Core image build"); later builds in this job reuse it.
+      - name: Core image from the build cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/core.Dockerfile
+          load: true
+          tags: togavsu-core:local
+          cache-from: type=gha,scope=togavsu-core
       - name: Core image
         run: sh scripts/ci/build-core-image.sh
       - name: Core image smoke
@@ -126,8 +188,141 @@ jobs:
           python -m pip install -r api/requirements-dev.txt
           sh api/check.sh
 
-  core:
-    name: Core tests
+  # Builds the core image once with GitHub's build cache and hands its wordcraft-cli and
+  # browser editor to the test shards, so no shard builds LawCraft.
+  core-image:
+    name: Core image build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Core image (LawCraft and runtime layers from GitHub's cache)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/core.Dockerfile
+          load: true
+          tags: togavsu-core:local
+          cache-from: type=gha,scope=togavsu-core
+          cache-to: type=gha,mode=max,scope=togavsu-core
+      - name: wordcraft-cli and the editor for the test shards
+        run: |
+          mkdir -p "$RUNNER_TEMP/core-tools"
+          cid=$(docker create togavsu-core:local)
+          docker cp "$cid:/usr/local/bin/wordcraft-cli" "$RUNNER_TEMP/core-tools/wordcraft-cli"
+          docker cp "$cid:/usr/share/togavsu/editor" "$RUNNER_TEMP/core-tools/editor"
+          docker rm "$cid" >/dev/null
+          tar -C "$RUNNER_TEMP/core-tools" -czf "$RUNNER_TEMP/core-tools.tgz" .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: core-tools
+          path: ${{ runner.temp }}/core-tools.tgz
+          retention-days: 1
+
+  core-lint:
+    name: Core format and vet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.27"
+      - run: sh scripts/ci/test-core.sh lint
+
+  # Every package's tests, spread over shards by scripts/ci/go-test-shard.py; together the
+  # shards run every test once.
+  core-go:
+    name: Core go tests ${{ matrix.shard }}/${{ matrix.total }}
+    needs: core-image
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        total: [6]
+        shard: [1, 2, 3, 4, 5, 6]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: togavsu
+          POSTGRES_PASSWORD: synthetic-postgres-password
+          POSTGRES_DB: togavsu
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U togavsu -d togavsu"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.27"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: core-tools
+          path: ${{ runner.temp }}/core-tools-download
+      - name: wordcraft-cli and the editor from the core image
+        run: |
+          mkdir -p "$RUNNER_TEMP/core-tools"
+          tar -C "$RUNNER_TEMP/core-tools" -xzf "$RUNNER_TEMP/core-tools-download/core-tools.tgz"
+          echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
+      - run: sh scripts/ci/test-core.sh go ${{ matrix.shard }} ${{ matrix.total }}
+
+  core-race:
+    name: Core race tests ${{ matrix.shard }}/${{ matrix.total }}
+    needs: core-image
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        total: [6]
+        shard: [1, 2, 3, 4, 5, 6]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: togavsu
+          POSTGRES_PASSWORD: synthetic-postgres-password
+          POSTGRES_DB: togavsu
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U togavsu -d togavsu"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.27"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: core-tools
+          path: ${{ runner.temp }}/core-tools-download
+      - name: wordcraft-cli and the editor from the core image
+        run: |
+          mkdir -p "$RUNNER_TEMP/core-tools"
+          tar -C "$RUNNER_TEMP/core-tools" -xzf "$RUNNER_TEMP/core-tools-download/core-tools.tgz"
+          echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
+      - run: sh scripts/ci/test-core.sh race ${{ matrix.shard }} ${{ matrix.total }}
+
+  core-strict:
+    name: Core strict database run
+    needs: core-image
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -152,12 +347,115 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
-      - name: Core tests and first run on one Compose up
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: core-tools
+          path: ${{ runner.temp }}/core-tools-download
+      - name: wordcraft-cli and the editor from the core image
         run: |
-          sh scripts/ci/test-core.sh
-          sh scripts/ci/test-compose-first-run.sh
+          mkdir -p "$RUNNER_TEMP/core-tools"
+          tar -C "$RUNNER_TEMP/core-tools" -xzf "$RUNNER_TEMP/core-tools-download/core-tools.tgz"
+          echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
+      - run: sh scripts/ci/test-core.sh strict
+
+  core-image-cases:
+    name: Core image cases
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: togavsu
+          POSTGRES_PASSWORD: synthetic-postgres-password
+          POSTGRES_DB: togavsu
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U togavsu -d togavsu"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.27"
+      # The same build as scripts/ci/build-core-image.sh, with LawCraft and the runtime layers
+      # from GitHub's cache (written by "Core image build"); later builds in this job reuse it.
+      - name: Core image from the build cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/core.Dockerfile
+          load: true
+          tags: togavsu-core:local
+          cache-from: type=gha,scope=togavsu-core
+      - run: sh scripts/ci/test-core.sh image-cases
+
+  core-first-run:
+    name: Core first run and demo build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: togavsu
+          POSTGRES_PASSWORD: synthetic-postgres-password
+          POSTGRES_DB: togavsu
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U togavsu -d togavsu"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.27"
+      # The same build as scripts/ci/build-core-image.sh, with LawCraft and the runtime layers
+      # from GitHub's cache (written by "Core image build"); later builds in this job reuse it.
+      - name: Core image from the build cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/core.Dockerfile
+          load: true
+          tags: togavsu-core:local
+          cache-from: type=gha,scope=togavsu-core
+      - name: First run on one Compose up
+        run: sh scripts/ci/test-compose-first-run.sh
       - name: Demo build tests
         run: sh scripts/ci/test-demo.sh
+
+  # The required check. Green only when every core job above passed.
+  core:
+    name: Core tests
+    if: ${{ always() }}
+    permissions:
+      actions: read
+      contents: read
+    needs: [core-image, core-lint, core-go, core-race, core-strict, core-image-cases, core-first-run]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Every core job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          GATE_JOBS: Core (image build|format and vet|go tests|race tests|strict database run|image cases|first run and demo build)
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci/needs-gate.sh
 
   api-contract:
     name: API contract tests

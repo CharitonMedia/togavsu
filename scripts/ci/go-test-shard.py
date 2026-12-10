@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Run one shard of a Go test suite, so CI can spread the suite over parallel jobs.
+
+Every shard lists the same tests and computes the same plan, so the shards together run
+every listed test exactly once and none twice. The plan balances by the recorded
+durations in scripts/ci/test-durations.json: a package that runs in under SPLIT_SECONDS
+stays whole, a larger one is split by top-level test (its subtests stay with their test).
+Tests the file does not know count as DEFAULT_TEST_SECONDS, so a new test only makes the
+balance a little worse; it is never skipped.
+
+  go-test-shard.py --suite go   --shard 1 --total 6 [go test flags ...] -- PACKAGES...
+  go-test-shard.py --suite race --shard 1 --total 6 -race -short -- ./internal/core/ ...
+
+--plan prints the whole plan and checks that it covers every test once, without running.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+SPLIT_SECONDS = 90.0
+DEFAULT_TEST_SECONDS = 2.0
+DEFAULT_PACKAGE_SECONDS = 10.0
+ROOT = Path(__file__).resolve().parents[2]
+DURATIONS = ROOT / "scripts" / "ci" / "test-durations.json"
+
+
+def list_tests(flags, pkgs):
+    """Return {import path: [test names]} for pkgs, compiled with flags (so the run reuses the build)."""
+    out = subprocess.run(["go", "test", *flags, "-list", "."] + pkgs, cwd=ROOT,
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        sys.stdout.write(out.stdout)
+        sys.stderr.write(out.stderr)
+        sys.exit("go test -list failed")
+    tests, pending = {}, []
+    for line in out.stdout.splitlines():
+        if line.startswith("ok ") or line.startswith("ok\t"):
+            tests[line.split()[1]] = pending
+            pending = []
+        elif line.startswith("?"):
+            tests[line.split()[1]] = []
+            pending = []
+        elif re.match(r"^(Test|Example|Fuzz)\w*$", line):
+            pending.append(line)
+        elif line.strip():
+            sys.exit(f"unexpected go test -list output: {line}")
+    return tests
+
+
+def plan(tests, durations, total):
+    units = []  # (estimate, package, tests or None for the whole package)
+    for pkg, names in sorted(tests.items()):
+        if not names:
+            continue
+        known = durations.get(pkg, {})
+        cost = {n: float(known.get(n, DEFAULT_TEST_SECONDS)) for n in names}
+        pkg_total = sum(cost.values()) if known else DEFAULT_PACKAGE_SECONDS
+        if pkg_total <= SPLIT_SECONDS:
+            units.append((pkg_total, pkg, None))
+        else:
+            units.extend((cost[n], pkg, n) for n in names)
+    units.sort(key=lambda u: (-u[0], u[1], u[2] or ""))
+    load = [0.0] * total
+    shards = [[] for _ in range(total)]
+    for est, pkg, name in units:
+        i = min(range(total), key=lambda k: (load[k], k))
+        load[i] += est
+        shards[i].append((pkg, name))
+    # Coverage check: every listed test lands in exactly one shard.
+    seen = {}
+    for i, units_i in enumerate(shards):
+        for pkg, name in units_i:
+            for n in ([name] if name else tests[pkg]):
+                key = (pkg, n)
+                if key in seen:
+                    sys.exit(f"plan error: {pkg} {n} is in shards {seen[key]} and {i}")
+                seen[key] = i
+    missing = [(p, n) for p, ns in tests.items() for n in ns if (p, n) not in seen]
+    if missing:
+        sys.exit(f"plan error: not planned: {missing[:5]}")
+    return shards, load
+
+
+def commands(units, flags):
+    whole, partial = [], {}
+    for pkg, name in units:
+        if name is None:
+            whole.append(pkg)
+        else:
+            partial.setdefault(pkg, []).append(name)
+    base = ["go", "test", "-count=1", "-timeout", "0", *flags]
+    cmds = []
+    if whole:
+        cmds.append(base + whole)
+    for pkg, names in sorted(partial.items()):
+        cmds.append(base + ["-run", "^(" + "|".join(sorted(names)) + ")$", pkg])
+    return cmds
+
+
+def run_all(cmds):
+    results = [None] * len(cmds)
+
+    def run(i, cmd):
+        start = time.time()
+        with tempfile.TemporaryFile("w+") as log:
+            rc = subprocess.run(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT).returncode
+            log.seek(0)
+            results[i] = (rc, log.read(), time.time() - start)
+
+    threads = [threading.Thread(target=run, args=(i, c)) for i, c in enumerate(cmds)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    failed = 0
+    for cmd, (rc, text, secs) in zip(cmds, results):
+        shown = " ".join(cmd if len(" ".join(cmd)) < 400 else cmd[:8] + ["..."] + cmd[-1:])
+        print(f"::group::{shown} ({secs:.0f}s, exit {rc})")
+        print(text, end="")
+        print("::endgroup::")
+        if rc != 0:
+            failed += 1
+            print(text, end="")  # failures also outside the fold, so the log shows them first
+    return failed
+
+
+def main():
+    argv = sys.argv[1:]
+    if "--" not in argv:
+        sys.exit("usage: go-test-shard.py --suite NAME --shard I --total N [flags] -- PACKAGES")
+    split = argv.index("--")
+    head, pkgs = argv[:split], argv[split + 1:]
+    ap = argparse.ArgumentParser(allow_abbrev=False)
+    ap.add_argument("--suite", required=True)
+    ap.add_argument("--shard", type=int, required=True)
+    ap.add_argument("--total", type=int, required=True)
+    ap.add_argument("--plan", action="store_true")
+    args, flags = ap.parse_known_args(head)
+    if not 1 <= args.shard <= args.total:
+        sys.exit("--shard must be between 1 and --total")
+    if len(pkgs) == 1 and pkgs[0] == "./...":
+        pkgs = subprocess.run(["go", "list", "./..."], cwd=ROOT, capture_output=True,
+                              text=True, check=True).stdout.split()
+    durations = json.loads(DURATIONS.read_text()).get(args.suite, {}) if DURATIONS.exists() else {}
+    tests = list_tests(flags, pkgs)
+    shards, load = plan(tests, durations, args.total)
+    if args.plan:
+        for i, units in enumerate(shards, 1):
+            print(f"shard {i}: ~{load[i - 1]:.0f}s")
+            for cmd in commands(units, flags):
+                print("   ", " ".join(cmd)[:300])
+        return 0
+    mine = shards[args.shard - 1]
+    print(f"{args.suite} shard {args.shard}/{args.total}: {len(mine)} units, ~{load[args.shard - 1]:.0f}s by the recorded durations")
+    cmds = commands(mine, flags)
+    if not cmds:
+        print("nothing to run in this shard")
+        return 0
+    failed = run_all(cmds)
+    if failed:
+        print(f"{args.suite} shard {args.shard}/{args.total}: {failed} go test run(s) failed", file=sys.stderr)
+        return 1
+    print(f"{args.suite} shard {args.shard}/{args.total} passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
