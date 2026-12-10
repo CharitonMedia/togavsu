@@ -683,6 +683,56 @@ func (d *DockerRuntime) call(ctx context.Context, method, path string, body any,
 	return json.NewDecoder(res.Body).Decode(dest)
 }
 
+// waitExit waits for the migrate-down container to exit and returns its exit
+// status. The undo runs as long as the database work takes, and cutting it short
+// would send the rollback on to restoring the backup, which loses later writes. So
+// this wait has no time limit of its own: only the caller's context ends it.
+func (d *DockerRuntime) waitExit(ctx context.Context, id string) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.base()+dockerAPI+"/containers/"+id+"/wait", nil)
+	if err != nil {
+		return 0, err
+	}
+	client, done := unboundedClient(dockerHTTPClient(d.Client))
+	defer done()
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
+		if res.StatusCode == http.StatusNotFound {
+			return 0, ErrNotFound
+		}
+		return 0, fmt.Errorf("docker %s: %s", res.Status, strings.TrimSpace(string(msg)))
+	}
+	var waited struct {
+		StatusCode int `json:"StatusCode"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&waited); err != nil {
+		return 0, err
+	}
+	return waited.StatusCode, nil
+}
+
+// unboundedClient copies client without its overall and response-header time
+// limits. The copy's transport is closed by done.
+func unboundedClient(client *http.Client) (*http.Client, func()) {
+	cp := *client
+	cp.Timeout = 0
+	t, ok := client.Transport.(*http.Transport)
+	if !ok {
+		return &cp, func() {}
+	}
+	nt := t.Clone()
+	nt.ResponseHeaderTimeout = 0
+	cp.Transport = nt
+	return &cp, nt.CloseIdleConnections
+}
+
 // DockerMigrator runs `migrate` in a short-lived container of the new image.
 // The image must print migrated=true when it applied a migration. The
 // container gets the database URL the same way the running core does: the
@@ -811,36 +861,39 @@ func (m DockerMigrator) Revert(ctx context.Context, image, name string, versions
 	for i, v := range versions {
 		list[i] = strconv.Itoa(v)
 	}
+	// left marks a container that may still be there, so the caller keeps its name
+	// for Recover to remove, whatever the undo did.
+	left := func(cerr error) error {
+		if cerr == nil {
+			return nil
+		}
+		return fmt.Errorf("%w: %v", ErrRevertCleanup, cerr)
+	}
 	id, err := m.createOrFind(ctx, image, name, []string{"migrate-down", strings.Join(list, ",")})
 	if err != nil {
 		_, cerr := m.finishMigrationContainer(name)
-		return errors.Join(err, cerr)
+		return errors.Join(fmt.Errorf("%w: %v", ErrRevertFailed, err), left(cerr))
 	}
 	if err := m.Docker.Start(ctx, id); err != nil {
 		info, ierr := m.Docker.Inspect(ctx, id)
 		if ierr != nil || !info.Running {
 			_, cerr := m.finishMigrationContainer(id)
-			return errors.Join(err, cerr)
+			return errors.Join(fmt.Errorf("%w: %v", ErrRevertFailed, err), left(cerr))
 		}
 	}
-	var waited struct {
-		StatusCode int `json:"StatusCode"`
-	}
-	werr := m.Docker.call(ctx, http.MethodPost, dockerAPI+"/containers/"+id+"/wait", nil, &waited)
+	code, werr := m.Docker.waitExit(ctx, id)
 	_, cerr := m.finishMigrationContainer(id)
 	switch {
 	case werr != nil:
-		return errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, werr), cerr)
-	case waited.StatusCode == exitNotReversible:
-		return errors.Join(ErrMigrationNotReversible, cerr)
-	case waited.StatusCode != 0:
-		return errors.Join(fmt.Errorf("migrate-down exited %d", waited.StatusCode), cerr)
-	case cerr != nil:
-		// The undo committed. Only the container cleanup failed, which must not
-		// send the update on to restoring the backup and losing later writes.
-		return fmt.Errorf("%w: %v", ErrRevertCleanup, cerr)
+		return errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, werr), left(cerr))
+	case code == exitNotReversible:
+		return errors.Join(ErrMigrationNotReversible, left(cerr))
+	case code != 0:
+		return errors.Join(fmt.Errorf("%w: exited %d", ErrRevertFailed, code), left(cerr))
 	}
-	return nil
+	// The undo committed. A cleanup failure alone must not send the update on to
+	// restoring the backup and losing later writes.
+	return left(cerr)
 }
 
 // exitNotReversible is core migrate-down's exit status when a migration has no down

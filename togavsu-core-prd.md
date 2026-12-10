@@ -175,14 +175,14 @@ Model calls and their cost go to the AI call log (section 8.7).
 - Fuzzy name matching for conflicts runs in Go (normalized names, trigram and phonetic scoring), not in the database.
 - sqlc query files sit in a per-dialect folder; only the Postgres folder ships in this build.
 - Core tables live in the Postgres schema core; each module's tables live in a schema of its own (section 9.9). When SQLite is added, a schema maps to a table-name prefix.
-- The base grows only by migrations. Core and module migrations are numbered SQL files with checksums, recorded in schema\_migrations (owner, version, checksum, applied at). Each runs once, expand-then-contract, while the system runs. A release's pending core migrations run together in one transaction, so they commit or fail as a unit. A changed checksum on a migration that already ran stops the update.
+- The base grows only by migrations. Core and module migrations are numbered SQL files with checksums, recorded in schema\_migrations (owner, version, checksum, applied at). Each runs once, in its own transaction, expand-then-contract, while the system runs. A changed checksum on a migration that already ran stops the update.
 
 **Updates without restarts:**
 
 - Each night in the firm's update window (default 2:00 to 4:00 a.m. firm time), the supervisor checks the registry for a newer signed core image.
 - It verifies the Cosign signature against the Togavsu release key, backs up the database, runs migrations, starts the new core container, waits for its health check, switches caddy to it and stops the old one. Users see no interruption.
 - Migrations follow expand-then-contract so the old and new core run against the same schema during the swap.
-- A failed signature check, migration or health check aborts the update and keeps the running version. A failed migration commits nothing, since a release's migrations run in one transaction. Migrations that committed before a later step failed are undone with their down sections while the old core serves; when one has no down section, the supervisor restores the pre-update backup. Either way it emails the admin what failed and what was put back.
+- A failed signature check, migration or health check aborts the update, keeps the running version, restores the backup if a migration ran, and emails the admin.
 - The admin can change the window or pause updates. Updates never apply outside the window unless the admin starts one.
 
 **Backups and logs:**

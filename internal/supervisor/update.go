@@ -324,7 +324,12 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			rec.NextID = next.ID
 			rec.NextName = next.Name
 		})
-		u.notify(ctx, "Update needs attention: web server may still use the new core", "Togavsu couldn't confirm where Caddy, its web server, sends requests. Caddy may still send them to the new core, so that container was left running. Togavsu checks again the next time the supervisor starts and before the next update.")
+		u.holdRollback(opID, backupID, ran, applied, release.Image)
+		body := "Togavsu couldn't confirm where Caddy, its web server, sends requests. Caddy may still send them to the new core, so that container was left running. Togavsu checks again the next time the supervisor starts and before the next update."
+		if ran {
+			body += " If the current version turns out to be the one serving, Togavsu then undoes the update's database changes and emails you what it did."
+		}
+		u.notify(ctx, "Update needs attention: web server may still use the new core", body)
 		return UpdateResult{Status: "refused", Reason: "proxy", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran, Rollback: "proxy_unreconciled"}, switchErr
 	}
 	routed, routeErr := u.finishSwitch(ctx, opID, current, next, upstream, switchErr)
@@ -336,6 +341,10 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			rolled := u.abort(ctx, opID, backupID, ran, applied, nil, "proxy", release.Image)
 			return mergeRollback(result, rolled, routeErr)
 		}
+		// Where requests go, or whether the new core is gone, isn't settled yet.
+		// Recover settles it: if the previous core turns out to be serving, it undoes
+		// the database changes then; if the new one is, they stay.
+		u.holdRollback(opID, backupID, ran, applied, release.Image)
 		return result, routeErr
 	}
 	result := UpdateResult{Status: "applied", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran}
@@ -400,6 +409,22 @@ func (u *Updater) abort(ctx context.Context, opID, backupID string, migrated boo
 		"rollback": out.Mode,
 	})
 	return out
+}
+
+// holdRollback journals the database rollback for an update whose migrations
+// committed but whose outcome Recover settles later. finishPendingRollback runs
+// it when that update ends failed and drops it when the new core ends up serving.
+func (u *Updater) holdRollback(opID, backupID string, migrated bool, applied []int, image string) {
+	if !migrated {
+		return
+	}
+	_ = u.note(opID, func(rec *updateIntent) {
+		rec.RollbackPending = true
+		rec.RollbackApplied = append([]int(nil), applied...)
+		rec.RollbackReason = "proxy"
+		rec.RollbackImage = image
+		rec.BackupID = backupID
+	})
 }
 
 // stopCause says in plain words why an update stopped, for the email to the admin.
@@ -471,6 +496,7 @@ func (u *Updater) revert(ctx context.Context, opID, image string, applied []int)
 	// When the one-shot container may still be there, its name stays in the journal
 	// so Recover removes it. The undo itself is settled here and emailed by rollback.
 	left := errors.Is(err, ErrMigrationUnknown) || errors.Is(err, ErrRevertCleanup)
+	undone := err == nil || (errors.Is(err, ErrRevertCleanup) && !revertDidNotCommit(err))
 	_ = u.note(opID, func(rec *updateIntent) {
 		if left {
 			rec.RevertSettled = true
@@ -481,11 +507,17 @@ func (u *Updater) revert(ctx context.Context, opID, image string, applied []int)
 			rec.Status = prev
 		}
 	})
-	if errors.Is(err, ErrRevertCleanup) {
-		// The undo committed; only removing its finished container failed.
+	if undone {
+		// The undo committed; at most removing its finished container failed.
 		return nil
 	}
 	return err
+}
+
+// revertDidNotCommit reports a migrate-down that undid nothing or whose outcome
+// isn't known, as opposed to one whose only fault was leaving its container.
+func revertDidNotCommit(err error) bool {
+	return errors.Is(err, ErrRevertFailed) || errors.Is(err, ErrMigrationNotReversible) || errors.Is(err, ErrMigrationUnknown)
 }
 
 func mergeRollback(result UpdateResult, rolled rollbackOutcome, primary error) (UpdateResult, error) {

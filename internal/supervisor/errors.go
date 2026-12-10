@@ -33,9 +33,12 @@ var (
 	// ErrMigrationNotReversible means a migration the update applied has no down
 	// section, so it can't be undone in place and the pre-update backup is restored.
 	ErrMigrationNotReversible = errors.New("migration has no down section")
-	// ErrRevertCleanup means migrate-down committed its undo but its finished
-	// one-shot container couldn't be removed. The undo stands.
-	ErrRevertCleanup       = errors.New("migrate-down container not removed")
+	// ErrRevertCleanup means migrate-down's one-shot container couldn't be removed,
+	// whatever the undo did. On its own it means the undo committed and stands.
+	ErrRevertCleanup = errors.New("migrate-down container not removed")
+	// ErrRevertFailed means migrate-down didn't start or exited with an error, so
+	// nothing was undone.
+	ErrRevertFailed        = errors.New("migrate-down failed")
 	ErrRestoreCleanup      = errors.New("restored database is live and the previous database was not dropped")
 	ErrProxyUnreconciled   = errors.New("caddy kept the new upstream and it could not be rolled back")
 	ErrCleanupUnreconciled = errors.New("aborted update container was not stopped and removed")

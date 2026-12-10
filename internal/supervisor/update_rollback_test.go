@@ -119,6 +119,10 @@ func TestNotReversibleMigrationRestoresBackup(t *testing.T) {
 	for name, revErr := range map[string]error{
 		"no down section": ErrMigrationNotReversible,
 		"undo failed":     errors.New("migrate-down exited 1"),
+		// The undo's container wasn't removed either. Its name stays for Recover,
+		// and the backup is still restored because nothing was undone.
+		"no down section, container left": errors.Join(ErrMigrationNotReversible, fmt.Errorf("%w: remove failed", ErrRevertCleanup)),
+		"undo failed, container left":     errors.Join(fmt.Errorf("%w: exited 1", ErrRevertFailed), fmt.Errorf("%w: remove failed", ErrRevertCleanup)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			var order []string
@@ -137,6 +141,19 @@ func TestNotReversibleMigrationRestoresBackup(t *testing.T) {
 			notes := mailed(t, up)
 			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: pre-update backup restored") || !strings.Contains(notes[0], got.BackupID) || !strings.Contains(notes[0], "safety backup") {
 				t.Fatalf("notes %q", notes)
+			}
+			if !errors.Is(revErr, ErrRevertCleanup) {
+				return
+			}
+			rec, ok, err := up.Journal.Latest(got.BackupID)
+			if err != nil || !ok || rec.RevertName == "" || !rec.RevertSettled {
+				t.Fatalf("journal %+v %v %v", rec, ok, err)
+			}
+			if err := up.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if !containsStep(order, "remove:"+rec.RevertName) || len(mailed(t, up)) != 1 {
+				t.Fatalf("order %v", order)
 			}
 		})
 	}
@@ -260,7 +277,7 @@ func TestDockerRevertRunsMigrateDown(t *testing.T) {
 		code  int
 		want  error
 		stuck bool
-	}{{0, nil, false}, {3, ErrMigrationNotReversible, false}, {1, nil, false}, {0, ErrRevertCleanup, true}} {
+	}{{0, nil, false}, {3, ErrMigrationNotReversible, false}, {1, ErrRevertFailed, false}, {0, ErrRevertCleanup, true}, {3, ErrRevertCleanup, true}, {1, ErrRevertCleanup, true}} {
 		var mu sync.Mutex
 		var cmd []string
 		gone := false
@@ -318,6 +335,50 @@ func TestDockerRevertRunsMigrateDown(t *testing.T) {
 		if files, _ := filepath.Glob(filepath.Join(dir, "migrate-*.log")); len(files) != 1 {
 			t.Fatalf("exit %d: saved logs %v", tc.code, files)
 		}
+	}
+}
+
+// An undo that runs longer than the engine call limit still finishes in place. Cutting
+// its wait short would send the rollback on to the backup and lose later writes.
+func TestSlowRevertIsNotCutShort(t *testing.T) {
+	old := dockerWaitLimit
+	dockerWaitLimit = 100 * time.Millisecond
+	t.Cleanup(func() { dockerWaitLimit = old })
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "rev"})
+	})
+	mux.HandleFunc("/v1.44/containers/rev/start", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/v1.44/containers/rev/stop", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotModified) })
+	mux.HandleFunc("/v1.44/containers/rev/wait", func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(500 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(map[string]int{"StatusCode": 0})
+	})
+	mux.HandleFunc("/v1.44/containers/rev/logs", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("reverted=3000\n")) })
+	var mu sync.Mutex
+	gone := false
+	mux.HandleFunc("/v1.44/containers/rev/json", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if gone {
+			http.Error(w, "no such container", http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"Id":"rev","State":{"Status":"exited","Running":false},"Config":{"Tty":true}}`))
+	})
+	mux.HandleFunc("/v1.44/containers/rev", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gone = true
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	// The installed client carries dockerWaitLimit as its own timeout, like DockerSocketClient.
+	client := &http.Client{Timeout: dockerWaitLimit, Transport: &http.Transport{ResponseHeaderTimeout: dockerWaitLimit}}
+	rt := &DockerRuntime{Client: client, BaseURL: srv.URL, LogDir: filepath.Join(t.TempDir(), "logs")}
+	if err := (DockerMigrator{Docker: rt}).Revert(context.Background(), testReleaseImage, "togavsu-migrate-undo", []int{3000}); err != nil {
+		t.Fatalf("slow undo: %v", err)
 	}
 }
 
@@ -454,4 +515,87 @@ func TestRollbackWaitsForTheNewCoreToBeGone(t *testing.T) {
 	if len(notes) != 2 || !strings.HasPrefix(notes[1], "Update undone: database changes reversed") {
 		t.Fatalf("notes %q", notes)
 	}
+}
+
+// Caddy's route couldn't be confirmed after the switch, so the new core stays up and
+// the committed migrations stay too. Recover finds the previous core serving, removes
+// the new one and only then undoes them.
+func TestUnreconciledProxyUndoesOnceThePreviousCoreServes(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, _ := rollbackUpdater(t, &order, nil, rev)
+	up.Proxy = errProxy{ErrProxyUnreconciled}
+	got, err := up.Apply(context.Background(), true)
+	if !errors.Is(err, ErrProxyUnreconciled) || containsStep(order, "revert:") {
+		t.Fatalf("got %+v %v order %v", got, err, order)
+	}
+	rec, ok, err := up.Journal.Latest(got.BackupID)
+	if err != nil || !ok || !rec.RollbackPending || rec.RollbackReason != "proxy" || !slices.Equal(rec.RollbackApplied, []int{3000, 3001}) {
+		t.Fatalf("journal %+v %v %v", rec, ok, err)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.Contains(notes[0], "undoes the update's database changes") {
+		t.Fatalf("notes %q", notes)
+	}
+	if err := up.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	removed, reverted := stepIndex(order, "remove:new-"), stepIndex(order, "revert:")
+	if removed < 0 || reverted < removed || !slices.Equal(rev.versions, []int{3000, 3001}) {
+		t.Fatalf("order %v reverted %v", order, rev.versions)
+	}
+	after, _, _ := up.Journal.Latest(got.BackupID)
+	if after.RollbackPending || !after.terminal() || after.Status != "failed" {
+		t.Fatalf("journal %+v", after)
+	}
+	notes = mailed(t, up)
+	if len(notes) != 2 || !strings.HasPrefix(notes[1], "Update undone: database changes reversed") {
+		t.Fatalf("notes %q", notes)
+	}
+}
+
+// The route couldn't be read after the switch. Recover finds the new core serving,
+// so the update finished and its database changes stay.
+func TestUnknownRouteKeepsTheChangesWhenTheNewCoreServes(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, _ := rollbackUpdater(t, &order, nil, rev)
+	proxy := &blindAfterSwitch{scriptProxy: up.Proxy.(*scriptProxy), blind: true}
+	up.Proxy = proxy
+	got, err := up.Apply(context.Background(), true)
+	if err == nil || got.Rollback != "proxy_unknown" || containsStep(order, "revert:") {
+		t.Fatalf("got %+v %v order %v", got, err, order)
+	}
+	rec, ok, err := up.Journal.Latest(got.BackupID)
+	if err != nil || !ok || !rec.RollbackPending {
+		t.Fatalf("journal %+v %v %v", rec, ok, err)
+	}
+	proxy.blind = false
+	if err := up.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	after, _, _ := up.Journal.Latest(got.BackupID)
+	if containsStep(order, "revert:") || after.RollbackPending || after.Status != "completed" || !after.terminal() {
+		t.Fatalf("journal %+v order %v", after, order)
+	}
+}
+
+// blindAfterSwitch switches like scriptProxy but can't read the route back after a
+// switch while blind is set.
+type blindAfterSwitch struct {
+	*scriptProxy
+	blind    bool
+	switched bool
+}
+
+func (p *blindAfterSwitch) Switch(ctx context.Context, upstream string) error {
+	p.switched = true
+	return p.scriptProxy.Switch(ctx, upstream)
+}
+
+func (p *blindAfterSwitch) ActiveUpstream(ctx context.Context) (string, error) {
+	if p.blind && p.switched {
+		return "", errors.New("admin API down")
+	}
+	return p.scriptProxy.ActiveUpstream(ctx)
 }
