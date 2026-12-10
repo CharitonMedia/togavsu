@@ -767,6 +767,10 @@ func fixedSite(path, fn string) bool {
 		// A date's bounds are calendar days in the firm's zone, and UTC-12 is the
 		// westernmost zone there is. Not firm limits.
 		return fn == "dayEnd" || fn == "dayStart" || fn == "latestDayEnd" || fn == "localMidnight"
+	case strings.HasSuffix(slash, "internal/trust/bankupload.go"):
+		// AES-256 needs a 32-byte key, and a non-positive idle time is refused. Fixed
+		// rules of the cipher and of the setting's meaning, not firm limits.
+		return fn == "newUploadKey" || fn == "uploadLife"
 	case strings.HasSuffix(slash, "internal/trust/create_notification.go"):
 		// Exactly-one recipient rule; title max is domain.NotificationTitleMaxChars.
 		return fn == "CreateNotification"
