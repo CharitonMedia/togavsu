@@ -88,6 +88,16 @@ func (a *App) idempotentTx(ctx context.Context, p domain.Principal, op, key stri
 	return res, replay, err
 }
 
+// handlerIdem is idempotentTx as a domain handler's Idem hook (editor.Handler.Idem): fn's
+// status and body are stored and replayed with the Idempotency-Key.
+func (a *App) handlerIdem(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(ctx context.Context) (int, any, error)) (int, any, error) {
+	res, _, err := a.idempotentTx(ctx, p, op, key, body, func(ctx context.Context) (idemResult, error) {
+		status, out, err := fn(ctx)
+		return idemResult{Status: status, Body: out}, err
+	})
+	return res.Status, res.Body, err
+}
+
 // intSetting reads an integer setting through the registry.
 func (a *App) intSetting(ctx context.Context, key string) (int, error) {
 	raw, err := a.Settings.Get(ctx, key)

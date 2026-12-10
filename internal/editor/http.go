@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,8 @@ import (
 )
 
 // Handler serves the editor's API operations at the contract's paths, the edit page,
-// the browser editor build at /editor/ and New Pleading from a matter. Principal comes
+// the browser editor build at /editor/ and New Pleading from a matter, on its page and
+// as createPleading. Principal comes
 // from identity: in the running core it authenticates the session or bearer token,
 // enforces CSRF on cookie writes and the route's token scopes (files:read, files:write,
 // editor:run). Every access decision is made again in the service.
@@ -28,6 +30,9 @@ type Handler struct {
 	// Dist is the browser editor build (trunk's dist folder); nil leaves /editor/ unserved.
 	Dist   fs.FS
 	assets *assets
+	// Idem is the core's Idempotency-Key transaction for createPleading; nil runs the
+	// write without replay (tests that serve this mux alone).
+	Idem Idem
 
 	once sync.Once
 	mux  *http.ServeMux
@@ -119,8 +124,54 @@ func (h *Handler) Routes() *http.ServeMux {
 	m.HandleFunc("POST /api/v1/court-profiles/{court_profile_id}/verify", op(h, ok, func(r *http.Request, p domain.Principal) (CourtProfile, error) {
 		return h.Svc.VerifyProfile(r.Context(), p, profile(r))
 	}))
+	m.HandleFunc("POST /api/v1/matters/{matter_id}/pleadings", h.createPleading)
 	h.pageRoutes(m)
 	return m
+}
+
+// Idem runs one write once per caller, operation and Idempotency-Key, in one
+// transaction (the core's idempotentTx). Nil runs fn as it is.
+type Idem func(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(ctx context.Context) (int, any, error)) (int, any, error)
+
+// createPleading is New pleading over the API and /mcp (createPleading): the same
+// service call as the matter's New pleading form, so roles, the matter wall and the
+// form's validation messages are the same. The same Idempotency-Key and body answer
+// with the first file and make no second one.
+func (h *Handler) createPleading(w http.ResponseWriter, r *http.Request) {
+	p, err := h.who(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	matter := domain.ID(r.PathValue("matter_id"))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
+	if err != nil {
+		writeErr(w, domain.Invalid("body", "the request body couldn't be read; it may be over 4 MiB"))
+		return
+	}
+	var in PleadingRequest
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, domain.Invalid("body", "request body must match the operation's JSON schema: "+err.Error()))
+		return
+	}
+	fn := func(ctx context.Context) (int, any, error) {
+		f, err := h.Svc.NewPleading(ctx, p, matter, in)
+		return http.StatusCreated, f, err
+	}
+	var status int
+	var out any
+	if h.Idem != nil {
+		status, out, err = h.Idem(r.Context(), p, "createPleading/"+string(matter), r.Header.Get("Idempotency-Key"), body, fn)
+	} else {
+		status, out, err = fn(r.Context())
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, status, out)
 }
 
 type handlerFunc[T any] func(r *http.Request, p domain.Principal) (T, error)
