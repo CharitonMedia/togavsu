@@ -1,0 +1,296 @@
+package core
+
+import (
+	"context"
+	"crypto/ed25519"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
+)
+
+// sigFixtureManifest is a stand-in for lawpay-docuseal with only what the core reads for
+// a signing link: the signature_requests view (lawpay-docuseal SPEC 4.4) and the client
+// sign tab (SPEC 4.5).
+const sigFixtureManifest = `id: lawpay-docuseal
+name: Signing fixture
+version: "1.0.0"
+author: Example Law LLC
+container:
+  image: ghcr.io/example/lawpay-docuseal
+  digest: sha256:7777777777777777777777777777777777777777777777777777777777777777
+  port: 8080
+permissions:
+  - scope: files:read
+  - scope: matters:read
+tabs:
+  - id: sign
+    title: Sign
+    placement: client
+    path: /client/sign
+    params: [signing_request_id, return_to]
+    nav: false
+data:
+  views:
+    - name: signature_requests
+      record: file
+      key: file_id
+      columns:
+        - name: file_id
+        - name: signing_request_id
+        - name: matter_id
+        - name: signer_contact_id
+        - name: status
+        - name: sent_at
+        - name: expires_at
+`
+
+const sigFixtureMigration = `CREATE TABLE signer_slots (
+  id TEXT PRIMARY KEY,
+  file_id TEXT NOT NULL REFERENCES core.files (id) ON DELETE RESTRICT,
+  signing_request_id TEXT NOT NULL,
+  matter_id TEXT NOT NULL REFERENCES core.matters (id) ON DELETE RESTRICT,
+  signer_contact_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  sent_at BIGINT NOT NULL,
+  expires_at BIGINT
+);
+
+CREATE VIEW signature_requests AS
+  SELECT s.file_id, s.signing_request_id, s.matter_id, s.signer_contact_id, s.status, s.sent_at, s.expires_at
+  FROM signer_slots s;
+`
+
+// sigPortalClient has grantor give contact portal access and a temporary password, signs in with the one-time temporary
+// password, changes it on the portal security page as the portal requires, and returns
+// the signed-in client. Before the change, the signing link goes to the security page.
+func sigPortalClient(t *testing.T, x *ext, grantor *client, contact, email, link string) *client {
+	t.Helper()
+	grant := grantor.must(http.StatusOK, "POST", "/api/v1/client-access", map[string]any{"contact_id": contact})
+	userID := str(t, grant.json, "user_id")
+	pw := str(t, grantor.must(http.StatusOK, "POST", "/api/v1/client-access/"+userID+"/temporary-password", nil).json, "temporary_password")
+	portal := newClient(t, x.srv.URL)
+	login := portal.must(http.StatusOK, "POST", "/api/v1/auth/login", map[string]string{"email": email, "password": pw})
+	if str(t, login.json, "status") != "authenticated" {
+		t.Fatalf("temporary password sign-in: %s", login.body)
+	}
+	portal.csrf = str(t, login.json, "csrf_token")
+	if link != "" {
+		if r := portal.raw("GET", link, nil); r.code != http.StatusSeeOther || r.loc != "/portal/security" {
+			t.Fatalf("signing link before the temporary password is changed: %d location=%q", r.code, r.loc)
+		}
+	}
+	next := "synthetic-portal-" + userID[:8]
+	if r := portal.do("POST", "/portal/security", url.Values{
+		"csrf": {portal.csrf}, "current_password": {pw}, "new_password": {next}, "confirm_password": {next},
+	}); r.code != http.StatusSeeOther {
+		t.Fatalf("password change: %d %s", r.code, r.body)
+	}
+	return wrapClient(testkit.SignIn(t, x.srv.URL, email, next))
+}
+
+// TestCORE42SignatureLink covers CORE-42 kind=signature (PRD 4.2, 11.5, MOD-SIG-05 and
+// sms.send.v1's Signing links): a module with invoices:read gets the client portal
+// address for a signature request; the page sends a signed-out browser to the sign-in
+// page, opens the signing module's sign tab only for a signed-in client who is a signer
+// on an open request, and shows a plain refusal to another client, to staff, and for a
+// finished, declined, voided or expired request. A walled matter's request gets no
+// address for a module or staff user outside the wall.
+func TestCORE42SignatureLink(t *testing.T) {
+	x := newExt(t)
+	ctx := context.Background()
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Handle("client-portal", http.NotFoundHandler())
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extPortalManifest+"  - scope: invoices:read\n"))); problem != "" {
+		t.Fatalf("install client-portal: %s", problem)
+	}
+	x.approveOnTab("client-portal")
+	asModule := newClient(t, x.srv.URL)
+	asModule.bearer = x.rt.Last("client-portal").Secrets["togavsu_api_token"]
+
+	open, avery := x.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
+	other, second := x.matter("Placeholder Estate", "second.client@client.example", nil)
+	walled, walledClient := x.matter("Walled v. Placeholder", "walled.client@client.example", nil)
+	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	openFile := str(t, x.upload(x.staff, open, "engagement.pdf", "application/pdf", []byte("%PDF-1.4 engagement"), nil), "id")
+	otherFile := str(t, x.upload(x.staff, other, "release.pdf", "application/pdf", []byte("%PDF-1.4 release"), nil), "id")
+	walledFile := str(t, x.upload(x.atty, walled, "walled.pdf", "application/pdf", []byte("%PDF-1.4 walled"), nil), "id")
+
+	ids := map[string]string{}
+	for _, k := range []string{"open", "signed", "completed", "declined", "void", "expired", "walled", "unknown"} {
+		id, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[k] = string(id)
+	}
+
+	// No signing module yet: there is no portal page to send.
+	if r := asModule.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil); r.code != http.StatusConflict {
+		t.Fatalf("signature link with no signing module: %d %s", r.code, r.body)
+	}
+
+	x.rt.Handle("lawpay-docuseal", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<p>DocuSeal signing opens here</p>"))
+	}))
+	pkg := x.build(func(f map[string][]byte) {
+		for k := range f {
+			delete(f, k)
+		}
+		f[modules.ManifestFile] = []byte(sigFixtureManifest)
+		f["migrations/0001_signer_slots.sql"] = []byte(sigFixtureMigration)
+	})
+	if _, problem := x.tabForm(x.admin, "install", nil, pkg); problem != "" {
+		t.Fatalf("install signing fixture: %s", problem)
+	}
+	x.approveOnTab("lawpay-docuseal")
+	dep := x.rt.Last("lawpay-docuseal")
+	mdb := x.moduleDB(dep.Secrets["togavsu_db_role"], dep.Secrets["togavsu_db_password"])
+	defer mdb.Close()
+	now := time.Now().Unix()
+	slot := func(request, file, matter, contact, status string, expires any) {
+		t.Helper()
+		id, _ := domain.NewID()
+		if _, err := mdb.ExecContext(ctx, `INSERT INTO mod_lawpay_docuseal.signer_slots
+(id, file_id, signing_request_id, matter_id, signer_contact_id, status, sent_at, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			string(id), file, request, matter, contact, status, now-60, expires); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The open request has two signers: Avery Sample and another contact on the matter.
+	coSigner := str(t, x.admin.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "Riley", "family_name": "Placeholder"}).json, "id")
+	slot(ids["open"], openFile, open, avery, "awaiting_client", now+30*86400)
+	slot(ids["open"], openFile, open, coSigner, "awaiting_client", now+30*86400)
+	slot(ids["signed"], openFile, open, avery, "client_signed", nil)
+	slot(ids["completed"], openFile, open, avery, "completed", nil)
+	slot(ids["declined"], openFile, open, avery, "declined", nil)
+	slot(ids["void"], openFile, open, avery, "void", nil)
+	slot(ids["expired"], openFile, open, avery, "awaiting_client", now-3600)
+	slot(ids["walled"], walledFile, walled, walledClient, "awaiting_client", nil)
+	_ = otherFile
+
+	// A module holding invoices:read gets the address; staff get the same one.
+	link := str(t, asModule.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil).json, "url")
+	want := "https://firm.example/portal/signatures/" + ids["open"]
+	if link != want {
+		t.Fatalf("signature link %q; want %q", link, want)
+	}
+	if got := str(t, x.staff.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil).json, "url"); got != link {
+		t.Errorf("staff got %q, the module %q", got, link)
+	}
+	// The same operation over MCP: getPortalLink with kind signature, walls applied.
+	mcp := mcpCall(x.staff, "getPortalLink", map[string]any{"query": map[string]any{"kind": "signature", "id": ids["open"]}})
+	if res, ok := mcp.json["result"].(map[string]any); mcp.code != http.StatusOK || !ok || res["isError"] == true || !strings.Contains(mcpText(res), link) {
+		t.Errorf("getPortalLink over MCP: %d %s", mcp.code, mcp.body)
+	}
+	mcp = mcpCall(x.staff, "getPortalLink", map[string]any{"query": map[string]any{"kind": "signature", "id": ids["walled"]}})
+	if res, ok := mcp.json["result"].(map[string]any); mcp.code == http.StatusOK && ok && res["isError"] != true || strings.Contains(mcp.body, "/portal/signatures/") {
+		t.Errorf("getPortalLink over MCP for staff outside the wall: %d %s", mcp.code, mcp.body)
+	}
+	if r := asModule.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["unknown"], nil); r.code != http.StatusNotFound {
+		t.Errorf("unknown signature request: %d %s", r.code, r.body)
+	}
+	// Walls: the module's service principal and staff sit outside the wall; the attorney inside it.
+	for name, c := range map[string]*client{"module": asModule, "staff": x.staff} {
+		if r := c.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["walled"], nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
+			t.Errorf("walled request link for the %s outside the wall: %d %s", name, r.code, r.body)
+		}
+	}
+	x.atty.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["walled"], nil)
+	if r := asModule.do("GET", "/api/v1/portal/links?kind=signature&id=not-an-id", nil); r.code != http.StatusBadRequest && r.code != http.StatusUnprocessableEntity {
+		t.Errorf("bad signature id: %d %s", r.code, r.body)
+	}
+	// A module without invoices:read is refused by its scopes.
+	x.rt.Handle("bystander", http.NotFoundHandler())
+	manifest := strings.ReplaceAll(strings.Replace(cu3WatcherManifest, "%s", "bystander", 2), "%s", "")
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {
+		t.Fatalf("install bystander: %s", problem)
+	}
+	x.approveOnTab("bystander")
+	bystander := newClient(t, x.srv.URL)
+	bystander.bearer = x.rt.Last("bystander").Secrets["togavsu_api_token"]
+	if r := bystander.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil); r.code != http.StatusForbidden {
+		t.Errorf("module without invoices:read: %d %s", r.code, r.body)
+	}
+
+	path := strings.TrimPrefix(link, "https://firm.example")
+	pathOf := func(k string) string { return domain.PortalSignaturePath(domain.ID(ids[k])) }
+
+	// Not signed in: the sign-in page, and nothing signs anyone in.
+	anon := newClient(t, x.srv.URL)
+	r := anon.raw("GET", path, nil)
+	if r.code != http.StatusSeeOther || r.loc != "/login" {
+		t.Fatalf("signing link without a session: %d location=%q", r.code, r.loc)
+	}
+	if page := anon.raw("GET", r.loc, nil); page.code != http.StatusOK || !strings.Contains(page.body, `name="password"`) {
+		t.Fatalf("sign-in page: %d %s", page.code, page.body)
+	}
+
+	// The signer, signed in with the portal's temporary password and then their own, gets
+	// the signing module's sign tab for that request, framed with their context token.
+	averyClient := sigPortalClient(t, x, x.staff, avery, "avery.sample@client.example", path)
+	r = averyClient.raw("GET", path, nil)
+	wantTab := "/portal/lawpay-docuseal/sign?signing_request_id=" + ids["open"]
+	if r.code != http.StatusSeeOther || r.loc != wantTab {
+		t.Fatalf("signer on the open request: %d location=%q body=%s", r.code, r.loc, r.body)
+	}
+	frame := averyClient.raw("GET", r.loc, nil)
+	if frame.code != http.StatusOK || !strings.Contains(frame.body, "/m/lawpay-docuseal/client/sign?") || !strings.Contains(frame.body, "signing_request_id="+ids["open"]) {
+		t.Fatalf("sign tab frame: %d %s", frame.code, frame.body)
+	}
+
+	// Finished, declined, voided and expired requests get a plain page that says so.
+	for k, words := range map[string]string{
+		"signed":    "already signed",
+		"completed": "Everyone has signed",
+		"declined":  "declined",
+		"void":      "canceled",
+		"expired":   "expired",
+	} {
+		got := averyClient.raw("GET", pathOf(k), nil)
+		if got.code != http.StatusGone || !strings.Contains(got.body, words) || strings.Contains(got.body, "/m/lawpay-docuseal") {
+			t.Errorf("%s request: %d location=%q %s", k, got.code, got.loc, got.body)
+		}
+	}
+	// A request the client isn't a signer on, and one they can't see.
+	for _, k := range []string{"walled", "unknown"} {
+		if got := averyClient.raw("GET", pathOf(k), nil); got.code != http.StatusNotFound || !strings.Contains(got.body, "for your account") {
+			t.Errorf("%s request for Avery Sample: %d location=%q %s", k, got.code, got.loc, got.body)
+		}
+	}
+	if got := averyClient.raw("GET", "/portal/signatures/not-an-id", nil); got.code != http.StatusNotFound || got.loc != "" {
+		t.Errorf("bad id: %d location=%q", got.code, got.loc)
+	}
+
+	// Another client, signed in, is refused on Avery Sample's request.
+	secondClient := sigPortalClient(t, x, x.staff, second, "second.client@client.example", "")
+	if got := secondClient.raw("GET", path, nil); got.code != http.StatusNotFound || got.loc != "" || !strings.Contains(got.body, "for your account") {
+		t.Errorf("another client on the open request: %d location=%q %s", got.code, got.loc, got.body)
+	}
+	// The core's wall covers every reader not on it, the matter's own client included, so
+	// the walled matter's signer is refused like any other read of that matter.
+	walledPortal := sigPortalClient(t, x, x.atty, walledClient, "walled.client@client.example", "")
+	if got := walledPortal.raw("GET", pathOf("walled"), nil); got.code != http.StatusNotFound || got.loc != "" || strings.Contains(got.body, "/m/lawpay-docuseal") {
+		t.Errorf("the walled matter's client on its request: %d location=%q %s", got.code, got.loc, got.body)
+	}
+	// Staff signed in to the firm get the plain page, not the signing tab.
+	if got := x.staff.raw("GET", path, nil); got.code != http.StatusNotFound || got.loc != "" || !strings.Contains(got.body, "for clients") {
+		t.Errorf("staff on the signing page: %d location=%q %s", got.code, got.loc, got.body)
+	}
+
+	// With the signing module off, the page and the API say so.
+	x.admin.must(http.StatusOK, "POST", "/api/v1/modules/lawpay-docuseal/disable", nil)
+	if got := averyClient.raw("GET", path, nil); got.code != http.StatusConflict || !strings.Contains(got.body, "available right now") {
+		t.Errorf("signing module off: %d location=%q %s", got.code, got.loc, got.body)
+	}
+	if r := asModule.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil); r.code != http.StatusConflict {
+		t.Errorf("signature link with the signing module off: %d %s", r.code, r.body)
+	}
+}

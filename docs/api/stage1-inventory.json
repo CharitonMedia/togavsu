@@ -79,7 +79,7 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "6e9dba189acc3be174cf73d7be1c79b728aa8356095e93342de1286f44cb9f71",
+    "api/openapi/v1/openapi.json": "e2f7a40e7ac1cc9c12d427ec65ff8aeb71aa9650b69c83cc875da70f4fa23842",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
     "api/openapi/v1/mcp-tools.json": "8ab5a7720d9ddcd06f38c1b9ba81ec02203a812bf597e4d2b06f79413141da71",
     "docs/api/coverage.md": "370cef001c9bc8710652d5fc9b241da0f1e1288a2fc95e97a11f116c967ad357"
@@ -275,6 +275,13 @@
         "docs/api/coverage.md"
       ],
       "change": "CORE-41 and CORE-42. getPortalLink (GET /api/v1/portal/links, staff or a module, invoices:read, kind invoice, plan or payment_method) returns the client portal address the invoice email carries, after the caller's read of the record. x-togavsu-event-scopes adds invoices.sent and invoices.due_soon (invoices:read), calendar.event_created, calendar.event_updated and calendar.event_deleted (calendar:read) and the payments.* plan and autopay events (payments:read), and WebhookEvent gains invoice_id, plan_id, occurrence_id, autopay_id, payment_id and amount_cents."
+    },
+    {
+      "id": "portal-link-signature-kind",
+      "files": [
+        "api/openapi/v1/openapi.json"
+      ],
+      "change": "CORE-42 kind signature. getPortalLink takes kind signature with a signature request id and returns /portal/signatures/{id} on the firm's host, after the caller's read of that request through lawpay-docuseal's signature_requests view, so walls apply; 409 when lawpay-docuseal is off. The page needs the portal sign-in, checks that the client is a signer on the request and only then opens the module's sign tab."
     },
     {
       "id": "settings-and-manifest-match-core",
