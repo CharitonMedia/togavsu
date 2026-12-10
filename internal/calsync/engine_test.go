@@ -495,6 +495,29 @@ func TestCAL05OutsideTimeChangeComesIn(t *testing.T) {
 	}
 }
 
+// CAL-05 when the provider can't name the person: the history names the outside
+// calendar, shows no email and says why, and the change still comes in.
+func TestCAL05HistorySaysWhyNoEmail(t *testing.T) {
+	f := newFixture(t)
+	e := f.hearing("Motion hearing")
+	r := f.remote(firmCal, e)
+	f.clock.Add(time.Minute)
+	moved := f.at(22, 14)
+	why := "the Google Workspace audit log has no record of who made this change yet"
+	if err := f.fake.OutsideEdit(firmCal, r.ID, "", func(x *Remote) {
+		x.Start, x.End = moved, moved.Add(time.Hour)
+		x.ChangedByWhy = why
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.pull(f.firm); res.Changed != 1 {
+		t.Fatalf("pull %+v", res)
+	}
+	if !contains(f.history(), "Changed in Google Calendar (no email is shown because "+why+")") {
+		t.Fatalf("history %v", f.history())
+	}
+}
+
 func contains(list []string, want string) bool {
 	for _, s := range list {
 		if s == want {

@@ -3140,7 +3140,7 @@ def _files(api: Contract) -> None:
         ("post", "/api/v1/files/{file_id}/rename", "renameFile", "Rename a file", "FileRename", "file.updated", "Changes the name only. The extension stays unless an editor save converts the file to DOCX. A person may rename a locked file; Doc Tender still can't replace that name."),
         ("post", "/api/v1/files/{file_id}/move", "moveFile", "Move a file between folders", "FileMove", "file.updated", "Changes the folder record. The bytes stay on the same storage key."),
         ("post", "/api/v1/files/{file_id}/status", "markFileStatus", "Mark a file status", "FileStatusWrite", "file.updated", "Sets draft, final, executed, filed, or received. A file the core takes in from a client or an outside party starts as received. A module service with approved files:write may mark its own published files on matters it can reach, and the signature module may mark its signed fee-agreement file executed."),
-        ("post", "/api/v1/files/{file_id}/trash", "trashFile", "Trash a file", None, "file.trashed", "The file stays listed and restorable."),
+        ("post", "/api/v1/files/{file_id}/trash", "trashFile", "Trash a file", None, "file.trashed", "The file stays listed and restorable. A record file (record true) is refused with conflict for every caller, admins included."),
         ("post", "/api/v1/files/{file_id}/restore", "restoreFile", "Restore a file from trash", None, "file.updated", "Clears trashed_at."),
     ):
         api.add(
@@ -3169,7 +3169,9 @@ def _files(api: Contract) -> None:
             "person with files:write may change a field another person locked; Doc Tender and other automated "
             "actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get "
             "not_found for an attorney-only file or a file on a walled matter. Moving the file to another matter "
-            "needs access to both matters, and a flag in the request can't stand in for that check."
+            "needs access to both matters, and a flag in the request can't stand in for that check. A record file "
+            "can't move to another matter (conflict); one with no matter yet can be filed on one once. record "
+            "itself isn't writable here."
         ),
         tag="Files",
         features=["files"],
@@ -3185,7 +3187,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/purge",
         operation_id="purgeFile",
         summary="Empty a file from the trash",
-        description="Admin only, after the caller types the file name. The audit row stays. A module row that still points at the file blocks the purge with conflict and names the module.",
+        description="Admin only, after the caller types the file name. The audit row stays. A module row that still points at the file blocks the purge with conflict and names the module. A record file (record true) is refused with conflict for every caller, admins included.",
         tag="Files",
         features=["files"],
         roles=ADMIN,
@@ -3221,7 +3223,8 @@ def _files(api: Contract) -> None:
         description=(
             "Attaches one staged upload as a new version in one transaction and marks the upload published. The "
             "upload must have status staged. No new file record is created. A failed attach leaves the upload "
-            "staged."
+            "staged. record in the body is ignored here; a record file's new version is refused with conflict "
+            "for every caller, admins included."
         ),
         tag="Files",
         features=["file-versions", "file-uploads"],
@@ -3378,7 +3381,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/versions/{version_id}/restore",
         operation_id="restoreFileVersion",
         summary="Restore an older version",
-        description="Copies the chosen version forward as a new version. The old version stays.",
+        description="Copies the chosen version forward as a new version. The old version stays. A record file (record true) is refused with conflict for every caller, admins included.",
         tag="Files",
         features=["file-versions"],
         roles=STAFF,
@@ -3571,7 +3574,9 @@ def _files(api: Contract) -> None:
         description=(
             "Creates the file and its first version from one staged upload in one transaction, then marks the "
             "upload published. Run completeFileUpload first. A failed publish leaves the upload staged, creates "
-            "no file, and emits nothing. After the commit, the new version emits file.version_created."
+            "no file, and emits nothing. After the commit, the new version emits file.version_created. record true "
+            "keeps the file as a record: only this publish sets it, nothing clears it, and its content, trash state "
+            "and matter can't change afterwards. A client portal user can't set record true; that publish is refused with 403."
         ),
         tag="Files",
         features=["files", "file-uploads"],

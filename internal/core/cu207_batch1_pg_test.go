@@ -283,20 +283,60 @@ func batch1ReposRoot(t *testing.T) string {
 	}
 	root := t.TempDir()
 	for _, id := range batch1ModuleRepos {
-		dest := filepath.Join(root, "togavsu-"+id)
-		url := "https://github.com/CharitonMedia/togavsu-" + id + ".git"
-		cmd := exec.Command("git", "clone", "--depth", "1", "--branch", "main", url, dest)
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			msg := string(out) + err.Error()
-			if cu207NetworkMissing(msg) {
-				t.Fatalf("CU2-07 requires network to clone %s (missing network): %v\n%s", url, err, out)
-			}
-			t.Fatalf("clone %s: %v\n%s", id, err, out)
-		}
+		cu207Clone(t, id, filepath.Join(root, "togavsu-"+id))
 	}
 	return root
+}
+
+// cu207CloneWaits are the pauses before each retry of a clone that GitHub refused for
+// a moment. The repositories are public and cloned anonymously, and GitHub sometimes
+// answers an anonymous clone from a shared CI address with 403, 429 or a 5xx (the
+// Full acceptance run at 4c88688 got a 403 on togavsu-documents while the same clone
+// passed on every other main run); those are retried, anything else fails at once.
+var cu207CloneWaits = []time.Duration{5 * time.Second, 20 * time.Second, 60 * time.Second}
+
+// cu207Clone clones one public module repository at main. It clears any credential
+// helper and extra header the runner's git config carries, so a token scoped to
+// another repository is never sent, and retries only GitHub's passing refusals.
+func cu207Clone(t *testing.T, id, dest string) {
+	t.Helper()
+	url := "https://github.com/CharitonMedia/togavsu-" + id + ".git"
+	for attempt := 0; ; attempt++ {
+		cmd := exec.Command("git", "-c", "credential.helper=", "-c", "http.extraHeader=",
+			"clone", "--depth", "1", "--branch", "main", url, dest)
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return
+		}
+		msg := string(out) + err.Error()
+		if cu207NetworkMissing(msg) {
+			t.Fatalf("CU2-07 requires network to clone %s (missing network): %v\n%s", url, err, out)
+		}
+		if attempt >= len(cu207CloneWaits) || !cu207CloneRefusedForNow(msg) {
+			t.Fatalf("clone %s after %d attempts: %v\n%s", id, attempt+1, err, out)
+		}
+		t.Logf("clone %s attempt %d refused, retrying in %s: %s", id, attempt+1, cu207CloneWaits[attempt], strings.TrimSpace(string(out)))
+		if err := os.RemoveAll(dest); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(cu207CloneWaits[attempt])
+	}
+}
+
+// cu207CloneRefusedForNow reports whether git's output shows a refusal GitHub lifts on
+// its own: rate limiting, a passing 403, or a server error.
+func cu207CloneRefusedForNow(msg string) bool {
+	low := strings.ToLower(msg)
+	for _, needle := range []string{
+		"returned error: 403", "returned error: 429", "returned error: 500", "returned error: 502",
+		"returned error: 503", "returned error: 504", "rpc failed", "early eof", "connection reset",
+	} {
+		if strings.Contains(low, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func cu207NetworkMissing(msg string) bool {

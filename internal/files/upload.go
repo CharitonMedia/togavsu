@@ -345,6 +345,8 @@ type Publish struct {
 	FolderID         domain.ID  `json:"folder_id"`
 	// Origin is firm or received. Only a module token may set it (CORE-16).
 	Origin string `json:"origin,omitempty"`
+	// Record keeps the new file as a record (REC-01). Only this publish can set it.
+	Record bool `json:"record,omitempty"`
 }
 
 // PublishUpload creates a file from a staged upload.
@@ -398,6 +400,10 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 	} else if err := s.canWriteTo(ctx, p, matter, contact, in.AttorneyOnly); err != nil {
 		return FileView{}, err
 	}
+	// A record can never be removed by the firm, so only the firm's side may create one.
+	if in.Record && clientOnly(p) {
+		return FileView{}, domain.Forbidden(ClientRecordRefusal)
+	}
 	author, err := s.publicationAuthor(ctx, p, in.OnBehalfOfUserID, matter, contact, in.AttorneyOnly)
 	if err != nil {
 		return FileView{}, err
@@ -411,7 +417,7 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 	nf := NewFile{
 		Name: name, MatterID: matter, ContactID: contact, FolderID: in.FolderID, AttorneyOnly: in.AttorneyOnly,
 		SharedWithClient: in.SharedWithClient, Library: library, MediaType: u.MediaType, Source: sourceFor(p), How: "upload",
-		Origin: origin, author: author, status: in.Status, created: true, unassigned: unassigned,
+		Origin: origin, author: author, status: in.Status, created: true, unassigned: unassigned, Record: in.Record,
 	}
 	if origin == "" && grant.ID != "" && grant.Source != "importer" {
 		nf.Origin = "received"

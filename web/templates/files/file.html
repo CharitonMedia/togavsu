@@ -17,6 +17,7 @@
     <dt>Size</dt><dd>{{bytes .Size}}</dd>
     <dt>Versions</dt><dd>{{.Versions}}</dd>
     {{if .AttorneyOnly}}<dt>Access</dt><dd>Attorney only</dd>{{end}}
+    {{if .Record}}<dt>Record</dt><dd><span class="tag record">Kept as record</span> Nobody can replace its contents, move it to another matter or delete it.</dd>{{end}}
   </dl>
   <p class="acts">
     <a href="/api/v1/files/{{.ID}}/versions/{{.VersionID}}/download?disposition=inline{{if .Quarantined}}&amp;confirm=true{{end}}"{{if .Quarantined}} data-confirm="A scanner quarantined this version. Open it anyway?"{{end}}>Open</a>
