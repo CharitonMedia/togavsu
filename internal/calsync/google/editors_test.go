@@ -114,8 +114,8 @@ func TestEditorNoActivity(t *testing.T) {
 }
 
 // CAL-05: the Workspace admin hasn't listed the audit log scope. Google refuses the
-// sign-in for it; the lookup says why, asks no more for the rest of the lookup's life, and
-// calendar sync keeps working with the calendar scope.
+// sign-in for it; the lookup says why and asks no more for the rest of that call, the
+// next call asks once again, and calendar sync keeps working with the calendar scope.
 func TestEditorScopeNotGranted(t *testing.T) {
 	e := newEnv(t)
 	workspace(e, false)
@@ -130,8 +130,8 @@ func TestEditorScopeNotGranted(t *testing.T) {
 		t.Fatalf("editors %+v", got)
 	}
 	tokens := e.fake.Count("token")
-	if again := l.Find(ctx, []google.EditorQuery{q}); again[0].Why != google.WhyNoScope || e.fake.Count("token") != tokens {
-		t.Fatalf("asked Google again: %+v, token requests %d then %d", again, tokens, e.fake.Count("token"))
+	if again := l.Find(ctx, []google.EditorQuery{q, q}); again[0].Why != google.WhyNoScope || again[1] != again[0] || e.fake.Count("token") != tokens+1 {
+		t.Fatalf("the next call: %+v, token requests %d then %d", again, tokens, e.fake.Count("token"))
 	}
 	if e.fake.Count("activities.list") != 0 {
 		t.Fatal("read the audit log without its scope")
