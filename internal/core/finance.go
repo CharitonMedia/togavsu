@@ -113,6 +113,16 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 		return nil, err
 	}
 	events.Bind(bs)
+	// Signed reconciliation reports print with the invoice PDF writer and are kept on the
+	// files as trust records (PRD batch 3 section 7.8).
+	reports, err := trust.NewFileReports(fsvc)
+	if err != nil {
+		return nil, err
+	}
+	tr.Reports = reports
+	tr.RenderPDF = func(ctx context.Context, d trust.ReportDoc) ([]byte, error) {
+		return bs.RenderReportPDF(ctx, plainReport(d))
+	}
 	// Repair the practice copies a crash between a commit and its after-commit push left
 	// stale: trust balances first, then invoices and flat-fee credits.
 	if err := tr.RebuildBalances(ctx); err != nil {
@@ -253,3 +263,19 @@ func (a *App) scopes(r *http.Request, need ...string) error {
 }
 
 var _ trust.Users = (&identity.PG{}).Users()
+
+// plainReport turns the trust report into the billing PDF writer's report.
+func plainReport(d trust.ReportDoc) billing.PlainReport {
+	out := billing.PlainReport{Title: d.Title, Footer: d.Footer}
+	for _, f := range d.Facts {
+		out.Facts = append(out.Facts, billing.ReportFact{Label: f.Label, Value: f.Value})
+	}
+	for _, sec := range d.Sections {
+		bs := billing.ReportSection{Heading: sec.Heading, Text: sec.Text, Rows: sec.Rows, Total: sec.Total, Empty: sec.Empty}
+		for _, c := range sec.Columns {
+			bs.Columns = append(bs.Columns, billing.ReportColumn{Name: c.Name, Share: c.Share, Right: c.Right})
+		}
+		out.Sections = append(out.Sections, bs)
+	}
+	return out
+}

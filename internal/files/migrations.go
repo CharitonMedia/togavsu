@@ -11,8 +11,9 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the files migrations (range 600-699). They expand the section 5
-// file tables in schema core and run after the core migrations in internal/db.
+// Migrations returns the files migrations (range 600-699, and 2301 from the trust
+// sign-off work, PRD batch 3 section 7.8). They expand the section 5 file tables in
+// schema core and run after the core migrations in internal/db.
 func Migrations() ([]db.Migration, error) {
 	return db.LoadFS(migrationFS)
 }

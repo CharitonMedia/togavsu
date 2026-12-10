@@ -47,6 +47,8 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | trust.evergreen_minimum_cents | Default evergreen minimum |
 | trust.reconciliation_reminder_day | Reconciliation reminder day |
 | trust.recon_match_days | Days apart for automatic matches |
+| trust.recon_signoff_roles | Who can sign reconciliations |
+| trust.recon_allow_unbalanced_signoff | Allow signing when it doesn't balance |
 | trust.flag_email_extra | Extra trust flag recipients |
 | calendar.deadline_reminder_days | Deadline reminders |
 | calendar.event_reminder_days | Event reminder |

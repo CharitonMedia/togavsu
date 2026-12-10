@@ -106,6 +106,9 @@ type view struct {
 	// form from a bank line.
 	Bank    *bankView
 	Prefill entryPrefill
+	// Signoff is the reconciliation page; SignStates labels the history's sign-offs.
+	Signoff    *signoffScreen
+	SignStates map[domain.ID]string
 }
 
 func reportCSV(name string, account domain.ID) string {
@@ -503,6 +506,7 @@ func (h *Handler) reconPage(w http.ResponseWriter, r *http.Request) {
 	for i := range recons {
 		v.Recons = append(v.Recons, recons[len(recons)-1-i])
 	}
+	v.SignStates = h.signoffStates(r, recons)
 	for _, a := range v.Accounts {
 		v.Labels[string(a.ID)] = a.Name + " ****" + a.LastFour
 	}

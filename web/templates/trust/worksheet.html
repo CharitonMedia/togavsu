@@ -55,6 +55,25 @@
 </table></div>
 </section>
 
+{{with $b.Sign}}{{if .Show}}
+<section class="card" id="sign-off">
+<h2>Sign off</h2>
+{{if .Signed}}<p>Signed by {{.Signed.SignerName}}, version {{.Signed.Version}}. <a href="/trust/reconciliations/{{.Signed.ReconciliationID}}">Open the signed reconciliation and its report</a>.</p>
+{{else if not .CanSign}}<p class="hint">Your role can't sign trust reconciliations. An admin sets who can sign on the Trust tab of the Administrative page.</p>
+{{else if and (not $b.Worksheet.Balanced) (not .UnbalancedAllowed)}}<p class="hint">This doesn't balance, and the firm's settings don't allow signing it until it does.</p>
+{{else}}<form method="post" action="/trust/bank/{{$b.Account.ID}}/signoff" class="grid">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="idempotency_key" value="{{$b.Key}}-sign">
+  <input type="hidden" name="end" value="{{$b.End}}">
+  <input type="hidden" name="statement_balance" value="{{$b.BalanceText}}">
+  <p class="wide">Signing saves this reconciliation and its report with the trust records. After that, matches in the period can't change unless an admin reopens it.</p>
+  {{if not $b.Worksheet.Balanced}}<label class="wide">Why it doesn't balance <textarea name="explanation" rows="3" required></textarea></label>
+  <p class="hint wide">Required. The explanation prints on the report.</p>{{end}}
+  <button type="submit" class="primary">Sign off</button>
+</form>{{end}}
+</section>
+{{end}}{{end}}
+
 {{if .UnmatchedBankLines}}
 <section class="card" id="bank-only">
 <h2>Bank lines with no ledger entry</h2>

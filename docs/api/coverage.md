@@ -277,6 +277,10 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | trust-reconciliation | `GET` | `/api/v1/trust/matches/{match_id}` | `getTrustMatch` | required:getTrustMatch | admin, attorney, staff, accountant | trust:read |
 | trust-reconciliation | `POST` | `/api/v1/trust/matches/{match_id}/unmatch` | `unmatchTrustEntries` | required:unmatchTrustEntries | admin, attorney, staff, accountant | trust:write |
 | trust-reconciliation | `GET` | `/api/v1/trust/match-suggestions` | `listTrustMatchSuggestions` | required:listTrustMatchSuggestions | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/reconciliations/{reconciliation_id}/signoff` | `sign_reconciliation` | required:sign_reconciliation | admin, attorney, staff, accountant | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/reconciliations/{reconciliation_id}/signoff` | `getReconciliationSignoff` | required:getReconciliationSignoff | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/reconciliations/{reconciliation_id}/reopen` | `reopenTrustReconciliation` | required:reopenTrustReconciliation | admin | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/reconciliations/{reconciliation_id}/report` | `getReconciliationReport` | required:getReconciliationReport | admin, attorney, staff, accountant | trust:read |
 | calendar | `GET` | `/api/v1/calendar-events` | `listCalendarEvent` | required:listCalendarEvent | admin, attorney, staff | calendar:read |
 | calendar | `POST` | `/api/v1/calendar-events` | `createCalendarEvent` | required:createCalendarEvent | admin, attorney, staff | calendar:write |
 | calendar | `GET` | `/api/v1/calendar-events/{calendar_event_id}` | `getCalendarEvent` | required:getCalendarEvent | admin, attorney, staff | calendar:read |
@@ -543,4 +547,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 537.
+Operations: 541.

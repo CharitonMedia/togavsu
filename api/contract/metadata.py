@@ -453,6 +453,10 @@ CORE_EXTENSION_EXCLUSIONS = {
         "trust match suggestions",
         "computed, not stored (batch 3 PRD 7.5). A suggested grouping of bank lines and trust ledger entries, which are the target.",
     ),
+    "ReconciliationSignoff": (
+        "trust_reconciliation_signoffs",
+        "sealed, append-only record of a signed trust reconciliation (batch 3 PRD 7.7 and 7.9). TrustReconciliation is the target.",
+    ),
 }
 # Section 5 records that have no read or list operation of their own, so there is no read to take include=.
 # edit_locks is returned only by acquire and renew. doc_tender_units is internal to a job.
