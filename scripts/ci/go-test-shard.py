@@ -5,8 +5,11 @@ Every shard lists the same tests and computes the same plan, so the shards toget
 every listed test exactly once and none twice. The plan balances by the recorded
 durations in scripts/ci/test-durations.json: a package that runs in under SPLIT_SECONDS
 stays whole, a larger one is split by top-level test (its subtests stay with their test).
-Tests the file does not know count as DEFAULT_TEST_SECONDS, so a new test only makes the
-balance a little worse; it is never skipped.
+Per suite, the file holds each package's total ("_package"), and for split packages the
+seconds of every test that takes a second or more, with "_default" for the rest. A package
+the file does not know counts as DEFAULT_PACKAGE_SECONDS and stays whole, so a new package
+or test only makes the balance a little worse; it is never skipped. Regenerate the file
+from `go test -json` output with --record.
 
   go-test-shard.py --suite go   --shard 1 --total 6 [go test flags ...] -- PACKAGES...
   go-test-shard.py --suite race --shard 1 --total 6 -race -short -- ./internal/core/ ...
@@ -24,6 +27,7 @@ import threading
 import time
 from pathlib import Path
 
+MODULE = "github.com/CharitonMedia/togavsu"
 SPLIT_SECONDS = 90.0
 DEFAULT_TEST_SECONDS = 2.0
 DEFAULT_PACKAGE_SECONDS = 10.0
@@ -59,9 +63,10 @@ def plan(tests, durations, total):
     for pkg, names in sorted(tests.items()):
         if not names:
             continue
-        known = durations.get(pkg, {})
-        cost = {n: float(known.get(n, DEFAULT_TEST_SECONDS)) for n in names}
-        pkg_total = sum(cost.values()) if known else DEFAULT_PACKAGE_SECONDS
+        known = durations.get(pkg.removeprefix(MODULE + "/"), {})
+        default = float(known.get("_default", DEFAULT_TEST_SECONDS))
+        cost = {n: float(known.get(n, default)) for n in names}
+        pkg_total = float(known.get("_package", DEFAULT_PACKAGE_SECONDS))
         if pkg_total <= SPLIT_SECONDS:
             units.append((pkg_total, pkg, None))
         else:
@@ -131,8 +136,41 @@ def run_all(cmds):
     return failed
 
 
+def record(suite, logs):
+    """Write one suite's durations into DURATIONS from `go test -json` output files."""
+    seconds = {}
+    for log in logs:
+        for line in Path(log).read_text().splitlines():
+            if not line.startswith("{"):
+                continue
+            ev = json.loads(line)
+            test = ev.get("Test", "")
+            if ev.get("Action") in ("pass", "fail") and test and "/" not in test:
+                pkg = ev["Package"].removeprefix(MODULE + "/")
+                seconds.setdefault(pkg, {})[test] = float(ev.get("Elapsed", 0))
+    entries = {}
+    for pkg, tests in sorted(seconds.items()):
+        total = sum(tests.values())
+        entry = {"_package": round(total)}
+        if total > SPLIT_SECONDS:
+            small = [t for t in tests.values() if t < 1.0]
+            entry["_default"] = round(sum(small) / len(small), 2) if small else 0
+            entry.update({n: round(t) for n, t in sorted(tests.items()) if t >= 1.0})
+        entries[pkg] = entry
+    data = json.loads(DURATIONS.read_text()) if DURATIONS.exists() else {}
+    data[suite] = entries
+    text = json.dumps(data, indent=1, sort_keys=True)
+    DURATIONS.write_text(text + "\n")
+    print(f"recorded {suite}: {len(entries)} packages, {sum(len(t) for t in seconds.values())} tests")
+    return 0
+
+
 def main():
     argv = sys.argv[1:]
+    if argv[:1] == ["--record"]:
+        if len(argv) < 3:
+            sys.exit("usage: go-test-shard.py --record SUITE GO_TEST_JSON...")
+        return record(argv[1], argv[2:])
     if "--" not in argv:
         sys.exit("usage: go-test-shard.py --suite NAME --shard I --total N [flags] -- PACKAGES")
     split = argv.index("--")
@@ -148,7 +186,9 @@ def main():
     if len(pkgs) == 1 and pkgs[0] == "./...":
         pkgs = subprocess.run(["go", "list", "./..."], cwd=ROOT, capture_output=True,
                               text=True, check=True).stdout.split()
-    durations = json.loads(DURATIONS.read_text()).get(args.suite, {}) if DURATIONS.exists() else {}
+    recorded = json.loads(DURATIONS.read_text()) if DURATIONS.exists() else {}
+    # A suite with no recording of its own (say, a new one) balances by the plain go run's.
+    durations = recorded.get(args.suite) or recorded.get("go", {})
     tests = list_tests(flags, pkgs)
     shards, load = plan(tests, durations, args.total)
     if args.plan:

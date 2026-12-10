@@ -50,8 +50,11 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
-      # The same build as scripts/ci/build-core-image.sh, with LawCraft and the runtime layers
-      # from GitHub's cache (written by "Core image build"); later builds in this job reuse it.
+      # The same build as scripts/ci/build-core-image.sh, reading LawCraft and the runtime layers
+      # from GitHub's build cache, which "Core image build" writes. This job does not wait for
+      # that one, so it starts at once; when the cache has nothing yet (the first run after
+      # deploy/core.Dockerfile or LawCraft's pin changes), this step builds everything itself,
+      # as the job did before. Later builds in this job reuse what this step built.
       - name: Core image from the build cache
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -150,8 +153,11 @@ jobs:
         run: docker build -f Dockerfile -t togavsu-supervisor:local .
       - name: SFTP client is in the supervisor image
         run: docker run --rm --entrypoint /bin/sh togavsu-supervisor:local -c 'command -v sftp >/dev/null'
-      # The same build as scripts/ci/build-core-image.sh, with LawCraft and the runtime layers
-      # from GitHub's cache (written by "Core image build"); later builds in this job reuse it.
+      # The same build as scripts/ci/build-core-image.sh, reading LawCraft and the runtime layers
+      # from GitHub's build cache, which "Core image build" writes. This job does not wait for
+      # that one, so it starts at once; when the cache has nothing yet (the first run after
+      # deploy/core.Dockerfile or LawCraft's pin changes), this step builds everything itself,
+      # as the job did before. Later builds in this job reuse what this step built.
       - name: Core image from the build cache
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -384,8 +390,11 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
-      # The same build as scripts/ci/build-core-image.sh, with LawCraft and the runtime layers
-      # from GitHub's cache (written by "Core image build"); later builds in this job reuse it.
+      # The same build as scripts/ci/build-core-image.sh, reading LawCraft and the runtime layers
+      # from GitHub's build cache, which "Core image build" writes. This job does not wait for
+      # that one, so it starts at once; when the cache has nothing yet (the first run after
+      # deploy/core.Dockerfile or LawCraft's pin changes), this step builds everything itself,
+      # as the job did before. Later builds in this job reuse what this step built.
       - name: Core image from the build cache
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -422,8 +431,11 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
-      # The same build as scripts/ci/build-core-image.sh, with LawCraft and the runtime layers
-      # from GitHub's cache (written by "Core image build"); later builds in this job reuse it.
+      # The same build as scripts/ci/build-core-image.sh, reading LawCraft and the runtime layers
+      # from GitHub's build cache, which "Core image build" writes. This job does not wait for
+      # that one, so it starts at once; when the cache has nothing yet (the first run after
+      # deploy/core.Dockerfile or LawCraft's pin changes), this step builds everything itself,
+      # as the job did before. Later builds in this job reuse what this step built.
       - name: Core image from the build cache
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
