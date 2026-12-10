@@ -362,7 +362,7 @@ func (h *Handler) importAsk(w http.ResponseWriter, r *http.Request, p domain.Pri
 		return
 	}
 	bv := v.Bank
-	bv.Account, bv.AccountLabel, bv.Preview, bv.FileName, bv.Content = a, accountLabel(a), &prev, in.FileName, in.ContentBase64
+	bv.Account, bv.AccountLabel, bv.Preview, bv.FileName, bv.Content = a, accountLabel(a), &prev, maskNumbers(in.FileName), in.ContentBase64
 	switch {
 	case in.Mapping != nil:
 		bv.Mapping = *in.Mapping

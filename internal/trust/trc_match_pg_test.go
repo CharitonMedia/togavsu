@@ -191,6 +191,37 @@ func TestPGTRC02OFXImport(t *testing.T) {
 	}
 }
 
+// B3-ALL-04: a full account or routing number written into a line's description, or
+// into the file's name, is stored and answered with only its last four digits.
+func TestPGTRCMatchMasksNumbersInLines(t *testing.T) {
+	e := newEnv(t)
+	srv := e.server(t)
+	staff := e.as(t, srv, "staff")
+	file := ofxFile("2026-11-30", "500.00",
+		ofxLine{"M1", "2026-11-05", "500.00", "Transfer from " + fullAccountNumber + " routing 111000025", ""},
+	)
+	path := "/api/v1/trust/accounts/" + string(e.account) + "/statements"
+	code, body, _ := staff.do("POST", path, importBody(fullAccountNumber+".ofx", file, nil))
+	res := decodeJSON[ImportResult](t, code, http.StatusCreated, body)
+	if res.Imported != 1 || res.Import.FileName != "****4242.ofx" || strings.Contains(string(body), "98765") {
+		t.Fatalf("import %+v %s", res, body)
+	}
+	code, body, _ = staff.do("GET", "/api/v1/trust/accounts/"+string(e.account)+"/bank-lines", nil)
+	lines := decodeJSON[linePage](t, code, http.StatusOK, body).Data
+	if len(lines) != 1 || lines[0].Description != "Transfer from ****4242 routing ****0025" || strings.Contains(string(body), "111000025") {
+		t.Fatalf("bank lines %s", body)
+	}
+	prev, err := e.svc.PreviewStatement(e.ctx, e.staff, e.account, ImportInput{FileName: fullAccountNumber + ".ofx", ContentBase64: base64.StdEncoding.EncodeToString(file)})
+	if err != nil || prev.FileName != "****4242.ofx" {
+		t.Fatalf("preview %+v %v", prev, err)
+	}
+	e.noAccountNumber()
+	var n int
+	if err := e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM bank_statement_lines t WHERE t::text LIKE '%111000025%'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("the routing number was stored: %d %v", n, err)
+	}
+}
+
 // A file that holds statements for several accounts imports the one ending in the
 // account's last four, or the one picked.
 func TestPGTRCMatchMultiAccountFile(t *testing.T) {
