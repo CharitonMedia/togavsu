@@ -61,6 +61,8 @@ func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error)
 		return res, err
 	}
 	lk.run = &pullRun{limit: limit, link: link.ID}
+	// Whoever made the changes this pull writes is looked up once it ends, however it ends.
+	defer e.findEditors(lk)
 	if link.LastSyncAt.IsZero() {
 		if err := e.backfill(ctx, lk, win, &res); err != nil {
 			return res, err
@@ -214,14 +216,15 @@ func (e *Engine) local(ctx context.Context, lk linked, r *Remote) (calendar.Even
 
 // applyRemote brings one outside change into Togavsu.
 func (e *Engine) applyRemote(ctx context.Context, lk linked, r Remote, win Window, res *PullResult) error {
-	if !r.Deleted && !win.Contains(r.Start, r.End) {
-		// A recurring series comes in only for its instances inside the window.
-		res.Outside++
-		return nil
-	}
 	row, c, have, err := e.local(ctx, lk, &r)
 	if err != nil {
 		return err
+	}
+	if !have && c.ID.IsZero() && !r.Deleted && !win.Contains(r.Start, r.End) {
+		// An outside event, or a recurring series' instance, comes in only inside the
+		// window. A Togavsu event moved out of it still follows the move.
+		res.Outside++
+		return nil
 	}
 	switch {
 	case have && c.Pending == OpDelete:
@@ -250,6 +253,59 @@ func who(r Remote) string {
 	return ""
 }
 
+// noteEditor keeps a history line the pull wrote for r, when the provider names who
+// made the change only after the pull (Remote.FindEditor).
+func noteEditor(lk linked, row calendar.Event, prefix string, r Remote) {
+	if !r.FindEditor || lk.run == nil {
+		return
+	}
+	lk.run.editors = append(lk.run.editors, editorNote{event: row.ID, matter: row.MatterID, prefix: prefix,
+		change: EditorChange{EventID: r.ID, Changed: r.Updated}})
+}
+
+// findEditors asks the provider in the background who made the changes a pull wrote
+// without a name, and adds a line to each event's history with the email, or with the
+// reason none is shown, such as "Changed in Google Calendar by riley@example.test"
+// (PRD 6.5, CAL-05). The pull has already saved its changes and its token, so a slow
+// or refused lookup holds nothing up, and the lookup adds no time limit of its own.
+func (e *Engine) findEditors(lk linked) {
+	if lk.run == nil || len(lk.run.editors) == 0 || e.cal == nil {
+		return
+	}
+	finder, ok := lk.provider.(EditorFinder)
+	if !ok {
+		return
+	}
+	notes, calendarID := lk.run.editors, lk.link.ExternalCalendarID
+	lk.run.editors = nil
+	ctx := e.bg
+	if ctx.Err() != nil {
+		return
+	}
+	e.pulls.Add(pgTrue)
+	started := e.spawn(func() {
+		defer e.pulls.Done()
+		changes := make([]EditorChange, len(notes))
+		for i, n := range notes {
+			changes[i] = n.change
+		}
+		found := finder.FindEditors(ctx, calendarID, changes)
+		for i, n := range notes {
+			if i >= len(found) || (found[i].Email == "" && found[i].Why == "") {
+				continue
+			}
+			line := n.prefix + who(Remote{ChangedBy: found[i].Email, ChangedByWhy: found[i].Why})
+			// The change and its first history line are saved already; a line that
+			// can't be added loses only the name.
+			_ = e.cal.SyncNote(ctx, system(), n.event, n.matter, line)
+		}
+	})
+	if !started {
+		// The core is stopping: the changes are saved, and only the names are lost.
+		e.pulls.Done()
+	}
+}
+
 // outsideAdded brings in an event that exists only outside (PRD 6.5 Events made
 // outside): from a user's calendar, an external event owned by that user that others
 // see as busy with no title; from the firm calendar, a firm event of kind other with no
@@ -269,9 +325,10 @@ func (e *Engine) outsideAdded(ctx context.Context, lk linked, r Remote, res *Pul
 	if title == "" {
 		title = UntitledEvent
 	}
+	start, end := e.times(ctx, r)
 	row := calendar.Event{CalendarEvent: domain.CalendarEvent{
 		Meta: domain.Meta{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: by}, Title: title, Kind: calendar.KindOther,
-		StartsAt: domain.UnixMicroUTC(r.Start), EndsAt: domain.UnixMicroUTC(r.End), AllDay: r.AllDay, Location: r.Location,
+		StartsAt: domain.UnixMicroUTC(start), EndsAt: domain.UnixMicroUTC(end), AllDay: r.AllDay, Location: r.Location,
 	}, Origin: calendar.OriginExternal}
 	if !owner.IsZero() {
 		row.ExternalOwner, row.BusyOnly, row.Attendees = owner, true, []domain.ID{owner}
@@ -302,7 +359,8 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 	// Togavsu changed it since it was last sent or read.
 	localChanged := !c.Source && (c.State != StateSent || row.UpdatedAt.After(c.LastPushed))
 	next := row
-	next.StartsAt, next.EndsAt, next.AllDay = domain.UnixMicroUTC(r.Start), domain.UnixMicroUTC(r.End), r.AllDay
+	start, end := e.times(ctx, r)
+	next.StartsAt, next.EndsAt, next.AllDay = domain.UnixMicroUTC(start), domain.UnixMicroUTC(end), r.AllDay
 	if !c.Busy {
 		if t := strings.TrimSpace(r.Title); t != "" {
 			next.Title = t
@@ -321,7 +379,11 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 			return err
 		}
 		summary := "Changed in " + lk.label() + who(r) + "; the later change made in Togavsu stays"
-		return e.cal.SyncApply(ctx, system(), row, row, summary, w)
+		if err := e.cal.SyncApply(ctx, system(), row, row, summary, w); err != nil {
+			return err
+		}
+		noteEditor(lk, row, "Changed in "+lk.label(), r)
+		return nil
 	}
 	summary := "Changed in " + lk.label() + who(r)
 	if localChanged {
@@ -336,6 +398,7 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 	if err := e.cal.SyncApply(ctx, system(), row, next, summary, w); err != nil {
 		return err
 	}
+	noteEditor(lk, row, "Changed in "+lk.label(), r)
 	res.Changed++
 	return nil
 }
@@ -356,6 +419,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 		if err := e.cal.SyncRemove(ctx, system(), row, "Deleted in "+label+who(r), w); err != nil {
 			return err
 		}
+		noteEditor(lk, row, "Deleted in "+label, r)
 		res.Removed++
 		return nil
 	}
@@ -374,6 +438,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 		if err := e.cal.SyncRemove(ctx, system(), row, summary, w); err != nil {
 			return err
 		}
+		noteEditor(lk, row, "Deleted in "+label, r)
 		res.Removed++
 		return nil
 	}
@@ -419,6 +484,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 	if err := e.cal.SyncApply(ctx, system(), row, row, summary, w); err != nil {
 		return err
 	}
+	noteEditor(lk, row, "Deleted in "+label, r)
 	if err := e.notifyPutBack(ctx, row, notice); err != nil {
 		return err
 	}
@@ -598,19 +664,55 @@ func (e *Engine) watches(ctx context.Context) error {
 }
 
 // Pushed handles one push notice for a link: a token that matches the stored hash
-// sends the waiting changes, in order, and runs a pull of that calendar. A wrong token
-// is refused and changes nothing.
+// starts a pull of that calendar in the background and returns, so the provider gets
+// its answer at once: the pull sends the waiting changes, in order, and then reads the
+// calendar. A wrong token is refused and changes nothing. Nothing from the notice is
+// kept; the pull reads the changes from the provider.
 func (e *Engine) Pushed(ctx context.Context, link domain.ID, token string) error {
 	l, err := e.d.Store.Link(ctx, link)
 	if err != nil || l.WatchTokenHash == "" || token == "" ||
 		subtle.ConstantTimeCompare([]byte(hashToken(token)), []byte(l.WatchTokenHash)) != pgTrue {
 		return domain.NotFound("push channel")
 	}
-	if err := e.Flush(detached(ctx)); err != nil {
-		return err
+	e.startPull(link)
+	return nil
+}
+
+// startPull pulls link in the background, unless a pull of it already waits to start
+// or the core is stopping.
+// The waiting changes go out first, the way the scheduled run and Sync now do. Flush
+// records a refused send on its copy, and SyncLink records a failed pull on the link
+// and in the audit log.
+func (e *Engine) startPull(link domain.ID) {
+	ctx := e.bg
+	if ctx.Err() != nil {
+		return
 	}
-	_, err = e.SyncLink(ctx, link)
-	return err
+	e.pendMu.Lock()
+	if e.pending[link] {
+		e.pendMu.Unlock()
+		return
+	}
+	e.pending[link] = true
+	e.pendMu.Unlock()
+	e.pulls.Add(pgTrue)
+	started := e.spawn(func() {
+		defer e.pulls.Done()
+		e.unpend(link)
+		_ = e.Flush(ctx)
+		_, _ = e.SyncLink(ctx, link)
+	})
+	if !started {
+		// The core is stopping: drop the notice, and the next poll reads the changes.
+		e.unpend(link)
+		e.pulls.Done()
+	}
+}
+
+func (e *Engine) unpend(link domain.ID) {
+	e.pendMu.Lock()
+	delete(e.pending, link)
+	e.pendMu.Unlock()
 }
 
 // ReadPush asks the link's provider to read a push notice's token and handshake text.

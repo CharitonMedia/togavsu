@@ -994,7 +994,8 @@ EVENT_EXEMPTIONS = {
     "deleteCalendarLink": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",
     "syncCalendarLink": (
         "Writes an audit row for the sync. Each event the sync adds, changes, or removes in Togavsu emits its own "
-        "calendar_event action."
+        "calendar_event action. When only Google's Workspace audit log names who made a change, a "
+        "calendar_event.change_named event adds that line to the event's history after the sync."
     ),
     "testCalendarLink": "Writes an audit row and the account's status only. The test event never becomes a Togavsu event.",
     "reportOperatingIntakeWriteFailure": "Logs the failure and sends the missed-charge email only; the approved charge stays recorded.",

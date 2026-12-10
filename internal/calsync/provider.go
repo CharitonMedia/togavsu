@@ -63,6 +63,9 @@ type Payload struct {
 	// Busy shows the time as busy with nothing else (busy_only or a walled matter).
 	Busy      bool
 	TogavsuID string
+	// TimeZone is the firm's IANA zone. An all-day event's dates are its Start and End
+	// (exclusive) in this zone.
+	TimeZone string
 }
 
 // Remote is one event as an outside calendar holds it. An event of a recurring series
@@ -75,12 +78,15 @@ type Remote struct {
 	// Description is read for the record only; Togavsu never takes notes from outside.
 	Description string
 	Location    string
-	Start       time.Time
-	End         time.Time
-	AllDay      bool
+	// Start and End are instants; an all-day event comes as midnight UTC on its dates,
+	// with the end date exclusive, and the engine puts it in the firm's zone.
+	Start  time.Time
+	End    time.Time
+	AllDay bool
 	// Updated is the outside calendar's last change time for the event.
 	Updated time.Time
-	// ChangedBy is the email the provider names for the last change, or the organizer.
+	// ChangedBy is the email of whoever made the last change, only when the provider
+	// reports it; otherwise empty, and the history line names no one (PRD 6.5, CAL-05).
 	ChangedBy string
 	// TogavsuID is the private property Togavsu set, or empty for an outside-only event.
 	TogavsuID string
@@ -90,6 +96,9 @@ type Remote struct {
 	// email is shown because", such as Google naming the person only on a Workspace
 	// connection that granted the audit log scope. The history line carries it.
 	ChangedByWhy string
+	// FindEditor is set when the provider's EditorFinder names who made this change
+	// after the pull has written it; ChangedBy and ChangedByWhy are then empty.
+	FindEditor bool
 }
 
 // Changes is one page set of a change list: every event changed since the token, or
@@ -140,6 +149,37 @@ type Provider interface {
 	StopWatch(ctx context.Context, calendarID string, w Watch) error
 	// TestConnection signs in and reaches the calendar, without changing anything.
 	TestConnection(ctx context.Context, calendarID string) error
+}
+
+// Tester is the optional part of a Provider that runs the client's own connection
+// test for the Test button: it reads one event, writes one test event and deletes it,
+// and says what happened in plain words, on failure too when it can.
+type Tester interface {
+	Test(ctx context.Context, calendarID string) (string, error)
+}
+
+// EditorFinder is the optional part of a Provider that names who made changes outside
+// when its change list can't (PRD 6.5, CAL-05), such as Google's audit log. A pull never
+// waits for it: once the pull has written its changes, the engine asks in the
+// background for each change marked FindEditor and adds a history line with the email,
+// or with the reason none is shown. FindEditors returns one Editor per change, in
+// order, and never fails: a change it can't name says why.
+type EditorFinder interface {
+	FindEditors(ctx context.Context, calendarID string, changes []EditorChange) []Editor
+}
+
+// EditorChange is one outside change to name: the outside event's id and the time the
+// provider gave for the change (Remote.Updated).
+type EditorChange struct {
+	EventID string
+	Changed time.Time
+}
+
+// Editor is who made an outside change: an email, or when there is none, why, worded to
+// follow "no email is shown because".
+type Editor struct {
+	Email string
+	Why   string
 }
 
 // PushReader is the optional part of a Provider that reads its own push notices. It
