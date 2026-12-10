@@ -156,6 +156,15 @@ func (s *Service) recordOccurrence(t *txn, plan PaymentPlan, prev PlanOccurrence
 		if o.TransactionID == "" || row.Status == InstallmentPaid {
 			break
 		}
+		// A transaction id is the processor's own, so it is matched only within the plan's
+		// processor: another processor may report the same id for its own charge.
+		otherPlan, otherOcc, err := t.transactionOccurrence(plan.Processor, o.TransactionID)
+		if err != nil {
+			return row, "", err
+		}
+		if otherPlan != "" && (otherPlan != plan.ID || otherOcc != o.ID) {
+			return row, "", domain.Conflict("That transaction id was already recorded for another installment on the same processor.")
+		}
 		pay, err := s.planPaymentByReference(t, plan, o.TransactionID)
 		if err != nil {
 			return row, "", err
@@ -172,7 +181,7 @@ func (s *Service) recordOccurrence(t *txn, plan PaymentPlan, prev PlanOccurrence
 		}
 		row.Status, row.TransactionID, row.PaymentID = InstallmentPaid, o.TransactionID, pay.ID
 		changed = InstallmentPaid
-		if err := t.event(EventPlanOccurrencePaid, RecordPlanOccurrence, domain.ID(o.ID), plan.MatterID, "Plan installment of "+planMoney(row.AmountCents)+" paid", false); err != nil {
+		if err := t.occurrenceEvent(plan, EventPlanOccurrencePaid, o.ID, "Plan installment of "+planMoney(row.AmountCents)+" paid"); err != nil {
 			return row, "", err
 		}
 	case adapters.OccurrenceFailed:
@@ -180,7 +189,7 @@ func (s *Service) recordOccurrence(t *txn, plan PaymentPlan, prev PlanOccurrence
 			break
 		}
 		row.Status, changed = InstallmentFailed, InstallmentFailed
-		if err := t.event(EventPlanOccurrenceFailed, RecordPlanOccurrence, domain.ID(o.ID), plan.MatterID, "Plan installment of "+planMoney(row.AmountCents)+" failed", false); err != nil {
+		if err := t.occurrenceEvent(plan, EventPlanOccurrenceFailed, o.ID, "Plan installment of "+planMoney(row.AmountCents)+" failed"); err != nil {
 			return row, "", err
 		}
 	}
@@ -211,6 +220,30 @@ func (s *Service) paymentByTransaction(t *txn, transaction string) (Payment, err
 	return Payment{}, nil
 }
 
+// occurrenceEvent writes a payments.plan_occurrence_* event (CORE-41). An installment id is
+// unique only within its processor, so the event's module_id names the payment module that
+// reported it, and is empty for LawPay; PlanEventDetail reads it back to find the row.
+func (t *txn) occurrenceEvent(plan PaymentPlan, action, occurrence, summary string) error {
+	if err := t.event(action, RecordPlanOccurrence, domain.ID(occurrence), plan.MatterID, summary, false); err != nil {
+		return err
+	}
+	ev := &t.events[len(t.events)-1]
+	ev.ModuleID = ""
+	if onModule(plan) {
+		ev.ModuleID = plan.Processor
+	}
+	return nil
+}
+
+// eventProcessor is the processor a payments.plan_occurrence_* event's installment belongs
+// to: the module the event names, or LawPay (occurrenceEvent).
+func eventProcessor(ev domain.Event) string {
+	if ev.ModuleID != "" {
+		return ev.ModuleID
+	}
+	return BuiltinLawPay
+}
+
 // PlanEventDetail fills a payments.plan_* module event's ids and amount (CORE-41).
 func (s *Service) PlanEventDetail(ctx context.Context, ev domain.Event) (plan, occurrence, payment string, cents *int64, err error) {
 	switch ev.RecordType {
@@ -228,7 +261,10 @@ func (s *Service) PlanEventDetail(ctx context.Context, ev domain.Event) (plan, o
 		}
 		var planID, paymentID string
 		var amount int64
-		err = conn.QueryRowContext(ctx, `SELECT plan_id, payment_id, amount_cents FROM payment_plan_occurrences WHERE provider_occurrence_id = $1`, string(ev.RecordID)).Scan(&planID, &paymentID, &amount)
+		// The installment id is matched with its processor and the event's matter, so an
+		// event never reports another processor's plan or payment.
+		err = conn.QueryRowContext(ctx, `SELECT o.plan_id, o.payment_id, o.amount_cents FROM payment_plan_occurrences o JOIN payment_plans p ON p.id = o.plan_id
+WHERE o.processor = $1 AND o.provider_occurrence_id = $2 AND p.matter_id = $3`, eventProcessor(ev), string(ev.RecordID), string(ev.MatterID)).Scan(&planID, &paymentID, &amount)
 		if err != nil {
 			return "", string(ev.RecordID), "", nil, nil
 		}

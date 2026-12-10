@@ -1121,3 +1121,123 @@ func TestPLNWalledPlanLinks(t *testing.T) {
 		t.Fatal("payer on the wall got no method link")
 	}
 }
+
+// TestPLNInstallmentIDsPerProcessor: LawPay and two payment modules number their
+// installments and transactions on their own, so the same installment id and the same
+// transaction id can come from each. Plans on all three run side by side (a plan stays with
+// its recorded processor when payments.processor changes): each installment is recorded on
+// its own plan with its own payment, a repeat records nothing more, a second plan on the
+// same module can't take another plan's installment, and each payments.plan_occurrence_paid
+// event names its own plan and payment.
+func TestPLNInstallmentIDsPerProcessor(t *testing.T) {
+	f, g := pmsCore(t)
+	ctx := context.Background()
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+
+	// The LawPay plan records its first installment from the fake.
+	lawpayPlan := authorized(t, f, c, matter, map[string]any{"interval": "week", "installment_count": 2, "total_cents": 60000})
+	g.AdvanceDays(2)
+	if _, err := f.app.Billing.PollPlans(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var occ, tx string
+	if err := f.app.Pool.QueryRow(`SELECT provider_occurrence_id, lawpay_transaction_id FROM core.payment_plan_occurrences WHERE plan_id=$1 AND status='paid'`, lawpayPlan).Scan(&occ, &tx); err != nil {
+		t.Fatal(err)
+	}
+	if occ == "" || tx == "" {
+		t.Fatalf("LawPay installment %q transaction %q", occ, tx)
+	}
+
+	// Two plans recorded with payment modules on the same matter: offered, then set as the
+	// modules recorded them once they set up their schedules.
+	modulePlan := func(module, recurring string) string {
+		t.Helper()
+		id := str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 60000,
+			"installment_count": 2, "interval": "month", "first_on": planDay(10), "destination": "trust"}).json, "id")
+		if _, err := f.app.Pool.Exec(`UPDATE core.payment_plans SET processor=$2, status='active', recurring_id=$3 WHERE id=$1`, id, module, recurring); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	push := func(module, eventID, plan, recurring string) error {
+		data := `{"kind":"plan","plan_id":"` + plan + `","recurring_id":"` + recurring + `","autopay_id":null,"invoice_id":null,"scheduled_id":null,` +
+			`"provider_occurrence_id":"` + occ + `","due_on":"` + planDay(10) + `","amount_cents":30000,"attempts":1,"transaction_id":"` + tx + `","paid_at":"` + time.Now().UTC().Format(time.RFC3339) + `"}`
+		return f.app.Billing.RecordModulePlanEvent(ctx, module, "plan.occurrence_paid", eventID, []byte(data))
+	}
+	first := modulePlan("synthetic-plans", "synthetic-rec-1")
+	second := modulePlan("synthetic-plans-two", "synthetic-rec-2")
+	if err := push("synthetic-plans", "synthetic-evt-1", first, "synthetic-rec-1"); err != nil {
+		t.Fatalf("first module's installment with LawPay's ids: %v", err)
+	}
+	if err := push("synthetic-plans-two", "synthetic-evt-2", second, "synthetic-rec-2"); err != nil {
+		t.Fatalf("second module's installment with LawPay's ids: %v", err)
+	}
+	// A repeat under a new event id, and the next LawPay read, record nothing more.
+	if err := push("synthetic-plans", "synthetic-evt-3", first, "synthetic-rec-1"); err != nil {
+		t.Fatalf("repeat: %v", err)
+	}
+	if _, err := f.app.Billing.PollPlans(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]string{"lawpay": lawpayPlan, "synthetic-plans": first, "synthetic-plans-two": second}
+	payments := map[string]string{}
+	for processor, plan := range want {
+		var payment string
+		if err := f.app.Pool.QueryRow(`SELECT payment_id FROM core.payment_plan_occurrences WHERE processor=$1 AND provider_occurrence_id=$2 AND lawpay_transaction_id=$3 AND plan_id=$4 AND status='paid'`,
+			processor, occ, tx, plan).Scan(&payment); err != nil {
+			t.Fatalf("%s installment on its own plan: %v", processor, err)
+		}
+		if f.count(`SELECT count(*) FROM core.payments WHERE id=$1 AND source=$2 AND reference_number=$3 AND trust_entry_id IS NOT NULL`, payment, processor, tx) != 1 {
+			t.Fatalf("%s installment's payment %s isn't its own trust deposit", processor, payment)
+		}
+		payments[processor] = payment
+	}
+	if f.count(`SELECT count(*) FROM core.payment_plan_occurrences WHERE provider_occurrence_id=$1`, occ) != 3 || f.count(`SELECT count(*) FROM core.payments WHERE reference_number=$1`, tx) != 3 {
+		t.Fatal("the same ids from three processors weren't recorded once each")
+	}
+
+	// The same module can't report one installment id for two of its plans.
+	third := modulePlan("synthetic-plans", "synthetic-rec-3")
+	if err := push("synthetic-plans", "synthetic-evt-4", third, "synthetic-rec-3"); err == nil || !strings.Contains(err.Error(), "another plan") {
+		t.Fatalf("one module's installment id on a second plan: %v", err)
+	}
+	if f.count(`SELECT count(*) FROM core.payment_plan_occurrences WHERE plan_id=$1`, third) != 0 {
+		t.Fatal("the conflicting installment was recorded")
+	}
+
+	// Each event names its own processor's plan and payment.
+	rows, err := f.app.Pool.Query(`SELECT record_id, matter_id, module_id FROM core.events WHERE action='payments.plan_occurrence_paid' AND record_type=$1 AND record_id=$2`, "payment_plan_occurrence", occ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var evs []domain.Event
+	for rows.Next() {
+		var ev domain.Event
+		if err := rows.Scan(&ev.RecordID, &ev.MatterID, &ev.ModuleID); err != nil {
+			t.Fatal(err)
+		}
+		ev.RecordType = "payment_plan_occurrence"
+		evs = append(evs, ev)
+	}
+	rows.Close()
+	if len(evs) != 3 {
+		t.Fatalf("%d occurrence paid events; want one per processor", len(evs))
+	}
+	seen := map[string]bool{}
+	for _, ev := range evs {
+		processor := ev.ModuleID
+		if processor == "" {
+			processor = "lawpay"
+		}
+		plan, occurrence, payment, cents, err := f.app.Billing.PlanEventDetail(ctx, ev)
+		if err != nil || plan != want[processor] || occurrence != occ || payment != payments[processor] || cents == nil || *cents != 30000 {
+			t.Fatalf("%s event detail: plan %s occurrence %s payment %s cents %v err %v; want plan %s payment %s", processor, plan, occurrence, payment, cents, err, want[processor], payments[processor])
+		}
+		seen[processor] = true
+	}
+	if len(seen) != 3 {
+		t.Fatalf("events from %v; want LawPay and both modules", seen)
+	}
+}

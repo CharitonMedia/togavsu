@@ -60,7 +60,7 @@ LawPay charges on its own dates. Togavsu learns about charges two ways:
 - The plan check runs every **Plan check interval** and reads each running plan's recurring charge from LawPay.
 - A `/hooks/lawpay` notice that names a recurring charge checks that plan right away. The notice only starts a check; Togavsu reads the result from LawPay.
 
-Each charge is keyed by its LawPay transaction id, so a charge is recorded once however many times it's seen. A trust plan records a trust deposit and its payment. An operating plan records a payment and applies it to the plan's invoices, oldest first; anything left over stays on the payment as unapplied. When every installment is paid, the plan becomes `completed`.
+Each charge is keyed by its LawPay transaction id, so a charge is recorded once however many times it's seen. Installment ids and transaction ids are kept per processor (`payment_plan_occurrences.processor`, the plan's own): LawPay and each payment module number their own, so the same id from two processors is two installments on their own plans, and a `payments.plan_occurrence_*` event's `module_id` names the module that reported it (empty for LawPay). A trust plan records a trust deposit and its payment. An operating plan records a payment and applies it to the plan's invoices, oldest first; anything left over stays on the payment as unapplied. When every installment is paid, the plan becomes `completed`.
 
 ## Failed installments
 

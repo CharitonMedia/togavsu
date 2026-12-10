@@ -496,7 +496,7 @@ func (s *Service) TakeInstallment(ctx context.Context, p domain.Principal, id do
 		if err := t.putOccurrence(*occ); err != nil {
 			return err
 		}
-		if err := t.event(EventPlanOccurrencePaid, RecordPlanOccurrence, domain.ID(occ.OccurrenceID), plan.MatterID, "Plan installment of "+planMoney(occ.AmountCents)+" taken by staff", false); err != nil {
+		if err := t.occurrenceEvent(plan, EventPlanOccurrencePaid, occ.OccurrenceID, "Plan installment of "+planMoney(occ.AmountCents)+" taken by staff"); err != nil {
 			return err
 		}
 		return s.settlePlanStatus(t, plan)

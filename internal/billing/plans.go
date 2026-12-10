@@ -371,18 +371,65 @@ payment_id, last_read_at FROM payment_plan_occurrences WHERE plan_id = $1 ORDER 
 	return out, rows.Err()
 }
 
+// putOccurrence writes one installment row. An installment is keyed by its plan's
+// processor and the id that processor gave it, so LawPay and each payment module keep
+// their own installment and transaction ids; processor is read from the plan itself.
 func (t *txn) putOccurrence(o PlanOccurrence) error {
 	conn, err := t.s.planConn(t.ctx)
 	if err != nil {
 		return err
 	}
-	_, err = conn.ExecContext(t.ctx, `INSERT INTO payment_plan_occurrences (plan_id, provider_occurrence_id, due_on, amount_cents, status, attempts,
-lawpay_transaction_id, payment_id, last_read_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-ON CONFLICT (provider_occurrence_id) DO UPDATE SET due_on=EXCLUDED.due_on, amount_cents=EXCLUDED.amount_cents, status=EXCLUDED.status,
+	res, err := conn.ExecContext(t.ctx, `INSERT INTO payment_plan_occurrences (plan_id, processor, provider_occurrence_id, due_on, amount_cents, status, attempts,
+lawpay_transaction_id, payment_id, last_read_at) SELECT id, processor, $2,$3,$4,$5,$6,$7,$8,$9 FROM payment_plans WHERE id = $1
+ON CONFLICT (processor, provider_occurrence_id) DO UPDATE SET due_on=EXCLUDED.due_on, amount_cents=EXCLUDED.amount_cents, status=EXCLUDED.status,
 attempts=EXCLUDED.attempts, lawpay_transaction_id=EXCLUDED.lawpay_transaction_id, payment_id=EXCLUDED.payment_id, last_read_at=EXCLUDED.last_read_at
 WHERE payment_plan_occurrences.plan_id = EXCLUDED.plan_id`,
 		string(o.PlanID), o.OccurrenceID, o.DueOn, int64(o.AmountCents), o.Status, o.Attempts, o.TransactionID, string(o.PaymentID), o.LastReadAt)
-	return err
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == int64(planZero) {
+		// The plan is gone, or its processor already recorded this installment id for
+		// another plan. Recording nothing quietly would lose the installment.
+		return domain.Conflict("That installment id belongs to another plan on the same processor.")
+	}
+	return nil
+}
+
+// occurrencePlan is the plan that recorded installment occurrence with processor, if any.
+func (t *txn) occurrencePlan(processor, occurrence string) (domain.ID, error) {
+	conn, err := t.s.planConn(t.ctx)
+	if err != nil {
+		return "", err
+	}
+	var plan domain.ID
+	err = conn.QueryRowContext(t.ctx, `SELECT plan_id FROM payment_plan_occurrences WHERE processor = $1 AND provider_occurrence_id = $2`,
+		processor, occurrence).Scan(&plan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return plan, err
+}
+
+// transactionOccurrence is the plan and installment that recorded transaction with
+// processor, if any.
+func (t *txn) transactionOccurrence(processor, transaction string) (domain.ID, string, error) {
+	conn, err := t.s.planConn(t.ctx)
+	if err != nil {
+		return "", "", err
+	}
+	var plan domain.ID
+	var occurrence string
+	err = conn.QueryRowContext(t.ctx, `SELECT plan_id, provider_occurrence_id FROM payment_plan_occurrences WHERE processor = $1 AND lawpay_transaction_id = $2`,
+		processor, transaction).Scan(&plan, &occurrence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return plan, occurrence, err
 }
 
 // planAmounts works out equal installments (PRD 5.4): with a count, the installment is the
