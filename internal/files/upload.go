@@ -400,6 +400,10 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 	} else if err := s.canWriteTo(ctx, p, matter, contact, in.AttorneyOnly); err != nil {
 		return FileView{}, err
 	}
+	// A record can never be removed by the firm, so only the firm's side may create one.
+	if in.Record && clientOnly(p) {
+		return FileView{}, domain.Forbidden(ClientRecordRefusal)
+	}
 	author, err := s.publicationAuthor(ctx, p, in.OnBehalfOfUserID, matter, contact, in.AttorneyOnly)
 	if err != nil {
 		return FileView{}, err

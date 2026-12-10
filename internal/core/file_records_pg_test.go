@@ -118,7 +118,8 @@ func TestFileRecordsOnTheCore(t *testing.T) {
 				}
 			}
 		}
-		if r := d.admin.do("POST", path+"/purge", map[string]any{"confirm_name": "x"}); r.code == http.StatusOK || r.code == http.StatusNoContent {
+		name := str(t, d.admin.must(http.StatusOK, "GET", path, nil).json, "name")
+		if r := d.admin.do("POST", path+"/purge", map[string]any{"confirm_name": name}); r.code != http.StatusConflict || !strings.Contains(r.body, recordRefusal) {
 			t.Fatalf("admin purge: %d %s", r.code, r.body)
 		}
 		// The same through MCP with an admin token.
@@ -128,11 +129,11 @@ func TestFileRecordsOnTheCore(t *testing.T) {
 			args         map[string]any
 		}{
 			{"POST", "/api/v1/files/{file_id}/trash", map[string]any{"path": map[string]any{"file_id": f}}},
-			{"POST", "/api/v1/files/{file_id}/purge", map[string]any{"path": map[string]any{"file_id": f}, "body": map[string]any{"confirm_name": "x"}}},
+			{"POST", "/api/v1/files/{file_id}/purge", map[string]any{"path": map[string]any{"file_id": f}, "body": map[string]any{"confirm_name": name}}},
 			{"POST", "/api/v1/files/{file_id}/versions", map[string]any{"path": map[string]any{"file_id": f}, "body": map[string]any{"upload_id": stage(d.admin)}}},
 			{"PATCH", "/api/v1/files/{file_id}", map[string]any{"path": map[string]any{"file_id": f}, "body": map[string]any{"matter_id": other}}},
 		} {
-			if r := mcpCall(adminTok, toolName(t, call.method, call.path), call.args); !strings.Contains(r.body, `"isError":true`) {
+			if r := mcpCall(adminTok, toolName(t, call.method, call.path), call.args); !strings.Contains(r.body, `"isError":true`) || !strings.Contains(r.body, recordRefusal) {
 				t.Fatalf("MCP %s %s: %s", call.method, call.path, r.body)
 			}
 		}

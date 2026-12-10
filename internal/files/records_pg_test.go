@@ -307,3 +307,32 @@ func TestPGREC04PagesShowKeptAsRecord(t *testing.T) {
 		t.Fatalf("ordinary page:\n%s", p)
 	}
 }
+
+// TestPGREC01ClientCannotCreateARecord: the firm can never remove a record, so a client
+// portal user can't create one, over publish or files:bulk. A plain publish still works.
+func TestPGREC01ClientCannotCreateARecord(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.modules(map[string]bool{"client-portal": true})
+	open := e.open
+	portal := domain.Principal{
+		Source: domain.SourceModule, ModuleID: "client-portal",
+		UserID: e.client.UserID, Roles: []domain.Role{domain.RoleClient},
+	}
+	up := e.stage(portal, UploadRequest{FileName: "client-text.txt", MatterID: open}, "synthetic client upload\n")
+	if _, err := e.svc.PublishUpload(ctx, portal, Publish{UploadID: up, MatterID: &open, Record: true}); !isCode(err, domain.CodeForbidden) || !strings.Contains(err.Error(), ClientRecordRefusal) {
+		t.Fatalf("client publish with record = %v", err)
+	}
+	b := e.stage(portal, UploadRequest{FileName: "client-bulk.txt", MatterID: open}, "synthetic client bulk\n")
+	if _, err := e.svc.PublishBatch(ctx, portal, []BulkItem{{UploadID: b, MatterID: &open, Record: true}}); err == nil {
+		t.Fatal("client bulk with record was accepted")
+	}
+	var rows int
+	if err := e.pool.QueryRowContext(ctx, `SELECT count(*) FROM files WHERE record`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("records after client tries = %d, %v", rows, err)
+	}
+	plain, err := e.svc.PublishUpload(ctx, portal, Publish{UploadID: up, MatterID: &open})
+	if err != nil || plain.Record {
+		t.Fatalf("client plain publish = %+v, %v", plain, err)
+	}
+}

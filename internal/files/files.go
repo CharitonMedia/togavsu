@@ -1026,6 +1026,9 @@ func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id dom
 // RecordRefusal is the sentence every refused change to a record file gets (REC-02).
 const RecordRefusal = "This file is kept as a record and can't be changed or deleted."
 
+// ClientRecordRefusal answers a client portal user who asks to publish a record.
+const ClientRecordRefusal = "Only the firm can keep a file as a record."
+
 // keptAsRecord refuses a change to a record file's content or place: a new or
 // restored version, trash, purge or a move to another matter. Admins are refused too.
 // The database guard in migration 2320 refuses the same changes from any other route.

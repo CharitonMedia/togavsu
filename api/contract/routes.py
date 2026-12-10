@@ -3574,7 +3574,7 @@ def _files(api: Contract) -> None:
             "upload published. Run completeFileUpload first. A failed publish leaves the upload staged, creates "
             "no file, and emits nothing. After the commit, the new version emits file.version_created. record true "
             "keeps the file as a record: only this publish sets it, nothing clears it, and its content, trash state "
-            "and matter can't change afterwards."
+            "and matter can't change afterwards. A client portal user can't set record true; that publish is refused with 403."
         ),
         tag="Files",
         features=["files", "file-uploads"],

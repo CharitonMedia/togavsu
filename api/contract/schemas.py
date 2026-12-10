@@ -1915,7 +1915,7 @@ SCHEMAS = _register(
                 },
                 "record": {
                     "type": "boolean",
-                    "description": "When true, the new file is kept as a record: its content can never be replaced, and nobody, admins included, can trash, purge or move it to another matter. Only this publish can set it, and nothing clears it. Use it for received messages filed in full.",
+                    "description": "When true, the new file is kept as a record: its content can never be replaced, and nobody, admins included, can trash, purge or move it to another matter. Only this publish can set it, and nothing clears it. Use it for received messages filed in full. A client portal user can't set it: a client publish with record true is refused with 403.",
                 },
             },
             ["upload_id"],
