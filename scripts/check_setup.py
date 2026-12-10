@@ -40,6 +40,12 @@ rows3 = [{"id": i, "requirement": r} for i, r in re.findall(r"^- \*\*((?:CU3|PLN
 assert rows3 == acceptance3 and len(rows3) == 54, "Batch 3 acceptance index drift"
 assert len({x["id"] for x in acceptance3}) == len(acceptance3), "Duplicate batch 3 acceptance ids"
 ids = ids | {x["id"] for x in acceptance3}
+# File record criteria (REC) come from Patrick's Dec 9 decision record; the batch 3 PRD has no section for them.
+records = (root / "docs/decisions/2026-12-09-filed-text-records.md").read_text()
+acceptance_records = json.loads((root / "docs/build/acceptance-records.json").read_text())
+rows_records = [{"id": i, "requirement": r} for i, r in re.findall(r"^(REC-\d\d) (.+)$", records, re.M)]
+assert rows_records == acceptance_records and len(rows_records) == 4, "File record acceptance index drift"
+ids = ids | {x["id"] for x in acceptance_records}
 # Batch 3 module assignments are reviewed by the Module checkpoint workflow; each must name the module repository,
 # real batch 3 PRD sections and real module criteria.
 module3 = json.loads((root / "docs/build/module-tasks-batch3.json").read_text())["tasks"]
@@ -122,6 +128,7 @@ for p in ["AGENTS.md","docs/build/AGENTS.md","docs/build/WORKFLOW.md","docs/buil
           "togavsu-initial-modules-prd.md","docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md", "togavsu-features-batch3-prd.md",
           "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/build/acceptance-release.json", "docs/build/acceptance-batch3.json",
           "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json", ".github/workflows/module-checkpoint.yml",
-          "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/decisions/2026-12-08-doc-tender-rebuild.md", "docs/build/batch2-plan.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
+          "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/decisions/2026-12-08-doc-tender-rebuild.md", "docs/build/batch2-plan.json",
+          "docs/decisions/2026-12-09-filed-text-records.md", "docs/build/acceptance-records.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
     assert (root / p).is_file(), p
-print(f"PASS: 52 core, 31 batch 2, 54 batch 3, {len(acceptance_lawpay)} LawPay and {len(acceptance_release)} release criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module and batch 3 PRD sections exist. Product acceptance pending.")
+print(f"PASS: 52 core, 31 batch 2, 54 batch 3, {len(acceptance_records)} file record, {len(acceptance_lawpay)} LawPay and {len(acceptance_release)} release criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module and batch 3 PRD sections exist. Product acceptance pending.")

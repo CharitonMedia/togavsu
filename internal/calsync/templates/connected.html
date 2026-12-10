@@ -1,0 +1,66 @@
+{{define "connected.html"}}{{template "subnav" .}}{{$csrf := .CSRF}}{{with .Data}}
+{{if .Paused}}<p class="notice">Sending to outside calendars is paused. Changes save in Togavsu and wait, marked not sent, until an admin turns Pause sending to outside calendars off.</p>{{end}}
+{{if .Admin}}
+<section class="card" id="accounts">
+  <h2>Accounts</h2>
+  <p>Togavsu signs in to Google with a service account and to Microsoft 365 with an Entra app registration. Each credential is stored encrypted and never shown again.</p>
+  <h3>Google</h3>
+  {{with .Google}}<p>{{.Label}}: {{.Status}}{{if .LastError}}. {{.LastError}}{{end}}</p>
+  {{if .Email}}<p>Service account email: <code>{{.Email}}</code>{{if not .DelegatedAdmin}}. Share each calendar with this email and give it Make changes to events.{{end}}</p>{{end}}{{end}}
+  <form method="post" action="/calendar/connected/accounts">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input type="hidden" name="provider" value="google">
+    <label>Name <input name="label" value="{{with .Google}}{{.Label}}{{else}}Google Calendar{{end}}"></label>
+    <label>Service account key <textarea name="secret" rows="4" placeholder="{{if and .Google .Google.SecretSet}}Saved. Paste a new key file to replace it.{{else}}Paste the whole JSON key file{{end}}"></textarea></label>
+    <label>Workspace admin email for domain-wide delegation <input name="delegated_admin" type="email" value="{{with .Google}}{{.DelegatedAdmin}}{{end}}" placeholder="Optional"></label>
+    <p class="hint">With delegation, Togavsu reaches each person's calendar without sharing.</p>
+    <button type="submit">Save Google account</button>
+  </form>
+  {{with .Google}}<form method="post" action="/calendar/connected/accounts/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="danger">Remove Google account</button></form>{{end}}
+
+  <h3>Microsoft 365</h3>
+  {{with .Microsoft}}<p>{{.Label}}: {{.Status}}{{if .LastError}}. {{.LastError}}{{end}}</p>{{end}}
+  <form method="post" action="/calendar/connected/accounts">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input type="hidden" name="provider" value="microsoft">
+    <label>Name <input name="label" value="{{with .Microsoft}}{{.Label}}{{else}}Outlook{{end}}"></label>
+    <label>Tenant id <input name="tenant_id" value="{{with .Microsoft}}{{.TenantID}}{{end}}" required></label>
+    <label>Client id <input name="client_id" value="{{with .Microsoft}}{{.ClientID}}{{end}}" required></label>
+    <label>Client secret <input name="secret" type="password" autocomplete="new-password" placeholder="{{if and .Microsoft .Microsoft.SecretSet}}Saved. Type to replace it.{{else}}Not set{{end}}"></label>
+    <p class="hint">The app registration needs the application permission Calendars.ReadWrite.</p>
+    <button type="submit">Save Microsoft 365 account</button>
+  </form>
+  {{with .Microsoft}}<form method="post" action="/calendar/connected/accounts/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="danger">Remove Microsoft 365 account</button></form>{{end}}
+  <p class="muted">Personal Outlook.com and other non-work Microsoft accounts can't use app access. Use a read-only <a href="/calendar/feeds">calendar feed</a> for those.</p>
+</section>
+
+<section class="card" id="firm">
+  <h2>Firm calendar</h2>
+  <p>The firm calendar gets every Togavsu event. An event on a walled matter shows there as Busy.</p>
+  {{if .Firm}}{{template "link-row" (dict "CSRF" $csrf "Link" .Firm "CanChange" true)}}{{else}}<p>No firm calendar is linked.</p>{{end}}
+  {{if .Accounts}}{{template "link-form" (dict "CSRF" $csrf "Owner" "" "Accounts" .Accounts "Calendar" "" "Placeholder" "Calendar id, such as an email address" "Aria" "Firm calendar id" "Button" "Link firm calendar")}}
+  {{else}}<p>Connect a Google or Microsoft account first.</p>{{end}}
+</section>
+
+<section class="card" id="people">
+  <h2>People's calendars</h2>
+  <p>Each person's calendar gets the events they attend or own. Leave the calendar blank to use their own calendar at their Togavsu email, which needs domain-wide delegation or Microsoft 365.</p>
+  {{$accounts := .Accounts}}
+  {{range .Users}}<h3>{{.Name}}</h3>
+  {{if .Link}}{{template "link-row" (dict "CSRF" $csrf "Link" .Link "CanChange" true)}}{{else}}<p class="muted">No calendar linked.</p>{{end}}
+  {{if $accounts}}{{template "link-form" (dict "CSRF" $csrf "Owner" .ID "Accounts" $accounts "Calendar" "" "Placeholder" (printf "Blank uses %s" .Email) "Aria" (printf "Calendar for %s" .Name) "Button" (printf "Link %s's calendar" .Name))}}{{end}}
+  {{else}}<p class="muted">No users to list.</p>{{end}}
+</section>
+{{end}}
+
+<section class="card" id="mine">
+  <h2>Your calendar</h2>
+  {{if .Me.Link}}{{template "link-row" (dict "CSRF" $csrf "Link" .Me.Link "CanChange" .CanChoose)}}{{else}}<p>You have no connected calendar.</p>{{end}}
+  {{if .CanChoose}}{{if .Accounts}}{{template "link-form" (dict "CSRF" $csrf "Owner" .Me.ID "Accounts" .Accounts "Calendar" "" "Placeholder" (printf "Blank uses %s" .Me.Email) "Aria" "Your calendar id" "Button" "Link your calendar")}}
+  {{else}}<p>An admin needs to connect a Google or Microsoft account first.</p>{{end}}
+  {{else}}<p>An admin sets your connected calendar.</p>{{end}}
+</section>
+
+<p><a href="/calendar/connected/deleted">Events deleted in outside calendars</a>{{if .Deleted}} ({{.Deleted}} to restore){{end}}</p>
+{{if .Admin}}<p><a href="/admin?tab=calendar">Connected calendars settings</a> are on the Calendar tab of the admin page.</p>{{end}}
+{{end}}{{end}}

@@ -15,6 +15,8 @@
   <label for="deadline_reminders">Deadline reminders, in days before (such as 5, 1)</label>
   <input id="deadline_reminders" name="deadline_reminders" aria-describedby="deadline_reminders_source" value="{{range $i, $d := .Settings.DeadlineReminderDays}}{{if $i}}, {{end}}{{$d}}{{end}}">
   <p class="hint" id="deadline_reminders_source">New deadlines you're responsible for start with these days. {{if .Reminders.OwnDeadline}}They're your own; the firm's are {{range $i, $d := .Reminders.FirmDeadlineDays}}{{if $i}}, {{end}}{{$d}}{{else}}none{{end}}. Enter the firm's days to follow it again.{{else}}They follow the firm's setting. Enter other days to set your own.{{end}} Deadlines already made keep their days. Leave it blank for no reminders.</p>
+  <h2>Connected calendar</h2>
+  <p class="hint">Your Google or Outlook calendar, if the firm uses them, is picked on <a href="/calendar/connected#mine">Connected calendars</a>.</p>
   <h2>Sign-out</h2>
   <label for="idle_minutes">Sign me out after this many idle minutes (the firm allows at most {{.FirmIdle}})</label>
   <input id="idle_minutes" name="idle_minutes" type="number" min="1" max="{{.FirmIdle}}" value="{{idleMinutes .Settings.IdleTimeoutSeconds}}">

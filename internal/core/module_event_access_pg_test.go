@@ -61,7 +61,7 @@ func TestModuleEventAccess(t *testing.T) {
 	// A withdrawal with nothing on deposit leaves the matter below zero: it posts and flags.
 	x.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{
 		"trust_account_id": x.account, "client_id": openClient, "matter_id": open,
-		"entry_type": "withdrawal", "amount_cents": 80_00, "method": "check", "description": "draw",
+		"entry_type": "withdrawal", "amount_cents": 80_00, "method": "check", "check_number": "1001", "description": "draw",
 	})
 	x.admin.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{
 		"contact_id": openClient, "matter_id": open, "amount_cents": 25_00, "destination": "operating", "method": "check",
@@ -172,10 +172,14 @@ func TestModuleFlagBalanceAtSend(t *testing.T) {
 		"name": "Funded Flag Estate", "practice_area_id": x.area, "billing_type": "hourly", "responsible_attorney_user_id": x.attyID}).json, "id")
 	x.admin.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": funded, "contact_id": client, "role": "client", "primary": true})
 	ledger := func(matter, kind string, cents int) {
-		x.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{
+		body := map[string]any{
 			"trust_account_id": x.account, "client_id": client, "matter_id": matter,
 			"entry_type": kind, "amount_cents": cents, "method": "check", "description": kind,
-		})
+		}
+		if kind == "withdrawal" || kind == "refund" {
+			body["check_number"] = "1001" // batch 3 TRC-01
+		}
+		x.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", body)
 	}
 	// The funded matter holds 30.00; the drawn matter goes 80.00 below zero, so the client
 	// and the account stand at -50.00 across both matters.
