@@ -74838,7 +74838,7 @@
       "get": {
         "operationId": "list_invoice_autopay",
         "summary": "List invoice autopay",
-        "description": "Lists the autopay authorizations the caller may see, newest first, each with its scheduled, paid, failed and cancelled invoice charges. matter_id and status (active or stopped) narrow the list. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that LawPay charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. Each invoice then sent on the matter with a balance at or under the limit is scheduled with LawPay for its due date, or tomorrow when the due date has passed; an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its LawPay transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. A failed charge is never tried again. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "description": "Lists the autopay authorizations the caller may see, newest first, each with its scheduled, paid, failed and cancelled invoice charges. matter_id and status (active or stopped) narrow the list. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. A failed charge is never tried again. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
         "tags": [
           "Billing"
         ],
@@ -74998,7 +74998,7 @@
       "get": {
         "operationId": "getInvoiceAutopay",
         "summary": "Get one invoice autopay",
-        "description": "Reads one autopay authorization with its invoice charges. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that LawPay charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. Each invoice then sent on the matter with a balance at or under the limit is scheduled with LawPay for its due date, or tomorrow when the due date has passed; an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its LawPay transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. A failed charge is never tried again. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "description": "Reads one autopay authorization with its invoice charges. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. A failed charge is never tried again. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
         "tags": [
           "Billing"
         ],
@@ -75110,7 +75110,7 @@
       "post": {
         "operationId": "stop_invoice_autopay",
         "summary": "Turn off invoice autopay",
-        "description": "Turns autopay off. Every charge LawPay still holds for it is cancelled first, then the autopay is stopped with who stopped it and when. Invoices stay open. If LawPay doesn't confirm a cancel, autopay stays on and the answer is 502 autopay_cancel_failed; try again. Stopping an autopay that is already off returns it unchanged. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that LawPay charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. Each invoice then sent on the matter with a balance at or under the limit is scheduled with LawPay for its due date, or tomorrow when the due date has passed; an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its LawPay transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. A failed charge is never tried again. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "description": "Turns autopay off. Every charge its processor still holds for it is cancelled first, then the autopay is stopped with who stopped it and when. Invoices stay open. A charge a payment module says already ran is left for the module's occurrence event to record. If the processor doesn't confirm a cancel, autopay stays on and the answer is 502 autopay_cancel_failed; try again. If a charge needs staff to check it with its module, the answer is 409 autopay_cancel_failed, and if the autopay's module can't be reached, 409 module_unreachable; autopay stays on. Stopping an autopay that is already off returns it unchanged. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. A failed charge is never tried again. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
         "tags": [
           "Billing"
         ],
@@ -75160,7 +75160,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "The autopay's payment module can't be reached, or a charge needs staff to check it with the module. Autopay is still on."
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
@@ -75169,7 +75169,7 @@
             "$ref": "#/components/responses/TooManyRequests"
           },
           "502": {
-            "description": "LawPay didn't confirm a cancel. Autopay is still on."
+            "description": "The processor didn't confirm a cancel. Autopay is still on."
           }
         },
         "x-togavsu-features": [
@@ -75200,6 +75200,143 @@
         "x-togavsu-mcp": {
           "parity": "required",
           "tool": "stop_invoice_autopay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked": {
+      "post": {
+        "operationId": "markInvoiceAutopayChargeChecked",
+        "summary": "Mark an autopay charge as checked",
+        "description": "Records that staff checked, with its payment module, a scheduled charge the module couldn't cancel (attention_code cancel_not_found or cancel_unknown). A charge the module didn't know is marked cancelled; a charge whose fate the module couldn't tell stays scheduled and the invoice is compared with it again, so it may be cancelled and scheduled anew. The module's occurrence event for the charge, when one comes, is still recorded. A charge with nothing to check is returned unchanged. Clients can't call it. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. A failed charge is never tried again. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "autopay_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter autopay_id."
+          },
+          {
+            "name": "charge_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter charge_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceAutopay"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "invoice_autopay.charge_checked"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "markInvoiceAutopayChargeChecked",
           "transfer": {
             "shape": "path_query_body",
             "path": "Object of path parameters.",
@@ -85047,6 +85184,19 @@
                     "type": "null"
                   }
                 ]
+              },
+              "autopay": {
+                "type": "boolean",
+                "description": "The pay page's autopay box (batch 3 PRD 5.7 and 5.8). Only a client in their own portal session can send true, only when pay init returned autopay.offered, and only for a trust deposit. Once the module records this payment completed with its own charge id as the reference_number, that charge becomes the autopay source, with this module as the autopay's processor."
+              },
+              "autopay_cap_cents": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "With autopay: the most autopay charges for one invoice, in cents."
+              },
+              "autopay_authorization_text": {
+                "type": "string",
+                "description": "With autopay: the words the client agreed to, exactly as pay init returned them. Different words get 409 autopay_terms_changed and nothing is authorized."
               }
             },
             "required": [
@@ -85151,6 +85301,10 @@
             "type": "string",
             "format": "date-time",
             "description": "UTC timestamp."
+          },
+          "autopay": {
+            "type": "boolean",
+            "description": "True when the client ticked the autopay box for this payment."
           }
         },
         "required": [
@@ -86315,7 +86469,23 @@
           },
           "scheduled_id": {
             "type": "string",
-            "description": "LawPay's id for the scheduled charge."
+            "description": "The processor's id for the scheduled charge."
+          },
+          "processor": {
+            "type": "string",
+            "description": "Where the charge is scheduled: lawpay, or the id of the payment module that schedule_invoice went to (payment.plans.v1). Every call and event for the charge goes there."
+          },
+          "attention_code": {
+            "type": "string",
+            "enum": [
+              "cancel_not_found",
+              "cancel_unknown"
+            ],
+            "description": "Set while staff need to check the charge with its payment module: the module didn't know it when asked to cancel it, or couldn't say whether it ran. Nothing more is scheduled for the invoice until staff mark it checked."
+          },
+          "attention": {
+            "type": "string",
+            "description": "What staff need to know about the charge, in plain words, such as its payment module being unreachable."
           },
           "amount_cents": {
             "type": "integer",
@@ -86325,7 +86495,7 @@
           "scheduled_for": {
             "type": "string",
             "format": "date",
-            "description": "The day LawPay charges it: the invoice's due date, or the next day when that had passed."
+            "description": "The day the processor charges it: the invoice's due date, or the next day when that had passed."
           },
           "status": {
             "type": "string",
@@ -86338,7 +86508,7 @@
           },
           "lawpay_transaction_id": {
             "type": "string",
-            "description": "Set once LawPay has charged it."
+            "description": "The processor's transaction id, set once it has charged it (LawPay's, or the payment module's)."
           },
           "payment_id": {
             "type": "string",
@@ -86366,6 +86536,7 @@
           "invoice_number",
           "matter_id",
           "scheduled_id",
+          "processor",
           "amount_cents",
           "scheduled_for",
           "status",
@@ -86408,12 +86579,24 @@
           },
           "source_charge_id": {
             "type": "string",
-            "description": "The LawPay charge whose card or bank account pays each invoice."
+            "description": "The processor's id for the charge whose card or bank account pays each invoice."
           },
           "source_payment_id": {
             "type": "string",
             "format": "uuid",
             "description": "The payment that charge recorded."
+          },
+          "processor": {
+            "type": "string",
+            "description": "lawpay, or the id of the payment module that made the source charge (payment.plans.v1). New invoice charges are scheduled there, whatever payments.processor says later."
+          },
+          "processor_name": {
+            "type": "string",
+            "description": "The processor's name, for display."
+          },
+          "attention": {
+            "type": "string",
+            "description": "Set while the autopay's payment module can't be reached, in plain words. Nothing new is scheduled and turning autopay off is refused until it can."
           },
           "cap_cents": {
             "type": "integer",
@@ -86475,6 +86658,8 @@
           "contact_name",
           "client_user_id",
           "source_charge_id",
+          "processor",
+          "processor_name",
           "cap_cents",
           "authorization_text",
           "authorized_at",
@@ -86484,7 +86669,7 @@
           "updated_at",
           "charges"
         ],
-        "description": "A client's standing authorization to pay a matter's future invoices from the card or bank account of one LawPay charge, up to cap_cents each."
+        "description": "A client's standing authorization to pay a matter's future invoices from the card or bank account of one earlier charge, with LawPay or a payment module, up to cap_cents each."
       },
       "TrustReplenishment": {
         "type": "object",
@@ -100196,6 +100381,19 @@
                     "type": "null"
                   }
                 ]
+              },
+              "autopay": {
+                "type": "boolean",
+                "description": "The pay page's autopay box (batch 3 PRD 5.7 and 5.8). Only a client in their own portal session can send true, only when pay init returned autopay.offered, and only for a trust deposit. Once the module records this payment completed with its own charge id as the reference_number, that charge becomes the autopay source, with this module as the autopay's processor."
+              },
+              "autopay_cap_cents": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "With autopay: the most autopay charges for one invoice, in cents."
+              },
+              "autopay_authorization_text": {
+                "type": "string",
+                "description": "With autopay: the words the client agreed to, exactly as pay init returned them. Different words get 409 autopay_terms_changed and nothing is authorized."
               }
             },
             "required": [
@@ -103161,6 +103359,9 @@
     "invoice_autopay.stopped": [
       "payments:read"
     ],
+    "invoice_autopay.charge_checked": [
+      "payments:read"
+    ],
     "payments.plan_offered": [
       "payments:read"
     ],
@@ -105595,7 +105796,7 @@
       "default": true,
       "secret": false,
       "locked": false,
-      "help": "Show the autopay box on the client pay page. When a client ticks it, each new invoice on that matter is charged on its due date from the card or bank account they paid with. Turning it off stops scheduling newly sent invoices; charges already scheduled still run unless the autopay is turned off."
+      "help": "Show the autopay box on the client pay page. With a payment module as the processor, the box shows only while that module provides payment.plans.v1 with its setup. When a client ticks it, each new invoice on that matter is charged on its due date from the card or bank account they paid with. Turning it off stops scheduling newly sent invoices; charges already scheduled still run unless the autopay is turned off."
     },
     {
       "key": "payments.autopay_default_cap_cents",
@@ -106290,6 +106491,7 @@
     "invoice.updated",
     "invoice.viewed",
     "invoice.voided",
+    "invoice_autopay.charge_checked",
     "invoice_autopay.stopped",
     "invoices.due_soon",
     "invoices.sent",

@@ -17,7 +17,7 @@ The timed read uses `payments.plan_poll_minutes` from the payment plan work. Unt
 
 ## Tables
 
-Core migration 2240 adds two tables.
+Core migration 2240 adds two tables; 2241 adds the processor columns and the module call and event tables (see Another processor).
 
 - `invoice_autopay`: id, matter_id, contact_id, client_user_id, source_charge_id, source_payment_id, cap_cents, authorization_text, authorized_at, authorized_ip, status (active, stopped), stopped_at, stopped_by. One active autopay per client and matter.
 - `invoice_autopay_charges`: id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, scheduled_for, status (scheduled, paid, failed, cancelled), lawpay_transaction_id (unique when set), payment_id, failure_reason. At most one scheduled charge per invoice.
@@ -26,11 +26,11 @@ Neither table holds a card or bank number, a Hosted Fields token or a LawPay key
 
 ## Flow
 
-1. **Turning it on.** `POST /api/v1/portal/pay/init` returns `autopay` with `offered`, `default_cap_cents` and `authorization_text` when built-in LawPay is the processor and the setting is on. `POST /api/v1/portal/pay` takes `autopay`, `autopay_cap_cents` and `autopay_authorization_text`. The words must match the current setting, or nothing is charged and the answer is `autopay_terms_changed`. Only the client in their own portal session can tick the box: staff, an API token and a module acting for the client are refused before any charge. After the payment is recorded, its LawPay charge becomes the source. An earlier autopay for the same client and matter stops, and its scheduled charges move to the new source. If the autopay can't be saved, the payment stands and the answer carries `autopay_note`.
+1. **Turning it on.** `POST /api/v1/portal/pay/init` returns `autopay` with `offered`, `default_cap_cents` and `authorization_text` when the setting is on and the processor is built-in LawPay or a module with its payment.plans.v1 setup. `POST /api/v1/portal/pay` takes `autopay`, `autopay_cap_cents` and `autopay_authorization_text`. The words must match the current setting, or nothing is charged and the answer is `autopay_terms_changed`. Only the client in their own portal session can tick the box: staff, an API token and a module acting for the client are refused before any charge. After the payment is recorded, its LawPay charge becomes the source. An earlier autopay for the same client and matter stops, and its scheduled charges move to the new source. If the autopay can't be saved, the payment stands and the answer carries `autopay_note`.
 2. **Sending an invoice.** After every billing write, each invoice the write touched is checked. Only a send schedules a new charge. At or under the limit, Togavsu calls `ScheduleFromCharge` with the source charge, the balance, a start on the due date (or tomorrow when the due date is today or past) and one occurrence, then emits `payments.autopay_scheduled`. Over the limit, nothing is scheduled and the client and lead attorney get the over-limit email.
 3. **Changes before the date.** A payment, a void or a write-off cancels the charge with `CancelScheduled`. A changed balance cancels it and schedules the new balance. A charge whose date has come is left to the read, since LawPay may be running it.
 4. **Recording.** The timed read and any `/hooks/lawpay` notice that names a scheduled charge read its occurrences from the LawPay API. The webhook body itself writes nothing. A paid occurrence becomes a completed LawPay trust deposit on the matter, keyed by its transaction id, so it is written once. With `payments.autopay_apply_to_invoice` on, the system then applies it to the invoice, and the audit log names the autopay. A failed occurrence marks the charge failed, emits `payments.autopay_failed` and emails the client and lead attorney. The invoice stays open and Togavsu never schedules that invoice again.
-5. **Turning it off.** `POST /api/v1/invoice-autopay/{id}/stop` cancels every charge still scheduled and emits `invoice_autopay.stopped`. If LawPay can't cancel one, the answer is 502 `autopay_cancel_failed` and the autopay stays on.
+5. **Turning it off.** `POST /api/v1/invoice-autopay/{id}/stop` cancels every charge still scheduled and emits `invoice_autopay.stopped`. If the processor can't cancel one, the answer is 502 `autopay_cancel_failed` and the autopay stays on.
 
 ## API and MCP
 
@@ -39,6 +39,7 @@ Neither table holds a card or bank number, a Hosted Fields token or a LawPay key
 | List | `GET /api/v1/invoice-autopay` | `list_invoice_autopay` | payments:read |
 | Get | `GET /api/v1/invoice-autopay/{autopay_id}` | `getInvoiceAutopay` | payments:read |
 | Stop | `POST /api/v1/invoice-autopay/{autopay_id}/stop` | `stop_invoice_autopay` | payments:write |
+| Mark a charge checked | `POST /api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked` | `markInvoiceAutopayChargeChecked` | payments:write |
 
 A client sees only their own autopay. Staff need payment access to the matter, and a walled matter answers 404 to anyone outside the wall.
 
@@ -57,13 +58,16 @@ The over-limit and failed-charge emails follow the wall too. On a walled matter,
 
 ## Another processor
 
-Autopay is offered only with built-in LawPay. `payment.plans.v1` covers payment plans only: it reserves `schedule_invoice` and `cancel_scheduled` for a later contract version and has no autopay operations. So while `payments.processor` names a processor module:
+With a processor module as `payments.processor`, autopay is offered only while that module provides `payment.plans.v1` with its setup (see `docs/modules/contracts/payment.plans.v1.md`). Without that setup there is no box, `pay/init` answers without `autopay`, and `processor-initializations` with `autopay` set is refused with 409 `autopay_unavailable`.
 
-- The pay page shows no autopay box, whatever `payments.autopay_enabled` says, and `pay/init` answers `offered: false`.
-- `POST /api/v1/portal/pay` with `autopay` set is refused with 409 `autopay_unavailable` before any charge, with a message saying autopay works only with LawPay.
-- The core schedules no autopay charge and sends no over-limit email. It never asks a module to schedule or cancel an invoice charge.
-- A charge LawPay already holds from before the switch still follows its invoice. It is cancelled at LawPay when the invoice is paid, voided, written off or changes, and the read still records it when LawPay runs it, so a paid charge is never left unrecorded. **Turn off autopay** still cancels it.
+- **Turning it on.** With a module, `pay/init` returns the module id, `contact_id`, `trust_account_id` and `autopay`. The pay page keeps the amount and the box, hides the card fields and posts `POST /api/v1/payments/processor-initializations` for a trust deposit with `autopay`, `autopay_cap_cents` and `autopay_authorization_text`, checked as on the LawPay pay call. The initialization keeps the box, the limit, the words and the address. When the module records that payment completed with its own charge id as `reference_number` (createPayment or updatePaymentStatus under its grant), that charge becomes the source and the module becomes the autopay's processor. That happens once per payment.
+- **Which module.** Migration 2241 records `processor` on `invoice_autopay` and on `invoice_autopay_charges` (`lawpay` for every row made before). schedule_invoice goes to the autopay's module; cancel_scheduled goes to the charge's module. Changing `payments.processor` moves nothing that is live.
+- **Calls.** Each call is stored in `invoice_autopay_module_calls` with its `request_id`, amount and date before it is sent, through the plans call path (`modules.Service.CallPlanProvider`, audited with consumer `core`). A call that gets no answer, or answers `unavailable`, stays waiting and is sent again with the same `request_id` and input: on the next sync of its invoice, on the minute tick, before a stop, and when an event names a charge Togavsu hasn't recorded yet. The charge is recorded in the same transaction that marks the call answered.
+- **Answers.** schedule_invoice `not_found`, `source_unusable` and `already_scheduled` schedule nothing and are logged as `PAY-AUTOPAY-SCHEDULE` in plain words. cancel_scheduled `already_charged` leaves the charge for its occurrence event. `not_found` and `outcome_unknown` keep the charge scheduled with `attention_code` `cancel_not_found` or `cancel_unknown`; nothing more is scheduled for that invoice until staff use **Mark as checked** (`POST /api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked`, event `invoice_autopay.charge_checked`). A charge the module didn't know is then marked cancelled; one whose fate it couldn't tell is compared with its invoice again.
+- **Events.** `plan.occurrence_paid` and `plan.occurrence_failed` with `kind` `autopay` are recorded once per `event_id` (`invoice_autopay_module_events`) and only from the module recorded on the scheduled charge; another module gets 403 and nothing is recorded. A paid charge is a completed trust deposit on the matter with the module as its source and the transaction id as its reference, applied to the invoice when `payments.autopay_apply_to_invoice` is on. A paid event for a charge marked failed or cancelled is still recorded, since the module ran it. A failed charge stays failed, emits `payments.autopay_failed` and sends the same emails as with LawPay, within the wall.
+- **When the module loses its setup.** The autopay and each scheduled charge say in `attention` that the module can't be reached. Nothing new is scheduled, no call is sent, a stop that would cancel a charge the module holds is refused with 409 `module_unreachable` and autopay stays on, and a new autopay that would replace it is refused before any charge. Nothing is treated as cancelled.
+- A charge LawPay already holds still follows its invoice at LawPay and is recorded by the read, whatever `payments.processor` says now.
 
 ## Tests
 
-`internal/core/autopay_pg_test.go` covers PLN-10 to PLN-12, the failure path, the autopay parts of PLN-13 and PLN-14 and the stop form, against the LawPay fake. `pkg/modulekit/coretest` gives module tests `LawPay.ConfigureTrust`, `LawPay.Scheduled`, `LawPay.RunScheduled` and `Core.PollAutopay`.
+`internal/core/autopay_pg_test.go` covers PLN-10 to PLN-12, the failure path, the autopay parts of PLN-13 and PLN-14 and the stop form, against the LawPay fake. `pkg/modulekit/coretest/autopay_module_pg_test.go` covers autopay through a payment module against the fake `PlanProcessor`. `pkg/modulekit/coretest` gives module tests `LawPay.ConfigureTrust`, `LawPay.Scheduled`, `LawPay.RunScheduled` and `Core.PollAutopay`.

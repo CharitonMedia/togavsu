@@ -28,8 +28,11 @@ const (
 )
 
 // InvoiceAutopay is a client's standing authorization to pay a matter's future invoices
-// from the card or bank account of one LawPay charge, up to CapCents per invoice.
-// MatterName and ContactName are read for display and not stored.
+// from the card or bank account of one earlier charge, up to CapCents per invoice.
+// Processor is "lawpay" for built-in LawPay, or the payment module that made the source
+// charge (payment.plans.v1); every later call for the autopay goes to it.
+// MatterName, ContactName, ProcessorName and Attention are read for display and not
+// stored: Attention says, in plain words, when the processor can't be reached.
 type InvoiceAutopay struct {
 	ID                domain.ID       `json:"id"`
 	MatterID          domain.ID       `json:"matter_id"`
@@ -39,6 +42,9 @@ type InvoiceAutopay struct {
 	ClientUserID      domain.ID       `json:"client_user_id"`
 	SourceChargeID    string          `json:"source_charge_id"`
 	SourcePaymentID   domain.ID       `json:"source_payment_id,omitempty"`
+	Processor         string          `json:"processor"`
+	ProcessorName     string          `json:"processor_name"`
+	Attention         string          `json:"attention,omitempty"`
 	CapCents          domain.Cents    `json:"cap_cents"`
 	AuthorizationText string          `json:"authorization_text"`
 	AuthorizedAt      time.Time       `json:"authorized_at"`
@@ -51,9 +57,11 @@ type InvoiceAutopay struct {
 	Charges           []AutopayCharge `json:"charges"`
 }
 
-// AutopayCharge is one invoice charge LawPay holds for an autopay. ScheduledID is the
-// LawPay scheduled charge id; TransactionID is set once LawPay has charged it.
-// InvoiceNumber is read for display and not stored.
+// AutopayCharge is one invoice charge a processor holds for an autopay. ScheduledID is
+// the processor's scheduled charge id; TransactionID is set once it has charged it.
+// Processor is where the charge was scheduled, and every call and event for it goes
+// there. AttentionCode is what staff need to check (attentionCancelNotFound or
+// attentionCancelUnknown). InvoiceNumber and Attention are read for display and not stored.
 type AutopayCharge struct {
 	ID            domain.ID    `json:"id"`
 	AutopayID     domain.ID    `json:"autopay_id"`
@@ -61,6 +69,9 @@ type AutopayCharge struct {
 	InvoiceNumber string       `json:"invoice_number"`
 	MatterID      domain.ID    `json:"matter_id"`
 	ScheduledID   string       `json:"scheduled_id"`
+	Processor     string       `json:"processor"`
+	AttentionCode string       `json:"attention_code,omitempty"`
+	Attention     string       `json:"attention,omitempty"`
 	AmountCents   domain.Cents `json:"amount_cents"`
 	ScheduledFor  string       `json:"scheduled_for"`
 	Status        string       `json:"status"`
@@ -78,10 +89,10 @@ func (s *Service) SetAutopayStore(pool *sql.DB) { s.autopayDB = pool }
 func (s *Service) apConn(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.autopayDB) }
 
 const autopayColumns = `id, matter_id, contact_id, client_user_id, source_charge_id, source_payment_id, cap_cents,
- authorization_text, authorized_at, authorized_ip, status, stopped_at, stopped_by, created_at, updated_at`
+ authorization_text, authorized_at, authorized_ip, status, stopped_at, stopped_by, created_at, updated_at, processor`
 
 const chargeColumns = `id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, to_char(scheduled_for, 'YYYY-MM-DD'),
- status, lawpay_transaction_id, payment_id, failure_reason, created_at, updated_at`
+ status, lawpay_transaction_id, payment_id, failure_reason, created_at, updated_at, processor, attention`
 
 type autopayScanner interface{ Scan(dest ...any) error }
 
@@ -89,7 +100,7 @@ func scanAutopay(r autopayScanner) (InvoiceAutopay, error) {
 	var a InvoiceAutopay
 	var stopped sql.NullTime
 	err := r.Scan(&a.ID, &a.MatterID, &a.ContactID, &a.ClientUserID, &a.SourceChargeID, &a.SourcePaymentID, &a.CapCents,
-		&a.AuthorizationText, &a.AuthorizedAt, &a.AuthorizedIP, &a.Status, &stopped, &a.StoppedBy, &a.CreatedAt, &a.UpdatedAt)
+		&a.AuthorizationText, &a.AuthorizedAt, &a.AuthorizedIP, &a.Status, &stopped, &a.StoppedBy, &a.CreatedAt, &a.UpdatedAt, &a.Processor)
 	if stopped.Valid {
 		at := stopped.Time.UTC()
 		a.StoppedAt = &at
@@ -102,7 +113,7 @@ func scanAutopay(r autopayScanner) (InvoiceAutopay, error) {
 func scanCharge(r autopayScanner) (AutopayCharge, error) {
 	var c AutopayCharge
 	err := r.Scan(&c.ID, &c.AutopayID, &c.InvoiceID, &c.MatterID, &c.ScheduledID, &c.AmountCents, &c.ScheduledFor,
-		&c.Status, &c.TransactionID, &c.PaymentID, &c.FailureReason, &c.CreatedAt, &c.UpdatedAt)
+		&c.Status, &c.TransactionID, &c.PaymentID, &c.FailureReason, &c.CreatedAt, &c.UpdatedAt, &c.Processor, &c.AttentionCode)
 	c.CreatedAt, c.UpdatedAt = c.CreatedAt.UTC(), c.UpdatedAt.UTC()
 	return c, err
 }
@@ -185,9 +196,9 @@ func (s *Service) scheduledCharge(ctx context.Context, invoice domain.ID) (*Auto
 
 func (s *Service) insertAutopay(ctx context.Context, a InvoiceAutopay) error {
 	_, err := s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay (`+autopayColumns+`)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 		a.ID, a.MatterID, a.ContactID, a.ClientUserID, a.SourceChargeID, a.SourcePaymentID, int64(a.CapCents),
-		a.AuthorizationText, a.AuthorizedAt, a.AuthorizedIP, a.Status, autopayNullTime(a.StoppedAt), a.StoppedBy, a.CreatedAt, a.UpdatedAt)
+		a.AuthorizationText, a.AuthorizedAt, a.AuthorizedIP, a.Status, autopayNullTime(a.StoppedAt), a.StoppedBy, a.CreatedAt, a.UpdatedAt, processorOf(a.Processor))
 	return err
 }
 
@@ -199,17 +210,25 @@ func (s *Service) updateAutopay(ctx context.Context, a InvoiceAutopay) error {
 
 func (s *Service) insertCharge(ctx context.Context, c AutopayCharge) error {
 	_, err := s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id,
- amount_cents, scheduled_for, status, lawpay_transaction_id, payment_id, failure_reason, created_at, updated_at)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+ amount_cents, scheduled_for, status, lawpay_transaction_id, payment_id, failure_reason, created_at, updated_at, processor, attention)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		c.ID, c.AutopayID, c.InvoiceID, c.MatterID, c.ScheduledID, int64(c.AmountCents), c.ScheduledFor, c.Status,
-		c.TransactionID, c.PaymentID, c.FailureReason, c.CreatedAt, c.UpdatedAt)
+		c.TransactionID, c.PaymentID, c.FailureReason, c.CreatedAt, c.UpdatedAt, processorOf(c.Processor), c.AttentionCode)
 	return err
 }
 
 func (s *Service) updateCharge(ctx context.Context, c AutopayCharge) error {
 	_, err := s.apConn(ctx).ExecContext(ctx, `UPDATE invoice_autopay_charges SET status = $2, lawpay_transaction_id = $3, payment_id = $4,
- failure_reason = $5, updated_at = $6 WHERE id = $1`, c.ID, c.Status, c.TransactionID, c.PaymentID, c.FailureReason, c.UpdatedAt)
+ failure_reason = $5, updated_at = $6, attention = $7 WHERE id = $1`, c.ID, c.Status, c.TransactionID, c.PaymentID, c.FailureReason, c.UpdatedAt, c.AttentionCode)
 	return err
+}
+
+// processorOf is the processor a row records: built-in LawPay unless a module is named.
+func processorOf(p string) string {
+	if p == "" {
+		return BuiltinLawPay
+	}
+	return p
 }
 
 // notFound reports a missing record, which a read skips instead of failing.

@@ -72,6 +72,23 @@ type ProcessorInput struct {
 	TrustAccountID         domain.ID
 	InvoiceID              domain.ID
 	ReplenishmentRequestID domain.ID
+	// Autopay is the pay page's autopay box on a client's trust deposit (batch 3 PRD 5.7
+	// and 5.8): once the module records this payment completed with its charge id as the
+	// reference_number, that charge becomes the autopay source, with the module as the
+	// autopay's processor. ClientIP is the address the client paid from.
+	Autopay                  bool
+	AutopayCapCents          *domain.Cents
+	AutopayAuthorizationText string
+	ClientIP                 string
+}
+
+// ProcessorAutopay is the autopay a client asked for with a processor payment, kept on the
+// initialization until the payment completes.
+type ProcessorAutopay struct {
+	ClientUserID      domain.ID    `json:"client_user_id"`
+	CapCents          domain.Cents `json:"cap_cents"`
+	AuthorizationText string       `json:"authorization_text"`
+	AuthorizedIP      string       `json:"authorized_ip"`
 }
 
 // ProcessorInit is the stored initialization. PaymentID is reserved here; the processor's
@@ -95,6 +112,8 @@ type ProcessorInit struct {
 	Revoked                bool         `json:"revoked"`
 	SecretHash             string       `json:"secret_hash"`
 	AuthorizedBy           domain.ID    `json:"authorized_by"`
+	// Autopay is set when the client ticked the autopay box for this payment.
+	Autopay *ProcessorAutopay `json:"autopay,omitempty"`
 }
 
 // processorFields are the payment fields a processor sets on its granted calls.
@@ -255,6 +274,13 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 			}
 		}
 	}
+	ask := autopayAsk{On: in.Autopay, CapCents: in.AutopayCapCents, Text: in.AutopayAuthorizationText, IP: in.ClientIP}
+	if ask.On && (in.Destination != DestTrust || !in.InvoiceID.IsZero()) {
+		return ProcessorInit{}, domain.Invalid("autopay", "Autopay is set up only with a deposit to trust. No charge was made.")
+	}
+	if err := s.checkAutopayInput(ctx, p, ask, in.ProcessorModuleID, in.MatterID, in.ContactID); err != nil {
+		return ProcessorInit{}, err
+	}
 	if !in.ReplenishmentRequestID.IsZero() {
 		if in.Destination != DestTrust {
 			return ProcessorInit{}, domain.Invalid("replenishment_request_id", "links only to a trust payment")
@@ -319,6 +345,9 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 		ReplenishmentRequestID: in.ReplenishmentRequestID,
 		Status:                 "authorized", ExpiresAt: s.now().Add(lifetime), SecretHash: hex.EncodeToString(sum[:]),
 		AuthorizedBy: p.UserID,
+	}
+	if ask.On {
+		row.Autopay = &ProcessorAutopay{ClientUserID: p.UserID, CapCents: *ask.CapCents, AuthorizationText: ask.Text, AuthorizedIP: ask.IP}
 	}
 	credential := grantPrefix + string(row.ID) + "." + base64.RawURLEncoding.EncodeToString(secret)
 	capped := in.Destination == DestOperating && !in.InvoiceID.IsZero()
@@ -490,6 +519,7 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	if err != nil {
 		return Payment{}, err
 	}
+	s.autopayFromProcessor(ctx, grant, out)
 	return out, nil
 }
 
@@ -503,7 +533,12 @@ func (s *Service) UpdateProcessorPaymentStatus(ctx context.Context, p domain.Pri
 	if id != grant.PaymentID {
 		return Payment{}, domain.NotFound("payment")
 	}
-	return s.UpdatePaymentStatus(ctx, dp, id, status)
+	out, err := s.UpdatePaymentStatus(ctx, dp, id, status)
+	if err != nil {
+		return Payment{}, err
+	}
+	s.autopayFromProcessor(ctx, grant, out)
+	return out, nil
 }
 
 // authorizationView is the processor_authorization body the module receives.
@@ -528,6 +563,7 @@ func ProcessorInitView(row ProcessorInit) map[string]any {
 		"replenishment_request_id": idOrNil(row.ReplenishmentRequestID),
 		"is_pro_bono":              row.IsProBono,
 		"status":                   row.Status, "expires_at": row.ExpiresAt.UTC().Format(time.RFC3339Nano),
+		"autopay": row.Autopay != nil,
 	}
 }
 

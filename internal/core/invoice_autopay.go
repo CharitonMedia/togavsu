@@ -20,6 +20,8 @@ func (a *App) autopayRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /billing/autopay", a.autopayListPage)
 	m.HandleFunc("GET /billing/autopay/{autopay_id}", a.autopayPage)
 	m.HandleFunc("POST /billing/autopay/{autopay_id}/stop", a.autopayStopForm)
+	m.HandleFunc("POST /api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked", a.checkedAutopayChargeJSON)
+	m.HandleFunc("POST /billing/autopay/{autopay_id}/charges/{charge_id}/checked", a.autopayCheckedForm)
 }
 
 func (a *App) listAutopayJSON(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +74,22 @@ func (a *App) stopAutopayJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
+// checkedAutopayChargeJSON records that staff checked a scheduled charge a payment module
+// couldn't cancel (payment.plans.v1 not_found or outcome_unknown).
+func (a *App) checkedAutopayChargeJSON(w http.ResponseWriter, r *http.Request) {
+	p, err := a.paymentCaller(r, "payments:write")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	v, err := a.Billing.MarkAutopayChargeChecked(r.Context(), p, domain.ID(r.PathValue("autopay_id")), domain.ID(r.PathValue("charge_id")))
+	if err != nil {
+		writePaymentError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
 var autopayScreens = template.Must(template.New("autopay").Funcs(template.FuncMap{
 	"money": billing.Dollars,
 	"status": func(s string) string {
@@ -86,11 +104,12 @@ var autopayScreens = template.Must(template.New("autopay").Funcs(template.FuncMa
 <p><a href="/billing/payments">Back to payments</a></p>{{end}}
 {{define "one"}}{{with .Row}}<p>{{.ContactName}} · <a href="/practice/matters/{{.MatterID}}">{{.MatterName}}</a></p>
 <p>{{if eq .Status "active"}}Autopay is on, up to {{money .CapCents}} per invoice.{{else}}Autopay is off.{{end}}</p>
+{{if .Attention}}<p role="status" class="attention">{{.Attention}}</p>{{end}}
 <h2>What the client agreed to</h2><blockquote>{{.AuthorizationText}}</blockquote>
-<p class="meta">Agreed {{.AuthorizedAt.Format "2006-01-02 15:04 MST"}}{{if .AuthorizedIP}} from {{.AuthorizedIP}}{{end}}, with LawPay charge {{.SourceChargeID}}.</p>
+<p class="meta">Agreed {{.AuthorizedAt.Format "2006-01-02 15:04 MST"}}{{if .AuthorizedIP}} from {{.AuthorizedIP}}{{end}}, with {{.ProcessorName}} charge {{.SourceChargeID}}.</p>
 <h2>Invoice charges</h2>
-{{if .Charges}}<div class="scroll"><table><thead><tr><th>Invoice</th><th>Date</th><th class="num">Amount</th><th>Status</th><th>LawPay transaction</th></tr></thead>
-<tbody>{{range .Charges}}<tr><td data-label="Invoice"><a href="/billing/invoices/{{.InvoiceID}}">{{.InvoiceNumber}}</a></td><td data-label="Date">{{.ScheduledFor}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td><td data-label="Status">{{status .Status}}{{if .FailureReason}}: {{.FailureReason}}{{end}}</td><td data-label="LawPay transaction">{{.TransactionID}}</td></tr>{{end}}</tbody></table></div>
+{{if .Charges}}<div class="scroll"><table><thead><tr><th>Invoice</th><th>Date</th><th class="num">Amount</th><th>Status</th><th>Transaction</th></tr></thead>
+<tbody>{{range .Charges}}<tr><td data-label="Invoice"><a href="/billing/invoices/{{.InvoiceID}}">{{.InvoiceNumber}}</a></td><td data-label="Date">{{.ScheduledFor}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td><td data-label="Status">{{status .Status}}{{if .FailureReason}}: {{.FailureReason}}{{end}}{{if .Attention}}<p class="attention">{{.Attention}}</p>{{if and .AttentionCode $.CanStop}}<form method="post" action="/billing/autopay/{{.AutopayID}}/charges/{{.ID}}/checked"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button>Mark as checked</button></form>{{end}}{{end}}</td><td data-label="Transaction">{{.TransactionID}}</td></tr>{{end}}</tbody></table></div>
 {{else}}<p class="muted">No invoice has been scheduled yet.</p>{{end}}
 {{if and (eq .Status "active") $.CanStop}}<form method="post" action="/billing/autopay/{{.ID}}/stop"><input type="hidden" name="csrf" value="{{$.CSRF}}"><p>Turning off autopay cancels every charge still scheduled for it. Invoices stay open.</p><button>Turn off autopay</button></form>{{end}}
 {{end}}<p><a href="/billing/autopay?matter_id={{.Row.MatterID}}">Autopay on this matter</a> · <a href="/billing/autopay">All autopay</a></p>{{end}}
@@ -186,4 +205,17 @@ func (a *App) autopayStopForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.autopayScreen(w, r, "Autopay turned off", "stopped", v, nil)
+}
+
+func (a *App) autopayCheckedForm(w http.ResponseWriter, r *http.Request) {
+	p, err := a.autopayStaff(r, "payments:write")
+	v := autopayView{CSRF: csrfOf(r), CanStop: true}
+	if err == nil {
+		v.Row, err = a.Billing.MarkAutopayChargeChecked(r.Context(), p, domain.ID(r.PathValue("autopay_id")), domain.ID(r.PathValue("charge_id")))
+	}
+	if err != nil {
+		a.autopayScreenError(w, r, "Charge not marked as checked", err)
+		return
+	}
+	a.autopayScreen(w, r, "Autopay for "+v.Row.ContactName, "one", v, nil)
 }

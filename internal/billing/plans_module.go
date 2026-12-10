@@ -506,14 +506,6 @@ func (s *Service) RecordModulePlanEvent(ctx context.Context, module, event, even
 	return domain.Invalid("event", "use plan.authorization_finished, plan.occurrence_paid or plan.occurrence_failed")
 }
 
-// RecordModuleAutopayOccurrence records a scheduled invoice charge that a processor
-// module reports (payment.plans.v1 occurrence of kind autopay). The autopay lane (PRD 5.7)
-// fills it in; until then it refuses the event and records nothing, so the module keeps
-// the event and pushes it again later.
-func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, event, eventID string, in ModuleOccurrence) error {
-	return domain.Conflict("Togavsu doesn't record autopay charges from a payment module in this version. Nothing was recorded; push the event again later.")
-}
-
 // recordModuleEvent runs record for plan in one transaction with the event's dedupe row.
 // The plan must be recorded with module.
 func (s *Service) recordModuleEvent(ctx context.Context, module, event, eventID string, id domain.ID, record func(t *txn, plan PaymentPlan) (func(), error)) error {

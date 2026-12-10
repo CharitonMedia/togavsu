@@ -443,7 +443,7 @@ CORE_EXTENSION_EXCLUSIONS = {
     ),
     "AutopayCharge": (
         "invoice_autopay_charges",
-        "payment authorization working data (batch 3 PRD 5.7 and 5.9). One scheduled LawPay charge for an invoice; the payment it records is the target.",
+        "payment authorization working data (batch 3 PRD 5.7 and 5.9). One scheduled charge for an invoice, with LawPay or a payment module; the payment it records is the target.",
     ),
 }
 # Section 5 records that have no read or list operation of their own, so there is no read to take include=.

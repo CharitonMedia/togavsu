@@ -146,6 +146,7 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 		return nil, err
 	}
 	bh.Scopes = scopes
+	bh.ClientIP = modules.ClientIP
 	f.billH, f.bill = bh.Routes(), bh
 	return f, nil
 }

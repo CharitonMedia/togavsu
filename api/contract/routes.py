@@ -6312,16 +6312,21 @@ def _invoice_autopay(api: Contract) -> None:
     """Invoice autopay (batch 3 PRD 5.7 and 5.10). A client turns it on with the autopay box on the core pay page;
     there is no endpoint that turns it on, so neither an agent nor staff can authorize it."""
     about = (
-        " A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that LawPay charge "
-        "becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. Each invoice "
-        "then sent on the matter with a balance at or under the limit is scheduled with LawPay for its due date, or tomorrow "
-        "when the due date has passed; an invoice over the limit isn't scheduled and the client and the responsible attorney "
-        "get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is "
-        "a trust deposit on the matter, recorded once by its LawPay transaction id; with payments.autopay_apply_to_invoice on, "
-        "the system then applies it to its invoice. A failed charge is never tried again. No response holds a card number, "
-        "bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter "
-        "wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers "
-        "not_found."
+        " A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes "
+        "the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay "
+        "charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge "
+        "that module recorded as the payment's reference_number; the autopay and each charge it schedules record that "
+        "processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice "
+        "then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due "
+        "date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't "
+        "scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before "
+        "the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its "
+        "transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. A failed "
+        "charge is never tried again. While a module can't be reached, the autopay and its scheduled charges say so in "
+        "attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank "
+        "account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter "
+        "wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's "
+        "answers not_found."
     )
     access = {**WALL, "client": "own", "module_delegation": "delegated_viewer"}
     api.add(
@@ -6358,9 +6363,12 @@ def _invoice_autopay(api: Contract) -> None:
         operation_id="stop_invoice_autopay",
         summary="Turn off invoice autopay",
         description=(
-            "Turns autopay off. Every charge LawPay still holds for it is cancelled first, then the autopay is stopped with "
-            "who stopped it and when. Invoices stay open. If LawPay doesn't confirm a cancel, autopay stays on and the answer "
-            "is 502 autopay_cancel_failed; try again. Stopping an autopay that is already off returns it unchanged." + about
+            "Turns autopay off. Every charge its processor still holds for it is cancelled first, then the autopay is stopped "
+            "with who stopped it and when. Invoices stay open. A charge a payment module says already ran is left for the "
+            "module's occurrence event to record. If the processor doesn't confirm a cancel, autopay stays on and the answer "
+            "is 502 autopay_cancel_failed; try again. If a charge needs staff to check it with its module, the answer is 409 "
+            "autopay_cancel_failed, and if the autopay's module can't be reached, 409 module_unreachable; autopay stays on. "
+            "Stopping an autopay that is already off returns it unchanged." + about
         ),
         tag="Billing",
         features=["payments"],
@@ -6368,8 +6376,29 @@ def _invoice_autopay(api: Contract) -> None:
         scopes=["payments:write"],
         response="InvoiceAutopay",
         events=["invoice_autopay.stopped"],
-        extra_responses={"502": {"description": "LawPay didn't confirm a cancel. Autopay is still on."}},
+        extra_responses={"502": {"description": "The processor didn't confirm a cancel. Autopay is still on."},
+                         "409": {"description": "The autopay's payment module can't be reached, or a charge needs staff to check it with the module. Autopay is still on."}},
         extra_access=access,
+    )
+    api.add(
+        "post",
+        "/api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked",
+        operation_id="markInvoiceAutopayChargeChecked",
+        summary="Mark an autopay charge as checked",
+        description=(
+            "Records that staff checked, with its payment module, a scheduled charge the module couldn't cancel (attention_code "
+            "cancel_not_found or cancel_unknown). A charge the module didn't know is marked cancelled; a charge whose fate the "
+            "module couldn't tell stays scheduled and the invoice is compared with it again, so it may be cancelled and "
+            "scheduled anew. The module's occurrence event for the charge, when one comes, is still recorded. A charge with "
+            "nothing to check is returned unchanged. Clients can't call it." + about
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=DIRECTORY,
+        scopes=["payments:write"],
+        response="InvoiceAutopay",
+        events=["invoice_autopay.charge_checked"],
+        extra_access={**WALL, "module_delegation": "delegated_viewer"},
     )
 
 

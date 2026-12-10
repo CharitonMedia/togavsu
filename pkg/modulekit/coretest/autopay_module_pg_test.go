@@ -1,0 +1,455 @@
+package coretest_test
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
+)
+
+// Invoice autopay through a processor module that provides payment.plans.v1 (batch 3
+// PRD 5.7 and 5.8): the client ticks the box on a module portal payment, the module's
+// charge becomes the source, and each invoice is scheduled with schedule_invoice on that
+// module and recorded from its occurrence events.
+
+const moduleChargeCap = 500000
+
+// moduleAutopay has the client pay a trust deposit through the selected module with the
+// autopay box ticked, and the module record the charge. It returns the autopay id.
+func moduleAutopay(t *testing.T, c *coretest.Core, pp *coretest.PlanProcessor, charge string) string {
+	t.Helper()
+	init := c.Client.Must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": c.Open})
+	offer, _ := init.JSON["autopay"].(map[string]any)
+	if offer == nil || offer["offered"] != true || init.JSON["processor"] == "lawpay" || init.JSON["trust_account_id"] == nil {
+		t.Fatalf("no autopay box with the module: %s", init.Body)
+	}
+	before := c.Count(`SELECT count(*) FROM core.invoice_autopay`)
+	start := c.Client.Must(http.StatusCreated, "POST", "/api/v1/payments/processor-initializations", map[string]any{"processor_module_id": init.JSON["processor"],
+		"contact_id": init.JSON["contact_id"], "matter_id": c.Open, "amount_cents": 5000, "destination": "trust", "trust_account_id": init.JSON["trust_account_id"],
+		"autopay": true, "autopay_cap_cents": moduleChargeCap, "autopay_authorization_text": offer["authorization_text"]})
+	if start.JSON["autopay"] != true {
+		t.Fatalf("initialization without the box: %s", start.Body)
+	}
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay`) != before {
+		t.Fatal("autopay turned on before the module charged")
+	}
+	if r := pp.Pay(start, charge); r.Code != http.StatusCreated {
+		t.Fatalf("module payment: %d %s", r.Code, r.Body)
+	}
+	list := c.Client.Must(http.StatusOK, "GET", "/api/v1/invoice-autopay?status=active&matter_id="+c.Open, nil)
+	rows, _ := list.JSON["data"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("autopay after the module payment: %s", list.Body)
+	}
+	row := rows[0].(map[string]any)
+	if row["source_charge_id"] != charge || row["processor"] != "synthetic-plans" || row["authorization_text"] != offer["authorization_text"] {
+		t.Fatalf("autopay source: %v", row)
+	}
+	return row["id"].(string)
+}
+
+// sendModuleInvoice sends an invoice on the open matter and returns its id and balance.
+func sendModuleInvoice(t *testing.T, c *coretest.Core, increments int) (string, int64) {
+	t.Helper()
+	c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/time-entries", map[string]any{"matter_id": c.Open, "worked_on": time.Now().UTC().Format(time.DateOnly),
+		"increments": increments, "description": "Synthetic drafting", "activity_type_id": c.Activity, "billable": true, "rate_cents": 30000})
+	drafts := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": c.Open})
+	id := drafts.JSON["data"].([]any)[0].(map[string]any)["id"].(string)
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoices/"+id+"/approve", nil)
+	sent := c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoices/"+id+"/send", map[string]any{"deliver": "file"})
+	return id, int64(sent.JSON["balance_due_cents"].(float64))
+}
+
+// chargeOf is the autopay's charge with the module's scheduled id, as the core shows it.
+func chargeOf(t *testing.T, c *coretest.Core, autopay, scheduled string) map[string]any {
+	t.Helper()
+	got := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopay, nil)
+	charges, _ := got.JSON["charges"].([]any)
+	for _, raw := range charges {
+		if ch := raw.(map[string]any); ch["scheduled_id"] == scheduled {
+			return ch
+		}
+	}
+	t.Fatalf("no charge %s: %s", scheduled, got.Body)
+	return nil
+}
+
+// autopayCharge is the autopay's newest charge for invoice, as the core shows it.
+func autopayCharge(t *testing.T, c *coretest.Core, autopay, invoice string) map[string]any {
+	t.Helper()
+	got := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopay, nil)
+	charges, _ := got.JSON["charges"].([]any)
+	for _, raw := range charges {
+		if ch := raw.(map[string]any); ch["invoice_id"] == invoice {
+			return ch
+		}
+	}
+	return nil
+}
+
+func scheduleCalls(pp *coretest.PlanProcessor, op string) []coretest.PlanCall {
+	var out []coretest.PlanCall
+	for _, call := range pp.Calls() {
+		if call.Operation == op {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+// TestAutopayModuleSchedulesAndRecords: a sent invoice is scheduled on the module from the
+// source charge; a paid charge is recorded once as a trust deposit, a repeat event_id
+// records nothing, a failed one stays failed, and the client's stop cancels what is
+// still scheduled.
+func TestAutopayModuleSchedulesAndRecords(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-1")
+
+	first, balance := sendModuleInvoice(t, c, 10)
+	held := pp.ScheduledInvoices()
+	if len(held) != 1 || held[0].InvoiceID != first || held[0].AmountCents != balance || held[0].SourceChargeID != "synthetic-module-charge-1" ||
+		held[0].AutopayID != autopay || held[0].MatterID != c.Open || held[0].ScheduledFor <= time.Now().UTC().Format(time.DateOnly) {
+		t.Fatalf("scheduled on the module: %+v for %d", held, balance)
+	}
+	ch := autopayCharge(t, c, autopay, first)
+	if ch == nil || ch["status"] != "scheduled" || ch["processor"] != "synthetic-plans" || ch["scheduled_id"] != held[0].ID {
+		t.Fatalf("core's charge: %v", ch)
+	}
+	if c.Count(`SELECT count(*) FROM core.events WHERE action = 'payments.autopay_scheduled'`) != 1 {
+		t.Fatal("no payments.autopay_scheduled event")
+	}
+
+	r, ev := pp.RunScheduledInvoice(held[0].ID, true, "")
+	if r.Code != http.StatusNoContent {
+		t.Fatalf("paid event: %d %s", r.Code, r.Body)
+	}
+	tx := held[0].ID + "-tx"
+	if again := c.PushContractEvent("synthetic-plans", ev); again.Code != http.StatusNoContent {
+		t.Fatalf("repeat event: %d %s", again.Code, again.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = $1 AND source = 'synthetic-plans' AND status = 'completed' AND destination = 'trust'`, tx); n != 1 {
+		t.Fatalf("payments for the paid charge: %d", n)
+	}
+	if ch = autopayCharge(t, c, autopay, first); ch["status"] != "paid" || ch["lawpay_transaction_id"] != tx || ch["payment_id"] == nil {
+		t.Fatalf("charge after the paid event: %v", ch)
+	}
+
+	second, _ := sendModuleInvoice(t, c, 5)
+	held = pp.ScheduledInvoices()
+	if len(held) != 2 || held[1].InvoiceID != second {
+		t.Fatalf("second invoice: %+v", held)
+	}
+	if r, _ := pp.RunScheduledInvoice(held[1].ID, false, "Synthetic card expired"); r.Code != http.StatusNoContent {
+		t.Fatalf("failed event: %d %s", r.Code, r.Body)
+	}
+	ch = autopayCharge(t, c, autopay, second)
+	if ch["status"] != "failed" || !strings.Contains(ch["failure_reason"].(string), "Synthetic card expired") {
+		t.Fatalf("charge after the failed event: %v", ch)
+	}
+	inv := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoices/"+second, nil)
+	if inv.JSON["balance_due_cents"].(float64) <= 0 || c.Count(`SELECT count(*) FROM core.events WHERE action = 'payments.autopay_failed'`) != 1 {
+		t.Fatalf("failed charge: invoice %s", inv.Body)
+	}
+	// A failed charge's invoice isn't scheduled again, even when it changes.
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoices/"+second+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	if len(pp.ScheduledInvoices()) != 2 {
+		t.Fatal("a failed charge's invoice was scheduled again")
+	}
+
+	third, _ := sendModuleInvoice(t, c, 4)
+	held = pp.ScheduledInvoices()
+	if len(held) != 3 || held[2].InvoiceID != third || held[2].Status != "scheduled" {
+		t.Fatalf("third invoice: %+v", held)
+	}
+	c.Client.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil)
+	if held = pp.ScheduledInvoices(); held[2].Status != "cancelled" {
+		t.Fatalf("after stop: %+v", held)
+	}
+	if ch = autopayCharge(t, c, autopay, third); ch["status"] != "cancelled" {
+		t.Fatalf("charge after stop: %v", ch)
+	}
+	if pp.Refused() != 0 {
+		t.Fatalf("calls refused: %d", pp.Refused())
+	}
+	// No card, bank or grant text is kept outside the secret store.
+	for _, call := range pp.Calls() {
+		for k := range call.Input {
+			if strings.Contains(k, "token") || strings.Contains(k, "card") {
+				t.Fatalf("call carried %s", k)
+			}
+		}
+	}
+}
+
+// TestAutopayModuleCancelAnswers: a cancel the module can't confirm keeps the charge
+// scheduled and shows it to staff; nothing more is scheduled for the invoice until staff
+// mark it checked. already_charged leaves the charge for its event, and unknown ids are
+// refused.
+func TestAutopayModuleCancelAnswers(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-2")
+	invoice, _ := sendModuleInvoice(t, c, 10)
+	held := pp.ScheduledInvoices()
+
+	// outcome_unknown on the client's stop.
+	pp.FailNext("cancel_scheduled", "outcome_unknown")
+	stop := c.Client.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil)
+	if stop.Code != http.StatusBadGateway || stop.JSON["code"] != "autopay_cancel_failed" || !strings.Contains(stop.Body, "Autopay is still on") {
+		t.Fatalf("stop with an unclear cancel: %d %s", stop.Code, stop.Body)
+	}
+	ch := autopayCharge(t, c, autopay, invoice)
+	if ch["status"] != "scheduled" || ch["attention_code"] != "cancel_unknown" || !strings.Contains(ch["attention"].(string), "couldn't say whether this charge ran") {
+		t.Fatalf("charge after an unclear cancel: %v", ch)
+	}
+	if got := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopay, nil); got.JSON["status"] != "active" {
+		t.Fatalf("autopay after an unclear cancel: %s", got.Body)
+	}
+	// The invoice changes; nothing more is scheduled while staff need to check.
+	calls := len(pp.Calls())
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoices/"+invoice+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	if len(pp.Calls()) != calls {
+		t.Fatal("the core called the module for a charge staff need to check")
+	}
+	// The page shows it, and the client can't mark it checked.
+	if page := c.Attorney.Must(http.StatusOK, "GET", "/billing/autopay/"+autopay, nil); !strings.Contains(page.Body, "Mark as checked") {
+		t.Fatal("the autopay page has no Mark as checked")
+	}
+	checked := "/api/v1/invoice-autopay/" + autopay + "/charges/" + ch["id"].(string) + "/checked"
+	if r := c.Client.Do("POST", checked, nil); r.Code < 400 {
+		t.Fatalf("client marked a charge checked: %d", r.Code)
+	}
+	// Staff check it: the charge stays with the module and is compared with the invoice,
+	// which changed, so it is cancelled and scheduled again for the new balance.
+	got := c.Attorney.Must(http.StatusOK, "POST", checked, nil)
+	if c.Count(`SELECT count(*) FROM core.events WHERE action = 'invoice_autopay.charge_checked'`) != 1 {
+		t.Fatalf("no checked event: %s", got.Body)
+	}
+	held = pp.ScheduledInvoices()
+	if len(held) != 2 || held[0].Status != "cancelled" || held[1].Status != "scheduled" || held[1].AmountCents != held[0].AmountCents-100 {
+		t.Fatalf("after the check: %+v", held)
+	}
+
+	// not_found: the module lost the charge. It stays scheduled for staff to check, and a
+	// second stop doesn't ask the module again.
+	lost := held[1].ID
+	pp.DropScheduledInvoice(lost)
+	if stop = c.Client.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil); stop.Code != http.StatusBadGateway {
+		t.Fatalf("stop with a lost charge: %d %s", stop.Code, stop.Body)
+	}
+	ch = chargeOf(t, c, autopay, lost)
+	if ch["status"] != "scheduled" || ch["attention_code"] != "cancel_not_found" || !strings.Contains(ch["attention"].(string), "didn't know this charge") {
+		t.Fatalf("charge after not_found: %v", ch)
+	}
+	calls = len(pp.Calls())
+	if stop = c.Client.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil); stop.Code != http.StatusConflict || len(pp.Calls()) != calls {
+		t.Fatalf("second stop: %d %s", stop.Code, stop.Body)
+	}
+	got = c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopay+"/charges/"+ch["id"].(string)+"/checked", nil)
+	if ch = chargeOf(t, c, autopay, lost); ch["status"] != "cancelled" || ch["attention_code"] != nil {
+		t.Fatalf("lost charge after the check: %v", ch)
+	}
+	// Checked, the invoice gets a new schedule; the client's stop then cancels it.
+	held = pp.ScheduledInvoices()
+	if len(held) != 2 || held[1].Status != "scheduled" || held[1].ID == lost {
+		t.Fatalf("after the second check: %+v", held)
+	}
+	c.Client.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil)
+
+	// already_charged: the module ran the charge before the cancel came, so the stop
+	// leaves it for the event, which records it.
+	autopay = moduleAutopay(t, c, pp, "synthetic-module-charge-3")
+	next, _ := sendModuleInvoice(t, c, 3)
+	held = pp.ScheduledInvoices()
+	last := held[len(held)-1]
+	if last.InvoiceID != next {
+		t.Fatalf("next invoice: %+v", held)
+	}
+	pp.FailNext("cancel_scheduled", "already_charged")
+	c.Client.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil)
+	if ch = autopayCharge(t, c, autopay, next); ch["status"] != "scheduled" {
+		t.Fatalf("already charged after stop: %v", ch)
+	}
+	if r, _ := pp.RunScheduledInvoice(last.ID, true, ""); r.Code != http.StatusNoContent {
+		t.Fatalf("event after already_charged: %d %s", r.Code, r.Body)
+	}
+	if ch = autopayCharge(t, c, autopay, next); ch["status"] != "paid" {
+		t.Fatalf("already charged after its event: %v", ch)
+	}
+
+	// Unknown ids answer not_found and record nothing.
+	if r, _ := pp.PushEvent("plan.occurrence_paid", map[string]any{"kind": "autopay", "plan_id": nil, "recurring_id": nil, "autopay_id": autopay, "invoice_id": next,
+		"scheduled_id": "synthetic-unknown", "provider_occurrence_id": "occ-unknown", "due_on": last.ScheduledFor, "amount_cents": 100, "attempts": 1,
+		"transaction_id": "synthetic-unknown-tx", "paid_at": time.Now().UTC().Format(time.RFC3339)}); r.Code != http.StatusNotFound {
+		t.Fatalf("unknown scheduled id: %d %s", r.Code, r.Body)
+	}
+	if r := c.Attorney.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/charges/synthetic-unknown/checked", nil); r.Code != http.StatusNotFound {
+		t.Fatalf("unknown charge checked: %d %s", r.Code, r.Body)
+	}
+	if c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'synthetic-unknown-tx'`) != 0 {
+		t.Fatal("an unknown charge was recorded")
+	}
+}
+
+// TestAutopayModuleStaysWithItsModule: a lost schedule_invoice answer is sent again with
+// the same request_id to the autopay's module, even after payments.processor changes; a
+// push from another module is refused; and when the module loses its setup the autopay
+// says so, refuses changes, schedules nothing and treats nothing as cancelled.
+func TestAutopayModuleStaysWithItsModule(t *testing.T) {
+	c, first := planModuleFixture(t)
+	autopay := moduleAutopay(t, c, first, "synthetic-module-charge-4")
+
+	// The module can't answer while the invoice is sent, so the call waits.
+	first.SetUnavailable("schedule_invoice", true)
+	invoice, _ := sendModuleInvoice(t, c, 10)
+	if autopayCharge(t, c, autopay, invoice) != nil || len(first.ScheduledInvoices()) != 0 || len(scheduleCalls(first, "schedule_invoice")) == 0 {
+		t.Fatal("an unanswered call was recorded, or never sent")
+	}
+	// payments.processor changes while the call waits.
+	second := installPlanProcessor(t, c, "synthetic-plans-two")
+	c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "synthetic-plans-two"})
+	first.SetUnavailable("schedule_invoice", false)
+	// The timed retry sends the same request_id to the autopay's module and records the
+	// charge with it.
+	c.PollAutopay()
+	calls := scheduleCalls(first, "schedule_invoice")
+	for _, call := range calls {
+		if call.RequestID != calls[0].RequestID {
+			t.Fatalf("a retry used a new request_id: %+v", calls)
+		}
+	}
+	if len(calls) < 2 || len(second.Calls()) != 0 || len(first.ScheduledInvoices()) != 1 {
+		t.Fatalf("schedule calls: %+v, second module %d", calls, len(second.Calls()))
+	}
+	// A lost answer is sent again with the same request_id too, and the module's event
+	// for the charge is recorded.
+	held := first.ScheduledInvoices()[0]
+	if ch := autopayCharge(t, c, autopay, invoice); ch == nil || ch["status"] != "scheduled" || ch["processor"] != "synthetic-plans" || ch["scheduled_id"] != held.ID {
+		t.Fatalf("charge after the retry: %v", ch)
+	}
+	if r, _ := first.RunScheduledInvoice(held.ID, true, ""); r.Code != http.StatusNoContent {
+		t.Fatalf("paid event: %d %s", r.Code, r.Body)
+	}
+	if ch := autopayCharge(t, c, autopay, invoice); ch["status"] != "paid" {
+		t.Fatalf("charge after its event: %v", ch)
+	}
+
+	// New invoices still go to the autopay's module, not the selected one.
+	next, _ := sendModuleInvoice(t, c, 5)
+	if got := first.ScheduledInvoices(); len(got) != 2 || got[1].InvoiceID != next || len(second.Calls()) != 0 {
+		t.Fatalf("after the setting changed: %+v", got)
+	}
+	nextID := first.ScheduledInvoices()[1].ID
+	// The selected module can't report on a charge scheduled with the first.
+	if r, _ := second.PushEvent("plan.occurrence_paid", map[string]any{"kind": "autopay", "plan_id": nil, "recurring_id": nil, "autopay_id": autopay, "invoice_id": next,
+		"scheduled_id": nextID, "provider_occurrence_id": "second-occ", "due_on": time.Now().UTC().Format(time.DateOnly), "amount_cents": 100, "attempts": 1,
+		"transaction_id": "second-tx", "paid_at": time.Now().UTC().Format(time.RFC3339)}); r.Code != http.StatusForbidden {
+		t.Fatalf("push from the other module: %d %s", r.Code, r.Body)
+	}
+	if c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'second-tx'`) != 0 {
+		t.Fatal("the other module's push was recorded")
+	}
+
+	// The first module loses its setup.
+	c.Admin.Must(http.StatusOK, "POST", "/api/v1/modules/synthetic-plans/disable", nil)
+	got := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopay, nil)
+	if got.JSON["status"] != "active" || !strings.Contains(got.JSON["attention"].(string), "payment module, synthetic-plans, can't be reached") {
+		t.Fatalf("autopay with an unreachable module: %s", got.Body)
+	}
+	if ch := autopayCharge(t, c, autopay, next); ch["status"] != "scheduled" || !strings.Contains(ch["attention"].(string), "can't be reached") {
+		t.Fatalf("charge with an unreachable module: %v", ch)
+	}
+	if !strings.Contains(c.Attorney.Must(http.StatusOK, "GET", "/billing/autopay/"+autopay, nil).Body, "synthetic-plans, can&#39;t be reached") {
+		t.Fatal("the autopay page doesn't say the module can't be reached")
+	}
+	before := len(first.Calls())
+	stop := c.Client.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil)
+	if stop.Code != http.StatusConflict || stop.JSON["code"] != "module_unreachable" || len(first.Calls()) != before {
+		t.Fatalf("stop with an unreachable module: %d %s", stop.Code, stop.Body)
+	}
+	sendModuleInvoice(t, c, 3)
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoices/"+next+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	if len(first.Calls()) != before || len(second.Calls()) != 0 {
+		t.Fatal("the core called a module for an autopay whose module can't be reached")
+	}
+	if ch := autopayCharge(t, c, autopay, next); ch["status"] != "scheduled" {
+		t.Fatalf("an unreachable module's charge was treated as cancelled: %v", ch)
+	}
+	// A new autopay on the selected module can't replace this one until it is reachable.
+	init := c.Client.Must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": c.Open})
+	offer, _ := init.JSON["autopay"].(map[string]any)
+	if offer == nil || offer["offered"] != true {
+		t.Fatalf("no box with the second module: %s", init.Body)
+	}
+	r := c.Client.Do("POST", "/api/v1/payments/processor-initializations", map[string]any{"processor_module_id": "synthetic-plans-two", "contact_id": init.JSON["contact_id"],
+		"matter_id": c.Open, "amount_cents": 5000, "destination": "trust", "trust_account_id": init.JSON["trust_account_id"],
+		"autopay": true, "autopay_cap_cents": moduleChargeCap, "autopay_authorization_text": offer["authorization_text"]})
+	if r.Code != http.StatusConflict || r.JSON["code"] != "module_unreachable" {
+		t.Fatalf("replacing an autopay whose module can't be reached: %d %s", r.Code, r.Body)
+	}
+	// A push while the module lacks its setup is refused; once it's back, the retry of the
+	// same event is recorded.
+	push, ev := first.RunScheduledInvoice(nextID, true, "")
+	if push.Code == http.StatusNoContent || c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = $1`, nextID+"-tx") != 0 {
+		t.Fatalf("push without the setup: %d %s", push.Code, push.Body)
+	}
+	c.Admin.Must(http.StatusOK, "POST", "/api/v1/modules/synthetic-plans/enable", nil)
+	if again := c.PushContractEvent("synthetic-plans", ev); again.Code != http.StatusNoContent {
+		t.Fatalf("retried push: %d %s", again.Code, again.Body)
+	}
+	if ch := autopayCharge(t, c, autopay, next); ch["status"] != "paid" {
+		t.Fatalf("charge after the retried push: %v", ch)
+	}
+}
+
+// TestAutopayModuleWalls: only the client in their own session can tick the box, walls
+// apply to reads and the checked action, and a module without the setup can't push.
+func TestAutopayModuleWalls(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	init := c.Client.Must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": c.Open})
+	offer, _ := init.JSON["autopay"].(map[string]any)
+	body := map[string]any{"processor_module_id": "synthetic-plans", "contact_id": c.ClientContact, "matter_id": c.Open, "amount_cents": 5000, "destination": "trust",
+		"trust_account_id": init.JSON["trust_account_id"], "autopay": true, "autopay_cap_cents": moduleChargeCap, "autopay_authorization_text": offer["authorization_text"]}
+	if r := c.Attorney.Do("POST", "/api/v1/payments/processor-initializations", body); r.Code != http.StatusForbidden {
+		t.Fatalf("staff ticked the box: %d %s", r.Code, r.Body)
+	}
+	agent := c.AgentToken(coretest.Attorney, "payments:write", "trust:write")
+	if r := agent.Do("POST", "/api/v1/payments/processor-initializations", body); r.Code != http.StatusForbidden {
+		t.Fatalf("agent ticked the box: %d %s", r.Code, r.Body)
+	}
+	body["autopay_authorization_text"] = "Synthetic other words"
+	if r := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body); r.Code != http.StatusConflict || r.JSON["code"] != "autopay_terms_changed" {
+		t.Fatalf("changed words: %d %s", r.Code, r.Body)
+	}
+	if c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'processor_initialization'`) != 0 {
+		t.Fatal("a refused box authorized the processor")
+	}
+
+	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-5")
+	invoice, _ := sendModuleInvoice(t, c, 10)
+	pp.FailNext("cancel_scheduled", "outcome_unknown")
+	c.Client.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil)
+	ch := autopayCharge(t, c, autopay, invoice)
+	c.Wall(c.Open, c.Attorney, c.Client)
+	if r := c.Staff.Do("GET", "/api/v1/invoice-autopay/"+autopay, nil); r.Code != http.StatusNotFound {
+		t.Fatalf("staff outside the wall read: %d", r.Code)
+	}
+	if r := c.Staff.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/charges/"+ch["id"].(string)+"/checked", nil); r.Code != http.StatusNotFound {
+		t.Fatalf("staff outside the wall marked checked: %d %s", r.Code, r.Body)
+	}
+	c.Handle("synthetic-not-plans", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	install2d(t, c, "synthetic-not-plans", []string{"contracts:provide", "payments:write"}, "")
+	held := pp.ScheduledInvoices()[0]
+	if r := c.ModuleClient("synthetic-not-plans").Do("POST", "/api/v1/modules/contracts/payment.plans.v1/events", map[string]any{"contract": "payment.plans.v1", "event": "plan.occurrence_paid",
+		"event_id": "01900000-0000-7000-8000-000000000002", "occurred_at": time.Now().UTC().Format(time.RFC3339), "data": map[string]any{"kind": "autopay", "plan_id": nil, "recurring_id": nil,
+			"autopay_id": autopay, "invoice_id": invoice, "scheduled_id": held.ID, "provider_occurrence_id": "x", "due_on": held.ScheduledFor, "amount_cents": held.AmountCents,
+			"attempts": 1, "transaction_id": "synthetic-not-plans-tx", "paid_at": time.Now().UTC().Format(time.RFC3339)}}); r.Code != http.StatusForbidden {
+		t.Fatalf("push from a module without the setup: %d %s", r.Code, r.Body)
+	}
+	if c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'synthetic-not-plans-tx'`) != 0 {
+		t.Fatal("a push from a module without the setup was recorded")
+	}
+	// Inside the wall, the attorney marks it checked.
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopay+"/charges/"+ch["id"].(string)+"/checked", nil)
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -19,10 +20,11 @@ import (
 
 // Invoice autopay (batch 3 PRD 5.7). A client who pays on a matter in the portal can tick
 // the autopay box; that charge becomes the source, and each invoice the core then sends on
-// the matter is scheduled with LawPay's ScheduleFromCharge for its due date, when its
-// balance is at or under the client's cap. LawPay keeps the card or bank token; Togavsu
-// keeps the charge id, the cap and the words the client agreed to. Togavsu never retries
-// a charge.
+// the matter is scheduled for its due date from the source charge, when its balance is at
+// or under the client's cap: with LawPay's ScheduleFromCharge, or with schedule_invoice on
+// the payment.plans.v1 module that made the source charge (PRD 5.8, autopay_module.go).
+// The processor keeps the card or bank token; Togavsu keeps the charge id, the cap and the
+// words the client agreed to. Togavsu never retries a charge.
 
 // Events the autopay work emits on the module bus (CORE-41). They carry the charge id,
 // which the core turns into ids and an amount for modules; never card or bank details.
@@ -31,6 +33,9 @@ const (
 	EventAutopayFailed    = "payments.autopay_failed"
 	// EventAutopayStopped is the stop endpoint's own event.
 	EventAutopayStopped = "invoice_autopay.stopped"
+	// EventAutopayChargeChecked is the checked endpoint's own event: staff checked a charge
+	// a payment module couldn't cancel.
+	EventAutopayChargeChecked = "invoice_autopay.charge_checked"
 	// AutopayChargeRecord is the record type of those events.
 	AutopayChargeRecord = "invoice_autopay_charge"
 )
@@ -64,14 +69,17 @@ func inAutopay(ctx context.Context) bool { return ctx.Value(autopayKey{}) != nil
 
 func (s *Service) autopayOn() bool { return s.autopayDB != nil }
 
-// Offer reports whether the pay page shows the autopay box now. Only built-in LawPay
-// offers autopay. payment.plans.v1 covers plans only and reserves schedule_invoice and
-// cancel_scheduled, so with a processor module autopay isn't offered and the core never
-// asks a module to schedule or cancel an invoice charge.
+// autopayOffer reports whether the pay page shows the autopay box now: with built-in
+// LawPay, or with a processor module that has its payment.plans.v1 setup (PRD 5.8).
+// Without that setup a module gets no autopay and no autopay box shows.
 func (s *Service) autopayOffer(ctx context.Context) AutopayOffer {
+	return s.autopayOfferFor(ctx, s.setting(ctx, "payments.processor"))
+}
+
+func (s *Service) autopayOfferFor(ctx context.Context, processor string) AutopayOffer {
 	out := AutopayOffer{DefaultCapCents: domain.Cents(s.settingInt(ctx, "payments.autopay_default_cap_cents")),
 		AuthorizationText: s.autopayText(ctx)}
-	out.Offered = s.autopayOn() && s.setting(ctx, "payments.autopay_enabled") == "true" && s.setting(ctx, "payments.processor") == BuiltinLawPay
+	out.Offered = s.autopayOn() && s.setting(ctx, "payments.autopay_enabled") == "true" && s.autopayProcessorReady(ctx, processor)
 	return out
 }
 
@@ -79,17 +87,30 @@ func (s *Service) autopayText(ctx context.Context) string {
 	return strings.ReplaceAll(s.setting(ctx, "payments.autopay_authorization_text"), "{firm_name}", s.setting(ctx, "firm.name"))
 }
 
-// errAutopayModule refuses autopay while a processor module takes payments. Autopay is
-// offered only with built-in LawPay (payment.plans.v1 covers plans only).
+// errAutopayModule refuses autopay with a processor module that lacks its
+// payment.plans.v1 setup.
 func errAutopayModule() error {
-	return &PaymentError{Message: "Autopay works only when the firm takes payments with LawPay, and this firm uses a payment module. No charge was made. Untick the autopay box and pay again.", Code: "autopay_unavailable", HTTPStatus: http.StatusConflict}
+	return &PaymentError{Message: "The firm's payment module doesn't support autopay, so no charge was made. Untick the autopay box and pay again.", Code: "autopay_unavailable", HTTPStatus: http.StatusConflict}
+}
+
+// autopayAsk is the pay page's autopay box as a pay request carries it.
+type autopayAsk struct {
+	On       bool
+	CapCents *domain.Cents
+	Text     string
+	IP       string
+}
+
+func (in PayInput) autopayAsk() autopayAsk {
+	return autopayAsk{On: in.Autopay, CapCents: in.AutopayCapCents, Text: in.AutopayAuthorizationText, IP: in.ClientIP}
 }
 
 // checkAutopayInput runs before the charge, so a pay request whose autopay part can't be
-// kept charges nothing.
-func (s *Service) checkAutopayInput(ctx context.Context, p domain.Principal, in PayInput) error {
-	if !in.Autopay {
-		if in.AutopayCapCents != nil || in.AutopayAuthorizationText != "" {
+// kept charges nothing. processor is the one that will make the charge: built-in LawPay
+// or the selected processor module.
+func (s *Service) checkAutopayInput(ctx context.Context, p domain.Principal, in autopayAsk, processor string, matter, contact domain.ID) error {
+	if !in.On {
+		if in.CapCents != nil || in.Text != "" {
 			return domain.Invalid("autopay", "Tick the autopay box to set an autopay limit, or leave the limit out.")
 		}
 		return nil
@@ -99,36 +120,55 @@ func (s *Service) checkAutopayInput(ctx context.Context, p domain.Principal, in 
 	if !ClientOnly(p) || p.SessionID.IsZero() || !p.TokenID.IsZero() || p.ModuleID != "" {
 		return domain.Forbidden("Only the client can turn on autopay, from the pay page in their portal. No charge was made.")
 	}
-	if s.setting(ctx, "payments.processor") != BuiltinLawPay {
+	if processor != BuiltinLawPay && !s.autopayProcessorReady(ctx, processor) {
 		return errAutopayModule()
 	}
-	if !s.autopayOffer(ctx).Offered {
+	if !s.autopayOfferFor(ctx, processor).Offered {
 		return &PaymentError{Message: "Autopay isn't offered right now, so no charge was made. Untick the autopay box and pay again.", Code: "autopay_unavailable", HTTPStatus: http.StatusConflict}
 	}
-	if in.AutopayCapCents == nil || *in.AutopayCapCents <= noCents {
+	if in.CapCents == nil || *in.CapCents <= noCents {
 		return domain.Invalid("autopay_cap_cents", "Enter an autopay limit per invoice, or untick the autopay box. No charge was made.")
 	}
-	if in.AutopayAuthorizationText != s.autopayText(ctx) {
+	if in.Text != s.autopayText(ctx) {
 		return &PaymentError{Message: "The autopay terms changed after this page opened, so no charge was made. Reload the page, read the new terms and pay again.", Code: "autopay_terms_changed", HTTPStatus: http.StatusConflict}
 	}
+	// The autopay this one replaces must be reachable, so its scheduled charges can move.
+	olds, err := s.queryAutopay(ctx, `WHERE matter_id = $1 AND contact_id = $2 AND status = 'active'`, matter, contact)
+	if err != nil {
+		return err
+	}
+	for _, old := range olds {
+		if !s.autopayProcessorReady(ctx, old.Processor) {
+			return &PaymentError{Message: autopayUnreachable(s.autopayProcessorName(ctx, old.Processor)) + " Your current autopay can't be changed until then, so no charge was made. Untick the autopay box to pay without it.",
+				Code: "module_unreachable", HTTPStatus: http.StatusConflict}
+		}
+	}
 	return nil
+}
+
+// autopaySource is the charge a new autopay is given on: the processor that made it, its
+// own id for the charge, and the payment it recorded.
+type autopaySource struct {
+	Processor string
+	ChargeID  string
+	PaymentID domain.ID
 }
 
 // turnOnAutopay stores the authorization with the charge it was given on. An earlier
 // autopay for the same client and matter stops, and its scheduled charges move to the new
 // source. It runs after the payment is recorded; a failure here leaves the payment as it
-// is and comes back as a note.
-func (s *Service) turnOnAutopay(ctx context.Context, p domain.Principal, in PayInput, contact, matter domain.ID, res PayResult) (domain.ID, error) {
+// is and comes back as a note. client is the client user who ticked the box.
+func (s *Service) turnOnAutopay(ctx context.Context, client domain.ID, in autopayAsk, contact, matter domain.ID, src autopaySource) (domain.ID, error) {
 	actor := domain.SystemPrincipal()
-	actor.UserID = p.UserID
+	actor.UserID = client
 	now := s.now()
 	id, err := s.d.NewID()
 	if err != nil {
 		return "", err
 	}
-	row := InvoiceAutopay{ID: id, MatterID: matter, ContactID: contact, ClientUserID: p.UserID, SourceChargeID: res.TransactionID,
-		SourcePaymentID: res.PaymentID, CapCents: *in.AutopayCapCents, AuthorizationText: in.AutopayAuthorizationText,
-		AuthorizedAt: now, AuthorizedIP: in.ClientIP, Status: AutopayActive, CreatedAt: now, UpdatedAt: now}
+	row := InvoiceAutopay{ID: id, MatterID: matter, ContactID: contact, ClientUserID: client, SourceChargeID: src.ChargeID,
+		SourcePaymentID: src.PaymentID, Processor: processorOf(src.Processor), CapCents: *in.CapCents, AuthorizationText: in.Text,
+		AuthorizedAt: now, AuthorizedIP: in.IP, Status: AutopayActive, CreatedAt: now, UpdatedAt: now}
 	replaced := false
 	err = s.write(context.WithValue(ctx, autopayKey{}, true), actor, func(t *txn) error {
 		olds, err := s.queryAutopay(t.ctx, `WHERE matter_id = $1 AND contact_id = $2 AND status = 'active' FOR UPDATE`, matter, contact)
@@ -137,7 +177,7 @@ func (s *Service) turnOnAutopay(ctx context.Context, p domain.Principal, in PayI
 		}
 		for _, old := range olds {
 			before := old
-			old.Status, old.StoppedAt, old.StoppedBy, old.UpdatedAt = AutopayStopped, &now, p.UserID, now
+			old.Status, old.StoppedAt, old.StoppedBy, old.UpdatedAt = AutopayStopped, &now, client, now
 			if err := s.updateAutopay(t.ctx, old); err != nil {
 				return err
 			}
@@ -149,7 +189,7 @@ func (s *Service) turnOnAutopay(ctx context.Context, p domain.Principal, in PayI
 		if err := s.insertAutopay(t.ctx, row); err != nil {
 			return err
 		}
-		return t.created("invoice_autopay", id, autopayAudit(row), "Client turned on invoice autopay with LawPay charge "+res.TransactionID)
+		return t.created("invoice_autopay", id, autopayAudit(row), "Client turned on invoice autopay with "+s.autopayProcessorName(ctx, row.Processor)+" charge "+src.ChargeID)
 	})
 	if err != nil {
 		return "", err
@@ -162,12 +202,12 @@ func (s *Service) turnOnAutopay(ctx context.Context, p domain.Principal, in PayI
 
 // autopayAudit is the audit view of an autopay: everything but the display names.
 func autopayAudit(a InvoiceAutopay) InvoiceAutopay {
-	a.MatterName, a.ContactName, a.Charges = "", "", nil
+	a.MatterName, a.ContactName, a.ProcessorName, a.Attention, a.Charges = "", "", "", "", nil
 	return a
 }
 
 func chargeAudit(c AutopayCharge) AutopayCharge {
-	c.InvoiceNumber = ""
+	c.InvoiceNumber, c.Attention = "", ""
 	return c
 }
 
@@ -211,20 +251,43 @@ func (s *Service) syncMatter(ctx context.Context, matter domain.ID) {
 	}
 }
 
-// syncInvoice compares what LawPay should hold for the invoice with the charge it holds.
-// sent is true when the invoice was just sent: only a send schedules a new charge. A
-// charge whose date has come is left to the poll, since LawPay may be charging it.
-// With a processor module nothing new is scheduled and no over-limit email goes out, but
-// a charge LawPay already holds still follows its invoice: it is kept while it matches
-// and cancelled when the invoice is paid, voided, written off or changes.
+// syncInvoice compares what the processor should hold for the invoice with the charge it
+// holds. sent is true when the invoice was just sent: only a send schedules a new charge.
+// A charge whose date has come is left alone, since the processor may be charging it.
+// Each charge stays with the processor recorded on it and each new one goes to the
+// autopay's recorded processor, whatever payments.processor says now. A processor module
+// that lost its payment.plans.v1 setup gets no call: its charge stays as it is and nothing
+// new is scheduled for its autopay. A charge staff need to check holds the invoice until
+// they mark it checked.
 func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) error {
-	lawpay := s.setting(ctx, "payments.processor") == BuiltinLawPay
+	if err := s.retryScheduleCall(ctx, id); err != nil {
+		return err
+	}
 	cur, err := s.scheduledCharge(ctx, id)
-	if err != nil || cur == nil && (!sent || !lawpay) {
+	if err != nil || cur == nil && !sent {
 		return err
 	}
 	today := s.today(ctx)
-	if cur != nil && cur.ScheduledFor <= today {
+	if cur != nil {
+		waiting, err := s.cancelWaiting(ctx, *cur)
+		if err != nil {
+			return err
+		}
+		if waiting {
+			// A cancel that got no answer is sent again first; the invoice is then
+			// compared as if it had no charge.
+			err := s.cancelCharge(ctx, *cur, "Autopay cancel sent again")
+			if err != nil && !errors.Is(err, errAutopayAlreadyCharged) {
+				return err
+			}
+			// The invoice had a charge, so it was sent and may get a new schedule.
+			sent = true
+			if cur, err = s.scheduledCharge(ctx, id); err != nil {
+				return err
+			}
+		}
+	}
+	if cur != nil && (cur.ScheduledFor <= today || cur.AttentionCode != "") {
 		return nil
 	}
 	inv, err := s.invoice(ctx, id)
@@ -238,13 +301,13 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 		}
 	}
 	if ap != nil && cur == nil {
-		// A new schedule needs autopay still offered, and never repeats a charge that was
-		// already paid or failed for this invoice.
+		// A new schedule needs autopay still offered and its processor reachable, and never
+		// repeats a charge that was already paid or failed for this invoice.
 		done, err := s.queryCharges(ctx, `WHERE invoice_id = $1 AND status IN ('paid', 'failed')`, id)
 		if err != nil {
 			return err
 		}
-		if len(done) > 0 || s.setting(ctx, "payments.autopay_enabled") != "true" {
+		if len(done) > 0 || s.setting(ctx, "payments.autopay_enabled") != "true" || !s.autopayProcessorReady(ctx, ap.Processor) {
 			ap = nil
 		}
 	}
@@ -257,12 +320,17 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 		if ap != nil && !over && cur.AutopayID == ap.ID && cur.AmountCents == inv.BalanceDueCents && cur.ScheduledFor == start {
 			return nil
 		}
-		if err := s.cancelCharge(ctx, *cur, "Invoice "+inv.Number+" changed before its autopay date"); err != nil {
+		err := s.cancelCharge(ctx, *cur, "Invoice "+inv.Number+" changed before its autopay date")
+		if errors.Is(err, errAutopayAlreadyCharged) {
+			// The processor already ran it; its occurrence event records the payment.
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-	}
-	if !lawpay {
-		return nil
+		if ap != nil && !s.autopayProcessorReady(ctx, ap.Processor) {
+			return nil
+		}
 	}
 	if over {
 		s.overLimitEmail(ctx, *ap, inv)
@@ -287,6 +355,9 @@ func (s *Service) autopayGateway(ctx context.Context) (adapters.LawPay, lawPaySe
 // the amount and the date, so asking again after an unclear answer makes no second
 // charge.
 func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Invoice, start string) error {
+	if processorOf(ap.Processor) != BuiltinLawPay {
+		return s.scheduleOnModule(ctx, ap, inv, start)
+	}
 	g, _, err := s.autopayGateway(ctx)
 	if err != nil {
 		return err
@@ -310,8 +381,8 @@ func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Inv
 	if err != nil {
 		return err
 	}
-	row := AutopayCharge{ID: id, AutopayID: ap.ID, InvoiceID: inv.ID, MatterID: inv.MatterID, ScheduledID: rec.ID, AmountCents: inv.BalanceDueCents,
-		ScheduledFor: start, Status: AutopayChargeScheduled, CreatedAt: now, UpdatedAt: now}
+	row := AutopayCharge{ID: id, AutopayID: ap.ID, InvoiceID: inv.ID, MatterID: inv.MatterID, ScheduledID: rec.ID, Processor: BuiltinLawPay,
+		AmountCents: inv.BalanceDueCents, ScheduledFor: start, Status: AutopayChargeScheduled, CreatedAt: now, UpdatedAt: now}
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 		if err := s.insertCharge(t.ctx, row); err != nil {
 			return err
@@ -332,9 +403,13 @@ func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Inv
 	return nil
 }
 
-// cancelCharge cancels a scheduled charge at LawPay and marks it cancelled. A charge
-// LawPay already ran is left for the poll to record.
+// cancelCharge cancels a scheduled charge with the processor recorded on it and marks it
+// cancelled. A charge LawPay already ran is left for the poll to record; a module's
+// already_charged answer is errAutopayAlreadyCharged, left for its occurrence event.
 func (s *Service) cancelCharge(ctx context.Context, c AutopayCharge, reason string) error {
+	if processorOf(c.Processor) != BuiltinLawPay {
+		return s.cancelOnModuleCharge(ctx, c, reason)
+	}
 	g, _, err := s.autopayGateway(ctx)
 	if err != nil {
 		return err
@@ -365,10 +440,11 @@ func autopayKeyFor(parts ...string) string {
 	return "autopay-" + hex.EncodeToString(sum[:])
 }
 
-// PollAutopayIfDue reads the scheduled charges whose date has come (or comes tomorrow,
-// in case LawPay's day starts before the firm's) from LawPay, paced by
-// payments.plan_poll_minutes (PRD 5.6). The core's minute tick calls it. The payment plan
-// work registers that setting; until it is in the registry, each tick reads.
+// PollAutopayIfDue reads the LawPay charges whose date has come (or comes tomorrow, in
+// case LawPay's day starts before the firm's) from LawPay, paced by
+// payments.plan_poll_minutes (PRD 5.6), and sends again any call to a payment module that
+// got no answer, with its same request_id. The core's minute tick calls it. Until
+// payments.plan_poll_minutes is in the registry, each tick reads.
 func (s *Service) PollAutopayIfDue(ctx context.Context) error {
 	if !s.autopayOn() {
 		return nil
@@ -384,14 +460,24 @@ func (s *Service) PollAutopayIfDue(ctx context.Context) error {
 		return nil
 	}
 	by := addDays(s.today(ctx), autopayOne)
-	return s.pollCharges(ctx, func(c AutopayCharge) bool { return c.ScheduledFor <= by })
+	err := s.pollCharges(ctx, func(c AutopayCharge) bool { return c.ScheduledFor <= by })
+	if rerr := s.retryModuleCalls(ctx); err == nil {
+		err = rerr
+	}
+	return err
 }
 
-// PollAutopay reads every scheduled charge's occurrences from LawPay and records what it
-// finds: a paid charge once, keyed by its transaction id, and a failed one once. Money is
-// written only from what the LawPay API returns.
+// PollAutopay reads every scheduled LawPay charge's occurrences from LawPay and records
+// what it finds: a paid charge once, keyed by its transaction id, and a failed one once.
+// Money is written only from what the LawPay API returns. A payment module reports its
+// own charges with events instead; PollAutopay sends again any call to a module that got
+// no answer.
 func (s *Service) PollAutopay(ctx context.Context) error {
-	return s.pollCharges(ctx, func(AutopayCharge) bool { return true })
+	err := s.pollCharges(ctx, func(AutopayCharge) bool { return true })
+	if rerr := s.retryModuleCalls(ctx); err == nil {
+		err = rerr
+	}
+	return err
 }
 
 // A charge LawPay already holds is read and recorded whatever payments.processor says
@@ -403,7 +489,7 @@ func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	s.autopayMu.Lock()
 	defer s.autopayMu.Unlock()
-	rows, err := s.queryCharges(ctx, `WHERE status = 'scheduled' ORDER BY scheduled_for, id`)
+	rows, err := s.queryCharges(ctx, `WHERE status = 'scheduled' AND processor = $1 ORDER BY scheduled_for, id`, BuiltinLawPay)
 	if err != nil {
 		return err
 	}
@@ -433,7 +519,11 @@ func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool
 					keep(s.recordAutopayPaid(ctx, c, o, st))
 				}
 			case adapters.OccurrenceFailed:
-				keep(s.recordAutopayFailed(ctx, c, o))
+				reason := fmt.Sprintf("LawPay reported the charge failed after %d attempts.", o.Attempts)
+				if o.Attempts == autopayOne {
+					reason = "LawPay reported the charge failed."
+				}
+				keep(s.recordChargeFailed(ctx, c, reason, nil))
 			}
 		}
 	}
@@ -451,14 +541,8 @@ func (s *Service) autopayNudge(ctx context.Context, raw []byte) {
 	}
 }
 
-// recordAutopayPaid writes the paid charge as a completed LawPay payment and its trust
-// deposit on the matter, where portal payments go. With payments.autopay_apply_to_invoice
-// on, the system then applies it to the invoice it was for.
+// recordAutopayPaid writes a charge LawPay reports paid.
 func (s *Service) recordAutopayPaid(ctx context.Context, c AutopayCharge, o adapters.Occurrence, st lawPaySettings) error {
-	ap, err := s.autopayRow(ctx, c.AutopayID, false)
-	if err != nil {
-		return err
-	}
 	if err := s.lawPayTrust(ctx, st); err != nil {
 		return err
 	}
@@ -466,49 +550,87 @@ func (s *Service) recordAutopayPaid(ctx context.Context, c AutopayCharge, o adap
 	if amount <= noCents {
 		amount = c.AmountCents
 	}
+	return s.recordChargePaid(ctx, c, paidCharge{TransactionID: o.TransactionID, AmountCents: amount, TrustID: st.trustID, Source: BuiltinLawPay, Method: "card"})
+}
+
+// paidCharge is one charge a processor reports paid.
+type paidCharge struct {
+	TransactionID string
+	AmountCents   domain.Cents
+	// TrustID is the core trust account the deposit is recorded in.
+	TrustID domain.ID
+	// Source and Method are the payment's source (the processor) and method.
+	Source, Method string
+	// Mark runs first in the recording transaction: a module event's dedupe row. When it
+	// is set the charge is recorded paid from any status but paid, since a module may run
+	// a charge Togavsu holds as cancelled or failed, and a failure to record sends no email
+	// because the module pushes the event again.
+	Mark func(t *txn) error
+}
+
+// recordChargePaid writes the paid charge as a completed payment and its trust deposit on
+// the matter, where portal payments go, once. With payments.autopay_apply_to_invoice on,
+// the system then applies it to the invoice it was for.
+func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paidCharge) error {
+	ap, err := s.autopayRow(ctx, c.AutopayID, false)
+	if err != nil {
+		return err
+	}
 	var pay Payment
 	recorded := false
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		if in.Mark != nil {
+			if err := in.Mark(t); err != nil {
+				return err
+			}
+		}
 		row, err := s.chargeRow(t.ctx, c.ID, true)
-		if err != nil || row == nil || row.Status != AutopayChargeScheduled {
+		if err != nil || row == nil || row.Status == AutopayChargePaid || in.Mark == nil && row.Status != AutopayChargeScheduled {
 			return err
 		}
-		pay, err = s.buildPayment(t.ctx, t.p, PaymentInput{ContactID: ap.ContactID, MatterID: ap.MatterID, AmountCents: amount, Destination: DestTrust,
-			TrustAccountID: st.trustID, Method: "card", Status: PayCompleted, ReferenceNumber: o.TransactionID})
+		pay, err = s.buildPayment(t.ctx, t.p, PaymentInput{ContactID: ap.ContactID, MatterID: ap.MatterID, AmountCents: in.AmountCents, Destination: DestTrust,
+			TrustAccountID: in.TrustID, Method: in.Method, Status: PayCompleted, ReferenceNumber: in.TransactionID})
 		if err != nil {
 			return err
 		}
 		now := s.now()
-		pay.Source, pay.FeeType, pay.ProcessedAt = BuiltinLawPay, "trust_deposit", &now
+		pay.Source, pay.FeeType, pay.ProcessedAt = in.Source, "trust_deposit", &now
 		if err := s.insertPayment(t, &pay); err != nil {
 			return err
 		}
 		before := *row
-		row.Status, row.TransactionID, row.PaymentID, row.UpdatedAt = AutopayChargePaid, o.TransactionID, pay.ID, now
+		row.Status, row.TransactionID, row.PaymentID, row.AttentionCode, row.UpdatedAt = AutopayChargePaid, in.TransactionID, pay.ID, "", now
 		if err := s.updateCharge(t.ctx, *row); err != nil {
 			return err
 		}
 		recorded = true
 		return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), "Autopay "+string(ap.ID)+" charge paid and deposited to trust")
 	})
+	if errors.Is(err, errEventRepeat) {
+		return nil
+	}
 	if err != nil {
-		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-POST", "Autopay charge "+string(c.ID)+" was paid by LawPay transaction "+o.TransactionID+" but could not be recorded: "+err.Error(), "", "")
-		s.sendMissedChargeEmail(ctx, ap.ContactID, ap.MatterID, amount, DestTrust, o.TransactionID)
+		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-POST", "Autopay charge "+string(c.ID)+" was paid by "+s.autopayProcessorName(ctx, c.Processor)+" transaction "+in.TransactionID+" but could not be recorded: "+err.Error(), "", "")
+		if in.Mark == nil {
+			s.sendMissedChargeEmail(ctx, ap.ContactID, ap.MatterID, in.AmountCents, DestTrust, in.TransactionID)
+		}
 		return err
 	}
 	if !recorded || s.setting(ctx, "payments.autopay_apply_to_invoice") != "true" {
 		return nil
 	}
-	if err := s.applyAutopay(ctx, ap, c, pay, st); err != nil {
+	if err := s.applyAutopay(ctx, ap, c, pay, in.TrustID); err != nil {
 		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-APPLY", "Autopay charge "+string(c.ID)+" was deposited to trust but not applied to its invoice: "+err.Error(), "", "")
-		return err
+		if in.Mark == nil {
+			return err
+		}
 	}
 	return nil
 }
 
 // applyAutopay moves the deposit from trust to the invoice it was scheduled for, as a
 // system trust-to-invoice application audited with the autopay id.
-func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, pay Payment, st lawPaySettings) error {
+func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, pay Payment, trustID domain.ID) error {
 	inv, err := s.invoice(ctx, c.InvoiceID)
 	if err != nil {
 		return err
@@ -517,7 +639,7 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 		return nil
 	}
 	amount := min(pay.AmountCents, inv.BalanceDueCents)
-	_, _, err = s.applyTrust(ctx, domain.SystemPrincipal(), inv.ID, ap.ContactID, st.trustID, amount,
+	_, _, err = s.applyTrust(ctx, domain.SystemPrincipal(), inv.ID, ap.ContactID, trustID, amount,
 		"Applied to invoice "+inv.Number+" by autopay "+string(ap.ID), func(t *txn, applied Payment) error {
 			t.audit(AutopayChargeRecord, c.ID, "applied_payment_id", "", string(applied.ID), "Autopay "+string(ap.ID)+" applied its trust deposit to invoice "+inv.Number)
 			return nil
@@ -525,25 +647,28 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 	return err
 }
 
-// recordAutopayFailed marks a failed charge failed, once. The invoice stays open; the
-// client and the responsible attorney get an email, and nothing tries the charge again.
-func (s *Service) recordAutopayFailed(ctx context.Context, c AutopayCharge, o adapters.Occurrence) error {
+// recordChargeFailed marks a scheduled charge failed, once, with reason for staff. The
+// invoice stays open; the client and the responsible attorney get an email, and nothing
+// tries the charge again. mark is a module event's dedupe row, written in the same
+// transaction.
+func (s *Service) recordChargeFailed(ctx context.Context, c AutopayCharge, reason string, mark func(t *txn) error) error {
 	ap, err := s.autopayRow(ctx, c.AutopayID, false)
 	if err != nil {
 		return err
 	}
 	changed := false
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		if mark != nil {
+			if err := mark(t); err != nil {
+				return err
+			}
+		}
 		row, err := s.chargeRow(t.ctx, c.ID, true)
 		if err != nil || row == nil || row.Status != AutopayChargeScheduled {
 			return err
 		}
 		before := *row
-		row.Status, row.UpdatedAt = AutopayChargeFailed, s.now()
-		row.FailureReason = fmt.Sprintf("LawPay reported the charge failed after %d attempts.", o.Attempts)
-		if o.Attempts == autopayOne {
-			row.FailureReason = "LawPay reported the charge failed."
-		}
+		row.Status, row.FailureReason, row.AttentionCode, row.UpdatedAt = AutopayChargeFailed, reason, "", s.now()
 		if err := s.updateCharge(t.ctx, *row); err != nil {
 			return err
 		}
@@ -553,6 +678,9 @@ func (s *Service) recordAutopayFailed(ctx context.Context, c AutopayCharge, o ad
 		changed = true
 		return t.event(EventAutopayFailed, AutopayChargeRecord, row.ID, row.MatterID, "Autopay charge of "+dollars(row.AmountCents)+" failed", false)
 	})
+	if errors.Is(err, errEventRepeat) {
+		return nil
+	}
 	if err != nil || !changed {
 		return err
 	}
@@ -657,13 +785,15 @@ func (s *Service) withCharges(ctx context.Context, rows []InvoiceAutopay) ([]Inv
 		if list := charges[rows[i].ID]; list != nil {
 			rows[i].Charges = list
 		}
+		rows[i] = s.viewAutopay(ctx, rows[i])
 	}
 	return rows, nil
 }
 
-// StopAutopay turns an autopay off: it cancels every charge LawPay still holds for it,
-// then marks it stopped. If LawPay doesn't confirm a cancel, autopay stays on and the
-// caller is asked to try again. Stopping a stopped autopay changes nothing.
+// StopAutopay turns an autopay off: it cancels every charge its processor still holds for
+// it, then marks it stopped. If the processor doesn't confirm a cancel, or its module
+// can't be reached, autopay stays on and the caller is told why. A charge the module says
+// already ran is left for its occurrence event. Stopping a stopped autopay changes nothing.
 func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain.ID) (InvoiceAutopay, error) {
 	if err := s.autopayReady(); err != nil {
 		return InvoiceAutopay{}, err
@@ -681,13 +811,26 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	s.autopayMu.Lock()
 	defer s.autopayMu.Unlock()
+	// A schedule_invoice call that got no answer may have made a charge: it is finished
+	// first, so that charge is cancelled too.
+	if err := s.retryAutopayCalls(ctx, id); err != nil {
+		return InvoiceAutopay{}, stopRefused(s.autopayProcessorName(ctx, a.Processor), err)
+	}
 	pending, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND status = 'scheduled' ORDER BY scheduled_for, id`, id)
 	if err != nil {
 		return InvoiceAutopay{}, err
 	}
 	for _, c := range pending {
-		if err := s.cancelCharge(ctx, c, "Autopay "+string(id)+" turned off"); err != nil {
-			return InvoiceAutopay{}, &PaymentError{Message: "LawPay didn't confirm a cancel, so autopay is still on. Try again in a few minutes.", Code: "autopay_cancel_failed", HTTPStatus: http.StatusBadGateway}
+		if c.AttentionCode == attentionCancelNotFound {
+			return InvoiceAutopay{}, &PaymentError{Message: s.chargeAttention(ctx, c) + " Autopay is still on until then.", Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
+		}
+		err := s.cancelCharge(ctx, c, "Autopay "+string(id)+" turned off")
+		if errors.Is(err, errAutopayAlreadyCharged) {
+			// The charge ran; the module's occurrence event records it.
+			continue
+		}
+		if err != nil {
+			return InvoiceAutopay{}, stopRefused(s.autopayProcessorName(ctx, c.Processor), err)
 		}
 	}
 	actor := p
@@ -721,6 +864,15 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 	return s.GetAutopay(ctx, p, id)
 }
 
+// stopRefused is a stop that couldn't cancel a charge, in plain words.
+func stopRefused(name string, err error) error {
+	var pe *PaymentError
+	if errors.As(err, &pe) && (pe.Code == "module_unreachable" || pe.Code == "autopay_cancel_failed") {
+		return &PaymentError{Message: pe.Message + " Autopay is still on.", Code: pe.Code, HTTPStatus: pe.HTTPStatus}
+	}
+	return &PaymentError{Message: name + " didn't confirm a cancel, so autopay is still on. Try again in a few minutes.", Code: "autopay_cancel_failed", HTTPStatus: http.StatusBadGateway}
+}
+
 // InvoiceAutopayCharge is the invoice's scheduled autopay charge for the staff invoice
 // page ("Autopay on {date}"), when the caller may read the invoice's payments.
 func (s *Service) InvoiceAutopayCharge(ctx context.Context, p domain.Principal, invoice domain.ID) (*AutopayCharge, error) {
@@ -734,7 +886,12 @@ func (s *Service) InvoiceAutopayCharge(ctx context.Context, p domain.Principal, 
 	if err := s.allow(ctx, p, domain.ResPayment, domain.ActionRead, inv.MatterID); err != nil {
 		return nil, nil
 	}
-	return s.scheduledCharge(ctx, invoice)
+	c, err := s.scheduledCharge(ctx, invoice)
+	if err != nil || c == nil {
+		return c, err
+	}
+	v := s.viewCharge(ctx, *c)
+	return &v, nil
 }
 
 // AutopayCharge reads one charge for a module event's detail. It takes no principal; the

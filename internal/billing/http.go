@@ -42,6 +42,10 @@ type Handler struct {
 	// Matters lists the matters the screens' matter pickers offer. The core sets it to the
 	// practice service; nil leaves each picker a typed matter id box.
 	Matters MatterLister
+	// ClientIP is the address a request came from, stored with a client's autopay
+	// authorization. The core sets it to the module runtime's ClientIP; nil stores the
+	// request's RemoteAddr.
+	ClientIP func(*http.Request) string
 }
 
 // MatterLister lists the matters p can pick, walls checked by practice. *practice.Service

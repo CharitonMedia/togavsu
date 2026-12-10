@@ -366,6 +366,7 @@
     "lookupContactPhone",
     "markAllNotificationsRead",
     "markFileStatus",
+    "markInvoiceAutopayChargeChecked",
     "markNotificationRead",
     "markPaymentPlanChecked",
     "matchMail",

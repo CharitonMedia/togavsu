@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
@@ -64,12 +65,29 @@ type PlanProcessor struct {
 	scripts  []planScript
 	refused  int
 	seq      int
+
+	// Invoice autopay (schedule_invoice and cancel_scheduled): the processor grants the
+	// core delivered by payment id, the charges the module made by charge id with their
+	// matter, and the invoice charges it holds in the order it scheduled them.
+	grants    map[string]string
+	charges   map[string]string
+	scheduled []*ScheduledInvoice
+	down      map[string]bool
+}
+
+// ScheduledInvoice is one invoice charge the core scheduled with schedule_invoice.
+type ScheduledInvoice struct {
+	ID, AutopayID, InvoiceID, MatterID, SourceChargeID, ScheduledFor string
+	AmountCents                                                      int64
+	// Status is scheduled, cancelled, paid or failed.
+	Status        string
+	TransactionID string
 }
 
 // NewPlanProcessor makes a plan processor for module. Register its Handler with c.Serve
 // before installing a module whose manifest ends with PlanProcessorManifest.
 func NewPlanProcessor(c *Core, module string) *PlanProcessor {
-	return &PlanProcessor{core: c, module: module, replies: map[string][]byte{}, plans: map[string]*fakePlan{}}
+	return &PlanProcessor{core: c, module: module, replies: map[string][]byte{}, plans: map[string]*fakePlan{}, grants: map[string]string{}, charges: map[string]string{}, down: map[string]bool{}}
 }
 
 // FailNext answers the next call of operation with the contract error code and changes
@@ -86,6 +104,14 @@ func (p *PlanProcessor) LoseNextAnswer(operation string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.scripts = append(p.scripts, planScript{operation: operation, lose: true})
+}
+
+// SetUnavailable makes every call of operation answer unavailable, doing nothing and
+// keeping no answer, until it is set back to false.
+func (p *PlanProcessor) SetUnavailable(operation string, down bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.down[operation] = down
 }
 
 // Calls returns the verified calls in arrival order, replays included.
@@ -145,6 +171,26 @@ func (p *PlanProcessor) Cancelled(plan string) bool {
 func (p *PlanProcessor) Handler(m Module) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sender, body, err := ReadDelivery(m, r)
+		if grant := r.Header.Get(modules.TaskAuthorizationHeader); grant != "" && err == nil {
+			// payment.processor_authorized: keep the grant for the payment it binds.
+			var ev struct {
+				Auth struct {
+					PaymentID string `json:"payment_id"`
+				} `json:"processor_authorization"`
+			}
+			if json.Unmarshal(body, &ev) == nil && ev.Auth.PaymentID != "" {
+				p.mu.Lock()
+				p.grants[ev.Auth.PaymentID] = grant
+				p.mu.Unlock()
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		if err == nil && sender == "core" && r.Header.Get("X-Togavsu-Contract") == "" {
+			// Another core event the module subscribes to: taken and ignored.
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		op := r.Header.Get("X-Togavsu-Contract-Operation")
 		if err != nil || sender != "core" || r.Header.Get("X-Togavsu-Contract-Consumer") != "core" ||
 			r.Header.Get("X-Togavsu-Contract") != PaymentPlansContract || r.URL.Path != "/plans/"+op || r.Header.Get("X-Togavsu-Context-Token") != "" {
@@ -165,12 +211,19 @@ func (p *PlanProcessor) Handler(m Module) http.Handler {
 			return
 		}
 		plan, _ := env.Input["plan_id"].(string)
+		if plan == "" {
+			plan, _ = env.Input["autopay_id"].(string)
+		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		p.calls = append(p.calls, PlanCall{Operation: op, RequestID: env.RequestID, PlanID: plan, Input: env.Input})
 		if prior, ok := p.replies[env.RequestID]; ok {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(prior)
+			return
+		}
+		if p.down[op] {
+			p.answer(w, env.RequestID, nil, "unavailable")
 			return
 		}
 		lose := false
@@ -248,8 +301,135 @@ func (p *PlanProcessor) serve(op, plan string, in map[string]any) (map[string]an
 			recurring = fp.recurringID
 		}
 		return map[string]any{"plan_id": plan, "recurring_id": recurring, "status": "cancelled"}, ""
+	case "schedule_invoice":
+		return p.scheduleInvoice(in)
+	case "cancel_scheduled":
+		id, _ := in["scheduled_id"].(string)
+		for _, si := range p.scheduled {
+			if si.ID != id {
+				continue
+			}
+			if si.Status == "paid" {
+				return nil, "already_charged"
+			}
+			if si.Status == "scheduled" {
+				si.Status = "cancelled"
+			}
+			return map[string]any{"scheduled_id": si.ID, "status": "cancelled"}, ""
+		}
+		return nil, "not_found"
 	}
 	return nil, "unavailable"
+}
+
+// scheduleInvoice does schedule_invoice; the caller holds p.mu.
+func (p *PlanProcessor) scheduleInvoice(in map[string]any) (map[string]any, string) {
+	str := func(k string) string { v, _ := in[k].(string); return v }
+	amount, _ := in["amount_cents"].(float64)
+	if str("autopay_id") == "" || str("invoice_id") == "" || str("scheduled_for") == "" || amount < float64(one) {
+		return nil, "invalid_input"
+	}
+	if matter, ok := p.charges[str("source_charge_id")]; !ok || matter != str("matter_id") {
+		return nil, "not_found"
+	}
+	for _, si := range p.scheduled {
+		if si.InvoiceID == str("invoice_id") && si.Status == "scheduled" {
+			return nil, "already_scheduled"
+		}
+	}
+	p.seq++
+	si := &ScheduledInvoice{ID: fmt.Sprintf("synthetic-autopay-%d", p.seq), AutopayID: str("autopay_id"), InvoiceID: str("invoice_id"), MatterID: str("matter_id"),
+		SourceChargeID: str("source_charge_id"), ScheduledFor: str("scheduled_for"), AmountCents: int64(amount), Status: "scheduled"}
+	p.scheduled = append(p.scheduled, si)
+	return map[string]any{"scheduled_id": si.ID, "status": "scheduled"}, ""
+}
+
+// ScheduledInvoices lists the invoice charges the processor holds, in the order the core
+// scheduled them.
+func (p *PlanProcessor) ScheduledInvoices() []ScheduledInvoice {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]ScheduledInvoice, 0, len(p.scheduled))
+	for _, si := range p.scheduled {
+		out = append(out, *si)
+	}
+	return out
+}
+
+// Pay records the payment init (a processor-initializations answer) binds, as the module
+// does once the payer's card is charged on its own page: it delivers the core's events,
+// takes the grant, and calls createPayment with the module's token, the grant, status
+// completed and charge as the reference_number. The module can then schedule invoices
+// from charge.
+func (p *PlanProcessor) Pay(init Resp, charge string) Resp {
+	p.core.T.Helper()
+	p.core.DeliverEvents()
+	payment, _ := init.JSON["payment_id"].(string)
+	p.mu.Lock()
+	grant := p.grants[payment]
+	p.mu.Unlock()
+	if grant == "" {
+		p.core.T.Fatalf("coretest: no processor grant delivered for payment %s", payment)
+	}
+	body := map[string]any{"contact_id": init.JSON["contact_id"], "matter_id": init.JSON["matter_id"], "amount_cents": init.JSON["amount_cents"],
+		"destination": init.JSON["destination"], "method": "card", "status": "completed", "reference_number": charge}
+	if acct := init.JSON["trust_account_id"]; acct != nil {
+		body["trust_account_id"] = acct
+	}
+	if repl := init.JSON["replenishment_request_id"]; repl != nil {
+		body["replenishment_request_id"] = repl
+	}
+	matter, _ := init.JSON["matter_id"].(string)
+	p.mu.Lock()
+	p.charges[charge] = matter
+	p.mu.Unlock()
+	return p.core.ModuleClient(p.module).Do(http.MethodPost, "/api/v1/payments", body, modules.TaskAuthorizationHeader, grant)
+}
+
+// RunScheduledInvoice charges one scheduled invoice charge as the processor would on its
+// date, paid or failed with reason, and pushes the occurrence event of kind autopay
+// through the core. It returns the core's answer and the envelope, so a test can push it
+// again.
+func (p *PlanProcessor) RunScheduledInvoice(id string, paid bool, reason string) (Resp, modulekit.BindingContractEvent) {
+	p.core.T.Helper()
+	p.mu.Lock()
+	var si *ScheduledInvoice
+	for _, s := range p.scheduled {
+		if s.ID == id {
+			si = s
+		}
+	}
+	if si == nil {
+		p.mu.Unlock()
+		p.core.T.Fatalf("coretest: no scheduled invoice charge %s", id)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	data := map[string]any{"kind": "autopay", "plan_id": nil, "recurring_id": nil, "autopay_id": si.AutopayID, "invoice_id": si.InvoiceID, "scheduled_id": si.ID,
+		"provider_occurrence_id": "occ-" + si.ID, "due_on": si.ScheduledFor, "amount_cents": si.AmountCents, "attempts": one, "transaction_id": nil}
+	event := "plan.occurrence_paid"
+	if paid {
+		si.Status, si.TransactionID = "paid", si.ID+"-tx"
+		data["transaction_id"], data["paid_at"] = si.TransactionID, now
+	} else {
+		si.Status = "failed"
+		event = "plan.occurrence_failed"
+		data["failed_at"], data["reason"] = now, reason
+	}
+	p.mu.Unlock()
+	return p.PushEvent(event, data)
+}
+
+// DropScheduledInvoice forgets a scheduled invoice charge, as a processor that lost it
+// would; cancel_scheduled then answers not_found.
+func (p *PlanProcessor) DropScheduledInvoice(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i, s := range p.scheduled {
+		if s.ID == id {
+			p.scheduled = append(p.scheduled[:i], p.scheduled[i+one:]...)
+			return
+		}
+	}
 }
 
 // open ends plan's open sessions for op and opens a new one; the caller holds p.mu.

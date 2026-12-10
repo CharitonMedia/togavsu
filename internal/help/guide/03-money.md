@@ -142,17 +142,17 @@ If the plan's module is turned off, removed or loses a permission it needs, the 
 
 ## Invoice autopay {#billing-autopay}
 <!-- path: /billing/autopay | where: Money > Payments > Invoice autopay | keywords: autopay, automatic payment, scheduled charge, autopay limit, turn off autopay, over the limit -->
-A client turns on autopay when they make a trust deposit in the portal. The pay page has a box to pay the matter's future invoices from the same card or bank account, up to a limit per invoice. The client sets the limit and sees the words they agree to. Togavsu keeps a copy of those words, the time, the address they paid from, and the LawPay charge. It never keeps the card or bank number.
+A client turns on autopay when they make a trust deposit in the portal. The pay page has a box to pay the matter's future invoices from the same card or bank account, up to a limit per invoice. The client sets the limit and sees the words they agree to. Togavsu keeps a copy of those words, the time, the address they paid from, and the processor's charge id. It never keeps the card or bank number.
 
 Each time an invoice on that matter is sent, Togavsu checks the balance against the limit:
-- At or under the limit, LawPay schedules one charge for the balance on the due date, or tomorrow if the due date has passed. The invoice shows **Autopay on** and the date.
+- At or under the limit, the processor schedules one charge for the balance on the due date, or tomorrow if the due date has passed. The invoice shows **Autopay on** and the date.
 - Over the limit, nothing is scheduled. The client and the matter's lead attorney get an email saying the invoice is over the autopay limit.
 
 If the invoice is paid, voided or written off before its date, the charge is cancelled. If its balance changes, the charge moves to the new balance. A paid charge is a trust deposit on the matter, recorded once. Apply it to the invoice from trust as usual, unless **Apply autopay to the invoice** is on. A failed charge stays failed. The client and the lead attorney get an email, the invoice stays open, and Togavsu doesn't try again.
 
 Money > Payments > **Invoice autopay** lists each client's autopay with its limit. Open one to see what the client agreed to and every charge. **Turn off autopay** cancels every charge still scheduled for it. The client can turn it off from the portal too. To change the card, the client pays any amount with the box ticked again, and that payment becomes the new source. Agents use `list_invoice_autopay` and `stop_invoice_autopay`. Only the client can turn autopay on.
 
-Autopay works only when the firm takes payments with LawPay. With a payment module as the processor, the pay page shows no autopay box and Togavsu schedules no new autopay charge. A charge already scheduled with LawPay is still cancelled if its invoice changes, and recorded if LawPay runs it.
+Autopay works with LawPay, or with a payment module that supports plans and autopay. With a module, the client enters the card with the module, and each invoice charge is scheduled with the module that made the client's payment, even if the firm later picks another processor. If that module can't be reached, the autopay page says so, nothing new is scheduled, and while the module holds a charge, autopay stays on until it's back. If the module can't confirm a cancel, the charge shows what to check: check it with the module, then click **Mark as checked**. A charge already scheduled with LawPay is still cancelled if its invoice changes, and recorded if LawPay runs it.
 
 On a walled matter, the autopay emails name the matter only to people on the wall. A client outside the wall gets a short note to contact the firm.
 

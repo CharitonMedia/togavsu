@@ -105,6 +105,10 @@ type PayInit struct {
 	Processor    string       `json:"processor"`
 	// Autopay is the autopay box the pay page shows, when it is offered (PRD 5.7).
 	Autopay *AutopayOffer `json:"autopay,omitempty"`
+	// With a processor module, ContactID and TrustAccountID are what the pay page sends
+	// to processor-initializations for this deposit (PRD 5.8).
+	ContactID      domain.ID `json:"contact_id,omitempty"`
+	TrustAccountID domain.ID `json:"trust_account_id,omitempty"`
 }
 
 func (s *Service) depositAmount(ctx context.Context, n domain.Cents, optional bool) error {
@@ -160,7 +164,14 @@ func (s *Service) InitPortalPay(ctx context.Context, p domain.Principal, in PayR
 	}
 	out := PayInit{Processor: s.setting(ctx, "payments.processor"), AmountCents: in.AmountCents}
 	if out.Processor != BuiltinLawPay {
-		return out, s.ValidatePaymentProcessor(ctx, out.Processor)
+		if err := s.ValidatePaymentProcessor(ctx, out.Processor); err != nil {
+			return out, err
+		}
+		out.ContactID, out.TrustAccountID = u.ContactID, domain.ID(s.setting(ctx, "lawpay.core_trust_account"))
+		if offer := s.autopayOfferFor(ctx, out.Processor); offer.Offered {
+			out.Autopay = &offer
+		}
+		return out, nil
 	}
 	st, err := s.lawPaySettings(ctx)
 	if err != nil {
@@ -251,10 +262,8 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 		return PayResult{}, domain.Invalid("token_id", "token_id and session_token required")
 	}
 	if s.setting(ctx, "payments.processor") != BuiltinLawPay {
-		if in.Autopay {
-			// payment.plans.v1 has no autopay, so a processor module never gets one.
-			return PayResult{}, errAutopayModule()
-		}
+		// With a processor module the pay page posts to processor-initializations, which
+		// carries the autopay box too (PRD 5.8).
 		return PayResult{}, domain.Conflict("Use the selected payment processor module")
 	}
 	v, err := s.verifyPaySession(ctx, in.SessionToken)
@@ -284,7 +293,7 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err = s.depositAmount(ctx, amount, false); err != nil {
 		return PayResult{}, err
 	}
-	if err = s.checkAutopayInput(ctx, p, in); err != nil {
+	if err = s.checkAutopayInput(ctx, p, in.autopayAsk(), BuiltinLawPay, v.MatterID, v.ContactID); err != nil {
 		return PayResult{}, err
 	}
 	st, err := s.lawPaySettings(ctx)
@@ -307,7 +316,8 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err != nil || !in.Autopay {
 		return res, err
 	}
-	if res.AutopayID, err = s.turnOnAutopay(context.WithoutCancel(ctx), p, in, v.ContactID, v.MatterID, res); err != nil {
+	if res.AutopayID, err = s.turnOnAutopay(context.WithoutCancel(ctx), p.UserID, in.autopayAsk(), v.ContactID, v.MatterID,
+		autopaySource{Processor: BuiltinLawPay, ChargeID: res.TransactionID, PaymentID: res.PaymentID}); err != nil {
 		s.logPaymentError(ctx, v.MatterID, "PAY-AUTOPAY-SAVE", "Autopay could not be saved after LawPay charge "+tx.ID+": "+err.Error(), userAgent, "")
 		res.AutopayNote = "Your payment went through, but autopay couldn't be turned on. Pay again with the box ticked, or contact the firm."
 	}
