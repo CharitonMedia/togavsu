@@ -1,0 +1,18 @@
+[
+  {
+    "id": "REC-01",
+    "requirement": "A core file can be created as a record through publishFile and files:bulk (staff API and a module's files:write token), the matter Files page upload and the pkg/modulekit helper. Only creation sets the flag, no route clears it, and the file's JSON shows it."
+  },
+  {
+    "id": "REC-02",
+    "requirement": "Every route that would change a record file's content or remove it is refused with a plain sentence, for every caller, admins included: a new version, a restored version, trash, purge and a move to another matter, through the API, the pages, MCP tools, modules, Doc Tender, the editor and the drop folder. Renaming it and moving it between folders still work, and walls still apply to reading it."
+  },
+  {
+    "id": "REC-03",
+    "requirement": "A matter that holds record files can be closed and reopened as before. Deleting such a matter is refused, and any automated purge skips record files."
+  },
+  {
+    "id": "REC-04",
+    "requirement": "A database guard refuses a raw delete of a record file or its versions and a raw update that changes its content, matter, trash or purge marks, or clears the flag. The file's row and page show \"Kept as record\" and hide the delete, purge, replace and new-version controls."
+  }
+]

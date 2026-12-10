@@ -17,18 +17,32 @@ import (
 //
 // Once core migrate has sealed the ledger (db.SealLedgers), db.LedgerOwner owns it, the
 // application role holds only SELECT, INSERT and REFERENCES (id), and this is a no-op.
+//
+// trust_ledger_details (PRD batch 3 section 7.3) gets the same treatment without the
+// row_guard column: nothing references it, so it needs no updatable column.
 func InstallPrivileges(ctx context.Context, pool *sql.DB) error {
 	// A sealed ledger (db.SealLedgers) is owned by db.LedgerOwner and the application
 	// role already holds only SELECT and INSERT; foreign-key checks run as that owner.
-	if owns, err := db.OwnsTable(ctx, pool, "trust_ledger"); err != nil || !owns {
-		return err
-	}
-	for _, stmt := range []string{
-		`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE core.trust_ledger FROM PUBLIC, CURRENT_USER`,
-		`GRANT UPDATE (row_guard) ON TABLE core.trust_ledger TO CURRENT_USER`,
+	for table, stmts := range map[string][]string{
+		"trust_ledger": {
+			`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE core.trust_ledger FROM PUBLIC, CURRENT_USER`,
+			`GRANT UPDATE (row_guard) ON TABLE core.trust_ledger TO CURRENT_USER`,
+		},
+		"trust_ledger_details": {
+			`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE core.trust_ledger_details FROM PUBLIC, CURRENT_USER`,
+		},
 	} {
-		if _, err := pool.ExecContext(ctx, stmt); err != nil {
+		owns, err := db.OwnsTable(ctx, pool, table)
+		if err != nil {
 			return err
+		}
+		if !owns {
+			continue
+		}
+		for _, stmt := range stmts {
+			if _, err := pool.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

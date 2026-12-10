@@ -230,6 +230,7 @@ func TestPGPagesAndForms(t *testing.T) {
 	// Below zero from the form: posts with the warning.
 	form.Set("entry_type", "withdrawal")
 	form.Set("amount", "10.00")
+	form.Set("check_number", "2001") // a withdrawal by check needs its number (TRC-01)
 	code, _, h = attorney.do("POST", "/trust/ledger", form)
 	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "below+zero") {
 		t.Fatalf("below zero form %d %v", code, h)

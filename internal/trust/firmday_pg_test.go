@@ -17,8 +17,12 @@ func TestPGTrustDaysInFirmZone(t *testing.T) {
 	e := newEnv(t)
 	at := time.Date(2026, 3, 4, 3, 30, 0, 0, time.UTC)
 	e.svc.now = func() time.Time { return at }
-	e.post(e.staff, e.in(TypeDeposit, 10000))
-	e.post(e.attorney, e.in(TypeWithdrawal, 15000)) // below zero: raises a notification
+	// The check or slip date (TRC-01) is a stored date, not a moment, so it doesn't move
+	// with the firm zone. These entries carry Mar 2 so it never reads as Mar 3 or Mar 4.
+	dep, wd := e.in(TypeDeposit, 10000), e.in(TypeWithdrawal, 15000)
+	dep.EffectiveOn, wd.EffectiveOn = "2026-03-02", "2026-03-02"
+	e.post(e.staff, dep)
+	e.post(e.attorney, wd) // below zero: raises a notification
 	srv := e.server(t)
 	admin, attorney := e.as(t, srv, "admin"), e.as(t, srv, "attorney")
 
@@ -109,6 +113,9 @@ func TestPGTrustDaysInFirmZone(t *testing.T) {
 		if body := get(path); !strings.Contains(body, "2026-03-03") || strings.Contains(body, "2026-03-04") {
 			t.Fatalf("Chicago: %s should show 2026-03-03: %s", path, body)
 		}
+	}
+	if body := get("/trust/matters/" + string(e.matter.ID)); strings.Count(body, "<td>2026-03-02</td>") != 2 {
+		t.Fatalf("Chicago: the stored check or slip date should stay 2026-03-02: %s", body)
 	}
 	if got := csvDates(); got[0] != "2026-03-03" || got[1] != "2026-03-03" {
 		t.Fatalf("Chicago: CSV dates %v, want 2026-03-03", got)
