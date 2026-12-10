@@ -71,6 +71,7 @@ def _trust_reversal_schema() -> dict:
             "method": _PAY_METHOD,
             "description": {"type": "string"},
             "reverses_entry_id": _uuid("The ledger row this reverses. That row is never edited."),
+            **_trust_check_details(read=True),
             "included": _ref("Included"),
         },
         [
@@ -91,6 +92,36 @@ def _trust_reversal_schema() -> dict:
     )
 
 
+def _trust_check_details(*, read: bool) -> dict:
+    """Check number and effective date from trust_ledger_details (batch 3 PRD 7.3, TRC-01)."""
+    if read:
+        return {
+            "check_number": {
+                "type": "string",
+                "description": "The check's number. Absent when the entry has none.",
+            },
+            "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded.",
+            },
+        }
+    return {
+        "check_number": {
+            "type": "string",
+            "description": (
+                "The check's number. Required on a withdrawal or refund paid by check, allowed on other entries paid by check, "
+                "and refused when method isn't check."
+            ),
+        },
+        "effective_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone.",
+        },
+    }
+
+
 def _trust_entry_schema(*, read: bool, adjustment: bool) -> dict:
     non_adjust = ["deposit", "withdrawal", "transfer_to_operating", "refund"]
     properties = {
@@ -100,6 +131,7 @@ def _trust_entry_schema(*, read: bool, adjustment: bool) -> dict:
         "method": _PAY_METHOD,
         "description": {"type": "string", "minLength": 1} if not read else {"type": "string"},
         "reverses_entry_id": _null(_uuid()),
+        **_trust_check_details(read=read),
     }
     required = ["trust_account_id", "client_id", "matter_id", "entry_type", "amount_cents", "method", "description"]
     if adjustment:
@@ -1231,14 +1263,23 @@ SCHEMAS = _register(
             {
                 "amount_cents": _cents(),
                 "reason": {"type": "string", "minLength": 1},
-                "reference_number": {"type": "string"},
+                "reference_number": {
+                    "type": "string",
+                    "description": "For a trust payment made by check, the refund check's number. Completing that refund needs it.",
+                },
                 "status": _enum(["pending", "completed"]),
             },
             ["amount_cents", "reason"],
             "Creates a refund on a completed payment. status defaults to pending. Zero or more than the remaining amount is refund_exceeds_payment.",
         ),
         "PaymentRefundStatusWrite": _obj(
-            {"status": _enum(["pending", "completed", "failed"])},
+            {
+                "status": _enum(["pending", "completed", "failed"]),
+                "reference_number": {
+                    "type": "string",
+                    "description": "Sent only with status completed. For a trust payment made by check, the refund check's number; it replaces the number the refund was created with. Completing that refund needs a number here or on the refund.",
+                },
+            },
             ["status"],
             "Pending may become completed or failed. The same status is idempotent. A refund_authorization grant may replace the viewer.",
         ),

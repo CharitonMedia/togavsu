@@ -112,6 +112,7 @@ trust_flags
 trust_flat_fee_applications
 trust_idempotency
 trust_ledger
+trust_ledger_details
 trust_reconciliations
 trust_replenishment_requests
 trusted_signing_keys

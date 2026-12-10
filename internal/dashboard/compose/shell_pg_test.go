@@ -132,7 +132,7 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 	event := str(t, e.atty.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "Hearing", "kind": "court_date", "matter_id": matter,
 		"starts_at": start.Format(time.RFC3339), "ends_at": start.Add(time.Hour).Format(time.RFC3339), "all_day": false, "attendee_user_ids": []string{e.atty.id}}).json, "id")
 	e.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{"trust_account_id": e.account, "client_id": client, "matter_id": matter,
-		"entry_type": "withdrawal", "amount_cents": 40_00, "method": "check", "description": "Filing fee"})
+		"entry_type": "withdrawal", "amount_cents": 40_00, "method": "check", "check_number": "1001", "description": "Filing fee"})
 	flag := items(t, e.admin.must(http.StatusOK, "GET", "/api/v1/trust-flags", nil))[0]["id"].(string)
 	// An id no row has: the screen's not-found page must still draw inside the shell.
 	const missing = "0193a000-0000-7000-8000-000000000000"

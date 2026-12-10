@@ -367,6 +367,7 @@ class Stage1InventoryTest(unittest.TestCase):
                 "doc-tender-summaries",
                 "doc-tender-rerun",
                 "settings-and-manifest-match-core",
+                "trust-check-details",
                 "core-update-3-events-and-portal-links",
             },
         )

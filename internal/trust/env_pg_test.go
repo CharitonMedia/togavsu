@@ -290,8 +290,14 @@ func (e *env) newMatter(number, name, billing string, fee domain.Cents, client d
 	return m
 }
 
+// in is a check entry. A withdrawal or refund by check needs its check number (TRC-01),
+// so those carry one.
 func (e *env) in(typ string, cents int64) PostInput {
-	return PostInput{TrustAccountID: e.account, ClientID: e.clientID, MatterID: e.matter.ID, EntryType: typ, AmountCents: cents, Method: "check", Description: "synthetic " + typ}
+	in := PostInput{TrustAccountID: e.account, ClientID: e.clientID, MatterID: e.matter.ID, EntryType: typ, AmountCents: cents, Method: "check", Description: "synthetic " + typ}
+	if typ == TypeWithdrawal || typ == TypeRefund {
+		in.CheckNumber = "1001"
+	}
+	return in
 }
 
 func (e *env) post(who domain.Principal, in PostInput) PostResult {
