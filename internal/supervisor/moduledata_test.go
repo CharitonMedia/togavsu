@@ -279,21 +279,84 @@ func TestRestoreReportsAModuleWhoseFilesDidNotGoBack(t *testing.T) {
 
 // A module copy holding anything outside togavsu-data, or not a tar at all, fails the
 // restore before the database is touched.
-func TestRestoreRefusesUnsafeModuleData(t *testing.T) {
+func unsafeModuleTars(t *testing.T) map[string][]byte {
+	t.Helper()
 	var evil bytes.Buffer
 	tw := tar.NewWriter(&evil)
 	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "etc/passwd", Mode: 0o644, Size: 1})
 	_, _ = tw.Write([]byte("x"))
 	_ = tw.Close()
-	for name, raw := range map[string][]byte{"outside the data folder": evil.Bytes(), "not a tar": []byte("not a tar at all, just bytes")} {
+	return map[string][]byte{"outside the data folder": evil.Bytes(), "not a tar": []byte("not a tar at all, just bytes")}
+}
+
+// A copy holding anything outside togavsu-data, or not a tar at all, fails the backup
+// and names the module, so no published archive carries it.
+func TestBackupRefusesUnsafeModuleData(t *testing.T) {
+	for name, raw := range unsafeModuleTars(t) {
 		t.Run(name, func(t *testing.T) {
-			ops, _, id, order := moduleDataOps(t, map[string][]byte{"docs": raw}, true)
-			rec, err := ops.Restore(context.Background(), id)
-			if err == nil || rec.Status != "failed" || rec.Error != "invalid_backup" {
-				t.Fatalf("restore %+v %v", rec, err)
+			store := testStore(t)
+			store.ModuleData = &dataRuntime{vols: map[string][]byte{"docs": raw}}
+			if _, err := store.Create(context.Background(), reasonManual); err == nil || !strings.Contains(err.Error(), "module docs data") {
+				t.Fatalf("backup with unsafe module data: %v", err)
 			}
-			if strings.Contains(strings.Join(*order, ","), "dump") {
-				t.Fatalf("unsafe module data reached the database swap: %v", *order)
+		})
+	}
+}
+
+// A named pipe a module made in its folder is left out of the backup, so the
+// archive still restores and the module's files go back.
+func TestBackupLeavesOutEntriesARestoreCantWrite(t *testing.T) {
+	var raw bytes.Buffer
+	tw := tar.NewWriter(&raw)
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: moduleDataRoot + "/", Mode: 0o700})
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeFifo, Name: moduleDataRoot + "/pipe", Mode: 0o600})
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: moduleDataRoot + "/note.txt", Mode: 0o600, Size: 4})
+	_, _ = tw.Write([]byte("kept"))
+	_ = tw.Close()
+	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": raw.Bytes()}, true)
+	rt.vols["docs"] = dataTar(t, map[string]string{"togavsu-data/note.txt": "changed"})
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" || strings.Join(rec.ModuleData, "|") != "docs: put back from the backup" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	tr := tar.NewReader(bytes.NewReader(rt.vols["docs"]))
+	var names []string
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			break
+		}
+		names = append(names, hdr.Name)
+	}
+	if strings.Join(names, ",") != "togavsu-data/,togavsu-data/note.txt" {
+		t.Fatalf("restored entries %v", names)
+	}
+}
+
+// An archive whose module copy can't go back (written before the backup-time check)
+// still restores the database and the other modules; that module is named.
+func TestRestoreNamesAModuleWhoseCopyCantGoBack(t *testing.T) {
+	for name, raw := range unsafeModuleTars(t) {
+		t.Run(name, func(t *testing.T) {
+			moduleTarFilter = func(r io.Reader, w io.Writer) ([]string, error) { _, err := io.Copy(w, r); return nil, err }
+			ops, rt, id, order := moduleDataOps(t, map[string][]byte{"docs": raw, "intake": dataTar(t, map[string]string{"togavsu-data/b": "b"})}, true)
+			moduleTarFilter = filterModuleDataTar
+			current := dataTar(t, map[string]string{"togavsu-data/a": "current"})
+			rt.vols["docs"] = current
+			rec, err := ops.Restore(context.Background(), id)
+			if err != nil || rec.Status != "completed" {
+				t.Fatalf("restore %+v %v (order %v)", rec, err, *order)
+			}
+			lines := strings.Join(rec.ModuleData, "\n")
+			if !strings.Contains(lines, "docs: not put back: the backup's copy can't be written back") || !strings.Contains(lines, "intake: put back from the backup") {
+				t.Fatalf("lines %q", rec.ModuleData)
+			}
+			if !bytes.Equal(rt.vols["docs"], current) || strings.Contains(strings.Join(*order, ","), "hold:docs") {
+				t.Fatalf("an unusable copy touched the module: %v", *order)
+			}
+			notes, _ := ops.Outbox.List()
+			if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" {
+				t.Fatalf("notices %+v", notes)
 			}
 		})
 	}

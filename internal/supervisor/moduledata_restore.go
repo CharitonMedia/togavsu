@@ -51,8 +51,10 @@ func (o *Operations) keepModuleData(ctx context.Context, id string, entries []Re
 			cleanup()
 			return err
 		}
-		kept = append(kept, RestoredModuleData{Module: e.Module, Path: dest})
-		modules = append(modules, e.Module)
+		kept = append(kept, RestoredModuleData{Module: e.Module, Path: dest, Unusable: e.Unusable})
+		if e.Unusable == "" {
+			modules = append(modules, e.Module)
+		}
 	}
 	release, err := o.moduleData().HoldModules(ctx, modules)
 	if err != nil {
@@ -140,6 +142,12 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	inBackup := map[string]bool{}
 	for _, e := range kept.entries {
 		inBackup[e.Module] = true
+		if e.Unusable != "" {
+			failed = true
+			lines = append(lines, e.Module+": not put back: the backup's copy can't be written back: "+Scrub(e.Unusable))
+			slog.Error("restore: module data unusable", "restore", rec.ID, "module", e.Module, "reason", e.Unusable)
+			continue
+		}
 		err := importOne(ctx, md, e)
 		if err != nil {
 			failed = true

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -394,15 +395,35 @@ func (s *Store) storeModuleData(ctx context.Context, work string, vols []ModuleV
 		}
 		h := sha256.New()
 		cw := &countWriter{w: io.MultiWriter(f, h)}
-		if err := s.ModuleData.ExportModuleVolume(ctx, v, cw); err != nil {
+		// The copy passes through the same check a restore applies, so every
+		// archive a backup publishes can put this module's files back. Entries a
+		// restore can't write, such as a named pipe, are left out.
+		pr, pw := io.Pipe()
+		type filtered struct {
+			skipped []string
+			err     error
+		}
+		done := make(chan filtered, 1)
+		go func() {
+			skipped, err := moduleTarFilter(pr, cw)
+			if err == nil {
+				_, err = io.Copy(io.Discard, pr)
+			}
+			pr.CloseWithError(err)
+			done <- filtered{skipped, err}
+		}()
+		exportErr := s.ModuleData.ExportModuleVolume(ctx, v, pw)
+		pw.CloseWithError(exportErr)
+		res := <-done
+		if err := errors.Join(exportErr, res.err); err != nil {
 			f.Close()
 			return nil, fmt.Errorf("module %s data: %w", v.Module, err)
 		}
 		if err := f.Close(); err != nil {
 			return nil, err
 		}
-		if cw.n == 0 {
-			return nil, fmt.Errorf("module %s data: the copy was empty", v.Module)
+		if len(res.skipped) > 0 {
+			slog.Warn("backup: module data entries left out; a restore can't write them", "module", v.Module, "entries", res.skipped)
 		}
 		out = append(out, ManifestModuleData{Module: v.Module, Name: name, SHA256: hex.EncodeToString(h.Sum(nil)), Bytes: cw.n})
 	}

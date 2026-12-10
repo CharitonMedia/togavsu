@@ -76,10 +76,13 @@ type ManifestModuleData struct {
 	Bytes  int64  `json:"bytes"`
 }
 
-// RestoredModuleData is one module's checked data tar recovered from an archive.
+// RestoredModuleData is one module's data tar recovered from an archive. Unusable
+// says why a tar whose size and hash match can't go back; the restore then names the
+// module and goes on with the database and the other modules.
 type RestoredModuleData struct {
-	Module string
-	Path   string
+	Module   string
+	Path     string
+	Unusable string
 }
 
 func moduleDataName(module string) string { return "modules/" + module + "/data.tar" }
@@ -89,7 +92,8 @@ func moduleDataName(module string) string { return "modules/" + module + "/data.
 func ValidModuleDataDir(p string) bool { return domain.ValidModuleDataDir(p) }
 
 // checkManifestModuleData checks each module data entry of an unpacked archive:
-// its name, its size and hash, and the tar inside.
+// its name, its size and hash, and the tar inside. A bad name, size or hash refuses
+// the archive; a tar that can't go back marks only that module.
 func checkManifestModuleData(work string, entries []ManifestModuleData) ([]RestoredModuleData, error) {
 	seen := map[string]bool{}
 	var out []RestoredModuleData
@@ -107,12 +111,63 @@ func checkManifestModuleData(work string, entries []ManifestModuleData) ([]Resto
 		if err != nil || got != e.SHA256 {
 			return nil, ErrChecksum
 		}
+		r := RestoredModuleData{Module: e.Module, Path: p}
 		if err := checkModuleDataTar(p); err != nil {
-			return nil, err
+			r.Unusable = err.Error()
 		}
-		out = append(out, RestoredModuleData{Module: e.Module, Path: p})
+		out = append(out, r)
 	}
 	return out, nil
+}
+
+// moduleTarEntryKept reports whether a module data tar may hold an entry of this
+// kind: folders, files and links. Pipes, devices and sockets aren't copied.
+func moduleTarEntryKept(flag byte) bool {
+	switch flag {
+	case tar.TypeDir, tar.TypeReg, tar.TypeSymlink, tar.TypeLink:
+		return true
+	}
+	return false
+}
+
+// moduleTarFilter is the check every module copy passes through at backup time.
+var moduleTarFilter = filterModuleDataTar
+
+// filterModuleDataTar copies the engine's tar of a module volume to w, leaving out
+// entries a restore can't write back, such as a named pipe the module made. It
+// returns the names it left out. An entry outside togavsu-data fails the copy.
+func filterModuleDataTar(r io.Reader, w io.Writer) (skipped []string, err error) {
+	tr := tar.NewReader(r)
+	tw := tar.NewWriter(w)
+	kept := 0
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return skipped, err
+		}
+		name := path.Clean(hdr.Name)
+		if name != moduleDataRoot && !strings.HasPrefix(name, moduleDataRoot+"/") {
+			return skipped, fmt.Errorf("entry %q: %w", hdr.Name, ErrUnsafePath)
+		}
+		if !moduleTarEntryKept(hdr.Typeflag) {
+			skipped = append(skipped, hdr.Name)
+			continue
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return skipped, err
+		}
+		if _, err := io.Copy(tw, tr); err != nil {
+			return skipped, err
+		}
+		kept++
+	}
+	if kept == 0 {
+		return skipped, errors.New("the copy was empty")
+	}
+	return skipped, tw.Close()
 }
 
 // checkModuleDataTar reads a module data tar to the end and refuses one that is
@@ -137,9 +192,7 @@ func checkModuleDataTar(file string) error {
 		if name != moduleDataRoot && !strings.HasPrefix(name, moduleDataRoot+"/") {
 			return fmt.Errorf("module data entry %q: %w", hdr.Name, ErrUnsafePath)
 		}
-		switch hdr.Typeflag {
-		case tar.TypeDir, tar.TypeReg, tar.TypeSymlink, tar.TypeLink:
-		default:
+		if !moduleTarEntryKept(hdr.Typeflag) {
 			return fmt.Errorf("module data entry %q: %w", hdr.Name, ErrUnsafePath)
 		}
 		if _, err := io.Copy(io.Discard, tr); err != nil {
