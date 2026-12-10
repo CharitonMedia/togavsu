@@ -73,6 +73,7 @@ type PlanProcessor struct {
 	charges   map[string]string
 	scheduled []*ScheduledInvoice
 	down      map[string]bool
+	losing    map[string]bool
 }
 
 // ScheduledInvoice is one invoice charge the core scheduled with schedule_invoice.
@@ -87,7 +88,7 @@ type ScheduledInvoice struct {
 // NewPlanProcessor makes a plan processor for module. Register its Handler with c.Serve
 // before installing a module whose manifest ends with PlanProcessorManifest.
 func NewPlanProcessor(c *Core, module string) *PlanProcessor {
-	return &PlanProcessor{core: c, module: module, replies: map[string][]byte{}, plans: map[string]*fakePlan{}, grants: map[string]string{}, charges: map[string]string{}, down: map[string]bool{}}
+	return &PlanProcessor{core: c, module: module, replies: map[string][]byte{}, plans: map[string]*fakePlan{}, grants: map[string]string{}, charges: map[string]string{}, down: map[string]bool{}, losing: map[string]bool{}}
 }
 
 // FailNext answers the next call of operation with the contract error code and changes
@@ -104,6 +105,15 @@ func (p *PlanProcessor) LoseNextAnswer(operation string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.scripts = append(p.scripts, planScript{operation: operation, lose: true})
+}
+
+// SetLosing makes every answer to operation HTTP 503, as if none reached the core, until it
+// is set back to false. The first call still does its work and keeps its answer for its
+// request_id; a later call with that request_id does nothing new.
+func (p *PlanProcessor) SetLosing(operation string, losing bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.losing[operation] = losing
 }
 
 // SetUnavailable makes every call of operation answer unavailable, doing nothing and
@@ -218,6 +228,10 @@ func (p *PlanProcessor) Handler(m Module) http.Handler {
 		defer p.mu.Unlock()
 		p.calls = append(p.calls, PlanCall{Operation: op, RequestID: env.RequestID, PlanID: plan, Input: env.Input})
 		if prior, ok := p.replies[env.RequestID]; ok {
+			if p.losing[op] {
+				http.Error(w, "synthetic lost answer", http.StatusServiceUnavailable)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(prior)
 			return
@@ -241,7 +255,7 @@ func (p *PlanProcessor) Handler(m Module) http.Handler {
 		}
 		result, code := p.serve(op, plan, env.Input)
 		answer := p.answer(nil, env.RequestID, result, code)
-		if lose {
+		if lose || p.losing[op] {
 			http.Error(w, "synthetic lost answer", http.StatusServiceUnavailable)
 			return
 		}

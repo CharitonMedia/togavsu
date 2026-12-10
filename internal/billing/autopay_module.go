@@ -18,9 +18,12 @@ import (
 // box ticked, gives the autopay its source: the module's own charge id, which the module
 // sent as the payment's reference_number. The core records that module on the autopay and
 // on each charge it schedules, and every later call and event for them goes to it,
-// whatever payments.processor says later. Each call's request_id and input are stored
-// before it is sent, so a call that got no answer is sent again with the same request_id
-// and the same input and the module never schedules twice.
+// whatever payments.processor says later. Each call's request_id, input and the state it
+// was made for are stored before it is sent, so a call that got no answer is sent again
+// with the same request_id and the same input and the module never schedules twice. A
+// waiting call is sent again only while that state holds (see scheduleCallState and cancelCallState); once it
+// changes the call is abandoned and the next call gets a new request_id, so an answer
+// the module gave for an earlier state is never replayed for a new intent.
 
 // What a scheduled module charge needs staff to check (invoice_autopay_charges.attention).
 const (
@@ -36,6 +39,44 @@ const (
 	opScheduleInvoice = "schedule_invoice"
 	opCancelScheduled = "cancel_scheduled"
 )
+
+// scheduleCallState is the state a schedule_invoice call is made for: its autopay's status
+// and source charge. The contract allows schedule_invoice only for an active autopay, so a
+// call that got no answer is never sent again once its autopay is turned off or replaced.
+func scheduleCallState(a InvoiceAutopay) string { return a.Status + "/" + a.SourceChargeID }
+
+// cancelCallState is the state a cancel_scheduled call is made for: the charge's status
+// and scheduled id. A call that got no answer is sent again only while the charge is
+// still scheduled with that id.
+func cancelCallState(c AutopayCharge) string { return c.Status + "/" + c.ScheduledID }
+
+// retireAutopayCalls marks abandoned the invoice's waiting calls whose state changed: a
+// schedule_invoice whose autopay is no longer active with the same source, and a
+// cancel_scheduled whose charge is no longer scheduled with the same id. It reports
+// whether a schedule_invoice was abandoned, so the invoice is compared as a sent one and
+// may be scheduled again with a new request_id.
+func (s *Service) retireAutopayCalls(ctx context.Context, invoice domain.ID) (bool, error) {
+	ctx = audit.Detach(ctx)
+	res, err := s.apConn(ctx).ExecContext(ctx, `UPDATE invoice_autopay_module_calls c SET status = 'abandoned', updated_at = $2
+FROM invoice_autopay a WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'schedule_invoice' AND a.id = c.autopay_id
+ AND a.status || '/' || a.source_charge_id <> c.call_state`, invoice, s.now())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.apConn(ctx).ExecContext(ctx, `UPDATE invoice_autopay_module_calls c SET status = 'abandoned', updated_at = $2
+FROM invoice_autopay_charges ch WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'cancel_scheduled' AND ch.id = c.charge_id
+ AND ch.status || '/' || ch.scheduled_id <> c.call_state`, invoice, s.now()); err != nil {
+		return false, err
+	}
+	if n > int64(planZero) {
+		logPlan("autopay: invoice %s: a schedule_invoice call that got no answer was for an autopay that is no longer active; it won't be sent again", invoice)
+	}
+	return n > int64(planZero), nil
+}
 
 // autopaySourceMu keeps a processor payment's create and status calls from turning on its
 // autopay twice.
@@ -154,15 +195,17 @@ type autopayCall struct {
 	ChargeID     domain.ID
 	AmountCents  domain.Cents
 	ScheduledFor string
+	// State is what the call was made for (scheduleCallState or cancelCallState).
+	State string
 }
 
-const callColumns = `request_id, module_id, operation, autopay_id, invoice_id, charge_id, amount_cents, COALESCE(to_char(scheduled_for, 'YYYY-MM-DD'), '')`
+const callColumns = `request_id, module_id, operation, autopay_id, invoice_id, charge_id, amount_cents, COALESCE(to_char(scheduled_for, 'YYYY-MM-DD'), ''), call_state`
 
 func (s *Service) waitingCall(ctx context.Context, where string, args ...any) (*autopayCall, error) {
 	var c autopayCall
 	var amount int64
 	err := s.apConn(ctx).QueryRowContext(ctx, `SELECT `+callColumns+` FROM invoice_autopay_module_calls WHERE status = 'waiting' AND `+where, args...).
-		Scan(&c.RequestID, &c.Module, &c.Operation, &c.AutopayID, &c.InvoiceID, &c.ChargeID, &amount, &c.ScheduledFor)
+		Scan(&c.RequestID, &c.Module, &c.Operation, &c.AutopayID, &c.InvoiceID, &c.ChargeID, &amount, &c.ScheduledFor, &c.State)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -184,8 +227,8 @@ func (s *Service) insertCall(ctx context.Context, c *autopayCall) error {
 		date = c.ScheduledFor
 	}
 	_, err = s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay_module_calls (request_id, module_id, operation, autopay_id, invoice_id, charge_id, amount_cents,
- scheduled_for, status, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'waiting',$9,$9)`,
-		c.RequestID, c.Module, c.Operation, string(c.AutopayID), string(c.InvoiceID), string(c.ChargeID), int64(c.AmountCents), date, s.now())
+ scheduled_for, status, call_state, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'waiting',$9,$10,$10)`,
+		c.RequestID, c.Module, c.Operation, string(c.AutopayID), string(c.InvoiceID), string(c.ChargeID), int64(c.AmountCents), date, c.State, s.now())
 	return err
 }
 
@@ -237,7 +280,8 @@ func (s *Service) sendAutopayCall(ctx context.Context, c autopayCall, input any,
 // scheduleOnModule asks the autopay's module to charge the invoice's balance on start from
 // the source charge (schedule_invoice), then records the charge with that module.
 func (s *Service) scheduleOnModule(ctx context.Context, ap InvoiceAutopay, inv Invoice, start string) error {
-	call := autopayCall{Module: ap.Processor, Operation: opScheduleInvoice, AutopayID: ap.ID, InvoiceID: inv.ID, AmountCents: inv.BalanceDueCents, ScheduledFor: start}
+	call := autopayCall{Module: ap.Processor, Operation: opScheduleInvoice, AutopayID: ap.ID, InvoiceID: inv.ID, AmountCents: inv.BalanceDueCents, ScheduledFor: start,
+		State: scheduleCallState(ap)}
 	if err := s.insertCall(audit.Detach(ctx), &call); err != nil {
 		return err
 	}
@@ -245,11 +289,16 @@ func (s *Service) scheduleOnModule(ctx context.Context, ap InvoiceAutopay, inv I
 }
 
 // retryScheduleCall sends again, with its own request_id and input, a schedule_invoice
-// call for the invoice that got no answer. The answer is recorded as if it had come the
-// first time; the caller then compares the charge with the invoice as it is now.
+// call for the invoice that got no answer, while its autopay is still active with the
+// same source (a changed one is abandoned first). The answer is recorded for the call's
+// own autopay, amount and date, as if it had come the first time; the caller then
+// compares the charge with the invoice as it is now.
 func (s *Service) retryScheduleCall(ctx context.Context, invoice domain.ID) error {
 	if !s.autopayOn() {
 		return nil
+	}
+	if _, err := s.retireAutopayCalls(ctx, invoice); err != nil {
+		return err
 	}
 	call, err := s.waitingCall(ctx, `operation = 'schedule_invoice' AND invoice_id = $1`, invoice)
 	if err != nil || call == nil {
@@ -341,12 +390,15 @@ func firstNonEmpty(a, b string) string {
 // staff to check; nothing more is scheduled for its invoice until they mark it checked.
 func (s *Service) cancelOnModuleCharge(ctx context.Context, c AutopayCharge, reason string) error {
 	ctx = audit.Detach(ctx)
+	if _, err := s.retireAutopayCalls(ctx, c.InvoiceID); err != nil {
+		return err
+	}
 	call, err := s.waitingCall(ctx, `operation = 'cancel_scheduled' AND charge_id = $1`, c.ID)
 	if err != nil {
 		return err
 	}
 	if call == nil {
-		call = &autopayCall{Module: c.Processor, Operation: opCancelScheduled, AutopayID: c.AutopayID, InvoiceID: c.InvoiceID, ChargeID: c.ID}
+		call = &autopayCall{Module: c.Processor, Operation: opCancelScheduled, AutopayID: c.AutopayID, InvoiceID: c.InvoiceID, ChargeID: c.ID, State: cancelCallState(c)}
 		if err := s.insertCall(ctx, call); err != nil {
 			return err
 		}
@@ -538,6 +590,8 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 	s.autopayMu.Lock()
 	defer s.autopayMu.Unlock()
 	scheduled := optString(in.ScheduledID)
+	var adopt *AutopayCharge
+	var adoptCall string
 	c, err := s.moduleCharge(ctx, module, scheduled)
 	if err == nil && c == nil {
 		// The answer to schedule_invoice may not have reached the core yet.
@@ -557,12 +611,23 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 		if len(other) > 0 {
 			return domain.Forbidden("This scheduled charge isn't recorded with this payment module, so its events aren't accepted.")
 		}
-		return domain.NotFound("invoice_autopay_charge")
+		if adopt, adoptCall, err = s.abandonedCharge(ctx, module, event, in); err != nil {
+			return err
+		}
+		if adopt == nil {
+			return domain.NotFound("invoice_autopay_charge")
+		}
+		c = adopt
 	}
 	if string(c.AutopayID) != optString(in.AutopayID) || string(c.InvoiceID) != optString(in.InvoiceID) {
 		return domain.Invalid("data", "autopay_id and invoice_id don't match the scheduled charge")
 	}
 	mark := func(t *txn) error {
+		if adopt != nil {
+			if err := s.adoptCharge(t, *adopt, adoptCall); err != nil {
+				return err
+			}
+		}
 		res, err := s.apConn(t.ctx).ExecContext(t.ctx, `INSERT INTO invoice_autopay_module_events (module_id, event_id, event, charge_id, received_at) VALUES ($1,$2,$3,$4,$5)
 ON CONFLICT (module_id, event_id) DO NOTHING`, module, eventID, event, string(c.ID), s.now())
 		if err != nil {
@@ -581,7 +646,9 @@ ON CONFLICT (module_id, event_id) DO NOTHING`, module, eventID, event, string(c.
 		if r := strings.TrimSpace(optString(in.Reason)); r != "" {
 			reason = "The payment module reported the charge failed: " + strings.TrimSuffix(r, ".") + "."
 		}
-		return s.recordChargeFailed(ctx, *c, reason, mark)
+		err := s.recordChargeFailed(ctx, *c, reason, mark)
+		s.logAdopted(ctx, adopt, err)
+		return err
 	}
 	ap, err := s.autopayRow(ctx, c.AutopayID, false)
 	if err != nil {
@@ -598,7 +665,76 @@ ON CONFLICT (module_id, event_id) DO NOTHING`, module, eventID, event, string(c.
 			}
 		}
 	}
-	return s.recordChargePaid(ctx, *c, paidCharge{TransactionID: transaction, AmountCents: domain.Cents(in.AmountCents), TrustID: trust, Source: module, Method: method, Mark: mark})
+	err = s.recordChargePaid(ctx, *c, paidCharge{TransactionID: transaction, AmountCents: domain.Cents(in.AmountCents), TrustID: trust, Source: module, Method: method, Mark: mark})
+	s.logAdopted(ctx, adopt, err)
+	return err
+}
+
+// logAdopted tells the firm, once the event is recorded, about a charge the module ran from
+// a schedule_invoice call the core had stopped sending.
+func (s *Service) logAdopted(ctx context.Context, c *AutopayCharge, err error) {
+	if c == nil || err != nil {
+		return
+	}
+	number := string(c.InvoiceID)
+	if inv, ierr := s.invoice(ctx, c.InvoiceID); ierr == nil {
+		number = inv.Number
+	}
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-ADOPT", s.autopayProcessorName(ctx, c.Processor)+" ran charge "+c.ScheduledID+" for invoice "+number+
+		" from a schedule request Togavsu stopped sending when autopay "+string(c.AutopayID)+" was turned off or replaced. Togavsu recorded what the module reported. Check the invoice and the charge with the payment module.", "", "")
+}
+
+// abandonedCharge is the charge an abandoned schedule_invoice call made, when the module
+// reports a scheduled id the core never recorded: the call got no answer and its autopay
+// was turned off or replaced before it could be sent again, but the module had scheduled
+// it and has now run it. The event's autopay, invoice, amount and date must match the
+// call. The row isn't saved yet; adoptCharge saves it with the event, paid (recorded by
+// recordChargePaid) or failed.
+func (s *Service) abandonedCharge(ctx context.Context, module, event string, in ModuleOccurrence) (*AutopayCharge, string, error) {
+	var call autopayCall
+	var amount int64
+	err := s.apConn(ctx).QueryRowContext(ctx, `SELECT `+callColumns+` FROM invoice_autopay_module_calls WHERE status = 'abandoned' AND operation = 'schedule_invoice'
+ AND charge_id = '' AND module_id = $1 AND autopay_id = $2 AND invoice_id = $3 AND amount_cents = $4 AND scheduled_for = $5::date ORDER BY created_at DESC LIMIT 1`,
+		module, optString(in.AutopayID), optString(in.InvoiceID), in.AmountCents, in.DueOn).
+		Scan(&call.RequestID, &call.Module, &call.Operation, &call.AutopayID, &call.InvoiceID, &call.ChargeID, &amount, &call.ScheduledFor, &call.State)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	inv, err := s.invoice(ctx, call.InvoiceID)
+	if err != nil {
+		return nil, "", err
+	}
+	id, err := s.d.NewID()
+	if err != nil {
+		return nil, "", err
+	}
+	now := s.now()
+	c := &AutopayCharge{ID: id, AutopayID: call.AutopayID, InvoiceID: call.InvoiceID, MatterID: inv.MatterID, ScheduledID: optString(in.ScheduledID),
+		Processor: module, AmountCents: domain.Cents(amount), ScheduledFor: call.ScheduledFor, Status: AutopayChargeCancelled, CreatedAt: now, UpdatedAt: now}
+	if event == EventModulePlanFailed {
+		c.Status = AutopayChargeFailed
+		c.FailureReason = "The payment module ran a charge Togavsu had stopped asking for, and it failed."
+		if r := strings.TrimSpace(optString(in.Reason)); r != "" {
+			c.FailureReason = strings.TrimSuffix(c.FailureReason, ".") + ": " + strings.TrimSuffix(r, ".") + "."
+		}
+	}
+	return c, call.RequestID, nil
+}
+
+// adoptCharge saves a charge abandonedCharge found, in the event's transaction, and ties
+// its call to it so it is adopted once.
+func (s *Service) adoptCharge(t *txn, c AutopayCharge, request string) error {
+	if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `UPDATE invoice_autopay_module_calls SET charge_id = $2, updated_at = $3 WHERE request_id = $1`,
+		request, string(c.ID), s.now()); err != nil {
+		return err
+	}
+	if err := s.insertCharge(t.ctx, c); err != nil {
+		return err
+	}
+	return t.created(AutopayChargeRecord, c.ID, chargeAudit(c), "Autopay "+string(c.AutopayID)+" charge "+c.ScheduledID+" recorded from the payment module's event")
 }
 
 // moduleCharge is the charge module scheduled with that scheduled id, if any.

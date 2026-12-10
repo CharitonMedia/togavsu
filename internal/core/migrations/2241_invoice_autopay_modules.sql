@@ -3,9 +3,13 @@
 -- Invoice autopay through a processor module: the processor recorded on each autopay and
 -- each scheduled charge, what a scheduled charge needs staff to check, the core's calls to
 -- the module (kept so a retry sends the same request_id) and the autopay events the module
--- pushed (kept to answer a repeat event_id without recording it twice). Rows made before
--- this migration ran on built-in LawPay. No column holds a card number, bank account
--- number, token or key.
+-- pushed (kept to answer a repeat event_id without recording it twice). A call's
+-- call_state is what it was made for: the autopay's status and source charge for
+-- schedule_invoice, the charge's status and scheduled id for cancel_scheduled. A call that
+-- got no answer is sent again with the same request_id only while that state holds; it is
+-- marked abandoned once the state changes, so an old answer is never replayed for a new
+-- intent. Rows made before this migration ran on built-in LawPay. No column holds a card
+-- number, bank account number, token or key.
 ALTER TABLE invoice_autopay ADD COLUMN processor TEXT NOT NULL DEFAULT 'lawpay' CHECK (processor <> '');
 ALTER TABLE invoice_autopay_charges ADD COLUMN processor TEXT NOT NULL DEFAULT 'lawpay' CHECK (processor <> '');
 ALTER TABLE invoice_autopay_charges ADD COLUMN attention TEXT NOT NULL DEFAULT ''
@@ -27,7 +31,8 @@ CREATE TABLE invoice_autopay_module_calls (
   charge_id TEXT NOT NULL DEFAULT '',
   amount_cents BIGINT NOT NULL DEFAULT 0,
   scheduled_for DATE,
-  status TEXT NOT NULL CHECK (status IN ('waiting', 'answered')),
+  status TEXT NOT NULL CHECK (status IN ('waiting', 'answered', 'abandoned')),
+  call_state TEXT NOT NULL,
   outcome TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL

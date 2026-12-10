@@ -453,3 +453,152 @@ func TestAutopayModuleWalls(t *testing.T) {
 	// Inside the wall, the attorney marks it checked.
 	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopay+"/charges/"+ch["id"].(string)+"/checked", nil)
 }
+
+// callsWith counts the module calls of op sent with request.
+func callsWith(pp *coretest.PlanProcessor, op, request string) int {
+	n := 0
+	for _, call := range scheduleCalls(pp, op) {
+		if call.RequestID == request {
+			n++
+		}
+	}
+	return n
+}
+
+// TestAutopayModuleCallsFollowTheirState (PLN-11, PLN-12): a module call that got no
+// answer keeps its request_id only while the state it was made for holds. A
+// schedule_invoice for an autopay that was replaced (turned off and on again from a new
+// payment) is never sent again; the new autopay schedules the invoice with a new
+// request_id, and a charge the module made from the old call is recorded once when it
+// runs. A cancel_scheduled is sent again with its request_id while its charge is still
+// scheduled, and never once the charge has run.
+func TestAutopayModuleCallsFollowTheirState(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	first := moduleAutopay(t, c, pp, "synthetic-module-charge-6")
+
+	// The module can't answer while the invoice is sent, so the call waits with nothing
+	// scheduled; then the client pays again with the box ticked, which replaces the autopay.
+	pp.SetUnavailable("schedule_invoice", true)
+	invoice, balance := sendModuleInvoice(t, c, 10)
+	calls := scheduleCalls(pp, "schedule_invoice")
+	if len(calls) == 0 || calls[0].PlanID != first || len(pp.ScheduledInvoices()) != 0 {
+		t.Fatalf("waiting schedule call: %+v", calls)
+	}
+	old := calls[0].RequestID
+	tries := callsWith(pp, "schedule_invoice", old)
+	if tries != len(calls) {
+		t.Fatalf("a retry used a new request_id: %+v", calls)
+	}
+	pp.SetUnavailable("schedule_invoice", false)
+	second := moduleAutopay(t, c, pp, "synthetic-module-charge-7")
+	if callsWith(pp, "schedule_invoice", old) != tries {
+		t.Fatalf("the replaced autopay's call was sent again: %+v", scheduleCalls(pp, "schedule_invoice"))
+	}
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE request_id = $1 AND status = 'abandoned'`, old) != 1 {
+		t.Fatal("the replaced autopay's call wasn't abandoned")
+	}
+	held := pp.ScheduledInvoices()
+	if len(held) != 1 || held[0].AutopayID != second || held[0].InvoiceID != invoice || held[0].AmountCents != balance || held[0].SourceChargeID != "synthetic-module-charge-7" {
+		t.Fatalf("the new autopay's schedule: %+v", held)
+	}
+	last := scheduleCalls(pp, "schedule_invoice")
+	if last[len(last)-1].RequestID == old || last[len(last)-1].PlanID != second {
+		t.Fatalf("the new autopay reused the old request_id: %+v", last)
+	}
+	if ch := autopayCharge(t, c, second, invoice); ch == nil || ch["status"] != "scheduled" || ch["scheduled_id"] != held[0].ID {
+		t.Fatalf("the new autopay's charge: %v", ch)
+	}
+	c.PollAutopay()
+	if callsWith(pp, "schedule_invoice", old) != tries {
+		t.Fatal("the timed retry sent the abandoned call")
+	}
+
+	// This time the module schedules but its answer is lost, and the autopay is replaced
+	// before the call is sent again. The old call is abandoned, the module refuses a second
+	// schedule for the invoice, and when it runs the charge it made, the core records it
+	// once, with the autopay it was made for.
+	pp.SetLosing("schedule_invoice", true)
+	next, _ := sendModuleInvoice(t, c, 5)
+	held = pp.ScheduledInvoices()
+	orphan := held[len(held)-1]
+	if orphan.InvoiceID != next || orphan.AutopayID != second || autopayCharge(t, c, second, next) != nil {
+		t.Fatalf("lost schedule answer: %+v", held)
+	}
+	lost := scheduleCalls(pp, "schedule_invoice")
+	lostID := lost[len(lost)-1].RequestID
+	lostTries := callsWith(pp, "schedule_invoice", lostID)
+	pp.SetLosing("schedule_invoice", false)
+	third := moduleAutopay(t, c, pp, "synthetic-module-charge-8")
+	if callsWith(pp, "schedule_invoice", lostID) != lostTries {
+		t.Fatal("the lost call was sent again after its autopay was replaced")
+	}
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE request_id = $1 AND status = 'abandoned'`, lostID) != 1 {
+		t.Fatal("the lost call wasn't abandoned")
+	}
+	// The first invoice's charge moved to the newest autopay.
+	if ch := autopayCharge(t, c, third, invoice); ch == nil || ch["status"] != "scheduled" {
+		t.Fatalf("first invoice after the second replacement: %v", ch)
+	}
+	r, ev := pp.RunScheduledInvoice(orphan.ID, true, "")
+	if r.Code != http.StatusNoContent {
+		t.Fatalf("event for the old call's charge: %d %s", r.Code, r.Body)
+	}
+	if again := c.PushContractEvent("synthetic-plans", ev); again.Code != http.StatusNoContent {
+		t.Fatalf("repeat event: %d %s", again.Code, again.Body)
+	}
+	tx := orphan.ID + "-tx"
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = $1 AND source = 'synthetic-plans' AND status = 'completed' AND destination = 'trust'`, tx); n != 1 {
+		t.Fatalf("payments for the old call's charge: %d", n)
+	}
+	if ch := chargeOf(t, c, second, orphan.ID); ch["status"] != "paid" || ch["lawpay_transaction_id"] != tx || ch["invoice_id"] != next {
+		t.Fatalf("the old call's charge: %v", ch)
+	}
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE scheduled_id = $1`, orphan.ID) != 1 {
+		t.Fatal("the old call's charge was recorded twice")
+	}
+
+	// A cancel that got no answer is sent again with its request_id while the charge is
+	// still scheduled.
+	pp.SetUnavailable("cancel_scheduled", true)
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoices/"+invoice+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	cancels := scheduleCalls(pp, "cancel_scheduled")
+	if len(cancels) == 0 {
+		t.Fatal("no cancel was sent for the changed invoice")
+	}
+	waiting := cancels[len(cancels)-1].RequestID
+	pp.SetUnavailable("cancel_scheduled", false)
+	c.PollAutopay()
+	if callsWith(pp, "cancel_scheduled", waiting) < 2 {
+		t.Fatalf("the waiting cancel wasn't sent again with its request_id: %+v", scheduleCalls(pp, "cancel_scheduled"))
+	}
+	ch := autopayCharge(t, c, third, invoice)
+	held = pp.ScheduledInvoices()
+	if ch == nil || ch["status"] != "scheduled" || held[len(held)-1].ID != ch["scheduled_id"] || held[len(held)-1].AmountCents != balance-100 {
+		t.Fatalf("after the cancel was sent again: %v %+v", ch, held)
+	}
+
+	// A cancel that got no answer while the charge then ran is never sent again.
+	pp.SetUnavailable("cancel_scheduled", true)
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoices/"+invoice+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	cancels = scheduleCalls(pp, "cancel_scheduled")
+	waiting = cancels[len(cancels)-1].RequestID
+	ran := ch["scheduled_id"].(string)
+	if r, _ := pp.RunScheduledInvoice(ran, true, ""); r.Code != http.StatusNoContent {
+		t.Fatalf("paid event while a cancel waits: %d %s", r.Code, r.Body)
+	}
+	pp.SetUnavailable("cancel_scheduled", false)
+	sent := callsWith(pp, "cancel_scheduled", waiting)
+	c.PollAutopay()
+	if callsWith(pp, "cancel_scheduled", waiting) != sent {
+		t.Fatal("a cancel for a charge that ran was sent again")
+	}
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE request_id = $1 AND status = 'abandoned'`, waiting) != 1 {
+		t.Fatal("the cancel for a charge that ran wasn't abandoned")
+	}
+	if ch = chargeOf(t, c, third, ran); ch["status"] != "paid" {
+		t.Fatalf("the charge that ran: %v", ch)
+	}
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE status = 'waiting'`) != 0 {
+		t.Fatal("calls still wait after the state changed")
+	}
+}

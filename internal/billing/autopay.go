@@ -233,20 +233,29 @@ func (s *Service) afterCommit(ctx context.Context, t *txn) {
 	}
 }
 
-// syncMatter re-checks every invoice on matter that has a scheduled charge, so the
-// charges follow a new autopay source.
+// syncMatter re-checks every invoice on matter that has a scheduled charge, or a module
+// call that got no answer, so the charges follow a new autopay source.
 func (s *Service) syncMatter(ctx context.Context, matter domain.ID) {
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	s.autopayMu.Lock()
 	defer s.autopayMu.Unlock()
-	rows, err := s.queryCharges(ctx, `WHERE matter_id = $1 AND status = 'scheduled' ORDER BY created_at`, matter)
+	rows, err := s.apConn(ctx).QueryContext(ctx, `SELECT invoice_id FROM (
+ SELECT invoice_id, created_at FROM invoice_autopay_charges WHERE matter_id = $1 AND status = 'scheduled'
+ UNION ALL
+ SELECT c.invoice_id, c.created_at FROM invoice_autopay_module_calls c JOIN invoice_autopay a ON a.id = c.autopay_id WHERE a.matter_id = $1 AND c.status = 'waiting'
+) x GROUP BY invoice_id ORDER BY min(created_at)`, matter)
 	if err != nil {
 		log.Printf("autopay: matter %s: %v", matter, err)
 		return
 	}
-	for _, c := range rows {
-		if err := s.syncInvoice(ctx, c.InvoiceID, false); err != nil {
-			log.Printf("autopay: invoice %s: %v", c.InvoiceID, err)
+	ids, err := scanIDs(rows)
+	if err != nil {
+		log.Printf("autopay: matter %s: %v", matter, err)
+		return
+	}
+	for _, id := range ids {
+		if err := s.syncInvoice(ctx, id, false); err != nil {
+			log.Printf("autopay: invoice %s: %v", id, err)
 		}
 	}
 }
@@ -258,8 +267,16 @@ func (s *Service) syncMatter(ctx context.Context, matter domain.ID) {
 // autopay's recorded processor, whatever payments.processor says now. A processor module
 // that lost its payment.plans.v1 setup gets no call: its charge stays as it is and nothing
 // new is scheduled for its autopay. A charge staff need to check holds the invoice until
-// they mark it checked.
+// they mark it checked. A module call that got no answer is sent again first, only while
+// the state it was made for holds; a schedule_invoice call whose autopay was turned off or
+// replaced is abandoned instead, and the invoice is compared as a sent one, so the new
+// autopay schedules it with a new request_id.
 func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) error {
+	abandoned, err := s.retireAutopayCalls(ctx, id)
+	if err != nil {
+		return err
+	}
+	sent = sent || abandoned
 	if err := s.retryScheduleCall(ctx, id); err != nil {
 		return err
 	}
