@@ -1,6 +1,7 @@
 package practice
 
 import (
+	"bytes"
 	"context"
 	"html/template"
 	"sort"
@@ -22,7 +23,18 @@ type MatterList struct {
 	// NoBlank leaves the blank choice off the select, for a picker that can't be cleared,
 	// such as a timer card that already has a matter.
 	NoBlank bool
+	// Lookup is the matter lookup address that searches the same matters as this list,
+	// for the search box web/static/app.js adds. PickerMatters sets it; an empty Lookup
+	// draws the plain field with no search.
+	Lookup string
 }
+
+// The matter lookup addresses behind the pickers' search box: every readable matter, or
+// only the pickable ones.
+const (
+	LookupReadable = "/api/v1/matters/lookup"
+	LookupPickable = "/api/v1/matters/lookup?pickable=true"
+)
 
 // MatterLabel is a matter's picker label: its number and name.
 func MatterLabel(m domain.Matter) string { return matterLabel(m) }
@@ -40,21 +52,42 @@ type MatterLists struct {
 
 // PickerMatters lists the matters p can read for matter pickers, in list order, each
 // list capped at api.max_page_size. Walls are read once for every matter, the way
-// CountMatters reads them.
-// ponytail: ceiling: a matter past the cap isn't listed; the form takes its typed id.
-// Upgrade path: a search-as-you-type matter lookup behind the pickers. Trigger: a firm
-// reports a matter it can't find in a picker.
+// CountMatters reads them. A matter past the cap is found by LookupMatters, which the
+// picker's search box calls as the user types.
 func (s *Service) PickerMatters(ctx context.Context, p domain.Principal) (MatterLists, error) {
 	ctx = withSettingsMemo(ctx)
 	if err := s.gateMatterList(ctx, p); err != nil {
 		return MatterLists{}, err
 	}
 	max := s.intSetting(ctx, "api.max_page_size", domain.APIMaxPageSize)
-	out := MatterLists{Readable: MatterList{Cap: max}, Pickable: MatterList{Cap: max}}
+	out := MatterLists{Readable: MatterList{Cap: max, Lookup: LookupReadable}, Pickable: MatterList{Cap: max, Lookup: LookupPickable}}
+	add := func(l *MatterList, m *domain.Matter) {
+		if len(l.Choices) == l.Cap {
+			l.Full = true
+			return
+		}
+		l.Choices = append(l.Choices, MatterChoice{ID: m.ID, Label: matterLabel(*m)})
+	}
+	s.eachPickerMatter(ctx, p, nil, func(m *domain.Matter) bool {
+		add(&out.Readable, m)
+		if pickableMatter(*m) {
+			add(&out.Pickable, m)
+		}
+		return !out.Readable.Full || !out.Pickable.Full
+	})
+	return out, nil
+}
+
+// eachPickerMatter calls yield with each matter p can read that keep passes (nil keeps
+// every one), in PickerMatters' list order, until yield returns false. keep runs before
+// the wall check, so a cheap text test spares the walls of matters that don't match.
+func (s *Service) eachPickerMatter(ctx context.Context, p domain.Principal, keep func(*domain.Matter) bool, yield func(*domain.Matter) bool) {
 	all := s.db.Matters()
-	idx := make([]int, len(all))
-	for i := range idx {
-		idx[i] = i
+	idx := make([]int, 0, len(all))
+	for i := range all {
+		if keep == nil || keep(&all[i]) {
+			idx = append(idx, i)
+		}
 	}
 	order := matterOrder
 	if ClientOnly(p) {
@@ -65,35 +98,142 @@ func (s *Service) PickerMatters(ctx context.Context, p domain.Principal) (Matter
 	if b, ok := s.batchWallsFor(ctx, p); ok {
 		visible = func(id domain.ID) bool { return s.visibleIn(ctx, b, p, id) }
 	}
-	add := func(l *MatterList, m *domain.Matter) {
-		if len(l.Choices) == l.Cap {
-			l.Full = true
+	for _, i := range idx {
+		m := &all[i]
+		if visible(m.ID) && !yield(m) {
 			return
 		}
-		l.Choices = append(l.Choices, MatterChoice{ID: m.ID, Label: matterLabel(*m)})
 	}
-	for _, i := range idx {
-		if out.Readable.Full && out.Pickable.Full {
-			break
+}
+
+// MatterHit is one matter a matter lookup found, with what the picker shows for it.
+type MatterHit struct {
+	ID     domain.ID `json:"matter_id"`
+	Number string    `json:"number"`
+	Name   string    `json:"name"`
+	// Client is the matter's primary client, or its first client when none is primary.
+	Client string `json:"client"`
+	Status string `json:"status"`
+	// Label is the picker's label for the matter: its number and name.
+	Label string `json:"label"`
+}
+
+// MatterLookup is a matter lookup's answer. More is true when matches past the cap
+// (api.max_page_size) were left out.
+type MatterLookup struct {
+	Hits []MatterHit `json:"data"`
+	More bool        `json:"more"`
+}
+
+// LookupMatters finds the matters p can read whose number, name or client's name holds
+// text, case aside, for the matter pickers' search box. It runs the same checks as
+// PickerMatters: the matter list gate, each matter's walls and role, and, when pickable
+// is set, the pickable filter that leaves out closed, archived and no-go matters. Hits
+// come in PickerMatters' list order and stop at api.max_page_size. Empty text matches
+// every matter, so it gives the picker's own starting list. A client-only principal is
+// refused: the pickers are staff screens, and, as with search (PRD 8.10), a client gets
+// no lookup, nor a client name beyond the MatterClient fields.
+func (s *Service) LookupMatters(ctx context.Context, p domain.Principal, text string, pickable bool) (MatterLookup, error) {
+	ctx = withSettingsMemo(ctx)
+	if ClientOnly(p) {
+		return MatterLookup{}, domain.Forbidden(domain.ReasonRole)
+	}
+	if err := s.gateMatterList(ctx, p); err != nil {
+		return MatterLookup{}, err
+	}
+	max := s.intSetting(ctx, "api.max_page_size", domain.APIMaxPageSize)
+	q := appendLower(nil, strings.TrimSpace(text))
+	clients := s.clientNameMatters(q)
+	var hay []byte
+	keep := func(m *domain.Matter) bool {
+		if pickable && !pickableMatter(*m) {
+			return false
 		}
-		m := &all[i]
-		if !visible(m.ID) {
+		if len(q) == 0 || clients[m.ID] {
+			return true
+		}
+		hay = appendLower(hay[:0], m.Number)
+		hay = appendLower(append(hay, ' '), m.Name)
+		return bytes.Contains(hay, q)
+	}
+	out := MatterLookup{Hits: []MatterHit{}}
+	s.eachPickerMatter(ctx, p, keep, func(m *domain.Matter) bool {
+		if len(out.Hits) == max {
+			out.More = true
+			return false
+		}
+		out.Hits = append(out.Hits, MatterHit{ID: m.ID, Number: m.Number, Name: m.Name, Client: s.clientName(ctx, m.ID),
+			Status: m.Status, Label: matterLabel(*m)})
+		return true
+	})
+	return out, nil
+}
+
+// clientNameMatters is every matter with a client party whose name holds q (lowercase).
+// Empty q matches none.
+func (s *Service) clientNameMatters(q []byte) map[domain.ID]bool {
+	out := map[domain.ID]bool{}
+	if len(q) == 0 {
+		return out
+	}
+	var hay []byte
+	for _, c := range s.db.Contacts() {
+		if hay = appendLower(hay[:0], c.FullName); !bytes.Contains(hay, q) {
 			continue
 		}
-		add(&out.Readable, m)
-		if pickableMatter(*m) {
-			add(&out.Pickable, m)
+		for _, party := range s.db.Parties(domain.ID(""), c.ID) {
+			if party.Role == "client" {
+				out[party.MatterID] = true
+			}
 		}
 	}
-	return out, nil
+	return out
+}
+
+// clientName is the matter's primary client's name, or its first client's when none is
+// primary, or empty.
+func (s *Service) clientName(ctx context.Context, matter domain.ID) string {
+	var first domain.ID
+	for _, party := range s.db.Parties(matter, domain.ID("")) {
+		if party.Role != "client" {
+			continue
+		}
+		if party.Primary {
+			first = party.ContactID
+			break
+		}
+		if first.IsZero() {
+			first = party.ContactID
+		}
+	}
+	if first.IsZero() {
+		return ""
+	}
+	c, err := s.db.Contact(ctx, first)
+	if err != nil {
+		return ""
+	}
+	return c.FullName
 }
 
 // Field renders the picker for a form field named name, with id as its element id when
 // set. empty labels the blank choice, and selected is the matter id already chosen; a
 // selected id that isn't in the list stays selected as its own choice. A full or empty
 // list renders as a matter id box with the list as suggestions, so a matter past the cap
-// can still be typed in; the posted value is a matter id either way.
+// can still be typed in; the posted value is a matter id either way. With Lookup set, the
+// field sits in a span that names the lookup, and web/static/app.js adds a search box that
+// finds any matter the list stands for, past the cap too. Without JavaScript the field
+// works as before.
 func (l MatterList) Field(name, id, empty string, required bool, selected string) template.HTML {
+	if l.Lookup == "" {
+		return l.field(name, id, empty, required, selected)
+	}
+	esc := template.HTMLEscapeString
+	return template.HTML(`<span class="matter-pick" data-matter-lookup="` + esc(l.Lookup) + `">` +
+		string(l.field(name, id, empty, required, selected)) + `</span>`)
+}
+
+func (l MatterList) field(name, id, empty string, required bool, selected string) template.HTML {
 	esc := template.HTMLEscapeString
 	var b strings.Builder
 	b.Grow(len(l.Choices)*96 + 256)

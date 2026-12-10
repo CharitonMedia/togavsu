@@ -1,0 +1,168 @@
+// Matter pickers: a search box beside every matter picker (practice.MatterList.Field)
+// that asks GET /api/v1/matters/lookup as the user types, so any matter the user may pick
+// can be found, past the list's cap too. The chosen matter's id still posts in the
+// picker's own field, so no form changes. Without this script the picker is the plain
+// server-drawn list. No inline script runs anywhere (CSP script-src 'self').
+(function () {
+  "use strict";
+  var WAIT_MS = 250;
+  var PLACEHOLDER = "Search by matter number, name or client";
+
+  function option(value, text, selected) {
+    var o = document.createElement("option");
+    o.value = value;
+    o.textContent = text;
+    if (selected) { o.selected = true; }
+    return o;
+  }
+
+  // asSelect returns the picker's select. A full list is drawn as a matter id box with
+  // the list as suggestions; with search on hand it becomes a select with the same id,
+  // name, form and required, holding the list and any id already typed.
+  function asSelect(wrap) {
+    var sel = wrap.querySelector("select");
+    if (sel) { return sel; }
+    var input = wrap.querySelector("input[list]");
+    if (!input) { return null; }
+    var list = document.getElementById(input.getAttribute("list"));
+    sel = document.createElement("select");
+    ["id", "name", "form"].forEach(function (a) {
+      if (input.hasAttribute(a)) { sel.setAttribute(a, input.getAttribute(a)); }
+    });
+    sel.required = input.required;
+    var typed = input.value;
+    sel.appendChild(option("", input.getAttribute("placeholder") || "", typed === ""));
+    var listed = false;
+    var rows = list ? Array.prototype.slice.call(list.querySelectorAll("option")) : [];
+    rows.forEach(function (o) { if (o.value === typed) { listed = true; } });
+    if (typed && !listed) { sel.appendChild(option(typed, "Matter " + typed, true)); }
+    rows.forEach(function (o) { sel.appendChild(option(o.value, o.textContent, o.value === typed)); });
+    input.parentNode.replaceChild(sel, input);
+    if (list) { list.parentNode.removeChild(list); }
+    // The note about typing an id is for the plain field only.
+    wrap.querySelectorAll(".muted").forEach(function (n) { n.parentNode.removeChild(n); });
+    return sel;
+  }
+
+  function enhance(wrap) {
+    if (wrap.hasAttribute("data-ready")) { return; }
+    var lookup = wrap.getAttribute("data-matter-lookup");
+    var sel = asSelect(wrap);
+    if (!lookup || !sel) { return; }
+    wrap.setAttribute("data-ready", "");
+    var start = Array.prototype.slice.call(sel.options).map(function (o) { return { value: o.value, text: o.textContent }; });
+    var blank = start.length && start[0].value === "" ? start.shift() : null;
+
+    var box = document.createElement("input");
+    box.type = "search";
+    box.className = "matter-pick-q";
+    box.autocomplete = "off";
+    box.placeholder = PLACEHOLDER;
+    box.setAttribute("aria-label", "Search matters");
+    if (sel.id) { box.setAttribute("aria-controls", sel.id); }
+    var status = document.createElement("span");
+    status.className = "matter-pick-status muted";
+    status.setAttribute("role", "status");
+    sel.parentNode.insertBefore(box, sel.nextSibling);
+    box.parentNode.insertBefore(status, box.nextSibling);
+
+    // fill draws rows as the select's choices, keeping the blank choice and the matter
+    // already chosen, so a search never drops a choice the user made.
+    function fill(rows) {
+      var keep = sel.value;
+      var keepText = sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].textContent : "";
+      while (sel.options.length) { sel.remove(0); }
+      if (blank) { sel.add(option("", blank.text, keep === "")); }
+      var listed = rows.some(function (r) { return r.value === keep; });
+      if (keep && !listed) { sel.add(option(keep, keepText, true)); }
+      rows.forEach(function (r) { sel.add(option(r.value, r.text, r.value === keep)); });
+    }
+    function pickFirst() {
+      for (var i = 0; i < sel.options.length; i++) {
+        if (sel.options[i].value !== "" && sel.options[i].getAttribute("data-hit") !== null) {
+          sel.selectedIndex = i;
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+          sel.focus();
+          return;
+        }
+      }
+    }
+
+    var timer = null, asked = 0, pickWhenDone = false;
+    function run() {
+      timer = null;
+      var text = box.value.trim();
+      asked++;
+      if (!text) {
+        fill(start);
+        status.textContent = "";
+        return;
+      }
+      var mine = asked;
+      var url = lookup + (lookup.indexOf("?") < 0 ? "?" : "&") + "q=" + encodeURIComponent(text);
+      fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function (r) {
+          if (!r.ok) { throw new Error("lookup " + r.status); }
+          return r.json();
+        })
+        .then(function (body) {
+          if (mine !== asked) { return; }
+          var rows = (body.data || []).map(function (m) {
+            return { value: String(m.matter_id), text: m.label + (m.client ? " · " + m.client : "") };
+          });
+          fill(rows);
+          for (var i = 0; i < sel.options.length; i++) {
+            if (rows.some(function (r) { return r.value === sel.options[i].value; })) { sel.options[i].setAttribute("data-hit", ""); }
+          }
+          if (!rows.length) {
+            status.textContent = "No matters match.";
+          } else {
+            status.textContent = (rows.length === 1 ? "1 matter found." : rows.length + " matters found.") +
+              (body.more ? " Type more to narrow it down." : "");
+          }
+          if (pickWhenDone) { pickWhenDone = false; pickFirst(); }
+        })
+        .catch(function () {
+          if (mine === asked) { status.textContent = "Search isn't working right now. Pick from the list."; }
+        });
+    }
+
+    box.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(run, WAIT_MS);
+    });
+    box.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        // Enter picks the first match; it never sends the form from the search box.
+        e.preventDefault();
+        if (timer !== null) {
+          clearTimeout(timer);
+          pickWhenDone = true;
+          run();
+        } else {
+          pickFirst();
+        }
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        sel.focus();
+      } else if (e.key === "Escape" && box.value) {
+        e.preventDefault();
+        e.stopPropagation();
+        clearTimeout(timer);
+        box.value = "";
+        run();
+      }
+    });
+  }
+
+  function scan(root) {
+    (root || document).querySelectorAll(".matter-pick[data-matter-lookup]").forEach(enhance);
+  }
+
+  scan(document);
+  // Pickers in htmx content (popouts, inline edits, timer cards) arrive after the page loads.
+  document.addEventListener("htmx:afterSettle", function (e) {
+    scan(e.target && e.target.querySelectorAll ? e.target : document);
+  });
+  window.TogavsuMatterPick = { scan: scan };
+})();

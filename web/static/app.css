@@ -524,6 +524,11 @@ body.popout-open{overflow:hidden}
 .popout-form label.check{flex-direction:row;align-items:center;flex-wrap:wrap;gap:6px}
 .popout-form input:not([type=checkbox]),.popout-form select,.popout-form textarea,.timer-card select,.timer-card textarea{width:100%;max-width:100%;min-width:0;font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px}
 .field-hint{display:block;color:var(--muted);font-size:.8rem;width:100%}
+/* Matter pickers: matter-pick.js adds a search box and a status line beside the list. */
+.matter-pick{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:100%;min-width:0}
+.matter-pick-q{flex:1 1 16rem;max-width:100%;min-width:0}
+.matter-pick-status:empty{display:none}
+.popout-form .matter-pick,.timer-card .matter-pick{display:flex;width:100%}
 .popout-foot{display:flex;justify-content:flex-end;gap:8px;margin:12px 0 0}
 .popout-note{margin-top:14px}
 .timer-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 12px}

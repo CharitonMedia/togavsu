@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+// Behavioural check for matter-pick.js on a small fake DOM: the search box asks the
+// lookup with the typed text, its hits replace the list, Enter picks the first hit into
+// the picker's own field, clearing the box brings the starting list back with the choice
+// kept, and a full list's matter id box becomes a select with the same name.
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const src = fs.readFileSync(path.join(__dirname, "matter-pick.js"), "utf8");
+
+class El {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.attrs = {};
+    this.children = [];
+    this.parentNode = null;
+    this.listeners = {};
+    this.textContent = "";
+    this._value = "";
+    this.selected = false;
+    this.required = false;
+  }
+  setAttribute(n, v) { this.attrs[n] = String(v); if (n === "value") this._value = String(v); }
+  getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }
+  hasAttribute(n) { return n in this.attrs; }
+  removeAttribute(n) { delete this.attrs[n]; }
+  get id() { return this.getAttribute("id") || ""; }
+  set className(v) { this.attrs.class = v; }
+  get className() { return this.attrs.class || ""; }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  insertBefore(c, ref) {
+    c.parentNode = this;
+    const i = ref ? this.children.indexOf(ref) : -1;
+    if (i < 0) this.children.push(c); else this.children.splice(i, 0, c);
+    return c;
+  }
+  replaceChild(n, old) { const i = this.children.indexOf(old); n.parentNode = this; this.children[i] = n; old.parentNode = null; return old; }
+  removeChild(c) { this.children.splice(this.children.indexOf(c), 1); c.parentNode = null; return c; }
+  get nextSibling() { const s = this.parentNode.children; return s[s.indexOf(this) + 1] || null; }
+  all() { return this.children.reduce((a, c) => a.concat([c], c.all()), []); }
+  querySelectorAll(sel) { return this.all().filter((e) => matches(e, sel)); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  dispatchEvent(e) { (this.listeners[e.type] || []).forEach((f) => f(e)); return true; }
+  focus() { doc.activeElement = this; }
+  // select
+  get options() { return this.children.filter((c) => c.tagName === "OPTION"); }
+  get selectedIndex() { return this.options.findIndex((o) => o.selected); }
+  set selectedIndex(i) { this.options.forEach((o, j) => { o.selected = i === j; }); }
+  add(o) { this.appendChild(o); if (o.selected) this.selectedIndex = this.options.length - 1; }
+  remove(i) { this.removeChild(this.options[i]); }
+  get value() {
+    if (this.tagName === "SELECT") { const o = this.options[this.selectedIndex] || this.options[0]; return o ? o.value : ""; }
+    return this._value;
+  }
+  set value(v) { this._value = v; }
+}
+
+function matches(e, sel) {
+  const m = /^([a-z]*)((?:\.[a-z-]+)*)((?:\[[a-z-]+\])*)$/.exec(sel);
+  if (!m) throw new Error("selector " + sel);
+  if (m[1] && e.tagName !== m[1].toUpperCase()) return false;
+  const classes = e.className.split(/\s+/);
+  if (m[2] && !m[2].split(".").slice(1).every((c) => classes.includes(c))) return false;
+  if (m[3] && !m[3].slice(1, -1).split("][").every((a) => e.hasAttribute(a))) return false;
+  return true;
+}
+
+const body = new El("body");
+const doc = {
+  activeElement: null,
+  createElement: (t) => new El(t),
+  querySelectorAll: (s) => body.querySelectorAll(s),
+  getElementById: (id) => body.all().find((e) => e.id === id) || null,
+  addEventListener() {},
+};
+
+function opt(value, text, selected) { const o = new El("option"); o.value = value; o.textContent = text; o.selected = !!selected; return o; }
+
+// A select picker with two matters, and a full list drawn as a matter id box.
+const wrapA = body.appendChild(new El("span"));
+wrapA.className = "matter-pick";
+wrapA.setAttribute("data-matter-lookup", "/api/v1/matters/lookup?pickable=true");
+const sel = wrapA.appendChild(new El("select"));
+sel.setAttribute("id", "entry-matter");
+sel.setAttribute("name", "matter_id");
+sel.appendChild(opt("", "Select matter", true));
+sel.appendChild(opt("m-1", "2026-0001 · New"));
+sel.appendChild(opt("m-2", "2026-0002 · Newer"));
+
+const wrapB = body.appendChild(new El("span"));
+wrapB.className = "matter-pick";
+wrapB.setAttribute("data-matter-lookup", "/api/v1/matters/lookup");
+const idBox = wrapB.appendChild(new El("input"));
+idBox.setAttribute("id", "filter-matter");
+idBox.setAttribute("name", "matter");
+idBox.setAttribute("list", "filter-matter-choices");
+idBox.setAttribute("placeholder", "All matters");
+idBox.required = true;
+idBox.value = "m-9";
+const dl = wrapB.appendChild(new El("datalist"));
+dl.setAttribute("id", "filter-matter-choices");
+dl.appendChild(opt("m-1", "2026-0001 · New"));
+const note = wrapB.appendChild(new El("span"));
+note.className = "muted";
+
+const asked = [];
+const timers = [];
+const ctx = {
+  document: doc,
+  window: {},
+  Event: function (type) { this.type = type; },
+  setTimeout: (f) => { timers.push(f); return timers.length; },
+  clearTimeout: () => {},
+  fetch: (url, opts) => {
+    asked.push({ url, opts });
+    const data = url.indexOf("q=old") >= 0
+      ? [{ matter_id: "m-old", label: "2019-0042 · Old estate", client: "Avery Sample" }, { matter_id: "m-old2", label: "2018-0001 · Old trust", client: "" }]
+      : [];
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({ data, more: false }) });
+  },
+};
+ctx.window = ctx;
+vm.runInNewContext(src, ctx);
+
+function fail(msg) { console.error(msg); process.exit(1); }
+function flush() { return new Promise((r) => setImmediate(r)); }
+function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", key: k, preventDefault() {}, stopPropagation() { stopped = true; } }); return stopped; }
+
+(async () => {
+  const box = wrapA.querySelector("input");
+  if (!box || box.getAttribute("type") === "hidden") fail("no search box beside the select");
+  if (box.placeholder !== "Search by matter number, name or client" || box.getAttribute("aria-label") !== "Search matters" || box.getAttribute("aria-controls") !== "entry-matter") fail("search box words or labels");
+  if (box.hasAttribute("name")) fail("the search box must not post a field");
+  if (!wrapA.hasAttribute("data-ready")) fail("picker not marked ready");
+
+  box.value = "old";
+  box.dispatchEvent({ type: "input" });
+  if (timers.length !== 1) fail("the search is not debounced");
+  key(box, "Enter"); // Enter before the wait runs the search now and picks the first hit
+  await flush(); await flush();
+  if (asked.length !== 1 || asked[0].url !== "/api/v1/matters/lookup?pickable=true&q=old" || asked[0].opts.credentials !== "same-origin") fail("lookup request: " + JSON.stringify(asked));
+  const texts = sel.options.map((o) => o.textContent);
+  if (texts.join("|") !== "Select matter|2019-0042 · Old estate · Avery Sample|2018-0001 · Old trust") fail("hits: " + texts.join("|"));
+  if (sel.value !== "m-old" || doc.activeElement !== sel) fail("Enter didn't pick the first hit: " + sel.value);
+  const status = wrapA.querySelector(".matter-pick-status");
+  if (status.textContent !== "2 matters found." || status.getAttribute("role") !== "status") fail("status: " + status.textContent);
+
+  box.value = "zzz";
+  box.dispatchEvent({ type: "input" });
+  timers[timers.length - 1]();
+  await flush(); await flush();
+  if (status.textContent !== "No matters match.") fail("empty result: " + status.textContent);
+  if (sel.value !== "m-old") fail("a search dropped the chosen matter");
+
+  box.value = "old";
+  if (!key(box, "Escape") || box.value !== "") fail("Escape didn't clear the search");
+  const restored = sel.options.map((o) => o.value).join("|");
+  if (restored !== "|m-old|m-1|m-2" || sel.value !== "m-old" || status.textContent !== "") fail("clearing didn't restore the list: " + restored);
+  if (asked.length !== 2) fail("an empty search asked the server");
+
+  const conv = wrapB.querySelector("select");
+  if (!conv || wrapB.querySelector("input[list]") || wrapB.querySelector("datalist") || note.parentNode) fail("the full list wasn't turned into a select");
+  if (conv.getAttribute("name") !== "matter" || conv.id !== "filter-matter" || !conv.required) fail("converted select lost its field");
+  if (conv.options.map((o) => o.value + "=" + o.textContent).join("|") !== "=All matters|m-9=Matter m-9|m-1=2026-0001 · New" || conv.value !== "m-9") fail("converted options: " + conv.options.map((o) => o.value).join("|"));
+
+  const boxes = body.querySelectorAll("input").length;
+  ctx.TogavsuMatterPick.scan(doc);
+  if (body.querySelectorAll("input").length !== boxes) fail("a second scan added another search box");
+  console.log("matter-pick.js behaviour ok");
+})().catch((e) => fail(e.stack));
