@@ -1,7 +1,7 @@
 """docs/release/INSTALL.md must not describe pending PRD 6 behavior as shipped.
 
-docs/platform/pending.md lists automatic migration rollback, module data volumes in
-backups, and the dashboard restore screens as not built; the supervisor's admin notices
+docs/platform/pending.md lists module data volumes in backups and the dashboard
+restore screens as not built; the supervisor's admin notices
 stay in its mail outbox (PONYTAIL-DEBT.md). The guide is the firm's operations manual,
 so it must tell a reader plainly that each of those isn't there, without build notes.
 """
@@ -40,13 +40,19 @@ class InstallGuideTest(unittest.TestCase):
     def test_pending_items_are_stated_plainly_in_the_guide(self):
         # Each item still pending in pending.md has a plain sentence in the guide.
         for in_pending, in_guide in (
-            ("Automatic migration rollback", "Togavsu can't roll back a failed migration on its own."),
             ("Restoring module data volumes", "Module data volumes stay as they are, since no backup holds them."),
             ("The dashboard upload, destination picker, and the warning before a restore starts are not built",
              "Togavsu doesn't warn them for you. Restores run only through the API, since the dashboard has no restore screen."),
         ):
             self.assertIn(in_pending, self.pending, in_pending)
             self.assertIn(in_guide, self.guide, in_guide)
+
+    def test_failed_update_rollback_is_described_as_shipped(self):
+        # The supervisor undoes a failed update's database changes itself, so the
+        # guide says so and pending.md no longer lists it.
+        self.assertNotIn("Automatic migration rollback", self.pending)
+        self.assertNotIn("Togavsu can't roll back a failed migration on its own.", self.guide)
+        self.assertIn("A failed update puts the database back by itself.", self.guide)
 
     def test_api_paths_the_guide_names_exist(self):
         # The guide points admins at API routes instead; each one is served by the core.
