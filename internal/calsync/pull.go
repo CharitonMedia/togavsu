@@ -61,6 +61,8 @@ func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error)
 		return res, err
 	}
 	lk.run = &pullRun{limit: limit, link: link.ID}
+	// Whoever made the changes this pull writes is looked up once it ends, however it ends.
+	defer e.findEditors(lk)
 	if link.LastSyncAt.IsZero() {
 		if err := e.backfill(ctx, lk, win, &res); err != nil {
 			return res, err
@@ -251,6 +253,52 @@ func who(r Remote) string {
 	return ""
 }
 
+// noteEditor keeps a history line the pull wrote for r, when the provider names who
+// made the change only after the pull (Remote.FindEditor).
+func noteEditor(lk linked, row calendar.Event, prefix string, r Remote) {
+	if !r.FindEditor || lk.run == nil {
+		return
+	}
+	lk.run.editors = append(lk.run.editors, editorNote{event: row.ID, matter: row.MatterID, prefix: prefix,
+		change: EditorChange{EventID: r.ID, Changed: r.Updated}})
+}
+
+// findEditors asks the provider in the background who made the changes a pull wrote
+// without a name, and adds a line to each event's history with the email, or with the
+// reason none is shown, such as "Changed in Google Calendar by riley@example.test"
+// (PRD 6.5, CAL-05). The pull has already saved its changes and its token, so a slow
+// or refused lookup holds nothing up, and the lookup adds no time limit of its own.
+func (e *Engine) findEditors(lk linked) {
+	if lk.run == nil || len(lk.run.editors) == 0 || e.cal == nil {
+		return
+	}
+	finder, ok := lk.provider.(EditorFinder)
+	if !ok {
+		return
+	}
+	notes, calendarID := lk.run.editors, lk.link.ExternalCalendarID
+	lk.run.editors = nil
+	e.pulls.Add(pgTrue)
+	e.spawn(func() {
+		defer e.pulls.Done()
+		ctx := context.Background()
+		changes := make([]EditorChange, len(notes))
+		for i, n := range notes {
+			changes[i] = n.change
+		}
+		found := finder.FindEditors(ctx, calendarID, changes)
+		for i, n := range notes {
+			if i >= len(found) || (found[i].Email == "" && found[i].Why == "") {
+				continue
+			}
+			line := n.prefix + who(Remote{ChangedBy: found[i].Email, ChangedByWhy: found[i].Why})
+			// The change and its first history line are saved already; a line that
+			// can't be added loses only the name.
+			_ = e.cal.SyncNote(ctx, system(), n.event, n.matter, line)
+		}
+	})
+}
+
 // outsideAdded brings in an event that exists only outside (PRD 6.5 Events made
 // outside): from a user's calendar, an external event owned by that user that others
 // see as busy with no title; from the firm calendar, a firm event of kind other with no
@@ -324,7 +372,11 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 			return err
 		}
 		summary := "Changed in " + lk.label() + who(r) + "; the later change made in Togavsu stays"
-		return e.cal.SyncApply(ctx, system(), row, row, summary, w)
+		if err := e.cal.SyncApply(ctx, system(), row, row, summary, w); err != nil {
+			return err
+		}
+		noteEditor(lk, row, "Changed in "+lk.label(), r)
+		return nil
 	}
 	summary := "Changed in " + lk.label() + who(r)
 	if localChanged {
@@ -339,6 +391,7 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 	if err := e.cal.SyncApply(ctx, system(), row, next, summary, w); err != nil {
 		return err
 	}
+	noteEditor(lk, row, "Changed in "+lk.label(), r)
 	res.Changed++
 	return nil
 }
@@ -359,6 +412,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 		if err := e.cal.SyncRemove(ctx, system(), row, "Deleted in "+label+who(r), w); err != nil {
 			return err
 		}
+		noteEditor(lk, row, "Deleted in "+label, r)
 		res.Removed++
 		return nil
 	}
@@ -377,6 +431,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 		if err := e.cal.SyncRemove(ctx, system(), row, summary, w); err != nil {
 			return err
 		}
+		noteEditor(lk, row, "Deleted in "+label, r)
 		res.Removed++
 		return nil
 	}
@@ -422,6 +477,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 	if err := e.cal.SyncApply(ctx, system(), row, row, summary, w); err != nil {
 		return err
 	}
+	noteEditor(lk, row, "Deleted in "+label, r)
 	if err := e.notifyPutBack(ctx, row, notice); err != nil {
 		return err
 	}

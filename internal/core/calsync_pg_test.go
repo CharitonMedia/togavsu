@@ -162,7 +162,9 @@ func changedLine(b syncBackend, by string) string {
 
 // CAL-05 (PRD 6.5), no editor reported: Google's and Microsoft's event APIs don't say who
 // changed an event, so a change from either comes in with a history line that names the
-// outside calendar and no one else; the in-memory provider is given no editor.
+// outside calendar and no one else; the in-memory provider is given no editor. On Google
+// a later line may add the email from the Workspace audit log
+// (TestCalendarSyncGoogleEditorLookup); this backend's admin can't read it.
 func TestCalendarSyncChangeWithNoEditor(t *testing.T) {
 	forEachBackend(t, testCalendarSyncChangeWithNoEditor)
 }

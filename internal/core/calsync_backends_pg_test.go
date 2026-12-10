@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -191,7 +192,7 @@ func newGoogleBackend(t *testing.T) syncBackend {
 func (b *googleBackend) name() string  { return "google" }
 func (b *googleBackend) label() string { return "Google Calendar" }
 func (b *googleBackend) connectors() map[string]calsync.Connector {
-	c := google.Connector(google.Options{HTTP: b.f.Client(), BaseURL: b.f.BaseURL(), TokenURL: b.f.TokenURL(), Now: b.f.Now})
+	c := google.Connector(google.Options{HTTP: b.f.Client(), BaseURL: b.f.BaseURL(), TokenURL: b.f.TokenURL(), ReportsURL: b.f.ReportsURL(), Now: b.f.Now})
 	return map[string]calsync.Connector{calsync.ProviderGoogle: c}
 }
 func (b *googleBackend) account() map[string]any {
@@ -318,7 +319,8 @@ func (b *googleBackend) refuseWrites(cal string, on bool) string {
 }
 
 // changedBy: Google's Events API names no editor (google.Event.ChangedBy), so the
-// history line names no one.
+// pull's own history line names no one. Only the Workspace audit log can, after the
+// pull (TestCalendarSyncGoogleEditorLookup); this backend's admin can't read it.
 func (b *googleBackend) changedBy(string) string { return "" }
 func (b *googleBackend) serve(string)            {}
 
@@ -765,5 +767,107 @@ func testCalendarSyncScreensRealClients(t *testing.T, b syncBackend) {
 	}
 	if back := d.admin.must(http.StatusOK, "GET", "/api/v1/calendar-events/"+retreat, nil).json; back["starts_at"] != local.UTC().Format(time.RFC3339) || back["all_day"] != true {
 		t.Fatalf("the firm retreat moved on the pull: %v", back)
+	}
+}
+
+// googleWorkspace is the Google backend with its account's audit log set one way.
+type googleWorkspace struct {
+	*googleBackend
+	noAdmin bool
+}
+
+func (b googleWorkspace) account() map[string]any {
+	a := b.googleBackend.account()
+	if b.noAdmin {
+		delete(a, "delegated_admin")
+	}
+	return a
+}
+
+// CAL-05 (PRD 6.5) on the Google client: Google's Events API names no one, so once a
+// pull has written a change made in Google, Togavsu reads the Google Workspace audit
+// log in the background and adds a history line with the email, or with the reason
+// none is shown. The lookup never holds up or fails the pull: the pull's results and
+// the event are the same whatever the audit log answers.
+func TestCalendarSyncGoogleEditorLookup(t *testing.T) {
+	const admin, riley = "admin@firm.example", "riley@firm.example"
+	cases := []struct {
+		name  string
+		setup func(f *googlefake.Server)
+		// noAdmin connects with no admin email for domain-wide delegation.
+		noAdmin bool
+		// line is the history line that names who made the change, or says why not.
+		line string
+		// asks is whether Togavsu reads the audit log.
+		asks bool
+	}{
+		{name: "email found", setup: func(f *googlefake.Server) {
+			f.AllowAuditScope(googleSA)
+			f.MakeAdmin(admin)
+		}, line: "Changed in Google Calendar by " + riley, asks: true},
+		{name: "no Workspace", noAdmin: true, line: "Changed in Google Calendar (no email is shown because " + google.WhyNoWorkspace + ")"},
+		{name: "scope not granted", setup: func(f *googlefake.Server) {
+			f.MakeAdmin(admin)
+		}, line: "Changed in Google Calendar (no email is shown because " + google.WhyNoScope + ")"},
+		{name: "audit log error", setup: func(f *googlefake.Server) {
+			f.AllowAuditScope(googleSA)
+			f.MakeAdmin(admin)
+			f.Fail("activities.list", http.StatusInternalServerError, "backendError", "Backend Error")
+		}, line: "Changed in Google Calendar (no email is shown because " + google.WhyLookupFailed + ")", asks: true},
+	}
+	var results []map[string]any
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			g := newGoogleBackend(t).(*googleBackend)
+			g.f.AddUser(admin, "UTC")
+			if c.setup != nil {
+				c.setup(g.f)
+			}
+			s := newSyncSuite(t, googleWorkspace{googleBackend: g, noAdmin: c.noAdmin})
+			matter, _ := s.matter("Sample v. Placeholder", "avery@example.test", nil)
+			hearing := s.event(s.staff, map[string]any{"title": "Status conference", "kind": "court_date", "matter_id": matter,
+				"starts_at": s.at(8, 9), "ends_at": s.at(8, 10)})
+			s.sync(s.admin, s.firm)
+			moved := time.Now().UTC().AddDate(0, 0, 9).Truncate(time.Hour)
+			g.outsideEdit(s.firmCal, s.remote(s.firmCal, hearing).ID, riley, func(x *calsync.Remote) {
+				x.Start, x.End = moved, moved.Add(time.Hour)
+			})
+			res := s.sync(s.admin, s.firm)
+			results = append(results, res)
+			if got := s.staff.must(http.StatusOK, "GET", "/api/v1/calendar-events/"+hearing, nil).json; got["starts_at"] != moved.Format(time.RFC3339) {
+				t.Fatalf("CAL-05 event %v", got)
+			}
+			s.app.CalSync.WaitPulls()
+			lines := s.summaries(hearing)
+			pulled := "Changed in Google Calendar"
+			if c.noAdmin {
+				// With no Workspace the pull's own line says why at once.
+				pulled = c.line
+			}
+			if !has(lines, pulled) || !has(lines, c.line) {
+				t.Fatalf("CAL-05 history %q, want %q and %q", lines, pulled, c.line)
+			}
+			if c.line != pulled && lines[len(lines)-1] != c.line {
+				t.Fatalf("CAL-05 the lookup's line comes after the change: %q", lines)
+			}
+			if asked := g.f.Count("activities.list") > 0; asked != c.asks {
+				t.Fatalf("read the audit log %v, want %v", asked, c.asks)
+			}
+			if c.noAdmin {
+				for _, claim := range g.f.Claims() {
+					if claim["scope"] == google.ReportsScope {
+						t.Fatalf("asked for the audit log scope with no admin email: %v", claim)
+					}
+				}
+			}
+		})
+	}
+	if len(results) != len(cases) || results[0]["changed"] != float64(1) {
+		t.Fatalf("CAL-05 pulls %v", results)
+	}
+	for i := range results {
+		if fmt.Sprint(results[i]) != fmt.Sprint(results[0]) {
+			t.Fatalf("CAL-05 the pull's results depend on the audit log: %v and %v", results[0], results[i])
+		}
 	}
 }

@@ -125,7 +125,8 @@ func (e *Engine) UseBackground(spawn func(func())) {
 	}
 }
 
-// WaitPulls waits for the pulls push notices started.
+// WaitPulls waits for the pulls push notices started and the lookups of who made
+// outside changes that pulls started.
 func (e *Engine) WaitPulls() { e.pulls.Wait() }
 
 // UseCalendar attaches the calendar service the engine writes pulled changes through.
@@ -260,6 +261,18 @@ type pullRun struct {
 	// it, which stays on the link after the pull.
 	link      domain.ID
 	lastError string
+	// editors are the changes the pull wrote whose maker the provider's EditorFinder
+	// names afterwards (Remote.FindEditor).
+	editors []editorNote
+}
+
+// editorNote is one history line a pull wrote for an outside change whose maker is
+// looked up after the pull: the event, its matter, the line's start ("Changed in Google
+// Calendar") and the change to look up.
+type editorNote struct {
+	event, matter domain.ID
+	prefix        string
+	change        EditorChange
 }
 
 func (l linked) label() string { return ProviderLabel(l.account.Provider) }

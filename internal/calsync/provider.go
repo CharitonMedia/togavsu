@@ -96,6 +96,9 @@ type Remote struct {
 	// email is shown because", such as Google naming the person only on a Workspace
 	// connection that granted the audit log scope. The history line carries it.
 	ChangedByWhy string
+	// FindEditor is set when the provider's EditorFinder names who made this change
+	// after the pull has written it; ChangedBy and ChangedByWhy are then empty.
+	FindEditor bool
 }
 
 // Changes is one page set of a change list: every event changed since the token, or
@@ -153,6 +156,30 @@ type Provider interface {
 // and says what happened in plain words, on failure too when it can.
 type Tester interface {
 	Test(ctx context.Context, calendarID string) (string, error)
+}
+
+// EditorFinder is the optional part of a Provider that names who made changes outside
+// when its change list can't (PRD 6.5, CAL-05), such as Google's audit log. A pull never
+// waits for it: once the pull has written its changes, the engine asks in the
+// background for each change marked FindEditor and adds a history line with the email,
+// or with the reason none is shown. FindEditors returns one Editor per change, in
+// order, and never fails: a change it can't name says why.
+type EditorFinder interface {
+	FindEditors(ctx context.Context, calendarID string, changes []EditorChange) []Editor
+}
+
+// EditorChange is one outside change to name: the outside event's id and the time the
+// provider gave for the change (Remote.Updated).
+type EditorChange struct {
+	EventID string
+	Changed time.Time
+}
+
+// Editor is who made an outside change: an email, or when there is none, why, worded to
+// follow "no email is shown because".
+type Editor struct {
+	Email string
+	Why   string
 }
 
 // PushReader is the optional part of a Provider that reads its own push notices. It

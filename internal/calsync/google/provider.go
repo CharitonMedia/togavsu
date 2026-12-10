@@ -14,20 +14,21 @@ import (
 // Options point the provider at Google, or at a test fake. The zero value reaches
 // Google's own addresses with http.DefaultClient.
 type Options struct {
-	HTTP              *http.Client
-	BaseURL, TokenURL string
-	Now               func() time.Time
+	HTTP                          *http.Client
+	BaseURL, TokenURL, ReportsURL string
+	Now                           func() time.Time
 }
 
 // Connector signs in to Google with an account's service account key, for the sync
 // engine (calsync.Connector).
 func Connector(opt Options) calsync.Connector {
 	return func(_ context.Context, a calsync.Account, secret string) (calsync.Provider, error) {
-		c, err := New(Config{Key: []byte(secret), HTTP: opt.HTTP, BaseURL: opt.BaseURL, TokenURL: opt.TokenURL, Now: opt.Now})
+		c, err := New(Config{Key: []byte(secret), HTTP: opt.HTTP, BaseURL: opt.BaseURL, TokenURL: opt.TokenURL,
+			ReportsURL: opt.ReportsURL, Now: opt.Now})
 		if err != nil {
 			return nil, err
 		}
-		return &Provider{c: c, delegated: a.DelegatedAdmin != ""}, nil
+		return &Provider{c: c, delegated: a.DelegatedAdmin != "", editors: c.Editors(a.DelegatedAdmin)}, nil
 	}
 }
 
@@ -37,12 +38,15 @@ type Provider struct {
 	// delegated is on when the account has an admin email for domain-wide delegation:
 	// a calendar named by a user's email is then reached as that user.
 	delegated bool
+	// editors names who made a change from the Workspace audit log, as the admin.
+	editors *EditorLookup
 }
 
 var (
-	_ calsync.Provider   = (*Provider)(nil)
-	_ calsync.PushReader = (*Provider)(nil)
-	_ calsync.Tester     = (*Provider)(nil)
+	_ calsync.Provider     = (*Provider)(nil)
+	_ calsync.PushReader   = (*Provider)(nil)
+	_ calsync.Tester       = (*Provider)(nil)
+	_ calsync.EditorFinder = (*Provider)(nil)
 )
 
 // String keeps the key out of formatted output.
@@ -98,6 +102,7 @@ func (p *Provider) ListChanges(ctx context.Context, calendarID, state string, w 
 		if err != nil {
 			return calsync.Changes{}, err
 		}
+		p.editor(&r)
 		out.Events = append(out.Events, r)
 	}
 	return out, nil
@@ -109,8 +114,8 @@ func (p *Provider) ListChanges(ctx context.Context, calendarID, state string, w 
 func (p *Provider) remote(_ context.Context, _ string, ev Event) (calsync.Remote, error) {
 	r := calsync.Remote{ID: ev.ID, ETag: ev.ETag, SeriesID: ev.RecurringEventID, Title: ev.Summary, Description: ev.Description,
 		Location: ev.Location, TogavsuID: ev.TogavsuID(), Deleted: ev.Cancelled()}
-	// Google names no editor (Event.ChangedBy), so the history line for a change made
-	// in Google has no email (PRD 6.5, CAL-05).
+	// The Events resource names no editor (Event.ChangedBy); ListChanges says how the
+	// history line for a change made in Google names one (PRD 6.5, CAL-05).
 	r.ChangedBy = ev.ChangedBy()
 	if t, err := ev.UpdatedTime(); err == nil {
 		r.Updated = t.UTC()
@@ -144,6 +149,38 @@ func (p *Provider) remote(_ context.Context, _ string, ev Event) (calsync.Remote
 	}
 	r.Start, r.End = start.UTC(), end.UTC()
 	return r, nil
+}
+
+// editor says how the history names who made a listed change (PRD 6.5, CAL-05). Only
+// the Google Workspace audit log names the person, so on a connection with a delegated
+// Workspace admin the engine asks FindEditors after the pull has written the change;
+// on any other connection the line says at once why no email is shown.
+func (p *Provider) editor(r *calsync.Remote) {
+	switch {
+	case r.ChangedBy != "":
+	case !p.delegated:
+		r.ChangedByWhy = WhyNoWorkspace
+	case r.Updated.IsZero():
+		r.ChangedByWhy = WhyNoActivity
+	default:
+		r.FindEditor = true
+	}
+}
+
+// FindEditors names who made each change from the Google Workspace audit log, as the
+// delegated admin with the audit log scope only. It never fails: a change it can't name
+// says why, and once Google refuses the audit log the rest answer without asking again.
+func (p *Provider) FindEditors(ctx context.Context, _ string, changes []calsync.EditorChange) []calsync.Editor {
+	qs := make([]EditorQuery, len(changes))
+	for i, c := range changes {
+		qs[i] = EditorQuery{EventID: c.EventID, Changed: c.Changed}
+	}
+	found := p.editors.Find(ctx, qs)
+	out := make([]calsync.Editor, len(found))
+	for i, ed := range found {
+		out[i] = calsync.Editor{Email: ed.Email, Why: ed.Why}
+	}
+	return out
 }
 
 // event is the Google body for a payload. A busy-only copy is opaque and private.
