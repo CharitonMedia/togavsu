@@ -260,7 +260,10 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Accounts = h.activeAccounts(ctx)
 	h.pickers(ctx, p, v)
-	v.Prefill = prefillFrom(r.URL.Query())
+	var refused string
+	if v.Prefill, refused = prefillFrom(r.URL.Query(), v.CanDeposit, v.CanWithdraw); refused != "" && v.Error == "" {
+		v.Error = refused
+	}
 	if !h.arrange(w, r, p, v, pagelayout.TrustLedger(), dropUnless(v.CanDeposit, pagelayout.PanelTrustNewEntry)...) {
 		return
 	}

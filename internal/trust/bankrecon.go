@@ -327,6 +327,16 @@ var longNumber = regexp.MustCompile(`[0-9]{4,}([0-9]{4})`)
 // page, event or response (B3-ALL-04).
 func maskNumbers(s string) string { return longNumber.ReplaceAllString(s, "****$1") }
 
+// maskProposal masks the sample rows a CSV mapping proposal shows. Headers stay as the
+// file has them, since the mapping names columns by header.
+func maskProposal(p *bankstatement.Proposal) {
+	for _, row := range p.Sample {
+		for i := range row {
+			row[i] = maskNumbers(row[i])
+		}
+	}
+}
+
 func decodeFile(in ImportInput) ([]byte, string, error) {
 	name := strings.TrimSpace(in.FileName)
 	if name == "" {
@@ -486,6 +496,7 @@ func (s *Service) PreviewStatement(ctx context.Context, who domain.Principal, ac
 			if err != nil {
 				return ImportPreview{}, parseError(err)
 			}
+			maskProposal(&prop)
 			p.Proposal = &prop
 			return p, nil
 		}

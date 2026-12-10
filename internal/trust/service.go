@@ -21,9 +21,11 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the trust migrations (range 400-499, and 2290-2299 for bank import
-// and matching, PRD batch 3 section 7.9). core.Migrate applies them after
-// db.Embedded() and billing's, with owner core.
+// Migrations returns the trust migrations (range 400-499). core.Migrate applies them
+// after db.Embedded() and billing's, with owner core. Bank import and matching (range
+// 2290-2299, PRD batch 3 section 7.9) ship in internal/db/migrations, because
+// trust_matches is sealed (ledgerseal.Tables) and every program that seals the ledgers
+// applies db.Embedded().
 // ponytail: ceiling: the migration ships from this package, so a tool that applies only
 // db.Embedded() gets no trust tables. Upgrade path: move the file into
 // internal/db/migrations unchanged (same version and checksum) and return none here.
@@ -87,6 +89,9 @@ type Service struct {
 	sink     func(context.Context, domain.TrustBalance) error
 	now      func() time.Time
 	newID    func() (domain.ID, error)
+	// uploadKey seals statement files waiting on the Import page (bankupload.go). It is
+	// made at start and kept only in memory.
+	uploadKey []byte
 	// DeclaredKind and EmailWanted are CORE-03 hooks the core sets after modules and
 	// dashboard prefs are up. Nil skips the check (DeclaredKind) or email (EmailWanted).
 	DeclaredKind DeclaredModuleKind
@@ -108,10 +113,15 @@ func New(d Deps) (*Service, error) {
 	if now == nil {
 		now = time.Now
 	}
+	uploadKey, err := newUploadKey()
+	if err != nil {
+		return nil, err
+	}
 	return &Service{
 		db: d.DB, audit: d.Audit, settings: d.Settings, practice: d.Practice, users: d.Users,
 		policy: domain.Policy{Walls: d.Walls}, events: d.Events, sink: d.BalanceSink,
 		now: func() time.Time { return now().UTC().Truncate(time.Microsecond) }, newID: domain.NewID,
+		uploadKey: uploadKey,
 	}, nil
 }
 

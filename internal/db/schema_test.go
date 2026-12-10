@@ -109,7 +109,9 @@ func actor() domain.Principal {
 }
 
 // laterRangeTables are tables outside PRD section 5. Each lives in its task's migration range.
-var laterRangeTables = map[string]bool{"practice_records": true, "core_file_share_links": true, "trust_ledger_details": true}
+var laterRangeTables = map[string]bool{"practice_records": true, "core_file_share_links": true, "trust_ledger_details": true,
+	"bank_statement_imports": true, "bank_statement_lines": true, "bank_csv_mappings": true, "trust_matches": true,
+	"bank_import_uploads": true}
 
 func TestSchemaContract(t *testing.T) {
 	sqlText, err := SchemaSQL()
@@ -454,7 +456,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2280: "b3-trc-ledger"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -465,7 +467,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 5 {
+	if len(want) != 0 || len(ms) != 7 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -808,7 +810,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {

@@ -36,7 +36,8 @@ type bankView struct {
 	Result   *ImportResult
 	Preview  *ImportPreview
 	FileName string
-	Content  string
+	// UploadID names the file waiting on the server for this form (bankupload.go).
+	UploadID domain.ID
 	Mapping  bankstatement.Mapping
 	// Worksheet page.
 	Worksheet   *Worksheet
@@ -172,7 +173,7 @@ func (h *Handler) bankLinesPage(w http.ResponseWriter, r *http.Request) {
 		if l.Status != MatchStateUnmatched {
 			continue
 		}
-		row := bankLineRow{BankLine: l, NewEntry: newEntryLink(b.account.ID, l)}
+		row := bankLineRow{BankLine: l, NewEntry: newEntryLink(b.account.ID, l, v.CanDeposit, v.CanWithdraw)}
 		for _, id := range l.CandidateEntryIDs {
 			if e, ok := b.entry(id); ok {
 				row.Cands = append(row.Cands, named(e))
@@ -223,8 +224,10 @@ func (h *Handler) bankLinesPage(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "banklines.html", v)
 }
 
-// newEntryLink opens the ledger's new-entry form filled from a bank line.
-func newEntryLink(account domain.ID, l BankLine) string {
+// newEntryLink opens the ledger's new-entry form filled from a bank line. It is blank
+// when the viewer can't post the entry the line needs: money out is a withdrawal, which
+// only an attorney or admin posts.
+func newEntryLink(account domain.ID, l BankLine, canDeposit, canWithdraw bool) string {
 	q := url.Values{"prefill": {"1"}, "trust_account_id": {string(account)}, "bank_line_id": {string(l.ID)},
 		"description": {l.Description}, "effective_on": {l.PostedOn}}
 	amount := l.AmountCents
@@ -232,6 +235,9 @@ func newEntryLink(account domain.ID, l BankLine) string {
 	if negative(amount) {
 		q.Set("entry_type", TypeWithdrawal)
 		amount = -amount
+	}
+	if !canPrefill(q.Get("entry_type"), canDeposit, canWithdraw) {
+		return ""
 	}
 	q.Set("amount", domain.Cents(amount).String())
 	q.Set("method", "other")
@@ -242,42 +248,69 @@ func newEntryLink(account domain.ID, l BankLine) string {
 	return "/trust/ledger?" + q.Encode()
 }
 
-// prefillFrom reads the new-entry prefill from the ledger page's query.
-func prefillFrom(q url.Values) entryPrefill {
+// canPrefill reports whether the viewer can post an entry of this type from the
+// new-entry form: a deposit needs deposit rights, every other type withdraw rights.
+func canPrefill(entryType string, canDeposit, canWithdraw bool) bool {
+	switch entryType {
+	case TypeDeposit:
+		return canDeposit
+	case TypeWithdrawal, TypeTransfer, TypeRefund, TypeAdjustment:
+		return canWithdraw
+	}
+	return false
+}
+
+// errPrefillType is the ledger page's error when a Create ledger entry link asks for an
+// entry the viewer can't post.
+const errPrefillType = "You can't post this entry for the bank line. An attorney or admin creates that entry."
+
+// prefillFrom reads the new-entry prefill from the ledger page's query. A prefill for an
+// entry type the viewer can't post is dropped, so the form never offers a wrong-direction
+// entry for the bank line.
+func prefillFrom(q url.Values, canDeposit, canWithdraw bool) (entryPrefill, string) {
 	if q.Get("prefill") == "" {
-		return entryPrefill{}
+		return entryPrefill{}, ""
+	}
+	if !canPrefill(q.Get("entry_type"), canDeposit, canWithdraw) {
+		return entryPrefill{}, errPrefillType
 	}
 	return entryPrefill{On: true, TrustAccountID: domain.ID(q.Get("trust_account_id")), EntryType: q.Get("entry_type"), Amount: q.Get("amount"),
 		Method: q.Get("method"), Description: q.Get("description"), CheckNumber: q.Get("check_number"), EffectiveOn: q.Get("effective_on"),
-		BankLineID: q.Get("bank_line_id")}
+		BankLineID: q.Get("bank_line_id")}, ""
 }
 
-// readUpload reads the import form: a chosen file, or the file carried on from the
-// mapping or statement page.
-func (h *Handler) readUpload(r *http.Request) (string, string, error) {
+// readUpload reads the import form: a chosen file, or the file waiting on the server for
+// the mapping or statement page, named by upload_id. It returns the waiting file's id
+// when that is where the file came from.
+func (h *Handler) readUpload(r *http.Request, p domain.Principal, account domain.ID) (string, []byte, domain.ID, error) {
 	max := h.Svc.uploadLimit(r.Context())
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
-			return "", "", domain.Invalid("file", "The file didn't upload. Pick it again and import.")
+			return "", nil, "", domain.Invalid("file", "The file didn't upload. Pick it again and import.")
 		}
 		f, hdr, err := r.FormFile("file")
 		if errors.Is(err, http.ErrMissingFile) {
-			return "", "", domain.Invalid("file", "Pick the statement file to import.")
+			return "", nil, "", domain.Invalid("file", "Pick the statement file to import.")
 		}
 		if err != nil {
-			return "", "", domain.Invalid("file", "The file didn't upload. Pick it again and import.")
+			return "", nil, "", domain.Invalid("file", "The file didn't upload. Pick it again and import.")
 		}
 		defer f.Close()
 		data, err := io.ReadAll(io.LimitReader(f, max+1))
 		if err != nil {
-			return "", "", err
+			return "", nil, "", err
 		}
 		if int64(len(data)) > max {
-			return "", "", domain.Invalid("file", "The file is larger than the largest upload allowed.")
+			return "", nil, "", domain.Invalid("file", "The file is larger than the largest upload allowed.")
 		}
-		return hdr.Filename, base64.StdEncoding.EncodeToString(data), nil
+		return hdr.Filename, data, "", nil
 	}
-	return r.FormValue("file_name"), r.FormValue("content_base64"), nil
+	id := domain.ID(strings.TrimSpace(r.FormValue("upload_id")))
+	if id.IsZero() {
+		return "", nil, "", domain.Invalid("file", "Pick the statement file to import.")
+	}
+	name, data, err := h.Svc.stagedUpload(r.Context(), p, account, id)
+	return name, data, id, err
 }
 
 // mappingFrom reads the CSV mapping fields of the mapping page, nil when absent.
@@ -303,12 +336,12 @@ func (h *Handler) importPost(w http.ResponseWriter, r *http.Request) {
 	}
 	account := pathID(r, "trust_account_id")
 	ret := "/trust/bank"
-	name, content, err := h.readUpload(r)
+	name, data, staged, err := h.readUpload(r, p, account)
 	if err != nil {
 		back(w, r, ret, err, "")
 		return
 	}
-	in := ImportInput{FileName: name, ContentBase64: content, Mapping: mappingFrom(r)}
+	in := ImportInput{FileName: name, ContentBase64: base64.StdEncoding.EncodeToString(data), Mapping: mappingFrom(r)}
 	if s := r.FormValue("statement"); s != "" {
 		if n, err := strconv.Atoi(s); err == nil {
 			in.Statement = &n
@@ -317,17 +350,19 @@ func (h *Handler) importPost(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	res, err := h.Svc.ImportStatement(ctx, p, account, in, r.FormValue("idempotency_key"))
 	var api *domain.APIError
-	if errors.As(err, &api) && api.Code == "validation" && (api.Field == "mapping" || api.Field == "statement") {
-		h.importAsk(w, r, p, account, in, api)
+	if errors.As(err, &api) && api.Code == "validation" && (api.Field == "mapping" || api.Field == "statement" || in.Mapping != nil) {
+		h.importAsk(w, r, p, account, in, data, staged, api)
 		return
 	}
 	if err != nil {
-		if in.Mapping != nil && errors.As(err, &api) && api.Code == "validation" {
-			h.importAsk(w, r, p, account, in, api)
-			return
-		}
 		back(w, r, ret, err, "")
 		return
+	}
+	if !staged.IsZero() {
+		if err := h.Svc.dropUpload(ctx, p, staged); err != nil {
+			h.fail(w, r, err)
+			return
+		}
 	}
 	_, v, ok := h.bankBase(w, r, "Statement Imported")
 	if !ok {
@@ -342,12 +377,20 @@ func (h *Handler) importPost(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "bankimport.html", v)
 }
 
-// importAsk draws the CSV mapping form or the statement picker, carrying the file on.
-func (h *Handler) importAsk(w http.ResponseWriter, r *http.Request, p domain.Principal, account domain.ID, in ImportInput, cause *domain.APIError) {
+// importAsk draws the CSV mapping form or the statement picker. The file waits on the
+// server and the form carries only its id; a file just uploaded is put there first.
+func (h *Handler) importAsk(w http.ResponseWriter, r *http.Request, p domain.Principal, account domain.ID, in ImportInput, data []byte, staged domain.ID, cause *domain.APIError) {
 	ctx := r.Context()
 	_, v, ok := h.bankBase(w, r, "Import Bank Statement")
 	if !ok {
 		return
+	}
+	if staged.IsZero() {
+		var err error
+		if staged, err = h.Svc.stageUpload(ctx, p, account, in.FileName, data); err != nil {
+			back(w, r, "/trust/bank", err, "")
+			return
+		}
 	}
 	asked := in
 	asked.Mapping = nil
@@ -362,7 +405,7 @@ func (h *Handler) importAsk(w http.ResponseWriter, r *http.Request, p domain.Pri
 		return
 	}
 	bv := v.Bank
-	bv.Account, bv.AccountLabel, bv.Preview, bv.FileName, bv.Content = a, accountLabel(a), &prev, maskNumbers(in.FileName), in.ContentBase64
+	bv.Account, bv.AccountLabel, bv.Preview, bv.FileName, bv.UploadID = a, accountLabel(a), &prev, maskNumbers(in.FileName), staged
 	switch {
 	case in.Mapping != nil:
 		bv.Mapping = *in.Mapping
@@ -377,7 +420,8 @@ func (h *Handler) importAsk(w http.ResponseWriter, r *http.Request, p domain.Pri
 		v.Error = cause.Message
 	}
 	if prev.Proposal == nil && prev.Format == string(bankstatement.FormatCSV) && in.Mapping != nil {
-		if prop, err := bankstatement.ProposeMapping(mustDecode(in.ContentBase64)); err == nil {
+		if prop, err := bankstatement.ProposeMapping(data); err == nil {
+			maskProposal(&prop)
 			bv.Preview.Proposal = &prop
 		}
 	}
@@ -386,11 +430,6 @@ func (h *Handler) importAsk(w http.ResponseWriter, r *http.Request, p domain.Pri
 		status = http.StatusBadRequest
 	}
 	h.write(w, r, status, "bankimport.html", v)
-}
-
-func mustDecode(s string) []byte {
-	b, _ := base64.StdEncoding.DecodeString(s)
-	return b
 }
 
 // formIDs reads repeated id fields.
