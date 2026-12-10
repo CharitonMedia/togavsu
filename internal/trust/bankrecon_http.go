@@ -3,8 +3,8 @@ package trust
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -41,11 +41,15 @@ func (s *Service) uploadLimit(ctx context.Context) int64 {
 }
 
 // decodeImport reads an import body. Base64 makes the body a third larger than the file.
-func (h *Handler) decodeImport(r *http.Request, dst *ImportInput) error {
+func (h *Handler) decodeImport(w http.ResponseWriter, r *http.Request, dst *ImportInput) error {
 	max := h.Svc.uploadLimit(r.Context())
-	dec := json.NewDecoder(io.LimitReader(r.Body, max/3*4+1<<16))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, max/3*4+1<<16))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return domain.Invalid("content_base64", "the file is larger than files.max_upload_bytes allows")
+		}
 		return domain.Invalid("body", "the body is not valid JSON for this operation: "+err.Error())
 	}
 	return nil
@@ -75,7 +79,7 @@ func (h *Handler) importStatement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in ImportInput
-	if err := h.decodeImport(r, &in); err != nil {
+	if err := h.decodeImport(w, r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -93,7 +97,7 @@ func (h *Handler) previewStatement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in ImportInput
-	if err := h.decodeImport(r, &in); err != nil {
+	if err := h.decodeImport(w, r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}

@@ -23,8 +23,7 @@
 <form method="post" action="/trust/bank/{{$b.Account.ID}}/import" class="grid">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="idempotency_key" value="{{$b.Key}}">
-  <input type="hidden" name="file_name" value="{{$b.FileName}}">
-  <input type="hidden" name="content_base64" value="{{$b.Content}}">
+  <input type="hidden" name="upload_id" value="{{$b.UploadID}}">
   {{if .Proposal}}{{$p := .Proposal}}
   <input type="hidden" name="mapping" value="1">
   <p class="hint wide">This is the first CSV file for this account. Pick which column holds each value. Togavsu saves your choice for this account.</p>

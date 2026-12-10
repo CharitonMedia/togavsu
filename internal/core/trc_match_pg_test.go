@@ -60,13 +60,46 @@ func TestTRC12BankReconciliationOverMCP(t *testing.T) {
 	if n := f.count(`SELECT count(DISTINCT group_id) FROM trust_matches WHERE automatic`); n != 1 {
 		t.Fatalf("automatic match groups = %d, want 1", n)
 	}
+
+	// match_trust_entries matches two deposits to the one bank line that holds both. A
+	// token with trust:read alone can't, and its refusal stores nothing.
+	first := f.post(f.atty, matter, clientID, "deposit", 125_00)
+	second := f.post(f.atty, matter, clientID, "deposit", 75_00)
+	two := strings.ReplaceAll(trcOFX(today, end, "200.00", "500.00"), "TRC12-1", "TRC12-2")
+	imp := mcpCall(f.atty, "import_bank_statement", map[string]any{"path": args["path"], "idempotency_key": "trc12-two",
+		"body": map[string]any{"file_name": "trust-two.ofx", "content_base64": base64.StdEncoding.EncodeToString([]byte(two))}})
+	if !strings.Contains(imp.body, `\"imported\":1`) || !strings.Contains(imp.body, `\"auto_matched\":0`) {
+		t.Fatalf("second statement over MCP: %s", imp.body)
+	}
+	unmatched := f.atty.must(http.StatusOK, "GET", "/api/v1/trust/accounts/"+f.account+"/bank-lines?status=unmatched", nil)
+	data, _ := unmatched.json["data"].([]any)
+	if len(data) != 1 {
+		t.Fatalf("unmatched bank lines: %s", unmatched.body)
+	}
+	line := str(t, data[0].(map[string]any), "id")
+	matchArgs := map[string]any{"body": map[string]any{"trust_account_id": f.account, "bank_line_ids": []string{line}, "ledger_ids": []string{first, second}},
+		"idempotency_key": "trc12-match"}
+	groups := f.count(`SELECT count(*) FROM trust_matches`)
+	if refused := mcpCall(reader, "match_trust_entries", matchArgs); !strings.Contains(refused.body, `"isError":true`) {
+		t.Fatalf("trust:read token matched over MCP: %s", refused.body)
+	}
+	if n := f.count(`SELECT count(*) FROM trust_matches`); n != groups {
+		t.Fatalf("refused match stored %d rows", n-groups)
+	}
+	m := mcpCall(f.atty, "match_trust_entries", matchArgs)
+	if !strings.Contains(m.body, `"isError":false`) || !strings.Contains(m.body, `\"amount_cents\":20000`) || !strings.Contains(m.body, `\"automatic\":false`) {
+		t.Fatalf("match_trust_entries over MCP: %s", m.body)
+	}
+	if n := f.count(`SELECT count(*) FROM trust_matches WHERE NOT automatic AND action = 'match'`); n != 3 {
+		t.Fatalf("hand match rows = %d, want 3", n)
+	}
 	for _, q := range []string{`SELECT count(*) FROM bank_statement_imports WHERE row_to_json(bank_statement_imports)::text LIKE '%5550004%'`,
 		`SELECT count(*) FROM bank_statement_lines WHERE row_to_json(bank_statement_lines)::text LIKE '%5550004%'`} {
 		if n := f.count(q); n != 0 {
 			t.Fatalf("full account number stored: %s", q)
 		}
 	}
-	if strings.Contains(r.body+lines.body+ws.body, "5550004") {
+	if strings.Contains(r.body+lines.body+ws.body+imp.body+m.body, "5550004") {
 		t.Fatal("a response shows the full account number")
 	}
 }

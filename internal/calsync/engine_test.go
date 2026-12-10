@@ -89,6 +89,8 @@ type fixture struct {
 	area   domain.ID
 	firm   Link
 	acct   Account
+	// provider, when set, is what the accounts sign in to in place of fake.
+	provider Provider
 }
 
 const (
@@ -139,7 +141,7 @@ func newFixture(t *testing.T) *fixture {
 			}
 			return MatterFacts{Number: m.Matter.Number, ResponsibleAttorney: m.Matter.ResponsibleAttorneyID}, nil
 		},
-		Providers: map[string]Connector{ProviderGoogle: f.fake.Connector(), ProviderMicrosoft: f.fake.Connector()},
+		Providers: map[string]Connector{ProviderGoogle: f.connect, ProviderMicrosoft: f.connect},
 		PublicURL: "https://firm.example-law.test", Now: f.clock.Now, IDs: ids,
 	})
 	if err != nil {
@@ -166,6 +168,14 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.firm = f.link(LinkInput{AccountID: f.acct.ID, CalendarID: firmCal})
 	return f
+}
+
+// connect signs an account in to the fake, or to f.provider when a test set one.
+func (f *fixture) connect(context.Context, Account, string) (Provider, error) {
+	if f.provider != nil {
+		return f.provider, nil
+	}
+	return f.fake, nil
 }
 
 func (f *fixture) user(n uint64, name, email string, roles ...domain.Role) domain.Principal {
@@ -889,6 +899,8 @@ func TestPushChannels(t *testing.T) {
 	if err := f.sync.Pushed(f.ctx, l.ID, token); err != nil {
 		t.Fatal(err)
 	}
+	// The notice only starts the pull; wait for it.
+	f.sync.WaitPulls()
 	if rows, _ := f.cal.ListEvents(f.ctx, f.riley, calendar.EventFilter{Origin: calendar.OriginExternal}); len(rows) != 1 || rows[0].Title != "Office closed" {
 		t.Fatalf("firm outside event %+v", rows)
 	}

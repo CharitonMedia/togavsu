@@ -168,6 +168,9 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	msg := "This page didn't load because of a server error. Reload it; if it still fails, tell your admin."
 	if api, ok := err.(*domain.APIError); ok {
 		status, msg = api.HTTPStatus(), api.Message
+		if api.Code == "csrf_required" {
+			msg = "Togavsu couldn't verify this form. Reload the page and submit it again."
+		}
 	}
 	h.write(w, r, status, "error.html", &view{Title: "Trust", Path: r.URL.Path, Error: msg})
 }
@@ -263,7 +266,10 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Accounts = h.activeAccounts(ctx)
 	h.pickers(ctx, p, v)
-	v.Prefill = prefillFrom(r.URL.Query())
+	var refused string
+	if v.Prefill, refused = prefillFrom(r.URL.Query(), v.CanDeposit, v.CanWithdraw); refused != "" && v.Error == "" {
+		v.Error = refused
+	}
 	if !h.arrange(w, r, p, v, pagelayout.TrustLedger(), dropUnless(v.CanDeposit, pagelayout.PanelTrustNewEntry)...) {
 		return
 	}

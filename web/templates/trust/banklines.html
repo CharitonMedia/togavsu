@@ -41,7 +41,7 @@
     <button type="submit">Match</button>
   </form>{{end}}</div>
 {{else}}<span class="muted">None</span>{{end}}</td>
-{{if $b.CanMatch}}<td>{{if not .Cands}}<a href="{{.NewEntry}}">Create ledger entry</a>{{end}}</td>{{end}}</tr>
+{{if $b.CanMatch}}<td>{{if not .Cands}}{{if .NewEntry}}<a href="{{.NewEntry}}">Create ledger entry</a>{{else}}<span class="muted">An attorney or admin creates this entry.</span>{{end}}{{end}}</td>{{end}}</tr>
 {{else}}<tr><td colspan="6">Every imported bank line is matched.</td></tr>{{end}}
 </tbody>
 </table></div>

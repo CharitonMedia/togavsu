@@ -3,14 +3,17 @@ package trust
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -381,6 +384,91 @@ func checkNumbersDiffer(t *testing.T) {
 	}
 }
 
+// oldEntry inserts a ledger row as one made before trust_ledger_details existed: no
+// details row, so matching falls back to its created date and description (PRD 7.3).
+func (e *env) oldEntry(typ string, signed int64, created time.Time, desc string) domain.ID {
+	e.t.Helper()
+	id := mustID(e.t)
+	if _, err := e.db.ExecContext(e.ctx, `INSERT INTO trust_ledger (id, created_at, updated_at, created_by, trust_account_id, client_id, matter_id, entry_type, amount_cents, method, description)
+		VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,'check',$9)`,
+		string(id), created.UnixMicro(), string(e.staff.UserID), string(e.account), string(e.clientID), string(e.matter.ID), typ, signed, desc); err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+// TRC-04 with entries from before the update: an old entry's described check number
+// keeps it off a different check's bank line and lets the matching check through, and
+// an old entry whose description names no check still matches by amount and date.
+func TestPGTRCMatchOldEntryDescribedCheck(t *testing.T) {
+	e := newEnv(t)
+	e.dated(e.staff, TypeDeposit, 100000, "2026-10-01", "check", "")
+	created := time.Date(2026, 11, 10, 17, 0, 0, 0, time.UTC)
+	described := e.oldEntry(TypeWithdrawal, -25000, created, "Check 1001 to court")
+	plain := e.oldEntry(TypeWithdrawal, -4000, created, "Filing fee 2026-0001, receipt 4471")
+	if err := e.svc.RebuildBalances(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	file := ofxFile("2026-11-30", "710.00",
+		ofxLine{"O1", "2026-11-12", "-250.00", "Check", "1005"},
+		ofxLine{"O2", "2026-11-13", "-250.00", "Check", "1001"},
+		ofxLine{"O3", "2026-11-11", "-40.00", "Check", "1007"},
+	)
+	res, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "nov.ofx", ContentBase64: base64.StdEncoding.EncodeToString(file)}, "")
+	if err != nil || res.AutoMatched != 2 || res.NeedsPick != 0 {
+		t.Fatalf("import %+v %v", res, err)
+	}
+	page, err := e.svc.BankLines(e.ctx, e.staff, e.account, BankLineFilter{})
+	if err != nil || len(page.Items) != 3 {
+		t.Fatalf("lines %+v %v", page, err)
+	}
+	matchedTo := map[string]domain.ID{}
+	for _, l := range page.Items {
+		switch l.CheckNumber {
+		case "1005":
+			if l.Status != MatchStateUnmatched || len(l.CandidateEntryIDs) != 0 {
+				t.Fatalf("check 1005 line took the entry described as check 1001: %+v", l)
+			}
+			continue
+		}
+		groups, err := e.svc.matchGroups(e.ctx, e.account, l.MatchID)
+		if err != nil || l.Status != MatchStateMatched || len(groups) != 1 || len(groups[0].LedgerIDs) != 1 || !groups[0].Automatic {
+			t.Fatalf("line %+v match %+v %v", l, groups, err)
+		}
+		matchedTo[l.CheckNumber] = groups[0].LedgerIDs[0]
+	}
+	if matchedTo["1001"] != described || matchedTo["1007"] != plain {
+		t.Fatalf("matched %v, want 1001 to %s and 1007 to %s", matchedTo, described, plain)
+	}
+}
+
+// The check number read from an old entry's description: only one plainly named after
+// the word check, never an amount, date, case number or a guess between two checks.
+func TestTRCMatchDescribedCheck(t *testing.T) {
+	for desc, want := range map[string]string{
+		"Check 1001 to court":                   "1001",
+		"Ck #1001":                              "1001",
+		"check no. 1001 to Testcounty clerk":    "1001",
+		"CHK#001001":                            "1001",
+		"Check number 1001":                     "1001",
+		"Check: 1001, refund":                   "1001",
+		"Paid by check 1001; check 1001 voided": "1001",
+		"Filing fee 2026-0001, receipt 4471":    "",
+		"Check for $250.00":                     "",
+		"Check 250.00 refund":                   "",
+		"check 12/01/2026":                      "",
+		"Checks 1001 and 1002":                  "",
+		"Check 1001 replaces check 998":         "",
+		"Deposit 1001":                          "",
+		"Recheck 1001":                          "",
+		"Paycheck 1001":                         "",
+	} {
+		if got := describedCheck(desc); got != want {
+			t.Errorf("describedCheck(%q) = %q, want %q", desc, got, want)
+		}
+	}
+}
+
 // TRC-05: card deposits of 100, 250 and 650 on one day and a bank deposit of 1,000 the
 // next day give one suggestion covering all four, accepted with one click.
 func TestPGTRC05SettlementSuggestion(t *testing.T) {
@@ -746,7 +834,7 @@ func TestPGTRCMatchPages(t *testing.T) {
 		t.Fatalf("mapping forms %s", page)
 	}
 	vals := formValues(mapForms[0])
-	if vals.Get("debit") != "Debit" || vals.Get("credit") != "Credit" || vals.Get("date") == "" || vals.Get("amount") != "" || vals.Get("direction") != "" || vals.Get("content_base64") == "" {
+	if vals.Get("debit") != "Debit" || vals.Get("credit") != "Credit" || vals.Get("date") == "" || vals.Get("amount") != "" || vals.Get("direction") != "" || vals.Get("upload_id") == "" || vals.Get("content_base64") != "" {
 		t.Fatalf("proposed mapping %v", vals)
 	}
 	// Checkboxes left unticked aren't sent.
@@ -770,22 +858,26 @@ func TestPGTRCMatchPages(t *testing.T) {
 	}
 
 	// Create ledger entry on the wire fee line opens the new-entry form filled in; posting
-	// it matches the entry to the line.
-	code, page, _ = staff.do("GET", "/trust/bank/"+string(e.account), nil)
-	if code != http.StatusOK {
-		t.Fatalf("bank lines %d", code)
-	}
-	link := ""
-	for _, part := range strings.Split(string(page), `href="`) {
-		if part = html.UnescapeString(part); strings.HasPrefix(part, "/trust/ledger?") && strings.Contains(part, "Wire+fee") {
-			link = part[:strings.Index(part, `"`)]
+	// it matches the entry to the line. Staff can't withdraw, so staff see no link for
+	// that money-out line, only who creates it; an attorney gets the link.
+	wireFeeLink := func(page []byte) string {
+		for _, part := range strings.Split(string(page), `href="`) {
+			if part = html.UnescapeString(part); strings.HasPrefix(part, "/trust/ledger?") && strings.Contains(part, "Wire+fee") {
+				return part[:strings.Index(part, `"`)]
+			}
 		}
+		return ""
 	}
-	if link == "" {
-		t.Fatalf("no Create ledger entry link: %s", page)
+	code, page, _ = staff.do("GET", "/trust/bank/"+string(e.account), nil)
+	if code != http.StatusOK || wireFeeLink(page) != "" || !strings.Contains(string(page), "An attorney or admin creates this entry.") {
+		t.Fatalf("staff bank lines %d %s", code, page)
 	}
-	// Staff can't withdraw, so an attorney creates the fee entry.
 	attorney := e.as(t, srv, "attorney")
+	code, page, _ = attorney.do("GET", "/trust/bank/"+string(e.account), nil)
+	link := wireFeeLink(page)
+	if code != http.StatusOK || link == "" {
+		t.Fatalf("no Create ledger entry link for the attorney: %d %s", code, page)
+	}
 	code, page, _ = attorney.do("GET", link, nil)
 	entryForms := pageForms(t, page)["/trust/ledger"]
 	if code != http.StatusOK || len(entryForms) != 1 {
@@ -860,6 +952,217 @@ func TestPGTRCMatchPages(t *testing.T) {
 	code, page, _ = staff.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?"+wv.Encode(), nil)
 	if code != http.StatusOK || !strings.Contains(string(page), "Enter the statement balance as an amount") {
 		t.Fatalf("bad balance %d %s", code, page)
+	}
+	e.noAccountNumber()
+}
+
+// Staff can't withdraw: a money-out bank line shows staff no Create ledger entry link,
+// and the new-entry form won't take a withdrawal or other money-out prefill from staff,
+// so staff can't post a deposit for money that left the account.
+func TestPGTRCMatchStaffNoWithdrawalPrefill(t *testing.T) {
+	e := newEnv(t)
+	srv := e.server(t)
+	file := ofxFile("2026-11-30", "-40.00", ofxLine{"S1", "2026-11-20", "-40.00", "Bank service fee", ""})
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "nov.ofx", ContentBase64: base64.StdEncoding.EncodeToString(file)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	staff := e.as(t, srv, "staff")
+	code, page, _ := staff.do("GET", "/trust/bank/"+string(e.account), nil)
+	if code != http.StatusOK || strings.Contains(string(page), "/trust/ledger?") || !strings.Contains(string(page), "An attorney or admin creates this entry.") {
+		t.Fatalf("staff bank lines %d %s", code, page)
+	}
+	attorney := e.as(t, srv, "attorney")
+	_, page, _ = attorney.do("GET", "/trust/bank/"+string(e.account), nil)
+	link := ""
+	for _, part := range strings.Split(string(page), `href="`) {
+		if part = html.UnescapeString(part); strings.HasPrefix(part, "/trust/ledger?") {
+			link = part[:strings.Index(part, `"`)]
+		}
+	}
+	if link == "" || !strings.Contains(link, "entry_type=withdrawal") {
+		t.Fatalf("attorney link %q", link)
+	}
+	q, err := url.ParseQuery(link[strings.Index(link, "?")+1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, typ := range []string{TypeWithdrawal, TypeRefund, TypeTransfer, TypeAdjustment, "bogus"} {
+		q.Set("entry_type", typ)
+		code, page, _ = staff.do("GET", "/trust/ledger?"+q.Encode(), nil)
+		forms := pageForms(t, page)["/trust/ledger"]
+		if code != http.StatusOK || len(forms) != 1 || !strings.Contains(string(page), "An attorney or admin creates that entry.") {
+			t.Fatalf("%s: staff ledger page %d %s", typ, code, page)
+		}
+		vals := formValues(forms[0])
+		if vals.Get("amount") != "" || vals.Get("bank_line_id") != "" || vals.Get("description") != "" || vals.Get("entry_type") != TypeDeposit {
+			t.Fatalf("%s: staff form was filled from the money-out line: %v", typ, vals)
+		}
+		if strings.Contains(string(page), "Filled in from a bank line") {
+			t.Fatalf("%s: staff form says it was filled in", typ)
+		}
+	}
+	// A deposit prefill still works for staff.
+	q.Set("entry_type", TypeDeposit)
+	_, page, _ = staff.do("GET", "/trust/ledger?"+q.Encode(), nil)
+	if vals := formValues(pageForms(t, page)["/trust/ledger"][0]); vals.Get("amount") != "40.00" || vals.Get("bank_line_id") == "" {
+		t.Fatalf("deposit prefill for staff %v", vals)
+	}
+	if e.count("trust_ledger") != 0 {
+		t.Fatal("a page view wrote the ledger")
+	}
+}
+
+// postImport sends the Import form with a chosen file the way a browser does.
+func postImport(t *testing.T, srv *httptest.Server, who, action string, fields []formField, name string, data []byte) (int, []byte, http.Header) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, f := range fields {
+		if f.typ == "file" {
+			fw, err := mw.CreateFormFile(f.name, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fw.Write(data)
+			continue
+		}
+		mw.WriteField(f.name, f.value)
+	}
+	mw.Close()
+	req, _ := http.NewRequest("POST", srv.URL+action, &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-Test-As", who)
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := noFollow.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	out, _ := io.ReadAll(res.Body)
+	return res.StatusCode, out, res.Header
+}
+
+var base64Run = regexp.MustCompile(`[A-Za-z0-9+/_-]{16,}={0,2}`)
+
+// holdsNumber reports whether page carries any of numbers as text, as hex, or inside
+// any base64 run (standard or URL alphabet, at any alignment).
+func holdsNumber(page []byte, numbers ...string) string {
+	text := string(page)
+	for _, n := range numbers {
+		if strings.Contains(text, n) || strings.Contains(strings.ToLower(text), hex.EncodeToString([]byte(n))) {
+			return n
+		}
+	}
+	for _, run := range base64Run.FindAllString(text, -1) {
+		run = strings.TrimRight(run, "=")
+		for skip := 0; skip < 4 && skip < len(run); skip++ {
+			part := run[skip:]
+			part = part[:len(part)/4*4]
+			for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
+				raw, err := enc.DecodeString(part)
+				if err != nil {
+					continue
+				}
+				for _, n := range numbers {
+					if bytes.Contains(raw, []byte(n)) {
+						return n + " in base64"
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// B3-ALL-04: a file waiting on the statement pick or the CSV mapping stays on the
+// server, sealed, and the page's form carries only its id. No page carries the account
+// numbers in any encoding; the file belongs to the person who uploaded it; it's gone
+// once imported, and an old one can't be used.
+func TestPGTRCMatchUploadWaitsOnServer(t *testing.T) {
+	e := newEnv(t)
+	srv := e.server(t)
+	staff := e.as(t, srv, "staff")
+	data, err := readTestdata("multi-account.ofx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	numbers := []string{"55500011111", "55500022222", "4000000000009999", "111000025"}
+	if holdsNumber([]byte(base64.StdEncoding.EncodeToString(data)), numbers...) == "" {
+		t.Fatal("the base64 search misses the file itself")
+	}
+	action := "/trust/bank/" + string(e.account) + "/import"
+	_, page, _ := staff.do("GET", "/trust/bank", nil)
+	form := pageForms(t, page)[action][0]
+	code, page, _ := postImport(t, srv, "staff", action, form, "multi.ofx", data)
+	if code != http.StatusOK || !strings.Contains(string(page), "more than one account") {
+		t.Fatalf("statement picker %d %s", code, page)
+	}
+	if hit := holdsNumber(page, numbers...); hit != "" {
+		t.Fatalf("the statement picker page holds %s", hit)
+	}
+	pick := pageForms(t, page)[action]
+	if len(pick) != 1 {
+		t.Fatalf("picker forms %s", page)
+	}
+	vals := formValues(pick[0])
+	if vals.Get("upload_id") == "" || vals.Has("content_base64") || vals.Has("file_name") {
+		t.Fatalf("picker form fields %v", vals)
+	}
+	if e.count("bank_import_uploads") != 1 {
+		t.Fatal("the waiting file isn't on the server")
+	}
+	// The waiting file is sealed: the row holds no account number in any form.
+	for _, n := range numbers {
+		var found bool
+		if err := e.db.QueryRowContext(e.ctx, `SELECT EXISTS (SELECT 1 FROM bank_import_uploads t WHERE position(convert_to($1, 'UTF8') IN t.content) > 0
+			OR t::text LIKE '%'||$1||'%' OR encode(t.content, 'hex') LIKE '%'||encode(convert_to($1, 'UTF8'), 'hex')||'%')`, n).Scan(&found); err != nil || found {
+			t.Fatalf("the waiting file row holds %s: %v", n, err)
+		}
+	}
+	// Someone else can't import another person's waiting file.
+	attorney := e.as(t, srv, "attorney")
+	code, _, h := attorney.do("POST", action, vals)
+	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "error=") || e.count("bank_statement_imports") != 0 {
+		t.Fatalf("another person's waiting file %d %v", code, h)
+	}
+	// The person who uploaded it picks the statement and imports; the file is gone after.
+	vals.Set("statement", "0")
+	code, page, _ = staff.do("POST", action, vals)
+	if code != http.StatusOK || !strings.Contains(string(page), "Statement imported") || e.count("bank_import_uploads") != 0 || e.count("bank_statement_imports") != 1 {
+		t.Fatalf("picked import %d %s", code, page)
+	}
+	if hit := holdsNumber(page, numbers...); hit != "" {
+		t.Fatalf("the import result page holds %s", hit)
+	}
+	code, _, h = staff.do("POST", action, vals)
+	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "Pick+it+again") {
+		t.Fatalf("waiting file after import %d %v", code, h)
+	}
+
+	// A CSV with the account number in a row waits for its mapping the same way, and
+	// the mapping page's sample rows show only the last four.
+	csv := "Date,Amount,Description\n2026-11-03,500.00,Transfer from 55500011111\n"
+	code, page, _ = postImport(t, srv, "staff", action, form, "nov.csv", []byte(csv))
+	if code != http.StatusOK || !strings.Contains(string(page), "Pick which column holds each value") || !strings.Contains(string(page), "****1111") {
+		t.Fatalf("mapping page %d %s", code, page)
+	}
+	if hit := holdsNumber(page, numbers...); hit != "" {
+		t.Fatalf("the mapping page holds %s", hit)
+	}
+	mvals := formValues(pageForms(t, page)[action][0])
+	// A file older than the idle sign-out time can't be used, and the next upload
+	// clears it away.
+	if _, err := e.db.ExecContext(e.ctx, `UPDATE bank_import_uploads SET created_at = created_at - interval '13 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	mvals.Del("no_header")
+	mvals.Del("decimal_comma")
+	code, _, h = staff.do("POST", action, mvals)
+	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "Pick+it+again") || e.count("bank_csv_mappings") != 0 {
+		t.Fatalf("expired waiting file %d %v", code, h)
+	}
+	if _, _, _ = postImport(t, srv, "attorney", action, form, "nov.csv", []byte(csv)); e.count("bank_import_uploads") != 1 {
+		t.Fatalf("the expired file wasn't cleared: %d rows", e.count("bank_import_uploads"))
 	}
 	e.noAccountNumber()
 }

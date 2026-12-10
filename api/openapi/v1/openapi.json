@@ -43813,7 +43813,7 @@
           "matter_wall": false,
           "client": "deny",
           "module_delegation": "delegated_viewer",
-          "event_exemption": "Writes an audit row for the sync. Each event the sync adds, changes, or removes in Togavsu emits its own calendar_event action.",
+          "event_exemption": "Writes an audit row for the sync. Each event the sync adds, changes, or removes in Togavsu emits its own calendar_event action. When only Google's Workspace audit log names who made a change, a calendar_event.change_named event adds that line to the event's history after the sync.",
           "events_on_failure": "none"
         },
         "x-togavsu-events": [],
@@ -104131,6 +104131,7 @@
     "calendar.event_created",
     "calendar.event_deleted",
     "calendar.event_updated",
+    "calendar_event.change_named",
     "calendar_event.created",
     "calendar_event.deleted",
     "calendar_event.linked",
