@@ -785,6 +785,232 @@ func TestPLN58ModuleEarlierSessionActive(t *testing.T) {
 	}
 }
 
+// pushPlanOccurrence pushes an installment for plan on the schedule recurring, which may
+// not be the one the processor now holds for the plan, and returns the envelope.
+func pushPlanOccurrence(t *testing.T, pp *coretest.PlanProcessor, plan, recurring string, paid bool, occurrence, tx string, cents int64) modulekit.BindingContractEvent {
+	t.Helper()
+	now := time.Now().UTC().Format(time.RFC3339)
+	data := map[string]any{"kind": "plan", "plan_id": plan, "recurring_id": recurring, "autopay_id": nil, "invoice_id": nil, "scheduled_id": nil,
+		"provider_occurrence_id": occurrence, "due_on": planDay(10), "amount_cents": cents, "attempts": 1, "transaction_id": nil}
+	event := "plan.occurrence_paid"
+	if paid {
+		data["transaction_id"], data["paid_at"] = tx, now
+	} else {
+		event = "plan.occurrence_failed"
+		data["failed_at"], data["reason"] = now, "Synthetic card declined."
+	}
+	r, ev := pp.PushEvent(event, data)
+	if r.Code != http.StatusNoContent {
+		t.Fatalf("push %s on %s: %d %s", event, recurring, r.Code, r.Body)
+	}
+	return ev
+}
+
+// planNotices counts the attention notices the matter's attorney got for plan.
+func planNotices(c *coretest.Core, plan string) int {
+	return c.Count(`SELECT count(*) FROM core.notifications WHERE kind = 'payment_plan_attention' AND link = $1 AND user_id = $2`, "/billing/plans/"+plan, c.Attorney.ID)
+}
+
+// TestPLN58ModuleEarlierScheduleWhileOffered: the client authorizes an offer, staff change
+// its terms, and the module still finishes the old session as active and runs its
+// schedule. The old schedule's installments, paid or failed, never start the current
+// offer, which the client never authorized and which has no authorization record (PRD
+// 5.5, PLN-03): the plan stays offered with no schedule, money is recorded once and not
+// as an installment, the plan is flagged and staff are told. While the current session's
+// setup is unclear, an installment on the old schedule still starts nothing, and one on
+// a schedule the core hasn't set aside starts the plan (PRD 5.8).
+func TestPLN58ModuleEarlierScheduleWhileOffered(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 10000, 2, "month", planDay(10))
+	if r := c.AuthorizeModulePlan(c.Client, plan.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize: %d %s", r.Code, r.Body)
+	}
+	old := pp.LastSession(plan.ID)
+	changeModulePlan(t, c, plan.ID, 80000, 20000)
+	if r, _ := pp.Finish(old.ID, "active", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("late finish: %d %s", r.Code, r.Body)
+	}
+	oldSchedule := pp.RecurringID(plan.ID)
+	notices := planNotices(c, plan.ID)
+
+	paid := pushPlanOccurrence(t, pp, plan.ID, oldSchedule, true, "synthetic-occ-old-1", "synthetic-tx-old-occ-1", 25000)
+	pushAgain(t, pp, paid)
+	pushPlanOccurrence(t, pp, plan.ID, oldSchedule, false, "synthetic-occ-old-2", "", 25000)
+	got := c.GetPaymentPlan(c.Attorney, plan.ID)
+	if got.Status != "offered" || got.RecurringID != "" || got.Raw["authorization_text"] != nil || !strings.Contains(planAttentionLine(got), "isn't part of this plan") {
+		t.Fatalf("offered plan after the old schedule's installments: %v", got.Raw)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE source = 'synthetic-plans' AND reference_number = 'synthetic-tx-old-occ-1'`); n != 1 {
+		t.Fatalf("old installment recorded %d times, want 1", n)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payment_plan_occurrences WHERE plan_id = $1`, plan.ID); n != 0 {
+		t.Fatalf("the old schedule's installments count toward the plan: %d", n)
+	}
+	if c.Count(`SELECT count(*) FROM core.events WHERE action = 'payments.plan_activated' AND record_id = $1`, plan.ID) != 0 {
+		t.Fatal("the old schedule activated the plan")
+	}
+	// Each push tells staff, the repeat under a new event_id included.
+	if n := planNotices(c, plan.ID); n != notices+3 {
+		t.Fatalf("staff notices for the old schedule's installments: %d, want 3", n-notices)
+	}
+
+	// The scenario again, with the client authorizing the current offer before the old
+	// push arrives, and the current session's setup unclear.
+	other := c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 0, 2, "month", planDay(10))
+	if r := c.AuthorizeModulePlan(c.Client, other.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize: %d %s", r.Code, r.Body)
+	}
+	earlier := pp.LastSession(other.ID)
+	changeModulePlan(t, c, other.ID, 70000, 0)
+	if r := c.AuthorizeModulePlan(c.Client, other.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize the new offer: %d %s", r.Code, r.Body)
+	}
+	current := pp.LastSession(other.ID)
+	if r, _ := pp.Finish(earlier.ID, "active", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("late finish: %d %s", r.Code, r.Body)
+	}
+	earlierSchedule := pp.RecurringID(other.ID)
+	if r, _ := pp.Finish(current.ID, "outcome_unknown", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("unclear current setup: %d %s", r.Code, r.Body)
+	}
+	pushPlanOccurrence(t, pp, other.ID, earlierSchedule, true, "synthetic-occ-earlier-1", "synthetic-tx-earlier-occ-1", 35000)
+	got = c.GetPaymentPlan(c.Attorney, other.ID)
+	if got.Status != "offered" || got.RecurringID != "" || !strings.Contains(planAttentionLine(got), "couldn't say whether the plan was set up") {
+		t.Fatalf("unclear plan after the earlier schedule's installment: %v", got.Raw)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE source = 'synthetic-plans' AND reference_number = 'synthetic-tx-earlier-occ-1'`); n != 1 {
+		t.Fatalf("earlier installment recorded %d times, want 1", n)
+	}
+	pushPlanOccurrence(t, pp, other.ID, "synthetic-recurring-current", true, "synthetic-occ-current-1", "synthetic-tx-current-occ-1", 35000)
+	got = c.GetPaymentPlan(c.Attorney, other.ID)
+	if got.Status != "active" || got.RecurringID != "synthetic-recurring-current" || installmentStatus(t, got, 1) != "paid" {
+		t.Fatalf("unclear plan after its own schedule's installment: %v", got.Raw)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payment_plan_occurrences WHERE plan_id = $1`, other.ID); n != 1 {
+		t.Fatalf("plan installments: %d, want 1", n)
+	}
+}
+
+// TestPLN58ModuleEarlierScheduleWhileActive: after the current session starts the plan
+// with its own schedule, installments the module still runs on an earlier version's
+// schedule don't count toward the plan: the installment count, status, completion and
+// schedule id stay as they are, the money is recorded once, the plan is flagged and staff
+// are told. A card change from a session the core didn't open is set aside the same way.
+// A card change the core opened that comes back on a new schedule id moves the plan to
+// it, and a cancel answer for another schedule isn't taken as the plan's cancel (PRD 5.8).
+func TestPLN58ModuleEarlierScheduleWhileActive(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 10000, 2, "month", planDay(10))
+	if r := c.AuthorizeModulePlan(c.Client, plan.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize: %d %s", r.Code, r.Body)
+	}
+	old := pp.LastSession(plan.ID)
+	changeModulePlan(t, c, plan.ID, 60000, 0)
+	if r := c.AuthorizeModulePlan(c.Client, plan.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize the new offer: %d %s", r.Code, r.Body)
+	}
+	current := pp.LastSession(plan.ID)
+	if r, _ := pp.Finish(old.ID, "active", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("late finish: %d %s", r.Code, r.Body)
+	}
+	oldSchedule := pp.RecurringID(plan.ID)
+	if r, _ := pp.Finish(current.ID, "active", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("current finish: %d %s", r.Code, r.Body)
+	}
+	got := c.GetPaymentPlan(c.Attorney, plan.ID)
+	own := got.RecurringID
+	if got.Status != "active" || own == "" || own == oldSchedule || own != pp.RecurringID(plan.ID) {
+		t.Fatalf("plan after the current session: %v (old schedule %s)", got.Raw, oldSchedule)
+	}
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/payment-plans/"+plan.ID+"/checked", nil)
+	notices := planNotices(c, plan.ID)
+
+	// The plan's own first installment counts.
+	pushPlanOccurrence(t, pp, plan.ID, own, true, "synthetic-occ-own-1", "synthetic-tx-own-1", 30000)
+	// The old schedule's installments don't, paid twice over (a repeat under a new
+	// event_id) or failed.
+	paid := pushPlanOccurrence(t, pp, plan.ID, oldSchedule, true, "synthetic-occ-old-1", "synthetic-tx-old-1", 30000)
+	pushAgain(t, pp, paid)
+	pushPlanOccurrence(t, pp, plan.ID, oldSchedule, true, "synthetic-occ-old-2", "synthetic-tx-old-2", 30000)
+	pushPlanOccurrence(t, pp, plan.ID, oldSchedule, false, "synthetic-occ-old-3", "", 30000)
+	got = c.GetPaymentPlan(c.Attorney, plan.ID)
+	if got.Status != "active" || got.RecurringID != own || installmentStatus(t, got, 1) != "paid" || installmentStatus(t, got, 2) == "paid" || !strings.Contains(planAttentionLine(got), "isn't part of this plan") {
+		t.Fatalf("active plan after the old schedule's installments: %v", got.Raw)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payment_plan_occurrences WHERE plan_id = $1`, plan.ID); n != 1 {
+		t.Fatalf("plan installments: %d, want 1", n)
+	}
+	for _, tx := range []string{"synthetic-tx-old-1", "synthetic-tx-old-2", "synthetic-tx-own-1"} {
+		if n := c.Count(`SELECT count(*) FROM core.payments WHERE source = 'synthetic-plans' AND reference_number = $1`, tx); n != 1 {
+			t.Fatalf("%s recorded %d times, want 1", tx, n)
+		}
+	}
+	if c.Count(`SELECT count(*) FROM core.events WHERE action = 'payments.plan_activated' AND record_id = $1`, plan.ID) != 1 {
+		t.Fatal("the plan was activated more than once")
+	}
+	if n := planNotices(c, plan.ID); n != notices+4 {
+		t.Fatalf("staff notices for the old schedule's installments: %d, want 4", n-notices)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payment_plan_module_events WHERE plan_id = $1 AND set_aside AND recurring_id = $2`, plan.ID, oldSchedule); n != 5 {
+		t.Fatalf("set-aside events on the old schedule: %d, want 5 (its finish and four installments)", n)
+	}
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/payment-plans/"+plan.ID+"/checked", nil)
+
+	// A card change finished for a session the core didn't open changes nothing.
+	if r, _ := pp.PushEvent("plan.authorization_finished", map[string]any{"session_id": "synthetic-session-unknown", "plan_id": plan.ID, "operation": "update_method", "outcome": "updated",
+		"recurring_id": oldSchedule, "down_payment": nil, "reason": nil, "finished_at": time.Now().UTC().Format(time.RFC3339)}); r.Code != http.StatusNoContent {
+		t.Fatalf("unknown card change: %d %s", r.Code, r.Body)
+	}
+	got = c.GetPaymentPlan(c.Attorney, plan.ID)
+	if got.RecurringID != own || !strings.Contains(planAttentionLine(got), "isn't part of this plan") || c.Count(`SELECT count(*) FROM core.events WHERE action = 'payment_plan.method_changed' AND record_id = $1`, plan.ID) != 0 {
+		t.Fatalf("plan after an unknown card change: %v", got.Raw)
+	}
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/payment-plans/"+plan.ID+"/checked", nil)
+
+	// The plan's second installment completes it; an old installment after that leaves it
+	// completed.
+	pushPlanOccurrence(t, pp, plan.ID, own, true, "synthetic-occ-own-2", "synthetic-tx-own-2", 30000)
+	pushPlanOccurrence(t, pp, plan.ID, oldSchedule, false, "synthetic-occ-old-4", "", 30000)
+	if got = c.GetPaymentPlan(c.Attorney, plan.ID); got.Status != "completed" || got.RecurringID != own {
+		t.Fatalf("plan after its own last installment: %v", got.Raw)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payment_plan_occurrences WHERE plan_id = $1`, plan.ID); n != 2 {
+		t.Fatalf("plan installments: %d, want 2", n)
+	}
+
+	// A cancel answer about another schedule isn't the plan's cancel.
+	running := c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 0, 2, "month", planDay(10))
+	c.AuthorizeModulePlan(c.Client, running.ID)
+	if r, _ := pp.Finish(pp.LastSession(running.ID).ID, "active", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("finish: %d %s", r.Code, r.Body)
+	}
+	// A card change the core opened for the plan's schedule may come back on a new
+	// schedule id; the plan follows it, and that schedule's installments count.
+	before := c.GetPaymentPlan(c.Attorney, running.ID).RecurringID
+	if r := c.Client.Do("POST", "/api/v1/payment-plans/"+running.ID+"/method", map[string]any{}); r.Code != http.StatusOK {
+		t.Fatalf("card change: %d %s", r.Code, r.Body)
+	}
+	if r, _ := pp.Finish(pp.LastSession(running.ID).ID, "updated", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("card change finished: %d %s", r.Code, r.Body)
+	}
+	if got := c.GetPaymentPlan(c.Attorney, running.ID); got.RecurringID == before || got.RecurringID != pp.RecurringID(running.ID) || planAttentionLine(got) != "" {
+		t.Fatalf("plan after a card change on a new schedule id: %v", got.Raw)
+	}
+	pp.Occurrence(running.ID, true, coretest.PlanOccurrence{ProviderOccurrenceID: "synthetic-occ-running-1", DueOn: planDay(10), AmountCents: 30000, Attempts: 1, TransactionID: "synthetic-tx-running-1"})
+	if got := c.GetPaymentPlan(c.Attorney, running.ID); got.Status != "active" || installmentStatus(t, got, 1) != "paid" {
+		t.Fatalf("plan after an installment on its new schedule id: %v", got.Raw)
+	}
+	if _, err := planSuperuser(t, c).Exec(`UPDATE core.payment_plans SET recurring_id = 'synthetic-recurring-elsewhere' WHERE id = $1`, running.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Attorney.Do("POST", "/api/v1/payment-plans/"+running.ID+"/cancel", nil); r.Code != http.StatusBadGateway || r.JSON["code"] != "cancel_not_confirmed" {
+		t.Fatalf("cancel answered for another schedule: %d %s", r.Code, r.Body)
+	}
+	if got := c.GetPaymentPlan(c.Attorney, running.ID); got.Status != "active" {
+		t.Fatalf("plan after a cancel answered for another schedule: %v", got.Raw)
+	}
+}
+
 // TestPLN58ModuleEarlierSessionSetupFailed: a late setup_failed from a session the core
 // ended for a change of terms doesn't mark the new offer setup failed. Its down payment
 // is recorded once and the plan is flagged, the flag stays through another change, and
