@@ -2094,6 +2094,10 @@ SCHEMAS = _register(
                     "type": "boolean",
                     "description": "Firm library file. When true, matter_id and contact_id are null. Firm roles only; Doc Tender doesn't process it.",
                 },
+                "record": {
+                    "type": "boolean",
+                    "description": "Kept as a record. Set only when the file is published and never cleared. A record's content never changes: a new version, a restored version, trash, purge and a move to another matter are refused for every caller, admins included. Its name, folder, status and sharing can still change.",
+                },
                 "source": {"type": "string"},
                 "arrived_as": {"type": "string", "description": "Name the file arrived with. Kept for audit and page order. Not the display name."},
                 "locked_fields": _arr(_enum(["name", "category", "matter", "grouping"])),
@@ -2104,7 +2108,7 @@ SCHEMAS = _register(
                 "warnings": _arr(_obj({"code": {"type": "string"}, "detail": {"type": "string"}}, ["code", "detail"])),
                 "included": _ref("Included"),
             },
-            ["name", "extension", "origin", "attorney_only", "shared_with_client", "library", "source", "locked_fields", "warnings"],
+            ["name", "extension", "origin", "attorney_only", "shared_with_client", "library", "record", "source", "locked_fields", "warnings"],
             "A core file record. Bytes live on a storage backend under an opaque key that this API doesn't return. financial_classification is server-owned: an expense receipt or a stored invoice PDF. Write requests can't set it. library is a firm-shared file with no matter or contact.",
         ),
         "FileRename": _obj({"name": {"type": "string", "minLength": 1}}, ["name"], "The extension stays. Each rename goes into the file's history."),
@@ -2222,6 +2226,10 @@ SCHEMAS = _register(
                 "library": {
                     "type": "boolean",
                     "description": "When true, matter_id and contact_id must be null. Publishes a firm library file.",
+                },
+                "record": {
+                    "type": "boolean",
+                    "description": "When true, the new file is kept as a record: its content can never be replaced, and nobody, admins included, can trash, purge or move it to another matter. Only this publish can set it, and nothing clears it. Use it for received messages filed in full. A client portal user can't set it: a client publish with record true is refused with 403.",
                 },
             },
             ["upload_id"],
