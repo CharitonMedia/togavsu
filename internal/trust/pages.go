@@ -165,6 +165,9 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	msg := "This page didn't load because of a server error. Reload it; if it still fails, tell your admin."
 	if api, ok := err.(*domain.APIError); ok {
 		status, msg = api.HTTPStatus(), api.Message
+		if api.Code == "csrf_required" {
+			msg = "Togavsu couldn't verify this form. Reload the page and submit it again."
+		}
 	}
 	h.write(w, r, status, "error.html", &view{Title: "Trust", Path: r.URL.Path, Error: msg})
 }

@@ -282,10 +282,17 @@ func prefillFrom(q url.Values, canDeposit, canWithdraw bool) (entryPrefill, stri
 // readUpload reads the import form: a chosen file, or the file waiting on the server for
 // the mapping or statement page, named by upload_id. It returns the waiting file's id
 // when that is where the file came from.
-func (h *Handler) readUpload(r *http.Request, p domain.Principal, account domain.ID) (string, []byte, domain.ID, error) {
+func (h *Handler) readUpload(w http.ResponseWriter, r *http.Request, p domain.Principal, account domain.ID) (string, []byte, domain.ID, error) {
 	max := h.Svc.uploadLimit(r.Context())
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		if err := r.ParseMultipartForm(1 << 20); err != nil {
+		// Cap the whole body before parsing, so a large post stops at the upload limit
+		// instead of filling the server's temporary disk.
+		r.Body = http.MaxBytesReader(w, r.Body, max+multipartSlack)
+		if err := r.ParseMultipartForm(multipartSlack); err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				return "", nil, "", domain.Invalid("file", "The file is larger than the largest upload allowed.")
+			}
 			return "", nil, "", domain.Invalid("file", "The file didn't upload. Pick it again and import.")
 		}
 		f, hdr, err := r.FormFile("file")
@@ -313,6 +320,10 @@ func (h *Handler) readUpload(r *http.Request, p domain.Principal, account domain
 	return name, data, id, err
 }
 
+// multipartSlack is the room the import form gets beyond the file itself: the other
+// fields and the multipart framing.
+const multipartSlack = 1 << 20
+
 // mappingFrom reads the CSV mapping fields of the mapping page, nil when absent.
 func mappingFrom(r *http.Request) *bankstatement.Mapping {
 	if r.FormValue("mapping") != "1" {
@@ -336,7 +347,7 @@ func (h *Handler) importPost(w http.ResponseWriter, r *http.Request) {
 	}
 	account := pathID(r, "trust_account_id")
 	ret := "/trust/bank"
-	name, data, staged, err := h.readUpload(r, p, account)
+	name, data, staged, err := h.readUpload(w, r, p, account)
 	if err != nil {
 		back(w, r, ret, err, "")
 		return
