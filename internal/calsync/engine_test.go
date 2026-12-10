@@ -1142,3 +1142,192 @@ func TestCAL05RefusedWriteDoesNotStopThePull(t *testing.T) {
 		t.Fatalf("firm link error after Sync now: %q", l.LastError)
 	}
 }
+
+// riley links Riley's own calendar and returns it.
+func (f *fixture) rileyLink() Link {
+	return f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID})
+}
+
+// forge adds an event on cal that carries id as its private Togavsu property, the way
+// anyone who can write that calendar could.
+func (f *fixture) forge(cal string, id domain.ID) Remote {
+	f.t.Helper()
+	f.clock.Add(time.Minute)
+	r := f.fake.OutsideAdd(cal, Remote{Title: "Taken over", Location: "Elsewhere", Start: f.at(28, 9), End: f.at(28, 10)}, "riley@example-law.test")
+	if err := f.fake.OutsideEdit(cal, r.ID, "riley@example-law.test", func(x *Remote) { x.TogavsuID = string(id) }); err != nil {
+		f.t.Fatal(err)
+	}
+	r.TogavsuID = string(id)
+	return r
+}
+
+// mapping lists each link's outside id for event's copies.
+func (f *fixture) mapping(event domain.ID) map[domain.ID]string {
+	f.t.Helper()
+	copies, err := f.mem.Copies(f.ctx, event)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	out := map[domain.ID]string{}
+	for _, c := range copies {
+		out[c.LinkID] = c.ExternalID
+	}
+	return out
+}
+
+// same fails unless the fields an outside change can touch are as they were.
+func (f *fixture) same(want calendar.Event) {
+	f.t.Helper()
+	got, err := f.cal.StoredEvent(f.ctx, want.ID)
+	if err != nil {
+		f.t.Fatalf("event %q is gone: %v", want.Title, err)
+	}
+	if got.Title != want.Title || got.Location != want.Location || got.StartsAt != want.StartsAt || got.EndsAt != want.EndsAt ||
+		!got.UpdatedAt.Equal(want.UpdatedAt) {
+		f.t.Fatalf("event changed from outside: %+v, want %+v", got.CalendarEvent, want.CalendarEvent)
+	}
+}
+
+// An outside event on a user's calendar carrying the private Togavsu id of an event
+// Togavsu doesn't send there, or whose copy there is another outside event, never
+// reaches that event: it comes in as the user's own outside-only event, and deleting it
+// deletes only that.
+func TestForgedTogavsuIDOnUserCalendarCantReachTheEvent(t *testing.T) {
+	cases := []struct {
+		name   string
+		walled bool
+		riley  bool
+	}{
+		{name: "walled event Riley doesn't attend", walled: true},
+		{name: "event Riley doesn't attend"},
+		{name: "walled event Riley attends outside the wall", walled: true, riley: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.jordan.UserID})
+			riley := f.rileyLink()
+			matter := f.matter.ID
+			if tc.walled {
+				sealed := f.newMatter("Sealed Guardianship")
+				if err := f.ps.SetWall(f.ctx, f.jordan, sealed.ID, []domain.ID{f.jordan.UserID}); err != nil {
+					t.Fatal(err)
+				}
+				matter = sealed.ID
+			}
+			people := []domain.ID{f.jordan.UserID}
+			if tc.riley {
+				people = append(people, f.riley.UserID)
+			}
+			e := f.event(f.jordan, calendar.EventInput{Title: "Guardianship meeting", Kind: calendar.KindClientMeeting, MatterID: matter,
+				StartsAt: f.at(23, 15), EndsAt: f.at(23, 16), Location: "Conference room", Attendees: people})
+			before := f.mapping(e.ID)
+			if _, mine := before[riley.ID]; mine != tc.riley {
+				t.Fatalf("Riley's calendar holds a copy: %v, want %v", mine, tc.riley)
+			}
+			// The id is read from the copy on the shared firm calendar.
+			id := f.remote(firmCal, e).TogavsuID
+			forged := f.forge(rileyCal, domain.ID(id))
+			calls := len(f.fake.Calls())
+			res := f.pull(riley)
+			if res.Added != 1 || res.Changed != 0 {
+				t.Fatalf("pull %+v", res)
+			}
+			f.same(e)
+			if got := f.mapping(e.ID); len(got) != len(before) || got[riley.ID] != before[riley.ID] || got[f.firm.ID] != before[f.firm.ID] {
+				t.Fatalf("copies %v, want %v", got, before)
+			}
+			for _, c := range f.fake.Calls()[calls:] {
+				if c.Op != "list" {
+					t.Fatalf("the pull wrote %s to %s", c.Op, c.Calendar)
+				}
+			}
+			mine, err := f.cal.ListEvents(f.ctx, f.riley, calendar.EventFilter{Origin: calendar.OriginExternal})
+			if err != nil || len(mine) != 1 || mine[0].Title != "Taken over" || mine[0].ExternalOwner != f.riley.UserID {
+				t.Fatalf("Riley's outside events %+v %v", mine, err)
+			}
+			if err := f.fake.OutsideDelete(rileyCal, forged.ID, "riley@example-law.test"); err != nil {
+				t.Fatal(err)
+			}
+			if res := f.pull(riley); res.Removed != 1 {
+				t.Fatalf("pull after delete %+v", res)
+			}
+			f.same(e)
+			if got := f.mapping(e.ID); len(got) != len(before) {
+				t.Fatalf("copies after delete %v, want %v", got, before)
+			}
+			if gone, _ := f.sync.DeletedEvents(f.ctx, f.jordan); len(gone) != 0 {
+				t.Fatalf("deleted events %+v", gone)
+			}
+			if mine, _ := f.cal.ListEvents(f.ctx, f.riley, calendar.EventFilter{Origin: calendar.OriginExternal}); len(mine) != 0 {
+				t.Fatalf("Riley's outside event stayed: %+v", mine)
+			}
+		})
+	}
+}
+
+// An outside event carrying the Togavsu id of an event whose copy on that calendar is
+// another outside event doesn't repoint the copy: changes to the real copy still come
+// in, and the second event changes nothing.
+func TestForgedTogavsuIDDoesNotRepointACopy(t *testing.T) {
+	f := newFixture(t)
+	riley := f.rileyLink()
+	e := f.event(f.jordan, calendar.EventInput{Title: "Client meeting", Kind: calendar.KindClientMeeting, MatterID: f.matter.ID,
+		StartsAt: f.at(23, 15), EndsAt: f.at(23, 16), Location: "Conference room", Attendees: []domain.ID{f.jordan.UserID, f.riley.UserID}})
+	real := f.remote(rileyCal, e)
+	before := f.mapping(e.ID)
+	if before[riley.ID] != real.ID {
+		t.Fatalf("copies %v", before)
+	}
+	f.forge(rileyCal, e.ID)
+	if res := f.pull(riley); res.Added != 1 || res.Changed != 0 {
+		t.Fatalf("pull %+v", res)
+	}
+	f.same(e)
+	if got := f.mapping(e.ID); got[riley.ID] != real.ID || got[f.firm.ID] != before[f.firm.ID] {
+		t.Fatalf("copies %v, want %v", got, before)
+	}
+	f.clock.Add(time.Minute)
+	moved := f.at(24, 14)
+	if err := f.fake.OutsideEdit(rileyCal, real.ID, "riley@example-law.test", func(x *Remote) { x.Start, x.End = moved, moved.Add(time.Hour) }); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.pull(riley); res.Changed != 1 {
+		t.Fatalf("pull after the real copy moved %+v", res)
+	}
+	if got, _ := f.cal.StoredEvent(f.ctx, e.ID); !got.Start().Equal(moved) {
+		t.Fatalf("event at %v, want %v", got.Start(), moved)
+	}
+}
+
+// A calendar Togavsu sends an event to takes back its own copy by the private id when
+// the copy's mapping is missing, so its changes still come in.
+func TestTogavsuIDAdoptsTheCopyOnItsOwnCalendar(t *testing.T) {
+	f := newFixture(t)
+	riley := f.rileyLink()
+	e := f.event(f.jordan, calendar.EventInput{Title: "Client meeting", Kind: calendar.KindClientMeeting, MatterID: f.matter.ID,
+		StartsAt: f.at(23, 15), EndsAt: f.at(23, 16), Attendees: []domain.ID{f.jordan.UserID, f.riley.UserID}})
+	r := f.remote(rileyCal, e)
+	copies, _ := f.mem.Copies(f.ctx, e.ID)
+	for _, c := range copies {
+		if c.LinkID == riley.ID {
+			if err := f.mem.DeleteCopy(f.ctx, c.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	f.clock.Add(time.Minute)
+	moved := f.at(24, 14)
+	if err := f.fake.OutsideEdit(rileyCal, r.ID, "riley@example-law.test", func(x *Remote) { x.Start, x.End = moved, moved.Add(time.Hour) }); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.pull(riley); res.Changed != 1 || res.Added != 0 {
+		t.Fatalf("pull %+v", res)
+	}
+	if got, _ := f.cal.StoredEvent(f.ctx, e.ID); !got.Start().Equal(moved) {
+		t.Fatalf("event at %v, want %v", got.Start(), moved)
+	}
+	if got := f.mapping(e.ID); got[riley.ID] != r.ID {
+		t.Fatalf("copies %v", got)
+	}
+}

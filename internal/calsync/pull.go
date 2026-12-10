@@ -152,7 +152,13 @@ func (e *Engine) backfill(ctx context.Context, lk linked, win Window, res *PullR
 }
 
 // local finds the Togavsu event an outside event stands for, and its copy on this link.
-func (e *Engine) local(ctx context.Context, lk linked, r Remote) (calendar.Event, Copy, bool, error) {
+// An outside event with no copy here is matched by its private Togavsu id only when
+// this link is one Togavsu sends that event to, or already holds a copy of it waiting
+// for its first outside id. Anyone who can write the outside calendar can set that
+// property, so an id this link has no claim to, or one whose copy here already stands
+// for another outside event, is dropped from r: the event then counts as made outside
+// on this calendar (PRD 6.5) and the Togavsu event it names is never read from it.
+func (e *Engine) local(ctx context.Context, lk linked, r *Remote) (calendar.Event, Copy, bool, error) {
 	c, err := e.d.Store.CopyByExternal(ctx, lk.link.ID, r.ID)
 	switch {
 	case err == nil:
@@ -178,14 +184,32 @@ func (e *Engine) local(ctx context.Context, lk linked, r Remote) (calendar.Event
 		return calendar.Event{}, Copy{}, false, err
 	}
 	for _, c := range copies {
-		if c.LinkID == lk.link.ID {
-			c.ExternalID = r.ID
-			return row, c, true, nil
+		if c.LinkID != lk.link.ID {
+			continue
 		}
+		if c.ExternalID != "" {
+			// This link's copy is another outside event; it is never repointed.
+			r.TogavsuID = ""
+			return calendar.Event{}, Copy{}, false, nil
+		}
+		c.ExternalID = r.ID
+		return row, c, true, nil
 	}
-	c, err = e.newCopy(row.ID, lk.link.ID)
-	c.ExternalID = r.ID
-	return row, c, err == nil, err
+	targets, err := e.targets(ctx, row, copies)
+	if err != nil {
+		return calendar.Event{}, Copy{}, false, err
+	}
+	for _, t := range targets {
+		if t.link.ID != lk.link.ID {
+			continue
+		}
+		c, err := e.newCopy(row.ID, lk.link.ID)
+		c.ExternalID, c.Busy = r.ID, t.detail == DetailBusy
+		return row, c, err == nil, err
+	}
+	// Togavsu doesn't send this event here.
+	r.TogavsuID = ""
+	return calendar.Event{}, Copy{}, false, nil
 }
 
 // applyRemote brings one outside change into Togavsu.
@@ -195,7 +219,7 @@ func (e *Engine) applyRemote(ctx context.Context, lk linked, r Remote, win Windo
 		res.Outside++
 		return nil
 	}
-	row, c, have, err := e.local(ctx, lk, r)
+	row, c, have, err := e.local(ctx, lk, &r)
 	if err != nil {
 		return err
 	}
