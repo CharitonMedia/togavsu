@@ -213,7 +213,7 @@ A new install opens first-run setup at /setup, which asks for a setup code. Run 
 ## Payments {#admin-payments}
 <!-- tab: payments | path: /admin?tab=payments | where: Administrative > Payments | keywords: LawPay, processor, card, refund, consultation, trust deposit -->
 
-Open **Administrative > Payments** and pick the processor: **LawPay (built in)**, or a payment processor module you've installed and enabled with its payment permissions approved. The choice applies to new payments. With a module picked, built-in LawPay stops charging. Each payment starts in Togavsu, which authorizes that module for that one payment. Invoice autopay isn't offered with a module: the pay page shows no autopay box.
+Open **Administrative > Payments** and pick the processor: **LawPay (built in)**, or a payment processor module you've installed and enabled with its payment permissions approved. The choice applies to new payments. With a module picked, built-in LawPay stops charging. Each payment starts in Togavsu, which authorizes that module for that one payment. Invoice autopay is offered with a module only while that module supports plans and autopay and its setup is complete; otherwise the pay page shows no autopay box.
 
 ### Connect LawPay
 1. Enter the LawPay secret key, the Hosted Fields public key, and the LawPay operating and trust accounts. They're stored sealed and always show redacted.

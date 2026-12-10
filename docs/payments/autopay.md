@@ -13,7 +13,7 @@ All four are in the Payment plans and autopay group on Administrative > Payments
 | `payments.autopay_authorization_text` | the PRD wording | What the client agrees to. `{firm_name}` is filled in. Each autopay keeps the words the client saw. |
 | `payments.autopay_apply_to_invoice` | off | Applies each paid charge from trust to its invoice as a system action. |
 
-The timed read uses `payments.plan_poll_minutes` from the payment plan work. Until that setting is registered, the read runs on each minute tick. Either way it reads only the charges whose date has come.
+The timed read runs every `payments.plan_poll_minutes`, the same setting payment plans use, and also whenever a `/hooks/lawpay` notice names a scheduled autopay charge. It reads only the charges whose date has come.
 
 ## Tables
 
