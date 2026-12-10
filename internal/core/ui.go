@@ -310,16 +310,25 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 		}
 		in.Bearer = strings.TrimSpace(token)
 	}
+	ct := r.Header.Get("Content-Type")
+	if in.Write && in.SessionToken != "" && in.Bearer == "" && r.URL.Path == dashboard.BackupsActionPrefix+"restore" &&
+		strings.HasPrefix(ct, "multipart/form-data") {
+		// The Backups tab's restore form can carry a backup file of many gigabytes, so
+		// sign-in reads none of its body: this checks only the session (and the form's
+		// handler the admin role) before the form streams. The form does nothing itself;
+		// each write it makes is an API call carrying the CSRF token from the form, which
+		// the API checks before it reads the archive.
+		in.Write = false
+	}
 	if in.Write && in.SessionToken != "" {
 		in.CSRF = r.Header.Get("X-CSRF-Token")
-		ct := r.Header.Get("Content-Type")
-		// The multipart forms (the profile picture, the Modules tab's package uploads and
-		// the Backups tab's restore upload) are read here only on their own routes, whose
-		// handlers capped the body with
-		// http.MaxBytesReader first. Other multipart writes are not parsed before sign-in.
+		// The multipart forms (the profile picture and the Modules and Migration tabs'
+		// uploads) are read here only on their own routes, whose handlers capped the
+		// body with http.MaxBytesReader first, at tens of megabytes. Other multipart
+		// writes are not parsed before sign-in.
 		multipart := strings.HasPrefix(ct, "multipart/form-data") &&
 			(r.URL.Path == dashboard.PicturePath || strings.HasPrefix(r.URL.Path, dashboard.ModulesActionPrefix) ||
-				strings.HasPrefix(r.URL.Path, dashboard.MigrationActionPrefix) || r.URL.Path == dashboard.BackupsActionPrefix+"restore")
+				strings.HasPrefix(r.URL.Path, dashboard.MigrationActionPrefix))
 		if in.CSRF == "" && (strings.HasPrefix(ct, "application/x-www-form-urlencoded") || multipart) {
 			in.CSRF = r.FormValue("csrf")
 		}

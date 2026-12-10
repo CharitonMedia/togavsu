@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
@@ -306,4 +308,139 @@ func TestBackupsTabWithoutSupervisor(t *testing.T) {
 	if !strings.Contains(e, "doesn't have one set up") {
 		t.Fatalf("back up now without a supervisor: %q", e)
 	}
+}
+
+// TestRestoreFormReadsNoBodyFirst: the Restore form can carry a backup file of many
+// gigabytes, so nothing reads its body before the session, the admin role and the CSRF
+// token are checked, and an admin's upload streams to the uploads folder without a
+// temporary copy. Each request goes straight to the handler with a body written only
+// as fast as the handler reads it, in the order a browser sends the form's fields.
+func TestRestoreFormReadsNoBodyFirst(t *testing.T) {
+	app, _, _, admin, staff := backupsAdminApp(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	h := app.Handler()
+	const large = 40 << 20 // past the 32 MiB a multipart parse keeps in memory
+	const little = 1 << 20
+	uploads := func() []string {
+		left, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*"))
+		return left
+	}
+
+	// No session: a made-up cookie gets the sign-in page and the body stays unread.
+	fake := &http.Cookie{Name: identity.SessionCookie("").Name, Value: "made-up-session"}
+	r, read := streamRestore(t, h, admin, fake, "made-up-token", "synthetic-backup-passphrase", large)
+	if r.code != http.StatusSeeOther || r.loc != "/login" {
+		t.Fatalf("restore with a made-up session: %d %q", r.code, r.loc)
+	}
+	if read > little {
+		t.Fatalf("restore with a made-up session read %d bytes of its body", read)
+	}
+
+	// Staff: refused before the body is read.
+	r, read = streamRestore(t, h, staff, nil, staff.csrf, "synthetic-backup-passphrase", large)
+	if _, e := formOutcome(t, r); e == "" {
+		t.Fatal("staff ran a restore")
+	}
+	if read > little {
+		t.Fatalf("a staff restore read %d bytes of its body", read)
+	}
+
+	// An admin's session with the wrong CSRF token: the upload API refuses before it
+	// reads the archive.
+	r, read = streamRestore(t, h, admin, nil, "not-the-token", "synthetic-backup-passphrase", large)
+	if _, e := formOutcome(t, r); e == "" {
+		t.Fatal("a restore with the wrong CSRF token ran")
+	}
+	if read > little {
+		t.Fatalf("a restore with the wrong CSRF token read %d bytes of its body", read)
+	}
+	if left := uploads(); len(left) != 0 {
+		t.Fatalf("a restore with the wrong CSRF token uploaded: %v", left)
+	}
+
+	// The admin, a large file and the wrong passphrase: the whole archive streams to the
+	// uploads folder, the restore is refused, the upload is removed, and no temporary
+	// copy was written along the way.
+	r, read = streamRestore(t, h, admin, nil, admin.csrf, "wrong", large)
+	if _, e := formOutcome(t, r); !strings.Contains(e, "passphrase") {
+		t.Fatalf("a large upload with a wrong passphrase: %q", e)
+	}
+	if read < large {
+		t.Fatalf("the upload read %d of %d bytes", read, large)
+	}
+	if left := uploads(); len(left) != 0 {
+		t.Fatalf("a refused restore left its upload: %v", left)
+	}
+	if spilled, _ := os.ReadDir(tmp); len(spilled) != 0 {
+		t.Fatalf("the upload wrote a temporary copy: %v", spilled)
+	}
+}
+
+// streamRestore sends the Restore form to h as c, with an archive of size zero bytes
+// written only as the handler reads it, and returns the answer and how many bytes of
+// the body the handler read. A cookie, when given, replaces c's session.
+func streamRestore(t *testing.T, h http.Handler, c *client, cookie *http.Cookie, csrf, pass string, size int64) (resp, int64) {
+	t.Helper()
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	go func() {
+		err := mw.WriteField("csrf", csrf)
+		if err == nil {
+			err = mw.WriteField("backup_id", "")
+		}
+		var fw io.Writer
+		if err == nil {
+			fw, err = mw.CreateFormFile("archive", "20261101T020000Z-fedcba9876543210.tgbk")
+		}
+		if err == nil {
+			_, err = io.CopyN(fw, zeroes{}, size)
+		}
+		if err == nil {
+			err = mw.WriteField("passphrase", pass)
+		}
+		if err == nil {
+			err = mw.WriteField("confirm", "yes")
+		}
+		if err == nil {
+			err = mw.Close()
+		}
+		_ = pw.CloseWithError(err)
+	}()
+	body := &countedReader{r: pr}
+	base, err := url.Parse(c.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, c.base+"/admin/backups/restore", body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if cookie != nil {
+		req.AddCookie(cookie)
+	} else {
+		for _, k := range c.http.Jar.Cookies(base) {
+			req.AddCookie(k)
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	_ = pr.CloseWithError(io.ErrClosedPipe)
+	return resp{code: rec.Code, body: rec.Body.String(), loc: rec.Header().Get("Location")}, body.n
+}
+
+type zeroes struct{}
+
+func (zeroes) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+type countedReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countedReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }

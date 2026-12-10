@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -37,6 +36,11 @@ type backupsAdmin struct {
 // users are warned before a restore starts, and restoreDelays are the choices in
 // minutes, 0 starting at once. Both stay empty until the restore API takes a delay;
 // until then the Restore form sends none and says the restore starts at once.
+//
+// ponytail: ceiling: the Restore form sends no warning delay and never shows the
+// scheduled notice, because POST /api/v1/restores starts every restore at once.
+// Upgrade path: set restoreDelayField to the API's field and restoreDelays to its
+// choices. trigger: POST /api/v1/restores takes a warning delay and answers "scheduled".
 var (
 	restoreDelayField string
 	restoreDelays     []int
@@ -351,38 +355,83 @@ func (a *backupsAdmin) addDestination(r *http.Request) (string, error) {
 // restore starts a restore from a backup this server holds or from an uploaded file.
 // The upload goes through POST /api/v1/backup-uploads and the restore through POST
 // /api/v1/restores, which checks the passphrase before anyone is interrupted.
-func (a *backupsAdmin) restore(r *http.Request) (string, error) {
-	if r.FormValue("confirm") != "yes" {
+func (a *backupsAdmin) restore(r *http.Request) (_ string, err error) {
+	fields := map[string]string{}
+	token := ""
+	defer func() {
+		// The form's upload is the form's alone: a refused restore (a wrong passphrase,
+		// say) removes it, as a finished restore does, so a retry doesn't leave a second
+		// copy of a large archive on the data volume.
+		if err != nil {
+			a.dropUpload(token)
+		}
+	}()
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		parts, perr := r.MultipartReader()
+		if perr != nil {
+			return "", domain.Invalid("archive", "The upload stopped before it finished. Try again.")
+		}
+		// The form streams. Sign-in checked the session before this handler ran, and
+		// read none of the body; the CSRF token comes first in the form and goes with
+		// the archive into POST /api/v1/backup-uploads, which checks it and the admin
+		// role before it reads a byte, then writes the archive straight to the uploads
+		// folder. Nothing lands in a temporary file first.
+		for {
+			part, nerr := parts.NextPart()
+			if errors.Is(nerr, io.EOF) {
+				break
+			}
+			if nerr != nil {
+				return "", domain.Invalid("archive", "The upload stopped before it finished. Try again.")
+			}
+			if part.FormName() != "archive" {
+				v, rerr := io.ReadAll(io.LimitReader(part, restoreField+1))
+				if rerr != nil || len(v) > restoreField {
+					return "", domain.Invalid(part.FormName(), "That form field is too long.")
+				}
+				fields[part.FormName()] = string(v)
+				continue
+			}
+			if part.FileName() == "" {
+				continue
+			}
+			switch {
+			case token != "":
+				return "", domain.Invalid("archive", "Choose one backup file.")
+			case fields["backup_id"] != "":
+				return "", domain.Invalid("backup_id", "Pick a backup on this server or choose a file, not both.")
+			}
+			if token, err = a.upload(withCSRF(r, fields["csrf"]), part, part.FileName()); err != nil {
+				return "", err
+			}
+		}
+		r = withCSRF(r, fields["csrf"])
+	} else {
+		for _, k := range []string{"confirm", "passphrase", "backup_id", "delay"} {
+			fields[k] = r.FormValue(k)
+		}
+	}
+	if fields["confirm"] != "yes" {
 		return "", domain.Invalid("confirm", "Tick the box to confirm the restore replaces everything in Togavsu.")
 	}
-	pass := r.FormValue("passphrase")
+	pass := fields["passphrase"]
 	if pass == "" {
 		return "", domain.Invalid("passphrase", "Enter the backup passphrase.")
 	}
 	in := map[string]any{"passphrase": pass}
 	if restoreDelayField != "" {
-		minutes, err := strconv.Atoi(r.FormValue("delay"))
+		minutes, err := strconv.Atoi(fields["delay"])
 		if err != nil {
 			return "", domain.Invalid("delay", "Pick how long to warn signed-in users.")
 		}
 		in[restoreDelayField] = minutes
 	}
-	backup, token := r.FormValue("backup_id"), ""
-	file, header, ferr := r.FormFile("archive")
-	hasFile := ferr == nil && header != nil && header.Filename != ""
-	if ferr == nil {
-		defer file.Close()
-	}
-	switch {
-	case backup != "" && hasFile:
+	switch backup := fields["backup_id"]; {
+	case backup != "" && token != "":
 		return "", domain.Invalid("backup_id", "Pick a backup on this server or choose a file, not both.")
 	case backup != "":
 		in["backup_id"] = backup
-	case hasFile:
-		var err error
-		if token, err = a.upload(r, file, header); err != nil {
-			return "", err
-		}
+	case token != "":
 		in["upload_token"] = token
 	default:
 		return "", domain.Invalid("backup_id", "Pick a backup on this server or choose a downloaded backup file.")
@@ -392,16 +441,23 @@ func (a *backupsAdmin) restore(r *http.Request) (string, error) {
 		Status string `json:"status"`
 	}
 	if err := a.call(r, http.MethodPost, "/api/v1/restores", "application/json", bytes.NewReader(body), &rec); err != nil {
-		// The form's upload is the form's alone: a refused restore (a wrong passphrase,
-		// say) removes it, as a finished restore does, so a retry doesn't leave a second
-		// copy of a large archive on the data volume.
-		a.dropUpload(token)
 		return "", err
 	}
 	if rec.Status == "scheduled" {
 		return "Restore scheduled. Everyone signed in sees the warning now, and the restore starts when the countdown ends.", nil
 	}
 	return "Restore started. Togavsu is down until it's done; this page comes back when it is.", nil
+}
+
+// restoreField caps each small field of the streamed restore form.
+const restoreField = 1 << 12
+
+// withCSRF is r carrying the CSRF token its streamed form held, as the header the API
+// checks, so call doesn't parse the form for it.
+func withCSRF(r *http.Request, token string) *http.Request {
+	c := r.Clone(r.Context())
+	c.Header.Set("X-CSRF-Token", token)
+	return c
 }
 
 // dropUpload removes an archive this form uploaded and its name file.
@@ -415,8 +471,8 @@ func (a *backupsAdmin) dropUpload(token string) {
 
 // upload sends an archive the admin chose to POST /api/v1/backup-uploads, named by its
 // file name the way the API asks, and returns the upload token.
-func (a *backupsAdmin) upload(r *http.Request, file multipart.File, header *multipart.FileHeader) (string, error) {
-	name := path.Base(strings.ReplaceAll(header.Filename, `\`, "/"))
+func (a *backupsAdmin) upload(r *http.Request, file io.Reader, filename string) (string, error) {
+	name := path.Base(strings.ReplaceAll(filename, `\`, "/"))
 	target := "/api/v1/backup-uploads"
 	if id := strings.TrimSuffix(name, ".tgbk"); backupID.MatchString(id) {
 		target += "?backup_id=" + url.QueryEscape(id)
