@@ -39930,7 +39930,7 @@
       "post": {
         "operationId": "match_trust_entries",
         "summary": "Match bank lines and ledger entries",
-        "description": "Matches bank lines and ledger entries on one account by hand, or accepts a suggested match with its ids. Every item must be unmatched and the totals equal: one to one, many to one, or entries that net to zero with no bank line. An item already matched returns conflict. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "description": "Matches bank lines and ledger entries on one account by hand, or accepts a suggested match with its ids. Every item must be unmatched and the totals equal: one to one, many to one, or entries that net to zero with no bank line. An item already matched returns conflict, and so does a bank line in a signed reconciliation's period. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
         "tags": [
           "Trust"
         ],
@@ -40175,7 +40175,7 @@
       "post": {
         "operationId": "unmatchTrustEntries",
         "summary": "Undo a match",
-        "description": "Undoes a match with a new row; the match's rows and the ledger stay as they are, and its bank lines and entries are unmatched again. Undoing it twice returns conflict. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "description": "Undoes a match with a new row; the match's rows and the ledger stay as they are, and its bank lines and entries are unmatched again. Undoing it twice returns conflict. A match with a bank line in a signed reconciliation's period returns conflict until an admin reopens that reconciliation. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
         "tags": [
           "Trust"
         ],
@@ -40431,6 +40431,548 @@
             "result": {
               "encoding": "json",
               "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/trust/reconciliations/{reconciliation_id}/signoff": {
+      "post": {
+        "operationId": "sign_reconciliation",
+        "summary": "Sign a reconciliation",
+        "description": "Signs a reconciliation stored with POST /api/v1/trust-reconciliations. The worksheet on its statement date with its statement balance is frozen with every match group in the period in an append-only sign-off row, and the report PDF is saved on the core's files as a trust record. After that, matches in the period can't change. The caller needs a role listed in trust.recon_signoff_roles (default attorney and admin). A reconciliation that doesn't balance needs explanation, which prints on the report, and returns conflict when trust.recon_allow_unbalanced_signoff is off. A date already signed returns conflict until an admin reopens it. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "reconciliation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter reconciliation_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconciliationSignoff"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "trust.reconciliation_signed"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "sign_reconciliation",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconciliationSignoffWrite"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "getReconciliationSignoff",
+        "summary": "Get a reconciliation's sign-off",
+        "description": "Returns the signed version of the reconciliation with its frozen figures, and the reopen when there was one. An unsigned reconciliation returns not_found. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "reconciliation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter reconciliation_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconciliationSignoff"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getReconciliationSignoff",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/trust/reconciliations/{reconciliation_id}/reopen": {
+      "post": {
+        "operationId": "reopenTrustReconciliation",
+        "summary": "Reopen a signed reconciliation",
+        "description": "Admins only. Reopens a signed version with a reason. It writes a reopen row and a new, unsigned reconciliation for the same date and statement balance through the reconciliation service; the signed version and its report stay. Matches in the period can change again, and signing the new reconciliation makes the next version. A version already reopened, or a later signed date, returns conflict. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "reconciliation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter reconciliation_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconciliationReopenResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "trust:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "trust.reconciliation_reopened"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "reopenTrustReconciliation",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconciliationReopenWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/trust/reconciliations/{reconciliation_id}/report": {
+      "get": {
+        "operationId": "getReconciliationReport",
+        "summary": "Download a signed reconciliation's report",
+        "description": "The report PDF saved at sign-off: firm and account, period, the three balances, deposits in transit, outstanding checks, the client balance listing, differences and explanation, the match groups, and the signer's name and time. A reopened version's report still opens. format=csv returns one section as text/csv. An unsigned reconciliation returns not_found. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "reconciliation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter reconciliation_id."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pdf",
+                "csv"
+              ]
+            },
+            "description": "pdf is the default."
+          },
+          {
+            "name": "section",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "summary",
+                "deposits_in_transit",
+                "outstanding_checks",
+                "client_balances",
+                "differences",
+                "match_groups"
+              ]
+            },
+            "description": "The section for format=csv. summary is the default."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/pdf"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getReconciliationReport",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "per_media_type",
+              "media_types": {
+                "application/pdf": "base64",
+                "text/csv": "text"
+              }
             },
             "arguments": [
               "path",
@@ -83953,6 +84495,243 @@
         ],
         "description": "The three-way reconciliation of one account on a statement end date."
       },
+      "ReconciliationSignoffWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "explanation": {
+            "type": "string",
+            "description": "Why the reconciliation doesn't balance. Required when it doesn't; it prints on the report."
+          }
+        },
+        "description": "Signs a stored reconciliation."
+      },
+      "ReconciliationReopenWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Why the signed version is reopened. Kept with it."
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "description": "Reopens a signed reconciliation."
+      },
+      "ReconciliationSignoffMatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The match group id."
+          },
+          "automatic": {
+            "type": "boolean"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Integer cents. A balance or an adjustment can be negative."
+          },
+          "bank_line_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            }
+          },
+          "ledger_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            }
+          },
+          "bank_lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Each bank line's date, description and amount."
+          },
+          "ledger_entries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Each ledger entry's date, client and matter, description and signed amount."
+          }
+        },
+        "required": [
+          "id",
+          "automatic",
+          "amount_cents",
+          "bank_line_ids",
+          "ledger_ids",
+          "bank_lines",
+          "ledger_entries"
+        ],
+        "description": "A match group as it stood at sign-off."
+      },
+      "ReconciliationSignoff": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The sign-off id."
+          },
+          "reconciliation_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "trust_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "statement_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Calendar date, YYYY-MM-DD."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1 for the first sign-off of the statement date, then one more after each reopen."
+          },
+          "signed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "signed_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "signer_name": {
+            "type": "string"
+          },
+          "balanced": {
+            "type": "boolean"
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Empty when it balanced."
+          },
+          "report_file_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The saved report PDF, a trust record on the core's files."
+          },
+          "report_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "reopened": {
+            "type": "boolean"
+          },
+          "reopened_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "UTC timestamp."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reopened_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reopened_by_name": {
+            "type": "string"
+          },
+          "reopen_reason": {
+            "type": "string"
+          },
+          "next_reconciliation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "The unsigned reconciliation the reopen wrote for the next version."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "worksheet": {
+            "$ref": "#/components/schemas/ReconciliationWorksheet"
+          },
+          "match_groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReconciliationSignoffMatch"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "reconciliation_id",
+          "trust_account_id",
+          "statement_on",
+          "version",
+          "signed_at",
+          "signed_by",
+          "signer_name",
+          "balanced",
+          "explanation",
+          "report_file_id",
+          "report_version_id",
+          "reopened",
+          "reopened_at",
+          "reopened_by",
+          "next_reconciliation_id",
+          "worksheet",
+          "match_groups"
+        ],
+        "description": "One signed version of a reconciliation with its frozen worksheet and match groups. The row is append-only; a reopen adds a row and this version stays readable."
+      },
+      "ReconciliationReopenResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reopened": {
+            "$ref": "#/components/schemas/ReconciliationSignoff"
+          },
+          "reconciliation": {
+            "$ref": "#/components/schemas/TrustReconciliation"
+          }
+        },
+        "required": [
+          "reopened",
+          "reconciliation"
+        ],
+        "description": "The signed version, now reopened, and the new unsigned reconciliation for the next version."
+      },
       "BindingContractEvent": {
         "type": "object",
         "additionalProperties": false,
@@ -88642,6 +89421,8 @@
           "trust.flag_email_extra",
           "trust.evergreen_minimum_cents",
           "trust.recon_match_days",
+          "trust.recon_signoff_roles",
+          "trust.recon_allow_unbalanced_signoff",
           "trust.reconciliation_reminder_day",
           "calendar.deadline_reminder_days",
           "calendar.event_reminder_days",
@@ -97641,6 +98422,29 @@
         },
         "description": "Bank lines and ledger entries on one account, all unmatched, whose totals are equal. At least two items in all. An accepted suggestion sends its ids here. Patch: every field is optional."
       },
+      "ReconciliationSignoffWritePatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "explanation": {
+            "type": "string",
+            "description": "Why the reconciliation doesn't balance. Required when it doesn't; it prints on the report."
+          }
+        },
+        "description": "Signs a stored reconciliation. Patch: every field is optional."
+      },
+      "ReconciliationReopenWritePatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Why the signed version is reopened. Kept with it."
+          }
+        },
+        "description": "Reopens a signed reconciliation. Patch: every field is optional."
+      },
       "ProcessorPaymentWritePatch": {
         "type": "object",
         "additionalProperties": false,
@@ -100115,6 +100919,12 @@
     "trust.unmatched": [
       "trust:read"
     ],
+    "trust.reconciliation_signed": [
+      "trust:read"
+    ],
+    "trust.reconciliation_reopened": [
+      "trust:read"
+    ],
     "calendar_event.created": [
       "calendar:read"
     ],
@@ -100926,6 +101736,24 @@
       "help": "How far apart, in days, a bank line's date and a ledger entry's date can be and still match. Default 5. Togavsu matches on its own only when exactly one entry has the same amount and direction in that window, and the check numbers agree when both have one."
     },
     {
+      "key": "trust.recon_signoff_roles",
+      "type": "string",
+      "tab": "trust",
+      "default": "attorney,admin",
+      "secret": false,
+      "locked": false,
+      "help": "Roles that can sign a trust reconciliation, with commas and no spaces: admin, attorney, staff or accountant. Default attorney and admin. Only an admin can reopen a signed reconciliation."
+    },
+    {
+      "key": "trust.recon_allow_unbalanced_signoff",
+      "type": "boolean",
+      "tab": "trust",
+      "default": true,
+      "secret": false,
+      "locked": false,
+      "help": "Lets someone sign a reconciliation that doesn't balance, with a written explanation that prints on the report. Default on. Turn it off to refuse sign-off until the bank balance, the ledger and the client balances all agree."
+    },
+    {
       "key": "trust.reconciliation_reminder_day",
       "type": "integer",
       "tab": "trust",
@@ -100934,7 +101762,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 28,
-      "help": "Day of the month to remind admins about trust reconciliation. On or after this day, each account that has no reconciliation for last month gets one reminder."
+      "help": "Day of the month to remind admins about trust reconciliation. On or after this day, each account whose reconciliation for last month isn't signed gets one reminder. A reconciliation that's only saved, or signed and then reopened, doesn't stop it."
     },
     {
       "key": "calendar.deadline_reminder_days",
@@ -103482,6 +104310,8 @@
     "trust.flag_resolved",
     "trust.matched",
     "trust.reconciled",
+    "trust.reconciliation_reopened",
+    "trust.reconciliation_signed",
     "trust.replenishment_cancelled",
     "trust.replenishment_requested",
     "trust.replenishment_satisfied",

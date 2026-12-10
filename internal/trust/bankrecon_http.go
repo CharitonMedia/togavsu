@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -23,6 +24,10 @@ func (h *Handler) bankRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/trust/matches/{match_id}", h.getMatch)
 	mux.HandleFunc("POST /api/v1/trust/matches/{match_id}/unmatch", h.unmatch)
 	mux.HandleFunc("GET /api/v1/trust/match-suggestions", h.listSuggestions)
+	mux.HandleFunc("POST /api/v1/trust/reconciliations/{reconciliation_id}/signoff", h.signRecon)
+	mux.HandleFunc("GET /api/v1/trust/reconciliations/{reconciliation_id}/signoff", h.getSignoff)
+	mux.HandleFunc("POST /api/v1/trust/reconciliations/{reconciliation_id}/reopen", h.reopenRecon)
+	mux.HandleFunc("GET /api/v1/trust/reconciliations/{reconciliation_id}/report", h.signoffReport)
 	h.bankPageRoutes(mux)
 }
 
@@ -233,4 +238,96 @@ func (h *Handler) listSuggestions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	listJSON(w, page)
+}
+
+func (h *Handler) signRecon(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.who(w, r)
+	if !ok {
+		return
+	}
+	var in SignoffInput
+	if err := decode(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	so, err := h.Svc.SignReconciliation(r.Context(), p, pathID(r, "reconciliation_id"), in, idKey(r))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, so)
+}
+
+func (h *Handler) getSignoff(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.who(w, r)
+	if !ok {
+		return
+	}
+	so, err := h.Svc.ReconciliationSignoff(r.Context(), p, pathID(r, "reconciliation_id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, so)
+}
+
+func (h *Handler) reopenRecon(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.who(w, r)
+	if !ok {
+		return
+	}
+	var in ReopenInput
+	if err := decode(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	res, err := h.Svc.ReopenReconciliation(r.Context(), p, pathID(r, "reconciliation_id"), in, idKey(r))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// signoffReport answers the saved PDF, or one section as CSV with format=csv.
+func (h *Handler) signoffReport(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.who(w, r)
+	if !ok {
+		return
+	}
+	h.writeSignoffReport(w, r, p, pathID(r, "reconciliation_id"), writeErr)
+}
+
+// writeSignoffReport streams the report for the JSON route and the screens. fail
+// answers errors the way each caller does.
+func (h *Handler) writeSignoffReport(w http.ResponseWriter, r *http.Request, p domain.Principal, id domain.ID, fail func(http.ResponseWriter, error)) {
+	q := r.URL.Query()
+	switch q.Get("format") {
+	case "", "pdf":
+		pdf, so, err := h.Svc.SignoffReport(r.Context(), p, id)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="trust-reconciliation-%s-v%d.pdf"`, so.StatementOn, so.Version))
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(pdf)
+	case "csv":
+		section := q.Get("section")
+		if section == "" {
+			section = SectionSummary
+		}
+		body, so, err := h.Svc.ReportCSV(r.Context(), p, id, section)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="trust-reconciliation-%s-v%d-%s.csv"`, so.StatementOn, so.Version, section))
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(body)
+	default:
+		fail(w, domain.Invalid("format", "format is pdf or csv."))
+	}
 }

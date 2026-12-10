@@ -837,6 +837,10 @@ func validateSpecial(def Definition, value string) error {
 				return fmt.Errorf("%w: %s", ErrInvalid, def.Key)
 			}
 		}
+	case "role_list":
+		if _, err := RoleList(value); err != nil {
+			return fmt.Errorf("%w: %s", ErrInvalid, err.Error())
+		}
 	case "case_examples":
 		if _, err := DeriveCasePatterns(value); err != nil {
 			return err
@@ -932,4 +936,25 @@ func InternalAddress(value string) bool {
 	// A bare service name must be the category model's own (laya, laya-gpu and so on),
 	// so document text can't be pointed at another service such as the database.
 	return host == "localhost" || (strings.HasPrefix(host, "laya") && !strings.ContainsAny(host, ".:"))
+}
+
+// RoleList reads a role_list setting such as trust.recon_signoff_roles: staff roles with
+// commas and no spaces, at least one, each once. Clients can't be listed.
+func RoleList(value string) ([]domain.Role, error) {
+	var out []domain.Role
+	seen := map[domain.Role]bool{}
+	for _, part := range strings.Split(value, ",") {
+		r := domain.Role(part)
+		switch r {
+		case domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff, domain.RoleAccountant:
+		default:
+			return nil, fmt.Errorf("type one or more of admin, attorney, staff and accountant, with commas and no spaces")
+		}
+		if seen[r] {
+			return nil, fmt.Errorf("%s is listed twice", part)
+		}
+		seen[r] = true
+		out = append(out, r)
+	}
+	return out, nil
 }

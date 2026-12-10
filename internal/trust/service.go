@@ -23,9 +23,10 @@ var migrationFS embed.FS
 
 // Migrations returns the trust migrations (range 400-499). core.Migrate applies them
 // after db.Embedded() and billing's, with owner core. Bank import and matching (range
-// 2290-2299, PRD batch 3 section 7.9) ship in internal/db/migrations, because
-// trust_matches is sealed (ledgerseal.Tables) and every program that seals the ledgers
-// applies db.Embedded().
+// 2290-2299, PRD batch 3 section 7.9) and sign-off (2300-2309, sections 7.7 and 7.8)
+// ship in internal/db/migrations, because trust_matches and
+// trust_reconciliation_signoffs are sealed (ledgerseal.Tables) and every program that
+// seals the ledgers applies db.Embedded().
 // ponytail: ceiling: the migration ships from this package, so a tool that applies only
 // db.Embedded() gets no trust tables. Upgrade path: move the file into
 // internal/db/migrations unchanged (same version and checksum) and return none here.
@@ -102,6 +103,10 @@ type Service struct {
 	// (CORE-04). Nil leaves the row for DeliverMail. CORE-05 systemMailer implements
 	// Sender (and OutboxSender) when wired.
 	MailSender Sender
+	// Reports and RenderPDF are the sign-off report hooks (PRD batch 3 section 7.8): the
+	// core's files store for the saved PDF and the core's PDF writer. Sign-off needs both.
+	Reports   ReportFiles
+	RenderPDF ReportRenderer
 }
 
 // New checks the required dependencies.

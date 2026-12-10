@@ -688,6 +688,9 @@ type book struct {
 	groups  map[domain.ID]*Match
 	// reversed holds entries a later reversal undoes; neither joins a suggestion.
 	reversed map[domain.ID]bool
+	// signedThrough is the latest statement date signed and not reopened on the account
+	// (PRD batch 3 section 7.7), or empty. Matches in the period through it can't change.
+	signedThrough string
 }
 
 func (s *Service) loadBook(ctx context.Context, account domain.ID) (*book, error) {
@@ -696,6 +699,9 @@ func (s *Service) loadBook(ctx context.Context, account domain.ID) (*book, error
 		return nil, err
 	}
 	b := &book{account: a, zone: s.zone(ctx), groups: map[domain.ID]*Match{}, reversed: map[domain.ID]bool{}}
+	if b.signedThrough, err = s.signedThrough(ctx, account); err != nil {
+		return nil, err
+	}
 	entries, err := s.entries(ctx, EntryFilter{TrustAccountID: account})
 	if err != nil {
 		return nil, err
@@ -932,7 +938,7 @@ func (s *Service) autoMatch(ctx context.Context, who domain.Principal, b *book, 
 		}
 	}
 	for _, l := range b.lines {
-		if l.Status != MatchStateUnmatched || !containsID(newLines, l.ID) {
+		if l.Status != MatchStateUnmatched || !containsID(newLines, l.ID) || b.inSignedPeriod(l) {
 			continue
 		}
 		switch {
@@ -957,7 +963,7 @@ func (b *book) suggestions(days int) []Suggestion {
 	var out []Suggestion
 	seen := map[string]bool{}
 	for _, l := range b.lines {
-		if l.Status != MatchStateUnmatched || !positive(l.AmountCents) {
+		if l.Status != MatchStateUnmatched || !positive(l.AmountCents) || b.inSignedPeriod(l) {
 			continue
 		}
 		var pool []ReconEntry
@@ -1137,6 +1143,9 @@ func (s *Service) Match(ctx context.Context, who domain.Principal, in MatchInput
 				return Match{}, domain.Invalid("ledger_ids", fmt.Sprintf("The bank lines total %s and the ledger entries total %s. Pick lines and entries with equal totals.",
 					domain.Cents(bank), domain.Cents(ledger)))
 			}
+			if err := b.matchLocked(in.BankLineIDs, in.LedgerIDs); err != nil {
+				return Match{}, err
+			}
 			m, err := s.writeMatch(ctx, who, in.TrustAccountID, in.BankLineIDs, in.LedgerIDs, false)
 			events = []Event{matchedEvent(m)}
 			return m, err
@@ -1210,6 +1219,13 @@ func (s *Service) Unmatch(ctx context.Context, who domain.Principal, group domai
 			m := ms[0]
 			if m.Unmatched {
 				return Match{}, domain.Conflict("This match was already undone.")
+			}
+			b, err := s.loadBook(ctx, account)
+			if err != nil {
+				return Match{}, err
+			}
+			if err := b.matchLocked(m.BankLineIDs, m.LedgerIDs); err != nil {
+				return Match{}, err
 			}
 			id, err := s.newID()
 			if err != nil {
@@ -1416,6 +1432,12 @@ func (s *Service) Worksheet(ctx context.Context, who domain.Principal, account d
 	if err != nil {
 		return Worksheet{}, err
 	}
+	return s.buildWorksheet(ctx, b, end, typed)
+}
+
+// buildWorksheet is the worksheet of a loaded book. The caller has checked access.
+func (s *Service) buildWorksheet(ctx context.Context, b *book, end string, typed *int64) (Worksheet, error) {
+	account := b.account.ID
 	w := Worksheet{TrustAccountID: account, AccountName: b.account.Name + " ****" + b.account.LastFour, EndOn: end, StatementBalanceSource: BalanceMissing,
 		DepositsInTransit: []WorksheetEntry{}, OutstandingOut: []WorksheetEntry{}, Clients: []ClientBalance{}, Differences: []Difference{}, UnmatchedBankLines: []BankLine{}}
 	if typed != nil {

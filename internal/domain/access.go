@@ -45,6 +45,10 @@ const (
 	FileGeneral    FileClass = "general"
 	FileReceipt    FileClass = "receipt"
 	FileInvoicePDF FileClass = "invoice_pdf"
+	// FileTrustRecord is a trust record the trust service saves, such as a signed
+	// reconciliation report (PRD batch 3 section 7.8). Only the system reads or writes it
+	// through files; people reach it through trust, which applies trust roles and walls.
+	FileTrustRecord FileClass = "trust_record"
 )
 
 // Decision reasons are stable strings for API errors.

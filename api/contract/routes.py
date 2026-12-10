@@ -3018,7 +3018,7 @@ def _trust_bank(api: Contract) -> None:
         description=(
             "Matches bank lines and ledger entries on one account by hand, or accepts a suggested match with its ids. Every item "
             "must be unmatched and the totals equal: one to one, many to one, or entries that net to zero with no bank line. "
-            "An item already matched returns conflict." + wall_note
+            "An item already matched returns conflict, and so does a bank line in a signed reconciliation's period." + wall_note
         ),
         tag="Trust",
         features=["trust-reconciliation"],
@@ -3050,7 +3050,8 @@ def _trust_bank(api: Contract) -> None:
         summary="Undo a match",
         description=(
             "Undoes a match with a new row; the match's rows and the ledger stay as they are, and its bank lines and entries "
-            "are unmatched again. Undoing it twice returns conflict." + wall_note
+            "are unmatched again. Undoing it twice returns conflict. A match with a bank line in a signed reconciliation's period "
+            "returns conflict until an admin reopens that reconciliation." + wall_note
         ),
         tag="Trust",
         features=["trust-reconciliation"],
@@ -3078,6 +3079,97 @@ def _trust_bank(api: Contract) -> None:
         required_query=["trust_account_id"],
         response_schema=_page("TrustMatchSuggestion"),
         paginate=True,
+        extra_access=WALL,
+    )
+    _trust_signoff(api, wall_note)
+
+
+def _trust_signoff(api: Contract, wall_note: str) -> None:
+    """Sign-off, reopen and the report (PRD batch 3 sections 7.7, 7.8, 7.10)."""
+    recon = "/api/v1/trust/reconciliations/{reconciliation_id}"
+    api.add(
+        "post",
+        recon + "/signoff",
+        operation_id="sign_reconciliation",
+        summary="Sign a reconciliation",
+        description=(
+            "Signs a reconciliation stored with POST /api/v1/trust-reconciliations. The worksheet on its statement date with its "
+            "statement balance is frozen with every match group in the period in an append-only sign-off row, and the report "
+            "PDF is saved on the core's files as a trust record. After that, matches in the period can't change. The caller "
+            "needs a role listed in trust.recon_signoff_roles (default attorney and admin). A reconciliation that doesn't "
+            "balance needs explanation, which prints on the report, and returns conflict when "
+            "trust.recon_allow_unbalanced_signoff is off. A date already signed returns conflict until an admin reopens it."
+            + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:write"],
+        body="ReconciliationSignoffWrite",
+        response="ReconciliationSignoff",
+        success="201",
+        events=["trust.reconciliation_signed"],
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        recon + "/signoff",
+        operation_id="getReconciliationSignoff",
+        summary="Get a reconciliation's sign-off",
+        description="Returns the signed version of the reconciliation with its frozen figures, and the reopen when there was one. An unsigned reconciliation returns not_found." + wall_note,
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:read"],
+        response="ReconciliationSignoff",
+        extra_access=WALL,
+    )
+    api.add(
+        "post",
+        recon + "/reopen",
+        operation_id="reopenTrustReconciliation",
+        summary="Reopen a signed reconciliation",
+        description=(
+            "Admins only. Reopens a signed version with a reason. It writes a reopen row and a new, unsigned reconciliation "
+            "for the same date and statement balance through the reconciliation service; the signed version and its report "
+            "stay. Matches in the period can change again, and signing the new reconciliation makes the next version. A "
+            "version already reopened, or a later signed date, returns conflict." + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=["admin"],
+        scopes=["trust:write"],
+        body="ReconciliationReopenWrite",
+        response="ReconciliationReopenResult",
+        events=["trust.reconciliation_reopened"],
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        recon + "/report",
+        operation_id="getReconciliationReport",
+        summary="Download a signed reconciliation's report",
+        description=(
+            "The report PDF saved at sign-off: firm and account, period, the three balances, deposits in transit, outstanding "
+            "checks, the client balance listing, differences and explanation, the match groups, and the signer's name and "
+            "time. A reopened version's report still opens. format=csv returns one section as text/csv. An unsigned "
+            "reconciliation returns not_found." + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:read"],
+        response_content={
+            "application/pdf": {"schema": {"type": "string", "contentMediaType": "application/pdf"}},
+            "text/csv": {"schema": {"type": "string"}},
+        },
+        writes=False,
+        extra_parameters=[
+            {"name": "format", "in": "query", "required": False, "schema": {"type": "string", "enum": ["pdf", "csv"]}, "description": "pdf is the default."},
+            {"name": "section", "in": "query", "required": False,
+             "schema": {"type": "string", "enum": ["summary", "deposits_in_transit", "outstanding_checks", "client_balances", "differences", "match_groups"]},
+             "description": "The section for format=csv. summary is the default."},
+        ],
         extra_access=WALL,
     )
 

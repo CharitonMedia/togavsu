@@ -170,6 +170,7 @@ The list shows the date requested, matter, client, amount, minimum, message, and
 ## Trust reconciliation {#trust-reconciliation}
 <!-- template: trust/reconciliation.html | path: /trust/reconciliation | where: Money > Trust > Reconciliation | keywords: statement balance, monthly, difference -->
 Do this each month when the bank statement comes. Pick the account, then type the statement date and the statement balance. Click **Reconcile**. Togavsu saves the result and shows the difference at the top of the page. The History list below gets a new row with the ledger total and the sum of client balances. The difference is the statement balance minus the ledger total. The totals count every entry through the end of the statement date in the firm's time zone.
+The **Sign-off** column says whether each row is signed. Click it to open the reconciliation.
 
 ## Bank statements {#trust-bank}
 <!-- template: trust/bank.html, trust/banklines.html, trust/bankimport.html | path: /trust/bank, /trust/bank/{trust_account_id}, /trust/bank/{trust_account_id}/import | where: Money > Trust > Bank statements | keywords: OFX, QFX, CSV, import, match, unmatch, bank line, card deposit, ACH -->
@@ -190,6 +191,16 @@ A bank line with no ledger entry has a **Create ledger entry** link. It opens th
 The worksheet compares the bank balance, the ledger, and the sum of client balances on one date. Type the end date, and the statement balance if no imported statement ends that day, and click **Show worksheet**.
 
 It lists outstanding checks, deposits in transit, and bank lines with no ledger entry, then the adjusted bank balance, the ledger balance, and each client's balance. Any difference shows at the bottom. The account is balanced when all three agree.
+
+## Sign off a reconciliation {#trust-signoff}
+<!-- template: trust/signoff.html, trust/worksheet.html | path: /trust/reconciliations/{reconciliation_id}, /trust/bank/{trust_account_id}/worksheet | where: Money > Trust > Bank statements > Worksheet > Sign off | keywords: sign off, signed, reopen, report, PDF, CSV, explanation, version -->
+When the worksheet is right, click **Sign off** at the bottom of it. Togavsu saves the reconciliation, keeps a copy of every figure and every match in the period, and saves the report as a PDF with the trust records. After that, matches in the period can't change. On the Bank statements tab, bank lines and matches in a signed period show **Signed** instead of Match, Unmatch or Create ledger entry.
+
+Attorneys and admins can sign. **Who can sign reconciliations** on the Trust tab of the Administrative page changes that. If it doesn't balance, write why in the box before you sign. The explanation prints on the report. A firm can turn off **Allow signing when it doesn't balance** to refuse sign-off until it balances.
+
+Each signed reconciliation has its own page. It shows who signed and when, a link to the PDF report, and a CSV link for each section of the report. The monthly reminder to reconcile stops once last month is signed.
+
+An admin can click **Reopen** on that page and write a reason. The signed version and its report stay. Togavsu starts a new version for the same date, and matches can change again until someone signs it.
 
 ## Trust notifications {#trust-notifications}
 <!-- template: trust/notifications.html | path: /trust/notifications | where: Header > Bell > All notifications | keywords: unread, mark read -->

@@ -71,6 +71,8 @@ type VersionCreated struct {
 	How       string
 	Source    string
 	Library   bool
+	// FinancialClass is the file's class. Doc Tender never reads a trust_record file.
+	FinancialClass string
 }
 
 // Config wires the service.
@@ -327,6 +329,11 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, f fileRow, act
 	}
 	if f.FinancialClass == string(domain.FileReceipt) || f.FinancialClass == string(domain.FileInvoicePDF) {
 		in.FileClass = domain.FileClass(f.FinancialClass)
+	}
+	// A trust record holds totals across every matter in a trust account, so the files
+	// screens and API never show it; trust serves it with its own roles and walls.
+	if f.FinancialClass == string(domain.FileTrustRecord) && p.Source != domain.SourceSystem {
+		return domain.Decision{Allow: false, Reason: domain.ReasonRole}, nil
 	}
 	switch {
 	case f.MatterID != "":

@@ -104,6 +104,8 @@ Here is the OpenAPI shape for a chunk upload. `/mcp` reads `path`, `query`, `ide
 
 The batch 3 PRD (section 7.10) names four trust tools, and they keep those names: `import_bank_statement`, `list_bank_lines`, `match_trust_entries` and `get_reconciliation_worksheet`. The other bank reconciliation operations use the usual names: `listBankStatements`, `previewBankStatement`, `listUnmatchedTrustEntries`, `getTrustMatch`, `unmatchTrustEntries` and `listTrustMatchSuggestions`. `import_bank_statement` takes the file in the body as `content_base64`. A caller outside the wall of any matter with money in the account gets `not_found` from every one of them, and nothing is stored.
 
+Signing a reconciliation uses the fifth named tool, `sign_reconciliation`. It signs a reconciliation stored with `createTrustReconciliation`, so an agent saves the reconciliation first and signs its id. The caller needs a role in `trust.recon_signoff_roles`, and a reconciliation that doesn't balance needs `explanation`. `getReconciliationSignoff` reads the frozen figures, `reopenTrustReconciliation` is for admins and needs `reason`, and `getReconciliationReport` returns the saved PDF, or one section as CSV with `format=csv` and `section`. The same wall rule applies to all four.
+
 ## Module records and walls
 
 Module record reads use the same scopes and service-layer walls as REST. A read of a walled record needs a context token for a user inside the wall; a module's own service call gets `not_found`. Events grant no extra access.
