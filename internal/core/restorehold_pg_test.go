@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -91,6 +92,38 @@ func TestRestoreHoldKeepsUsersOutUntilTheFilesAreBack(t *testing.T) {
 	} {
 		if code, _ := do(c.method, c.path, c.accept, ""); code != http.StatusServiceUnavailable {
 			t.Fatalf("held %s %s = %d, want 503", c.method, c.path, code)
+		}
+	}
+	// A browser gets the maintenance page, which says the same and tries again in 5 seconds.
+	page, err := http.NewRequest("GET", srv.URL+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.Header.Set("Accept", "text/html")
+	res, err := http.DefaultClient.Do(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	for _, want := range []string{`<meta http-equiv="refresh" content="5">`, `<html lang="en">`, `name="viewport"`,
+		"<h1>Togavsu is finishing a restore</h1>", "<p>Togavsu is finishing a restore and will open when the restored files are back in place.</p>"} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("held page lacks %q: %s", want, raw)
+		}
+	}
+	if res.StatusCode != http.StatusServiceUnavailable || res.Header.Get("Retry-After") != "5" || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") ||
+		strings.Contains(string(raw), "http://") || strings.Contains(string(raw), "https://") {
+		t.Fatalf("held page %d %v", res.StatusCode, res.Header)
+	}
+	if res, err := http.Get(srv.URL + "/api/v1/matters"); err != nil {
+		t.Fatal(err)
+	} else {
+		var body map[string]string
+		_ = json.NewDecoder(res.Body).Decode(&body)
+		res.Body.Close()
+		if body["message"] != "Togavsu is finishing a restore and will open when the restored files are back in place." || res.Header.Get("Content-Type") != "application/problem+json" {
+			t.Fatalf("held API answer %v %v", body, res.Header)
 		}
 	}
 	if _, code := do("GET", "/api/v1/matters", "", ""); code != "restore_in_progress" {

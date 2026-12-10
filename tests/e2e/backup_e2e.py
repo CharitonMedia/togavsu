@@ -12,14 +12,18 @@ STATE_FILE and prints "PASS: ..." only after its assertions ran.
   backup NET S3 OUT   back up, download to OUT, compare with the destination copies
   mcp                 the backup tools are offered on /mcp to an admin token
   resetup             first-run on the wiped install with the same backup passphrase
-  restore ARCHIVE     upload the downloaded archive and restore from it
-  signin              the original admin signs in again (password and TOTP)
+  restore ARCHIVE     upload the downloaded archive; call off one countdown, then
+                      restore from it after a one-minute countdown staff can see
+  signin              the original admin signs in again (password and TOTP) and
+                      reads that the restore finished
 
 Synthetic data only. The local Caddy CA is not trusted, so TLS is not verified.
 """
+import calendar
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -385,14 +389,56 @@ def wait_health(base, timeout=300):
     return False
 
 
+REASON = "End-to-end restore test"
+TIME = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$")
+
+
+def ts(value):
+    """An RFC 3339 time from the API (Go writes up to nanoseconds) as epoch seconds."""
+    m = TIME.match(value or "")
+    if not m:
+        fail("not an RFC 3339 time: %r" % (value,))
+    at = calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + float("0." + (m.group(2) or "0"))
+    if m.group(3) != "Z":
+        sign = 1 if m.group(3)[0] == "+" else -1
+        at -= sign * (int(m.group(3)[1:3]) * 3600 + int(m.group(3)[4:6]) * 60)
+    return at
+
+
+def backup_time(backup_id):
+    """When a backup was made, from its id's YYYYMMDDTHHMMSSZ prefix."""
+    return calendar.timegm(time.strptime(backup_id[:16], "%Y%m%dT%H%M%SZ"))
+
+
+def notice(c):
+    return must(c, 200, "GET", "/api/v1/restore-notice")
+
+
+def staff_page(c):
+    """The page a signed-in user lands on, following the core's redirects from /."""
+    path = "/"
+    for _ in range(4):
+        status, _, body, loc = c.call("GET", path)
+        if status in (301, 302, 303, 307, 308) and loc:
+            path = urllib.parse.urlsplit(loc)._replace(scheme="", netloc="").geturl()
+            continue
+        if status != 200:
+            fail("GET %s for the shell page: %d %s" % (path, status, body[:200]))
+        return path, body
+    fail("the shell page redirected more than 3 times")
+
+
 def step_restore(base, path, archive):
     state = load(path)
     c = client(base, state, "second")
     if os.environ.get("BK_RESTORE_BY_ID"):
-        # Debug only: restore the stored backup by id instead of the uploaded download.
-        rec = must(c, 201, "POST", "/api/v1/restores", {"backup_id": state["backup"]["id"], "passphrase": PASSPHRASE})
+        # Debug only: restore the stored backup by id at once instead of the uploaded download.
+        rec = must(c, 201, "POST", "/api/v1/restores",
+                   {"backup_id": state["backup"]["id"], "passphrase": PASSPHRASE, "warning_minutes": 0})
         print("NOTE: restore %s started by backup_id (BK_RESTORE_BY_ID), not from the upload" % rec["id"])
-        return wait_restore(base, state, rec)
+        wait_restore(base, state, rec)
+        state["restore_id"] = rec["id"]
+        return save(path, state)
     with open(archive, "rb") as f:
         body = f.read()
     upload_path = "/api/v1/backup-uploads?" + urllib.parse.urlencode({"backup_id": state["backup"]["id"]})
@@ -402,14 +448,102 @@ def step_restore(base, path, archive):
     up = json.loads(out)
     if up["checksum"] != hashlib.sha256(body).hexdigest() or up["bytes"] != len(body):
         fail("upload receipt does not match the archive: %s" % up)
-    status, doc, out = jcall(c, "POST", "/api/v1/restores", {"upload_token": up["upload_token"], "passphrase": "wrong-passphrase"})
+
+    # A wrong passphrase is refused before anything is scheduled.
+    status, doc, out = jcall(c, "POST", "/api/v1/restores",
+                             {"upload_token": up["upload_token"], "passphrase": "wrong-passphrase", "warning_minutes": 1})
     if status != 422 or (doc or {}).get("code") != "validation_failed":
         fail("restore with a wrong passphrase answered %d: %s" % (status, out[:200]))
-    rec = must(c, 201, "POST", "/api/v1/restores", {"upload_token": up["upload_token"], "passphrase": PASSPHRASE})
-    if rec.get("interrupts_users") is not True:
-        fail("restore record: %s" % rec)
-    print("PASS: archive uploaded (sha256 matches) and restore %s started; a wrong passphrase was refused" % rec["id"])
+    got = notice(c)
+    if got["state"] in ("scheduled", "running", "called_off"):
+        fail("a refused restore changed the notice: %s" % got)
+    must(c, 404, "GET", "/api/v1/restores/scheduled")
+    print("PASS: archive uploaded (sha256 matches); a wrong passphrase was refused and scheduled nothing")
+
+    # Call-off: set a five-minute countdown, see a second one refused, call it off.
+    first = must(c, 202, "POST", "/api/v1/restores",
+                 {"upload_token": up["upload_token"], "passphrase": PASSPHRASE, "warning_minutes": 5})
+    if first.get("status") != "scheduled" or first.get("warning_minutes") != 5 or "id" in first:
+        fail("five-minute schedule: %s" % first)
+    status, doc, out = jcall(c, "POST", "/api/v1/restores",
+                             {"upload_token": up["upload_token"], "passphrase": PASSPHRASE, "warning_minutes": 0})
+    if status != 409 or (doc or {}).get("code") != "conflict" or "Call it off first." not in (doc or {}).get("message", ""):
+        fail("a second restore while one waits answered %d: %s" % (status, out[:300]))
+    status, _, out = jcall(c, "DELETE", "/api/v1/restores/scheduled")
+    if status != 204:
+        fail("call off the waiting restore: %d %s" % (status, out[:200]))
+    must(c, 404, "DELETE", "/api/v1/restores/scheduled")
+    must(c, 404, "GET", "/api/v1/restores/scheduled")
+    got = notice(c)
+    if got["state"] != "called_off" or got["outcome"] != "cancelled" or ts(got["starts_at"]) != ts(first["starts_at"]):
+        fail("notice after the call-off: %s" % got)
+    print("PASS: a five-minute countdown was set, a second restore was refused (409), and the countdown was called off")
+
+    # The real one: a one-minute countdown every signed-in user sees.
+    sched = must(c, 202, "POST", "/api/v1/restores",
+                 {"upload_token": up["upload_token"], "passphrase": PASSPHRASE, "warning_minutes": 1, "reason": REASON})
+    lead = ts(sched.get("starts_at")) - ts(sched.get("created_at"))
+    if (sched.get("status") != "scheduled" or sched.get("warning_minutes") != 1 or sched.get("reason") != REASON
+            or sched.get("interrupts_users") is not True or "id" in sched or not 58 <= lead <= 62):
+        fail("one-minute schedule (starts %.1f s after it was set): %s" % (lead, sched))
+    got = notice(c)
+    if (got["state"] != "scheduled" or got["reason"] != REASON or ts(got["starts_at"]) != ts(sched["starts_at"])
+            or not isinstance(got["seconds_left"], int) or not 0 < got["seconds_left"] <= 60):
+        fail("notice while the restore waits: %s" % got)
+    if got.get("backup_made_at") is not None and ts(got["backup_made_at"]) != backup_time(state["backup"]["id"]):
+        fail("notice names the wrong backup time: %s (backup %s)" % (got, state["backup"]["id"]))
+    page_path, html = staff_page(c)
+    if 'id="restore-notice"' not in html or "/ui/static/restore-notice.js" not in html:
+        fail("the shell page %s has no restore notice or does not load its script" % page_path)
+    status, js = raw(c, "GET", "/ui/static/restore-notice.js")
+    if status != 200 or b"/api/v1/restore-notice" not in js:
+        fail("restore-notice.js: %d" % status)
+    waiting = must(c, 200, "GET", "/api/v1/restores/scheduled")
+    if ts(waiting.get("starts_at")) != ts(sched["starts_at"]) or waiting.get("reason") != REASON or "seconds_left" not in waiting:
+        fail("the waiting restore reads back differently: %s" % waiting)
+    print("PASS: restore set for %s; the notice counts down (%d s left, reason shown) and %s carries it"
+          % (sched["starts_at"], got["seconds_left"], page_path))
+
+    # At starts_at the core starts it. Find it in the supervisor's list: the second
+    # admin's session works until the database is swapped, the original admin's
+    # token after. While the core is down Caddy answers 503, never a bare 502.
+    time.sleep(max(0, waiting["seconds_left"]) + 1)
+    rec, seen = None, {}
+    end = time.time() + 300
+    while rec is None and time.time() < end:
+        for caller, bearer in ((c, None), (Client(base), state["admin_token"])):
+            try:
+                status, doc, out = jcall(caller, "GET", "/api/v1/restores", None, bearer)
+            except OSError as err:
+                seen["error " + type(err).__name__] = seen.get("error " + type(err).__name__, 0) + 1
+                continue
+            key = "%d %s" % (status, (doc or {}).get("code", "")) if status != 200 else "200"
+            seen[key] = seen.get(key, 0) + 1
+            if status in (502, 504) and not isinstance(doc, dict):
+                # The core's own errors carry a JSON body; a bare one is Caddy's proxy error.
+                fail("a bare %d reached the client while the core was down: %s" % (status, out[:200]))
+            if status == 200:
+                newer = [r for r in doc["data"] if ts(r["created_at"]) >= ts(sched["created_at"]) - 1]
+                if newer:
+                    rec = max(newer, key=lambda r: ts(r["created_at"]))
+                    break
+            if bearer is None and status == 200:
+                status, got, _ = jcall(c, "GET", "/api/v1/restore-notice")
+                if status == 200 and got["state"] == "called_off" and ts(got["starts_at"]) == ts(sched["starts_at"]):
+                    fail("the countdown ended but the restore did not start: %s" % got)
+        if rec is None:
+            time.sleep(2)
+    if rec is None:
+        fail("no restore started after the countdown ended; answers seen: %s" % seen)
+    if "503 unavailable" in seen:
+        print("PASS: while the core was down, API calls got 503 unavailable from Caddy (%d times)" % seen["503 unavailable"])
+    print("PASS: restore %s started when the countdown ended; answers seen while it started: %s" % (rec["id"], seen))
     wait_restore(base, state, rec)
+
+    # The original admin reads that it finished in the signin step: a sign-in here
+    # would add session and audit rows before the driver compares row counts.
+    state["restore_id"] = rec["id"]
+    save(path, state)
 
 
 def wait_restore(base, state, rec):
@@ -449,6 +583,20 @@ def step_signin(base, path, hashes_before):
         diff = sorted(k for k in want if k in got and got[k] != want[k])
         fail("restored objects differ: missing %s, changed %s, extra %s" % (missing, diff, sorted(set(got) - set(want))))
     print("PASS: original admin signed in; %d restored versions and renditions match their SHA-256" % len(got))
+    if state.get("restore_id"):
+        # Every signed-in user reads that the restore finished, from which backup.
+        end, seen = time.time() + 120, None
+        while time.time() < end:
+            seen = notice(c)
+            if seen["state"] == "finished" and seen.get("restore_id") == state["restore_id"]:
+                break
+            time.sleep(5)
+        if seen["state"] != "finished" or seen["outcome"] != "completed" or seen.get("restore_id") != state["restore_id"]:
+            fail("notice after the restore: %s" % seen)
+        if seen.get("backup_made_at") is None or ts(seen["backup_made_at"]) != backup_time(state["backup"]["id"]):
+            fail("finished notice names the wrong backup time: %s (backup %s)" % (seen, state["backup"]["id"]))
+        print("PASS: the original admin reads that restore %s finished (completed, backup made %s)"
+              % (state["restore_id"], seen["backup_made_at"]))
 
 
 if __name__ == "__main__":

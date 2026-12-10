@@ -551,10 +551,24 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/core/backups.go"):
 		// Private file modes for the passphrase and uploaded archives, a page size of at
 		// least one, a positive retention, the TCP port range, the length of an upload
-		// token and subtle.ConstantTimeCompare's 1 for equal. None is a firm setting; the
-		// firm's backup tunables are backups.* settings the supervisor reads.
+		// token, subtle.ConstantTimeCompare's 1 for equal and the 300-character cap on a
+		// restore's reason. None is a firm setting; the firm's backup tunables are
+		// backups.* settings the supervisor reads, and a restore's warning range is
+		// backups.restore_warning_minutes' own.
 		switch fn {
-		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "supervisor":
+		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "restoreRequest", "supervisor":
+			return true
+		}
+		return false
+	case strings.HasSuffix(slash, "internal/core/restoresched.go"):
+		// How the restore notice reads around the countdown: called off for ten minutes,
+		// finished for a day, the supervisor read once a minute, the bound on a start that
+		// runs outside any request, a backup id's 16-character time prefix, the audit
+		// entity's 32-character token prefix and whole-second rounding. The countdown
+		// itself is backups.restore_warning_minutes.
+		switch fn {
+		case "restoreStartTimeout", "calledOffFor", "finishedFor", "noticeCacheFor", "entity", "backupMadeAt",
+			"secondsLeft", "fire", "newest":
 			return true
 		}
 		return false

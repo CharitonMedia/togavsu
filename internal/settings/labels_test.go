@@ -241,6 +241,7 @@ var expectedLabels = map[string]string{
 	"backups.local_retention_days":             "Local backup retention",
 	"backups.test_restore_day":                 "Test restore day",
 	"backups.log_retention_days":               "Log retention",
+	"backups.restore_warning_minutes":          "Restore warning",
 	"backups.passphrase":                       "Backup passphrase",
 	"api.page_size":                            "API page size",
 	"api.max_page_size":                        "API maximum page size",

@@ -68928,7 +68928,7 @@
       "post": {
         "operationId": "createRestore",
         "summary": "Create a restore",
-        "description": "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed.",
+        "description": "Starts a restore. By default every signed-in user first gets a countdown, set by backups.restore_warning_minutes, and the answer is 202 with status scheduled and starts_at; Togavsu starts the restore at that time. warning_minutes 0 starts it at once and answers 201. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed. Only one restore can wait at a time; another is conflict until it starts or is called off.",
         "tags": [
           "Backups"
         ],
@@ -68976,6 +68976,21 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "202": {
+            "description": "Scheduled. The restore starts at starts_at.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Restore"
+                }
+              }
+            }
           }
         },
         "x-togavsu-features": [
@@ -69115,6 +69130,268 @@
         "x-togavsu-mcp": {
           "parity": "required",
           "tool": "getRestore",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/restores/scheduled": {
+      "get": {
+        "operationId": "getScheduledRestore",
+        "summary": "Read the waiting restore",
+        "description": "The restore waiting on its countdown. not_found when none waits.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Restore"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getScheduledRestore",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "cancelScheduledRestore",
+        "summary": "Call off the waiting restore",
+        "description": "Calls off the restore waiting on its countdown. Users see that it was called off. not_found when none waits.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "event_exemption": "Writes an audit row only. The restore never started, so nothing changed in the firm's records; getRestoreNotice shows users that it was called off.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "cancelScheduledRestore",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/restore-notice": {
+      "get": {
+        "operationId": "getRestoreNotice",
+        "summary": "Restore notice",
+        "description": "What every signed-in user should see about a restore: a countdown, a restore running now, one called off in the last 10 minutes, or one that finished in the last 24 hours. Reading it doesn't count as activity, so it doesn't keep a session from timing out.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreNotice"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "profile:read"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "own"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getRestoreNotice",
           "transfer": {
             "shape": "path_query_body",
             "path": "Object of path parameters.",
@@ -72331,6 +72608,7 @@
               "downloadFileRendition",
               "createFileArchive",
               "getClientNavContext",
+              "getRestoreNotice",
               "getPaymentHostedFields",
               "getInvoicePayability",
               "getMatterPayability",
@@ -94070,6 +94348,7 @@
           "backups.local_retention_days",
           "backups.test_restore_day",
           "backups.log_retention_days",
+          "backups.restore_warning_minutes",
           "backups.passphrase",
           "api.webhook_attempts",
           "api.webhook_window_hours",
@@ -96922,7 +97201,7 @@
           "id": {
             "type": "string",
             "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
-            "description": "Supervisor restore id."
+            "description": "Supervisor restore id. A scheduled restore has none until it starts."
           },
           "created_at": {
             "type": "string",
@@ -96953,6 +97232,7 @@
           "status": {
             "type": "string",
             "enum": [
+              "scheduled",
               "running",
               "completed",
               "failed"
@@ -96961,6 +97241,27 @@
           "interrupts_users": {
             "type": "boolean",
             "const": true
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When a scheduled restore starts."
+          },
+          "warning_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 240,
+            "description": "Minutes every signed-in user got to save their work before the restore starts."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Shown to every signed-in user with the countdown. Empty when the admin gave none."
+          },
+          "seconds_left": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds until a scheduled restore starts, counted by the server."
           },
           "reenter": {
             "type": "array",
@@ -96971,13 +97272,120 @@
           }
         },
         "required": [
-          "id",
           "created_at",
           "created_by",
           "status",
           "interrupts_users"
         ],
-        "description": "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place."
+        "description": "A restore. A scheduled restore carries starts_at, warning_minutes, and reason, and no id. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place."
+      },
+      "RestoreNotice": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "scheduled",
+              "running",
+              "called_off",
+              "finished"
+            ],
+            "description": "scheduled: a restore is waiting on its countdown. running: its start time has passed and Togavsu is starting it. called_off: an admin called it off, or it didn't start, in the last 10 minutes. finished: the newest restore completed or failed in the last 24 hours."
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the restore starts or started. Set for scheduled, running, and called_off."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seconds_left": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Seconds until the restore starts, counted by the server. Set only for scheduled."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "The admin's reason, or empty when there is none."
+          },
+          "backup_made_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the backup being restored was made, when Togavsu knows it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "failed",
+                  "cancelled",
+                  "did_not_start"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the restore was called off or finished."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restore_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+                "description": "Supervisor restore id, once the supervisor has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "starts_at",
+          "seconds_left",
+          "reason",
+          "backup_made_at",
+          "outcome",
+          "at",
+          "restore_id"
+        ],
+        "description": "What every signed-in user should see about a restore. Reading it doesn't count as activity."
       },
       "BackupUpload": {
         "type": "object",
@@ -97025,6 +97433,17 @@
             "type": "string",
             "minLength": 1,
             "description": "Backup passphrase set at first-run setup."
+          },
+          "warning_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 240,
+            "description": "Minutes every signed-in user gets to save their work before the restore starts. Leave it out to use backups.restore_warning_minutes. 0 starts the restore at once."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Shown to every signed-in user with the countdown. Up to 300 characters."
           }
         },
         "required": [
@@ -103964,6 +104383,17 @@
             "type": "string",
             "minLength": 1,
             "description": "Backup passphrase set at first-run setup."
+          },
+          "warning_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 240,
+            "description": "Minutes every signed-in user gets to save their work before the restore starts. Leave it out to use backups.restore_warning_minutes. 0 starts the restore at once."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Shown to every signed-in user with the countdown. Up to 300 characters."
           }
         },
         "description": "One source is required: backup_id or upload_token. passphrase is always required. A body with neither source is validation_failed. Patch: every field is optional."
@@ -107387,6 +107817,17 @@
       "minimum": 1,
       "maximum": 36500,
       "help": "Removes files older than this from the supervisor's log folder, saved container logs included. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs to a dated file in this folder. A file's age counts from when it's saved. Logs of containers still running stay in Docker, under the server's own logging settings. The first time the supervisor reads this setting, it saves the value the server was installed with."
+    },
+    {
+      "key": "backups.restore_warning_minutes",
+      "type": "integer",
+      "tab": "backups",
+      "default": 10,
+      "secret": false,
+      "locked": false,
+      "minimum": 0,
+      "maximum": 240,
+      "help": "Minutes staff get to save their work before a restore starts. Every signed-in user sees a countdown on each page. When an admin starts a restore, they can pick another time, or 0 to start at once."
     },
     {
       "key": "backups.passphrase",

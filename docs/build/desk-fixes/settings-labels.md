@@ -150,6 +150,7 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | backups.test_restore_day | Test restore day |
 | backups.log_retention_days | Log retention |
 | backups.passphrase | Backup passphrase |
+| backups.restore_warning_minutes | Restore warning |
 | api.page_size | API page size |
 | api.max_page_size | API maximum page size |
 | api.idempotency_retention_hours | Idempotency key retention |

@@ -1,0 +1,278 @@
+// Togavsu shell: restore notice. GET /api/v1/restore-notice tells every signed-in user
+// about a restore: a countdown before it starts, a full-page box while it runs, one that
+// was called off, or one that finished. Reading the notice does not keep a session alive.
+// Server text (the admin's reason) goes in with textContent only. No inline script runs
+// anywhere (CSP script-src 'self').
+(function () {
+  "use strict";
+  var box = document.getElementById("restore-notice");
+  if (!box) return; // sign-in page, pages without the shell
+
+  var URL_NOTICE = "/api/v1/restore-notice";
+  var CLOSED_KEY = "togavsu.restoreNoticeClosed";
+  var EVERY = 30000, SCHEDULED_EVERY = 10000, DOWN_EVERY = 5000, URGENT = 60;
+
+  var pollTimer = null;
+  var tickTimer = null;
+  var watching = false;     // the last answer was scheduled or running
+  var key = "";             // what the banner shows now; redrawn only when it changes
+  var clock = null;         // countdown span
+  var base = 0, baseAt = 0; // seconds_left and when it arrived
+  var overlay = null, overlayMode = "", blockedLine = null, blocking = false, lastFocus = null;
+
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function countdown(s) {
+    s = Math.max(0, Math.floor(s));
+    var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return h > 0 ? h + ":" + pad(m) + ":" + pad(x) : m + ":" + pad(x);
+  }
+  function timeOf(iso) { return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+  function dateOf(iso) { return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }); }
+  function el(tag, text, cls) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function line(text) { return el("p", text); }
+  function secondsLeft() { return base - Math.floor((Date.now() - baseAt) / 1000); }
+
+  function clearBanner() {
+    box.textContent = "";
+    box.classList.remove("urgent");
+    box.setAttribute("hidden", "");
+    clock = null;
+    key = "";
+  }
+  function stopTick() { if (tickTimer !== null) { clearInterval(tickTimer); tickTimer = null; } }
+
+  // Scheduled: the first line counts down; the rest says what the restore means.
+  function drawScheduled(n, urgent) {
+    var k = ["scheduled", n.starts_at, n.reason || "", n.backup_made_at || "", urgent ? "u" : ""].join("|");
+    if (k === key) return;
+    clearBanner();
+    key = k;
+    clock = el("span", countdown(secondsLeft()));
+    clock.setAttribute("aria-live", "off"); // the seconds change quietly; screen readers hear the line once
+    var first = el("strong");
+    if (urgent) {
+      first.appendChild(document.createTextNode("Togavsu restore starts in "));
+      first.appendChild(clock);
+      first.appendChild(document.createTextNode(". Save now."));
+      box.classList.add("urgent");
+    } else {
+      first.appendChild(document.createTextNode("Togavsu restore starts at " + timeOf(n.starts_at) + " (in "));
+      first.appendChild(clock);
+      first.appendChild(document.createTextNode(")."));
+    }
+    var p = el("p");
+    p.appendChild(first);
+    box.appendChild(p);
+    box.appendChild(line("Save what you're working on now. Nobody can use Togavsu while the restore runs."));
+    if (n.reason) box.appendChild(line("Reason: " + n.reason));
+    if (n.backup_made_at) {
+      box.appendChild(line("Togavsu goes back to the backup from " + dateOf(n.backup_made_at) + " at " + timeOf(n.backup_made_at) +
+        ". Anything saved after that won't be in it. Togavsu backs up the current data first, so an admin can get it back."));
+    }
+    box.removeAttribute("hidden");
+  }
+  function tick(n) {
+    var s = secondsLeft();
+    if (s <= 0) {
+      stopTick();
+      if (clock) clock.textContent = countdown(0);
+      showRunning();
+      return;
+    }
+    drawScheduled(n, s <= URGENT);
+    if (clock) clock.textContent = countdown(s);
+  }
+
+  function drawPlain(k, text, closable, restoreId) {
+    if (k === key) return;
+    clearBanner();
+    key = k;
+    box.appendChild(line(text));
+    if (closable) {
+      var close = el("button", "×", "restore-close");
+      close.setAttribute("type", "button");
+      close.setAttribute("aria-label", "Close the restore notice");
+      close.addEventListener("click", function () {
+        box.setAttribute("hidden", "");
+        try { window.localStorage.setItem(CLOSED_KEY, restoreId); } catch (e) { /* closes for this page only */ }
+      });
+      box.appendChild(close);
+    }
+    box.removeAttribute("hidden");
+  }
+  function closedFor(id) {
+    try { return window.localStorage.getItem(CLOSED_KEY) === id; } catch (e) { return false; }
+  }
+
+  function render(n) {
+    var state = n && n.state;
+    watching = state === "scheduled" || state === "running";
+    if (state !== "scheduled") stopTick();
+    if (state === "scheduled") {
+      base = typeof n.seconds_left === "number" ? n.seconds_left : 0;
+      baseAt = Date.now();
+      stopTick();
+      tick(n);
+      if (secondsLeft() > 0) tickTimer = setInterval(function () { tick(n); }, 1000);
+    } else if (state === "running") {
+      clearBanner();
+      showRunning();
+    } else if (state === "called_off") {
+      var at = timeOf(n.starts_at);
+      drawPlain("called_off|" + n.outcome + "|" + n.starts_at, n.outcome === "did_not_start"
+        ? "The Togavsu restore set for " + at + " didn't start. Keep working. An admin has the details."
+        : "The Togavsu restore set for " + at + " was called off. Keep working.", false);
+    } else if (state === "finished") {
+      var id = n.restore_id || "";
+      if (closedFor(id)) { clearBanner(); key = "closed|" + id; return; }
+      var text;
+      if (n.outcome === "failed") {
+        text = "A Togavsu restore at " + timeOf(n.at) + " didn't finish. An admin has the details.";
+      } else if (n.backup_made_at) {
+        text = "Togavsu was restored at " + timeOf(n.at) + " from the backup made " + dateOf(n.backup_made_at) + " at " +
+          timeOf(n.backup_made_at) + ". Anything saved after that backup isn't here. Ask an admin if something is missing.";
+      } else {
+        text = "Togavsu was restored from a backup at " + timeOf(n.at) + ". Anything saved after that backup isn't here. Ask an admin if something is missing.";
+      }
+      drawPlain("finished|" + id + "|" + n.outcome + "|" + n.at, text, true, id);
+    } else {
+      clearBanner();
+    }
+  }
+
+  // The full-page box. The page under it stays as it was, so nothing typed is lost.
+  function buildOverlay() {
+    overlay = el("div");
+    overlay.id = "restore-overlay";
+    overlay.setAttribute("role", "alertdialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-labelledby", "restore-overlay-title");
+    overlay.setAttribute("aria-describedby", "restore-overlay-body");
+    var card = el("div", undefined, "restore-card");
+    card.setAttribute("tabindex", "-1");
+    overlay.card = card;
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+  }
+  function fillOverlay(heading, body) {
+    var card = overlay.card;
+    card.textContent = "";
+    var h = el("h2", heading);
+    h.id = "restore-overlay-title";
+    var p = el("p", body);
+    p.id = "restore-overlay-body";
+    card.appendChild(h);
+    card.appendChild(p);
+    blockedLine = el("p", "This can't save while the restore runs. Press it again when Togavsu is back.", "restore-blocked");
+    blockedLine.setAttribute("role", "alert");
+    blockedLine.setAttribute("hidden", "");
+    card.appendChild(blockedLine);
+    return card;
+  }
+  function showRunning() {
+    blocking = true;
+    if (overlay && overlayMode === "running") return;
+    if (!overlay) {
+      lastFocus = document.activeElement || null;
+      buildOverlay();
+    }
+    overlayMode = "running";
+    var card = fillOverlay("Togavsu is restoring a backup", "Keep this page open. Anything you typed stays on it. This box goes away when Togavsu is back.");
+    card.focus();
+    schedule(DOWN_EVERY);
+  }
+  function showBack() {
+    if (!overlay) return;
+    overlayMode = "back";
+    var card = fillOverlay("Togavsu is back", "Copy anything you typed that didn't save, then reload the page. You may need to sign in again.");
+    var actions = el("div", undefined, "restore-actions");
+    var reload = el("button", "Reload page", "primary");
+    reload.setAttribute("type", "button");
+    reload.addEventListener("click", function () { window.location.reload(); });
+    var close = el("button", "Close");
+    close.setAttribute("type", "button");
+    close.addEventListener("click", closeOverlay);
+    actions.appendChild(reload);
+    actions.appendChild(close);
+    card.appendChild(actions);
+    reload.focus();
+  }
+  function closeOverlay() {
+    if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    overlay = null;
+    overlayMode = "";
+    blockedLine = null;
+    blocking = false;
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
+    lastFocus = null;
+  }
+  function blocked(e) {
+    if (!blocking) return;
+    e.preventDefault();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    if (blockedLine) blockedLine.removeAttribute("hidden");
+  }
+  // Capture phase, so the block runs before any other submit handler.
+  document.addEventListener("submit", blocked, true);
+  document.addEventListener("htmx:beforeRequest", blocked);
+  document.addEventListener("keydown", function (e) {
+    if (!overlay) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      if (overlayMode === "back") closeOverlay();
+      return;
+    }
+    if (e.key === "Tab") {
+      // Focus stays in the box: the card while it runs, its two buttons once Togavsu is back.
+      var stops = overlayMode === "back" ? overlay.card.getElementsByTagName("button") : [];
+      e.preventDefault();
+      if (!stops.length) { overlay.card.focus(); return; }
+      var i = Array.prototype.indexOf.call(stops, document.activeElement);
+      var next = i < 0 ? 0 : (i + (e.shiftKey ? stops.length - 1 : 1)) % stops.length;
+      stops[next].focus();
+    }
+  }, true);
+
+  // Polls: every 30 s, every 10 s while a restore waits, every 5 s while the box is up.
+  function schedule(ms) {
+    if (pollTimer !== null) clearTimeout(pollTimer);
+    pollTimer = setTimeout(check, ms);
+  }
+  function nextDelay() {
+    if (overlay && overlayMode === "running") return DOWN_EVERY;
+    return watching ? SCHEDULED_EVERY : EVERY;
+  }
+  function down() { if (watching || (overlay && overlayMode === "running")) showRunning(); }
+  function check() {
+    pollTimer = null;
+    var req;
+    try {
+      req = fetch(URL_NOTICE, { credentials: "same-origin", headers: { Accept: "application/json" } });
+    } catch (e) {
+      down();
+      schedule(nextDelay());
+      return;
+    }
+    req.then(function (r) {
+      if (r.status === 401) {
+        if (overlay && overlayMode === "running") showBack();
+        watching = false;
+        return null;
+      }
+      if (r.status === 502 || r.status === 503 || r.status === 504) { down(); return null; }
+      if (r.status !== 200) return null;
+      return r.json().then(function (n) {
+        var live = n && (n.state === "scheduled" || n.state === "running");
+        if (overlay && overlayMode === "running" && !live) showBack();
+        render(n);
+      });
+    }, function () { down(); }).then(function () { schedule(nextDelay()); }, function () { schedule(nextDelay()); });
+  }
+  check();
+})();

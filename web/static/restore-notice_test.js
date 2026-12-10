@@ -1,0 +1,355 @@
+#!/usr/bin/env node
+// Behavioural check for restore-notice.js: runs the script in a small DOM stand-in with a
+// clock and fetch the test drives (go test ./web/static runs this file with node).
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const assert = require("assert");
+
+const src = fs.readFileSync(path.join(__dirname, "restore-notice.js"), "utf8");
+assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(src), "restore-notice.js must build text with textContent only");
+
+// ---- DOM stand-in -------------------------------------------------------------------
+class Text {
+  constructor(t) { this.nodeType = 3; this.data = String(t); this.parentNode = null; }
+  get textContent() { return this.data; }
+}
+class Element {
+  constructor(doc, tag) {
+    this.ownerDocument = doc; this.nodeType = 1; this.tagName = tag.toUpperCase();
+    this.childNodes = []; this.parentNode = null; this.attrs = {}; this.listeners = {}; this.className = ""; this.id = "";
+    const self = this;
+    this.classList = {
+      add(c) { if (!this.contains(c)) self.className = (self.className + " " + c).trim(); },
+      remove(c) { self.className = self.className.split(/\s+/).filter((x) => x && x !== c).join(" "); },
+      contains(c) { return self.className.split(/\s+/).indexOf(c) >= 0; },
+    };
+  }
+  appendChild(n) { if (n.parentNode) n.parentNode.removeChild(n); n.parentNode = this; this.childNodes.push(n); return n; }
+  removeChild(n) { const i = this.childNodes.indexOf(n); if (i >= 0) this.childNodes.splice(i, 1); n.parentNode = null; return n; }
+  get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+  get textContent() { return this.childNodes.map((n) => n.textContent).join(""); }
+  set textContent(v) { this.childNodes.forEach((n) => { n.parentNode = null; }); this.childNodes = []; if (v !== "") this.appendChild(new Text(v)); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+  dispatch(type, extra) { const e = event(type, this, extra); (this.listeners[type] || []).forEach((fn) => fn(e)); return e; }
+  focus() { this.ownerDocument.activeElement = this; }
+  all() { let out = []; this.children.forEach((c) => { out.push(c); out = out.concat(c.all()); }); return out; }
+  getElementsByTagName(tag) { return this.all().filter((e) => e.tagName === tag.toUpperCase()); }
+  find(pred) { return this.all().find(pred) || null; }
+}
+function event(type, target, extra) {
+  return Object.assign({
+    type, target, defaultPrevented: false, stopped: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopImmediatePropagation() { this.stopped = true; },
+  }, extra || {});
+}
+
+// ---- One page load --------------------------------------------------------------------
+function load(opts) {
+  opts = opts || {};
+  const doc = {
+    activeElement: null, listeners: {},
+    createElement(tag) { return new Element(doc, tag); },
+    createTextNode(t) { return new Text(t); },
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+    getElementById(id) { return this.body.id === id ? this.body : this.body.find((e) => e.id === id); },
+  };
+  doc.body = new Element(doc, "body");
+  doc.dispatch = function (type, extra) {
+    const e = event(type, doc.body, extra);
+    for (const fn of doc.listeners[type] || []) { fn(e); if (e.stopped) break; }
+    return e;
+  };
+  const main = doc.body.appendChild(new Element(doc, "main"));
+  let box = null;
+  if (opts.withBox !== false) {
+    box = main.appendChild(new Element(doc, "div"));
+    box.id = "restore-notice"; box.className = "restore-notice";
+    box.setAttribute("role", "status"); box.setAttribute("aria-live", "polite"); box.setAttribute("hidden", "");
+  }
+
+  // Clock and timers the test drives.
+  const t = { now: opts.now || 0, timers: [], seq: 0 };
+  function addTimer(fn, ms, every) { const id = ++t.seq; t.timers.push({ id, fn, at: t.now + Math.max(0, ms), every: every ? ms : 0 }); return id; }
+  function clear(id) { t.timers = t.timers.filter((x) => x.id !== id); }
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(t.now); }
+    static now() { return t.now; }
+  }
+
+  const page = { requests: [], respond: () => ({ status: 200, body: { state: "none" } }), reloaded: 0 };
+  function fetch(url, init) {
+    page.requests.push({ url, init, at: t.now });
+    const r = page.respond(t.now);
+    if (r === "network") return Promise.reject(new Error("network"));
+    return Promise.resolve({ status: r.status, json: () => Promise.resolve(r.body) });
+  }
+  const storage = opts.storage || new Map();
+  const window = {
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)) },
+    location: { reload() { page.reloaded++; } },
+  };
+  if (opts.respond) page.respond = opts.respond;
+  vm.runInNewContext(src, {
+    window, document: doc, fetch, Date: FakeDate, console,
+    setTimeout: (fn, ms) => addTimer(fn, ms, false), clearTimeout: clear,
+    setInterval: (fn, ms) => addTimer(fn, ms, true), clearInterval: clear,
+  });
+
+  async function flush() { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); }
+  async function advance(ms) {
+    const end = t.now + ms;
+    await flush();
+    for (;;) {
+      t.timers.sort((a, b) => a.at - b.at || a.id - b.id);
+      const next = t.timers[0];
+      if (!next || next.at > end) break;
+      t.now = next.at;
+      if (next.every) next.at += next.every; else clear(next.id);
+      next.fn();
+      await flush();
+    }
+    t.now = end;
+  }
+  Object.assign(page, {
+    doc, box, storage, t, flush, advance,
+    overlay: () => doc.getElementById("restore-overlay"),
+    lines: () => (box ? box.getElementsByTagName("p").map((p) => p.textContent) : []),
+  });
+  return page;
+}
+
+const timeOf = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const dateOf = (iso) => new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
+const RUNNING = "Keep this page open. Anything you typed stays on it. This box goes away when Togavsu is back.";
+const BLOCKED = "This can't save while the restore runs. Press it again when Togavsu is back.";
+const SAVE = "Save what you're working on now. Nobody can use Togavsu while the restore runs.";
+
+const tests = [];
+function test(name, fn) { tests.push({ name, fn }); }
+
+test("no notice element: no poll", async () => {
+  const p = load({ withBox: false });
+  await p.advance(120000);
+  assert.strictEqual(p.requests.length, 0);
+});
+
+test("none: hidden, polled at load and every 30 s with JSON accept and same-origin", async () => {
+  const p = load();
+  await p.flush();
+  assert.strictEqual(p.requests.length, 1);
+  assert.strictEqual(p.requests[0].url, "/api/v1/restore-notice");
+  assert.strictEqual(p.requests[0].init.credentials, "same-origin");
+  assert.strictEqual(p.requests[0].init.headers.Accept, "application/json");
+  assert.ok(p.box.hasAttribute("hidden"));
+  await p.advance(29999);
+  assert.strictEqual(p.requests.length, 1);
+  await p.advance(1);
+  assert.strictEqual(p.requests.length, 2);
+});
+
+const startsAt = "2026-12-10T15:40:00Z";
+const backup = "2026-12-09T03:00:00Z";
+const reason = "Bad import <b>fix</b> & retry";
+// The browser clock is far from starts_at on purpose: the countdown runs from seconds_left.
+function scheduledServer(startMs) {
+  return (now) => {
+    const left = Math.ceil((startMs - now) / 1000);
+    if (left > 0) return { status: 200, body: { state: "scheduled", starts_at: startsAt, seconds_left: left, reason, backup_made_at: backup, outcome: null, at: null, restore_id: null } };
+    return { status: 200, body: { state: "running", starts_at: startsAt, seconds_left: null, reason, backup_made_at: backup, outcome: null, at: null, restore_id: null } };
+  };
+}
+
+test("scheduled: banner text, reason as text, backup line, ticking countdown, 10 s polls", async () => {
+  const p = load({ respond: scheduledServer(600000) });
+  await p.flush();
+  assert.ok(!p.box.hasAttribute("hidden"));
+  assert.deepStrictEqual(p.lines(), [
+    "Togavsu restore starts at " + timeOf(startsAt) + " (in 10:00).",
+    SAVE,
+    "Reason: " + reason,
+    "Togavsu goes back to the backup from " + dateOf(backup) + " at " + timeOf(backup) + ". Anything saved after that won't be in it. Togavsu backs up the current data first, so an admin can get it back.",
+  ]);
+  assert.strictEqual(p.box.getElementsByTagName("strong").length, 1);
+  assert.strictEqual(p.box.getElementsByTagName("b").length, 0, "the reason must not become markup");
+  assert.ok(!p.box.classList.contains("urgent"));
+  await p.advance(1000);
+  assert.strictEqual(p.lines()[0], "Togavsu restore starts at " + timeOf(startsAt) + " (in 9:59).");
+  await p.advance(9000);
+  assert.strictEqual(p.requests.length, 2, "polls every 10 s while scheduled");
+  assert.strictEqual(p.lines()[0], "Togavsu restore starts at " + timeOf(startsAt) + " (in 9:50).");
+});
+
+test("scheduled without reason or backup: two lines; over an hour shows h:mm:ss", async () => {
+  const p = load({ respond: () => ({ status: 200, body: { state: "scheduled", starts_at: startsAt, seconds_left: 3725, reason: "", backup_made_at: null } }) });
+  await p.flush();
+  assert.deepStrictEqual(p.lines(), ["Togavsu restore starts at " + timeOf(startsAt) + " (in 1:02:05).", SAVE]);
+});
+
+test("countdown: urgent in the last 60 s, overlay at 0, saves blocked, back after 200", async () => {
+  let down = false, finished = null;
+  const sched = scheduledServer(61000);
+  const p = load({ respond: (now) => (finished ? finished : down ? down : sched(now)) });
+  await p.flush();
+  assert.ok(!p.box.classList.contains("urgent"));
+  await p.advance(1000);
+  assert.ok(p.box.classList.contains("urgent"), "urgent at 60 s");
+  assert.strictEqual(p.lines()[0], "Togavsu restore starts in 1:00. Save now.");
+  assert.strictEqual(p.lines()[1], SAVE);
+  await p.advance(30000);
+  assert.strictEqual(p.lines()[0], "Togavsu restore starts in 0:30. Save now.");
+  assert.strictEqual(p.overlay(), null);
+
+  await p.advance(30000);
+  const o = p.overlay();
+  assert.ok(o, "overlay at 0");
+  assert.strictEqual(o.parentNode, p.doc.body);
+  assert.strictEqual(o.getAttribute("role"), "alertdialog");
+  assert.strictEqual(o.getAttribute("aria-modal"), "true");
+  assert.strictEqual(o.getElementsByTagName("h2")[0].textContent, "Togavsu is restoring a backup");
+  assert.ok(o.getElementsByTagName("p").some((x) => x.textContent === RUNNING));
+  assert.ok(p.doc.activeElement && p.doc.activeElement.className === "restore-card", "focus moves into the overlay");
+  assert.ok(p.box.parentNode, "the page under the overlay stays");
+
+  // A save is blocked, with the blocked text inside the overlay.
+  const blockedLine = () => o.find((x) => x.className === "restore-blocked");
+  assert.ok(blockedLine().hasAttribute("hidden"));
+  const sub = p.doc.dispatch("submit");
+  assert.ok(sub.defaultPrevented, "form submit blocked");
+  assert.ok(!blockedLine().hasAttribute("hidden"));
+  assert.strictEqual(blockedLine().textContent, BLOCKED);
+  assert.ok(p.doc.dispatch("htmx:beforeRequest").defaultPrevented, "htmx request blocked");
+
+  // Escape does not close it while it runs; Tab stays inside.
+  p.doc.dispatch("keydown", { key: "Escape" });
+  assert.ok(p.overlay(), "Escape must not close the running overlay");
+  p.doc.dispatch("keydown", { key: "Tab" });
+  assert.strictEqual(p.doc.activeElement.className, "restore-card");
+
+  // The core stops: failures keep the overlay and poll every 5 s.
+  down = "network";
+  let n = p.requests.length;
+  await p.advance(5000);
+  assert.strictEqual(p.requests.length, n + 1, "polls every 5 s while the overlay is up");
+  down = { status: 502, body: null };
+  await p.advance(5000);
+  down = { status: 503, body: { code: "restore_in_progress" } };
+  await p.advance(5000);
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu is restoring a backup");
+
+  // Back: 200 with the finished notice.
+  finished = { status: 200, body: { state: "finished", starts_at: null, seconds_left: null, reason: "", backup_made_at: backup, outcome: "completed", at: "2026-12-10T15:44:00Z", restore_id: "r-1" } };
+  await p.advance(5000);
+  const back = p.overlay();
+  assert.strictEqual(back.getElementsByTagName("h2")[0].textContent, "Togavsu is back");
+  assert.ok(back.getElementsByTagName("p").some((x) => x.textContent === "Copy anything you typed that didn't save, then reload the page. You may need to sign in again."));
+  const buttons = back.getElementsByTagName("button");
+  assert.deepStrictEqual(buttons.map((b) => b.textContent), ["Reload page", "Close"]);
+  buttons.forEach((b) => assert.strictEqual(b.getAttribute("type"), "button"));
+  assert.strictEqual(p.doc.activeElement, buttons[0]);
+  assert.ok(p.doc.dispatch("submit").defaultPrevented, "still blocked until Close");
+  buttons[0].dispatch("click");
+  assert.strictEqual(p.reloaded, 1);
+  buttons[1].dispatch("click");
+  assert.strictEqual(p.overlay(), null);
+  assert.ok(!p.doc.dispatch("submit").defaultPrevented, "Close lifts the block");
+  assert.ok(!p.doc.dispatch("htmx:beforeRequest").defaultPrevented);
+  assert.ok(!p.box.classList.contains("urgent"));
+  assert.strictEqual(p.lines()[0], "Togavsu was restored at " + timeOf("2026-12-10T15:44:00Z") + " from the backup made " + dateOf(backup) + " at " + timeOf(backup) + ". Anything saved after that backup isn't here. Ask an admin if something is missing.");
+  n = p.requests.length;
+  await p.advance(30000);
+  assert.strictEqual(p.requests.length, n + 1, "back to 30 s polls");
+});
+
+test("running at load: overlay; a 200 still running keeps it; 401 switches to back", async () => {
+  let r = { status: 200, body: { state: "running", starts_at: startsAt, seconds_left: null, reason: "", backup_made_at: null } };
+  const p = load({ respond: () => r });
+  await p.flush();
+  assert.ok(p.overlay());
+  assert.ok(p.box.hasAttribute("hidden"));
+  await p.advance(5000);
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu is restoring a backup");
+  r = { status: 401, body: { code: "unauthorized" } };
+  await p.advance(5000);
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu is back");
+  p.doc.dispatch("keydown", { key: "Escape" });
+  assert.strictEqual(p.overlay(), null, "Escape closes the back box");
+  assert.ok(!p.doc.dispatch("submit").defaultPrevented);
+});
+
+test("a failed poll after scheduled shows the overlay", async () => {
+  let r = scheduledServer(600000);
+  const p = load({ respond: (now) => r(now) });
+  await p.flush();
+  assert.strictEqual(p.overlay(), null);
+  r = () => ({ status: 504, body: null });
+  await p.advance(10000);
+  assert.ok(p.overlay(), "504 after scheduled opens the overlay");
+});
+
+test("a failed poll with nothing scheduled shows nothing", async () => {
+  const p = load({ respond: () => "network" });
+  await p.advance(60000);
+  assert.strictEqual(p.overlay(), null);
+  assert.ok(p.box.hasAttribute("hidden"));
+});
+
+test("finished: closable, remembered per restore_id", async () => {
+  const storage = new Map();
+  const fin = (id, extra) => () => ({ status: 200, body: Object.assign({ state: "finished", starts_at: null, seconds_left: null, reason: "", backup_made_at: null, outcome: "completed", at: "2026-12-10T15:44:00Z", restore_id: id }, extra || {}) });
+  const p = load({ storage, respond: fin("r-7") });
+  await p.flush();
+  assert.deepStrictEqual(p.lines(), ["Togavsu was restored from a backup at " + timeOf("2026-12-10T15:44:00Z") + ". Anything saved after that backup isn't here. Ask an admin if something is missing."]);
+  const close = p.box.getElementsByTagName("button")[0];
+  assert.strictEqual(close.getAttribute("aria-label"), "Close the restore notice");
+  close.dispatch("click");
+  assert.ok(p.box.hasAttribute("hidden"));
+  assert.strictEqual(storage.get("togavsu.restoreNoticeClosed"), "r-7");
+  await p.advance(30000);
+  assert.ok(p.box.hasAttribute("hidden"), "stays closed on the next poll");
+
+  const again = load({ storage, respond: fin("r-7") });
+  await again.flush();
+  assert.ok(again.box.hasAttribute("hidden"), "stays closed on the next page");
+  const other = load({ storage, respond: fin("r-8", { outcome: "failed" }) });
+  await other.flush();
+  assert.ok(!other.box.hasAttribute("hidden"), "another restore shows again");
+  assert.deepStrictEqual(other.lines(), ["A Togavsu restore at " + timeOf("2026-12-10T15:44:00Z") + " didn't finish. An admin has the details."]);
+});
+
+test("called off: plain notice for each outcome, no close button", async () => {
+  const off = (outcome) => () => ({ status: 200, body: { state: "called_off", starts_at: startsAt, seconds_left: null, reason: "", backup_made_at: null, outcome, at: "2026-12-10T15:30:00Z", restore_id: null } });
+  const a = load({ respond: off("cancelled") });
+  await a.flush();
+  assert.deepStrictEqual(a.lines(), ["The Togavsu restore set for " + timeOf(startsAt) + " was called off. Keep working."]);
+  assert.strictEqual(a.box.getElementsByTagName("button").length, 0);
+  const b = load({ respond: off("did_not_start") });
+  await b.flush();
+  assert.deepStrictEqual(b.lines(), ["The Togavsu restore set for " + timeOf(startsAt) + " didn't start. Keep working. An admin has the details."]);
+});
+
+test("scheduled then called off: countdown stops, banner changes, no overlay", async () => {
+  let r = scheduledServer(15000);
+  const p = load({ respond: (now) => r(now) });
+  await p.flush();
+  r = () => ({ status: 200, body: { state: "called_off", starts_at: startsAt, outcome: "cancelled", at: "2026-12-10T15:30:00Z" } });
+  await p.advance(10000);
+  await p.advance(20000);
+  assert.strictEqual(p.overlay(), null);
+  assert.deepStrictEqual(p.lines(), ["The Togavsu restore set for " + timeOf(startsAt) + " was called off. Keep working."]);
+});
+
+(async () => {
+  let failed = 0;
+  for (const tc of tests) {
+    try { await tc.fn(); } catch (e) { failed++; console.error("FAIL " + tc.name + "\n" + (e && e.stack)); }
+  }
+  if (failed) process.exit(1);
+  console.log("restore-notice behavioural ok (" + tests.length + " cases)");
+})();

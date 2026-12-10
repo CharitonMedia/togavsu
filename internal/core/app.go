@@ -602,6 +602,10 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 // closes any SMTP connection it has open (internal/smtpsend), so a stalled server cannot
 // hold shutdown or an update.
 func (a *App) Close() error {
+	// A restore waiting on its countdown is dropped, not started: nothing resumes it.
+	if a.backups != nil {
+		a.backups.sched.close()
+	}
 	a.hold.close()
 	a.bgMu.Lock()
 	a.bgClosed = true

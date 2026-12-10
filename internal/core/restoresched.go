@@ -1,0 +1,425 @@
+package core
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/demo"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// The countdown's fixed times. The warning itself is backups.restore_warning_minutes;
+// these say how the notice reads around it, as the restore warning spec fixes them.
+
+// restoreStartTimeout bounds a restore the countdown starts. It runs outside any
+// request, so nothing else would end a supervisor that never answers. An upload
+// streams the whole archive to the supervisor inside this bound.
+func restoreStartTimeout() time.Duration { return 2 * time.Hour }
+
+// calledOffFor is how long users see a restore that was called off or didn't start.
+func calledOffFor() time.Duration { return 10 * time.Minute }
+
+// finishedFor is how long users see the newest finished restore.
+func finishedFor() time.Duration { return 24 * time.Hour }
+
+// noticeCacheFor is how long the notice keeps the supervisor's newest restore.
+func noticeCacheFor() time.Duration { return time.Minute }
+
+// restoreSource is what a restore puts back: a stored backup, or an uploaded archive.
+type restoreSource struct {
+	backup string // a stored backup's id; "" for an upload
+	upload string // the upload token
+	madeOf string // the backup id the archive was made as, when known
+}
+
+// entity is the audit row's entity id, as the immediate restore has always written it.
+func (s restoreSource) entity() string {
+	if s.backup != "" {
+		return s.backup
+	}
+	return s.upload[:32]
+}
+
+func (s restoreSource) desc() string {
+	if s.backup != "" {
+		return "backup " + s.backup
+	}
+	return "upload"
+}
+
+// backupMadeAt reads when a backup was made from its id's prefix (backupID).
+func backupMadeAt(id string) any {
+	if len(id) < 16 {
+		return nil
+	}
+	at, err := time.Parse("20060102T150405Z", id[:16])
+	if err != nil {
+		return nil
+	}
+	return at.UTC()
+}
+
+// pendingRestore is one restore set to start after its countdown.
+type pendingRestore struct {
+	src       restoreSource
+	by        domain.Principal
+	createdAt time.Time
+	startsAt  time.Time
+	warning   int
+	reason    string
+}
+
+func (p *pendingRestore) json() map[string]any {
+	var backup any
+	if p.src.backup != "" {
+		backup = p.src.backup
+	}
+	return map[string]any{"status": "scheduled", "starts_at": p.startsAt.UTC(), "warning_minutes": p.warning,
+		"reason": p.reason, "backup_id": backup, "interrupts_users": true, "created_at": p.createdAt.UTC(),
+		"created_by": string(p.by.UserID)}
+}
+
+// secondsLeft rounds up, so a ten-minute countdown reads 600 when it is set.
+func secondsLeft(startsAt, now time.Time) int {
+	d := startsAt.Sub(now)
+	if d <= 0 {
+		return 0
+	}
+	return int((d + time.Second - 1) / time.Second)
+}
+
+type calledOff struct {
+	p       *pendingRestore
+	outcome string // cancelled or did_not_start
+	at      time.Time
+}
+
+// restoreSched holds the one restore that may wait on its countdown. It lives in
+// this process only: a core restart drops a waiting restore, and a core that
+// starts has nothing to resume, so a restart never starts a restore by surprise.
+type restoreSched struct {
+	b *backups
+	// after arms the countdown; tests replace it to fire the restore themselves.
+	after func(d time.Duration, f func()) (stop func() bool)
+
+	mu        sync.Mutex
+	waiting   *pendingRestore
+	stop      func() bool
+	starting  bool      // a start, scheduled or immediate, is asking the supervisor
+	startedAt time.Time // when that start began
+	running   *pendingRestore
+	runningID string
+	off       *calledOff
+	closed    bool
+	inflight  sync.WaitGroup
+
+	cacheMu sync.Mutex
+	cacheAt time.Time
+	latest  *supRestore
+}
+
+func newRestoreSched(b *backups) *restoreSched {
+	return &restoreSched{b: b, after: func(d time.Duration, f func()) func() bool {
+		return time.AfterFunc(d, f).Stop
+	}}
+}
+
+// errShuttingDown refuses a restore asked for while the core closes; the HTTP server
+// has stopped taking requests by then, so no user sees it.
+var errShuttingDown = domain.Conflict("the core is shutting down")
+
+func restoreConflict(at time.Time) error {
+	return domain.Conflict("A restore is already set to start at " + at.UTC().Format(time.RFC3339) + ". Call it off first.")
+}
+
+// busy is the 409 a new restore gets while another waits or is starting. Callers hold mu.
+func (s *restoreSched) busy() error {
+	switch {
+	case s.waiting != nil:
+		return restoreConflict(s.waiting.startsAt)
+	case s.starting:
+		return restoreConflict(s.startedAt)
+	}
+	return nil
+}
+
+// schedule sets p to start at p.startsAt.
+func (s *restoreSched) schedule(p *pendingRestore) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errShuttingDown
+	}
+	if err := s.busy(); err != nil {
+		return err
+	}
+	s.waiting, s.off = p, nil
+	s.stop = s.after(p.startsAt.Sub(s.b.now()), func() { s.fire(p) })
+	return nil
+}
+
+// claim reserves an immediate start; started ends the reservation.
+func (s *restoreSched) claim() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errShuttingDown
+	}
+	if err := s.busy(); err != nil {
+		return err
+	}
+	s.starting, s.startedAt = true, s.b.now()
+	return nil
+}
+
+// started marks an immediate restore the supervisor took as running.
+func (s *restoreSched) started(p *pendingRestore, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.starting = false
+	if id != "" {
+		s.running, s.runningID, s.off = p, id, nil
+	}
+}
+
+// cancel calls off the waiting restore.
+func (s *restoreSched) cancel() (*pendingRestore, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.waiting
+	if p == nil {
+		return nil, false
+	}
+	if s.stop != nil {
+		s.stop()
+	}
+	s.waiting, s.stop = nil, nil
+	s.off = &calledOff{p: p, outcome: "cancelled", at: s.b.now()}
+	return p, true
+}
+
+// unschedule takes p back without telling users it was called off.
+func (s *restoreSched) unschedule(p *pendingRestore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.waiting != p {
+		return
+	}
+	if s.stop != nil {
+		s.stop()
+	}
+	s.waiting, s.stop = nil, nil
+}
+
+func (s *restoreSched) peek() *pendingRestore {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.waiting
+}
+
+// fire starts p when its countdown ends, on the same path an immediate restore
+// takes, as the admin who set it. It runs outside any request.
+func (s *restoreSched) fire(p *pendingRestore) {
+	s.mu.Lock()
+	if s.closed || s.waiting != p {
+		s.mu.Unlock()
+		return
+	}
+	s.waiting, s.stop = nil, nil
+	s.starting, s.startedAt = true, p.startsAt
+	s.running, s.runningID = p, ""
+	s.inflight.Add(1)
+	s.mu.Unlock()
+	defer s.inflight.Done()
+
+	ctx, cancel := context.WithTimeout(context.Background(), restoreStartTimeout())
+	defer cancel()
+	rec, err := s.b.startRestore(ctx, p.by, p.src)
+	s.mu.Lock()
+	s.starting = false
+	if err != nil {
+		s.running = nil
+		s.off = &calledOff{p: p, outcome: "did_not_start", at: s.b.now()}
+	} else {
+		s.runningID = rec.ID
+	}
+	s.mu.Unlock()
+	if err != nil {
+		log.Printf("backups: the restore of %s set for %s did not start: %v", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339), err)
+		actx, acancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer acancel()
+		if aerr := s.b.record(actx, p.by, "restore", p.src.entity(), "did_not_start", err.Error()); aerr != nil {
+			log.Printf("backups: the restore that did not start was not audited: %v", aerr)
+		}
+	}
+}
+
+// close drops a waiting restore and waits for a start already asking the supervisor,
+// as the HTTP server drains an immediate restore's request.
+func (s *restoreSched) close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closed = true
+	if p := s.waiting; p != nil {
+		if s.stop != nil {
+			s.stop()
+		}
+		s.waiting, s.stop = nil, nil
+		log.Printf("backups: shutting down drops the restore of %s set for %s; it will not start", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339))
+	}
+	s.mu.Unlock()
+	s.inflight.Wait()
+}
+
+// newest is the supervisor's newest restore, read at most once a minute. A failed
+// read keeps the last answer.
+func (s *restoreSched) newest(ctx context.Context) *supRestore {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	now := s.b.now()
+	if age := now.Sub(s.cacheAt); !s.cacheAt.IsZero() && age >= 0 && age < noticeCacheFor() {
+		return s.latest
+	}
+	s.cacheAt = now
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var got struct {
+		Restores []supRestore `json:"restores"`
+	}
+	if err := s.b.call(ctx, http.MethodGet, "/v1/restores", "", nil, &got); err != nil {
+		return s.latest
+	}
+	s.latest = nil
+	if len(got.Restores) > 0 {
+		rec := got.Restores[0]
+		s.latest = &rec
+	}
+	return s.latest
+}
+
+// notice is what every signed-in user sees about a restore.
+func (s *restoreSched) notice(ctx context.Context) map[string]any {
+	out := map[string]any{"state": "none", "starts_at": nil, "seconds_left": nil, "reason": "",
+		"backup_made_at": nil, "outcome": nil, "at": nil, "restore_id": nil}
+	if demo.Enabled || s.b.secret == "" {
+		return out
+	}
+	now := s.b.now()
+	fill := func(p *pendingRestore) {
+		out["starts_at"] = p.startsAt.UTC()
+		out["reason"] = p.reason
+		out["backup_made_at"] = backupMadeAt(p.src.madeOf)
+	}
+	s.mu.Lock()
+	waiting, running, runningID, off := s.waiting, s.running, s.runningID, s.off
+	s.mu.Unlock()
+	switch {
+	case waiting != nil:
+		fill(waiting)
+		out["state"] = "scheduled"
+		out["seconds_left"] = secondsLeft(waiting.startsAt, now)
+		return out
+	case running != nil:
+		// A restore the supervisor ended without stopping this core is not running.
+		if runningID == "" || !s.ended(ctx, runningID) {
+			fill(running)
+			out["state"] = "running"
+			if runningID != "" {
+				out["restore_id"] = runningID
+			}
+			return out
+		}
+	case off != nil && now.Sub(off.at) < calledOffFor():
+		fill(off.p)
+		out["state"] = "called_off"
+		out["outcome"] = off.outcome
+		out["at"] = off.at.UTC()
+		return out
+	}
+	rec := s.newest(ctx)
+	if rec == nil || (rec.Status != "completed" && rec.Status != "failed") || rec.Finished.IsZero() || now.Sub(rec.Finished) >= finishedFor() {
+		return out
+	}
+	out["state"] = "finished"
+	out["outcome"] = rec.Status
+	out["at"] = rec.Finished.UTC()
+	out["backup_made_at"] = backupMadeAt(rec.BackupID)
+	out["restore_id"] = rec.ID
+	return out
+}
+
+// ended reports whether the supervisor's newest restore is id and has finished.
+func (s *restoreSched) ended(ctx context.Context, id string) bool {
+	rec := s.newest(ctx)
+	if rec == nil || rec.ID != id || (rec.Status != "completed" && rec.Status != "failed") {
+		return false
+	}
+	s.mu.Lock()
+	if s.runningID == id {
+		s.running, s.runningID = nil, ""
+	}
+	s.mu.Unlock()
+	return true
+}
+
+// --- handlers ---
+
+func (b *backups) getScheduled(w http.ResponseWriter, r *http.Request) {
+	if _, ok := b.admin(w, r); !ok {
+		return
+	}
+	p := b.sched.peek()
+	if p == nil {
+		writeErr(w, domain.NotFound("scheduled restore"))
+		return
+	}
+	out := p.json()
+	out["seconds_left"] = secondsLeft(p.startsAt, b.now())
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (b *backups) cancelScheduled(w http.ResponseWriter, r *http.Request) {
+	who, ok := b.admin(w, r)
+	if !ok {
+		return
+	}
+	p, ok := b.sched.cancel()
+	if !ok {
+		writeErr(w, domain.NotFound("scheduled restore"))
+		return
+	}
+	if err := b.record(r.Context(), who, "restore", p.src.entity(), "cancelled", p.src.desc()); err != nil {
+		log.Printf("backups: the restore of %s was called off but that was not audited: %v", p.src.desc(), err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// restoreNotice answers any signed-in user. Its read is passive (authenticate):
+// the shell polls it, and polling must not keep an idle session signed in.
+func (b *backups) restoreNotice(w http.ResponseWriter, r *http.Request) {
+	c, err := b.app.caller(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if c.Principal.UserID.IsZero() {
+		writeErr(w, domain.Unauthenticated("sign in is required"))
+		return
+	}
+	if err := c.RequireScopes("profile:read"); err != nil {
+		writeErr(w, shared(err))
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, b.sched.notice(r.Context()))
+}
+
+// passiveRead marks the requests that authenticate without sliding a session's idle time.
+func passiveRead(r *http.Request) bool {
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/api/v1/restore-notice"
+}

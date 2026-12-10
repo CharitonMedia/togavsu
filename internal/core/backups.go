@@ -55,6 +55,7 @@ type backups struct {
 	uploads  string
 	client   *http.Client
 	now      func() time.Time
+	sched    *restoreSched
 }
 
 func newBackups(app *App, cfg Config, dataDir string, now func() time.Time) *backups {
@@ -68,8 +69,10 @@ func newBackups(app *App, cfg Config, dataDir string, now func() time.Time) *bac
 			pass = PassphraseFile
 		}
 	}
-	return &backups{app: app, url: strings.TrimRight(url, "/"), secret: cfg.SupervisorSecret, passFile: pass,
+	b := &backups{app: app, url: strings.TrimRight(url, "/"), secret: cfg.SupervisorSecret, passFile: pass,
 		uploads: filepath.Join(dataDir, "backup-uploads"), client: &http.Client{}, now: now}
+	b.sched = newRestoreSched(b)
+	return b
 }
 
 func (b *backups) mount(m *http.ServeMux) {
@@ -87,7 +90,11 @@ func (b *backups) mount(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/backup-uploads", b.upload)
 	m.HandleFunc("GET /api/v1/restores", b.listRestores)
 	m.HandleFunc("POST /api/v1/restores", b.createRestore)
+	// The literal path wins over {restore_id} (Go 1.22 mux); getRestore keeps its id check.
+	m.HandleFunc("GET /api/v1/restores/scheduled", b.getScheduled)
+	m.HandleFunc("DELETE /api/v1/restores/scheduled", b.cancelScheduled)
 	m.HandleFunc("GET /api/v1/restores/{restore_id}", b.getRestore)
+	m.HandleFunc("GET /api/v1/restore-notice", b.restoreNotice)
 	m.HandleFunc("GET "+fileBytesPath, b.exportFiles)
 	m.HandleFunc("PUT "+fileBytesPath, b.importFiles)
 }
@@ -916,84 +923,216 @@ func labelReenter(lines []string) []string {
 	return out
 }
 
-func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
-	p, ok := b.admin(w, r)
-	if !ok {
-		return
+// restoreWarning is the backups.restore_warning_minutes definition, whose range
+// bounds a request's warning_minutes too.
+func restoreWarning() settings.Definition {
+	for _, d := range settings.Definitions() {
+		if d.Key == "backups.restore_warning_minutes" {
+			return d
+		}
 	}
+	return settings.Definition{}
+}
+
+// fieldError is a 422 validation_failed that names its field, as the restore
+// checks answer.
+type fieldError struct{ api *domain.APIError }
+
+func (e fieldError) Error() string { return e.api.Error() }
+
+func fieldInvalid(field, msg string) error {
+	return fieldError{&domain.APIError{Code: "validation_failed", Message: msg, Field: field}}
+}
+
+// restoreRequest is a checked POST /api/v1/restores body.
+type restoreRequest struct {
+	src     restoreSource
+	warning int
+	reason  string
+}
+
+// restoreRequest reads and checks a restore request. Every check runs here, before
+// anything is scheduled or started, so a bad request never interrupts users.
+func (b *backups) restoreRequest(r *http.Request) (restoreRequest, error) {
 	var in struct {
-		BackupID    *string `json:"backup_id"`
-		UploadToken string  `json:"upload_token"`
-		Passphrase  string  `json:"passphrase"`
+		BackupID       *string `json:"backup_id"`
+		UploadToken    string  `json:"upload_token"`
+		Passphrase     string  `json:"passphrase"`
+		WarningMinutes *int    `json:"warning_minutes"`
+		Reason         *string `json:"reason"`
 	}
 	if err := decodeStrict(r, &in); err != nil {
-		writeErr(w, err)
-		return
+		return restoreRequest{}, err
+	}
+	invalid := func(msg string) error {
+		return &supError{Status: http.StatusUnprocessableEntity, Code: "validation_failed", Message: msg}
 	}
 	backup := ""
 	if in.BackupID != nil {
 		backup = *in.BackupID
 	}
 	if (backup == "") == (in.UploadToken == "") {
-		problem(w, http.StatusUnprocessableEntity, "validation_failed", "give one source: backup_id or upload_token")
-		return
+		return restoreRequest{}, invalid("give one source: backup_id or upload_token")
 	}
 	if in.Passphrase == "" {
-		problem(w, http.StatusUnprocessableEntity, "validation_failed", "passphrase is required")
-		return
+		return restoreRequest{}, invalid("passphrase is required")
+	}
+	out := restoreRequest{}
+	if in.WarningMinutes != nil {
+		def := restoreWarning()
+		if n := int64(*in.WarningMinutes); n < def.Min || n > def.Max {
+			return restoreRequest{}, fieldInvalid("warning_minutes", "warning_minutes is a whole number from 0 to 240")
+		}
+		out.warning = *in.WarningMinutes
+	} else {
+		n, err := b.app.intSetting(r.Context(), "backups.restore_warning_minutes")
+		if err != nil {
+			return restoreRequest{}, err
+		}
+		out.warning = n
+	}
+	if in.Reason != nil {
+		out.reason = strings.TrimSpace(*in.Reason)
+		// The reason users see with the countdown is a line, not a letter.
+		if len([]rune(out.reason)) > 300 {
+			return restoreRequest{}, fieldInvalid("reason", "reason is at most 300 characters")
+		}
 	}
 	// The supervisor decrypts with this installation's passphrase; the admin
 	// proves they hold it before users are interrupted.
 	want, err := b.app.Settings.Get(r.Context(), "backups.passphrase")
 	if err != nil {
-		fail(w, err)
-		return
+		return restoreRequest{}, err
 	}
 	if want == "" || subtle.ConstantTimeCompare([]byte(in.Passphrase), []byte(want)) != 1 {
-		problem(w, http.StatusUnprocessableEntity, "validation_failed", "the passphrase does not match this installation's backup passphrase")
-		return
+		return restoreRequest{}, invalid("the passphrase does not match this installation's backup passphrase")
 	}
-	if err := b.syncPassphrase(r.Context()); err != nil {
-		fail(w, err)
-		return
-	}
-	var rec supRestore
 	if backup != "" {
 		if !backupID.MatchString(backup) {
-			problem(w, http.StatusUnprocessableEntity, "validation_failed", "backup_id is not a backup")
-			return
+			return restoreRequest{}, invalid("backup_id is not a backup")
 		}
-		// The restore replaces this database, so the row is written first.
-		if err := b.record(r.Context(), p, "restore", backup, "started", "backup "+backup); err != nil {
-			fail(w, err)
-			return
-		}
-		err = b.call(r.Context(), http.MethodPost, "/v1/restores", "application/json", jsonBody(map[string]string{"backup_id": backup}), &rec)
+		out.src = restoreSource{backup: backup, madeOf: backup}
 	} else {
 		if !uploadToken.MatchString(in.UploadToken) {
-			problem(w, http.StatusUnprocessableEntity, "validation_failed", "upload_token is not an upload")
-			return
+			return restoreRequest{}, invalid("upload_token is not an upload")
 		}
 		path := filepath.Join(b.uploads, in.UploadToken+".tgbk")
 		if _, serr := os.Stat(path); serr != nil {
-			problem(w, http.StatusUnprocessableEntity, "validation_failed", "upload_token is not an upload")
-			return
+			return restoreRequest{}, invalid("upload_token is not an upload")
 		}
-		if err := b.record(r.Context(), p, "restore", in.UploadToken[:32], "started", "upload"); err != nil {
-			fail(w, err)
-			return
+		out.src = restoreSource{upload: in.UploadToken}
+		raw, _ := os.ReadFile(filepath.Join(b.uploads, in.UploadToken+".id"))
+		if id := strings.TrimSpace(string(raw)); backupID.MatchString(id) {
+			out.src.madeOf = id
+		} else {
+			// With no name beside it, only an archive the supervisor holds can be restored.
+			held, err := b.heldUpload(r.Context(), in.UploadToken)
+			if err != nil {
+				return restoreRequest{}, err
+			}
+			out.src.madeOf = held
 		}
-		rec, err = b.restoreUpload(r.Context(), in.UploadToken)
-		if err == nil {
-			_ = os.Remove(path)
-			_ = os.Remove(filepath.Join(b.uploads, in.UploadToken+".id"))
+	}
+	if demo.Enabled {
+		return restoreRequest{}, domain.Forbidden(demo.Unavailable)
+	}
+	if b.secret == "" {
+		return restoreRequest{}, errNoSupervisor
+	}
+	return out, nil
+}
+
+// heldUpload is the id of the backup the supervisor holds byte for byte as the
+// upload, or an error naming what the admin must do when it holds none.
+func (b *backups) heldUpload(ctx context.Context, token string) (string, error) {
+	sum, err := fileSHA(filepath.Join(b.uploads, token+".tgbk"))
+	if err != nil {
+		return "", err
+	}
+	var held struct {
+		Backups []supBackup `json:"backups"`
+	}
+	if err := b.call(ctx, http.MethodGet, "/v1/backups", "", nil, &held); err != nil {
+		return "", err
+	}
+	for _, m := range held.Backups {
+		if m.SHA256 == sum && !m.Deleting {
+			return m.ID, nil
 		}
+	}
+	return "", domain.Invalid("backup_id", "this installation does not hold the archive; upload it again with backup_id set to its file name")
+}
+
+// createRestore starts a restore at once (warning_minutes 0, 201) or sets it to
+// start after every signed-in user gets a countdown (202). One restore may wait
+// or be starting at a time.
+func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
+	p, ok := b.admin(w, r)
+	if !ok {
+		return
+	}
+	req, err := b.restoreRequest(r)
+	var fe fieldError
+	if errors.As(err, &fe) {
+		writeProblem(w, http.StatusUnprocessableEntity, fe.api)
+		return
 	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	now := b.now()
+	pend := &pendingRestore{src: req.src, by: p, createdAt: now, startsAt: now.Add(time.Duration(req.warning) * time.Minute),
+		warning: req.warning, reason: req.reason}
+	if req.warning > 0 {
+		if err := b.sched.schedule(pend); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if err := b.record(r.Context(), p, "restore", req.src.entity(), "scheduled", req.src.desc()); err != nil {
+			// A restore the audit log cannot record does not wait to start.
+			b.sched.unschedule(pend)
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, pend.json())
+		return
+	}
+	if err := b.sched.claim(); err != nil {
+		writeErr(w, err)
+		return
+	}
+	rec, err := b.startRestore(r.Context(), p, req.src)
+	if err != nil {
+		b.sched.started(nil, "")
+		fail(w, err)
+		return
+	}
+	b.sched.started(pend, rec.ID)
 	writeJSON(w, http.StatusCreated, restoreJSON(rec, string(p.UserID)))
+}
+
+// startRestore asks the supervisor to restore src now, as p: the path an immediate
+// restore takes, and the one a countdown takes when it ends. The restore replaces
+// this database, so the audit row is written first.
+func (b *backups) startRestore(ctx context.Context, p domain.Principal, src restoreSource) (supRestore, error) {
+	if err := b.syncPassphrase(ctx); err != nil {
+		return supRestore{}, err
+	}
+	if err := b.record(ctx, p, "restore", src.entity(), "started", src.desc()); err != nil {
+		return supRestore{}, err
+	}
+	var rec supRestore
+	if src.backup != "" {
+		err := b.call(ctx, http.MethodPost, "/v1/restores", "application/json", jsonBody(map[string]string{"backup_id": src.backup}), &rec)
+		return rec, err
+	}
+	rec, err := b.restoreUpload(ctx, src.upload)
+	if err == nil {
+		_ = os.Remove(filepath.Join(b.uploads, src.upload+".tgbk"))
+		_ = os.Remove(filepath.Join(b.uploads, src.upload+".id"))
+	}
+	return rec, err
 }
 
 // restoreUpload restores an uploaded archive. One the supervisor already

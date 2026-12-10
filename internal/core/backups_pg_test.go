@@ -240,8 +240,9 @@ func TestBackupMCPDenialsPreserveRESTStatus(t *testing.T) {
 			})
 		}
 	}
-	if tested != 15 {
-		t.Fatalf("tested %d backup tools, want all 15", tested)
+	// 15, plus getScheduledRestore and cancelScheduledRestore.
+	if tested != 17 {
+		t.Fatalf("tested %d backup tools, want all 17", tested)
 	}
 	mu.Lock()
 	deniedCalls := append([]string(nil), calls...)
@@ -473,12 +474,12 @@ func TestBackupsAreAdminOnlyAuditedAndOnMCP(t *testing.T) {
 	if r := admin.do("POST", "/api/v1/restores", map[string]any{"passphrase": "synthetic-backup-passphrase"}); r.code != http.StatusUnprocessableEntity {
 		t.Fatalf("no source: %d", r.code)
 	}
-	started := admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
+	started := admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	if started.json["status"] != "running" || started.json["interrupts_users"] != true || sup.uploadBody != "ARCHIVE" || sup.uploadSum != hex.EncodeToString(sum[:]) ||
 		sup.uploadName != "20261101T000000Z-00000000000000cc.tgbk" {
 		t.Fatalf("restore = %s; supervisor got %q %q %q", started.body, sup.uploadName, sup.uploadBody, sup.uploadSum)
 	}
-	if r := admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"}); r.code != http.StatusUnprocessableEntity {
+	if r := admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0}); r.code != http.StatusUnprocessableEntity {
 		t.Fatalf("a consumed upload restored again: %d", r.code)
 	}
 	// An archive downloaded from this installation is restored by its own id.
@@ -486,12 +487,12 @@ func TestBackupsAreAdminOnlyAuditedAndOnMCP(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Fatalf("held upload %d", code)
 	}
-	admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": upload["upload_token"], "passphrase": "synthetic-backup-passphrase"})
+	admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": upload["upload_token"], "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	if sup.restoredFrom != id {
 		t.Fatalf("held archive restored as %q", sup.restoredFrom)
 	}
 	sup.restoredFrom = ""
-	admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"backup_id": id, "passphrase": "synthetic-backup-passphrase"})
+	admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"backup_id": id, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	if sup.restoredFrom != id {
 		t.Fatalf("supervisor restored %q", sup.restoredFrom)
 	}

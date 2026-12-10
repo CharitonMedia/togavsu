@@ -38,7 +38,7 @@ Expect bugs and missing features. An update can break an install. Test it with i
 
 By default, Togavsu backs itself up every night at 1 a.m. in the firm's time zone. An admin can change the time on the admin page. Keep a copy of those backups, plus a written copy of the passphrase you set at first-run setup, somewhere other than the Togavsu computer. A restore won't run without that passphrase.
 
-Restoring a backup and adding backup destinations have no screens yet; the install guide gives the API calls. Backups skip any Docker volume a module keeps for its own data.
+Restoring a backup and adding backup destinations have no screens yet; the install guide gives the API calls. Before a restore starts, everyone signed in sees a countdown so they can save their work. Backups skip any Docker volume a module keeps for its own data.
 
 Each backup carries the field encryption key, sealed with that passphrase. The key locks saved secrets such as the mail server password, AI provider keys, and module secrets, so a backup restored onto new hardware opens them. Anyone holding a backup and its passphrase can read them too.
 

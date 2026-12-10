@@ -144,7 +144,7 @@ Codes any route can send:
 | 422 | `batch_rejected` |
 | 429 | `rate_limited` |
 | 500 | `internal` |
-| 503 | `restore_in_progress`, on every call while a restore finishes |
+| 503 | `restore_in_progress`, on every call while a restore finishes; `unavailable`, from the web server in front of the core while the core can't be reached |
 
 Codes from one area:
 
@@ -158,7 +158,7 @@ Codes from one area:
 | Modules | 409 `contract_unlinked`, `marketplace_unconfigured`; 422 `unsigned_module`, `tampered_module`, `migration_refused`, `permission_declined`; 502 `ai_unavailable` |
 | Backups | 400 or 422 `validation_failed` when the supervisor turns a backup, destination, upload, or restore request down as invalid; 422 `validation_failed` when the core rejects a restore's source or passphrase, or a destination test fails; 502 `supervisor_unavailable`; 503 `not_configured` with no supervisor; `supervisor_error` with the supervisor's status, or 502 |
 
-`Retry-After` comes back on a 429 from public module pages, inbound hooks, and the editor (`5`), and on the 503 during a restore (`5`).
+`Retry-After` comes back on a 429 from public module pages, inbound hooks, and the editor (`5`), on the 503 during a restore (`5`), and on the web server's 503 `unavailable` (`10`). That 503 comes as `application/problem+json` with `code` and `message` for paths under `/api/` and `/mcp`, and as an HTML page for everything else.
 
 No trust write fails for going below zero; see [Below-zero flag](#below-zero-flag).
 
@@ -220,6 +220,10 @@ A quarantined version needs confirmation: `confirm=true` on the query for a vers
 ### Backups
 
 `createBackupUpload` takes an encrypted archive, including one from `downloadBackup`, and returns `upload_token`. `createRestore` needs `passphrase` and either `backup_id` or that token.
+
+`createRestore` checks the whole body before it schedules anything, so a bad request never waits. With `warning_minutes` above 0, or left out while the setting `backups.restore_warning_minutes` is above 0, it answers 202 with `status` `scheduled`, `starts_at`, `warning_minutes`, and `reason`, and no `id`; the supervisor's id exists only once the restore starts. `warning_minutes` 0 starts the restore at once and answers 201. While one restore waits, another `createRestore` is 409 `conflict`. `getScheduledRestore` reads the waiting restore with `seconds_left`, and `cancelScheduledRestore` calls it off with 204; both are `not_found` when none waits. The schedule lives in the running core, so a core restart drops a waiting restore and never starts one on its own.
+
+`getRestoreNotice` is open to every signed-in role. It reports `state` `none`, `scheduled`, `running`, `called_off` (for 10 minutes), or `finished` (for 24 hours), with the countdown in `seconds_left` counted by the server. Reading it doesn't count as activity, so polling it doesn't keep a session from timing out.
 
 ## Money
 

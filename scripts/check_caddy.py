@@ -8,6 +8,74 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+API_TEXT = "Togavsu isn't answering right now. Try again in a few seconds."
+PAGE_HEADING = "Togavsu isn't answering right now"
+PAGE_BODY = ("If an admin started a restore or an update, Togavsu comes back on its own when it's done. "
+             "This page tries again every 10 seconds.")
+
+
+def handlers(value, name):
+    """Yield every handler with this name anywhere in an adapted config."""
+    if isinstance(value, dict):
+        if value.get("handler") == name:
+            yield value
+        for child in value.values():
+            yield from handlers(child, name)
+    elif isinstance(value, list):
+        for child in value:
+            yield from handlers(child, name)
+
+
+def static_responses(routes, paths=None, headers=None):
+    """Flatten error routes into the answers they give: path matcher, headers set, status and body."""
+    headers = dict(headers or {})
+    found = []
+    for route in routes:
+        route_paths = paths
+        for match in route.get("match", []):
+            route_paths = match.get("path", route_paths)
+        local = dict(headers)
+        for handler in route.get("handle", []):
+            if handler["handler"] == "headers":
+                for key, values in handler.get("response", {}).get("set", {}).items():
+                    local[key] = values[0]
+            elif handler["handler"] == "subroute":
+                found += static_responses(handler.get("routes", []), route_paths, local)
+            elif handler["handler"] == "static_response":
+                found.append({"paths": route_paths, "headers": local,
+                              "status": int(handler.get("status_code", 200)), "body": handler.get("body", "")})
+        if not route.get("match"):
+            # A route with no matcher runs for every request, so its headers
+            # carry to the routes after it.
+            headers = local
+    return found
+
+
+def check_proxy_and_errors(config, secure):
+    """The supervisor rewrites exactly one reverse_proxy's single static dial
+    (CaddyProxy.post / collectProxyUpstreams). The maintenance answers must
+    not add another proxy, and must split HTML from API callers."""
+    proxies = list(handlers(config, "reverse_proxy"))
+    assert len(proxies) == 1, proxies
+    assert [upstream.get("dial") for upstream in proxies[0].get("upstreams", [])] == ["core:8080"], proxies
+    errors = secure.get("errors", {}).get("routes", [])
+    assert errors, "https site has no handle_errors routes"
+    assert "{http.error.status_code} in [502, 503, 504]" in json.dumps(errors), errors
+    answers = static_responses(errors)
+    assert len(answers) == 2, answers
+    api = next(answer for answer in answers if answer["paths"])
+    page = next(answer for answer in answers if not answer["paths"])
+    assert sorted(api["paths"]) == ["/api/*", "/mcp*"], api
+    for answer in (api, page):
+        assert answer["status"] == 503, answer
+        assert answer["headers"].get("Retry-After") == "10", answer
+        assert answer["headers"].get("Cache-Control") == "no-store", answer
+    assert api["headers"].get("Content-Type") == "application/problem+json", api
+    assert json.loads(api["body"]) == {"code": "unavailable", "message": API_TEXT}, api["body"]
+    assert page["headers"].get("Content-Type") == "text/html; charset=utf-8", page
+    for part in ('<meta http-equiv="refresh" content="10">', f"<h1>{PAGE_HEADING}</h1>", f"<p>{PAGE_BODY}</p>"):
+        assert part in page["body"], (part, page["body"])
+    assert "http://" not in page["body"] and "https://" not in page["body"], "maintenance page loads an outside asset"
 
 
 def check():
@@ -51,10 +119,11 @@ def check():
         filters = config["logging"]["logs"]["default"]["encoder"]["fields"]
         assert filters["request>uri"] == {"filter": "regexp", "regexp": r"^/share/f/[^?]*|\?.*"}, filters["request>uri"]
         assert filters["request>headers>Referer"]["filter"] == "delete"
+        check_proxy_and_errors(config, secure)
     invalid = subprocess.run(["sh", "-eu", "-c", '. "$1"', "sh", str(ROOT / "deploy/caddy/tls-mode.sh")],
                              env=dict(os.environ, TOGAVSU_TLS="invalid"), capture_output=True)
     assert invalid.returncode == 2
-    print("PASS: Caddy internal/public selection, overrides, IP default_sni and setup-code log redaction (23 adaptations).")
+    print("PASS: Caddy internal/public selection, overrides, IP default_sni and setup-code log redaction, one managed upstream and the maintenance answers (23 adaptations).")
     check_live(caddy)
 
 
@@ -64,12 +133,32 @@ def free_port():
         return listener.getsockname()[1]
 
 
+def fetch(port, request):
+    # The test trusts no host CA and explicitly sends no SNI, like an IP browser.
+    ctx = ssl._create_unverified_context()
+    with socket.create_connection(("127.0.0.1", port)) as tcp:
+        with ctx.wrap_socket(tcp, server_hostname=None) as tls:
+            tls.sendall(request.encode())
+            response = b""
+            while part := tls.recv(65536):
+                response += part
+    head, _, body = response.partition(b"\r\n\r\n")
+    lines = head.decode().split("\r\n")
+    headers = {}
+    for line in lines[1:]:
+        key, _, value = line.partition(":")
+        headers[key.strip().lower()] = value.strip()
+    return lines[0], headers, body
+
+
 def check_live(caddy):
     with tempfile.TemporaryDirectory(prefix="togavsu-edge-") as temp:
         port, http_port = free_port(), free_port()
+        # debug makes Caddy write the proxy error it now answers with the
+        # maintenance page; that line must still be redacted.
         text = (ROOT / "deploy/caddy/Caddyfile").read_text().replace(
             "admin unix//run/caddy-admin/admin.sock",
-            f"admin off\n skip_install_trust\n http_port {http_port}\n https_port {port}",
+            f"admin off\n debug\n skip_install_trust\n http_port {http_port}\n https_port {port}",
         )
         config = Path(temp) / "Caddyfile"
         config.write_text(text)
@@ -85,24 +174,29 @@ def check_live(caddy):
                     break
             else:
                 raise RuntimeError("Caddy exited before obtaining local IP certificate: " + "".join(logs))
-            # The test trusts no host CA and explicitly sends no SNI, like an IP browser.
-            ctx = ssl._create_unverified_context()
-            with socket.create_connection(("127.0.0.1", port)) as tcp:
-                with ctx.wrap_socket(tcp, server_hostname=None) as tls:
-                    tls.sendall(b'GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
-                    response = b""
-                    while part := tls.recv(65536):
-                        response += part
-                    assert b"200 OK" in response and response.endswith(b"ok"), response
+            status, _, body = fetch(port, "GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            assert status.endswith("200 OK") and body == b"ok", (status, body)
             sentinel = "SETUP-QUERY-MUST-NOT-LOG"
-            with socket.create_connection(("127.0.0.1", port)) as tcp:
-                with ctx.wrap_socket(tcp, server_hostname=None) as tls:
-                    tls.sendall((f"GET /setup?keep=yes&code={sentinel} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                                 f"Referer: https://127.0.0.1/setup?code={sentinel}\r\nConnection: close\r\n\r\n").encode())
-                    response = b""
-                    while part := tls.recv(65536):
-                        response += part
-                    assert b"502 Bad Gateway" in response, response
+            # The core is down (nothing listens on 127.0.0.1:1): staff get the
+            # maintenance page, not a bare 502.
+            status, headers, body = fetch(port, f"GET /setup?keep=yes&code={sentinel} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                                                f"Referer: https://127.0.0.1/setup?code={sentinel}\r\nConnection: close\r\n\r\n")
+            assert status.endswith("503 Service Unavailable"), (status, body)
+            assert headers.get("content-type") == "text/html; charset=utf-8", headers
+            assert headers.get("retry-after") == "10" and headers.get("cache-control") == "no-store", headers
+            page = body.decode()
+            assert f"<h1>{PAGE_HEADING}</h1>" in page and PAGE_BODY in page, page
+            assert '<meta http-equiv="refresh" content="10">' in page, page
+            # API and MCP callers get problem JSON they can read.
+            for path in ("/api/v1/restore-notice", "/mcp", "/mcp/sse"):
+                status, headers, body = fetch(port, f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/json\r\nConnection: close\r\n\r\n")
+                assert status.endswith("503 Service Unavailable"), (path, status, body)
+                assert headers.get("content-type") == "application/problem+json", (path, headers)
+                assert headers.get("retry-after") == "10" and headers.get("cache-control") == "no-store", (path, headers)
+                assert json.loads(body) == {"code": "unavailable", "message": API_TEXT}, (path, body)
+            # /api with no slash is a page path, not an API one.
+            status, headers, _ = fetch(port, "GET /apiary HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            assert headers.get("content-type") == "text/html; charset=utf-8", headers
         finally:
             proc.terminate()
             tail, _ = proc.communicate()
@@ -110,7 +204,8 @@ def check_live(caddy):
         assert sentinel not in "".join(logs), "Setup code leaked into Caddy runtime logs: " + "".join(logs)
         assert "keep=yes" not in "".join(logs), "Setup query string appeared in proxy error log"
         assert '"uri":"/setup"' in "".join(logs), "Proxy error path did not log the setup path"
-        print("PASS: IP TLS without SNI serves /ready; actual proxy error logs omit query strings and Referer.")
+        print("PASS: IP TLS without SNI serves /ready; a down core gets the maintenance page (HTML) and problem JSON "
+              "(/api/, /mcp); proxy error logs omit query strings and Referer.")
 
 
 if __name__ == "__main__":

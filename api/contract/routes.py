@@ -5450,11 +5450,68 @@ def _admin(api: Contract) -> None:
         events={"created": "restore.started"},
     )
     api.spec["paths"]["/api/v1/restores"]["post"]["description"] = (
-        "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: "
-        "backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin "
-        "downloaded. A body with neither source is validation_failed."
+        "Starts a restore. By default every signed-in user first gets a countdown, set by "
+        "backups.restore_warning_minutes, and the answer is 202 with status scheduled and starts_at; Togavsu "
+        "starts the restore at that time. warning_minutes 0 starts it at once and answers 201. The body needs "
+        "passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an "
+        "archive the admin downloaded. A body with neither source is validation_failed. Only one restore can wait "
+        "at a time; another is conflict until it starts or is called off."
     )
     api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed"]
+    api.spec["paths"]["/api/v1/restores"]["post"]["responses"]["202"] = {
+        "description": "Scheduled. The restore starts at starts_at.",
+        "headers": {"X-Request-Id": {"$ref": "#/components/headers/RequestId"}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Restore"}}},
+    }
+    api.add(
+        "get",
+        "/api/v1/restores/scheduled",
+        operation_id="getScheduledRestore",
+        summary="Read the waiting restore",
+        description="The restore waiting on its countdown. not_found when none waits.",
+        tag="Backups",
+        features=["restores"],
+        roles=ADMIN,
+        scopes=["backups:admin"],
+        response="Restore",
+        writes=False,
+        extra_access={"matter_wall": False, "client": "deny"},
+    )
+    api.add(
+        "delete",
+        "/api/v1/restores/scheduled",
+        operation_id="cancelScheduledRestore",
+        summary="Call off the waiting restore",
+        description=(
+            "Calls off the restore waiting on its countdown. Users see that it was called off. "
+            "not_found when none waits."
+        ),
+        tag="Backups",
+        features=["restores"],
+        roles=ADMIN,
+        scopes=["backups:admin"],
+        success="204",
+        response_content={},
+        extra_access={"matter_wall": False, "client": "deny"},
+    )
+    api.add(
+        "get",
+        "/api/v1/restore-notice",
+        operation_id="getRestoreNotice",
+        summary="Restore notice",
+        description=(
+            "What every signed-in user should see about a restore: a countdown, a restore running now, one called "
+            "off in the last 10 minutes, or one that finished in the last 24 hours. Reading it doesn't count as "
+            "activity, so it doesn't keep a session from timing out."
+        ),
+        tag="Backups",
+        features=["restores"],
+        roles=ANY,
+        scopes=["profile:read"],
+        response="RestoreNotice",
+        writes=False,
+        extra_access=OWN,
+    )
     # Backup and restore ids are the supervisor's names, not UUIDs.
     for path, item in api.spec["paths"].items():
         for name, pattern in (("backup_id", "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"), ("restore_id", "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$")):

@@ -242,13 +242,13 @@ def _arr(items: dict, description: str = "") -> dict:
 _BACKUP_ID = {"type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Backup id: UTC time and 16 hex characters."}
 
 
-def _meta(extra: dict, required: list[str], description: str = "", mutable: bool = True) -> dict:
+def _meta(extra: dict, required: list[str], description: str = "", mutable: bool = True, id_required: bool = True) -> dict:
     properties = {
         "id": _uuid(),
         "created_at": _dt(),
         "created_by": _uuid("User who created the row, or the nil id when the system created it."),
     }
-    base_required = ["id", "created_at", "created_by"]
+    base_required = ["id", "created_at", "created_by"] if id_required else ["created_at", "created_by"]
     if mutable:
         properties["updated_at"] = _dt()
         base_required.append("updated_at")
@@ -3662,16 +3662,35 @@ SCHEMAS = _register(
         ),
         "Restore": _meta(
             {
-                "id": {"type": "string", "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Supervisor restore id."},
+                "id": {"type": "string", "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Supervisor restore id. A scheduled restore has none until it starts."},
                 "backup_id": _null(_BACKUP_ID),
                 "error": {"type": "string", "description": "Why a failed restore stopped. invalid_backup includes a damaged or partial file set, refused before the database swap. files_rolled_back means the file bytes could not be written, so the safety backup taken before the swap was restored as a separate restore of that backup and the previous data is live. files_not_restored means the database was restored, the file bytes were not, and the rollback didn't complete."},
-                "status": _enum(["running", "completed", "failed"]),
+                "status": _enum(["scheduled", "running", "completed", "failed"]),
                 "interrupts_users": {"type": "boolean", "const": True},
+                "starts_at": _dt("When a scheduled restore starts."),
+                "warning_minutes": {"type": "integer", "minimum": 0, "maximum": 240, "description": "Minutes every signed-in user got to save their work before the restore starts."},
+                "reason": {"type": "string", "maxLength": 300, "description": "Shown to every signed-in user with the countdown. Empty when the admin gave none."},
+                "seconds_left": {"type": "integer", "minimum": 0, "description": "Seconds until a scheduled restore starts, counted by the server."},
                 "reenter": {"type": "array", "items": {"type": "string"}, "description": "Secrets the admin must enter again, present only when the backup came from another computer and doesn't carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments, or client identifiers sealed with that missing key. Absent when nothing was lost."},
             },
             ["status", "interrupts_users"],
-            "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place.",
+            "A restore. A scheduled restore carries starts_at, warning_minutes, and reason, and no id. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place.",
             mutable=False,
+            id_required=False,
+        ),
+        "RestoreNotice": _obj(
+            {
+                "state": _enum(["none", "scheduled", "running", "called_off", "finished"], "scheduled: a restore is waiting on its countdown. running: its start time has passed and Togavsu is starting it. called_off: an admin called it off, or it didn't start, in the last 10 minutes. finished: the newest restore completed or failed in the last 24 hours."),
+                "starts_at": _null(_dt("When the restore starts or started. Set for scheduled, running, and called_off.")),
+                "seconds_left": _null({"type": "integer", "minimum": 0, "description": "Seconds until the restore starts, counted by the server. Set only for scheduled."}),
+                "reason": {"type": "string", "description": "The admin's reason, or empty when there is none."},
+                "backup_made_at": _null(_dt("When the backup being restored was made, when Togavsu knows it.")),
+                "outcome": _null(_enum(["completed", "failed", "cancelled", "did_not_start"])),
+                "at": _null(_dt("When the restore was called off or finished.")),
+                "restore_id": _null({"type": "string", "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Supervisor restore id, once the supervisor has one."}),
+            },
+            ["state", "starts_at", "seconds_left", "reason", "backup_made_at", "outcome", "at", "restore_id"],
+            "What every signed-in user should see about a restore. Reading it doesn't count as activity.",
         ),
         "BackupUpload": _obj(
             {
@@ -3687,6 +3706,8 @@ SCHEMAS = _register(
                 "backup_id": _null(dict(_BACKUP_ID, description="A stored backup. Omit when upload_token is set.")),
                 "upload_token": {"type": "string", "description": "From createBackupUpload, including an archive that was downloaded and uploaded again."},
                 "passphrase": {"type": "string", "minLength": 1, "description": "Backup passphrase set at first-run setup."},
+                "warning_minutes": {"type": "integer", "minimum": 0, "maximum": 240, "description": "Minutes every signed-in user gets to save their work before the restore starts. Leave it out to use backups.restore_warning_minutes. 0 starts the restore at once."},
+                "reason": {"type": "string", "maxLength": 300, "description": "Shown to every signed-in user with the countdown. Up to 300 characters."},
             },
             ["passphrase"],
             "One source is required: backup_id or upload_token. passphrase is always required. A body with neither source is validation_failed.",

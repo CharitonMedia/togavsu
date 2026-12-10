@@ -52,6 +52,9 @@ func (s *Service) authSession(ctx context.Context, in Presented) (Caller, error)
 			return Caller{}, apiCode("csrf_required", "csrf token is required")
 		}
 	}
+	if in.Passive {
+		return sessionCaller(s.key, row, user, roles), nil
+	}
 	idle, err := s.duration(ctx, "security.idle_timeout")
 	if err != nil {
 		return Caller{}, err
@@ -65,10 +68,14 @@ func (s *Service) authSession(ctx context.Context, in Presented) (Caller, error)
 	if err := touch.Touch(ctx, row.ID, exp, exp, now); err != nil {
 		return Caller{}, domain.Unauthenticated("sign in is required")
 	}
-	return Caller{CSRFToken: csrfToken(s.key, row.ID), Principal: domain.Principal{
+	return sessionCaller(s.key, row, user, roles), nil
+}
+
+func sessionCaller(key []byte, row domain.Session, user domain.User, roles []domain.Role) Caller {
+	return Caller{CSRFToken: csrfToken(key, row.ID), Principal: domain.Principal{
 		UserID: user.ID, Roles: roles, Source: domain.SourceUI, SessionID: row.ID,
 		MustChangePassword: user.MustChangePassword,
-	}}, nil
+	}}
 }
 
 func browserSession(row domain.Session) bool {

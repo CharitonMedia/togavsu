@@ -20451,6 +20451,91 @@
       }
     },
     {
+      "name": "getScheduledRestore",
+      "method": "GET",
+      "path": "/api/v1/restores/scheduled",
+      "features": [
+        "restores"
+      ],
+      "scopes": [
+        "backups:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "cancelScheduledRestore",
+      "method": "DELETE",
+      "path": "/api/v1/restores/scheduled",
+      "features": [
+        "restores"
+      ],
+      "scopes": [
+        "backups:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "getRestoreNotice",
+      "method": "GET",
+      "path": "/api/v1/restore-notice",
+      "features": [
+        "restores"
+      ],
+      "scopes": [
+        "profile:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "accountant",
+        "client"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
       "name": "createBackupUpload",
       "method": "POST",
       "path": "/api/v1/backup-uploads",

@@ -7125,7 +7125,7 @@ class ContractTest(unittest.TestCase):
             exempt,
             [
                 "saveCalendarAccount", "deleteCalendarAccount", "saveCalendarLink", "deleteCalendarLink", "syncCalendarLink", "testCalendarLink", "putFileChunk",
-                "completeFileUpload",
+                "completeFileUpload", "cancelScheduledRestore",
                 "exchangeModuleDeviceGrant",
                 "putModuleSecret",
                 "deleteModuleSecret",

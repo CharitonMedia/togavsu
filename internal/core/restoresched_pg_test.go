@@ -1,0 +1,519 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
+)
+
+const heldBackup = "20261112T090000Z-0123456789abcdef"
+
+// countdownSupervisor answers the supervisor routes a countdown restore uses and
+// records each restore the core asks for.
+type countdownSupervisor struct {
+	mu       sync.Mutex
+	restores []string // backup ids POSTed to /v1/restores, in order
+	refuse   bool     // POST /v1/restores answers 409
+	listErr  bool     // GET /v1/restores answers 500
+	list     []map[string]any
+	listed   int // GET /v1/restores calls
+}
+
+func (f *countdownSupervisor) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/restores/hold", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]bool{"hold": false})
+	})
+	mux.HandleFunc("GET /v1/backups", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"backups": []any{map[string]any{"id": heldBackup, "sha256": heldSum, "bytes": 4}}})
+	})
+	mux.HandleFunc("POST /v1/restores", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.restores = append(f.restores, body["backup_id"])
+		if f.refuse {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "conflict", "message": "a restore is already running"})
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": body["backup_id"],
+			"status": "accepted", "started": "2026-11-12T09:02:00Z"})
+	})
+	mux.HandleFunc("GET /v1/restores", func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.listed++
+		if f.listErr {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "boom", "message": "synthetic"})
+			return
+		}
+		list := f.list
+		if list == nil {
+			list = []map[string]any{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"restores": list})
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+supSecret {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (f *countdownSupervisor) asked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.restores...)
+}
+
+// armedCountdown is one countdown the core armed; tests fire it in place of the timer.
+type armedCountdown struct {
+	d       time.Duration
+	fire    func()
+	stopped bool
+}
+
+type countdownFixture struct {
+	app    *App
+	srv    *httptest.Server
+	sup    *countdownSupervisor
+	clk    *testClock
+	admin  *client
+	staff  *client
+	me     string
+	mu     sync.Mutex
+	armed  []*armedCountdown
+	passOK string
+}
+
+func newCountdownFixture(t *testing.T) *countdownFixture {
+	t.Helper()
+	f := &countdownFixture{sup: &countdownSupervisor{}, clk: newTestClock(), passOK: "synthetic-backup-passphrase"}
+	supSrv := httptest.NewServer(f.sup.handler())
+	t.Cleanup(supSrv.Close)
+	dsn := testDSN(t)
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, NoBackground: true, MailEvery: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.backups.now = f.clk.now
+	app.backups.sched.after = func(d time.Duration, fire func()) func() bool {
+		a := &armedCountdown{d: d, fire: fire}
+		f.mu.Lock()
+		f.armed = append(f.armed, a)
+		f.mu.Unlock()
+		return func() bool {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			a.stopped = true
+			return true
+		}
+	}
+	f.app = app
+	f.srv = httptest.NewServer(app.Handler())
+	t.Cleanup(func() { f.srv.Close(); _ = app.Close() })
+	f.admin = firstRun(t, f.srv.URL)
+	f.me = str(t, f.admin.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
+	f.staff, _ = enrollUser(t, app, f.srv.URL, f.admin, "Sam", "sam@firm.example", domain.RoleStaff)
+	return f
+}
+
+func (f *countdownFixture) last(t *testing.T) *armedCountdown {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.armed) == 0 {
+		t.Fatal("no countdown was armed")
+	}
+	return f.armed[len(f.armed)-1]
+}
+
+func (f *countdownFixture) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.armed)
+}
+
+func (f *countdownSupervisor) reads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.listed
+}
+
+func (f *countdownFixture) notice(t *testing.T, c *client) map[string]any {
+	t.Helper()
+	return c.must(http.StatusOK, "GET", "/api/v1/restore-notice", nil).json
+}
+
+func timeOf(t *testing.T, v any) time.Time {
+	t.Helper()
+	s, _ := v.(string)
+	at, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		t.Fatalf("not a time: %v", v)
+	}
+	return at
+}
+
+// auditOrder returns the restore audit fields for entity id, oldest first (the
+// ledger reads in created_at, id order).
+func auditOrder(t *testing.T, admin *client, id string) []string {
+	t.Helper()
+	body := admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=restore&entity_id="+id, nil).json
+	rows, _ := body["data"].([]any)
+	var out []string
+	for _, r := range rows {
+		row, _ := r.(map[string]any)
+		out = append(out, row["field"].(string))
+	}
+	return out
+}
+
+// A restore set with the default countdown waits backups.restore_warning_minutes,
+// tells every signed-in user, blocks a second restore, and is called off on request;
+// one that runs to its time starts on the same path an immediate restore takes, once.
+func TestRestoreCountdownSchedulesWarnsAndStarts(t *testing.T) {
+	f := newCountdownFixture(t)
+	admin, staff := f.admin, f.staff
+
+	// Bad requests never schedule anything.
+	long := strings.Repeat("x", 301)
+	if r := admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": long}); r.code != http.StatusUnprocessableEntity ||
+		r.json["code"] != "validation_failed" || r.json["field"] != "reason" {
+		t.Fatalf("301-character reason: %d %s", r.code, r.body)
+	}
+	if r := admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 241}); r.code != http.StatusUnprocessableEntity ||
+		r.json["field"] != "warning_minutes" {
+		t.Fatalf("241-minute warning: %d %s", r.code, r.body)
+	}
+	if r := admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": "wrong-passphrase"}); r.code != http.StatusUnprocessableEntity {
+		t.Fatalf("wrong passphrase: %d %s", r.code, r.body)
+	}
+	if r := admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": "../../etc", "passphrase": f.passOK}); r.code != http.StatusUnprocessableEntity {
+		t.Fatalf("bad backup id: %d %s", r.code, r.body)
+	}
+	if r := admin.do("GET", "/api/v1/restores/scheduled", nil); r.code != http.StatusNotFound {
+		t.Fatalf("a refused request scheduled a restore: %d %s", r.code, r.body)
+	}
+	if f.count() != 0 || len(f.sup.asked()) != 0 {
+		t.Fatalf("a refused request armed %d countdowns, asked the supervisor %v", f.count(), f.sup.asked())
+	}
+	// No countdown yet: users see nothing.
+	if n := f.notice(t, staff); n["state"] != "none" || n["starts_at"] != nil || n["reason"] != "" {
+		t.Fatalf("quiet notice = %v", n)
+	}
+
+	// warning_minutes left out: the setting's default, 10.
+	set := admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "  Bad import  "})
+	j := set.json
+	startsAt := timeOf(t, j["starts_at"])
+	if j["status"] != "scheduled" || j["warning_minutes"] != float64(10) || j["reason"] != "Bad import" || j["backup_id"] != heldBackup ||
+		j["interrupts_users"] != true || j["created_by"] != f.me || j["id"] != nil || j["seconds_left"] != nil ||
+		startsAt.Sub(timeOf(t, j["created_at"])) != 10*time.Minute || !strings.HasSuffix(j["starts_at"].(string), "Z") {
+		t.Fatalf("scheduled = %s", set.body)
+	}
+	if a := f.last(t); a.d < 10*time.Minute-time.Second || a.d > 10*time.Minute {
+		t.Fatalf("countdown armed for %s", a.d)
+	}
+	if got := auditOrder(t, admin, heldBackup); len(got) != 1 || got[0] != "scheduled" {
+		t.Fatalf("audit after scheduling = %v", got)
+	}
+	if !strings.Contains(auditFields(t, admin, "restore", heldBackup), `"new_value":"backup `+heldBackup+`"`) {
+		t.Fatal("scheduled row does not name the backup")
+	}
+	if len(f.sup.asked()) != 0 {
+		t.Fatal("scheduling asked the supervisor to restore")
+	}
+
+	// One restore waits at a time, whatever the second asks for.
+	want := "A restore is already set to start at " + startsAt.UTC().Format(time.RFC3339) + ". Call it off first."
+	for _, minutes := range []int{0, 5} {
+		r := admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": minutes})
+		if r.code != http.StatusConflict || r.json["code"] != "conflict" || r.json["message"] != want {
+			t.Fatalf("second restore (%d minutes): %d %s", minutes, r.code, r.body)
+		}
+	}
+
+	// The admin reads it with seconds_left; staff read the notice and nothing else.
+	got := admin.must(http.StatusOK, "GET", "/api/v1/restores/scheduled", nil).json
+	if got["seconds_left"] != float64(600) || got["starts_at"] != j["starts_at"] || got["reason"] != "Bad import" || got["status"] != "scheduled" {
+		t.Fatalf("scheduled read = %v", got)
+	}
+	f.clk.advance(90 * time.Second)
+	n := f.notice(t, staff)
+	if n["state"] != "scheduled" || n["seconds_left"] != float64(510) || n["starts_at"] != j["starts_at"] || n["reason"] != "Bad import" ||
+		n["backup_made_at"] != "2026-11-12T09:00:00Z" || n["outcome"] != nil || n["at"] != nil || n["restore_id"] != nil {
+		t.Fatalf("staff notice = %v", n)
+	}
+	for _, call := range [][2]string{{"GET", "/api/v1/restores/scheduled"}, {"DELETE", "/api/v1/restores/scheduled"}, {"POST", "/api/v1/restores"}} {
+		if r := staff.do(call[0], call[1], map[string]any{"backup_id": heldBackup, "passphrase": f.passOK}); r.code != http.StatusForbidden {
+			t.Fatalf("staff %s %s: %d %s", call[0], call[1], r.code, r.body)
+		}
+	}
+
+	// Calling it off: 204, the countdown is stopped, users see it called off for ten minutes.
+	admin.must(http.StatusNoContent, "DELETE", "/api/v1/restores/scheduled", nil)
+	first := f.last(t)
+	f.mu.Lock()
+	stopped := first.stopped
+	f.mu.Unlock()
+	if !stopped {
+		t.Fatal("calling it off left the countdown armed")
+	}
+	if r := admin.do("GET", "/api/v1/restores/scheduled", nil); r.code != http.StatusNotFound || r.json["code"] != "not_found" {
+		t.Fatalf("read after calling off: %d %s", r.code, r.body)
+	}
+	if r := admin.do("DELETE", "/api/v1/restores/scheduled", nil); r.code != http.StatusNotFound {
+		t.Fatalf("second call-off: %d", r.code)
+	}
+	if got := auditOrder(t, admin, heldBackup); len(got) != 2 || got[1] != "cancelled" {
+		t.Fatalf("audit after calling off = %v", got)
+	}
+	n = f.notice(t, staff)
+	if n["state"] != "called_off" || n["outcome"] != "cancelled" || n["starts_at"] != j["starts_at"] || n["seconds_left"] != nil || n["at"] == nil {
+		t.Fatalf("called-off notice = %v", n)
+	}
+	// A countdown that fires after it was called off starts nothing.
+	first.fire()
+	if len(f.sup.asked()) != 0 {
+		t.Fatal("a called-off countdown started a restore")
+	}
+	f.clk.advance(9 * time.Minute)
+	if n := f.notice(t, staff); n["state"] != "called_off" {
+		t.Fatalf("called off nine minutes ago: %v", n)
+	}
+	f.clk.advance(time.Minute + time.Second)
+	if n := f.notice(t, staff); n["state"] != "none" {
+		t.Fatalf("called off over ten minutes ago: %v", n)
+	}
+
+	// A countdown that runs out starts the restore once, as the admin who set it.
+	set = admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 3})
+	if set.json["warning_minutes"] != float64(3) || set.json["reason"] != "" {
+		t.Fatalf("3-minute countdown = %s", set.body)
+	}
+	second := f.last(t)
+	if second == first || second.d < 3*time.Minute-time.Second || second.d > 3*time.Minute {
+		t.Fatalf("countdown armed for %s", second.d)
+	}
+	f.clk.advance(3 * time.Minute)
+	second.fire()
+	second.fire() // a second firing finds nothing waiting
+	if got := f.sup.asked(); len(got) != 1 || got[0] != heldBackup {
+		t.Fatalf("supervisor asked to restore %v, want %s once", got, heldBackup)
+	}
+	if got := auditOrder(t, admin, heldBackup); strings.Join(got, ",") != "scheduled,cancelled,scheduled,started" {
+		t.Fatalf("audit after the countdown ran out = %v", got)
+	}
+	if !strings.Contains(auditFields(t, admin, "restore", heldBackup), `"actor_id":"`+f.me+`"`) {
+		t.Fatalf("the started row is not the scheduling admin's: %s", auditFields(t, admin, "restore", heldBackup))
+	}
+	if r := admin.do("GET", "/api/v1/restores/scheduled", nil); r.code != http.StatusNotFound {
+		t.Fatalf("a started restore still waits: %d", r.code)
+	}
+	n = f.notice(t, staff)
+	if n["state"] != "running" || n["restore_id"] != "restore-20261112T090200Z-00000000000000bb" || n["seconds_left"] != nil || n["starts_at"] == nil {
+		t.Fatalf("running notice = %v", n)
+	}
+
+	// The supervisor's newest restore, finished in the last day, is shown as finished.
+	finished := f.clk.now().Add(-time.Hour).UTC()
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": heldBackup, "status": "completed",
+		"started": finished.Add(-time.Minute), "finished": finished}}
+	f.sup.mu.Unlock()
+	f.clk.advance(noticeCacheFor() + time.Second)
+	n = f.notice(t, staff)
+	if n["state"] != "finished" || n["outcome"] != "completed" || n["restore_id"] != "restore-20261112T090200Z-00000000000000bb" ||
+		!timeOf(t, n["at"]).Equal(finished) || n["backup_made_at"] != "2026-11-12T09:00:00Z" || n["starts_at"] != nil {
+		t.Fatalf("finished notice = %v", n)
+	}
+	// Read once a minute at most; a supervisor that stops answering keeps the last answer.
+	listed := f.sup.reads()
+	f.sup.mu.Lock()
+	f.sup.listErr = true
+	f.sup.mu.Unlock()
+	f.notice(t, staff)
+	if f.sup.reads() != listed {
+		t.Fatal("the notice read the supervisor again within a minute")
+	}
+	f.clk.advance(noticeCacheFor() + time.Second)
+	if n := f.notice(t, staff); n["state"] != "finished" || f.sup.reads() != listed+1 {
+		t.Fatalf("supervisor down: notice %v after %d reads", n, f.sup.reads()-listed)
+	}
+	f.sup.mu.Lock()
+	f.sup.listErr = false
+	f.sup.mu.Unlock()
+	f.clk.advance(finishedFor())
+	if n := f.notice(t, staff); n["state"] != "none" {
+		t.Fatalf("finished over a day ago: %v", n)
+	}
+
+	// The supervisor refuses when the countdown runs out: called off, didn't start.
+	f.sup.mu.Lock()
+	f.sup.refuse = true
+	f.sup.mu.Unlock()
+	admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})
+	f.clk.advance(time.Minute)
+	f.last(t).fire()
+	if got := f.sup.asked(); len(got) != 2 {
+		t.Fatalf("supervisor asked %v", got)
+	}
+	n = f.notice(t, staff)
+	if n["state"] != "called_off" || n["outcome"] != "did_not_start" || n["at"] == nil {
+		t.Fatalf("refused restore notice = %v", n)
+	}
+	if got := auditOrder(t, admin, heldBackup); got[len(got)-1] != "did_not_start" || got[len(got)-2] != "started" {
+		t.Fatalf("audit after a refused start = %v", got)
+	}
+	// Nothing waits, so the next restore may be set.
+	admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 2})
+
+	// Shutting down drops a waiting restore: its countdown stops and never starts it.
+	waiting := f.last(t)
+	f.app.backups.sched.close()
+	f.mu.Lock()
+	stopped = waiting.stopped
+	f.mu.Unlock()
+	if !stopped {
+		t.Fatal("shutdown left the countdown armed")
+	}
+	waiting.fire()
+	if got := f.sup.asked(); len(got) != 2 {
+		t.Fatalf("a dropped restore started: %v", got)
+	}
+}
+
+// warning_minutes 0 starts at once with today's 201 and Restore record, and also
+// waits behind a restore already counting down.
+func TestRestoreWithoutCountdownStartsAtOnce(t *testing.T) {
+	f := newCountdownFixture(t)
+	admin := f.admin
+	admin.must(http.StatusOK, "PATCH", "/api/v1/settings/backups.restore_warning_minutes", map[string]any{"value": 0})
+	started := admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK})
+	if started.json["id"] != "restore-20261112T090200Z-00000000000000bb" || started.json["status"] != "running" || started.json["created_by"] != f.me {
+		t.Fatalf("immediate restore = %s", started.body)
+	}
+	if got := f.sup.asked(); len(got) != 1 || f.count() != 0 {
+		t.Fatalf("immediate restore: supervisor %v, %d countdowns", got, f.count())
+	}
+	if got := auditOrder(t, admin, heldBackup); strings.Join(got, ",") != "started" {
+		t.Fatalf("immediate audit = %v", got)
+	}
+	if n := f.notice(t, f.staff); n["state"] != "running" || n["restore_id"] != "restore-20261112T090200Z-00000000000000bb" {
+		t.Fatalf("immediate restore notice = %v", n)
+	}
+}
+
+// The shell polls the notice every 30 seconds. That read proves the session is live
+// but doesn't count as activity, so it can't keep an idle screen signed in; any
+// other read slides the idle deadline. A token reads it with profile:read.
+func TestRestoreNoticeIsAPassiveRead(t *testing.T) {
+	f := newCountdownFixture(t)
+	staff := f.staff
+	staffID := str(t, staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
+	idle := func() time.Time {
+		t.Helper()
+		var at int64
+		if err := f.app.Pool.QueryRow(`SELECT idle_expires_at FROM core.sessions WHERE user_id=$1 AND revoked_at IS NULL AND token_hash LIKE 's:%'`, staffID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return time.UnixMicro(at)
+	}
+	before := idle()
+	time.Sleep(20 * time.Millisecond)
+	for i := 0; i < 3; i++ {
+		f.notice(t, staff)
+	}
+	if got := idle(); !got.Equal(before) {
+		t.Fatalf("polling the notice moved idle expiry from %s to %s", before, got)
+	}
+	time.Sleep(20 * time.Millisecond)
+	staff.must(http.StatusOK, "GET", "/api/v1/me", nil)
+	if got := idle(); !got.After(before) {
+		t.Fatalf("an ordinary read left idle expiry at %s", got)
+	}
+
+	if r := newClient(t, f.srv.URL).do("GET", "/api/v1/restore-notice", nil); r.code != http.StatusUnauthorized {
+		t.Fatalf("signed-out notice: %d", r.code)
+	}
+	profile := newClient(t, f.srv.URL)
+	profile.bearer = str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{
+		"name": "profile", "owner_user_id": staffID, "scopes": []string{"profile:read"}}).json, "secret")
+	if n := profile.must(http.StatusOK, "GET", "/api/v1/restore-notice", nil).json; n["state"] != "none" {
+		t.Fatalf("token notice = %v", n)
+	}
+	matters := newClient(t, f.srv.URL)
+	matters.bearer = str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{
+		"name": "matters", "owner_user_id": staffID, "scopes": []string{"matters:read"}}).json, "secret")
+	if r := matters.do("GET", "/api/v1/restore-notice", nil); r.code != http.StatusForbidden || r.json["code"] != "scope_denied" {
+		t.Fatalf("token without profile:read: %d %s", r.code, r.body)
+	}
+}
+
+// An uploaded archive waits on the same countdown. The checks that need the
+// supervisor (an unnamed archive must be one it holds) run before scheduling, the
+// notice names when the held backup was made, and the upload is used up once the
+// restore starts.
+func TestRestoreCountdownForAnUpload(t *testing.T) {
+	f := newCountdownFixture(t)
+	admin := f.admin
+	upload := func(body string) string {
+		t.Helper()
+		req, _ := http.NewRequest("POST", f.srv.URL+"/api/v1/backup-uploads", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("X-CSRF-Token", admin.csrf)
+		res, err := admin.http.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		if res.StatusCode != http.StatusCreated {
+			t.Fatalf("upload %d %v", res.StatusCode, out)
+		}
+		return out["upload_token"].(string)
+	}
+	foreign := upload("ARCHIVE")
+	if r := admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": foreign, "passphrase": f.passOK}); r.code != http.StatusBadRequest || r.json["field"] != "backup_id" {
+		t.Fatalf("unnamed archive the supervisor doesn't hold: %d %s", r.code, r.body)
+	}
+	if f.count() != 0 {
+		t.Fatal("an archive that can't be restored was scheduled")
+	}
+	held := upload("HELD")
+	set := admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"upload_token": held, "passphrase": f.passOK, "warning_minutes": 5})
+	if set.json["backup_id"] != nil || set.json["status"] != "scheduled" {
+		t.Fatalf("scheduled upload = %s", set.body)
+	}
+	if n := f.notice(t, f.staff); n["state"] != "scheduled" || n["backup_made_at"] != "2026-11-12T09:00:00Z" {
+		t.Fatalf("upload notice = %v", n)
+	}
+	if got := auditOrder(t, admin, held[:32]); strings.Join(got, ",") != "scheduled" {
+		t.Fatalf("upload audit = %v", got)
+	}
+	f.clk.advance(5 * time.Minute)
+	f.last(t).fire()
+	if got := f.sup.asked(); len(got) != 1 || got[0] != heldBackup {
+		t.Fatalf("supervisor asked %v", got)
+	}
+	if got := auditOrder(t, admin, held[:32]); strings.Join(got, ",") != "scheduled,started" {
+		t.Fatalf("upload audit after start = %v", got)
+	}
+	if r := admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": held, "passphrase": f.passOK, "warning_minutes": 0}); r.code != http.StatusUnprocessableEntity {
+		t.Fatalf("a used upload was taken again: %d %s", r.code, r.body)
+	}
+}

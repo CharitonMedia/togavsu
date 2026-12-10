@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -147,6 +148,18 @@ func (a *App) holdGate(next http.Handler) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = io.WriteString(w, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>Togavsu</title><p>`+msg+`</p>`)
+		_, _ = io.WriteString(w, maintenancePage("5", "Togavsu is finishing a restore", msg))
 	})
+}
+
+// maintenanceCSS is the layout Caddy's maintenance page uses (deploy/caddy/Caddyfile,
+// handle_errors), so a user sees one page whether the proxy or the held core answers.
+const maintenanceCSS = `body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;background:#f4f4f5;color:#18181b}main{max-width:32rem;margin:1rem;padding:2rem;background:#fff;border-radius:.75rem;box-shadow:0 1px 3px rgba(0,0,0,.12)}h1{font-size:1.4rem;margin:0 0 .75rem}p{margin:0;line-height:1.5}`
+
+// maintenancePage is a whole page that reloads itself every refresh seconds. Its
+// words are the core's own constants, never request data.
+func maintenancePage(refresh, heading, body string) string {
+	return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
+		`<meta http-equiv="refresh" content="` + html.EscapeString(refresh) + `"><title>Togavsu</title><style>` + maintenanceCSS + `</style>` +
+		`<main><h1>` + html.EscapeString(heading) + `</h1><p>` + html.EscapeString(body) + `</p></main>`
 }

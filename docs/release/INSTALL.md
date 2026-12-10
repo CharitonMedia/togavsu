@@ -158,14 +158,27 @@ These have no screen in the alpha. Make a token under Administrative > Agents an
 | Download a backup as one encrypted file | `GET /api/v1/backups/{backup_id}/download` | `backups:admin` |
 | Add a backup destination | `POST /api/v1/backup-destinations` | `backups:admin` |
 | Restore a backup | the steps below | `backups:admin` |
+| Call off a restore waiting on its countdown | `DELETE /api/v1/restores/scheduled` | `backups:admin` |
 
 ## Restore a backup
 
-A restore interrupts everyone. Tell staff before you start; Togavsu doesn't warn them for you. Restores run only through the API, since the dashboard has no restore screen.
+A restore stops work for everyone while it runs. Togavsu warns every signed-in user first with a countdown, so they can save what they're working on. Restores run only through the API, since the dashboard has no restore screen.
 
 1. Find the backup. `GET /api/v1/backups` lists the ones this install holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`. The answer holds an `upload_token`.
-2. Start the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase.
-3. Follow it with `GET /api/v1/restores/{restore_id}`.
+2. Set the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase. Add `reason`, up to 300 characters, to tell staff why; they see it with the countdown. The answer is 202 with `status` `scheduled` and `starts_at`, the time the restore starts.
+3. Until then, `GET /api/v1/restores/scheduled` shows the waiting restore and its `seconds_left`. `DELETE /api/v1/restores/scheduled` calls it off, and staff see that it was called off.
+4. At `starts_at`, Togavsu starts the restore as the admin who set it. It's the newest one in `GET /api/v1/restores`; follow it with `GET /api/v1/restores/{restore_id}`.
+
+The countdown lasts `backups.restore_warning_minutes` minutes, 10 by default. Change it with **Restore warning** under Administrative > Backups and logs, or send `warning_minutes` (0 to 240) with one restore. `warning_minutes` 0 skips the countdown and starts the restore at once, for an emergency; the answer is then 201 with the restore's `id`. A wrong passphrase or a bad source is refused before anything is set, so a refused request never starts a countdown. Only one restore can wait at a time. Another one answers `conflict` until the waiting one starts or you call it off.
+
+What staff see:
+
+- A banner on every page with the countdown, the reason, and the date of the backup Togavsu goes back to. In the last minute it tells them to save now.
+- While the restore runs, a box over the page they're on. What they typed stays on the page under it, and nothing on it tries to save until Togavsu is back. Then the box offers **Reload page** and **Close**.
+- Anyone who loads a page while the core is stopped gets a page saying Togavsu isn't answering, which tries again every 10 seconds. API and `/mcp` callers get 503 `unavailable` with `Retry-After: 10`.
+- After it finishes, a notice for 24 hours says when Togavsu was restored and from which backup, or that the restore didn't finish.
+
+The countdown lives only in the running core. If the core restarts during the countdown, for an update or a server restart, the waiting restore is dropped and nothing starts later on its own. The core's log notes it. Set the restore again if you still need it.
 
 The supervisor checks the file and takes a safety backup of the current state. Then it restores the database and the file bytes and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work. Module data volumes stay as they are, since no backup holds them.
 
