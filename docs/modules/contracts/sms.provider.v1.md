@@ -7,12 +7,14 @@ and takes inbound messages from every linked provider.
 ## Setup
 
 Each provider declares `provides: sms.provider.v1` with `many: true` and the numbers, send, media and
-media_filed operations, and requests `contracts:provide`. Texting declares `consumes: sms.provider.v1` and
-requests `contracts:call`. The admin approves both and links texting to each provider. Calls follow the broker
-rules in [the README](README.md). Texting lists its linked providers with
-`GET /api/v1/modules/contracts/sms.provider.v1/providers` and names the one its provider setting picks in
-`X-Togavsu-Contract-Provider` on every call, except media and media_filed, which go to the provider that sent the
-`media_ref`.
+media_filed operations, and requests `contracts:provide` and `settings:read`. The media operation needs
+`settings:read`: its `too_large` check reads `modules.contract_call_max_bytes` with `GET /api/v1/settings`, which
+a module can read only with `settings:read` and an approved `contracts:provide` (docs/api/modules.md, Settings).
+Texting declares `consumes: sms.provider.v1` and requests `contracts:call`. The admin approves both and links
+texting to each provider. Calls follow the broker rules in [the README](README.md). Texting lists its linked
+providers with `GET /api/v1/modules/contracts/sms.provider.v1/providers` and names the one its provider
+setting picks in `X-Togavsu-Contract-Provider` on every call, except media and media_filed, which go to the
+provider that sent the `media_ref`.
 
 ## Operations the provider serves
 
@@ -30,9 +32,9 @@ rules in [the README](README.md). Texting lists its linked providers with
   message.status event with status `failed`, not as an error, and the provider doesn't send it again.
 - **media** `{ "media_ref": "..." }` returns `{ "content_type": "...", "bytes_base64": "..." }`. Errors add
   `too_large` and `expired`. `too_large` means the encoded answer would be over the core's
-  modules.contract_call_max_bytes setting: the provider compares the size of the whole answer body it would send
-  (the base64 bytes plus the JSON envelope around them) with that setting, not the file's raw size, because base64
-  makes the bytes about 4/3 larger. `expired` means the provider no longer holds the file.
+  modules.contract_call_max_bytes setting, which the provider reads with `settings:read` (see Setup): the
+  provider compares the size of the whole answer body it would send (the base64 bytes plus the JSON envelope
+  around them) with that setting, not the file's raw size, because base64 makes the bytes about 4/3 larger. `expired` means the provider no longer holds the file.
 - **media_filed** `{ "media_ref": "..." }` returns `{}`. Texting calls it for a `media_ref` only after it has
   saved that file's bytes: filed as a core file on the conversation's matter, or held in its own staging until the
   conversation is linked (PRD 8.9). It is idempotent: an unknown, already confirmed or already deleted

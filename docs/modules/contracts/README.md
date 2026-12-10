@@ -83,7 +83,8 @@ repository). A contract below can't loosen them, except where the Exceptions lis
   context token, API key, signed URL or provider credential. The only credentials on the wire are the
   consumer's and provider's own bearers to the core, the core-made `X-Togavsu-Context-Token`, and the signature
   headers above; none of them is stored, logged or repeated in a body. Bytes move only as core files or through
-  a contract fetch operation.
+  a contract fetch operation. A signing link is no exception: sms.send.v1 sends it by `link_kind`, like an
+  invoice or plan link, and no body carries a DocuSeal signing address.
 - **Versioning.** A breaking change is a new name (`.v2`). Adding an optional field inside `input`, `result` or
   `data` is not breaking; a side ignores fields it doesn't know there.
 - **Test fixture.** Each module tests every contract it uses against a test fixture module built in its own test
