@@ -112,7 +112,7 @@ func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	f := EventFilter{MatterID: domain.ID(q.Get("matter_id")), UserID: domain.ID(q.Get("user_id")), Kind: q.Get("kind")}
+	f := EventFilter{MatterID: domain.ID(q.Get("matter_id")), UserID: domain.ID(q.Get("user_id")), Kind: q.Get("kind"), Origin: q.Get("origin")}
 	if v := q.Get("from_time"); v != "" {
 		if f.From, err = parseInstant("from_time", v); err != nil {
 			writeErr(w, err)

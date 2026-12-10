@@ -48,6 +48,17 @@ func (s *Service) OpenShared(ctx context.Context, p domain.Principal, id domain.
 	return &Download{Name: f.Name, MediaType: v.MediaType, Size: v.SizeBytes, SHA256: v.SHA256, Body: body}, nil
 }
 
+// StatShared reports the current version's name, media type, size and SHA-256 for a
+// share link made by p, with the same checks as OpenShared. It opens nothing and logs
+// no download, so a HEAD request doesn't count as the link's use.
+func (s *Service) StatShared(ctx context.Context, p domain.Principal, id domain.ID) (Download, error) {
+	f, v, err := s.shareable(ctx, p, id)
+	if err != nil {
+		return Download{}, err
+	}
+	return Download{Name: f.Name, MediaType: v.MediaType, Size: v.SizeBytes, SHA256: v.SHA256}, nil
+}
+
 func (s *Service) shareable(ctx context.Context, p domain.Principal, id domain.ID) (fileRow, domain.FileVersion, error) {
 	f, err := s.loadFile(ctx, id)
 	if err != nil {

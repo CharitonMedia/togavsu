@@ -6,9 +6,12 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -240,5 +243,143 @@ func TestCU305FileShareLink(t *testing.T) {
 		if inMade != 1 {
 			t.Fatalf("a share link secret is in %d creating responses, want exactly 1", inMade)
 		}
+	}
+}
+
+// TestCU305ShareLinkServesLikeADownload is CU3-05 (CORE-44) for how a share link hands
+// out the file. An HTML or SVG file goes out as an attachment in a sandbox with nosniff,
+// the same as the signed-in download, so script in it never runs as the firm's origin; a
+// plain preview type opens inline. A HEAD request, which a texting provider often sends
+// before it fetches a picture, gets the same headers and no body and leaves the link
+// unused. A stored file that fails its SHA-256 check never arrives as a clean transfer.
+func TestCU305ShareLinkServesLikeADownload(t *testing.T) {
+	var dataDir string
+	d := newDocs(t, func(c *Config) { dataDir = c.DataDir })
+	matter, _ := d.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
+
+	link := func(fileID string) string {
+		t.Helper()
+		u, err := url.Parse(str(t, d.atty.must(http.StatusOK, "GET", "/api/v1/files/"+fileID+"/share-link", nil).json, "url"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.Path
+	}
+	type answer struct {
+		code    int
+		header  http.Header
+		body    []byte
+		readErr error
+	}
+	fetch := func(method, path string) answer {
+		t.Helper()
+		req, err := http.NewRequest(method, d.srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return answer{readErr: err}
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		return answer{code: res.StatusCode, header: res.Header, body: b, readErr: err}
+	}
+	const sandbox = "sandbox; default-src 'none'"
+	headersOK := func(t *testing.T, what string, a answer, media string, size int, inline bool) {
+		t.Helper()
+		h := a.header
+		if h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: nosniff %q cache %q", what, h.Get("X-Content-Type-Options"), h.Get("Cache-Control"))
+		}
+		if !strings.HasPrefix(h.Get("Content-Type"), media) || h.Get("Content-Length") != fmt.Sprint(size) {
+			t.Errorf("%s: type %q length %q", what, h.Get("Content-Type"), h.Get("Content-Length"))
+		}
+		disp, csp := h.Get("Content-Disposition"), h.Get("Content-Security-Policy")
+		if inline && (!strings.HasPrefix(disp, "inline") || csp != "") {
+			t.Errorf("%s: a plain preview type should open inline with no sandbox: %q %q", what, disp, csp)
+		}
+		if !inline && (!strings.HasPrefix(disp, "attachment") || csp != sandbox) {
+			t.Errorf("%s: should be a sandboxed attachment: %q %q", what, disp, csp)
+		}
+	}
+
+	for _, c := range []struct {
+		name, media string
+		body        []byte
+		inline      bool
+	}{
+		{"notice.html", "text/html", []byte("<html><body><script>document.title='x'</script>Synthetic notice</body></html>\n"), false},
+		{"seal.svg", "image/svg+xml", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>document.title='x'</script></svg>` + "\n"), false},
+		{"receipt.txt", "text/plain", []byte("SYNTHETIC RECEIPT FOR AVERY SAMPLE\n"), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fileID := str(t, d.upload(d.atty, matter, c.name, c.media, c.body, nil), "id")
+			path := link(fileID)
+			for i := range 2 {
+				head := fetch(http.MethodHead, path)
+				if head.code != http.StatusOK || len(head.body) != 0 {
+					t.Fatalf("HEAD %d: %d with %d body bytes", i+1, head.code, len(head.body))
+				}
+				headersOK(t, "HEAD", head, c.media, len(c.body), c.inline)
+			}
+			got := fetch(http.MethodGet, path)
+			if got.code != http.StatusOK || got.readErr != nil || !bytes.Equal(got.body, c.body) {
+				t.Fatalf("GET after HEAD: %d %v %q", got.code, got.readErr, got.body)
+			}
+			headersOK(t, "GET", got, c.media, len(c.body), c.inline)
+			for _, m := range []string{http.MethodHead, http.MethodGet} {
+				if a := fetch(m, path); a.code != http.StatusGone {
+					t.Fatalf("%s after use: %d, want 410", m, a.code)
+				}
+			}
+		})
+	}
+	if a := fetch(http.MethodHead, "/share/f/"+strings.Repeat("A", 43)); a.code != http.StatusNotFound {
+		t.Fatalf("HEAD on an unknown link: %d", a.code)
+	}
+
+	// A changed byte in the stored object: the transfer breaks, it never ends clean.
+	// Objects are sealed at rest, so the new object is the file that appears on disk.
+	objects := func() map[string]int64 {
+		out := map[string]int64{}
+		if err := filepath.WalkDir(dataDir, func(p string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return err
+			}
+			info, err := e.Info()
+			if err == nil {
+				out[p] = info.Size()
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := objects()
+	body := []byte("SYNTHETIC INTEGRITY CHECK FOR SAMPLE V. PLACEHOLDER " + strings.Repeat("Z", 40) + "\n")
+	fileID := str(t, d.upload(d.atty, matter, "integrity.txt", "text/plain", body, nil), "id")
+	changed := 0
+	for p, size := range objects() {
+		if _, old := before[p]; old || size < int64(len(body)) {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b[len(b)-1] ^= 0x01
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		changed++
+	}
+	if changed == 0 {
+		t.Fatal("no stored object to change")
+	}
+	a := fetch(http.MethodGet, link(fileID))
+	if a.code == http.StatusOK && a.readErr == nil {
+		t.Fatalf("a file that failed its SHA-256 check came through clean: %q", a.body)
 	}
 }

@@ -62,7 +62,11 @@ func NewLawPay() *LawPay {
 // "refund_fail" or "network" for a refund, "read_network" or "read_404" for a read. A
 // charge with a recurring element also takes "no_recurring_id": the charge completes but
 // 8am returns no recurring charge. The recurring and scheduled calls take "network",
-// "invalid" (422), "not_found" (404) and, for CreateRecurring, "decline".
+// "invalid" (422), "not_found" (404) and, for CreateRecurring, "decline". "network" means
+// 8am never saw the call. "lost" is the other unclear outcome: a write (Charge,
+// CreateRecurring, the updates, the cancels and ScheduleFromCharge) takes effect at 8am,
+// then the answer is lost and the caller gets ErrNetwork. A repeat with the same
+// idempotency key then gets the first answer.
 func (f *LawPay) Script(outcomes ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -100,11 +104,14 @@ func (f *LawPay) Charge(_ context.Context, r adapters.ChargeRequest) (adapters.T
 		tx, _ := res.(adapters.Transaction)
 		return tx, err
 	}
-	switch f.take("decline", "network") {
+	lost := false
+	switch f.take("decline", "network", "lost") {
 	case "decline":
 		return adapters.Transaction{}, &adapters.LawPayError{Message: "The card was declined.", Code: "card_declined", HTTPStatus: http.StatusPaymentRequired}
 	case "network":
 		return adapters.Transaction{}, ErrNetwork
+	case "lost":
+		lost = true
 	}
 	if r.Recurring != nil {
 		if err := f.checkSchedule(r.Recurring.Schedule); err != nil {
@@ -121,6 +128,9 @@ func (f *LawPay) Charge(_ context.Context, r adapters.ChargeRequest) (adapters.T
 	}
 	f.txs[tx.ID] = tx
 	f.remember("Charge", r.IdempotencyKey, r, tx)
+	if lost {
+		return adapters.Transaction{}, ErrNetwork
+	}
 	return tx, nil
 }
 

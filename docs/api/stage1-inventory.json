@@ -79,10 +79,10 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "6247a5c84d2bc929a53cf0961c9b241134e216863ba53ac6bf44473e5110c4eb",
+    "api/openapi/v1/openapi.json": "6ca3e376ea57c990668d75c74e8533d85b9b79318085cd04f9066f1e495bed20",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
-    "api/openapi/v1/mcp-tools.json": "7f3ea629b8c4532a386bd312c14efc64a1c7fef2d68571325d35edca0f583ab4",
-    "docs/api/coverage.md": "7904f2ecad5030ab4fd2d9b9a4a3975c44f889fbae3f3d046ffdb4fe9418172e"
+    "api/openapi/v1/mcp-tools.json": "67638e2403c7701bacf6d3ec96f60e68fbe21db5c9338822a974177c2c3218ad",
+    "docs/api/coverage.md": "9bd19c3ce8cc7389f44196d9857826b526651e44bb2f13c89ca46df3b049f836"
   },
   "intentional_generated_deltas": [
     {
@@ -284,6 +284,13 @@
         "api/openapi/v1/mcp-tools.json"
       ],
       "change": "Setting keys outside updates, backups, and logs match internal/settings/definitions.go, and ModuleManifest and its parts use the field names internal/modules/manifest.go reads. Descriptions drop the notes that named the old keys."
+    },
+    {
+      "id": "trust-check-details",
+      "files": [
+        "api/openapi/v1/openapi.json"
+      ],
+      "change": "Batch 3 PRD 7.3 (TRC-01): TrustEntryWrite gains optional check_number and effective_on (date, default today in the firm's time zone). A withdrawal or refund paid by check needs check_number; a check_number on an entry not paid by check is refused. TrustEntry and its reversal shape gain optional check_number and effective_on, absent on entries made before the details table. PaymentRefundWrite.reference_number describes its use as the refund check's number."
     }
   ],
   "intentional_corrections": [

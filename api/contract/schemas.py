@@ -71,6 +71,7 @@ def _trust_reversal_schema() -> dict:
             "method": _PAY_METHOD,
             "description": {"type": "string"},
             "reverses_entry_id": _uuid("The ledger row this reverses. That row is never edited."),
+            **_trust_check_details(read=True),
             "included": _ref("Included"),
         },
         [
@@ -91,6 +92,36 @@ def _trust_reversal_schema() -> dict:
     )
 
 
+def _trust_check_details(*, read: bool) -> dict:
+    """Check number and effective date from trust_ledger_details (batch 3 PRD 7.3, TRC-01)."""
+    if read:
+        return {
+            "check_number": {
+                "type": "string",
+                "description": "The check's number. Absent when the entry has none.",
+            },
+            "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded.",
+            },
+        }
+    return {
+        "check_number": {
+            "type": "string",
+            "description": (
+                "The check's number. Required on a withdrawal or refund paid by check, allowed on other entries paid by check, "
+                "and refused when method isn't check."
+            ),
+        },
+        "effective_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone.",
+        },
+    }
+
+
 def _trust_entry_schema(*, read: bool, adjustment: bool) -> dict:
     non_adjust = ["deposit", "withdrawal", "transfer_to_operating", "refund"]
     properties = {
@@ -100,6 +131,7 @@ def _trust_entry_schema(*, read: bool, adjustment: bool) -> dict:
         "method": _PAY_METHOD,
         "description": {"type": "string", "minLength": 1} if not read else {"type": "string"},
         "reverses_entry_id": _null(_uuid()),
+        **_trust_check_details(read=read),
     }
     required = ["trust_account_id", "client_id", "matter_id", "entry_type", "amount_cents", "method", "description"]
     if adjustment:
@@ -1231,14 +1263,23 @@ SCHEMAS = _register(
             {
                 "amount_cents": _cents(),
                 "reason": {"type": "string", "minLength": 1},
-                "reference_number": {"type": "string"},
+                "reference_number": {
+                    "type": "string",
+                    "description": "For a trust payment made by check, the refund check's number. Completing that refund needs it.",
+                },
                 "status": _enum(["pending", "completed"]),
             },
             ["amount_cents", "reason"],
             "Creates a refund on a completed payment. status defaults to pending. Zero or more than the remaining amount is refund_exceeds_payment.",
         ),
         "PaymentRefundStatusWrite": _obj(
-            {"status": _enum(["pending", "completed", "failed"])},
+            {
+                "status": _enum(["pending", "completed", "failed"]),
+                "reference_number": {
+                    "type": "string",
+                    "description": "Sent only with status completed. For a trust payment made by check, the refund check's number; it replaces the number the refund was created with. Completing that refund needs a number here or on the refund.",
+                },
+            },
             ["status"],
             "Pending may become completed or failed. The same status is idempotent. A refund_authorization grant may replace the viewer.",
         ),
@@ -1670,6 +1711,9 @@ SCHEMAS = _register(
                 "travel_minutes": {"type": "integer", "minimum": 0},
                 "notes": {"type": "string"},
                 "attendee_user_ids": _arr(_uuid()),
+                "origin": _enum(["togavsu", "external"], "togavsu for an event made in Togavsu. external for an event that came in from an outside calendar and isn't linked to a matter yet."),
+                "external_owner_user_id": _null(_uuid("User whose own outside calendar the event came from. Null for a Togavsu event or one from the firm calendar.")),
+                "external_busy_only": {"type": "boolean", "description": "True when the event came from a user's own outside calendar. Anyone but its owner reads it as Busy with no location or notes."},
                 "included": _ref("Included"),
             },
             ["title", "kind", "starts_at", "ends_at", "all_day", "attendee_user_ids"],
@@ -1762,6 +1806,104 @@ SCHEMAS = _register(
         ),
         "IcalFeedCreated": _obj({"feed": _ref("IcalFeed"), "url": {"type": "string"}}, ["feed", "url"]),
         "IcalFeedWrite": _obj({"owner_user_id": _null(_uuid())}, description="Null owner creates the firm feed. A user id creates that user's feed."),
+        "CalendarAccount": _obj(
+            {
+                "id": _uuid(),
+                "provider": _enum(["google", "microsoft"]),
+                "label": {"type": "string"},
+                "status": _enum(["not_tested", "ok", "error"], "Result of the last test or sync on this account."),
+                "last_error": {"type": "string", "description": "The last provider error in plain words, or empty."},
+                "service_account_email": {"type": "string", "description": "Google service account email to share calendars with. Empty for Microsoft."},
+                "tenant_id": {"type": "string", "description": "Microsoft tenant id. Empty for Google."},
+                "client_id": {"type": "string", "description": "Microsoft client id. Empty for Google."},
+                "delegated_admin": {"type": "string", "description": "Google Workspace admin email for domain-wide delegation, or empty."},
+                "secret_set": {"type": "boolean", "description": "True when a key or client secret is stored. The secret itself is never returned."},
+                "created_at": _null(_dt()),
+            },
+            ["id", "provider", "label", "status", "last_error", "service_account_email", "tenant_id", "client_id", "delegated_admin", "secret_set", "created_at"],
+            "A connected Google or Microsoft 365 account for calendar sync. It never contains the service account key or client secret.",
+        ),
+        "CalendarAccountWrite": _obj(
+            {
+                "provider": _enum(["google", "microsoft"]),
+                "label": {"type": "string"},
+                "secret": {"type": "string", "writeOnly": True, "description": "Google service account JSON key or Microsoft client secret. Stored sealed and never returned. Empty keeps the stored one."},
+                "delegated_admin": {"type": "string", "description": "Google Workspace admin email for domain-wide delegation. Optional."},
+                "tenant_id": {"type": "string", "description": "Microsoft tenant id."},
+                "client_id": {"type": "string", "description": "Microsoft client id."},
+            },
+            ["provider"],
+            "Connects the account for a provider, or changes the one already connected for it.",
+        ),
+        "CalendarAccountList": _obj({"data": _arr(_ref("CalendarAccount")), "page": _ref("Page")}, ["data"], "Every CalendarAccount row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
+        "CalendarLink": _obj(
+            {
+                "id": _uuid(),
+                "account_id": _uuid(),
+                "owner_user_id": _null(_uuid("User whose calendar this is. Null is the firm calendar.")),
+                "calendar_id": {"type": "string", "description": "The outside calendar id. Empty is the user's own primary calendar at their Togavsu email."},
+                "last_sync_at": _null(_dt()),
+                "last_error": {"type": "string", "description": "The last sync error in plain words, or empty."},
+                "push_active": {"type": "boolean", "description": "True while the provider sends change notices for this calendar."},
+                "push_expires_at": _null(_dt()),
+                "failed_changes": {"type": "integer", "minimum": 0, "description": "Changes this calendar kept refusing until calendar.sync_retry_limit tries ran out, so they were marked failed. Other changes still go out. syncCalendarLink tries them again."},
+                "created_at": _null(_dt()),
+            },
+            ["id", "account_id", "owner_user_id", "calendar_id", "last_sync_at", "last_error", "push_active", "push_expires_at", "failed_changes", "created_at"],
+            "One outside calendar linked to the firm calendar or to a user.",
+        ),
+        "CalendarLinkWrite": _obj(
+            {
+                "account_id": _uuid(),
+                "owner_user_id": _null(_uuid("User whose calendar this is. Null or omitted is the firm calendar.")),
+                "calendar_id": {"type": "string", "description": "The outside calendar id. Empty uses the user's own primary calendar at their Togavsu email, which needs Google domain-wide delegation or Microsoft. A user who isn't an admin may give only a calendar of their own: their Togavsu email, a Microsoft calendar in their own mailbox, or one the provider names them the owner of."},
+            },
+            ["account_id"],
+            "Links an outside calendar to the firm calendar or to a user.",
+        ),
+        "CalendarLinkList": _obj({"data": _arr(_ref("CalendarLink")), "page": _ref("Page")}, ["data"], "Every CalendarLink row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
+        "CalendarSyncResult": _obj(
+            {
+                "added": {"type": "integer", "minimum": 0},
+                "changed": {"type": "integer", "minimum": 0},
+                "removed": {"type": "integer", "minimum": 0},
+                "put_back": {"type": "integer", "minimum": 0, "description": "Protected events deleted outside and written back out."},
+                "outside_window": {"type": "integer", "minimum": 0, "description": "Outside events skipped because they fall outside calendar.sync_window_days."},
+                "sent": {"type": "integer", "minimum": 0},
+                "unchanged": {"type": "integer", "minimum": 0},
+            },
+            ["added", "changed", "removed", "put_back", "outside_window", "sent", "unchanged"],
+            "Counts from one sync of a linked calendar.",
+        ),
+        "CalendarLinkTestResult": _obj(
+            {"ok": {"type": "boolean"}, "message": {"type": "string", "description": "What happened, in plain words."}},
+            ["ok", "message"],
+            "Result of reading one event and writing and deleting one test event.",
+        ),
+        "CalendarEventLinkMatter": _obj(
+            {
+                "matter_id": _uuid(),
+                "kind": _enum(["court_date", "client_meeting", "deadline", "block", "other"]),
+            },
+            ["matter_id", "kind"],
+            "Links an outside event to a matter and gives it a kind.",
+        ),
+        "DeletedCalendarEvent": _obj(
+            {
+                "calendar_event_id": _uuid(),
+                "title": {"type": "string"},
+                "kind": _enum(["court_date", "client_meeting", "deadline", "block", "other"]),
+                "matter_id": _null(_uuid()),
+                "starts_at": _dt(),
+                "ends_at": _dt(),
+                "all_day": {"type": "boolean"},
+                "summary": {"type": "string", "description": "Who deleted it and where, in plain words."},
+                "deleted_at": _dt(),
+            },
+            ["calendar_event_id", "title", "kind", "matter_id", "starts_at", "ends_at", "all_day", "summary", "deleted_at"],
+            "An event deleted in an outside calendar that the caller may restore.",
+        ),
+        "DeletedCalendarEventList": _obj({"data": _arr(_ref("DeletedCalendarEvent")), "page": _ref("Page")}, ["data"], "Every DeletedCalendarEvent row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
         "File": _meta(
             {
                 "name": {"type": "string", "description": "The file's only name. The extension is part of the name."},
@@ -4351,6 +4493,7 @@ QUERY = {
         },
         "description": "Up to 100 user ids. When set, only those users are returned.",
     },
+    "origin": _query("origin", _enum(["togavsu", "external"]), "Event origin filter. external returns events that came in from an outside calendar."),
     "view": _query("view", _enum(["day", "week", "month", "busy", "occupancy"]), "Calendar view. busy returns occupancy only, across matter walls. It requires user_id, from_time, and to_time and refuses the matter_id and kind filters."),
     "disposition": _query("disposition", _enum(["inline", "attachment"]), "Download disposition."),
     "confirm": _query("confirm", {"type": "boolean"}, "Must be true to download a quarantined version."),

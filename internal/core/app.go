@@ -26,6 +26,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
+	"github.com/CharitonMedia/togavsu/internal/calsync"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
@@ -99,6 +100,10 @@ type Config struct {
 	ModuleBackups modules.Backups
 	// HelpFiles overrides the files service behind help images and videos (tests).
 	HelpFiles help.Files
+	// CalendarProviders signs in to each outside calendar service by name
+	// (calsync.ProviderGoogle, calsync.ProviderMicrosoft) for two-way calendar sync.
+	// Tests give the in-memory fake; nil connects none.
+	CalendarProviders map[string]calsync.Connector
 }
 
 // App is one running core.
@@ -117,7 +122,9 @@ type App struct {
 	Trust    *trust.Service
 	Billing  *billing.Service
 	// Calendar, Files, Editor and DocTender are the phase 4 services (documents.go).
-	Calendar  *calendar.Service
+	Calendar *calendar.Service
+	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
+	CalSync   *calsync.Engine
 	Files     *files.Service
 	Editor    *editor.Service
 	DocTender *doctender.Service
@@ -400,11 +407,14 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	host, _ := os.Hostname()
 	if err := openDocuments(ctx, docs, pool, aud, reg, store, app.Practice, users, cfg.Domain,
-		documentsConfig{DocTenderAdapters: cfg.DocTenderAdapters, DocumentConverter: cfg.DocumentConverter, DataDir: dataDir, WordcraftCLI: cli, EditorDist: dist, ProviderURLs: cfg.ProviderURLs, Worker: "core-" + host},
+		documentsConfig{DocTenderAdapters: cfg.DocTenderAdapters, DocumentConverter: cfg.DocumentConverter, DataDir: dataDir, WordcraftCLI: cli, EditorDist: dist, ProviderURLs: cfg.ProviderURLs, Worker: "core-" + host,
+			CalendarProviders: cfg.CalendarProviders},
 		app.principal, now); err != nil {
 		return fail(err)
 	}
 	app.Calendar, app.Files, app.Editor, app.DocTender = docs.Calendar, docs.Files, docs.Editor, docs.DocTender
+	app.CalSync = docs.CalSync
+	docs.calSyncH.Idem = app.calSyncIdem
 	// First match wins: trust and billing own their reports ahead of practice's mirrored
 	// ones, the editor's pages go before files', and practice answers the rest.
 	handlers := []http.Handler{fin.trustH, fin.billH}

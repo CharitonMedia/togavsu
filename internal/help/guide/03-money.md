@@ -102,6 +102,8 @@ Money > Payments lists payments you can see. Each row shows the date received, m
 
 A reversal undoes a payment and keeps its row, with the status changed to reversed. No screen in Togavsu has a button for it. An attorney or admin reverses a payment through the API and has to give a reason. Refund a card payment made through LawPay in the LawPay console.
 
+Refunds also go through the API. A refund on a trust payment made by check needs the refund check's number as its reference number. Give it when you create the refund, or when you mark a pending refund completed.
+
 ## Invoice autopay {#billing-autopay}
 <!-- path: /billing/autopay | where: Money > Payments > Invoice autopay | keywords: autopay, automatic payment, scheduled charge, autopay limit, turn off autopay, over the limit -->
 A client turns on autopay when they make a trust deposit in the portal. The pay page has a box to pay the matter's future invoices from the same card or bank account, up to a limit per invoice. The client sets the limit and sees the words they agree to. Togavsu keeps a copy of those words, the time, the address they paid from, and the LawPay charge. It never keeps the card or bank number.
@@ -139,6 +141,8 @@ The trust ledger lists every trust entry, newest first. No entry is ever edited 
 
 To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Staff can post deposits. Withdrawals, transfers to operating, refunds, and adjustments take an attorney or admin. An adjustment also needs a direction, credit or debit.
 
+A withdrawal or refund paid by check needs the check number. A check deposit can have one too, and other methods can't. **Check or slip date** is the date on the check or deposit slip. It starts at today. The ledger and its CSV show both. Entries posted before Togavsu kept check numbers show them blank.
+
 An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the lead attorney.
 
 The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, and Trust notifications.
@@ -167,7 +171,7 @@ When the flat fee reads Ready to apply, attorneys and admins get an Apply flat f
 
 Under Evergreen minimum, type the lowest balance the matter should hold, or 0 for none, and click **Save minimum**. A drop under that amount opens a replenishment request.
 
-Post to this matter takes a deposit, withdrawal, transfer to operating, or refund for this matter alone. The same role rules apply as on the ledger. The Ledger section lists this matter's entries. **Download client ledger CSV** gets a copy.
+Post to this matter takes a deposit, withdrawal, transfer to operating, or refund for this matter alone. The same role and check number rules apply as on the ledger. The Ledger section lists this matter's entries. **Download client ledger CSV** gets a copy.
 
 ## Trust Replenishment {#trust-replenishment}
 <!-- template: trust/replenishment.html | path: /trust/replenishment | where: Money > Trust > Trust Replenishment | keywords: evergreen, request, satisfy, cancel -->

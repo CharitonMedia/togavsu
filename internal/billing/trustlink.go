@@ -75,7 +75,7 @@ func (l *TrustLink) Post(ctx context.Context, p domain.Principal, in TrustPostin
 	}
 	joined := l.joined(ctx)
 	res, err := l.Svc.Post(ctx, p, trust.PostInput{TrustAccountID: in.AccountID, ClientID: in.ClientID, MatterID: in.MatterID,
-		EntryType: in.EntryType, AmountCents: int64(in.AmountCents), Method: in.Method, Description: desc}, "")
+		EntryType: in.EntryType, AmountCents: int64(in.AmountCents), Method: in.Method, Description: desc, CheckNumber: in.CheckNumber}, "")
 	if err != nil {
 		return TrustPosted{}, err
 	}

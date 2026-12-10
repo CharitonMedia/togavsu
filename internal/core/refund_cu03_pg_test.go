@@ -44,7 +44,7 @@ func TestCU03TrustRefundBelowZero(t *testing.T) {
 	payID := str(t, pay.json, "id")
 	x.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{
 		"trust_account_id": x.account, "client_id": clientID, "matter_id": matter,
-		"entry_type": "withdrawal", "amount_cents": 80_00, "method": "check", "description": "draw",
+		"entry_type": "withdrawal", "amount_cents": 80_00, "method": "check", "check_number": "1001", "description": "draw",
 	})
 
 	beforeFlags := x.count(`SELECT COUNT(*) FROM trust_flags`)

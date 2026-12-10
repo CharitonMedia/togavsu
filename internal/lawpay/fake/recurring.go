@@ -255,6 +255,15 @@ func (f *LawPay) apply(rec *recurring, o *adapters.Occurrence, outcome string) {
 	}
 }
 
+// answer returns a write's result, or ErrNetwork when "lost" was scripted: the write took
+// effect at 8am but its answer never reached the caller.
+func answer(r adapters.Recurring, lost bool) (adapters.Recurring, error) {
+	if lost {
+		return adapters.Recurring{}, ErrNetwork
+	}
+	return r, nil
+}
+
 func (f *LawPay) count(call string) {
 	f.RecurringCalls[call]++
 }
@@ -268,7 +277,10 @@ func (f *LawPay) CreateRecurring(_ context.Context, r adapters.RecurringRequest)
 		out, _ := res.(adapters.Recurring)
 		return out, err
 	}
-	switch f.take("network", "invalid", "decline") {
+	lost := false
+	switch f.take("network", "invalid", "decline", "lost") {
+	case "lost":
+		lost = true
 	case "network":
 		return adapters.Recurring{}, ErrNetwork
 	case "invalid":
@@ -282,7 +294,7 @@ func (f *LawPay) CreateRecurring(_ context.Context, r adapters.RecurringRequest)
 	out := f.newRecurring(adapters.Recurring{AccountID: r.AccountID, Description: r.Description, AmountCents: r.AmountCents,
 		MaxOccurrences: r.MaxOccurrences, MaxAmountCents: r.MaxAmountCents, Schedule: r.Schedule}, r.TokenID, false)
 	f.remember("CreateRecurring", r.IdempotencyKey, r, out)
-	return out, nil
+	return answer(out, lost)
 }
 
 // lookup takes a scripted read failure, then finds the charge.
@@ -335,8 +347,12 @@ func (f *LawPay) patch(call, id, key string, req any, change func(*recurring) er
 		out, _ := res.(adapters.Recurring)
 		return out, err
 	}
-	if f.take("invalid") != "" {
+	lost := false
+	switch f.take("invalid", "lost") {
+	case "invalid":
 		return adapters.Recurring{}, f.invalid("The request was invalid.")
+	case "lost":
+		lost = true
 	}
 	rec, err := f.lookup(id)
 	if err != nil {
@@ -346,7 +362,7 @@ func (f *LawPay) patch(call, id, key string, req any, change func(*recurring) er
 		return adapters.Recurring{}, err
 	}
 	f.remember(call, key, req, rec.r)
-	return rec.r, nil
+	return answer(rec.r, lost)
 }
 
 func (f *LawPay) active(rec *recurring) error {
@@ -418,7 +434,10 @@ func (f *LawPay) ScheduleFromCharge(_ context.Context, r adapters.ScheduleReques
 		out, _ := res.(adapters.Recurring)
 		return out, err
 	}
-	switch f.take("network", "invalid", "not_found") {
+	lost := false
+	switch f.take("network", "invalid", "not_found", "lost") {
+	case "lost":
+		lost = true
 	case "network":
 		return adapters.Recurring{}, ErrNetwork
 	case "invalid":
@@ -436,7 +455,7 @@ func (f *LawPay) ScheduleFromCharge(_ context.Context, r adapters.ScheduleReques
 	out := f.newRecurring(adapters.Recurring{AccountID: ch.AccountID, AmountCents: r.AmountCents, MaxOccurrences: r.MaxOccurrences,
 		Schedule: r.Schedule}, f.tokens[r.ChargeID], true)
 	f.remember("ScheduleFromCharge", r.IdempotencyKey, r, out)
-	return out, nil
+	return answer(out, lost)
 }
 
 // GetScheduled reads a charge made by ScheduleFromCharge.
