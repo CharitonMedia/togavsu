@@ -123,7 +123,8 @@ only for the field or rule named. The contract's own file repeats the exception 
 - **payment.plans.v1, No secrets in bodies:** `authorization_url` in the results of create_plan and
   update_method, the address of the provider's own authorization page. No payment token, card number or bank
   account number crosses this contract: the payer enters payment details only on that page, and the provider
-  reports the result in its events.
+  reports the result in its events. Autopay's schedule_invoice names an earlier charge by `source_charge_id`, the
+  processor's own charge id, which is no token or payment method.
 
 ## Contracts
 
@@ -131,4 +132,4 @@ only for the field or rule named. The contract's own file repeats the exception 
 | --- | --- | --- | --- |
 | [sms.provider.v1](sms.provider.v1.md) | phone-zoom, texting-telnyx | texting | many providers per firm |
 | [sms.send.v1](sms.send.v1.md) | texting | any module (lawpay-docuseal in this batch) | one provider per firm |
-| [payment.plans.v1](payment.plans.v1.md) | a processor module used in place of built-in LawPay (none in this batch) | the core's payment plans (no autopay through a processor module in this batch) | one provider per firm |
+| [payment.plans.v1](payment.plans.v1.md) | a processor module used in place of built-in LawPay (none in this batch) | the core's payment plans and invoice autopay | one provider per firm |
