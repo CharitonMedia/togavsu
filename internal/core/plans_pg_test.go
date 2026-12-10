@@ -838,6 +838,11 @@ func TestPLN58PlansNeedAProcessorThatRunsThem(t *testing.T) {
 	}
 	x.approveOnTab("plan-proc-five")
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "plan-proc-five"})
+	// A trust plan on a module deposits to the Togavsu trust account.
+	if r := x.admin.do("POST", "/api/v1/payment-plans", body); r.code != 400 || !strings.Contains(r.body, "Togavsu trust account") {
+		t.Fatalf("module trust plan with no core trust account %d %s", r.code, r.body)
+	}
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.core_trust_account", map[string]any{"value": x.account})
 	if ok, got := x.app.Billing.PlansAvailable(context.Background()); !ok {
 		t.Fatalf("plans with a provider: %q", got)
 	}
