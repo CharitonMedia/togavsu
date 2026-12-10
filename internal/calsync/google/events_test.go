@@ -137,10 +137,178 @@ func TestInsertGetPatchDeleteWithTogavsuID(t *testing.T) {
 		t.Fatalf("get unknown err = %v", err)
 	}
 
-	// CAL-07: a protected event deleted in Google is written back out under the same id.
-	restored, err := e.c.RestoreEvent(ctx, firmCal, made.ID, timed("Hearing: Sample v. Placeholder", start, 60))
-	if err != nil || restored.Cancelled() || restored.ID != made.ID {
+	// CAL-07: a protected event deleted in Google is written back out under the same id,
+	// with the content Togavsu sends and the Togavsu id it carried before the delete.
+	back := timed("Hearing: Sample v. Placeholder", start, 60)
+	back.Description = "Matter 2026-0001"
+	back.Location = "Testcounty Courthouse"
+	restored, err := e.c.RestoreEvent(ctx, firmCal, made.ID, back)
+	if err != nil || restored.Cancelled() || restored.Status != "confirmed" || restored.ID != made.ID {
 		t.Fatalf("restored = %+v %v", restored, err)
+	}
+	if restored.TogavsuID() != "evt-0001" || restored.Summary != back.Summary || restored.Description != back.Description || restored.Location != back.Location {
+		t.Fatalf("restored content = %+v", restored)
+	}
+	if restored.Start.DateTime != start.Format(time.RFC3339) || restored.End.DateTime != start.Add(time.Hour).Format(time.RFC3339) {
+		t.Fatalf("restored times = %+v %+v", restored.Start, restored.End)
+	}
+	if stored, ok := e.fake.Event(firmCal, made.ID); !ok || stored.Status != "confirmed" || stored.Summary != back.Summary || stored.ExtendedProperties.Private[google.TogavsuIDProperty] != "evt-0001" {
+		t.Fatalf("stored after restore = %+v", stored)
+	}
+	if found, err := e.c.FindByTogavsuID(ctx, firmCal, "evt-0001"); err != nil || len(found) != 1 || found[0].ID != made.ID {
+		t.Fatalf("restored event not found by its Togavsu id: %+v %v", found, err)
+	}
+}
+
+// CAL-07: when Google refuses the restore, the caller gets the refusal and the event stays
+// deleted; an id Google no longer has is ErrNotFound and nothing is made in its place.
+func TestRestoreEventFailures(t *testing.T) {
+	e := newEnv(t)
+	ev := timed("Hearing: Sample v. Placeholder", start, 60)
+	ev.ID = google.EventIDFor("evt-0004")
+	ev.SetTogavsuID("evt-0004")
+	made, err := e.c.InsertEvent(ctx, firmCal, ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.fake.RemoveEvent(firmCal, made.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Google turns the patch down for access.
+	e.fake.Fail("events.patch", 403, "requiredAccessLevel", "You need to have writer access to this calendar.")
+	_, err = e.c.RestoreEvent(ctx, firmCal, made.ID, ev)
+	var ge *google.Error
+	if kindOf(t, err) != google.KindForbidden || !errors.As(err, &ge) || ge.Op != "events.patch" || ge.HTTPStatus != 403 || ge.Reason != "requiredAccessLevel" {
+		t.Fatalf("restore 403 err = %+v", err)
+	}
+	if !strings.Contains(err.Error(), saEmail) || !strings.Contains(err.Error(), "Google said: You need to have writer access") {
+		t.Fatalf("restore 403 message = %q", err)
+	}
+	if got, _ := e.fake.Event(firmCal, made.ID); got.Status != "cancelled" {
+		t.Fatalf("refused restore brought the event back: %+v", got)
+	}
+
+	// The same refusal from Google's own access check, on a calendar shared read-only.
+	const docket = "readonly@group.calendar.google.com"
+	e.fake.AddCalendar(docket, "Docket", zone, jordan)
+	e.fake.Share(docket, saEmail, "reader")
+	gone, err := e.fake.PutEvent(docket, fakeTimed("Docket call", start, 30), jordan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.fake.RemoveEvent(docket, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.c.RestoreEvent(ctx, docket, gone.ID, timed("Docket call", start, 30))
+	if kindOf(t, err) != google.KindForbidden || !errors.As(err, &ge) || ge.Reason != "requiredAccessLevel" {
+		t.Fatalf("reader restore err = %+v", err)
+	}
+	if got, _ := e.fake.Event(docket, gone.ID); got.Status != "cancelled" {
+		t.Fatalf("reader restore brought the event back: %+v", got)
+	}
+
+	// An id Google no longer has.
+	_, err = e.c.RestoreEvent(ctx, firmCal, "unknownevent1", ev)
+	if !errors.Is(err, google.ErrNotFound) || !errors.As(err, &ge) || ge.HTTPStatus != 404 || ge.Reason != "notFound" {
+		t.Fatalf("restore unknown err = %+v", err)
+	}
+	if _, ok := e.fake.Event(firmCal, "unknownevent1"); ok {
+		t.Fatal("restore of an unknown id made an event")
+	}
+	if n := e.fake.Count("events.insert"); n != 1 {
+		t.Fatalf("restore fell back to insert: %d inserts", n)
+	}
+}
+
+// GetCalendar answers ErrNotFound for a calendar shared with the account but not yet in its
+// list, one never shared with it, and one that doesn't exist.
+func TestGetCalendarMissingOrNotSharedIsNotFound(t *testing.T) {
+	e := newEnv(t)
+	for name, id := range map[string]string{
+		"shared, not added": firmCal,
+		"not shared":        riley,
+		"no such calendar":  "nosuch@group.calendar.google.com",
+	} {
+		got, err := e.c.GetCalendar(ctx, id)
+		var ge *google.Error
+		if !errors.Is(err, google.ErrNotFound) || !errors.As(err, &ge) || ge.Op != "calendarList.get" || ge.HTTPStatus != 404 || ge.Reason != "notFound" || got.ID != "" {
+			t.Fatalf("%s: got %+v err %+v", name, got, err)
+		}
+		if !strings.Contains(err.Error(), "shared with the service account") {
+			t.Fatalf("%s: message = %q", name, err)
+		}
+	}
+	// Once added, the shared calendar answers.
+	if _, err := e.c.AddCalendar(ctx, firmCal); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.c.GetCalendar(ctx, firmCal); err != nil || got.ID != firmCal || !got.Writable() {
+		t.Fatalf("added calendar = %+v %v", got, err)
+	}
+	// A Google failure reaches the caller as its kind.
+	e.fake.Fail("calendarList.get", 500, "backendError", "Backend Error")
+	if _, err := e.c.GetCalendar(ctx, firmCal); kindOf(t, err) != google.KindServer {
+		t.Fatalf("get 500 err = %v", err)
+	}
+}
+
+// FindByTogavsuID returns the list failure and no events; across pages it gathers every
+// copy, including one that only the second page holds.
+func TestFindByTogavsuIDFailuresAndPages(t *testing.T) {
+	e := newEnv(t)
+	e.fake.Fail("events.list", 500, "backendError", "Backend Error")
+	if found, err := e.c.FindByTogavsuID(ctx, firmCal, "evt-0003"); kindOf(t, err) != google.KindServer || found != nil {
+		t.Fatalf("list 500 = %+v %v", found, err)
+	}
+	e.fake.FailNetwork("events.list")
+	if found, err := e.c.FindByTogavsuID(ctx, firmCal, "evt-0003"); kindOf(t, err) != google.KindNetwork || found != nil {
+		t.Fatalf("list network = %+v %v", found, err)
+	}
+	if found, err := e.c.FindByTogavsuID(ctx, riley, "evt-0003"); !errors.Is(err, google.ErrNotFound) || found != nil {
+		t.Fatalf("unshared calendar = %+v %v", found, err)
+	}
+
+	// A copy that carries the same Togavsu id comes first, then an outside event, then
+	// Togavsu's own insert. One event a page puts Togavsu's copy on the second page.
+	copyEv := fakeTimed("Client meeting (copy)", start, 30)
+	copyEv.ExtendedProperties = &googlefake.ExtendedProperties{Private: map[string]string{google.TogavsuIDProperty: "evt-0003"}}
+	dup, err := e.fake.PutEvent(firmCal, copyEv, jordan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.fake.PutEvent(firmCal, fakeTimed("Lunch", start, 60), jordan); err != nil {
+		t.Fatal(err)
+	}
+	ours := timed("Client meeting", start, 30)
+	ours.ID = google.EventIDFor("evt-0003")
+	ours.SetTogavsuID("evt-0003")
+	if _, err := e.c.InsertEvent(ctx, firmCal, ours); err != nil {
+		t.Fatal(err)
+	}
+	e.fake.SetPageSize(1)
+	before := len(e.fake.Requests())
+	found, err := e.c.FindByTogavsuID(ctx, firmCal, "evt-0003")
+	if err != nil || len(found) != 2 || found[0].ID != dup.ID || found[1].ID != ours.ID {
+		t.Fatalf("found = %+v %v", found, err)
+	}
+	for _, ev := range found {
+		if ev.TogavsuID() != "evt-0003" {
+			t.Fatalf("found an event without the id: %+v", ev)
+		}
+	}
+	var lists, paged int
+	for _, r := range e.fake.Requests()[before:] {
+		if r.Op != "events.list" {
+			continue
+		}
+		lists++
+		if r.Query.Get("pageToken") != "" {
+			paged++
+		}
+	}
+	if lists != 2 || paged != 1 {
+		t.Fatalf("lists=%d paged=%d", lists, paged)
 	}
 }
 
@@ -579,6 +747,104 @@ func TestCAL11SeriesKeepsLocalTimeAcrossDaylightSaving(t *testing.T) {
 		}
 		if local := at.In(loc); local.Hour() != 9 || local.Weekday() != time.Monday || !local.Equal(time.Date(2027, 3, 1+7*i, 9, 0, 0, 0, loc)) {
 			t.Fatalf("instance %d starts %v, want 9:00 Monday local", i, local)
+		}
+	}
+}
+
+// listSeries lists a recurring series made in Google, as its single instances in local time.
+func listSeries(t *testing.T, e *env, first time.Time, rrule string, tmin, tmax time.Time) []time.Time {
+	t.Helper()
+	ev := fakeTimed("Series", first, 30)
+	ev.Start.TimeZone, ev.End.TimeZone = zone, zone
+	ev.Recurrence = []string{rrule}
+	if _, err := e.fake.PutEvent(firmCal, ev, jordan); err != nil {
+		t.Fatal(err)
+	}
+	page, err := e.c.ListEvents(ctx, firmCal, google.ListOptions{SingleEvents: true, TimeMin: tmin, TimeMax: tmax})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []time.Time
+	for _, inst := range page.Events {
+		at, err := inst.Start.Time()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, at.In(first.Location()))
+	}
+	return out
+}
+
+func sameTimes(t *testing.T, got []time.Time, want ...time.Time) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if !got[i].Equal(want[i]) {
+			t.Fatalf("instance %d = %v, want %v (all %v)", i, got[i], want[i], got)
+		}
+	}
+}
+
+// CAL-11: a monthly series on the 31st skips the months without one, as RFC 5545 and
+// Google do, instead of moving to the start of the next month. COUNT counts only the
+// instances that happen, UNTIL still bounds the series, and a window that starts later
+// lists the same dates.
+func TestCAL11MonthlySeriesSkipsMonthsWithoutTheDay(t *testing.T) {
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := func(m time.Month, d int) time.Time { return time.Date(2027, m, d, 9, 0, 0, 0, loc) }
+	first := day(time.January, 31)
+	tmin, tmax := first.AddDate(0, 0, -1), first.AddDate(1, 0, 0)
+
+	sameTimes(t, listSeries(t, newEnv(t), first, "RRULE:FREQ=MONTHLY;COUNT=4", tmin, tmax),
+		day(time.January, 31), day(time.March, 31), day(time.May, 31), day(time.July, 31))
+	sameTimes(t, listSeries(t, newEnv(t), first, "RRULE:FREQ=MONTHLY;UNTIL=20270601T000000Z", tmin, tmax),
+		day(time.January, 31), day(time.March, 31), day(time.May, 31))
+	sameTimes(t, listSeries(t, newEnv(t), first, "RRULE:FREQ=MONTHLY", day(time.April, 1), day(time.September, 1)),
+		day(time.May, 31), day(time.July, 31), day(time.August, 31))
+}
+
+// CAL-11: a monthly series on the 30th skips February and nothing else.
+func TestCAL11MonthlySeriesOnThe30thSkipsFebruary(t *testing.T) {
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := func(m time.Month, d int) time.Time { return time.Date(2027, m, d, 9, 0, 0, 0, loc) }
+	first := day(time.January, 30)
+	sameTimes(t, listSeries(t, newEnv(t), first, "RRULE:FREQ=MONTHLY;COUNT=4", first.AddDate(0, 0, -1), first.AddDate(1, 0, 0)),
+		day(time.January, 30), day(time.March, 30), day(time.April, 30), day(time.May, 30))
+}
+
+// CAL-11: a daily 02:30 series keeps 02:30 local after clocks spring forward. On the day
+// itself 02:30 doesn't exist; the fake lists Go's normalization of it (see the fake's
+// rule.nth), and the day after is 02:30 again rather than carrying a shift forward.
+func TestCAL11DailySeriesKeeps0230AfterSpringForward(t *testing.T) {
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := time.Date(2027, 3, 12, 2, 30, 0, 0, loc) // DST starts 2027-03-14 at 02:00
+	got := listSeries(t, newEnv(t), first, "RRULE:FREQ=DAILY;COUNT=5", first.AddDate(0, 0, -1), first.AddDate(0, 1, 0))
+	sameTimes(t, got,
+		time.Date(2027, 3, 12, 2, 30, 0, 0, loc),
+		time.Date(2027, 3, 13, 2, 30, 0, 0, loc),
+		time.Date(2027, 3, 14, 2, 30, 0, 0, loc), // Go's normalization of a time in the gap
+		time.Date(2027, 3, 15, 2, 30, 0, 0, loc),
+		time.Date(2027, 3, 16, 2, 30, 0, 0, loc))
+	for i, at := range got {
+		if i == 2 {
+			if at.Day() != 14 || at.Hour() == 2 {
+				t.Fatalf("spring-forward instance at %v", at)
+			}
+			continue
+		}
+		if at.Hour() != 2 || at.Minute() != 30 {
+			t.Fatalf("instance %d at %v, want 02:30 local", i, at)
 		}
 	}
 }

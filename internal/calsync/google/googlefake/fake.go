@@ -1191,15 +1191,27 @@ func (s *Server) expand(c *calendar, ev Event, single bool, timeMin, timeMax tim
 	}
 	length := end.Sub(start)
 	var out []Event
-	for i, at := zero, start; ; i++ {
+	// n counts the series' real instances, listed or not, for COUNT. Candidates the rule
+	// skips (a month without the start's day) don't count, as RFC 5545 says.
+	n := zero
+	for i := zero; ; i++ {
+		at := rule.nth(start, i)
 		// ponytail: ceiling: with no timeMax (an incremental list, or a list with no window)
 		// an open-ended series stops after instanceCap instances listed; Google's reference
 		// gives no stopping point for that case. Upgrade path: match Google's own limit once
 		// it is measured. trigger: a sync test needs an open-ended series listed without
 		// timeMax past instanceCap instances.
-		if (rule.count > zero && i >= rule.count) || (!rule.until.IsZero() && at.After(rule.until)) || (!timeMax.IsZero() && !at.Before(timeMax)) || (timeMax.IsZero() && len(out) >= instanceCap) {
+		if (rule.count > zero && n >= rule.count) || (!rule.until.IsZero() && at.After(rule.until)) || (!timeMax.IsZero() && !at.Before(timeMax)) || (timeMax.IsZero() && len(out) >= instanceCap) {
 			break
 		}
+		// A monthly candidate that Go carried into the next month (the 31st in a 30-day
+		// month, the 29th to 31st in February) is a date that doesn't exist: RFC 5545 and
+		// Google skip it rather than move it. A carried candidate is never earlier than the
+		// real instances after it, so the bounds above still stop at the right place.
+		if rule.freq == "MONTHLY" && at.Day() != start.Day() {
+			continue
+		}
+		n++
 		if overlaps(at, at.Add(length), timeMin, timeMax) {
 			inst := ev
 			inst.ID = ev.ID + "_" + at.UTC().Format("20060102T150405Z")
@@ -1212,7 +1224,6 @@ func (s *Server) expand(c *calendar, ev Event, single bool, timeMin, timeMax tim
 			}
 			out = append(out, inst)
 		}
-		at = rule.next(at)
 	}
 	return out
 }
@@ -1291,16 +1302,25 @@ func parseRule(lines []string) (rule, error) {
 	return r, nil
 }
 
-// next is the following start. Days and weeks are calendar days in t's zone, so a series
-// keeps its wall-clock time across a daylight saving change, as Google expands it.
-func (r rule) next(t time.Time) time.Time {
+// nth is the i-th candidate start, counted from the series start rather than stepped from
+// the one before, so a skipped or shifted candidate never moves the ones after it. Days,
+// weeks and months are calendar steps in start's zone, so a series keeps its wall-clock
+// time across a daylight saving change, as Google expands it. A candidate that falls in a
+// spring-forward gap (02:30 on the day clocks jump from 02:00 to 03:00) is a choice the
+// fake makes: it keeps the instance at Go's normalization of that local time (in
+// America/Chicago, 01:30 standard time, which is 02:30 read with the offset after the
+// gap), and the next day is 02:30 again. RFC 5545 reads a nonexistent local time with the
+// offset before the gap (03:30), and its recurrence rule section drops such an instance;
+// the fake's reference notes don't say what Google does, so a test should not depend on
+// that one instance.
+func (r rule) nth(start time.Time, i int) time.Time {
 	switch r.freq {
 	case "WEEKLY":
-		return t.AddDate(zero, zero, r.interval*daysPerWeek)
+		return start.AddDate(zero, zero, i*r.interval*daysPerWeek)
 	case "MONTHLY":
-		return t.AddDate(zero, r.interval, zero)
+		return start.AddDate(zero, i*r.interval, zero)
 	default:
-		return t.AddDate(zero, zero, r.interval)
+		return start.AddDate(zero, zero, i*r.interval)
 	}
 }
 
