@@ -50,6 +50,13 @@ func backupsAdminApp(t *testing.T) (*App, *fakeSupervisor, chan bool, *client, *
 		forced <- body["force"]
 		writeJSON(w, http.StatusOK, map[string]any{"status": "current"})
 	}))
+	outer.HandleFunc("GET /v1/restores", auth(func(w http.ResponseWriter, _ *http.Request) {
+		// Two restores, newest first, as the supervisor lists them.
+		writeJSON(w, http.StatusOK, map[string]any{"restores": []any{
+			map[string]any{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": "20261112T090000Z-0123456789abcdef", "status": "completed", "started": "2026-11-12T09:02:00Z"},
+			map[string]any{"id": "restore-20261105T080000Z-00000000000000aa", "backup_id": "20261104T020000Z-00000000000000aa", "status": "failed", "error": "files_not_restored", "started": "2026-11-05T08:00:00Z"},
+		}})
+	}))
 	supSrv := httptest.NewServer(outer)
 	t.Cleanup(supSrv.Close)
 	dsn := testDSN(t)
@@ -120,6 +127,10 @@ func TestBackupsAndUpdatesTabs(t *testing.T) {
 	const held = "20261112T090000Z-0123456789abcdef"
 
 	page := admin.must(http.StatusOK, "GET", "/admin?tab=backups", nil).body
+	newer, older := strings.Index(page, `id="restore-restore-20261112T090200Z`), strings.Index(page, `id="restore-restore-20261105T080000Z`)
+	if newer < 0 || older < 0 || newer > older {
+		t.Fatalf("Past restores is not newest first: newer at %d, older at %d", newer, older)
+	}
 	for _, want := range []string{"Back up now", "/api/v1/backups/" + held + "/download", "Backup destinations", "Restore a backup",
 		`action="/admin/backups/restore"`, `enctype="multipart/form-data"`, `name="passphrase"`, `name="confirm"`} {
 		if !strings.Contains(page, want) {

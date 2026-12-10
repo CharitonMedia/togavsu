@@ -200,8 +200,7 @@ func (a *backupsAdmin) Backups(r *http.Request, p domain.Principal) (*dashboard.
 	} else if msg != "" && v.Error == "" {
 		v.Error = msg
 	}
-	for i := len(restores.Data) - 1; i >= 0; i-- {
-		rs := restores.Data[i]
+	for _, rs := range restores.Data { // the API lists them newest first
 		row := dashboard.RestoreRow{ID: rs.ID, CreatedAt: parseTime(rs.CreatedAt), Status: rs.Status, Error: rs.Error, Reenter: rs.Reenter, ModuleData: rs.ModuleData}
 		if rs.BackupID != nil {
 			row.BackupID = *rs.BackupID
