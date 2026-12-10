@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -599,7 +600,7 @@ func TestPLN07FailedInstallment(t *testing.T) {
 	page := c.must(200, "GET", "/portal/plans/"+id+"/method", nil)
 	v := planPageForms(t, page.body, "/portal/plans/"+id+"/method")[0]
 	v.Set("token_id", "tok_test_card_new")
-	if r := planSubmit(c, "/portal/plans/"+id+"/method", v); r.code != 200 || !strings.Contains(r.body, "card is changed") {
+	if r := planSubmit(c, "/portal/plans/"+id+"/method", v); r.code != 200 || !strings.Contains(r.body, "card or bank account is changed") {
 		t.Fatalf("method %d %s", r.code, r.body)
 	}
 	if g.RecurringToken(rec) != "tok_test_card_new" || planEvents(f, "payment_plan.method_changed", id) != 1 {
@@ -1239,5 +1240,227 @@ func TestPLNInstallmentIDsPerProcessor(t *testing.T) {
 	}
 	if len(seen) != 3 {
 		t.Fatalf("events from %v; want LawPay and both modules", seen)
+	}
+}
+
+// TestPLN08CancelRecordsChargesSinceLastRead: LawPay charges an installment after
+// Togavsu's last read, and the plan is cancelled before the next poll. A cancelled plan is
+// never read again, so the cancel reads LawPay once LawPay confirms it and records that
+// installment, its payment and its trust deposit before marking the plan cancelled.
+func TestPLN08CancelRecordsChargesSinceLastRead(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+	id := authorized(t, f, c, matter, map[string]any{"interval": "week", "installment_count": 3, "total_cents": 90000})
+	// LawPay charges the first installment; Togavsu hasn't read it yet.
+	g.AdvanceDays(2)
+	if f.count(`SELECT count(*) FROM core.payment_plan_occurrences WHERE plan_id=$1`, id) != 0 {
+		t.Fatal("the installment was read before the cancel")
+	}
+	got := f.staff.must(200, "POST", "/api/v1/payment-plans/"+id+"/cancel", nil).json
+	if got["status"] != "cancelled" || g.RecurringCalls["CancelRecurring"] != 1 {
+		t.Fatalf("after cancel %v", got)
+	}
+	if num(t, got, "paid_cents") != 30000 || f.count(`SELECT count(*) FROM core.payment_plan_occurrences WHERE plan_id=$1 AND status='paid' AND lawpay_transaction_id<>''`, id) != 1 {
+		t.Fatalf("the installment LawPay charged before the cancel wasn't recorded: %v", got)
+	}
+	if f.count(`SELECT count(*) FROM core.payments WHERE matter_id=$1 AND source='lawpay' AND amount_cents=30000 AND trust_entry_id IS NOT NULL`, matter) != 1 {
+		t.Fatal("the installment isn't a trust deposit on the ledger")
+	}
+	if planEvents(f, "payments.plan_occurrence_paid", f.firstOccurrence(id)) != 1 || planEvents(f, "payments.plan_cancelled", id) != 1 {
+		t.Fatal("plan events")
+	}
+
+	// A read that fails after LawPay cancels leaves the plan running in Togavsu; the cancel
+	// again records the installment and then marks the plan cancelled.
+	id2 := authorized(t, f, c, matter, map[string]any{"interval": "week", "installment_count": 3, "total_cents": 90000, "first_on": planDay(4)})
+	g.AdvanceDays(3)
+	g.Script("list_network")
+	before := g.RecurringCalls["CancelRecurring"]
+	if r := f.staff.do("POST", "/api/v1/payment-plans/"+id2+"/cancel", nil); r.code < 400 || r.json["code"] != "cancel_not_recorded" {
+		t.Fatalf("cancel with a failed read: %d %s", r.code, r.body)
+	}
+	if got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id2, nil).json; got["status"] != "active" {
+		t.Fatalf("plan after a failed read %v", got)
+	}
+	got = f.staff.must(200, "POST", "/api/v1/payment-plans/"+id2+"/cancel", nil).json
+	if got["status"] != "cancelled" || num(t, got, "paid_cents") != 30000 || g.RecurringCalls["CancelRecurring"] != before+2 {
+		t.Fatalf("second cancel %v", got)
+	}
+}
+
+// TestPLNModulePlanRefundsUndoApplications: a payment module's operating plan payment
+// applied to the plan's invoices. A refund or a reversal of it gives its amount back to
+// those invoices: the unapplied excess first, then the last applied invoice first, and a
+// reversal gives back what refunds haven't (PRD 5.6, CORE-24).
+func TestPLNModulePlanRefundsUndoApplications(t *testing.T) {
+	f, _ := pmsCore(t)
+	ctx := context.Background()
+	matter, _ := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	f.admin.must(200, "PATCH", "/api/v1/settings/payments.plan_allow_operating", map[string]any{"value": true})
+	balance := func(inv string) int64 {
+		t.Helper()
+		return num(t, f.staff.must(200, "GET", "/api/v1/invoices/"+inv, nil).json, "balance_due_cents")
+	}
+	// paidPlan is an operating plan on a payment module that charged total for invoices.
+	paidPlan := func(n string, total int64, invoices ...string) string {
+		t.Helper()
+		id := str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": total, "installment_count": 1,
+			"interval": "month", "first_on": planDay(10), "destination": "operating", "invoice_ids": invoices}).json, "id")
+		recurring := "synthetic-refund-rec-" + n
+		if _, err := f.app.Pool.Exec(`UPDATE core.payment_plans SET processor='synthetic-plans', status='active', recurring_id=$2 WHERE id=$1`, id, recurring); err != nil {
+			t.Fatal(err)
+		}
+		amount := strconv.FormatInt(total, 10)
+		data := `{"kind":"plan","plan_id":"` + id + `","recurring_id":"` + recurring + `","autopay_id":null,"invoice_id":null,"scheduled_id":null,` +
+			`"provider_occurrence_id":"synthetic-refund-occ-` + n + `","due_on":"` + planDay(10) + `","amount_cents":` + amount + `,"attempts":1,"transaction_id":"synthetic-refund-tx-` + n + `","paid_at":"` + time.Now().UTC().Format(time.RFC3339) + `"}`
+		if err := f.app.Billing.RecordModulePlanEvent(ctx, "synthetic-plans", "plan.occurrence_paid", "synthetic-refund-evt-"+n, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+		var pay string
+		if err := f.app.Pool.QueryRow(`SELECT payment_id FROM core.payment_plan_occurrences WHERE plan_id=$1`, id).Scan(&pay); err != nil {
+			t.Fatal(err)
+		}
+		return pay
+	}
+	refund := func(pay string, cents int64) {
+		t.Helper()
+		f.admin.must(http.StatusCreated, "POST", "/api/v1/payments/"+pay+"/refunds", map[string]any{"amount_cents": cents, "reason": "Refunded by the payment module", "status": "completed"})
+	}
+
+	// $250 pays the $200 invoice and $50 of the $100 one.
+	inv1, inv2 := f.sentInvoice(matter, 2), f.sentInvoice(matter, 1)
+	pay := paidPlan("a", 25000, inv1, inv2)
+	if balance(inv1) != 0 || balance(inv2) != 5000 {
+		t.Fatalf("applied %d %d", balance(inv1), balance(inv2))
+	}
+	// A $30 refund comes off the last invoice applied.
+	refund(pay, 3000)
+	if balance(inv1) != 0 || balance(inv2) != 8000 {
+		t.Fatalf("after a partial refund %d %d", balance(inv1), balance(inv2))
+	}
+	// The reversal gives back the other $220.
+	f.admin.must(http.StatusOK, "POST", "/api/v1/payments/"+pay+"/reverse", map[string]any{"reason": "The payment module reversed the charge"})
+	if balance(inv1) != 20000 || balance(inv2) != 10000 {
+		t.Fatalf("after the reversal %d %d", balance(inv1), balance(inv2))
+	}
+
+	// $150 pays a $100 invoice and leaves $50 unapplied. A $50 refund is the unapplied
+	// money; the next $20 comes off the invoice.
+	inv3 := f.sentInvoice(matter, 1)
+	pay = paidPlan("b", 15000, inv3)
+	if p := f.staff.must(200, "GET", "/api/v1/payments/"+pay, nil).json; num(t, p, "unapplied_cents") != 5000 || balance(inv3) != 0 {
+		t.Fatalf("excess payment %v", p)
+	}
+	refund(pay, 5000)
+	if balance(inv3) != 0 {
+		t.Fatalf("refunding the unapplied excess changed the invoice: %d", balance(inv3))
+	}
+	refund(pay, 2000)
+	if balance(inv3) != 2000 {
+		t.Fatalf("after refunding into the applied part %d", balance(inv3))
+	}
+}
+
+// TestPLNHostedFieldsFollowThePlansProcessor: a LawPay plan's card and bank pages load
+// LawPay's Hosted Fields from the plan's own recorded processor. After the firm switches
+// payments.processor to a payment module, the client still changes the plan's card and
+// staff still take a past due installment on LawPay's fields (PRD 5.8).
+func TestPLNHostedFieldsFollowThePlansProcessor(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+	id := authorized(t, f, c, matter, nil)
+	rec := str(t, f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json, "recurring_id")
+	g.OccurrenceOutcomes(rec, fake.Decline)
+	g.AdvanceDays(2)
+	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// The firm now sends new payments to a payment module.
+	if _, err := f.app.Pool.Exec(`DELETE FROM core.settings WHERE key='payments.processor'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Pool.Exec(`INSERT INTO core.settings (id, created_at, updated_at, created_by, key, value) VALUES ('synthetic-processor-setting', 1, 1, $1, 'payments.processor', 'synthetic-plans')`, f.adminID); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := f.app.Settings.Get(context.Background(), "payments.processor"); v != "synthetic-plans" {
+		t.Fatalf("payments.processor %q", v)
+	}
+	hosted, _ := f.app.Settings.Get(context.Background(), "lawpay.hosted_fields_url")
+	lawpayForm := func(body string) {
+		t.Helper()
+		for _, form := range formRe.FindAllStringSubmatch(body, -1) {
+			if a := attrs(form[1]); a["id"] == "plan-form" {
+				if a["data-public-key"] != "synthetic-public" || a["data-hosted-fields"] != hosted {
+					t.Fatalf("plan form doesn't carry LawPay's Hosted Fields: %v", a)
+				}
+				return
+			}
+		}
+		t.Fatalf("no LawPay plan form in %s", body)
+	}
+	method := c.must(200, "GET", "/portal/plans/"+id+"/method", nil)
+	lawpayForm(method.body)
+	take := f.staff.must(200, "GET", "/billing/plans/"+id+"/take?occurrence_id="+f.firstOccurrence(id), nil)
+	lawpayForm(take.body)
+	// The script loads the fields from the form, never from the firm's current processor.
+	js := c.must(200, "GET", "/portal/plans/hostedfields.js", nil).body
+	if strings.Contains(js, "/api/v1/payments/hosted-fields") || strings.Contains(js, "config.processor") || !strings.Contains(js, "data-public-key") {
+		t.Fatal("the plan script depends on the firm's current processor")
+	}
+	v := planPageForms(t, method.body, "/portal/plans/"+id+"/method")[0]
+	v.Set("token_id", "tok_test_card_switch")
+	if r := planSubmit(c, "/portal/plans/"+id+"/method", v); r.code != 200 || !strings.Contains(r.body, "is changed") {
+		t.Fatalf("method %d %s", r.code, r.body)
+	}
+	if g.RecurringToken(rec) != "tok_test_card_switch" {
+		t.Fatal("the new card didn't reach LawPay")
+	}
+}
+
+// TestPLNBankAccountOnPlanPages: the plan pages offer a card or a bank account (ACH) in
+// LawPay's Hosted Fields (PRD 5.5). A bank account's token sets the plan up like a card's,
+// and the down payment and each installment are recorded as ACH payments.
+func TestPLNBankAccountOnPlanPages(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+	id := str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 70000, "down_payment_cents": 10000,
+		"installment_count": 2, "interval": "week", "first_on": planDay(2), "destination": "trust"}).json, "id")
+	bankFields := func(body string) {
+		t.Helper()
+		for _, want := range []string{`name="pay_with" value="card"`, `name="pay_with" value="bank"`, "Bank account (ACH)", `id="routing-number"`, `id="bank-account-number"`, `id="bank-account-type"`, `id="bank-holder"`} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("plan page lacks %s", want)
+			}
+		}
+	}
+	page := c.must(200, "GET", "/portal/plans/"+id, nil)
+	bankFields(page.body)
+	f.admin.must(200, "PATCH", "/api/v1/settings/payments.plan_allow_staff_enrollment", map[string]any{"value": true})
+	bankFields(f.staff.must(200, "GET", "/billing/plans/"+id+"/phone", nil).body)
+	js := c.must(200, "GET", "/portal/plans/hostedfields.js", nil).body
+	for _, want := range []string{"bank_account_number", "routing_number", "account_holder_type", "account_type", "given_name", "surname"} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("plan script lacks %s", want)
+		}
+	}
+	v := planPageForms(t, page.body, "/portal/plans/"+id)[0]
+	v.Set("token_id", fake.BankToken)
+	v.Set("authorize", "true")
+	if r := planSubmit(c, "/portal/plans/"+id, v); r.code != 200 || !strings.Contains(r.body, "is set up") {
+		t.Fatalf("authorize with a bank account %d %s", r.code, r.body)
+	}
+	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
+	if got["status"] != "active" || f.count(`SELECT count(*) FROM core.payments WHERE id=$1 AND method='ach'`, str(t, got, "down_payment_id")) != 1 {
+		t.Fatalf("bank plan %v", got)
+	}
+	g.AdvanceDays(2)
+	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.count(`SELECT count(*) FROM core.payments p JOIN core.payment_plan_occurrences o ON o.payment_id = p.id WHERE o.plan_id=$1 AND p.method='ach'`, id) != 1 {
+		t.Fatal("the bank installment isn't recorded as an ACH payment")
 	}
 }

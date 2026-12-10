@@ -41,7 +41,7 @@ Operating shows only when **Plans can pay operating** is on. An operating plan n
 
 ## Authorize
 
-The client opens `/portal/plans/{id}`. The page shows the schedule and the authorization text with the firm's name filled in. The card or bank account goes into LawPay Hosted Fields, which return a one-time token; the page posts only that token, the authorize box and a server-made idempotency key. Then Togavsu:
+The client opens `/portal/plans/{id}`. The page shows the schedule and the authorization text with the firm's name filled in. The payer picks card or bank account (ACH); either goes into LawPay Hosted Fields, loaded with the LawPay public key for the plan's own processor even when the firm's **Payment processor** has since changed, which return a one-time token; the page posts only that token, the authorize box and a server-made idempotency key. Then Togavsu:
 
 1. Freezes the authorization text on the plan with the time, user, IP address and kind `client_portal`.
 2. Charges the down payment once, when there is one, into trust or operating.
@@ -62,6 +62,8 @@ LawPay charges on its own dates. Togavsu learns about charges two ways:
 
 Each charge is keyed by its LawPay transaction id, so a charge is recorded once however many times it's seen. Installment ids and transaction ids are kept per processor (`payment_plan_occurrences.processor`, the plan's own): LawPay and each payment module number their own, so the same id from two processors is two installments on their own plans, and a `payments.plan_occurrence_*` event's `module_id` names the module that reported it (empty for LawPay). A trust plan records a trust deposit and its payment. An operating plan records a payment and applies it to the plan's invoices, oldest first; anything left over stays on the payment as unapplied. When every installment is paid, the plan becomes `completed`.
 
+When a plan payment from a payment module is refunded or reversed, the amount given back comes off its plan applications: first what was left unapplied, then the invoices from the newest application back. LawPay payments are refunded in the LawPay console.
+
 ## Failed installments
 
 A failed charge marks the installment `failed` and the plan `past_due`. The people in **Who hears about failed installments** get an in-app notice and an email. The payer gets an email with a link to `/portal/plans/{id}/method`, where they enter a new card or bank account; that changes the recurring charge's method and charges nothing.
@@ -72,7 +74,7 @@ Togavsu never retries a charge. Staff can take one failed installment by phone (
 
 ## Cancel and close
 
-Staff cancel a running plan from its page, and the payer can cancel from the portal page. Cancelling deletes LawPay's recurring charge and keeps every payment already made. Closing a matter with an active or past due plan shows a warning naming the plan, because LawPay keeps charging until the plan is cancelled.
+Staff cancel a running plan from its page, and the payer can cancel from the portal page. Cancelling deletes LawPay's recurring charge and keeps every payment already made. Before it marks the plan cancelled, Togavsu reads the recurring charge once more and records any installment LawPay charged since the last plan check; if that read fails, the plan keeps showing as running and the cancel answers 502 `cancel_not_recorded`, so staff cancel again a few minutes later. A module plan records installments the module reports after a cancel too. Closing a matter with an active or past due plan shows a warning naming the plan, because LawPay keeps charging until the plan is cancelled.
 
 ## Events
 

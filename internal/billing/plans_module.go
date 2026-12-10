@@ -1013,7 +1013,7 @@ func (s *Service) recordModuleOccurrence(t *txn, plan PaymentPlan, event string,
 	if event == EventModulePlanPaid {
 		o.Status, o.TransactionID = adapters.OccurrencePaid, optString(in.TransactionID)
 	}
-	row, changed, err := s.recordOccurrence(t, plan, prev, o, s.planTrustID(t.ctx))
+	row, changed, err := s.recordOccurrence(t, plan, prev, o, "", s.planTrustID(t.ctx))
 	if err != nil {
 		return nil, false, err
 	}

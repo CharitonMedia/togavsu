@@ -97,6 +97,14 @@ func (s *Service) RecordPlan(ctx context.Context, id domain.ID) error {
 	if err != nil {
 		return err
 	}
+	return s.recordPlan(ctx, plan)
+}
+
+// recordPlan is RecordPlan for a plan whose lock the caller holds. CancelPlan calls it
+// once LawPay confirms the cancel, so an installment LawPay charged after the last poll is
+// recorded before the plan stops being read.
+func (s *Service) recordPlan(ctx context.Context, plan PaymentPlan) error {
+	id := plan.ID
 	if !running(plan.Status) || plan.RecurringID == "" {
 		return nil
 	}
@@ -116,11 +124,27 @@ func (s *Service) RecordPlan(ctx context.Context, id domain.ID) error {
 	for _, o := range stored {
 		prev[o.OccurrenceID] = o
 	}
+	// A new payment records the method LawPay charged, a card or a bank account (ACH): the
+	// occurrence doesn't say, so its transaction is read once. The read only names the
+	// method, so one that fails doesn't hold up recording the money: the payment is then
+	// recorded as a card, as before.
+	methods := map[string]string{}
+	for _, o := range occs {
+		if o.Status != adapters.OccurrencePaid || o.TransactionID == "" || prev[o.ID].Status == InstallmentPaid || prev[o.ID].Status == InstallmentTaken {
+			continue
+		}
+		tx, err := gw.Transaction(ctx, o.TransactionID)
+		if err != nil {
+			logPlan("read the method of plan %s installment %s: %v", id, o.ID, err)
+			continue
+		}
+		methods[o.TransactionID] = tx.MethodType
+	}
 	var failed []PlanOccurrence
 	err = s.write(context.WithoutCancel(ctx), domain.SystemPrincipal(), func(t *txn) error {
 		failed = nil
 		for _, o := range occs {
-			row, changed, err := s.recordOccurrence(t, plan, prev[o.ID], o, st.trustID)
+			row, changed, err := s.recordOccurrence(t, plan, prev[o.ID], o, methods[o.TransactionID], st.trustID)
 			if err != nil {
 				return err
 			}
@@ -140,8 +164,8 @@ func (s *Service) RecordPlan(ctx context.Context, id domain.ID) error {
 }
 
 // recordOccurrence writes one occurrence as LawPay reports it and returns the status it
-// newly moved to, if any.
-func (s *Service) recordOccurrence(t *txn, plan PaymentPlan, prev PlanOccurrence, o adapters.Occurrence, trustID domain.ID) (PlanOccurrence, string, error) {
+// newly moved to, if any. method is the charge's method type (card or bank) when known.
+func (s *Service) recordOccurrence(t *txn, plan PaymentPlan, prev PlanOccurrence, o adapters.Occurrence, method string, trustID domain.ID) (PlanOccurrence, string, error) {
 	row := prev
 	if row.OccurrenceID == "" {
 		row = PlanOccurrence{PlanID: plan.ID, OccurrenceID: o.ID, Status: InstallmentPending}
@@ -172,7 +196,7 @@ func (s *Service) recordOccurrence(t *txn, plan PaymentPlan, prev PlanOccurrence
 		if pay.ID.IsZero() {
 			// A taken installment that 8am also charged on its own is money received;
 			// it is recorded as a plan payment too, never dropped.
-			if pay, err = s.planPayment(t, plan, domain.Cents(o.AmountCents), adapters.Transaction{ID: o.TransactionID, MethodType: "card"}, trustID); err != nil {
+			if pay, err = s.planPayment(t, plan, domain.Cents(o.AmountCents), adapters.Transaction{ID: o.TransactionID, MethodType: method}, trustID); err != nil {
 				return row, "", err
 			}
 		}
