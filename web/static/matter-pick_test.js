@@ -117,7 +117,7 @@ const ctx = {
     asked.push({ url, opts });
     const data = url.indexOf("q=old") >= 0
       ? [{ matter_id: "m-old", label: "2019-0042 · Old estate", client: "Avery Sample" }, { matter_id: "m-old2", label: "2018-0001 · Old trust", client: "" }]
-      : [];
+      : url.indexOf("q=two") >= 0 ? [{ matter_id: "m-two", label: "2020-0002 · Second", client: "" }] : [];
     return Promise.resolve({ ok: true, json: () => Promise.resolve({ data, more: false }) });
   },
 };
@@ -147,18 +147,33 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
   const status = wrapA.querySelector(".matter-pick-status");
   if (status.textContent !== "2 matters found." || status.getAttribute("role") !== "status") fail("status: " + status.textContent);
 
+  // Enter after the wait ran but before the answer came waits for that answer, so it
+  // never picks from the search before.
+  box.value = "two";
+  box.dispatchEvent({ type: "input" });
+  timers[timers.length - 1]();
+  key(box, "Enter");
+  if (sel.value !== "m-old") fail("Enter picked before the answer came: " + sel.value);
+  await flush(); await flush();
+  if (asked.length !== 2 || sel.value !== "m-two") fail("Enter during a lookup picked " + sel.value + ", not the first match of the current search");
+
+  // The search box's change event stays inside the picker, so timer cards don't send.
+  let changeStopped = false;
+  box.dispatchEvent({ type: "change", stopPropagation() { changeStopped = true; } });
+  if (!changeStopped) fail("the search box's change event reaches the form");
+
   box.value = "zzz";
   box.dispatchEvent({ type: "input" });
   timers[timers.length - 1]();
   await flush(); await flush();
   if (status.textContent !== "No matters match.") fail("empty result: " + status.textContent);
-  if (sel.value !== "m-old") fail("a search dropped the chosen matter");
+  if (sel.value !== "m-two") fail("a search dropped the chosen matter");
 
   box.value = "old";
   if (!key(box, "Escape") || box.value !== "") fail("Escape didn't clear the search");
   const restored = sel.options.map((o) => o.value).join("|");
-  if (restored !== "|m-old|m-1|m-2" || sel.value !== "m-old" || status.textContent !== "") fail("clearing didn't restore the list: " + restored);
-  if (asked.length !== 2) fail("an empty search asked the server");
+  if (restored !== "|m-two|m-1|m-2" || sel.value !== "m-two" || status.textContent !== "") fail("clearing didn't restore the list: " + restored);
+  if (asked.length !== 3) fail("an empty search asked the server");
 
   const conv = wrapB.querySelector("select");
   if (!conv || wrapB.querySelector("input[list]") || wrapB.querySelector("datalist") || note.parentNode) fail("the full list wasn't turned into a select");

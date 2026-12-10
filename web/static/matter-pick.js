@@ -88,17 +88,22 @@
       }
     }
 
-    var timer = null, asked = 0, pickWhenDone = false;
+    // waiting is the number of the lookup still on its way, 0 when none is; Enter waits
+    // for it so the first match comes from what is in the box now.
+    var timer = null, asked = 0, waiting = 0, pickWhenDone = false;
     function run() {
       timer = null;
       var text = box.value.trim();
       asked++;
       if (!text) {
+        waiting = 0;
+        pickWhenDone = false;
         fill(start);
         status.textContent = "";
         return;
       }
       var mine = asked;
+      waiting = mine;
       var url = lookup + (lookup.indexOf("?") < 0 ? "?" : "&") + "q=" + encodeURIComponent(text);
       fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
         .then(function (r) {
@@ -107,6 +112,7 @@
         })
         .then(function (body) {
           if (mine !== asked) { return; }
+          waiting = 0;
           var rows = (body.data || []).map(function (m) {
             return { value: String(m.matter_id), text: m.label + (m.client ? " · " + m.client : "") };
           });
@@ -123,10 +129,16 @@
           if (pickWhenDone) { pickWhenDone = false; pickFirst(); }
         })
         .catch(function () {
-          if (mine === asked) { status.textContent = "Search isn't working right now. Pick from the list."; }
+          if (mine !== asked) { return; }
+          waiting = 0;
+          pickWhenDone = false;
+          status.textContent = "Search isn't working right now. Pick from the list.";
         });
     }
 
+    // The search box is not a form field: its change event must not reach forms that send
+    // on change (timer cards), or they would send and redraw before a match is picked.
+    box.addEventListener("change", function (e) { e.stopPropagation(); });
     box.addEventListener("input", function () {
       clearTimeout(timer);
       timer = setTimeout(run, WAIT_MS);
@@ -139,6 +151,8 @@
           clearTimeout(timer);
           pickWhenDone = true;
           run();
+        } else if (waiting) {
+          pickWhenDone = true;
         } else {
           pickFirst();
         }
