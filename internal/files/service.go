@@ -71,6 +71,8 @@ type VersionCreated struct {
 	How       string
 	Source    string
 	Library   bool
+	// FinancialClass is the file's class. Doc Tender never reads a trust_record file.
+	FinancialClass string
 }
 
 // Config wires the service.

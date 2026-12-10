@@ -377,6 +377,7 @@ func (s *Service) versionCreated(ctx context.Context, f fileRow, v domain.FileVe
 	if s.onVersion != nil {
 		s.onVersion(context.WithoutCancel(ctx), VersionCreated{
 			FileID: f.ID, VersionID: v.ID, MatterID: f.MatterID, Number: v.Number, How: v.How, Source: f.Source, Library: f.Library,
+			FinancialClass: f.FinancialClass,
 		})
 	}
 }

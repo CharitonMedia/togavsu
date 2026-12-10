@@ -101762,7 +101762,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 28,
-      "help": "Day of the month to remind admins about trust reconciliation. On or after this day, each account that has no reconciliation for last month gets one reminder."
+      "help": "Day of the month to remind admins about trust reconciliation. On or after this day, each account whose reconciliation for last month isn't signed gets one reminder. A reconciliation that's only saved, or signed and then reopened, doesn't stop it."
     },
     {
       "key": "calendar.deadline_reminder_days",

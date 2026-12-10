@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -87,6 +88,27 @@ func TestTRC09SignoffReportPDF(t *testing.T) {
 	}
 	if r := f.admin.do("GET", "/api/v1/files/"+str(t, signed.json, "report_file_id"), nil); r.code == http.StatusOK {
 		t.Fatalf("files API shows the trust record: %s", r.body)
+	}
+	// Doc Tender never reads the report: no job on arrival, none from the nightly sweep,
+	// and none when something asks for one, so its text never goes to a model provider.
+	reportFile := str(t, signed.json, "report_file_id")
+	jobs := `SELECT count(*) FROM doc_tender_jobs WHERE file_id = $1`
+	if n := f.count(jobs, reportFile); n != 0 {
+		t.Fatalf("sign-off queued %d Doc Tender jobs for the report", n)
+	}
+	ctx := context.Background()
+	if _, err := f.app.DocTender.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(jobs, reportFile); n != 0 {
+		t.Fatalf("the nightly sweep queued %d Doc Tender jobs for the report", n)
+	}
+	var version string
+	if err := f.app.Pool.QueryRowContext(ctx, `SELECT current_version_id FROM files WHERE id = $1`, reportFile).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.DocTender.Enqueue(ctx, domain.ID(reportFile), domain.ID(version), "", "test"); err == nil || f.count(jobs, reportFile) != 0 {
+		t.Fatalf("Doc Tender queued the report: %v", err)
 	}
 	// Each section as CSV, with the worksheet's totals.
 	csv := f.acct.must(http.StatusOK, "GET", "/api/v1/trust/reconciliations/"+rec+"/report?format=csv&section=outstanding_checks", nil).body
