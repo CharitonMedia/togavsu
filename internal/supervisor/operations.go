@@ -164,6 +164,9 @@ type Operations struct {
 	files map[string]keptFiles
 	// moduleSpool holds a restore's checked module data until it is written.
 	moduleSpool map[string]keptModuleData
+	// moduleImporting counts restores writing module data; the core stays held
+	// until each is done, so no module writes into a volume about to be replaced.
+	moduleImporting int
 	// rollingBack counts file rollbacks in progress. Their record is already
 	// failed, so the journal alone would let users back into the restored core
 	// while the safety backup is still being put back.
@@ -2317,7 +2320,7 @@ func (o *Operations) keepFiles(id, path, safety string) error {
 // that window can be lost to a rollback. An unreadable journal holds.
 func (o *Operations) FileHold() (bool, error) {
 	o.jobsMu.Lock()
-	busy := len(o.files) > 0 || o.rollingBack > 0
+	busy := len(o.files) > 0 || o.rollingBack > 0 || len(o.moduleSpool) > 0 || o.moduleImporting > 0
 	o.jobsMu.Unlock()
 	if busy || o.Journal == nil {
 		return busy, nil
@@ -2327,7 +2330,7 @@ func (o *Operations) FileHold() (bool, error) {
 		return true, err
 	}
 	for _, rec := range open {
-		if rec.Files == filesPending {
+		if rec.Files == filesPending || rec.ModuleData == filesPending {
 			return true, nil
 		}
 	}

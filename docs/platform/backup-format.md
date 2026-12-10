@@ -64,8 +64,9 @@ The safety backup a restore takes while the core is stopped has no `file_bytes`.
 
 A module that keeps files on disk names a folder in its manifest, `container.data_dir`. The supervisor mounts a named volume there, `{prefix}{module}_data`, labeled `togavsu.role=module-data` and `togavsu.module=<module>`. The prefix comes from `TOGAVSU_MODULE_VOLUME_PREFIX`; Compose sets it to the project name plus `_mod_`. The volume outlives the container, so an update or a restart keeps the data. Uninstalling with `data=delete` removes it; `data=keep` leaves it.
 
-Every backup, the safety backup before a restore included, copies each module volume into the archive. The supervisor pauses that module's running container while it reads, so the copy holds still, and unpauses it after. The copy runs in a short-lived helper container with no network, mounting the volume at `/togavsu-data`. The helper uses `TOGAVSU_HELPER_IMAGE` when set and otherwise the supervisor's own image. A failed or empty copy fails the backup. An archive from before this field has no `module_data` and restores as it always did.
+Every backup, the safety backup before a restore included, copies each module volume into the archive. The supervisor pauses each such module's running container just before the database dump and unpauses it once its volume is copied, so the module's files and its rows come from the same moment. The copy runs in a short-lived helper container with no network, mounting the volume at `/togavsu-data`. The helper uses `TOGAVSU_HELPER_IMAGE` when set and otherwise the supervisor's own image. A failed or empty copy fails the backup. If the supervisor stops partway through, its next start unpauses any paused module, starts any module a restore's write had stopped, and removes the helpers. An archive from before this field has no `module_data` and restores as it always did.
 
+### Field key
 
 The field key is the 32-byte key that seals the SMTP password, AI provider keys, storage backend credentials, module secrets, two-factor secrets, and sealed client identifiers. Install generates it into `/appsecrets/field_key`. It isn't in the database, so a dump alone can't open what it sealed on another computer.
 
@@ -117,7 +118,7 @@ The core's `RestoreBytes` writes each object to the backend and key the restored
 
 Next the supervisor puts each module's data back. Each `modules/{module}/data.tar` was checked at decrypt and spooled to a scratch workspace before the swap, and the journal records that it's pending. For each module in the backup, the supervisor stops its container, empties its volume, writes the backup's copy, and starts the container again if it was running. A module with no volume yet gets one. The restore record's `module_data` lists one line per module: put back, not put back with the reason, or kept as it was because the backup has no copy for it. A volume for a module the backup doesn't hold is left alone.
 
-One module that fails doesn't fail the restore or roll it back. The record names it, and every admin gets a "Restore needs attention: module files" email naming the safety backup, which holds that module's files from before the restore. If the supervisor restarts mid-restore, the spool is gone; the record says the module files weren't put back and to restore again.
+The core stays held, as for the file export, until every module's data is back. One module that fails doesn't fail the restore or roll it back. The record names it, and every admin gets a "Restore needs attention: module files" email naming the safety backup, which holds that module's files from before the restore. If the supervisor restarts mid-restore, the spool is gone; the record says the module files weren't put back and to restore again.
 
 ### If the file write fails
 

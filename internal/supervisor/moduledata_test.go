@@ -22,6 +22,24 @@ type dataRuntime struct {
 	failIn    map[string]error
 	exported  []string
 	importLog []string
+	// events records freezes, thaws and exports in order.
+	events []string
+	// onImport runs before each import.
+	onImport func(module string)
+}
+
+func (r *dataRuntime) FreezeModules(_ context.Context, modules []string) (func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, "freeze:"+strings.Join(modules, ","))
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			r.events = append(r.events, "thaw")
+			r.mu.Unlock()
+		})
+	}, nil
 }
 
 func (r *dataRuntime) ListModuleVolumes(context.Context) ([]ModuleVolume, error) {
@@ -39,6 +57,7 @@ func (r *dataRuntime) ExportModuleVolume(_ context.Context, v ModuleVolume, w io
 	r.mu.Lock()
 	raw, err := r.vols[v.Module], r.failOut[v.Module]
 	r.exported = append(r.exported, v.Module)
+	r.events = append(r.events, "export:"+v.Module)
 	r.mu.Unlock()
 	if err != nil {
 		return err
@@ -48,6 +67,9 @@ func (r *dataRuntime) ExportModuleVolume(_ context.Context, v ModuleVolume, w io
 }
 
 func (r *dataRuntime) ImportModuleVolume(_ context.Context, module string, in io.Reader) error {
+	if r.onImport != nil {
+		r.onImport(module)
+	}
 	raw, err := io.ReadAll(in)
 	if err != nil {
 		return err
@@ -296,5 +318,50 @@ func TestRestoreAfterASupervisorRestartSaysModuleFilesWerentPutBack(t *testing.T
 	notes, _ := next.Outbox.List()
 	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" {
 		t.Fatalf("notices %+v", notes)
+	}
+}
+
+func TestBackupHoldsModulesStillFromTheDumpUntilTheirCopy(t *testing.T) {
+	store := testStore(t)
+	rt := &dataRuntime{vols: map[string][]byte{
+		"docs":   dataTar(t, map[string]string{"togavsu-data/a.txt": "a"}),
+		"intake": dataTar(t, map[string]string{"togavsu-data/b.txt": "b"}),
+	}}
+	dump := store.Dump
+	store.Dump = func(ctx context.Context, w io.Writer) error {
+		rt.mu.Lock()
+		rt.events = append(rt.events, "dump")
+		rt.mu.Unlock()
+		return dump(ctx, w)
+	}
+	store.ModuleData = rt
+	if _, err := store.Create(context.Background(), reasonManual); err != nil {
+		t.Fatal(err)
+	}
+	want := "freeze:docs,intake|dump|export:docs|export:intake|thaw"
+	if got := strings.Join(rt.events, "|"); got != want {
+		t.Fatalf("events %s, want %s", got, want)
+	}
+}
+
+func TestRestoreHoldsTheCoreUntilModuleFilesAreBack(t *testing.T) {
+	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/n.txt": "n"})}, true)
+	var held []bool
+	rt.onImport = func(string) {
+		hold, err := ops.FileHold()
+		if err != nil {
+			t.Error(err)
+		}
+		held = append(held, hold)
+	}
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if len(held) != 1 || !held[0] {
+		t.Fatalf("core not held while module files went back: %v", held)
+	}
+	if hold, err := ops.FileHold(); err != nil || hold {
+		t.Fatalf("core still held after the restore: %v %v", hold, err)
 	}
 }

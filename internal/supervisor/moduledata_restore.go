@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // keptModuleData is a restore's checked module data, moved out of the archive's
@@ -56,6 +57,27 @@ func (o *Operations) takeModuleData(id string) (keptModuleData, bool) {
 	return k, ok
 }
 
+// takeModuleDataForImport takes the spool and counts the import in FileHold until
+// done is called.
+func (o *Operations) takeModuleDataForImport(id string) (keptModuleData, bool, func()) {
+	o.jobsMu.Lock()
+	defer o.jobsMu.Unlock()
+	k, ok := o.moduleSpool[id]
+	delete(o.moduleSpool, id)
+	if !ok {
+		return k, false, func() {}
+	}
+	o.moduleImporting++
+	var once sync.Once
+	return k, true, func() {
+		once.Do(func() {
+			o.jobsMu.Lock()
+			o.moduleImporting--
+			o.jobsMu.Unlock()
+		})
+	}
+}
+
 // dropModuleData removes a spool that no step wrote, such as after a restore that
 // failed before the swap.
 func (o *Operations) dropModuleData(id string) {
@@ -76,7 +98,8 @@ func clearModuleData(cur *journalRecord) {
 // volume is here but not in the backup is left as it was.
 func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	item, _ := o.journalItem(rec.ID)
-	kept, ok := o.takeModuleData(rec.ID)
+	kept, ok, done := o.takeModuleDataForImport(rec.ID)
+	defer done()
 	md := o.moduleData()
 	if !ok {
 		if item.ModuleData != filesPending {

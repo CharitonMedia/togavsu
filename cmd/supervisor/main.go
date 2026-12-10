@@ -161,6 +161,10 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 	// Every backup, the safety backup a restore takes included, copies each
 	// module data volume; a restore writes them back after the database.
 	store.ModuleData = docker
+	// A supervisor that stopped mid-copy may have left a module paused or stopped.
+	if err := docker.RecoverModuleData(context.Background()); err != nil {
+		slog.Error("module data recovery", "err", err)
+	}
 	// The admin page settings, reread before each scheduling decision. The
 	// first read that works saves the environment values as settings.
 	fallback, err := cfg.ScheduleSettings()

@@ -3,6 +3,7 @@ package supervisor
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -38,6 +39,8 @@ type fakeContainer struct {
 	data     map[string]string
 	state    string
 	networks map[string]any
+	// failStart makes start answer 500.
+	failStart bool
 	// logs are the lines GET .../logs returns, as stdout frames, or as plain text
 	// when tty is set.
 	logs []string
@@ -89,7 +92,11 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				labels[k], _ = v.(string)
 			}
 		}
-		e.containers[id] = &fakeContainer{id: id, name: name, body: body, labels: labels, files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: body["NetworkingConfig"].(map[string]any)["EndpointsConfig"].(map[string]any)}
+		networks := map[string]any{}
+		if nc, ok := body["NetworkingConfig"].(map[string]any); ok {
+			networks, _ = nc["EndpointsConfig"].(map[string]any)
+		}
+		e.containers[id] = &fakeContainer{id: id, name: name, body: body, labels: labels, files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: networks}
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": id})
 	case r.Method == http.MethodGet && p == "/containers/json":
 		var filters map[string][]string
@@ -98,13 +105,18 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, c := range e.containers {
 			match := true
 			for _, l := range filters["label"] {
-				k, v, _ := strings.Cut(l, "=")
-				if c.labels[k] != v {
+				k, v, hasValue := strings.Cut(l, "=")
+				if got, ok := c.labels[k]; !ok || hasValue && got != v {
 					match = false
 				}
 			}
 			for _, network := range filters["network"] {
 				if _, ok := c.networks[network]; !ok {
+					match = false
+				}
+			}
+			for _, status := range filters["status"] {
+				if c.state != status {
 					match = false
 				}
 			}
@@ -211,6 +223,17 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"Id": c.id, "Name": "/" + c.name,
 				"State": map[string]any{"Status": c.state, "Running": c.state == "running"}, "Config": map[string]any{"Tty": c.tty},
 				"NetworkSettings": map[string]any{"Networks": c.networks}})
+		case r.Method == http.MethodPost && action == "pause":
+			c.state = "paused"
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && action == "unpause":
+			c.state = "running"
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && action == "wait":
+			c.state = "exited"
+			_, _ = w.Write([]byte(`{"StatusCode":0}`))
+		case r.Method == http.MethodPost && action == "start" && c.failStart:
+			http.Error(w, "cannot start", http.StatusInternalServerError)
 		case r.Method == http.MethodPost && action == "start":
 			if c.state == "running" {
 				w.WriteHeader(http.StatusNotModified)
@@ -512,5 +535,97 @@ func TestModuleDataFolderIsAVolumeThatOutlivesTheContainer(t *testing.T) {
 	raw, _ = json.Marshal(dep)
 	if res, _ := authJSON(t, srv.URL, http.MethodPut, "/v1/modules/matter-clock", string(raw)); res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("a data folder over the secrets was accepted: %d", res.StatusCode)
+	}
+}
+
+// moduleEngine is a DockerRuntime on a fake engine holding one running module
+// container with a data volume.
+func moduleEngine(t *testing.T) (*DockerRuntime, *fakeEngine, *fakeContainer) {
+	t.Helper()
+	engine := newFakeEngine()
+	docker := httptest.NewServer(engine)
+	t.Cleanup(docker.Close)
+	rt := &DockerRuntime{Client: docker.Client(), BaseURL: docker.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules", HelperImage: "helper:synthetic"}
+	c := &fakeContainer{id: "m1", name: "togavsu-mod-matter-clock", labels: map[string]string{"togavsu.module": "matter-clock"},
+		files: map[string]*tar.Header{}, data: map[string]string{}, state: "running", networks: map[string]any{"togavsu_modules": map[string]any{}}}
+	engine.containers[c.id] = c
+	return rt, engine, c
+}
+
+func TestModuleImportReportsAModuleThatWontStartAgain(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	c.failStart = true
+	err := rt.ImportModuleVolume(context.Background(), "matter-clock", bytes.NewReader(nil))
+	if err == nil || !strings.Contains(err.Error(), "start module matter-clock") {
+		t.Fatalf("a module left stopped was reported as put back: %v", err)
+	}
+	for id, h := range engine.containers {
+		if h.labels["togavsu.role"] == "module-data-helper" {
+			t.Fatalf("helper %s left behind", id)
+		}
+	}
+}
+
+func TestModuleImportNamesTheModulesItStopsOnItsHelper(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	if err := rt.ImportModuleVolume(context.Background(), "matter-clock", bytes.NewReader(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if c.state != "running" {
+		t.Fatalf("module state %s", c.state)
+	}
+	// The helper is made before the module stops and says which module to start.
+	var createdAt, stoppedAt = -1, -1
+	for i, op := range engine.order {
+		switch op {
+		case "POST /containers/create":
+			if createdAt < 0 {
+				createdAt = i
+			}
+		case "POST /containers/m1/stop":
+			stoppedAt = i
+		}
+	}
+	if createdAt < 0 || stoppedAt < 0 || createdAt > stoppedAt {
+		t.Fatalf("order %v", engine.order)
+	}
+}
+
+func TestFreezeModulesPausesUntilThaw(t *testing.T) {
+	rt, _, c := moduleEngine(t)
+	thaw, err := rt.FreezeModules(context.Background(), []string{"matter-clock"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.state != "paused" {
+		t.Fatalf("state %s", c.state)
+	}
+	thaw()
+	thaw()
+	if c.state != "running" {
+		t.Fatalf("state %s", c.state)
+	}
+}
+
+func TestRecoverModuleDataUndoesAnInterruptedCopy(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	c.state = "exited"
+	engine.containers["h1"] = &fakeContainer{id: "h1", labels: map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": "matter-clock", helperRestart: "m1"},
+		files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: map[string]any{}}
+	engine.containers["m2"] = &fakeContainer{id: "m2", labels: map[string]string{"togavsu.module": "intake"},
+		files: map[string]*tar.Header{}, data: map[string]string{}, state: "paused", networks: map[string]any{"togavsu_modules": map[string]any{}}}
+	engine.containers["m3"] = &fakeContainer{id: "m3", labels: map[string]string{"togavsu.module": "wiki"},
+		files: map[string]*tar.Header{}, data: map[string]string{}, state: "exited", networks: map[string]any{"togavsu_modules": map[string]any{}}}
+	if err := rt.RecoverModuleData(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c.state != "running" || engine.containers["m2"].state != "running" {
+		t.Fatalf("stopped %s, paused %s", c.state, engine.containers["m2"].state)
+	}
+	if engine.containers["m3"].state != "exited" {
+		t.Fatal("a module stopped on purpose was started")
+	}
+	if _, ok := engine.containers["h1"]; ok {
+		t.Fatal("helper left behind")
 	}
 }

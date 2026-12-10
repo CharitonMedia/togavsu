@@ -171,6 +171,25 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	if err := os.MkdirAll(filepath.Dir(dumpPath), 0o700); err != nil {
 		return BackupMeta{}, err
 	}
+	// Each module with a data volume is held still from before the dump until its
+	// volume is copied, so the archive's module files match its module rows.
+	var vols []ModuleVolume
+	thaw := func() {}
+	defer func() { thaw() }()
+	if s.ModuleData != nil {
+		vols, err = s.ModuleData.ListModuleVolumes(ctx)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+		mods := make([]string, 0, len(vols))
+		for _, v := range vols {
+			mods = append(mods, v.Module)
+		}
+		thaw, err = s.ModuleData.FreezeModules(ctx, mods)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+	}
 	dumpFile, err := os.OpenFile(dumpPath, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return BackupMeta{}, err
@@ -186,6 +205,15 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	if err != nil {
 		return BackupMeta{}, err
 	}
+
+	var moduleData []ManifestModuleData
+	if s.ModuleData != nil {
+		moduleData, err = s.storeModuleData(ctx, work, vols)
+		if err != nil {
+			return BackupMeta{}, err
+		}
+	}
+	thaw()
 
 	var files []ManifestFile
 	seen := map[string]struct{}{}
@@ -218,14 +246,6 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 		fileBytes, err = s.storeFileBytes(ctx, work)
 		if err != nil {
 			return BackupMeta{}, fmt.Errorf("file bytes: %w", err)
-		}
-	}
-
-	var moduleData []ManifestModuleData
-	if s.ModuleData != nil {
-		moduleData, err = s.storeModuleData(ctx, work)
-		if err != nil {
-			return BackupMeta{}, err
 		}
 	}
 
@@ -355,11 +375,8 @@ func (s *Store) storeFileBytes(ctx context.Context, work string) (*ManifestFileB
 }
 
 // storeModuleData copies each module data volume to modules/{module}/data.tar.
-func (s *Store) storeModuleData(ctx context.Context, work string) ([]ManifestModuleData, error) {
-	vols, err := s.ModuleData.ListModuleVolumes(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("module data: %w", err)
-	}
+func (s *Store) storeModuleData(ctx context.Context, work string, vols []ModuleVolume) ([]ManifestModuleData, error) {
+	vols = append([]ModuleVolume(nil), vols...)
 	sort.Slice(vols, func(i, j int) bool { return vols[i].Module < vols[j].Module })
 	var out []ManifestModuleData
 	for _, v := range vols {
