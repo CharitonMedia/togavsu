@@ -19,6 +19,16 @@ var backends = []string{"local_disk", "network_path", "s3", "dropbox"}
 // AutopayAuthorizationText is the default words a client agrees to when they tick the
 // autopay box on the pay page (batch 3 PRD 5.7). It is worded like the plan text.
 const AutopayAuthorizationText = "I authorize {firm_name} to charge the card or bank account I paid with today for each future invoice on this matter, on its due date, up to the limit I set per invoice, until I turn autopay off. I can turn off autopay at any time from my client portal or by contacting the firm."
+// PlanAuthorizationText is the default words a client agrees to on a payment plan page
+// (batch 3 PRD 5.5).
+const PlanAuthorizationText = "I authorize {firm_name} to charge the card or bank account below for the down payment and each installment shown, on the dates shown, until the plan total is paid or I cancel the plan. I can cancel future installments at any time from my client portal or by contacting the firm."
+
+// Who hears about a failed plan installment (payments.plan_failure_notify).
+const (
+	PlanNotifyAttorneyAndAdmins = "responsible_attorney_and_admins"
+	PlanNotifyAttorney          = "responsible_attorney"
+	PlanNotifyAdmins            = "admins"
+)
 
 // definitions is the single catalog. Defaults named in the PRD are marked PRD.
 var definitions = []Definition{
@@ -39,6 +49,11 @@ var definitions = []Definition{
 	{Key: "lawpay.pay_session_minutes", Label: "Pay session length", Kind: KindInt, Default: "30", Tab: TabPayments, Help: "How long a client's pay session lasts before they have to start over.", Min: 1, HasMin: true, PRD: true, Suffix: "minutes"},
 	{Key: "lawpay.webhook_token", Label: "Webhook token", Kind: KindString, Default: "", Tab: TabPayments, Help: "A long random token you make up. Togavsu doesn't create one.", More: "Copy the full webhook address shown on this tab into LawPay. LawPay notices without this token are refused. The token is stored encrypted and shows only inside that address.", Secret: true, Optional: true, PRD: true},
 	{Key: "lawpay.missed_charge_email_extra", Label: "Extra missed-charge recipients", Kind: KindString, Default: "", Tab: TabPayments, Help: "More email addresses for missed-charge mail, separated by commas, semicolons, or spaces.", More: "Admins and the lead attorney always get it.", PRD: true},
+	{Key: "payments.plan_allow_operating", Label: "Plans can pay operating", Kind: KindBool, Default: "false", Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Help: "Let a plan pay invoices through operating instead of trust.", More: "When it's off, every plan is a trust deposit. Turn it on only if your state lets earned fees go straight to operating. The attorney still picks trust or operating on each plan."},
+	{Key: "payments.plan_allow_staff_enrollment", Label: "Staff can enroll by phone", Kind: KindBool, Default: "true", Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Help: "Let staff take a client's plan authorization on a call, from the matter's plan page."},
+	{Key: "payments.plan_authorization_text", Label: "Plan authorization text", Kind: KindString, Default: PlanAuthorizationText, Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Special: "required", Help: "What the client agrees to on the plan page. {firm_name} becomes your firm's name.", More: "Each plan keeps a copy of the words the client saw. Changing this doesn't change plans already authorized."},
+	{Key: "payments.plan_poll_minutes", Label: "Plan check interval", Kind: KindInt, Default: "60", Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Min: 1, HasMin: true, Suffix: "minutes", Help: "How often Togavsu asks LawPay which installments it charged.", More: "Togavsu also checks a plan when LawPay sends a notice about it."},
+	{Key: "payments.plan_failure_notify", Label: "Who hears about failed installments", Kind: KindEnum, Default: PlanNotifyAttorneyAndAdmins, Allowed: []string{PlanNotifyAttorneyAndAdmins, PlanNotifyAttorney, PlanNotifyAdmins}, Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Help: "Who gets a notice and an email when an installment fails.", More: "The client always gets an email with a link to update the card or bank account."},
 	{Key: "payments.autopay_enabled", Label: "Offer invoice autopay", Kind: KindBool, Default: "true", Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Help: "Show the autopay box on the client pay page. Autopay works only with LawPay.", More: "With a payment module as the payment processor, autopay isn't offered and the pay page shows no autopay box, whatever this says. When a client ticks it, each new invoice on that matter is charged on its due date from the card or bank account they paid with. Turning this off stops offering the box and stops scheduling newly sent invoices. Charges already scheduled still run unless the autopay is turned off."},
 	{Key: "payments.autopay_default_cap_cents", Label: "Default autopay limit", Kind: KindCents, Default: "500000", Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Min: 1, HasMin: true, CentsWhole: true, Help: "The per-invoice limit the pay page fills in. The client can change it.", More: "An invoice over the client's limit isn't charged. The client and the responsible attorney get an email saying so."},
 	{Key: "payments.autopay_authorization_text", Label: "Autopay authorization text", Kind: KindString, Default: AutopayAuthorizationText, Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Special: "required", Help: "What the client agrees to with the autopay box.", More: "{firm_name} becomes your firm's name. Each autopay keeps a copy of the words the client saw. Changing this doesn't change autopay already turned on."},

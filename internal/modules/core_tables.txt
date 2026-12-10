@@ -89,6 +89,11 @@ notes
 notification_preferences
 notifications
 password_credentials
+payment_plan_invoices
+payment_plan_module_calls
+payment_plan_module_events
+payment_plan_occurrences
+payment_plans
 payment_refunds
 payments
 practice_areas

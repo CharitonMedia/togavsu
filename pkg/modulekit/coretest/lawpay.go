@@ -19,18 +19,22 @@ type LawPay struct {
 	charges []LawPayCharge
 	sched   lawPaySchedules
 	core    *Core
+	// recurring holds the recurring charges payment plans set up (plans.go).
+	recurring []*LawPayRecurring
 }
 type LawPayCharge struct {
 	AccountID string `json:"account_id"`
 	TokenID   string `json:"method"`
 	Amount    string `json:"amount"`
+	// Recurring is set when the charge also sets up a payment plan's recurring charge.
+	Recurring *LawPayRecurringElement `json:"recurring,omitempty"`
 }
 
 func newLawPay(c *Core) *LawPay {
 	l := &LawPay{core: c}
 	l.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if l.serveScheduled(w, r) {
+		if l.serveScheduled(w, r) || l.serveRecurring(w, r) {
 			return
 		}
 		if r.Method != "POST" || r.URL.Path != "/charges" {
@@ -50,7 +54,11 @@ func newLawPay(c *Core) *LawPay {
 			_ = json.NewEncoder(w).Encode(map[string]any{"messages": []map[string]string{{"code": "card_declined", "message": "Synthetic card declined"}}})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": "synthetic-lawpay-" + strconv.Itoa(len(l.charges)), "type": "CHARGE", "status": "COMPLETED", "account_id": charge.AccountID, "amount": charge.Amount, "method": map[string]string{"type": "card"}})
+		answer := map[string]any{"id": "synthetic-lawpay-" + strconv.Itoa(len(l.charges)), "type": "CHARGE", "status": "COMPLETED", "account_id": charge.AccountID, "amount": charge.Amount, "method": map[string]string{"type": "card"}}
+		if charge.Recurring != nil {
+			answer["recurring_charge_id"] = l.startRecurring(charge.AccountID, charge.TokenID, "", *charge.Recurring)
+		}
+		_ = json.NewEncoder(w).Encode(answer)
 	}))
 	c.T.Cleanup(l.server.Close)
 	return l

@@ -35,6 +35,11 @@ func TestPRDDefaults(t *testing.T) {
 		"payments.autopay_default_cap_cents":  "500000",
 		"payments.autopay_authorization_text": settings.AutopayAuthorizationText,
 		"payments.autopay_apply_to_invoice":   "false",
+		"payments.plan_allow_operating":        "false",
+		"payments.plan_allow_staff_enrollment": "true",
+		"payments.plan_authorization_text":     settings.PlanAuthorizationText,
+		"payments.plan_poll_minutes":           "60",
+		"payments.plan_failure_notify":         "responsible_attorney_and_admins",
 
 		"firm.matter_number_format":                            "YYYY-NNNN",
 		"security.totp_required.admin":                         "false",

@@ -523,5 +523,17 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `GET` | `/api/v1/invoice-autopay` | `list_invoice_autopay` | required:list_invoice_autopay | admin, attorney, staff, accountant, client | payments:read |
 | payments | `GET` | `/api/v1/invoice-autopay/{autopay_id}` | `getInvoiceAutopay` | required:getInvoiceAutopay | admin, attorney, staff, accountant, client | payments:read |
 | payments | `POST` | `/api/v1/invoice-autopay/{autopay_id}/stop` | `stop_invoice_autopay` | required:stop_invoice_autopay | admin, attorney, staff, client | payments:write |
+| payment-plans | `GET` | `/api/v1/payment-plans` | `listPaymentPlans` | required:listPaymentPlans | admin, attorney, staff, accountant, client | payments:read |
+| payment-plans | `POST` | `/api/v1/payment-plans` | `createPaymentPlan` | required:createPaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/preview` | `previewPaymentPlan` | required:previewPaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `GET` | `/api/v1/payment-plans/{plan_id}` | `getPaymentPlan` | required:getPaymentPlan | admin, attorney, staff, accountant, client | payments:read |
+| payment-plans | `PATCH` | `/api/v1/payment-plans/{plan_id}` | `updatePaymentPlan` | required:updatePaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/withdraw` | `withdrawPaymentPlan` | required:withdrawPaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/cancel` | `cancelPaymentPlan` | required:cancelPaymentPlan | admin, attorney, staff, client | payments:write |
+| payment-plans | `GET` | `/api/v1/payment-plans/{plan_id}/occurrences` | `listPaymentPlanOccurrences` | required:listPaymentPlanOccurrences | admin, attorney, staff, accountant, client | payments:read |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/authorize` | `authorizePaymentPlan` | required:authorizePaymentPlan | admin, attorney, staff, client | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/method` | `updatePaymentPlanMethod` | required:updatePaymentPlanMethod | client | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 518.
+Operations: 530.

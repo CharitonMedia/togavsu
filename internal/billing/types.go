@@ -243,6 +243,12 @@ type Payment struct {
 	TrustSynced bool `json:"trust_synced,omitempty"`
 	// Imported marks an amount-paid-to-date payment from opening invoice import (CORE-37).
 	Imported bool `json:"imported,omitempty"`
+	// PlanID is the payment plan a LawPay plan charge paid (PRD 5.6).
+	PlanID domain.ID `json:"payment_plan_id,omitempty"`
+	// PlanApplications is an operating plan payment applied to the plan's invoices, oldest
+	// first; UnappliedCents is what was left over, shown to staff as unapplied.
+	PlanApplications []PlanApplication `json:"plan_applications,omitempty"`
+	UnappliedCents   domain.Cents      `json:"unapplied_cents,omitempty"`
 }
 
 // FeeItem is a catalog flat-fee item.

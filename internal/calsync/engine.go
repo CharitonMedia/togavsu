@@ -78,6 +78,14 @@ type Engine struct {
 	// conns caches each account's signed-in provider; Forget drops one.
 	connMu sync.Mutex
 	conns  map[domain.ID]Provider
+	// A push notice starts a pull in the background: pending holds the links whose
+	// pull waits to start, so a burst of notices runs one pull, and pulls counts them.
+	pendMu  sync.Mutex
+	pending map[domain.ID]bool
+	pulls   sync.WaitGroup
+	// bg and spawn are where that background work runs (UseBackground).
+	bg    context.Context
+	spawn func(func()) bool
 }
 
 var _ calendar.Sync = (*Engine)(nil)
@@ -108,8 +116,27 @@ func New(d Deps) (*Engine, error) {
 	if d.Providers == nil {
 		d.Providers = map[string]Connector{}
 	}
-	return &Engine{d: d, conns: map[domain.ID]Provider{}}, nil
+	return &Engine{d: d, conns: map[domain.ID]Provider{}, pending: map[domain.ID]bool{}, bg: context.Background(),
+		spawn: func(f func()) bool { go f(); return true }}, nil
 }
+
+// UseBackground runs the pulls push notices start, and the lookups of who made an
+// outside change, on the core's background group under ctx. A stopping core cancels
+// ctx, which ends a call to a provider that is still waiting, and then waits for the
+// group. spawn returns false once the group no longer takes work; the notice or lookup
+// is then dropped, and the next poll or full read picks up the changes.
+func (e *Engine) UseBackground(ctx context.Context, spawn func(func()) bool) {
+	if ctx != nil {
+		e.bg = ctx
+	}
+	if spawn != nil {
+		e.spawn = spawn
+	}
+}
+
+// WaitPulls waits for the pulls push notices started and the lookups of who made
+// outside changes that pulls started.
+func (e *Engine) WaitPulls() { e.pulls.Wait() }
 
 // UseCalendar attaches the calendar service the engine writes pulled changes through.
 // The calendar service takes the engine as its Sync, so each needs the other.
@@ -243,6 +270,18 @@ type pullRun struct {
 	// it, which stays on the link after the pull.
 	link      domain.ID
 	lastError string
+	// editors are the changes the pull wrote whose maker the provider's EditorFinder
+	// names afterwards (Remote.FindEditor).
+	editors []editorNote
+}
+
+// editorNote is one history line a pull wrote for an outside change whose maker is
+// looked up after the pull: the event, its matter, the line's start ("Changed in Google
+// Calendar") and the change to look up.
+type editorNote struct {
+	event, matter domain.ID
+	prefix        string
+	change        EditorChange
 }
 
 func (l linked) label() string { return ProviderLabel(l.account.Provider) }
@@ -364,7 +403,7 @@ func (e *Engine) insideWall(ctx context.Context, user, matter domain.ID) (bool, 
 // title_and_matter sends the title, matter number, time, location and the video link
 // (the location carries it), never notes or attendees; full adds the notes.
 func (e *Engine) render(ctx context.Context, row calendar.Event, detail string) (Payload, error) {
-	p := Payload{Start: row.Start(), End: row.End(), AllDay: row.AllDay, TogavsuID: string(row.ID)}
+	p := Payload{Start: row.Start(), End: row.End(), AllDay: row.AllDay, TogavsuID: string(row.ID), TimeZone: e.zone(ctx).String()}
 	if detail == DetailBusy {
 		p.Title, p.Busy = calendar.BusyTitle, true
 		return p, nil
@@ -383,6 +422,32 @@ func (e *Engine) render(ctx context.Context, row calendar.Event, detail string) 
 	}
 	p.Description = strings.Join(lines, "\n\n")
 	return p, nil
+}
+
+// zone is the firm's time zone, which all-day dates are in.
+func (e *Engine) zone(ctx context.Context) *time.Location {
+	if e.cal == nil {
+		return time.UTC
+	}
+	return e.cal.Zone(ctx)
+}
+
+// times is an outside event's start and end as Togavsu stores them: an all-day event's
+// dates (sent as midnight UTC, end exclusive) become firm-local midnights.
+func (e *Engine) times(ctx context.Context, r Remote) (time.Time, time.Time) {
+	if !r.AllDay {
+		return r.Start, r.End
+	}
+	loc := e.zone(ctx)
+	day := func(t time.Time) time.Time {
+		t = t.UTC()
+		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc).UTC()
+	}
+	start, end := day(r.Start), day(r.End)
+	if !end.After(start) {
+		end = day(r.Start.UTC().AddDate(0, 0, 1))
+	}
+	return start, end
 }
 
 // --- push (calendar.Sync) ---
@@ -724,6 +789,10 @@ func gaveUp(c Copy) auditNote {
 // failed records a provider failure on the link and in the audit log, outside the
 // calendar write's transaction so the record outlives its rollback, and returns err.
 func (e *Engine) failed(ctx context.Context, link Link, event domain.ID, err error) error {
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		// The work was stopped (a stopping core), not refused: nothing to record.
+		return err
+	}
 	bg := detached(ctx)
 	if l, rerr := e.d.Store.Link(bg, link.ID); rerr == nil {
 		l.LastError = plainError(err)

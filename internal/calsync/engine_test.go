@@ -89,6 +89,8 @@ type fixture struct {
 	area   domain.ID
 	firm   Link
 	acct   Account
+	// provider, when set, is what the accounts sign in to in place of fake.
+	provider Provider
 }
 
 const (
@@ -139,7 +141,7 @@ func newFixture(t *testing.T) *fixture {
 			}
 			return MatterFacts{Number: m.Matter.Number, ResponsibleAttorney: m.Matter.ResponsibleAttorneyID}, nil
 		},
-		Providers: map[string]Connector{ProviderGoogle: f.fake.Connector(), ProviderMicrosoft: f.fake.Connector()},
+		Providers: map[string]Connector{ProviderGoogle: f.connect, ProviderMicrosoft: f.connect},
 		PublicURL: "https://firm.example-law.test", Now: f.clock.Now, IDs: ids,
 	})
 	if err != nil {
@@ -166,6 +168,14 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.firm = f.link(LinkInput{AccountID: f.acct.ID, CalendarID: firmCal})
 	return f
+}
+
+// connect signs an account in to the fake, or to f.provider when a test set one.
+func (f *fixture) connect(context.Context, Account, string) (Provider, error) {
+	if f.provider != nil {
+		return f.provider, nil
+	}
+	return f.fake, nil
 }
 
 func (f *fixture) user(n uint64, name, email string, roles ...domain.Role) domain.Principal {
@@ -492,6 +502,29 @@ func TestCAL05OutsideTimeChangeComesIn(t *testing.T) {
 	// The next pull has nothing new: Togavsu's own echo is not a change.
 	if res := f.pull(f.firm); res.Changed != 0 {
 		t.Fatalf("second pull %+v", res)
+	}
+}
+
+// CAL-05 when the provider can't name the person: the history names the outside
+// calendar, shows no email and says why, and the change still comes in.
+func TestCAL05HistorySaysWhyNoEmail(t *testing.T) {
+	f := newFixture(t)
+	e := f.hearing("Motion hearing")
+	r := f.remote(firmCal, e)
+	f.clock.Add(time.Minute)
+	moved := f.at(22, 14)
+	why := "the Google Workspace audit log has no record of who made this change yet"
+	if err := f.fake.OutsideEdit(firmCal, r.ID, "", func(x *Remote) {
+		x.Start, x.End = moved, moved.Add(time.Hour)
+		x.ChangedByWhy = why
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.pull(f.firm); res.Changed != 1 {
+		t.Fatalf("pull %+v", res)
+	}
+	if !contains(f.history(), "Changed in Google Calendar (no email is shown because "+why+")") {
+		t.Fatalf("history %v", f.history())
 	}
 }
 
@@ -866,6 +899,8 @@ func TestPushChannels(t *testing.T) {
 	if err := f.sync.Pushed(f.ctx, l.ID, token); err != nil {
 		t.Fatal(err)
 	}
+	// The notice only starts the pull; wait for it.
+	f.sync.WaitPulls()
 	if rows, _ := f.cal.ListEvents(f.ctx, f.riley, calendar.EventFilter{Origin: calendar.OriginExternal}); len(rows) != 1 || rows[0].Title != "Office closed" {
 		t.Fatalf("firm outside event %+v", rows)
 	}

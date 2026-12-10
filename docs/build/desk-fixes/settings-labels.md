@@ -244,10 +244,15 @@ These names extend the same catalog requirement without changing keys or default
 | `lawpay.webhook_token` | Webhook token |
 | `lawpay.missed_charge_email_extra` | Extra missed-charge recipients |
 
-## Invoice autopay in the Payment plans and autopay group (Payments tab)
+## Payment plans and autopay group (Payments tab)
 
 | Key | Label |
 | --- | --- |
+| `payments.plan_allow_operating` | Plans can pay operating |
+| `payments.plan_allow_staff_enrollment` | Staff can enroll by phone |
+| `payments.plan_authorization_text` | Plan authorization text |
+| `payments.plan_poll_minutes` | Plan check interval |
+| `payments.plan_failure_notify` | Who hears about failed installments |
 | `payments.autopay_enabled` | Offer invoice autopay |
 | `payments.autopay_default_cap_cents` | Default autopay limit |
 | `payments.autopay_authorization_text` | Autopay authorization text |

@@ -102,7 +102,8 @@ type Config struct {
 	HelpFiles help.Files
 	// CalendarProviders signs in to each outside calendar service by name
 	// (calsync.ProviderGoogle, calsync.ProviderMicrosoft) for two-way calendar sync.
-	// Tests give the in-memory fake; nil connects none.
+	// Nil uses the Google Calendar and Microsoft Graph clients at their own addresses;
+	// tests give fakes.
 	CalendarProviders map[string]calsync.Connector
 }
 
@@ -156,6 +157,8 @@ type App struct {
 	mailMu  sync.Mutex
 	// dueSoon guards the daily invoices.due_soon pass.
 	dueSoon dueSoon
+	// planPoll paces the payment plan check on the minute tick.
+	planPoll planPoll
 	// portalPlanCheck guards plan portal links (SetPortalPlanCheck).
 	portalPlanCheck func(ctx context.Context, p domain.Principal, plan domain.ID) error
 	stopMail        context.CancelFunc
@@ -499,6 +502,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		app.Billing.SetProcessors(ext.Modules)
 	}
 	app.openLawPay(cfg.LawPayGateway, cfg.Key)
+	app.openPlans()
 	ph.Panels = app.matterPanels
 	ph.PhoneItems = app.contactPhoneRows
 	// The matter page keeps each user's arrangement and named setups in the dashboard's

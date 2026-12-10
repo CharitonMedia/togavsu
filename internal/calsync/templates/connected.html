@@ -13,7 +13,7 @@
     <label>Name <input name="label" value="{{with .Google}}{{.Label}}{{else}}Google Calendar{{end}}"></label>
     <label>Service account key <textarea name="secret" rows="4" placeholder="{{if and .Google .Google.SecretSet}}Saved. Paste a new key file to replace it.{{else}}Paste the whole JSON key file{{end}}"></textarea></label>
     <label>Workspace admin email for domain-wide delegation <input name="delegated_admin" type="email" value="{{with .Google}}{{.DelegatedAdmin}}{{end}}" placeholder="Optional"></label>
-    <p class="hint">With delegation, Togavsu reaches each person's calendar without sharing.</p>
+    <p class="hint">With delegation, Togavsu reaches each person's calendar without sharing. In the Google Admin console, list the scope https://www.googleapis.com/auth/calendar for the service account's client id. Optional: also list https://www.googleapis.com/auth/admin.reports.audit.readonly and enter an admin who can read audit logs, so a change made in Google shows who made it in the event's history. Google gives that only for Google Workspace; without it, the history names Google and says why no email is shown.</p>
     <button type="submit">Save Google account</button>
   </form>
   {{with .Google}}<form method="post" action="/calendar/connected/accounts/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="danger">Remove Google account</button></form>{{end}}

@@ -106,16 +106,13 @@ func (a *App) consultForm(r *http.Request, p domain.Principal) template.HTML {
 		`"></label><button>Continue to secure card fields</button></form>`)
 }
 
-func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff bool) {
-	if demo.Enabled {
-		a.renderDemoPaymentScreen(w, r, staff)
-		return
-	}
+// hostedFieldsHeaders lets the page load LawPay's Hosted Fields script and frames and
+// returns the script's address.
+func (a *App) hostedFieldsHeaders(w http.ResponseWriter, r *http.Request) (string, error) {
 	hosted, _ := a.Settings.Get(r.Context(), "lawpay.hosted_fields_url")
 	u, err := url.Parse(hosted)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(u.Host, "* ;'\"\\\r\n\t") {
-		writeErr(w, domain.Invalid("lawpay.hosted_fields_url", "must be an HTTPS script URL"))
-		return
+		return "", domain.Invalid("lawpay.hosted_fields_url", "must be an HTTPS script URL")
 	}
 	sources := "'self' " + u.Scheme + "://" + u.Host
 	policy := strings.ReplaceAll(help.CSP, "script-src 'self'", "script-src "+sources)
@@ -123,6 +120,19 @@ func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff 
 	w.Header().Set("Content-Security-Policy", policy+"; frame-src "+sources)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	return hosted, nil
+}
+
+func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff bool) {
+	if demo.Enabled {
+		a.renderDemoPaymentScreen(w, r, staff)
+		return
+	}
+	hosted, err := a.hostedFieldsHeaders(w, r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	v := payScreenView{CSRF: csrfOf(r), Hosted: hosted, Matter: r.URL.Query().Get("matter_id"), Contact: r.URL.Query().Get("contact_id"), Replenishment: r.URL.Query().Get("replenishment_request_id"), Return: payReturn(r.URL.Query().Get("return_to")), Staff: staff}
 	if staff {
 		v.Return = "/billing/payments"

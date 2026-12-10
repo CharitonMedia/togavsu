@@ -66,6 +66,7 @@ func (a *App) routes() {
 	a.portalRoutes(m)
 	a.portalLinkRoutes(m)
 	a.lawPayRoutes(m)
+	a.planRoutes(m)
 	a.systemRoutes(m)
 	a.moduleMailRoutes(m)
 	a.eventRoutes(m)
