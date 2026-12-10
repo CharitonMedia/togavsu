@@ -7,10 +7,13 @@
 -- when it was made. A call that got no answer is sent again with the same request_id only
 -- while the plan is in that state; it is marked abandoned once the state changes, a later
 -- create_plan is sent, or a session of its operation finishes, so an old answer is never
--- replayed for a new intent. No column holds a card number, bank account number, token,
+-- replayed for a new intent. A create_plan call's session_ended is set once the core
+-- ends its session before the plan's terms change or the plan is withdrawn: a finished
+-- session the core no longer stands behind never starts the plan, and any down payment
+-- it charged is recorded and flagged for staff (earlier_session_finished). No column holds a card number, bank account number, token,
 -- key or the module's authorization page address.
 ALTER TABLE payment_plans ADD COLUMN attention TEXT NOT NULL DEFAULT ''
-  CHECK (attention IN ('', 'authorization_unknown', 'method_unknown', 'cancel_not_found'));
+  CHECK (attention IN ('', 'authorization_unknown', 'method_unknown', 'cancel_not_found', 'earlier_session_finished'));
 
 CREATE TABLE payment_plan_module_calls (
   request_id TEXT PRIMARY KEY,
@@ -21,6 +24,7 @@ CREATE TABLE payment_plan_module_calls (
   plan_state TEXT NOT NULL,
   session_id TEXT NOT NULL DEFAULT '',
   outcome TEXT NOT NULL DEFAULT '',
+  session_ended BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL
 );

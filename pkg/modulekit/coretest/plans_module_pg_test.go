@@ -3,6 +3,7 @@ package coretest_test
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -672,5 +673,158 @@ func TestPLN58ModuleMethodRetryStaysWithItsIntent(t *testing.T) {
 	}
 	if pp.Refused() != 0 {
 		t.Fatalf("the module refused %d core calls", pp.Refused())
+	}
+}
+
+// changeModulePlan changes an offered plan's terms through the JSON API.
+func changeModulePlan(t *testing.T, c *coretest.Core, id string, total, down int64) {
+	t.Helper()
+	c.Attorney.Must(http.StatusOK, "PATCH", "/api/v1/payment-plans/"+id, map[string]any{"payer_contact_id": c.ClientContact, "total_cents": total,
+		"down_payment_cents": down, "installment_count": 2, "interval": "month", "first_on": planDay(10), "destination": "trust"})
+}
+
+// pushAgain pushes an authorization_finished envelope's data once more under a new event_id.
+func pushAgain(t *testing.T, pp *coretest.PlanProcessor, ev modulekit.BindingContractEvent) {
+	t.Helper()
+	var data map[string]any
+	if err := json.Unmarshal(ev.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := pp.PushEvent(ev.Event, data); r.Code != http.StatusNoContent {
+		t.Fatalf("push again: %d %s", r.Code, r.Body)
+	}
+}
+
+func planAttentionLine(p coretest.PaymentPlan) string {
+	s, _ := p.Raw["attention"].(string)
+	return s
+}
+
+// TestPLN58ModuleEarlierSessionActive: the client finishes the module's page for a plan,
+// but the push arrives only after staff changed the offer, which ended that session. The
+// late active outcome doesn't start the plan on terms the client never authorized and
+// that have no authorization record (PRD 5.5): the plan stays offered with no schedule,
+// the charged down payment is recorded once without becoming the plan's own, and staff
+// see the attention line. A finish of the session for the current offer still starts it
+// (PRD 5.8, PLN-03).
+func TestPLN58ModuleEarlierSessionActive(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 10000, 2, "month", planDay(10))
+	if r := c.AuthorizeModulePlan(c.Client, plan.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize: %d %s", r.Code, r.Body)
+	}
+	old := pp.LastSession(plan.ID)
+	changeModulePlan(t, c, plan.ID, 80000, 20000)
+	if last := lastPlanCall(t, pp); last.Operation != "cancel_plan" {
+		t.Fatalf("the change didn't end the module's session: %+v", last)
+	}
+	if got := c.GetPaymentPlan(c.Attorney, plan.ID); got.Raw["authorization_text"] != nil {
+		t.Fatalf("the change kept the old authorization: %v", got.Raw)
+	}
+	// The client authorizes the new offer before the old push arrives.
+	if r := c.AuthorizeModulePlan(c.Client, plan.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize the new offer: %d %s", r.Code, r.Body)
+	}
+	current := pp.LastSession(plan.ID)
+
+	r, ev := pp.Finish(old.ID, "active", &coretest.PlanDownPayment{TransactionID: "synthetic-tx-old-down", AmountCents: 10000, PaidAt: time.Now().UTC().Format(time.RFC3339)})
+	if r.Code != http.StatusNoContent {
+		t.Fatalf("late finish: %d %s", r.Code, r.Body)
+	}
+	got := c.GetPaymentPlan(c.Attorney, plan.ID)
+	if got.Status != "offered" || got.RecurringID != "" || got.Raw["down_payment_id"] != nil || !strings.Contains(planAttentionLine(got), "finished an earlier version of this plan") {
+		t.Fatalf("plan after a late finish of the earlier offer: %v", got.Raw)
+	}
+	pushAgain(t, pp, ev)
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE source = 'synthetic-plans' AND reference_number = 'synthetic-tx-old-down'`); n != 1 {
+		t.Fatalf("earlier down payment recorded %d times, want 1", n)
+	}
+	if c.Count(`SELECT count(*) FROM core.events WHERE action = 'payments.plan_activated' AND record_id = $1`, plan.ID) != 0 {
+		t.Fatal("the late finish activated the plan")
+	}
+	if body := c.Attorney.Must(http.StatusOK, "GET", "/practice/matters/"+c.Open+"?tab=time", nil).Body; !strings.Contains(body, "finished an earlier version of this plan") {
+		t.Fatal("the Billing tab doesn't flag the plan")
+	}
+
+	// The session for the current offer still starts the plan, with its own down payment.
+	if r, _ := pp.Finish(current.ID, "active", &coretest.PlanDownPayment{TransactionID: "synthetic-tx-new-down", AmountCents: 20000, PaidAt: time.Now().UTC().Format(time.RFC3339)}); r.Code != http.StatusNoContent {
+		t.Fatalf("current finish: %d %s", r.Code, r.Body)
+	}
+	got = c.GetPaymentPlan(c.Attorney, plan.ID)
+	if got.Status != "active" || got.RecurringID == "" || got.RecurringID != pp.RecurringID(plan.ID) || got.Raw["authorization_text"] == nil || got.Raw["total_cents"] != float64(80000) {
+		t.Fatalf("plan after the current session finished: %v", got.Raw)
+	}
+	down, _ := got.Raw["down_payment_id"].(string)
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE id = $1 AND reference_number = 'synthetic-tx-new-down'`, down); n != 1 {
+		t.Fatalf("the plan's down payment isn't the current session's: %v", got.Raw)
+	}
+	if c.Count(`SELECT count(*) FROM core.events WHERE action = 'payments.plan_activated' AND record_id = $1`, plan.ID) != 1 {
+		t.Fatal("the current session didn't activate the plan once")
+	}
+	// The earlier version stays flagged until staff check it.
+	if !strings.Contains(planAttentionLine(got), "finished an earlier version of this plan") {
+		t.Fatalf("the flag didn't survive the plan starting: %v", got.Raw)
+	}
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/payment-plans/"+plan.ID+"/checked", nil)
+	if got = c.GetPaymentPlan(c.Attorney, plan.ID); planAttentionLine(got) != "" {
+		t.Fatalf("flag after Mark as checked: %v", got.Raw)
+	}
+
+	// A withdrawn offer: its late finish starts nothing either, and the flag stays.
+	other := c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 0, 2, "month", planDay(10))
+	if r := c.AuthorizeModulePlan(c.Client, other.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize: %d %s", r.Code, r.Body)
+	}
+	session := pp.LastSession(other.ID)
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/payment-plans/"+other.ID+"/withdraw", nil)
+	if r, _ := pp.Finish(session.ID, "active", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("late finish after withdraw: %d %s", r.Code, r.Body)
+	}
+	if got := c.GetPaymentPlan(c.Attorney, other.ID); got.Status != "withdrawn" || got.RecurringID != "" || !strings.Contains(planAttentionLine(got), "earlier version") {
+		t.Fatalf("withdrawn plan after a late finish: %v", got.Raw)
+	}
+}
+
+// TestPLN58ModuleEarlierSessionSetupFailed: a late setup_failed from a session the core
+// ended for a change of terms doesn't mark the new offer setup failed. Its down payment
+// is recorded once and the plan is flagged, the flag stays through another change, and
+// the client can still authorize. A setup_failed for the current offer still counts
+// (PRD 5.8).
+func TestPLN58ModuleEarlierSessionSetupFailed(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 10000, 2, "month", planDay(10))
+	if r := c.AuthorizeModulePlan(c.Client, plan.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize: %d %s", r.Code, r.Body)
+	}
+	old := pp.LastSession(plan.ID)
+	changeModulePlan(t, c, plan.ID, 70000, 15000)
+
+	r, ev := pp.Finish(old.ID, "setup_failed", &coretest.PlanDownPayment{TransactionID: "synthetic-tx-old-failed", AmountCents: 10000, PaidAt: time.Now().UTC().Format(time.RFC3339)})
+	if r.Code != http.StatusNoContent {
+		t.Fatalf("late setup_failed: %d %s", r.Code, r.Body)
+	}
+	pushAgain(t, pp, ev)
+	got := c.GetPaymentPlan(c.Attorney, plan.ID)
+	if got.Status != "offered" || got.Raw["down_payment_id"] != nil || !strings.Contains(planAttentionLine(got), "finished an earlier version of this plan") {
+		t.Fatalf("plan after a late setup_failed of the earlier offer: %v", got.Raw)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE source = 'synthetic-plans' AND reference_number = 'synthetic-tx-old-failed'`); n != 1 {
+		t.Fatalf("earlier down payment recorded %d times, want 1", n)
+	}
+
+	// Another change keeps the flag; the client can still authorize the newest offer.
+	changeModulePlan(t, c, plan.ID, 75000, 15000)
+	if got := c.GetPaymentPlan(c.Attorney, plan.ID); !strings.Contains(planAttentionLine(got), "earlier version") {
+		t.Fatalf("a change of terms cleared the flag: %v", got.Raw)
+	}
+	if r := c.AuthorizeModulePlan(c.Client, plan.ID); r.Code != http.StatusOK {
+		t.Fatalf("authorize while flagged: %d %s", r.Code, r.Body)
+	}
+	if r, _ := pp.Finish(pp.LastSession(plan.ID).ID, "setup_failed", &coretest.PlanDownPayment{TransactionID: "synthetic-tx-new-failed", AmountCents: 15000, PaidAt: time.Now().UTC().Format(time.RFC3339)}); r.Code != http.StatusNoContent {
+		t.Fatalf("current setup_failed: %d %s", r.Code, r.Body)
+	}
+	got = c.GetPaymentPlan(c.Attorney, plan.ID)
+	if got.Status != "setup_failed" || got.Raw["down_payment_id"] == nil {
+		t.Fatalf("plan after the current session's setup_failed: %v", got.Raw)
 	}
 }

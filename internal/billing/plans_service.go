@@ -254,6 +254,7 @@ func (s *Service) UpdatePlan(ctx context.Context, p domain.Principal, id domain.
 		}
 	}
 	next.ID, next.CreatedBy, next.CreatedAt, next.Processor = before.ID, before.CreatedBy, before.CreatedAt, before.Processor
+	next.AttentionCode = keptAttention(before.AttentionCode)
 	err = s.write(ctx, p, func(t *txn) error {
 		if err := t.updatePlan(next); err != nil {
 			return err
@@ -297,7 +298,7 @@ func (s *Service) WithdrawPlan(ctx context.Context, p domain.Principal, id domai
 		}
 	}
 	next := before
-	next.Status, next.AttentionCode = PlanWithdrawn, attentionNone
+	next.Status, next.AttentionCode = PlanWithdrawn, keptAttention(before.AttentionCode)
 	err = s.write(ctx, p, func(t *txn) error {
 		if err := t.updatePlan(next); err != nil {
 			return err

@@ -44,7 +44,18 @@ const (
 	attentionAuthorization = "authorization_unknown"
 	attentionMethod        = "method_unknown"
 	attentionCancel        = "cancel_not_found"
+	attentionEarlier       = "earlier_session_finished"
 )
+
+// keptAttention is the flag a plan keeps when its terms change, it is withdrawn or it is
+// cancelled: a session of an earlier version that finished may have left a down payment
+// or a schedule on the module, and only staff can clear that, with Mark as checked.
+func keptAttention(code string) string {
+	if code == attentionEarlier {
+		return attentionEarlier
+	}
+	return attentionNone
+}
 
 // payment.plans.v1 operations and statuses of the core's calls to a provider.
 const (
@@ -103,9 +114,15 @@ func (s *Service) planAttention(ctx context.Context, plan PaymentPlan) string {
 		parts = append(parts, "The payment module couldn't say whether the client's new card or bank account was saved. The plan still counts the old one. Check with the payment module, then mark it as checked.")
 	case attentionCancel:
 		parts = append(parts, "The payment module didn't know this plan when asked to cancel it. Check the plan with the payment module, then mark it as checked.")
+	case attentionEarlier:
+		parts = append(parts, earlierSessionText)
 	}
 	return strings.Join(parts, " ")
 }
+
+// earlierSessionText is the attention line for a plan whose client finished an earlier
+// version of it on the payment module's page.
+const earlierSessionText = "The client finished an earlier version of this plan on the payment module's page after it was changed or withdrawn. Togavsu recorded any down payment the module charged but didn't start the plan on those terms. Check the plan with the payment module, then mark it as checked."
 
 // moduleReady refuses a call to a plan's module while the module lacks its setup.
 func (s *Service) moduleReady(ctx context.Context, plan PaymentPlan) error {
@@ -342,7 +359,7 @@ func (s *Service) cancelOnModule(ctx context.Context, p domain.Principal, plan P
 	}
 	raw, err := s.callPlanModule(ctx, plan, opCancelPlan, map[string]any{"plan_id": plan.ID, "recurring_id": recurring})
 	var pay *PaymentError
-	if errors.As(err, &pay) && pay.Code == "not_found" {
+	if errors.As(err, &pay) && pay.Code == "not_found" && plan.AttentionCode != attentionEarlier {
 		if werr := s.setAttention(audit.Detach(context.WithoutCancel(ctx)), planActor(p), plan, attentionCancel); werr != nil {
 			logPlan("plan %s: %v", plan.ID, werr)
 		}
@@ -381,10 +398,14 @@ func (s *Service) endModuleSessions(ctx context.Context, p domain.Principal, pla
 		// The module never received the plan, so no session can be open. Clear the
 		// attention cancelOnModule set: an offered plan has nothing to check. plan is the
 		// copy from before that write, so name the flag it set; the clear commits on its
-		// own, so it holds even when the change or withdraw that follows rolls back.
-		flagged := plan
-		flagged.AttentionCode = attentionCancel
-		err = s.setAttention(audit.Detach(context.WithoutCancel(ctx)), planActor(p), flagged, attentionNone)
+		// own, so it holds even when the change or withdraw that follows rolls back. An
+		// earlier version's finished session stays flagged; cancelOnModule left it as it was.
+		err = nil
+		if plan.AttentionCode != attentionEarlier {
+			flagged := plan
+			flagged.AttentionCode = attentionCancel
+			err = s.setAttention(audit.Detach(context.WithoutCancel(ctx)), planActor(p), flagged, attentionNone)
+		}
 	}
 	if err != nil {
 		return err
@@ -393,11 +414,65 @@ func (s *Service) endModuleSessions(ctx context.Context, p domain.Principal, pla
 	if err != nil {
 		return err
 	}
+	// The module ended every session these calls opened, so the core no longer stands
+	// behind them: one that finished anyway never starts the plan (recordFinished). This
+	// commits on its own, like the cancel it follows.
+	if _, err := conn.ExecContext(context.WithoutCancel(ctx), `UPDATE payment_plan_module_calls SET session_ended = true, updated_at = $3 WHERE plan_id = $1 AND operation = $2 AND NOT session_ended`,
+		string(plan.ID), opCreatePlan, s.now()); err != nil {
+		return err
+	}
 	// A create_plan that got no answer was for the old terms; the next one gets a new
 	// request_id.
 	_, err = conn.ExecContext(context.WithoutCancel(ctx), `UPDATE payment_plan_module_calls SET status = $3, updated_at = $4 WHERE plan_id = $1 AND operation = $2 AND status = $5`,
 		string(plan.ID), opCreatePlan, callAbandoned, s.now(), callWaiting)
 	return err
+}
+
+// currentSession reports whether session was opened by a create_plan call made for the
+// plan's current offer: the core recorded the call's answer naming it, and hasn't ended it
+// since for a change of terms or a withdraw.
+func (s *Service) currentSession(t *txn, plan PaymentPlan, session string) (bool, error) {
+	c, err := s.planConn(t.ctx)
+	if err != nil {
+		return false, err
+	}
+	var n int
+	err = c.QueryRowContext(t.ctx, `SELECT COUNT(*) FROM payment_plan_module_calls WHERE plan_id = $1 AND module_id = $2 AND operation = $3 AND session_id = $4 AND NOT session_ended`,
+		string(plan.ID), plan.Processor, opCreatePlan, session).Scan(&n)
+	return n > planZero, err
+}
+
+// recordEarlierFinish records how a create_plan session the core no longer stands behind
+// ended: one for terms the plan has since changed from, a withdrawn offer, or a session
+// the core never saw opened. Its terms aren't the plan's and may carry no authorization
+// record, so the plan's status and schedule stay as they are. A down payment it charged
+// is recorded once, as money the module took for this plan, but not as the plan's own
+// down payment, and staff are told to check the plan with the module.
+func (s *Service) recordEarlierFinish(t *txn, plan PaymentPlan, in planFinished) (func(), error) {
+	var tx string
+	if in.DownPayment != nil && in.DownPayment.TransactionID != "" {
+		tx = in.DownPayment.TransactionID
+		if _, err := s.modulePayment(t, plan, domain.Cents(in.DownPayment.AmountCents), tx); err != nil {
+			return nil, err
+		}
+	}
+	t.audit(RecordPlan, plan.ID, "authorization_session", "", "an earlier version finished on the payment module ("+in.Outcome+"); the plan didn't change", "")
+	// An unclear setup or card change keeps its flag, which also stops a new session.
+	if plan.AttentionCode != attentionAuthorization && plan.AttentionCode != attentionMethod {
+		if err := t.setAttention(plan, attentionEarlier); err != nil {
+			return nil, err
+		}
+	}
+	ctx := context.WithoutCancel(t.ctx)
+	return func() {
+		if tx == "" {
+			tx = "none"
+		}
+		s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-EARLIER", fmt.Sprintf("Plan %s: an earlier version finished on the payment module (%s)", plan.ID, in.Outcome), "", "")
+		s.sendModuleAttention(ctx, plan, "Check a payment plan with the payment module on "+s.planMatterNumber(ctx, plan),
+			"The client finished an earlier version of this payment plan on the payment module's page after it was changed or withdrawn. The module reported: "+in.Outcome+
+				". Togavsu didn't start the plan on those terms and recorded any down payment the module charged. Check the plan with the payment module, cancel anything it set up for the earlier version, then mark the plan as checked.\nDown payment transaction id: "+tx)
+	}, nil
 }
 
 // setAttention records what a plan needs staff to check, with an audit row.
@@ -614,6 +689,17 @@ func (s *Service) recordFinished(t *txn, plan PaymentPlan, in planFinished) (fun
 	if _, err := c.ExecContext(t.ctx, `UPDATE payment_plan_module_calls SET outcome = $3, updated_at = $4 WHERE module_id = $1 AND session_id = $2`,
 		plan.Processor, in.SessionID, in.Outcome, s.now()); err != nil {
 		return nil, err
+	}
+	// Only a session for the plan's current offer can start it or mark it setup failed.
+	switch in.Operation + "/" + in.Outcome {
+	case opCreatePlan + "/active", opCreatePlan + "/setup_failed", opCreatePlan + "/outcome_unknown":
+		current, err := s.currentSession(t, plan, in.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		if !current {
+			return s.recordEarlierFinish(t, plan, in)
+		}
 	}
 	// A call of this operation that got no answer either opened this session or one this
 	// session replaced, which has ended too. Its kept answer would send the browser to a
