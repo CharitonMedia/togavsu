@@ -489,6 +489,11 @@ def write_stage1_documents() -> None:
                 "change": "CORE-41 and CORE-42. getPortalLink (GET /api/v1/portal/links, staff or a module, invoices:read, kind invoice, plan or payment_method) returns the client portal address the invoice email carries, after the caller's read of the record. x-togavsu-event-scopes adds invoices.sent and invoices.due_soon (invoices:read), calendar.event_created, calendar.event_updated and calendar.event_deleted (calendar:read) and the payments.* plan and autopay events (payments:read), and WebhookEvent gains invoice_id, plan_id, occurrence_id, autopay_id, payment_id and amount_cents.",
             },
             {
+                "id": "portal-link-signature-kind",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "CORE-42 kind signature. getPortalLink takes kind signature with a signature request id and returns /portal/signatures/{id} on the firm's host, after the caller's read of that request through lawpay-docuseal's signature_requests view, so walls apply; 409 when lawpay-docuseal is off. The page needs the portal sign-in, checks that the client is a signer on the request and only then opens the module's sign tab.",
+            },
+            {
                 "id": "settings-and-manifest-match-core",
                 "files": ["api/openapi/v1/openapi.json", "api/openapi/marketplace/openapi.json", "api/openapi/v1/mcp-tools.json"],
                 "change": "Setting keys outside updates, backups, and logs match internal/settings/definitions.go, and ModuleManifest and its parts use the field names internal/modules/manifest.go reads. Descriptions drop the notes that named the old keys.",
