@@ -126,6 +126,15 @@ func (s *Service) SyncApply(ctx context.Context, p domain.Principal, prev, row E
 		"calendar_event", row.ID, row.MatterID, action, summary, eventChanges(prev, row))
 }
 
+// SyncNote adds a line to an event's history without changing the event, for what a
+// sync learns after it saved a change, such as who made a change in Google Calendar
+// (PRD 6.5, CAL-05). The event may have been deleted since; its history stays.
+func (s *Service) SyncNote(ctx context.Context, p domain.Principal, id, matter domain.ID, summary string) error {
+	action := "calendar_event.change_named"
+	none := func(context.Context) error { return nil }
+	return s.commit(ctx, p, none, none, "calendar_event", id, matter, action, summary, nil)
+}
+
 // SyncRemove deletes an event because it was deleted in an outside calendar. The audit
 // rows keep every value, so RestoreEvent can bring it back from the event's history.
 func (s *Service) SyncRemove(ctx context.Context, p domain.Principal, prev Event, summary string, w SyncWrite) error {

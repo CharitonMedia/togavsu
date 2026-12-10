@@ -5,8 +5,24 @@ import (
 	"database/sql"
 
 	"github.com/CharitonMedia/togavsu/internal/calendar"
+	"github.com/CharitonMedia/togavsu/internal/calsync"
+	"github.com/CharitonMedia/togavsu/internal/calsync/google"
+	"github.com/CharitonMedia/togavsu/internal/calsync/msgraph"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
+
+// calendarProviders is the sign-in for each outside calendar service: the Google
+// Calendar and Microsoft Graph clients at their own addresses, unless the config gives
+// others (tests point them at fakes).
+func calendarProviders(given map[string]calsync.Connector) map[string]calsync.Connector {
+	if given != nil {
+		return given
+	}
+	return map[string]calsync.Connector{
+		calsync.ProviderGoogle:    google.Connector(google.Options{}),
+		calsync.ProviderMicrosoft: msgraph.Connector(msgraph.Options{}),
+	}
+}
 
 // calSyncIdem runs one calendar sync write through the core's Idempotency-Key
 // transaction (calsync.Handler.Idem). When that transaction fails after a calendar

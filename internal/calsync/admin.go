@@ -458,6 +458,17 @@ func (e *Engine) test(ctx context.Context, l Link) TestResult {
 		return fail("Signing in", err)
 	}
 	cal := l.ExternalCalendarID
+	if t, ok := lk.provider.(Tester); ok {
+		// The client's own test reads one event, writes one test event and deletes it.
+		msg, err := t.Test(ctx, cal)
+		if err != nil {
+			if msg == "" {
+				msg = plainError(err)
+			}
+			return TestResult{Message: lk.label() + ": " + msg}
+		}
+		return TestResult{OK: true, Message: lk.label() + ": " + msg}
+	}
 	if err := lk.provider.TestConnection(ctx, cal); err != nil {
 		return fail("Reaching the calendar", err)
 	}

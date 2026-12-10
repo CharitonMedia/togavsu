@@ -1028,6 +1028,9 @@ type deltaToken struct {
 	Upto   int64     `json:"u"`
 	Offset int       `json:"o"`
 	Epoch  int       `json:"e"`
+	// Inc marks a round that follows a delta link, which lists deletions too. Since
+	// alone can't say so: a calendar can be empty at its first round.
+	Inc bool `json:"i"`
 }
 
 func (t deltaToken) encode() string {
@@ -1083,7 +1086,7 @@ func (s *Server) delta(w http.ResponseWriter, r *http.Request, u *user, c *calen
 		next.Offset = end
 		out["@odata.nextLink"] = base + "$skiptoken=" + next.encode()
 	} else {
-		next := deltaToken{Cal: c.id, Start: tok.Start, End: tok.End, Since: tok.Upto, Epoch: tok.Epoch}
+		next := deltaToken{Cal: c.id, Start: tok.Start, End: tok.End, Since: tok.Upto, Epoch: tok.Epoch, Inc: true}
 		out["@odata.deltaLink"] = base + "$deltatoken=" + next.encode()
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -1091,7 +1094,7 @@ func (s *Server) delta(w http.ResponseWriter, r *http.Request, u *user, c *calen
 
 // deltaItems lists changes in (Since, Upto]: instances inside the window,
 // and @removed entries for deletions and events that left the window. A
-// full sync (Since 0) lists only live instances.
+// full sync lists only live instances.
 func (s *Server) deltaItems(c *calendar, t deltaToken, utc bool) []map[string]any {
 	removed := func(id string) map[string]any {
 		return map[string]any{"@odata.type": "#microsoft.graph.event", "id": id, "@removed": map[string]any{"reason": "deleted"}}
@@ -1106,7 +1109,7 @@ func (s *Server) deltaItems(c *calendar, t deltaToken, utc bool) []map[string]an
 			switch {
 			case !e.deleted && in:
 				items = append(items, s.eventJSON(e, e.Start, e.End, "singleInstance", "", utc, ""))
-			case t.Since > 0:
+			case t.Inc:
 				items = append(items, removed(e.ID))
 			}
 			continue
@@ -1114,7 +1117,7 @@ func (s *Server) deltaItems(c *calendar, t deltaToken, utc bool) []map[string]an
 		for _, at := range expand(e, t.Start, t.End) {
 			id := e.ID + ".occ." + at.UTC().Format("20060102T150405Z")
 			if e.deleted {
-				if t.Since > 0 {
+				if t.Inc {
 					items = append(items, removed(id))
 				}
 				continue
