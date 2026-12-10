@@ -26,7 +26,8 @@ func (s *Service) BulkEvents(ctx context.Context, p domain.Principal, ins []Even
 		}
 	}
 	var out []Event
-	err := s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
+	ctx, undo := collectUndo(ctx)
+	err := undo.finish(ctx, s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 		out = make([]Event, 0, len(ins))
 		for _, in := range ins {
 			e, err := s.CreateEvent(ctx, p, in)
@@ -36,7 +37,7 @@ func (s *Service) BulkEvents(ctx context.Context, p domain.Principal, ins []Even
 			out = append(out, e)
 		}
 		return nil
-	})
+	}))
 	if err != nil {
 		return nil, err
 	}

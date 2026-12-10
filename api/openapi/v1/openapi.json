@@ -11050,7 +11050,7 @@
       "get": {
         "operationId": "lookupContactPhone",
         "summary": "Find contacts by phone number",
-        "description": "CORE-43. Returns every contact whose current phone number, read as E.164, is e164, with each contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters are walled comes back with its name and no matter. A module may call it with a viewer or with its own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164.",
+        "description": "CORE-43. Returns every contact whose current phone number, read as E.164, is e164, with each contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters are walled comes back with its name and no matter. A module may call it with a viewer or with its own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164; the running core sends the code validation.",
         "tags": [
           "Contacts"
         ],
@@ -11166,7 +11166,7 @@
         "x-togavsu-error-codes": [
           "forbidden",
           "scope_denied",
-          "validation_failed"
+          "validation"
         ]
       }
     },
@@ -32749,7 +32749,7 @@
       "post": {
         "operationId": "updatePaymentRefundStatus",
         "summary": "Update a payment refund status",
-        "description": "Pending can become completed or failed. Sending the same status again writes nothing. Call it with a viewer, or with no viewer and the refund_authorization grant from payment.refund_authorized. Completing a trust refund needs trust:withdraw before the ledger write. A real change emits payment.refunded or payment.refund_failed; a replay emits nothing.",
+        "description": "Pending can become completed or failed. Sending the same status again writes nothing. Call it with a viewer, or with no viewer and the refund_authorization grant from payment.refund_authorized. Completing a trust refund needs trust:withdraw before the ledger write. Completing a trust refund on a payment made by check also needs the refund check's number, sent as reference_number with status completed or set when the refund was created. A real change emits payment.refunded or payment.refund_failed; a replay emits nothing.",
         "tags": [
           "Billing"
         ],
@@ -39038,7 +39038,7 @@
       "get": {
         "operationId": "listCalendarEvent",
         "summary": "List calendar events",
-        "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, across walls, with starts_at, ends_at, and all_day only, paged as usual. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for visible events, assigned or not, plus events on walled matters with no assigned attendee user. An attendee who is an inactive user doesn't count, and reactivating that user drops the walled interval on the next read. No event id, title, matter, kind, attendee, video, or wall data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Removing a wall leaves unassigned occupancy as it was and returns assigned events on the next read. Ordinary event reads keep their walls and include video fields where the event is readable.",
+        "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, across walls, with starts_at, ends_at, and all_day only, paged as usual. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for visible events, assigned or not, plus events on walled matters with no assigned attendee user. An attendee who is an inactive user doesn't count, and reactivating that user drops the walled interval on the next read. No event id, title, matter, kind, attendee, video, or wall data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Removing a wall leaves unassigned occupancy as it was and returns assigned events on the next read. Ordinary event reads keep their walls and include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner.",
         "tags": [
           "Calendar"
         ],
@@ -39128,6 +39128,19 @@
               ]
             },
             "description": "Calendar view. busy returns occupancy only, across matter walls. It requires user_id, from_time, and to_time and refuses the matter_id and kind filters."
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "togavsu",
+                "external"
+              ]
+            },
+            "description": "Event origin filter. external returns events that came in from an outside calendar."
           },
           {
             "name": "include",
@@ -39292,7 +39305,7 @@
               "context_token"
             ]
           },
-          "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, across walls, with starts_at, ends_at, and all_day only, paged as usual. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for visible events, assigned or not, plus events on walled matters with no assigned attendee user. An attendee who is an inactive user doesn't count, and reactivating that user drops the walled interval on the next read. No event id, title, matter, kind, attendee, video, or wall data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Removing a wall leaves unassigned occupancy as it was and returns assigned events on the next read. Ordinary event reads keep their walls and include video fields where the event is readable."
+          "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, across walls, with starts_at, ends_at, and all_day only, paged as usual. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for visible events, assigned or not, plus events on walled matters with no assigned attendee user. An attendee who is an inactive user doesn't count, and reactivating that user drops the walled interval on the next read. No event id, title, matter, kind, attendee, video, or wall data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Removing a wall leaves unassigned occupancy as it was and returns assigned events on the next read. Ordinary event reads keep their walls and include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
         },
         "security": [
           {
@@ -40998,6 +41011,1447 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/calendar/accounts": {
+      "get": {
+        "operationId": "listCalendarAccounts",
+        "summary": "List connected calendar accounts",
+        "description": "Admin only. Lists the connected Google and Microsoft 365 accounts. An account never contains the service account key or client secret; secret_set says whether one is stored.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarAccountList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar-sync"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "calendar:read"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listCalendarAccounts",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          },
+          "description": "Admin only. Lists the connected Google and Microsoft 365 accounts. An account never contains the service account key or client secret; secret_set says whether one is stored."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar"
+      },
+      "post": {
+        "operationId": "saveCalendarAccount",
+        "summary": "Connect a calendar account",
+        "description": "Admin only. Connects the Google or Microsoft 365 account for provider, or changes the one already connected for it. secret is the Google service account JSON key or the Microsoft client secret. It is stored sealed and never returned; leave it empty to keep the stored one. Microsoft needs tenant_id and client_id. delegated_admin turns on Google domain-wide delegation.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarAccount"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar-sync"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "calendar:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "event_exemption": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "saveCalendarAccount",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          },
+          "description": "Admin only. Connects the Google or Microsoft 365 account for provider, or changes the one already connected for it. secret is the Google service account JSON key or the Microsoft client secret. It is stored sealed and never returned; leave it empty to keep the stored one. Microsoft needs tenant_id and client_id. delegated_admin turns on Google domain-wide delegation."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "x-togavsu-error-codes": [
+          "validation",
+          "forbidden",
+          "not_found",
+          "conflict"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarAccountWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar/accounts/{account_id}": {
+      "delete": {
+        "operationId": "deleteCalendarAccount",
+        "summary": "Disconnect a calendar account",
+        "description": "Admin only. Disconnects the account and drops its stored secret. Togavsu events stay as they are.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter account_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar-sync"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "calendar:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "event_exemption": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "deleteCalendarAccount",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          },
+          "description": "Admin only. Disconnects the account and drops its stored secret. Togavsu events stay as they are."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "x-togavsu-error-codes": [
+          "validation",
+          "forbidden",
+          "not_found",
+          "conflict"
+        ]
+      }
+    },
+    "/api/v1/calendar/links": {
+      "get": {
+        "operationId": "listCalendarLinks",
+        "summary": "List linked calendars",
+        "description": "MCP tool list_calendar_links. Lists the outside calendars linked to the firm calendar and to users. An admin sees every link; anyone else sees only their own.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarLinkList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar-sync"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:read"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listCalendarLinks",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          },
+          "description": "MCP tool list_calendar_links. Lists the outside calendars linked to the firm calendar and to users. An admin sees every link; anyone else sees only their own."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar"
+      },
+      "post": {
+        "operationId": "saveCalendarLink",
+        "summary": "Link an outside calendar",
+        "description": "Links an outside calendar to the firm calendar (owner_user_id null) or to a user, replacing the one they had. An admin may link any calendar. A user may link only their own, and only while calendar.sync_users_choose is on: their primary calendar at their Togavsu email, a Microsoft calendar in their own mailbox, or one the provider names them the owner of. Anyone else's calendar, the firm calendar included, is forbidden. A calendar already linked to someone else or to the firm calendar is a validation problem. An empty calendar_id uses the user's own primary calendar at their Togavsu email, which needs Google domain-wide delegation or Microsoft.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarLink"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar-sync"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "event_exemption": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "saveCalendarLink",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          },
+          "description": "Links an outside calendar to the firm calendar (owner_user_id null) or to a user, replacing the one they had. An admin may link any calendar. A user may link only their own, and only while calendar.sync_users_choose is on: their primary calendar at their Togavsu email, a Microsoft calendar in their own mailbox, or one the provider names them the owner of. Anyone else's calendar, the firm calendar included, is forbidden. A calendar already linked to someone else or to the firm calendar is a validation problem. An empty calendar_id uses the user's own primary calendar at their Togavsu email, which needs Google domain-wide delegation or Microsoft."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "x-togavsu-error-codes": [
+          "validation",
+          "forbidden",
+          "not_found",
+          "conflict"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarLinkWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar/links/{link_id}": {
+      "delete": {
+        "operationId": "deleteCalendarLink",
+        "summary": "Unlink an outside calendar",
+        "description": "Stops syncing the linked calendar. Events already in either calendar stay. The same rules as saveCalendarLink decide who may unlink it.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "link_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter link_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar-sync"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "event_exemption": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "deleteCalendarLink",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          },
+          "description": "Stops syncing the linked calendar. Events already in either calendar stay. The same rules as saveCalendarLink decide who may unlink it."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "x-togavsu-error-codes": [
+          "validation",
+          "forbidden",
+          "not_found",
+          "conflict"
+        ]
+      }
+    },
+    "/api/v1/calendar/links/{link_id}/sync": {
+      "post": {
+        "operationId": "syncCalendarLink",
+        "summary": "Sync a linked calendar now",
+        "description": "MCP tool sync_calendar_link. Sends waiting changes to the linked calendar and reads its changes back now, and returns the counts. Changes the calendar kept refusing until they were marked failed get fresh tries first. A link the caller can't see is not_found. A provider refusal is a conflict problem with the provider's message.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "link_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter link_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSyncResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar-sync"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "event_exemption": "Writes an audit row for the sync. Each event the sync adds, changes, or removes in Togavsu emits its own calendar_event action.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "syncCalendarLink",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          },
+          "description": "MCP tool sync_calendar_link. Sends waiting changes to the linked calendar and reads its changes back now, and returns the counts. Changes the calendar kept refusing until they were marked failed get fresh tries first. A link the caller can't see is not_found. A provider refusal is a conflict problem with the provider's message."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "x-togavsu-error-codes": [
+          "validation",
+          "forbidden",
+          "not_found",
+          "conflict"
+        ]
+      }
+    },
+    "/api/v1/calendar/links/{link_id}/test": {
+      "post": {
+        "operationId": "testCalendarLink",
+        "summary": "Test a linked calendar",
+        "description": "Reads one event, then writes and deletes one test event, and says what happened in plain words. The account's status follows the result.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "link_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter link_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarLinkTestResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar-sync"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "event_exemption": "Writes an audit row and the account's status only. The test event never becomes a Togavsu event.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "testCalendarLink",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          },
+          "description": "Reads one event, then writes and deletes one test event, and says what happened in plain words. The account's status follows the result."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "x-togavsu-error-codes": [
+          "validation",
+          "forbidden",
+          "not_found",
+          "conflict"
+        ]
+      }
+    },
+    "/api/v1/calendar/events/{calendar_event_id}/link-matter": {
+      "post": {
+        "operationId": "linkExternalEvent",
+        "summary": "Link an outside event to a matter",
+        "description": "MCP tool link_external_event. Links an event that came in from an outside calendar to a matter and gives it a kind. It then becomes an ordinary Togavsu event and goes back out under calendar.sync_detail. The owner may link an event from their own calendar; staff may link one from the firm calendar. Matter walls apply.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "calendar_event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter calendar_event_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar-sync"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none",
+          "admin_bypasses_wall": false,
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [
+          "calendar_event.linked"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "linkExternalEvent",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          },
+          "description": "MCP tool link_external_event. Links an event that came in from an outside calendar to a matter and gives it a kind. It then becomes an ordinary Togavsu event and goes back out under calendar.sync_detail. The owner may link an event from their own calendar; staff may link one from the firm calendar. Matter walls apply."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "x-togavsu-error-codes": [
+          "validation",
+          "forbidden",
+          "not_found",
+          "conflict"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarEventLinkMatter"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar/deleted-events": {
+      "get": {
+        "operationId": "listDeletedCalendarEvents",
+        "summary": "List events deleted outside",
+        "description": "Lists events deleted in an outside calendar that the caller may restore. Matter walls apply. An event from another user's own calendar is left out.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedCalendarEventList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar-sync"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listDeletedCalendarEvents",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          },
+          "description": "Lists events deleted in an outside calendar that the caller may restore. Matter walls apply. An event from another user's own calendar is left out."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar"
+      }
+    },
+    "/api/v1/calendar/deleted-events/{calendar_event_id}/restore": {
+      "post": {
+        "operationId": "restoreCalendarEvent",
+        "summary": "Restore an event deleted outside",
+        "description": "Brings back an event deleted in an outside calendar, under its own id, and sends it out again. Matter walls apply.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "calendar_event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter calendar_event_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar-sync"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "calendar_event.restored"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "restoreCalendarEvent",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          },
+          "description": "Brings back an event deleted in an outside calendar, under its own id, and sends it out again. Matter walls apply."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "x-togavsu-error-codes": [
+          "validation",
+          "forbidden",
+          "not_found",
+          "conflict"
+        ]
       }
     },
     "/api/v1/ical-feeds": {
@@ -45284,7 +46738,7 @@
       "get": {
         "operationId": "getFileShareLink",
         "summary": "Get a file share link",
-        "description": "Returns url and expires_at: a short-lived address that serves this file's current version once, with no sign-in, so a module can hand a picture or PDF to an outside service such as a texting provider. Needs files:read and files:share. The caller must be able to read the file: walls and attorney-only rules apply, and a hidden file answers not_found. A trashed or quarantined file can't be shared. The link stops working after files.share_link_minutes (60 by default) or after its first use. Togavsu keeps only a hash of it; the address shows in this response and nowhere else, so it never appears in the audit log, events or another response. Returns validation on the firm domain when the install has no domain set.",
+        "description": "Returns url and expires_at: a short-lived address that serves this file's current version once, with no sign-in, so a module can hand a picture or PDF to an outside service such as a texting provider. Needs files:read and files:share. The caller must be able to read the file: walls and attorney-only rules apply, and a hidden file answers not_found. A trashed or quarantined file can't be shared. The link stops working after files.share_link_minutes (60 by default) or after its first use. Togavsu keeps only a hash of it; the address shows in this response and nowhere else, so it never appears in the audit log, events or another response. Returns the code validation on the firm domain when the install has no domain set.",
         "tags": [
           "Files"
         ],
@@ -45416,7 +46870,7 @@
           }
         ],
         "x-togavsu-error-codes": [
-          "validation_failed"
+          "validation"
         ]
       }
     },
@@ -45424,7 +46878,7 @@
       "get": {
         "operationId": "downloadFileShareLink",
         "summary": "Open a file share link",
-        "description": "The address from getFileShareLink is the credential. The first request within files.share_link_minutes returns the file's current version. Later requests, and any request after the time runs out, return 410 gone. An address Togavsu never made returns not_found. The file is checked again for the person or module that made the link, so a file walled, trashed or quarantined since then isn't served.",
+        "description": "The address from getFileShareLink is the credential. The first request within files.share_link_minutes returns the file's current version. Later requests, and any request after the time runs out, return 410 gone. An address Togavsu never made returns not_found. The file is checked again for the person or module that made the link, so a file walled, trashed or quarantined since then isn't served. A HEAD request gets the same headers with no body and doesn't use the link. The file goes out like a signed-in download: a plain preview type (PDF, raster image, audio, video, plain text) opens inline, and anything else, HTML and SVG included, is an attachment with Content-Security-Policy sandbox; default-src 'none'. Every answer has nosniff. The bytes are checked against the version's SHA-256 as they stream, and a failed check breaks the transfer.",
         "tags": [
           "Files"
         ],
@@ -53459,7 +54913,7 @@
       "get": {
         "operationId": "getPortalLink",
         "summary": "Get a client portal address",
-        "description": "CORE-42. Returns the client portal address for one record so a module that texts or emails a client never builds one. kind invoice gives the address the core's invoice email carries, https://{firm host}/portal/client-portal/invoices?invoice_id={id}; it needs the client portal module turned on. kind plan gives /portal/plans/{id} and kind payment_method gives /portal/plans/{id}/method on the same host. The caller must be able to read the record, so walls apply. Every address needs the client to sign in; none signs anyone in. 409 when the firm's host isn't set or, for an invoice, the client portal module is off. invoices:read covers all three kinds because the address carries no record data.",
+        "description": "CORE-42. Returns the client portal address for one record so a module that texts or emails a client never builds one. kind invoice gives the address the core's invoice email carries, https://{firm host}/portal/client-portal/invoices?invoice_id={id}; it needs the client portal module turned on. kind plan gives /portal/plans/{id} and kind payment_method gives /portal/plans/{id}/method on the same host. For an invoice the caller must be able to read it, so walls apply. A plan or payment_method link is checked against a plan record only once the payment plan work registers its check; until then any well-formed id gets an address. A bad id or kind returns the code validation. Every address needs the client to sign in; none signs anyone in. 409 when the firm's host isn't set or, for an invoice, the client portal module is off. invoices:read covers all three kinds because the address carries no record data.",
         "tags": [
           "Modules"
         ],
@@ -53613,7 +55067,7 @@
           "forbidden",
           "scope_denied",
           "not_found",
-          "validation_failed",
+          "validation",
           "conflict"
         ]
       }
@@ -82369,7 +83823,8 @@
             "minLength": 1
           },
           "reference_number": {
-            "type": "string"
+            "type": "string",
+            "description": "For a trust payment made by check, the refund check's number. Completing that refund needs it."
           },
           "status": {
             "type": "string",
@@ -82396,6 +83851,10 @@
               "completed",
               "failed"
             ]
+          },
+          "reference_number": {
+            "type": "string",
+            "description": "Sent only with status completed. For a trust payment made by check, the refund check's number; it replaces the number the refund was created with. Completing that refund needs a number here or on the refund."
           }
         },
         "required": [
@@ -83083,6 +84542,15 @@
                   }
                 ]
               },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Absent when the entry has none."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded."
+              },
               "entry_type": {
                 "type": "string",
                 "enum": [
@@ -83173,6 +84641,15 @@
                     "type": "null"
                   }
                 ]
+              },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Absent when the entry has none."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded."
               },
               "entry_type": {
                 "const": "adjustment"
@@ -83281,6 +84758,15 @@
                 "format": "uuid",
                 "description": "The ledger row this reverses. That row is never edited."
               },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Absent when the entry has none."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded."
+              },
               "included": {
                 "$ref": "#/components/schemas/Included"
               }
@@ -83352,6 +84838,15 @@
                   }
                 ]
               },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Required on a withdrawal or refund paid by check, allowed on other entries paid by check, and refused when method isn't check."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+              },
               "entry_type": {
                 "type": "string",
                 "enum": [
@@ -83422,6 +84917,15 @@
                     "type": "null"
                   }
                 ]
+              },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Required on a withdrawal or refund paid by check, allowed on other entries paid by check, and refused when method isn't check."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
               },
               "entry_type": {
                 "const": "adjustment"
@@ -84642,6 +86146,30 @@
               "description": "UUIDv7."
             }
           },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "togavsu",
+              "external"
+            ],
+            "description": "togavsu for an event made in Togavsu. external for an event that came in from an outside calendar and isn't linked to a matter yet."
+          },
+          "external_owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "User whose own outside calendar the event came from. Null for a Togavsu event or one from the firm calendar."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "external_busy_only": {
+            "type": "boolean",
+            "description": "True when the event came from a user's own outside calendar. Anyone but its owner reads it as Busy with no location or notes."
+          },
           "included": {
             "$ref": "#/components/schemas/Included"
           }
@@ -85128,6 +86656,465 @@
           }
         },
         "description": "Null owner creates the firm feed. A user id creates that user's feed."
+      },
+      "CalendarAccount": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "google",
+              "microsoft"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_tested",
+              "ok",
+              "error"
+            ],
+            "description": "Result of the last test or sync on this account."
+          },
+          "last_error": {
+            "type": "string",
+            "description": "The last provider error in plain words, or empty."
+          },
+          "service_account_email": {
+            "type": "string",
+            "description": "Google service account email to share calendars with. Empty for Microsoft."
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Microsoft tenant id. Empty for Google."
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Microsoft client id. Empty for Google."
+          },
+          "delegated_admin": {
+            "type": "string",
+            "description": "Google Workspace admin email for domain-wide delegation, or empty."
+          },
+          "secret_set": {
+            "type": "boolean",
+            "description": "True when a key or client secret is stored. The secret itself is never returned."
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "UTC timestamp."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "label",
+          "status",
+          "last_error",
+          "service_account_email",
+          "tenant_id",
+          "client_id",
+          "delegated_admin",
+          "secret_set",
+          "created_at"
+        ],
+        "description": "A connected Google or Microsoft 365 account for calendar sync. It never contains the service account key or client secret."
+      },
+      "CalendarAccountWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "google",
+              "microsoft"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Google service account JSON key or Microsoft client secret. Stored sealed and never returned. Empty keeps the stored one."
+          },
+          "delegated_admin": {
+            "type": "string",
+            "description": "Google Workspace admin email for domain-wide delegation. Optional."
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Microsoft tenant id."
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Microsoft client id."
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "description": "Connects the account for a provider, or changes the one already connected for it."
+      },
+      "CalendarAccountList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarAccount"
+            }
+          },
+          "page": {
+            "$ref": "#/components/schemas/Page"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "description": "Every CalendarAccount row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."
+      },
+      "CalendarLink": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "User whose calendar this is. Null is the firm calendar."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "calendar_id": {
+            "type": "string",
+            "description": "The outside calendar id. Empty is the user's own primary calendar at their Togavsu email."
+          },
+          "last_sync_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "UTC timestamp."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_error": {
+            "type": "string",
+            "description": "The last sync error in plain words, or empty."
+          },
+          "push_active": {
+            "type": "boolean",
+            "description": "True while the provider sends change notices for this calendar."
+          },
+          "push_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "UTC timestamp."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed_changes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Changes this calendar kept refusing until calendar.sync_retry_limit tries ran out, so they were marked failed. Other changes still go out. syncCalendarLink tries them again."
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "UTC timestamp."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "owner_user_id",
+          "calendar_id",
+          "last_sync_at",
+          "last_error",
+          "push_active",
+          "push_expires_at",
+          "failed_changes",
+          "created_at"
+        ],
+        "description": "One outside calendar linked to the firm calendar or to a user."
+      },
+      "CalendarLinkWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "User whose calendar this is. Null or omitted is the firm calendar."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "calendar_id": {
+            "type": "string",
+            "description": "The outside calendar id. Empty uses the user's own primary calendar at their Togavsu email, which needs Google domain-wide delegation or Microsoft. A user who isn't an admin may give only a calendar of their own: their Togavsu email, a Microsoft calendar in their own mailbox, or one the provider names them the owner of."
+          }
+        },
+        "required": [
+          "account_id"
+        ],
+        "description": "Links an outside calendar to the firm calendar or to a user."
+      },
+      "CalendarLinkList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarLink"
+            }
+          },
+          "page": {
+            "$ref": "#/components/schemas/Page"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "description": "Every CalendarLink row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."
+      },
+      "CalendarSyncResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "changed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "removed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "put_back": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Protected events deleted outside and written back out."
+          },
+          "outside_window": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Outside events skipped because they fall outside calendar.sync_window_days."
+          },
+          "sent": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "added",
+          "changed",
+          "removed",
+          "put_back",
+          "outside_window",
+          "sent",
+          "unchanged"
+        ],
+        "description": "Counts from one sync of a linked calendar."
+      },
+      "CalendarLinkTestResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened, in plain words."
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "description": "Result of reading one event and writing and deleting one test event."
+      },
+      "CalendarEventLinkMatter": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "court_date",
+              "client_meeting",
+              "deadline",
+              "block",
+              "other"
+            ]
+          }
+        },
+        "required": [
+          "matter_id",
+          "kind"
+        ],
+        "description": "Links an outside event to a matter and gives it a kind."
+      },
+      "DeletedCalendarEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "calendar_event_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "court_date",
+              "client_meeting",
+              "deadline",
+              "block",
+              "other"
+            ]
+          },
+          "matter_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "all_day": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Who deleted it and where, in plain words."
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          }
+        },
+        "required": [
+          "calendar_event_id",
+          "title",
+          "kind",
+          "matter_id",
+          "starts_at",
+          "ends_at",
+          "all_day",
+          "summary",
+          "deleted_at"
+        ],
+        "description": "An event deleted in an outside calendar that the caller may restore."
+      },
+      "DeletedCalendarEventList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeletedCalendarEvent"
+            }
+          },
+          "page": {
+            "$ref": "#/components/schemas/Page"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "description": "Every DeletedCalendarEvent row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."
       },
       "File": {
         "type": "object",
@@ -88423,6 +90410,17 @@
           "calendar.available_dates_range_months",
           "calendar.available_dates_purpose",
           "calendar.available_dates_title",
+          "calendar.sync_writes_paused",
+          "calendar.sync_poll_minutes",
+          "calendar.sync_push",
+          "calendar.sync_users_choose",
+          "calendar.sync_detail",
+          "calendar.sync_protected_kinds",
+          "calendar.sync_window_days",
+          "calendar.sync_window_back_days",
+          "calendar.sync_retry_limit",
+          "calendar.google_service_account_key",
+          "calendar.microsoft_client_secret",
           "files.max_upload_bytes",
           "files.upload_chunk_bytes",
           "files.drop_steady_seconds",
@@ -96874,7 +98872,8 @@
             "minLength": 1
           },
           "reference_number": {
-            "type": "string"
+            "type": "string",
+            "description": "For a trust payment made by check, the refund check's number. Completing that refund needs it."
           },
           "status": {
             "type": "string",
@@ -96897,6 +98896,10 @@
               "completed",
               "failed"
             ]
+          },
+          "reference_number": {
+            "type": "string",
+            "description": "Sent only with status completed. For a trust payment made by check, the refund check's number; it replaces the number the refund was created with. Completing that refund needs a number here or on the refund."
           }
         },
         "description": "Pending may become completed or failed. The same status is idempotent. A refund_authorization grant may replace the viewer. Patch: every field is optional."
@@ -97172,6 +99175,15 @@
                   }
                 ]
               },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Required on a withdrawal or refund paid by check, allowed on other entries paid by check, and refused when method isn't check."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+              },
               "entry_type": {
                 "type": "string",
                 "enum": [
@@ -97242,6 +99254,15 @@
                     "type": "null"
                   }
                 ]
+              },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Required on a withdrawal or refund paid by check, allowed on other entries paid by check, and refused when method isn't check."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
               },
               "entry_type": {
                 "const": "adjustment"
@@ -97488,6 +99509,68 @@
           }
         },
         "description": "Null owner creates the firm feed. A user id creates that user's feed. Patch: every field is optional."
+      },
+      "CalendarAccountWritePatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "google",
+              "microsoft"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Google service account JSON key or Microsoft client secret. Stored sealed and never returned. Empty keeps the stored one."
+          },
+          "delegated_admin": {
+            "type": "string",
+            "description": "Google Workspace admin email for domain-wide delegation. Optional."
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Microsoft tenant id."
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Microsoft client id."
+          }
+        },
+        "description": "Connects the account for a provider, or changes the one already connected for it. Patch: every field is optional."
+      },
+      "CalendarLinkWritePatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "User whose calendar this is. Null or omitted is the firm calendar."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "calendar_id": {
+            "type": "string",
+            "description": "The outside calendar id. Empty uses the user's own primary calendar at their Togavsu email, which needs Google domain-wide delegation or Microsoft. A user who isn't an admin may give only a calendar of their own: their Togavsu email, a Microsoft calendar in their own mailbox, or one the provider names them the owner of."
+          }
+        },
+        "description": "Links an outside calendar to the firm calendar or to a user. Patch: every field is optional."
       },
       "FileStatusWritePatch": {
         "type": "object",
@@ -99751,6 +101834,12 @@
     "deadline.updated": [
       "deadlines:read"
     ],
+    "calendar_event.linked": [
+      "calendar:read"
+    ],
+    "calendar_event.restored": [
+      "calendar:read"
+    ],
     "ical_feed.created": [
       "calendar:read"
     ],
@@ -100605,6 +102694,118 @@
       "secret": false,
       "locked": false,
       "help": "The title a new available-dates list starts with."
+    },
+    {
+      "key": "calendar.sync_writes_paused",
+      "type": "boolean",
+      "tab": "calendar",
+      "default": false,
+      "secret": false,
+      "locked": false,
+      "help": "While it's on, events save in Togavsu only and are marked not sent. Turning it off sends the waiting changes to Google and Microsoft in the order they were made."
+    },
+    {
+      "key": "calendar.sync_poll_minutes",
+      "type": "integer",
+      "tab": "calendar",
+      "default": 5,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 1440,
+      "help": "How often Togavsu reads changes made in connected calendars, in minutes."
+    },
+    {
+      "key": "calendar.sync_push",
+      "type": "boolean",
+      "tab": "calendar",
+      "default": false,
+      "secret": false,
+      "locked": false,
+      "help": "Ask Google and Microsoft to tell Togavsu about changes right away. It needs the firm's public address; the regular check keeps running behind it."
+    },
+    {
+      "key": "calendar.sync_users_choose",
+      "type": "boolean",
+      "tab": "calendar",
+      "default": true,
+      "secret": false,
+      "locked": false,
+      "help": "Let each user choose their connected calendar on their profile. When it's off, only an admin can set a user's calendar."
+    },
+    {
+      "key": "calendar.sync_detail",
+      "type": "string",
+      "tab": "calendar",
+      "default": "title_and_matter",
+      "secret": false,
+      "locked": false,
+      "allowed": [
+        "busy_only",
+        "title_and_matter",
+        "full"
+      ],
+      "help": "How much of each event Togavsu sends out. busy_only sends the time only. title_and_matter adds the title, matter number, location and video link. full adds the notes. Walled events show as Busy to anyone outside the wall."
+    },
+    {
+      "key": "calendar.sync_protected_kinds",
+      "type": "string",
+      "tab": "calendar",
+      "default": "court_date,deadline",
+      "secret": false,
+      "locked": false,
+      "help": "Event kinds Togavsu puts back when someone deletes them in an outside calendar, separated by commas. The owner and the responsible attorney get a notice. Other kinds are deleted in Togavsu and can be restored."
+    },
+    {
+      "key": "calendar.sync_window_days",
+      "type": "integer",
+      "tab": "calendar",
+      "default": 365,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 3650,
+      "help": "How far ahead, in days, Togavsu reads events made in outside calendars, including each repeat of a series."
+    },
+    {
+      "key": "calendar.sync_window_back_days",
+      "type": "integer",
+      "tab": "calendar",
+      "default": 30,
+      "secret": false,
+      "locked": false,
+      "minimum": 0,
+      "maximum": 3650,
+      "help": "How far back, in days, Togavsu reads events made in outside calendars."
+    },
+    {
+      "key": "calendar.sync_retry_limit",
+      "type": "integer",
+      "tab": "calendar",
+      "default": 5,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 100,
+      "help": "How many times Togavsu tries to send one change an outside calendar keeps refusing. After that the change is marked failed and listed on the Connected calendars page, and the other changes keep going out."
+    },
+    {
+      "key": "calendar.google_service_account_key",
+      "type": "string",
+      "tab": "calendar",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "The JSON key file of the Google service account. It's stored encrypted and never shown."
+    },
+    {
+      "key": "calendar.microsoft_client_secret",
+      "type": "string",
+      "tab": "calendar",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "The client secret of the firm's Entra app registration. It's stored encrypted and never shown."
     },
     {
       "key": "files.max_upload_bytes",
@@ -102857,6 +105058,8 @@
     "calendar.event_updated",
     "calendar_event.created",
     "calendar_event.deleted",
+    "calendar_event.linked",
+    "calendar_event.restored",
     "calendar_event.updated",
     "client_access.deactivated",
     "client_access.granted",

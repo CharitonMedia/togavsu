@@ -263,10 +263,16 @@ func (f *fin) superuser() *sql.DB {
 	return super
 }
 
+// entry posts a check entry. A withdrawal or refund by check needs its check number
+// (batch 3 TRC-01), so those carry one.
 func (f *fin) entry(c *client, matter, clientID, typ string, cents int64) resp {
 	f.t.Helper()
-	return c.do("POST", "/api/v1/trust-ledger", map[string]any{"trust_account_id": f.account, "client_id": clientID, "matter_id": matter,
-		"entry_type": typ, "amount_cents": cents, "method": "check", "description": "synthetic " + typ})
+	body := map[string]any{"trust_account_id": f.account, "client_id": clientID, "matter_id": matter,
+		"entry_type": typ, "amount_cents": cents, "method": "check", "description": "synthetic " + typ}
+	if typ == "withdrawal" || typ == "refund" {
+		body["check_number"] = "1001"
+	}
+	return c.do("POST", "/api/v1/trust-ledger", body)
 }
 
 func (f *fin) post(c *client, matter, clientID, typ string, cents int64) string {

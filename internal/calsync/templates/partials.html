@@ -1,0 +1,35 @@
+{{define "subnav"}}<nav class="tabs" aria-label="Calendar">
+  <a href="/calendar">Calendar</a>
+  <a href="/calendar/deadlines?status=open&amp;include_overdue=true">Deadlines</a>
+  <a href="/calendar/available-dates">Available dates</a>
+  <a href="/calendar/feeds">Calendar feeds</a>
+  <a href="/calendar/connected" class="active" aria-current="page">Connected calendars</a>
+</nav>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}{{end}}
+
+{{define "link-row"}}{{$csrf := .CSRF}}{{with .Link}}
+<dl class="facts">
+  <dt>Calendar</dt><dd>{{.Calendar}} <span class="muted">in {{.Account}}</span></dd>
+  <dt>Last read</dt><dd>{{.LastSync}}{{if .Push}} <span class="muted">(instant change notices on)</span>{{end}}</dd>
+  {{if .LastError}}<dt>Last problem</dt><dd>{{.LastError}}</dd>{{end}}
+</dl>
+{{if .Failed}}<div class="failed-changes">
+  <p class="error">This calendar kept refusing {{len .Failed}} {{if eq (len .Failed) 1}}change{{else}}changes{{end}}, so Togavsu stopped trying. Other changes still go out. Fix the problem, then use Sync now to try again.</p>
+  <ul>{{range .Failed}}<li>{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}: {{.Error}}</li>{{end}}</ul>
+</div>{{end}}
+<div class="actions">
+  <form method="post" action="/calendar/connected/links/{{.ID}}/test" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit">Test</button></form>
+  <form method="post" action="/calendar/connected/links/{{.ID}}/sync" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit">Sync now</button></form>
+  {{if $.CanChange}}<form method="post" action="/calendar/connected/links/{{.ID}}/delete" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="danger">Unlink</button></form>{{end}}
+</div>
+{{end}}{{end}}
+
+{{define "link-form"}}<form method="post" action="/calendar/connected/links">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="owner_user_id" value="{{.Owner}}">
+  <label>Account
+    <select name="account_id" required>{{range .Accounts}}<option value="{{.ID}}">{{.Label}}</option>{{end}}</select>
+  </label>
+  <label>Calendar <input name="calendar_id" value="{{.Calendar}}" placeholder="{{.Placeholder}}" aria-label="{{.Aria}}"></label>
+  <button type="submit">{{.Button}}</button>
+</form>{{end}}

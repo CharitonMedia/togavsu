@@ -47,9 +47,9 @@ func attrs(tag string) map[string]string {
 	return out
 }
 
-// pageForms returns the fields of each form on body posting to action, as a browser would
+// planPageForms returns the fields of each form on body posting to action, as a browser would
 // send them: hidden and text inputs, ticked boxes, each select's chosen option and textareas.
-func pageForms(t *testing.T, body, action string) []url.Values {
+func planPageForms(t *testing.T, body, action string) []url.Values {
 	t.Helper()
 	var out []url.Values
 	for _, f := range formRe.FindAllStringSubmatch(body, -1) {
@@ -95,8 +95,8 @@ func pageForms(t *testing.T, body, action string) []url.Values {
 	return out
 }
 
-// submit posts v as a browser form: the csrf field, not the header, carries the token.
-func submit(c *client, path string, v url.Values) resp {
+// planSubmit posts v as a browser form: the csrf field, not the header, carries the token.
+func planSubmit(c *client, path string, v url.Values) resp {
 	c.t.Helper()
 	return c.do("POST", path, v, "X-CSRF-Token", "")
 }
@@ -105,15 +105,15 @@ func submit(c *client, path string, v url.Values) resp {
 func offerByForm(t *testing.T, c *client, matter string, fill map[string]string, before func()) (preview resp, done resp) {
 	t.Helper()
 	page := c.must(200, "GET", "/billing/plans/new?matter_id="+matter, nil)
-	v := pageForms(t, page.body, "/billing/plans/new")[0]
+	v := planPageForms(t, page.body, "/billing/plans/new")[0]
 	for k, val := range fill {
 		v.Set(k, val)
 	}
-	preview = submit(c, "/billing/plans/new", v)
+	preview = planSubmit(c, "/billing/plans/new", v)
 	if preview.code != 200 || !strings.Contains(preview.body, `id="plan-schedule"`) {
 		t.Fatalf("preview %d %s", preview.code, preview.body)
 	}
-	forms := pageForms(t, preview.body, "/billing/plans/new")
+	forms := planPageForms(t, preview.body, "/billing/plans/new")
 	save := forms[len(forms)-1]
 	if save.Get("step") != "save" || save.Get("idempotency_key") == "" {
 		t.Fatalf("save form %v", save)
@@ -121,7 +121,7 @@ func offerByForm(t *testing.T, c *client, matter string, fill map[string]string,
 	if before != nil {
 		before()
 	}
-	done = submit(c, "/billing/plans/new", save)
+	done = planSubmit(c, "/billing/plans/new", save)
 	return preview, done
 }
 
@@ -183,12 +183,12 @@ func TestPLN01OfferPlanFromBillingTab(t *testing.T) {
 
 	// Edit while offered: the edit form, then the new terms by email.
 	edit := f.staff.must(200, "GET", "/billing/plans/"+id+"/edit", nil)
-	v := pageForms(t, edit.body, "/billing/plans/"+id+"/edit")[0]
+	v := planPageForms(t, edit.body, "/billing/plans/"+id+"/edit")[0]
 	v.Set("installment_count", "4")
 	v.Set("down_payment", "")
-	pv := submit(f.staff, "/billing/plans/"+id+"/edit", v)
-	forms := pageForms(t, pv.body, "/billing/plans/"+id+"/edit")
-	if r := submit(f.staff, "/billing/plans/"+id+"/edit", forms[len(forms)-1]); r.code != 200 || !strings.Contains(r.body, "The plan is changed") {
+	pv := planSubmit(f.staff, "/billing/plans/"+id+"/edit", v)
+	forms := planPageForms(t, pv.body, "/billing/plans/"+id+"/edit")
+	if r := planSubmit(f.staff, "/billing/plans/"+id+"/edit", forms[len(forms)-1]); r.code != 200 || !strings.Contains(r.body, "The plan is changed") {
 		t.Fatalf("edit %d %s", r.code, r.body)
 	}
 	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
@@ -202,11 +202,11 @@ func TestPLN01OfferPlanFromBillingTab(t *testing.T) {
 
 	// Withdraw while offered; then it can't be authorized or changed.
 	page := f.staff.must(200, "GET", "/billing/plans/"+id, nil)
-	w := pageForms(t, page.body, "/billing/plans/"+id+"/withdraw")[0]
-	if r := submit(f.staff, "/billing/plans/"+id+"/withdraw", w); r.code != 200 || !strings.Contains(r.body, "withdrawn") {
+	w := planPageForms(t, page.body, "/billing/plans/"+id+"/withdraw")[0]
+	if r := planSubmit(f.staff, "/billing/plans/"+id+"/withdraw", w); r.code != 200 || !strings.Contains(r.body, "withdrawn") {
 		t.Fatalf("withdraw %d %s", r.code, r.body)
 	}
-	if r := submit(f.staff, "/billing/plans/"+id+"/withdraw", w); r.code != 200 {
+	if r := planSubmit(f.staff, "/billing/plans/"+id+"/withdraw", w); r.code != 200 {
 		t.Fatalf("repeat withdraw form replays: %d %s", r.code, r.body)
 	}
 	if planEvents(f, "payment_plan.withdrawn", id) != 1 {
@@ -251,9 +251,9 @@ func TestPLN02PlanAmountRules(t *testing.T) {
 		t.Fatalf("operating plan without invoices %d %s", r.code, r.body)
 	}
 	// Bad amounts are plain sentences on the form.
-	v := pageForms(t, page.body, "/billing/plans/new")[0]
+	v := planPageForms(t, page.body, "/billing/plans/new")[0]
 	v.Set("total", "lots")
-	r := submit(f.staff, "/billing/plans/new", v)
+	r := planSubmit(f.staff, "/billing/plans/new", v)
 	if r.code != 422 || !strings.Contains(r.body, "role=\"alert\"") || !strings.Contains(r.body, "dollars and cents") {
 		t.Fatalf("bad total %d %s", r.code, r.body)
 	}
@@ -283,20 +283,20 @@ func TestPLN03ClientAuthorizesOnPortal(t *testing.T) {
 	if !strings.Contains(page.body, text) || !strings.Contains(page.body, "trust") || !strings.Contains(page.body, "I authorize these charges") || !strings.Contains(page.body, "/portal/plans/hostedfields.js") {
 		t.Fatalf("plan page %s", page.body)
 	}
-	v := pageForms(t, page.body, "/portal/plans/"+id)[0]
+	v := planPageForms(t, page.body, "/portal/plans/"+id)[0]
 	// Without the box ticked nothing is charged.
 	v.Set("token_id", fake.CardToken)
-	if r := submit(c, "/portal/plans/"+id, v); r.code == 200 || g.ChargeCalls != 0 {
+	if r := planSubmit(c, "/portal/plans/"+id, v); r.code == 200 || g.ChargeCalls != 0 {
 		t.Fatalf("unticked box charged: %d %s", r.code, r.body)
 	}
-	v = pageForms(t, c.must(200, "GET", "/portal/plans/"+id, nil).body, "/portal/plans/"+id)[0]
+	v = planPageForms(t, c.must(200, "GET", "/portal/plans/"+id, nil).body, "/portal/plans/"+id)[0]
 	v.Set("token_id", fake.CardToken) // what the Hosted Fields script fills in
 	v.Set("authorize", "true")        // the box the client ticks
-	r := submit(c, "/portal/plans/"+id, v)
+	r := planSubmit(c, "/portal/plans/"+id, v)
 	if r.code != 200 || !strings.Contains(r.body, "is set up") {
 		t.Fatalf("authorize %d %s", r.code, r.body)
 	}
-	if again := submit(c, "/portal/plans/"+id, v); again.code != 200 || g.ChargeCalls != 1 {
+	if again := planSubmit(c, "/portal/plans/"+id, v); again.code != 200 || g.ChargeCalls != 1 {
 		t.Fatalf("resubmitted form charged again: %d calls=%d", again.code, g.ChargeCalls)
 	}
 	ch := g.Charges[0]
@@ -367,10 +367,10 @@ func TestPLN05StaffPhoneEnrollment(t *testing.T) {
 	if !strings.Contains(page.body, "Read this to the client") {
 		t.Fatal("authorization text not shown to read")
 	}
-	v := pageForms(t, page.body, "/billing/plans/"+id+"/phone")[0]
+	v := planPageForms(t, page.body, "/billing/plans/"+id+"/phone")[0]
 	v.Set("token_id", fake.CardToken)
 	v.Set("authorize", "true")
-	r := submit(f.staff, "/billing/plans/"+id+"/phone", v)
+	r := planSubmit(f.staff, "/billing/plans/"+id+"/phone", v)
 	if r.code != 200 || !strings.Contains(r.body, "set up in LawPay") {
 		t.Fatalf("phone enrollment %d %s", r.code, r.body)
 	}
@@ -385,7 +385,7 @@ func TestPLN05StaffPhoneEnrollment(t *testing.T) {
 	if p := f.staff.do("GET", "/billing/plans/"+id2+"/phone", nil); p.code != 409 || !strings.Contains(p.body, "Staff can enroll by phone") {
 		t.Fatalf("phone page while off %d", p.code)
 	}
-	if r := submit(f.staff, "/billing/plans/"+id2+"/phone", v); r.code != 403 || g.RecurringCalls["CreateRecurring"] != 1 {
+	if r := planSubmit(f.staff, "/billing/plans/"+id2+"/phone", v); r.code != 403 || g.RecurringCalls["CreateRecurring"] != 1 {
 		t.Fatalf("phone enrollment while off %d", r.code)
 	}
 }
@@ -543,9 +543,9 @@ func TestPLN07FailedInstallment(t *testing.T) {
 
 	// The client changes the card on the method page.
 	page := c.must(200, "GET", "/portal/plans/"+id+"/method", nil)
-	v := pageForms(t, page.body, "/portal/plans/"+id+"/method")[0]
+	v := planPageForms(t, page.body, "/portal/plans/"+id+"/method")[0]
 	v.Set("token_id", "tok_test_card_new")
-	if r := submit(c, "/portal/plans/"+id+"/method", v); r.code != 200 || !strings.Contains(r.body, "card is changed") {
+	if r := planSubmit(c, "/portal/plans/"+id+"/method", v); r.code != 200 || !strings.Contains(r.body, "card is changed") {
 		t.Fatalf("method %d %s", r.code, r.body)
 	}
 	if g.RecurringToken(rec) != "tok_test_card_new" || planEvents(f, "payment_plan.method_changed", id) != 1 {
@@ -559,13 +559,13 @@ func TestPLN07FailedInstallment(t *testing.T) {
 		t.Fatal("no take link on the failed installment")
 	}
 	take := f.staff.must(200, "GET", "/billing/plans/"+id+"/take?occurrence_id="+occ, nil)
-	tv := pageForms(t, take.body, "/billing/plans/"+id+"/take")[0]
+	tv := planPageForms(t, take.body, "/billing/plans/"+id+"/take")[0]
 	tv.Set("token_id", fake.CardToken)
 	before := g.ChargeCalls
-	if r := submit(f.staff, "/billing/plans/"+id+"/take", tv); r.code != 200 || !strings.Contains(r.body, "counts toward the plan") {
+	if r := planSubmit(f.staff, "/billing/plans/"+id+"/take", tv); r.code != 200 || !strings.Contains(r.body, "counts toward the plan") {
 		t.Fatalf("take %d %s", r.code, r.body)
 	}
-	if r := submit(f.staff, "/billing/plans/"+id+"/take", tv); g.ChargeCalls != before+1 {
+	if r := planSubmit(f.staff, "/billing/plans/"+id+"/take", tv); g.ChargeCalls != before+1 {
 		t.Fatalf("take charged twice: %d", r.code)
 	}
 	got = f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
@@ -597,8 +597,8 @@ func TestPLN08CancelAndCloseWarning(t *testing.T) {
 		t.Fatalf("close warning missing: %s", close.body[i:])
 	}
 	page := f.staff.must(200, "GET", "/billing/plans/"+id, nil)
-	v := pageForms(t, page.body, "/billing/plans/"+id+"/cancel")[0]
-	if r := submit(f.staff, "/billing/plans/"+id+"/cancel", v); r.code != 200 || !strings.Contains(r.body, "cancelled") {
+	v := planPageForms(t, page.body, "/billing/plans/"+id+"/cancel")[0]
+	if r := planSubmit(f.staff, "/billing/plans/"+id+"/cancel", v); r.code != 200 || !strings.Contains(r.body, "cancelled") {
 		t.Fatalf("cancel %d %s", r.code, r.body)
 	}
 	if g.RecurringCalls["CancelRecurring"] != 1 || planEvents(f, "payments.plan_cancelled", id) != 1 {
@@ -614,8 +614,8 @@ func TestPLN08CancelAndCloseWarning(t *testing.T) {
 	// The client cancels their own plan from the portal.
 	id2 := authorized(t, f, c, matter, nil)
 	pp := c.must(200, "GET", "/portal/plans/"+id2, nil)
-	cv := pageForms(t, pp.body, "/portal/plans/"+id2+"/cancel")[0]
-	if r := submit(c, "/portal/plans/"+id2+"/cancel", cv); r.code != 200 || !strings.Contains(r.body, "is cancelled") {
+	cv := planPageForms(t, pp.body, "/portal/plans/"+id2+"/cancel")[0]
+	if r := planSubmit(c, "/portal/plans/"+id2+"/cancel", cv); r.code != 200 || !strings.Contains(r.body, "is cancelled") {
 		t.Fatalf("client cancel %d %s", r.code, r.body)
 	}
 	if g.RecurringCalls["CancelRecurring"] != 2 {

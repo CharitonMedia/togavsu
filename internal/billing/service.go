@@ -55,6 +55,9 @@ type TrustPosting struct {
 	Description string
 	InvoiceID   domain.ID
 	PaymentID   domain.ID
+	// CheckNumber is the check's number when Method is check. Trust requires it on a
+	// refund or withdrawal paid by check (PRD batch 3 section 7.3).
+	CheckNumber string
 }
 
 // TrustPosted is the trust service's answer: the entry id and its TrustPostResult body.

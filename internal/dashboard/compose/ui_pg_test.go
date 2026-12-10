@@ -373,8 +373,12 @@ func TestUINotifications(t *testing.T) {
 		t.Fatalf("attorney starts with %d", n)
 	}
 	post := func(typ string, cents int64) {
-		e.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{"trust_account_id": e.account, "client_id": clientID, "matter_id": m,
-			"entry_type": typ, "amount_cents": cents, "method": "check", "description": "synthetic " + typ})
+		body := map[string]any{"trust_account_id": e.account, "client_id": clientID, "matter_id": m,
+			"entry_type": typ, "amount_cents": cents, "method": "check", "description": "synthetic " + typ}
+		if typ == "withdrawal" || typ == "refund" {
+			body["check_number"] = "1001" // batch 3 TRC-01
+		}
+		e.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", body)
 	}
 	post("deposit", 50_00)
 	post("withdrawal", 80_00)
@@ -1399,6 +1403,8 @@ func altValue(d settings.Definition) (string, bool) {
 	switch d.Special {
 	case "day_list":
 		return "3", true
+	case "event_kinds":
+		return "court_date", true
 	case "zone":
 		return "America/Denver", true
 	case "time_of_day":

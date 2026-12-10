@@ -72,6 +72,13 @@
       {{$k := .Kind}}{{range .Kinds}}<option value="{{.}}"{{if eq . $k}} selected{{end}}>{{kindLabel .}}</option>{{end}}
     </select>
   </label>
+  <label>Made in
+    <select name="origin">
+      <option value="">Togavsu and outside calendars</option>
+      <option value="togavsu"{{if eq .Origin "togavsu"}} selected{{end}}>Togavsu</option>
+      <option value="external"{{if eq .Origin "external"}} selected{{end}}>Outside calendars</option>
+    </select>
+  </label>
   <button type="submit">Filter</button>
 </form>
 {{end}}{{else if eq $id "grid"}}{{with .V.Data}}

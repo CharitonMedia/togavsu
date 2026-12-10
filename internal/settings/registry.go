@@ -97,7 +97,8 @@ type Definition struct {
 
 // Settings groups inside a tab (CORE-46).
 const (
-	GroupPaymentPlans = "Payment plans and autopay"
+	GroupConnectedCalendars = "Connected calendars"
+	GroupPaymentPlans       = "Payment plans and autopay"
 )
 
 // Change is the audit record for one update or reset. Secret values are redacted.
@@ -816,6 +817,14 @@ func validateSpecial(def Definition, value string) error {
 	case "time_of_day":
 		if !timeOfDay.MatchString(value) {
 			return fmt.Errorf("%w: %s needs a 24-hour time, such as 07:00", ErrInvalid, def.Key)
+		}
+	case "event_kinds":
+		for _, part := range strings.Split(value, ",") {
+			switch strings.TrimSpace(part) {
+			case "", "court_date", "client_meeting", "deadline", "block", "other":
+			default:
+				return fmt.Errorf("%w: %s takes court_date, client_meeting, deadline, block or other, separated by commas", ErrInvalid, def.Key)
+			}
 		}
 	case "day_list":
 		parts := strings.Split(value, ",")

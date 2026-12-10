@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
+	"github.com/CharitonMedia/togavsu/internal/calsync"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -47,11 +48,13 @@ const (
 // documents is the calendar, file store, editor and Doc Tender half of the running core.
 type documents struct {
 	Calendar  *calendar.Service
+	CalSync   *calsync.Engine
 	Files     *files.Service
 	Editor    *editor.Service
 	DocTender *doctender.Service
 	editorH   *editor.Handler
 	calH      *calendar.Handler
+	calSyncH  *calsync.Handler
 	filesH    *files.Handler
 	handlers  []http.Handler
 	mail      adminMail
@@ -190,6 +193,7 @@ VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,0)`, string(id), at, string(domain.SystemUser
 
 // documentsConfig is what openDocuments needs beyond the shared services.
 type documentsConfig struct {
+	CalendarProviders map[string]calsync.Connector
 	DocTenderAdapters func(*doctender.Deps)
 	DataDir           string // for editor run folders
 	DocumentConverter func(context.Context, []byte, string, string) ([]byte, error)
@@ -242,14 +246,31 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	svc *practice.Service, users calendar.Users, domainName string, cfg documentsConfig,
 	p func(*http.Request) (domain.Principal, error), now func() time.Time) error {
 	fsvc, mail, walls := d.Files, d.mail, svc.Policy.Walls
-	cal, err := calendar.New(calendar.Deps{
-		Store: calendar.NewPostgres(pool), Policy: svc.Policy, Matters: calendar.PracticeMatters{Svc: svc}, Users: users,
-		Settings: reg, Audit: aud, Mailer: mail, Leads: dashboard.PG{DB: pool}, BaseURL: "https://" + domainName, Now: now,
+	// Calendar sync and the calendar need each other: the calendar pushes each write
+	// through the engine, and the engine writes pulled changes through the calendar.
+	engine, err := calsync.New(calsync.Deps{
+		Store: calsync.NewPostgres(pool), Settings: reg, Audit: aud, Policy: svc.Policy, Users: users,
+		Matter: func(ctx context.Context, id domain.ID) (calsync.MatterFacts, error) {
+			view, err := svc.GetMatter(ctx, systemPrincipal(), id)
+			if err != nil {
+				return calsync.MatterFacts{}, err
+			}
+			return calsync.MatterFacts{Number: view.Matter.Number, ResponsibleAttorney: view.Matter.ResponsibleAttorneyID}, nil
+		},
+		Providers: cfg.CalendarProviders, PublicURL: "https://" + domainName, Now: now,
 	})
 	if err != nil {
 		return err
 	}
-	d.Calendar = cal
+	cal, err := calendar.New(calendar.Deps{
+		Store: calendar.NewPostgres(pool), Policy: svc.Policy, Matters: calendar.PracticeMatters{Svc: svc}, Users: users,
+		Settings: reg, Audit: aud, Mailer: mail, Leads: dashboard.PG{DB: pool}, BaseURL: "https://" + domainName, Now: now, Sync: engine,
+	})
+	if err != nil {
+		return err
+	}
+	engine.UseCalendar(cal)
+	d.Calendar, d.CalSync = cal, engine
 	cli := &editor.CLI{Converter: cfg.DocumentConverter, Path: cfg.WordcraftCLI, TempDir: filepath.Join(cfg.DataDir, "runs")}
 	if err := os.MkdirAll(cli.TempDir, os.ModePerm&0o700); err != nil {
 		return err
@@ -291,6 +312,8 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 		return err
 	}
 	d.calH = ch
+	d.calSyncH = calsync.NewHandler(engine, p)
+	d.calSyncH.People = func(ctx context.Context) ([]domain.User, error) { return firmUsers(ctx, pool) }
 	if d.editorH, err = editor.NewHandler(ed, editorpages.FS, editor.DistDir(cfg.EditorDist), p); err != nil {
 		return err
 	}
@@ -337,7 +360,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	}
 	// The editor's routes go before files': /files/{id}/edit and the Files tab's
 	// /files/static/{name} cannot share one ServeMux (editor.Handler.Owns).
-	d.handlers = []http.Handler{ch.Routes(), d.editorH.Routes(), fh.UnassignedRoutes(), fh.Routes(), dh.Routes()}
+	d.handlers = []http.Handler{ch.Routes(), d.calSyncH.Routes(), d.editorH.Routes(), fh.UnassignedRoutes(), fh.Routes(), dh.Routes()}
 	return nil
 }
 
@@ -378,6 +401,8 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Dura
 			a.runPlanPoll(ctx)
 		})
 	})
+	// Calendar sync pulls every calendar.sync_poll_minutes (batch 3 PRD 6.2).
+	spawn(&wg, func() { d.CalSync.Run(ctx, log.Printf) })
 	wg.Wait()
 }
 

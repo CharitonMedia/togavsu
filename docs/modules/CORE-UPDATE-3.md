@@ -64,8 +64,10 @@ carries no record data, and the texting module's scope list holds it. Every addr
 needs the client to sign in; nothing signs anyone in. The core's `/portal` pages now send
 a signed-out browser to `/login` instead of answering 401.
 
-Until the payment plan work sets `SetPortalPlanCheck`, a plan or payment method link is
-made for any well-formed id; it carries no plan data and needs the client to sign in. The
+A plan or payment method link is checked against a plan record only once the payment
+plan work registers its check with `SetPortalPlanCheck`. Until then the core makes one for
+any well-formed id; it carries no plan data and needs the client to sign in. An id that
+isn't well formed, or an unknown kind, is a `validation` error. The
 client portal module's `invoices` tab should list `invoice_id` in its `params` so the core
 passes it through to the frame.
 
@@ -73,7 +75,7 @@ passes it through to the frame.
 
 `GET /api/v1/contacts/lookup-phone?e164=` (`lookupContactPhone`) needs `contacts:read` and
 works for staff, for a module acting for a viewer, and for a module's own token. The
-query must be E.164 (`^\+[1-9][0-9]{6,14}$`); anything else is a validation error on
+query must be E.164 (`^\+[1-9][0-9]{6,14}$`); anything else is a `validation` error on
 `e164`. Stored numbers are compared after dropping spaces, dashes, dots and brackets; ten
 digits get +1 and eleven digits starting with 1 get a plus. Only current phone rows
 count. Each match is `{contact_id, name, phone_id, matters}`, and `matters` lists the
@@ -92,8 +94,9 @@ show a known sender without learning anything about the walled matter.
 | Scope | `files:share`, next to `files:read`. Staff can hold it; a module asks for it in its manifest |
 | Setting | `files.share_link_minutes`, "File share link life", Files and storage tab, default 60, 1 to 1440 |
 | Make | `GET /api/v1/files/{file_id}/share-link` (`getFileShareLink`), admin, attorney, staff or a module. The files service checks walls and attorney-only rules: a hidden file is 404, a trashed or quarantined file 409. Answers `{url, expires_at}` |
-| Open | `GET /share/f/{secret}` (`downloadFileShareLink`), no sign-in. Serves the file's current version at that moment, once. A used or expired link, or a file trashed, quarantined or walled away from its maker since, answers 410; a secret never issued answers 404. The maker's role or module scopes are checked again |
-| Storage | Migration 2201, `core.core_file_share_links`, holds only the SHA-256 of the secret. Creation is audited with the file and expiry, never the secret |
+| Open | `GET /share/f/{secret}` (`downloadFileShareLink`), no sign-in. Serves the file's current version at that moment, once. A used or expired link, or a file trashed, quarantined or walled away from its maker since, answers 410; a secret never issued answers 404. The maker's role or module scopes are checked again. A HEAD request gets the same headers with no body and doesn't use the link |
+| Protection | The same as the signed-in download: a plain preview type (PDF, raster image, audio, video, plain text) opens inline; anything else, HTML and SVG included, is an attachment with `Content-Security-Policy: sandbox; default-src 'none'`. Always `nosniff`. The bytes are checked against the version's SHA-256 as they stream, and a failed check breaks the transfer |
+| Storage | Migration 2201 in `internal/db/migrations`, `core.core_file_share_links`, holds only the SHA-256 of the secret. Creation is audited with the file and expiry, never the secret |
 | Logs | The core keeps no access log. The Caddy error log already dropped query strings and now drops a `/share/f/` path too |
 
 "Serves the file once" in CU3-05 is read as one use: the provider fetches the file a
@@ -102,4 +105,4 @@ single time. A module that needs the file again asks for a new link.
 ## Migrations
 
 Core update 3 uses versions 2200 to 2219; `internal/db/ranges.go` names the range. This
-work uses 2201 only.
+work uses 2201 only, in `internal/db/migrations` with its `TestRangesAndEmbedded` entry.

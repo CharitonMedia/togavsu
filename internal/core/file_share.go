@@ -7,10 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -139,72 +136,113 @@ func (a *App) shareLinkLife(ctx context.Context) (time.Duration, error) {
 var errShareGone = &domain.APIError{Code: domain.CodeGone, Message: "This link no longer works. Ask the firm to send the file again."}
 
 // fileShareDownload serves /share/f/{share_token} with no session: the address is the
-// credential. The first request within the link's time takes it; every later one, and
-// any after the time runs out, gets 410.
+// credential. The first GET within the link's time takes it; every later one, and any
+// after the time runs out, gets 410. A HEAD request (a texting provider often sends one
+// before it fetches a picture) gets the same headers and no body, and leaves the link
+// unused. The file goes out with files.ServeShared's protection: a plain preview type
+// inline, anything else as a sandboxed attachment, nosniff, and verified as it streams.
 func (a *App) fileShareDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	token := r.PathValue("share_token")
+	if r.Method == http.MethodHead {
+		info, err := a.peekFileShare(r.Context(), token)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		files.SharedHeaders(w, info)
+		return
+	}
 	dl, err := a.openFileShare(r.Context(), token)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	defer dl.Close()
-	media := dl.MediaType
-	if media == "" {
-		media = "application/octet-stream"
-	}
-	w.Header().Set("Content-Type", media)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Length", fmt.Sprint(dl.Size))
-	w.Header().Set("Content-Disposition", "inline; filename*=UTF-8''"+url.PathEscape(dl.Name))
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, dl.Body)
+	files.ServeShared(w, r, dl)
+}
+
+// shareMaker is who made a link and for which file.
+type shareMaker struct {
+	file domain.ID
+	p    domain.Principal
 }
 
 // openFileShare takes the link and opens its file as the person or module that made it.
 // The take is one atomic update, so two requests at once can't both get the file.
 func (a *App) openFileShare(ctx context.Context, token string) (*files.Download, error) {
+	m, err := a.findFileShare(ctx, token, true)
+	if err != nil {
+		return nil, err
+	}
+	dl, err := a.docs.Files.OpenShared(ctx, m.p, m.file)
+	if err != nil {
+		return nil, shareFileErr(err)
+	}
+	return dl, nil
+}
+
+// peekFileShare checks the link as openFileShare does, without taking it, and returns
+// the current version's details for a HEAD answer.
+func (a *App) peekFileShare(ctx context.Context, token string) (files.Download, error) {
+	m, err := a.findFileShare(ctx, token, false)
+	if err != nil {
+		return files.Download{}, err
+	}
+	info, err := a.docs.Files.StatShared(ctx, m.p, m.file)
+	if err != nil {
+		return files.Download{}, shareFileErr(err)
+	}
+	return info, nil
+}
+
+// shareFileErr maps a file that is walled, trashed, purged or quarantined since the
+// link was made to 410.
+func shareFileErr(err error) error {
+	var api *domain.APIError
+	if errors.As(err, &api) {
+		return errShareGone
+	}
+	return err
+}
+
+// findFileShare finds a live link by its secret and rebuilds who made it. take marks
+// the link used in the same statement that finds it.
+func (a *App) findFileShare(ctx context.Context, token string, take bool) (shareMaker, error) {
 	if len(token) != base64.RawURLEncoding.EncodedLen(shareTokenBytes) {
-		return nil, domain.NotFound("share link")
+		return shareMaker{}, domain.NotFound("share link")
 	}
 	if a.docs == nil || a.docs.Files == nil {
-		return nil, domain.NotFound("share link")
+		return shareMaker{}, domain.NotFound("share link")
 	}
 	hash := sha256.Sum256([]byte(token))
 	now := a.now().UnixMicro()
+	q := `SELECT file_id, created_by, module_id, source FROM core_file_share_links
+WHERE token_hash = $1 AND used_at = 0 AND expires_at > $2`
+	if take {
+		q = `UPDATE core_file_share_links SET used_at = $2
+WHERE token_hash = $1 AND used_at = 0 AND expires_at > $2 RETURNING file_id, created_by, module_id, source`
+	}
 	var fileID, userID, moduleID, source string
-	err := a.Pool.QueryRowContext(ctx, `UPDATE core_file_share_links SET used_at = $2
-WHERE token_hash = $1 AND used_at = 0 AND expires_at > $2 RETURNING file_id, created_by, module_id, source`,
-		hash[:], now).Scan(&fileID, &userID, &moduleID, &source)
+	err := a.Pool.QueryRowContext(ctx, q, hash[:], now).Scan(&fileID, &userID, &moduleID, &source)
 	if errors.Is(err, sql.ErrNoRows) {
 		var issued bool
 		if err := a.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core_file_share_links WHERE token_hash = $1)`, hash[:]).Scan(&issued); err != nil {
-			return nil, err
+			return shareMaker{}, err
 		}
 		if !issued {
-			return nil, domain.NotFound("share link")
+			return shareMaker{}, domain.NotFound("share link")
 		}
-		return nil, errShareGone
+		return shareMaker{}, errShareGone
 	}
 	if err != nil {
-		return nil, err
+		return shareMaker{}, err
 	}
 	p, err := a.sharePrincipal(ctx, domain.ID(userID), moduleID, domain.ActorSource(source))
 	if err != nil {
-		return nil, err
+		return shareMaker{}, err
 	}
-	dl, err := a.docs.Files.OpenShared(ctx, p, domain.ID(fileID))
-	if err != nil {
-		var api *domain.APIError
-		if errors.As(err, &api) {
-			// Walled, trashed, purged or quarantined since the link was made.
-			return nil, errShareGone
-		}
-		return nil, err
-	}
-	return dl, nil
+	return shareMaker{file: domain.ID(fileID), p: p}, nil
 }
 
 // sharePrincipal rebuilds who made a link, as they stand now: a user who is still
