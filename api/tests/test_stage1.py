@@ -369,6 +369,7 @@ class Stage1InventoryTest(unittest.TestCase):
                 "settings-and-manifest-match-core",
                 "trust-check-details",
                 "core-update-3-events-and-portal-links",
+                "portal-link-signature-kind",
             },
         )
 

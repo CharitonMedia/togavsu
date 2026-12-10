@@ -16,10 +16,12 @@ const (
 	portalLinkInvoice       = "invoice"
 	portalLinkPlan          = "plan"
 	portalLinkPaymentMethod = "payment_method"
+	portalLinkSignature     = "signature"
 )
 
 func (a *App) portalLinkRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/portal/links", a.portalLinkJSON)
+	m.HandleFunc("GET /portal/signatures/{request_id}", a.portalSignaturePage)
 }
 
 // PortalPlanCheck, when set, reports whether p may read payment plan id before the core
@@ -57,7 +59,7 @@ func (a *App) PortalLink(ctx context.Context, p domain.Principal, kind string, i
 		return "", domain.Forbidden("portal links are for firm staff and modules")
 	}
 	if _, err := domain.ParseID(string(id)); err != nil {
-		return "", domain.Invalid("id", "Enter the id of the invoice or payment plan.")
+		return "", domain.Invalid("id", "Enter the id of the invoice, payment plan or signature request.")
 	}
 	var path string
 	switch kind {
@@ -81,8 +83,17 @@ func (a *App) PortalLink(ctx context.Context, p domain.Principal, kind string, i
 		if kind == portalLinkPaymentMethod {
 			path = domain.PortalPlanMethodPath(id)
 		}
+	case portalLinkSignature:
+		rows, err := a.signatureRows(ctx, p, id)
+		if err != nil {
+			return "", err
+		}
+		if len(rows) == 0 {
+			return "", domain.NotFound("signature request")
+		}
+		path = domain.PortalSignaturePath(id)
 	default:
-		return "", domain.Invalid("kind", "kind must be invoice, plan or payment_method.")
+		return "", domain.Invalid("kind", "kind must be invoice, plan, payment_method or signature.")
 	}
 	if a.portalHost() == "" {
 		return "", domain.Conflict("The firm's web address isn't set, so there's no portal address to send.")
