@@ -246,6 +246,9 @@ func TestPGCreatePleadingOverTheAPI(t *testing.T) {
 	if err := json.Unmarshal(b, &f); err != nil || res.StatusCode != 201 || f.MatterID != e.matter || f.Name != "Motion to Withdraw.docx" || f.CurrentVersionID.IsZero() {
 		t.Fatalf("createPleading = %d %s", res.StatusCode, b)
 	}
+	if res, _ := call(t, srv, "staff", "GET", "/files/"+string(f.ID)+"/edit", nil); res.StatusCode != 200 {
+		t.Fatalf("edit page of the new pleading = %d", res.StatusCode)
+	}
 	if res, b := call(t, srv, "staff", "GET", "/files/"+string(f.ID)+"/edit/document", nil); res.StatusCode != 200 || CheckDOCX(b) != nil {
 		t.Fatalf("the new pleading does not open in the editor: %d", res.StatusCode)
 	}

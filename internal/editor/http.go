@@ -129,9 +129,11 @@ func (h *Handler) Routes() *http.ServeMux {
 	return m
 }
 
-// Idem runs one write once per caller, operation and Idempotency-Key, in one
-// transaction (the core's idempotentTx). Nil runs fn as it is.
-type Idem func(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(ctx context.Context) (int, any, error)) (int, any, error)
+// Idem runs one write once per caller, operation and Idempotency-Key (the core's
+// editorIdem). A stored answer for the key and body is returned without running
+// either function. Otherwise prepare runs outside any transaction (the wordcraft-cli
+// render), then fn in one transaction that stores its answer under the key.
+type Idem func(ctx context.Context, p domain.Principal, op, key string, body []byte, prepare func(ctx context.Context) error, fn func(ctx context.Context) (int, any, error)) (int, any, error)
 
 // createPleading is New pleading over the API and /mcp (createPleading): the same
 // service call as the matter's New pleading form, so roles, the matter wall and the
@@ -163,15 +165,20 @@ func (h *Handler) createPleading(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("body", "request body must match the operation's JSON schema: "+err.Error()))
 		return
 	}
+	var doc pleadingDoc
+	prepare := func(ctx context.Context) (err error) {
+		doc, err = h.Svc.renderPleading(ctx, p, matter, in)
+		return err
+	}
 	fn := func(ctx context.Context) (int, any, error) {
-		f, err := h.Svc.NewPleading(ctx, p, matter, in)
+		f, err := h.Svc.filePleading(ctx, p, matter, doc)
 		return http.StatusCreated, f, err
 	}
 	var status int
 	var out any
 	if h.Idem != nil {
-		status, out, err = h.Idem(r.Context(), p, "createPleading/"+string(matter), r.Header.Get("Idempotency-Key"), body, fn)
-	} else {
+		status, out, err = h.Idem(r.Context(), p, "createPleading/"+string(matter), r.Header.Get("Idempotency-Key"), body, prepare, fn)
+	} else if err = prepare(r.Context()); err == nil {
 		status, out, err = fn(r.Context())
 	}
 	if err != nil {

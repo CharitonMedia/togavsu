@@ -91,17 +91,21 @@ func TestCreatePleadingRefusals(t *testing.T) {
 	}
 }
 
-// The core's Idempotency-Key transaction gets the matter in the operation, the key and
-// the raw body, and its stored answer is what the caller gets.
+// The core's Idempotency-Key handling gets the matter in the operation, the key and the
+// raw body, and its stored answer is what the caller gets; the render (prepare) and the
+// filing (fn) run only when it calls them.
 func TestCreatePleadingRunsInTheIdempotencyHook(t *testing.T) {
 	var gotOp, gotKey, gotBody string
 	ran := false
-	srv, m := pleadingAPI(t, func(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(ctx context.Context) (int, any, error)) (int, any, error) {
+	srv, m := pleadingAPI(t, func(ctx context.Context, p domain.Principal, op, key string, body []byte, prepare func(ctx context.Context) error, fn func(ctx context.Context) (int, any, error)) (int, any, error) {
 		gotOp, gotKey, gotBody = op, key, string(body)
 		if key == "replay" {
 			return http.StatusCreated, json.RawMessage(`{"id":"stored"}`), nil
 		}
 		ran = true
+		if err := prepare(ctx); err != nil {
+			return 0, nil, err
+		}
 		return fn(ctx)
 	})
 	body := `{"type":"motion","title":"Motion to Continue"}`
