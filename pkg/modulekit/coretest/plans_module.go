@@ -294,8 +294,12 @@ func (p *PlanProcessor) serve(op, plan string, in map[string]any) (map[string]an
 		if fp == nil {
 			return nil, "not_found"
 		}
+		// A plan with no schedule only has its sessions ended, and a later create_plan
+		// may open a new one; a schedule is cancelled for good.
 		p.endSessions(plan, "")
-		fp.cancelled = true
+		if fp.recurringID != "" {
+			fp.cancelled = true
+		}
 		var recurring any
 		if fp.recurringID != "" {
 			recurring = fp.recurringID

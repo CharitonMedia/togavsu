@@ -53,7 +53,13 @@ const (
 	opCancelPlan   = "cancel_plan"
 	callWaiting    = "waiting"
 	callAnswered   = "answered"
+	callAbandoned  = "abandoned"
 )
+
+// planState is the plan state a call to its module is made for: its status and recurring
+// id. A call that got no answer is sent again with its request_id only while the plan is
+// still in that state.
+func planState(plan PaymentPlan) string { return plan.Status + "/" + plan.RecurringID }
 
 // payment.plans.v1 events.
 const (
@@ -141,7 +147,13 @@ type planAnswer struct {
 
 // callPlanModule sends one operation for plan to its recorded module and returns the
 // result. A call that got no answer, or answered unavailable, stays waiting, and the next
-// try sends the same request_id, so the provider never repeats an effect.
+// try of the same operation for the same intent sends the same request_id, so the
+// provider never repeats an effect. A waiting call is for a new intent, and is abandoned
+// so the next try gets a new request_id, once the plan's status or recurring id changes,
+// once a create_plan is sent (for a waiting cancel_plan or update_method), or once a
+// session of its operation finishes (see recordFinished). Otherwise the provider would
+// replay an answer it gave for an earlier state, such as a cancel of an offered plan that
+// had no schedule yet.
 func (s *Service) callPlanModule(ctx context.Context, plan PaymentPlan, operation string, input any) (json.RawMessage, error) {
 	// The call's record, its request_id and its audit row stay even when the caller's
 	// transaction rolls back, so a call again reuses the request_id.
@@ -157,6 +169,20 @@ func (s *Service) callPlanModule(ctx context.Context, plan PaymentPlan, operatio
 	if err != nil {
 		return nil, err
 	}
+	state := planState(plan)
+	if _, err := conn.ExecContext(ctx, `UPDATE payment_plan_module_calls SET status = $3, updated_at = $4 WHERE plan_id = $1 AND status = $2 AND plan_state <> $5`,
+		string(plan.ID), callWaiting, callAbandoned, s.now(), state); err != nil {
+		return nil, err
+	}
+	if operation == opCreatePlan {
+		// A new session supersedes any cancel or card change that got no answer: the
+		// provider ends open sessions for it, and an old cancel_plan's kept answer must
+		// never stand for a cancel of whatever this session sets up.
+		if _, err := conn.ExecContext(ctx, `UPDATE payment_plan_module_calls SET status = $3, updated_at = $4 WHERE plan_id = $1 AND status = $2 AND operation IN ($5, $6)`,
+			string(plan.ID), callWaiting, callAbandoned, s.now(), opCancelPlan, opUpdateMethod); err != nil {
+			return nil, err
+		}
+	}
 	var request string
 	err = conn.QueryRowContext(ctx, `SELECT request_id FROM payment_plan_module_calls WHERE plan_id = $1 AND operation = $2 AND status = $3`,
 		string(plan.ID), operation, callWaiting).Scan(&request)
@@ -166,8 +192,8 @@ func (s *Service) callPlanModule(ctx context.Context, plan PaymentPlan, operatio
 			return nil, idErr
 		}
 		request = string(id)
-		_, err = conn.ExecContext(ctx, `INSERT INTO payment_plan_module_calls (request_id, plan_id, module_id, operation, status, created_at, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$6)`, request, string(plan.ID), plan.Processor, operation, callWaiting, s.now())
+		_, err = conn.ExecContext(ctx, `INSERT INTO payment_plan_module_calls (request_id, plan_id, module_id, operation, status, plan_state, created_at, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$7)`, request, string(plan.ID), plan.Processor, operation, callWaiting, state, s.now())
 	}
 	if err != nil {
 		return nil, err
@@ -363,8 +389,10 @@ func (s *Service) endModuleSessions(ctx context.Context, p domain.Principal, pla
 	if err != nil {
 		return err
 	}
+	// A create_plan that got no answer was for the old terms; the next one gets a new
+	// request_id.
 	_, err = conn.ExecContext(context.WithoutCancel(ctx), `UPDATE payment_plan_module_calls SET status = $3, updated_at = $4 WHERE plan_id = $1 AND operation = $2 AND status = $5`,
-		string(plan.ID), opCreatePlan, callAnswered, s.now(), callWaiting)
+		string(plan.ID), opCreatePlan, callAbandoned, s.now(), callWaiting)
 	return err
 }
 
@@ -573,6 +601,13 @@ func (s *Service) recordFinished(t *txn, plan PaymentPlan, in planFinished) (fun
 	}
 	if _, err := c.ExecContext(t.ctx, `UPDATE payment_plan_module_calls SET outcome = $3, updated_at = $4 WHERE module_id = $1 AND session_id = $2`,
 		plan.Processor, in.SessionID, in.Outcome, s.now()); err != nil {
+		return nil, err
+	}
+	// A call of this operation that got no answer either opened this session or one this
+	// session replaced, which has ended too. Its kept answer would send the browser to a
+	// finished session, so the next try gets a new request_id.
+	if _, err := c.ExecContext(t.ctx, `UPDATE payment_plan_module_calls SET status = $4, updated_at = $5 WHERE plan_id = $1 AND operation = $2 AND status = $3`,
+		string(plan.ID), in.Operation, callWaiting, callAbandoned, s.now()); err != nil {
 		return nil, err
 	}
 	ctx := context.WithoutCancel(t.ctx)
