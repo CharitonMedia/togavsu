@@ -58,7 +58,7 @@ func (a *App) portalSecurityPost(w http.ResponseWriter, r *http.Request) {
 		render(w, status(err), "portal_security", a.portalSecurityView(r, c.Principal, message(err)))
 		return
 	}
-	http.Redirect(w, r, "/portal", http.StatusSeeOther)
+	http.Redirect(w, r, signingReturn(w, r, "/portal"), http.StatusSeeOther)
 }
 
 // portalTOTPPost starts optional TOTP enrollment for a client portal user (CORE-10),
