@@ -35,6 +35,8 @@ Optional `data` names extension tables keyed by the core record id (`extends`), 
 
 An extension table with no published view can be joined through `include` by its owning module, or by a viewer who can already read the core record. Another module can't include it.
 
+Rows keyed to a file follow that file's own access in every published view read and `include` join, as the core file read does. A row on an attorney-only file reaches only attorneys and admins with access to its matter; a module reading as itself gets none. A client gets no row on a file that isn't shared with them, and loses it when sharing is turned off. A row whose file is gone from `core.files` is left out.
+
 ### Pages, tabs, and widgets
 
 Sidebar entries, `matter_items` panels and actions, quick-create items, and search scopes each have an `id`, a `title`, and a `path` inside the module, such as `/tab`. The core refuses a path that leaves the module, or a caller without the entry's role or scope.
