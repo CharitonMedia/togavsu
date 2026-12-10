@@ -250,6 +250,11 @@ var expectedLabels = map[string]string{
 	"api.webhook_window_hours":                 "Webhook retry window",
 	"llms.show_firm_name":                      "Show firm name on llms.txt",
 	"llms.firm_paragraph":                      "llms.txt firm paragraph",
+	"payments.plan_allow_operating":            "Plans can pay operating",
+	"payments.plan_allow_staff_enrollment":     "Staff can enroll by phone",
+	"payments.plan_authorization_text":         "Plan authorization text",
+	"payments.plan_poll_minutes":               "Plan check interval",
+	"payments.plan_failure_notify":             "Who hears about failed installments",
 }
 
 func TestCatalogLabelsMatchDeskFixTable(t *testing.T) {

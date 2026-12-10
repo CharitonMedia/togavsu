@@ -16,6 +16,17 @@ var presets = []string{"Navy and gold", "Charcoal and copper", "Forest and cream
 
 var backends = []string{"local_disk", "network_path", "s3", "dropbox"}
 
+// PlanAuthorizationText is the default words a client agrees to on a payment plan page
+// (batch 3 PRD 5.5).
+const PlanAuthorizationText = "I authorize {firm_name} to charge the card or bank account below for the down payment and each installment shown, on the dates shown, until the plan total is paid or I cancel the plan. I can cancel future installments at any time from my client portal or by contacting the firm."
+
+// Who hears about a failed plan installment (payments.plan_failure_notify).
+const (
+	PlanNotifyAttorneyAndAdmins = "responsible_attorney_and_admins"
+	PlanNotifyAttorney          = "responsible_attorney"
+	PlanNotifyAdmins            = "admins"
+)
+
 // definitions is the single catalog. Defaults named in the PRD are marked PRD.
 var definitions = []Definition{
 	{Key: "lawpay.hosted_fields_url", Label: "LawPay hosted fields script", Kind: KindString, Default: "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js", Tab: TabPayments, Help: "Address of the LawPay script that draws the payment fields. It must use https.", Special: "https_url"},
@@ -35,6 +46,11 @@ var definitions = []Definition{
 	{Key: "lawpay.pay_session_minutes", Label: "Pay session length", Kind: KindInt, Default: "30", Tab: TabPayments, Help: "How long a client's pay session lasts before they have to start over.", Min: 1, HasMin: true, PRD: true, Suffix: "minutes"},
 	{Key: "lawpay.webhook_token", Label: "Webhook token", Kind: KindString, Default: "", Tab: TabPayments, Help: "A long random token you make up. Togavsu doesn't create one.", More: "Copy the full webhook address shown on this tab into LawPay. LawPay notices without this token are refused. The token is stored encrypted and shows only inside that address.", Secret: true, Optional: true, PRD: true},
 	{Key: "lawpay.missed_charge_email_extra", Label: "Extra missed-charge recipients", Kind: KindString, Default: "", Tab: TabPayments, Help: "More email addresses for missed-charge mail, separated by commas, semicolons, or spaces.", More: "Admins and the lead attorney always get it.", PRD: true},
+	{Key: "payments.plan_allow_operating", Label: "Plans can pay operating", Kind: KindBool, Default: "false", Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Help: "Let a plan pay invoices through operating instead of trust.", More: "When it's off, every plan is a trust deposit. Turn it on only if your state lets earned fees go straight to operating. The attorney still picks trust or operating on each plan."},
+	{Key: "payments.plan_allow_staff_enrollment", Label: "Staff can enroll by phone", Kind: KindBool, Default: "true", Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Help: "Let staff take a client's plan authorization on a call, from the matter's plan page."},
+	{Key: "payments.plan_authorization_text", Label: "Plan authorization text", Kind: KindString, Default: PlanAuthorizationText, Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Special: "required", Help: "What the client agrees to on the plan page. {firm_name} becomes your firm's name.", More: "Each plan keeps a copy of the words the client saw. Changing this doesn't change plans already authorized."},
+	{Key: "payments.plan_poll_minutes", Label: "Plan check interval", Kind: KindInt, Default: "60", Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Min: 1, HasMin: true, Suffix: "minutes", Help: "How often Togavsu asks LawPay which installments it charged.", More: "Togavsu also checks a plan when LawPay sends a notice about it."},
+	{Key: "payments.plan_failure_notify", Label: "Who hears about failed installments", Kind: KindEnum, Default: PlanNotifyAttorneyAndAdmins, Allowed: []string{PlanNotifyAttorneyAndAdmins, PlanNotifyAttorney, PlanNotifyAdmins}, Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Help: "Who gets a notice and an email when an installment fails.", More: "The client always gets an email with a link to update the card or bank account."},
 	{Key: "firm.name", Label: "Firm name", Kind: KindString, Tab: TabFirm, Help: "Your firm's name on documents and invoices. It can't be blank.", Special: "required"},
 	{Key: "firm.short_name", Label: "Short name", Kind: KindString, Tab: TabFirm, Help: "A shorter firm name for the sidebar."},
 	{Key: "firm.address", Label: "Firm mailing address", Kind: KindString, Tab: TabFirm, Help: "The firm's mailing address."},

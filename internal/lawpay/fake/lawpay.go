@@ -24,7 +24,18 @@ const (
 
 const (
 	CardToken = "tok_test_card"
+	// BankToken is a Hosted Fields token for a bank account (8am eCheck): charges made
+	// with it report method type bank.
+	BankToken = "tok_test_bank"
 )
+
+// methodType is the method type 8am reports for a charge made with token.
+func methodType(token string) string {
+	if token == BankToken {
+		return "bank"
+	}
+	return "card"
+}
 
 // ErrNetwork is a scripted network failure.
 var ErrNetwork = errors.New("fake: network error")
@@ -66,7 +77,8 @@ func NewLawPay() *LawPay {
 // 8am never saw the call. "lost" is the other unclear outcome: a write (Charge,
 // CreateRecurring, the updates, the cancels and ScheduleFromCharge) takes effect at 8am,
 // then the answer is lost and the caller gets ErrNetwork. A repeat with the same
-// idempotency key then gets the first answer.
+// idempotency key then gets the first answer. "list_network" fails only the next
+// ListOccurrences, as if 8am never saw it.
 func (f *LawPay) Script(outcomes ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -119,7 +131,7 @@ func (f *LawPay) Charge(_ context.Context, r adapters.ChargeRequest) (adapters.T
 		}
 	}
 	tx := adapters.Transaction{ID: f.id("ch"), Type: "CHARGE", AccountID: r.AccountID, Reference: r.Reference, AmountCents: r.AmountCents}
-	tx.MethodType, tx.Status = "card", "COMPLETED"
+	tx.MethodType, tx.Status = methodType(r.TokenID), "COMPLETED"
 	f.tokens[tx.ID] = r.TokenID
 	if r.Recurring != nil && f.take("no_recurring_id") == "" {
 		e := r.Recurring

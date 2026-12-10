@@ -13,6 +13,16 @@ RUN test -f go.mod \
     && test -d cmd/core \
     && CGO_ENABLED=0 go build -tags "$TOGAVSU_BUILD_TAGS" -trimpath -ldflags="-s -w -X github.com/CharitonMedia/togavsu/internal/core.Version=$TOGAVSU_VERSION" -o /out/core ./cmd/core
 
+# The LawCraft pin alone. defaults.go changes often for other reasons; the editor stage
+# copies only this one-line file, and BuildKit caches a copy by its content, so LawCraft
+# rebuilds only when the pin itself moves.
+FROM debian:bookworm-slim AS lawcraft-pin
+COPY internal/domain/defaults.go /in/defaults.go
+RUN pin=$(sed -n 's/^[[:space:]]*LawCraftCommit[[:space:]]*=[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' /in/defaults.go) \
+    && test -n "$pin" \
+    && mkdir -p /pin \
+    && printf '\tLawCraftCommit = "%s"\n' "$pin" > /pin/defaults.go
+
 # LawCraft (PRD 8.20) at the pinned commit, built by web/editor/build.sh: wordcraft-cli,
 # which the core runs for editor runs, merge fields, conversions and Doc Tender's Word
 # reads, and the browser editor the edit page serves at /editor/. build.sh refuses a
@@ -26,7 +36,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && rustup target add wasm32-unknown-unknown \
     && cargo install trunk --version "$TRUNK_VERSION" --locked
-COPY internal/domain/defaults.go /src/internal/domain/defaults.go
+COPY --from=lawcraft-pin /pin/defaults.go /src/internal/domain/defaults.go
 RUN pin=$(sed -n 's/^[[:space:]]*LawCraftCommit[[:space:]]*=[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' /src/internal/domain/defaults.go) \
     && test -n "$pin" \
     && git clone --filter=blob:none "$LAWCRAFT_REPO" /lawcraft \

@@ -60,6 +60,11 @@ func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matte
 		case !denied(err):
 			return out, err
 		}
+		if out.HasInvoices {
+			if err := app.matterPlans(ctx, p, m.ID, &out); err != nil {
+				return out, err
+			}
+		}
 	}
 	if app.Trust != nil {
 		// The newest rows only, newest first, like the time and invoice reads.
@@ -144,4 +149,31 @@ func (app *App) matterStaff(ctx context.Context) ([]practice.StaffChoice, error)
 		out = append(out, practice.StaffChoice{ID: u.ID, Name: u.Name, Attorney: p.HasRole(domain.RoleAttorney)})
 	}
 	return out, nil
+}
+
+// matterPlans fills the Billing tab's payment plans (batch 3 PRD 5.4, 5.8): the plans the
+// viewer may read and New payment plan, or the line saying the processor can't run plans.
+func (app *App) matterPlans(ctx context.Context, p domain.Principal, matter domain.ID, out *practice.MatterExtras) error {
+	plans, err := app.Billing.MatterPlans(ctx, p, matter)
+	if err != nil {
+		if denied(err) {
+			return nil
+		}
+		return err
+	}
+	out.HasPlans = true
+	if ok, why := app.Billing.PlansAvailable(ctx); !ok {
+		out.PlansOff = why
+	}
+	for _, plan := range plans {
+		line := practice.PlanLine{ID: plan.ID, Payer: plan.PayerName, Total: plan.TotalCents, Paid: plan.PaidCents, Status: billing.PlanStatusLabel(plan.Status), Attention: plan.Attention}
+		for _, inst := range plan.Installments {
+			if inst.Status == billing.InstallmentUpcoming || inst.Status == billing.InstallmentPending {
+				line.Next = inst.DueOn
+				break
+			}
+		}
+		out.Plans = append(out.Plans, line)
+	}
+	return nil
 }

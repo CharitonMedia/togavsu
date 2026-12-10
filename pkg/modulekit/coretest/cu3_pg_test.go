@@ -108,6 +108,9 @@ func TestCU302KitEvents(t *testing.T) {
 			}
 		}
 	}
+	// The portal link is for a plan that exists and the module can see (batch 3 PRD 5.10).
+	c.EnablePaymentPlans()
+	plan = c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 0, 2, "month", time.Now().AddDate(0, 0, 10).Format(time.DateOnly)).ID
 	link := c.PortalLink("reminder-fixture", modulekit.PortalLinkPlan, plan)
 	if link.URL != "https://firm.example/portal/plans/"+plan || link.Kind != modulekit.PortalLinkPlan || link.ID != plan {
 		t.Fatalf("plan link %+v", link)

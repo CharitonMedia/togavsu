@@ -98,6 +98,7 @@ type Definition struct {
 // Settings groups inside a tab (CORE-46).
 const (
 	GroupConnectedCalendars = "Connected calendars"
+	GroupPaymentPlans       = "Payment plans and autopay"
 	GroupBankReconciliation = "Bank import and reconciliation"
 )
 

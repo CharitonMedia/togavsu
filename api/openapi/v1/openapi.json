@@ -72335,7 +72335,10 @@
               "getClientNavContext",
               "getPaymentHostedFields",
               "getInvoicePayability",
-              "getMatterPayability"
+              "getMatterPayability",
+              "listPaymentPlans",
+              "getPaymentPlan",
+              "listPaymentPlanOccurrences"
             ],
             "grants_admin": false,
             "firmwide_bypass": false
@@ -76664,7 +76667,7 @@
       "post": {
         "operationId": "receiveLawPayWebhook",
         "summary": "Log every LawPay webhook",
-        "description": "Needs the URL token the admin entered. An unset, missing, or wrong token gets 401, and nothing is stored or changed. Only application/json is accepted (415 otherwise), and a body over 1 MiB gets 413. An accepted delivery returns 200. The hook saves the raw payload first. Only a known pending LawPay payment can become completed or failed. Completed, failed and reversed payments remain untouched. An unknown transaction id is logged and nothing more. Never writes the trust ledger or calls LawPay.",
+        "description": "Needs the URL token the admin entered. An unset, missing, or wrong token gets 401, and nothing is stored or changed. Only application/json is accepted (415 otherwise), and a body over 1 MiB gets 413. An accepted delivery returns 200. The hook saves the raw payload first. Only a known pending LawPay payment can become completed or failed. Completed, failed and reversed payments remain untouched. An unknown transaction id is logged and nothing more. Never writes the trust ledger itself. A delivery that names a running payment plan's recurring charge makes the core read that plan's occurrences from LawPay and record what LawPay reports, keyed by transaction id, so a repeat writes nothing.",
         "tags": [
           "Billing"
         ],
@@ -76773,6 +76776,4511 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/payment-plans": {
+      "get": {
+        "operationId": "listPaymentPlans",
+        "summary": "List payment plans",
+        "description": "Plans the caller may read, oldest first. Staff see plans on matters they can read; a client sees only plans they pay, never a withdrawn one. Filter by matter_id and status. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "name": "matter_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Matter filter."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Status filter."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "id",
+                          "matter_id",
+                          "payer_contact_id",
+                          "total_cents",
+                          "down_payment_cents",
+                          "installment_cents",
+                          "installment_count",
+                          "interval",
+                          "first_on",
+                          "destination",
+                          "status",
+                          "invoice_ids",
+                          "installments",
+                          "paid_cents"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "matter_id": {
+                            "type": "string"
+                          },
+                          "payer_contact_id": {
+                            "type": "string"
+                          },
+                          "created_by": {
+                            "type": "string"
+                          },
+                          "total_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "down_payment_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "installment_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "installment_count": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "interval": {
+                            "type": "string",
+                            "enum": [
+                              "week",
+                              "two_weeks",
+                              "month"
+                            ]
+                          },
+                          "first_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "destination": {
+                            "type": "string",
+                            "enum": [
+                              "trust",
+                              "operating"
+                            ]
+                          },
+                          "note": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "offered",
+                              "active",
+                              "past_due",
+                              "completed",
+                              "cancelled",
+                              "setup_failed",
+                              "withdrawn"
+                            ]
+                          },
+                          "processor": {
+                            "type": "string",
+                            "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                          },
+                          "recurring_id": {
+                            "type": "string",
+                            "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                          },
+                          "down_payment_id": {
+                            "type": "string"
+                          },
+                          "authorization_text": {
+                            "type": "string",
+                            "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                          },
+                          "authorized_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "authorized_by_user_id": {
+                            "type": "string"
+                          },
+                          "authorized_kind": {
+                            "type": "string",
+                            "enum": [
+                              "client_portal",
+                              "staff_phone"
+                            ]
+                          },
+                          "authorized_ip": {
+                            "type": "string"
+                          },
+                          "recorded_by": {
+                            "type": "string"
+                          },
+                          "cancelled_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "cancelled_by": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "updated_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "invoice_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "invoices": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "number"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "matter_number": {
+                            "type": "string"
+                          },
+                          "matter_name": {
+                            "type": "string"
+                          },
+                          "payer_name": {
+                            "type": "string"
+                          },
+                          "paid_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "installments": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "occurrence_id": {
+                                  "type": "string"
+                                },
+                                "due_on": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "amount_cents": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "pending",
+                                    "paid",
+                                    "failed",
+                                    "taken",
+                                    "upcoming"
+                                  ]
+                                },
+                                "attempts": {
+                                  "type": "integer"
+                                },
+                                "lawpay_transaction_id": {
+                                  "type": "string"
+                                },
+                                "payment_id": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "number",
+                                "due_on",
+                                "amount_cents",
+                                "status",
+                                "attempts"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "attention": {
+                            "type": "string",
+                            "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                          },
+                          "authorization_url": {
+                            "type": "string",
+                            "format": "uri",
+                            "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                          }
+                        }
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listPaymentPlans",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createPaymentPlan",
+        "summary": "Offer a payment plan",
+        "description": "Saves a plan with status offered and emails the payer the CORE-42 portal link to review and authorize it. Installments are equal; when the total less the down payment doesn't divide evenly, the leftover cents are added to the down payment. The first installment is tomorrow or later. An operating plan needs payments.plan_allow_operating and the invoices it pays. An agent can offer a plan but can't authorize one. Emits payments.plan_offered. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "matter_id",
+                    "payer_contact_id",
+                    "total_cents",
+                    "down_payment_cents",
+                    "installment_cents",
+                    "installment_count",
+                    "interval",
+                    "first_on",
+                    "destination",
+                    "status",
+                    "invoice_ids",
+                    "installments",
+                    "paid_cents"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "payer_contact_id": {
+                      "type": "string"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    },
+                    "total_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "down_payment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_count": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "interval": {
+                      "type": "string",
+                      "enum": [
+                        "week",
+                        "two_weeks",
+                        "month"
+                      ]
+                    },
+                    "first_on": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "enum": [
+                        "trust",
+                        "operating"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "offered",
+                        "active",
+                        "past_due",
+                        "completed",
+                        "cancelled",
+                        "setup_failed",
+                        "withdrawn"
+                      ]
+                    },
+                    "processor": {
+                      "type": "string",
+                      "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                    },
+                    "recurring_id": {
+                      "type": "string",
+                      "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                    },
+                    "down_payment_id": {
+                      "type": "string"
+                    },
+                    "authorization_text": {
+                      "type": "string",
+                      "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                    },
+                    "authorized_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "authorized_by_user_id": {
+                      "type": "string"
+                    },
+                    "authorized_kind": {
+                      "type": "string",
+                      "enum": [
+                        "client_portal",
+                        "staff_phone"
+                      ]
+                    },
+                    "authorized_ip": {
+                      "type": "string"
+                    },
+                    "recorded_by": {
+                      "type": "string"
+                    },
+                    "cancelled_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "cancelled_by": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "invoice_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "matter_number": {
+                      "type": "string"
+                    },
+                    "matter_name": {
+                      "type": "string"
+                    },
+                    "payer_name": {
+                      "type": "string"
+                    },
+                    "paid_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "occurrence_id": {
+                            "type": "string"
+                          },
+                          "due_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amount_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "paid",
+                              "failed",
+                              "taken",
+                              "upcoming"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "lawpay_transaction_id": {
+                            "type": "string"
+                          },
+                          "payment_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "due_on",
+                          "amount_cents",
+                          "status",
+                          "attempts"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attention": {
+                      "type": "string",
+                      "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                    },
+                    "authorization_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none",
+          "admin_bypasses_wall": false,
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [
+          "payments.plan_offered"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "createPaymentPlan",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "not_found",
+          "forbidden",
+          "conflict"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "matter_id": {
+                    "type": "string"
+                  },
+                  "payer_contact_id": {
+                    "type": "string",
+                    "description": "A contact on the matter with an email. Defaults to the primary client party."
+                  },
+                  "total_cents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "What the plan collects, down payment included."
+                  },
+                  "down_payment_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Charged when the client authorizes. Leftover cents are added to it."
+                  },
+                  "installment_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Send this or installment_count; the other is worked out."
+                  },
+                  "installment_count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "interval": {
+                    "type": "string",
+                    "enum": [
+                      "week",
+                      "two_weeks",
+                      "month"
+                    ]
+                  },
+                  "first_on": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Tomorrow or later in the firm's time zone."
+                  },
+                  "destination": {
+                    "type": "string",
+                    "enum": [
+                      "trust",
+                      "operating"
+                    ]
+                  },
+                  "invoice_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The invoices an operating plan pays, oldest first."
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "Shown to the client on the plan page."
+                  }
+                },
+                "required": [
+                  "total_cents",
+                  "interval",
+                  "first_on",
+                  "destination"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payment-plans/preview": {
+      "post": {
+        "operationId": "previewPaymentPlan",
+        "summary": "Work out a payment plan without saving it",
+        "description": "Returns the plan the same body would create, with the down payment, installment amount and dates, so the form shows them before saving. Writes nothing. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "matter_id",
+                    "payer_contact_id",
+                    "total_cents",
+                    "down_payment_cents",
+                    "installment_cents",
+                    "installment_count",
+                    "interval",
+                    "first_on",
+                    "destination",
+                    "status",
+                    "invoice_ids",
+                    "installments",
+                    "paid_cents"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "payer_contact_id": {
+                      "type": "string"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    },
+                    "total_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "down_payment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_count": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "interval": {
+                      "type": "string",
+                      "enum": [
+                        "week",
+                        "two_weeks",
+                        "month"
+                      ]
+                    },
+                    "first_on": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "enum": [
+                        "trust",
+                        "operating"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "offered",
+                        "active",
+                        "past_due",
+                        "completed",
+                        "cancelled",
+                        "setup_failed",
+                        "withdrawn"
+                      ]
+                    },
+                    "processor": {
+                      "type": "string",
+                      "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                    },
+                    "recurring_id": {
+                      "type": "string",
+                      "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                    },
+                    "down_payment_id": {
+                      "type": "string"
+                    },
+                    "authorization_text": {
+                      "type": "string",
+                      "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                    },
+                    "authorized_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "authorized_by_user_id": {
+                      "type": "string"
+                    },
+                    "authorized_kind": {
+                      "type": "string",
+                      "enum": [
+                        "client_portal",
+                        "staff_phone"
+                      ]
+                    },
+                    "authorized_ip": {
+                      "type": "string"
+                    },
+                    "recorded_by": {
+                      "type": "string"
+                    },
+                    "cancelled_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "cancelled_by": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "invoice_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "matter_number": {
+                      "type": "string"
+                    },
+                    "matter_name": {
+                      "type": "string"
+                    },
+                    "payer_name": {
+                      "type": "string"
+                    },
+                    "paid_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "occurrence_id": {
+                            "type": "string"
+                          },
+                          "due_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amount_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "paid",
+                              "failed",
+                              "taken",
+                              "upcoming"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "lawpay_transaction_id": {
+                            "type": "string"
+                          },
+                          "payment_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "due_on",
+                          "amount_cents",
+                          "status",
+                          "attempts"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attention": {
+                      "type": "string",
+                      "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                    },
+                    "authorization_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "previewPaymentPlan",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "not_found",
+          "forbidden",
+          "conflict"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "matter_id": {
+                    "type": "string"
+                  },
+                  "payer_contact_id": {
+                    "type": "string",
+                    "description": "A contact on the matter with an email. Defaults to the primary client party."
+                  },
+                  "total_cents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "What the plan collects, down payment included."
+                  },
+                  "down_payment_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Charged when the client authorizes. Leftover cents are added to it."
+                  },
+                  "installment_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Send this or installment_count; the other is worked out."
+                  },
+                  "installment_count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "interval": {
+                    "type": "string",
+                    "enum": [
+                      "week",
+                      "two_weeks",
+                      "month"
+                    ]
+                  },
+                  "first_on": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Tomorrow or later in the firm's time zone."
+                  },
+                  "destination": {
+                    "type": "string",
+                    "enum": [
+                      "trust",
+                      "operating"
+                    ]
+                  },
+                  "invoice_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The invoices an operating plan pays, oldest first."
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "Shown to the client on the plan page."
+                  }
+                },
+                "required": [
+                  "total_cents",
+                  "interval",
+                  "first_on",
+                  "destination"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payment-plans/{plan_id}": {
+      "get": {
+        "operationId": "getPaymentPlan",
+        "summary": "Read a payment plan",
+        "description": "One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter plan_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "matter_id",
+                    "payer_contact_id",
+                    "total_cents",
+                    "down_payment_cents",
+                    "installment_cents",
+                    "installment_count",
+                    "interval",
+                    "first_on",
+                    "destination",
+                    "status",
+                    "invoice_ids",
+                    "installments",
+                    "paid_cents"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "payer_contact_id": {
+                      "type": "string"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    },
+                    "total_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "down_payment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_count": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "interval": {
+                      "type": "string",
+                      "enum": [
+                        "week",
+                        "two_weeks",
+                        "month"
+                      ]
+                    },
+                    "first_on": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "enum": [
+                        "trust",
+                        "operating"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "offered",
+                        "active",
+                        "past_due",
+                        "completed",
+                        "cancelled",
+                        "setup_failed",
+                        "withdrawn"
+                      ]
+                    },
+                    "processor": {
+                      "type": "string",
+                      "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                    },
+                    "recurring_id": {
+                      "type": "string",
+                      "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                    },
+                    "down_payment_id": {
+                      "type": "string"
+                    },
+                    "authorization_text": {
+                      "type": "string",
+                      "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                    },
+                    "authorized_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "authorized_by_user_id": {
+                      "type": "string"
+                    },
+                    "authorized_kind": {
+                      "type": "string",
+                      "enum": [
+                        "client_portal",
+                        "staff_phone"
+                      ]
+                    },
+                    "authorized_ip": {
+                      "type": "string"
+                    },
+                    "recorded_by": {
+                      "type": "string"
+                    },
+                    "cancelled_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "cancelled_by": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "invoice_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "matter_number": {
+                      "type": "string"
+                    },
+                    "matter_name": {
+                      "type": "string"
+                    },
+                    "payer_name": {
+                      "type": "string"
+                    },
+                    "paid_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "occurrence_id": {
+                            "type": "string"
+                          },
+                          "due_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amount_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "paid",
+                              "failed",
+                              "taken",
+                              "upcoming"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "lawpay_transaction_id": {
+                            "type": "string"
+                          },
+                          "payment_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "due_on",
+                          "amount_cents",
+                          "status",
+                          "attempts"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attention": {
+                      "type": "string",
+                      "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                    },
+                    "authorization_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPaymentPlan",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "updatePaymentPlan",
+        "summary": "Change an offered payment plan",
+        "description": "Replaces the terms of a plan that's still offered and emails the payer again. Once a plan is active, only the client's new card or bank account and cancel change it (409). Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter plan_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "matter_id",
+                    "payer_contact_id",
+                    "total_cents",
+                    "down_payment_cents",
+                    "installment_cents",
+                    "installment_count",
+                    "interval",
+                    "first_on",
+                    "destination",
+                    "status",
+                    "invoice_ids",
+                    "installments",
+                    "paid_cents"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "payer_contact_id": {
+                      "type": "string"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    },
+                    "total_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "down_payment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_count": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "interval": {
+                      "type": "string",
+                      "enum": [
+                        "week",
+                        "two_weeks",
+                        "month"
+                      ]
+                    },
+                    "first_on": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "enum": [
+                        "trust",
+                        "operating"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "offered",
+                        "active",
+                        "past_due",
+                        "completed",
+                        "cancelled",
+                        "setup_failed",
+                        "withdrawn"
+                      ]
+                    },
+                    "processor": {
+                      "type": "string",
+                      "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                    },
+                    "recurring_id": {
+                      "type": "string",
+                      "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                    },
+                    "down_payment_id": {
+                      "type": "string"
+                    },
+                    "authorization_text": {
+                      "type": "string",
+                      "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                    },
+                    "authorized_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "authorized_by_user_id": {
+                      "type": "string"
+                    },
+                    "authorized_kind": {
+                      "type": "string",
+                      "enum": [
+                        "client_portal",
+                        "staff_phone"
+                      ]
+                    },
+                    "authorized_ip": {
+                      "type": "string"
+                    },
+                    "recorded_by": {
+                      "type": "string"
+                    },
+                    "cancelled_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "cancelled_by": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "invoice_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "matter_number": {
+                      "type": "string"
+                    },
+                    "matter_name": {
+                      "type": "string"
+                    },
+                    "payer_name": {
+                      "type": "string"
+                    },
+                    "paid_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "occurrence_id": {
+                            "type": "string"
+                          },
+                          "due_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amount_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "paid",
+                              "failed",
+                              "taken",
+                              "upcoming"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "lawpay_transaction_id": {
+                            "type": "string"
+                          },
+                          "payment_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "due_on",
+                          "amount_cents",
+                          "status",
+                          "attempts"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attention": {
+                      "type": "string",
+                      "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                    },
+                    "authorization_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none",
+          "admin_bypasses_wall": false,
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [
+          "payment_plan.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "updatePaymentPlan",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "not_found",
+          "forbidden",
+          "conflict"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "matter_id": {
+                    "type": "string"
+                  },
+                  "payer_contact_id": {
+                    "type": "string",
+                    "description": "A contact on the matter with an email. Defaults to the primary client party."
+                  },
+                  "total_cents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "What the plan collects, down payment included."
+                  },
+                  "down_payment_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Charged when the client authorizes. Leftover cents are added to it."
+                  },
+                  "installment_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Send this or installment_count; the other is worked out."
+                  },
+                  "installment_count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "interval": {
+                    "type": "string",
+                    "enum": [
+                      "week",
+                      "two_weeks",
+                      "month"
+                    ]
+                  },
+                  "first_on": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Tomorrow or later in the firm's time zone."
+                  },
+                  "destination": {
+                    "type": "string",
+                    "enum": [
+                      "trust",
+                      "operating"
+                    ]
+                  },
+                  "invoice_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The invoices an operating plan pays, oldest first."
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "Shown to the client on the plan page."
+                  }
+                },
+                "required": [
+                  "total_cents",
+                  "interval",
+                  "first_on",
+                  "destination"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payment-plans/{plan_id}/withdraw": {
+      "post": {
+        "operationId": "withdrawPaymentPlan",
+        "summary": "Withdraw an offered payment plan",
+        "description": "Takes back a plan the client hasn't authorized. Nothing was charged. An active plan is cancelled instead (409). Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter plan_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "matter_id",
+                    "payer_contact_id",
+                    "total_cents",
+                    "down_payment_cents",
+                    "installment_cents",
+                    "installment_count",
+                    "interval",
+                    "first_on",
+                    "destination",
+                    "status",
+                    "invoice_ids",
+                    "installments",
+                    "paid_cents"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "payer_contact_id": {
+                      "type": "string"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    },
+                    "total_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "down_payment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_count": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "interval": {
+                      "type": "string",
+                      "enum": [
+                        "week",
+                        "two_weeks",
+                        "month"
+                      ]
+                    },
+                    "first_on": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "enum": [
+                        "trust",
+                        "operating"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "offered",
+                        "active",
+                        "past_due",
+                        "completed",
+                        "cancelled",
+                        "setup_failed",
+                        "withdrawn"
+                      ]
+                    },
+                    "processor": {
+                      "type": "string",
+                      "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                    },
+                    "recurring_id": {
+                      "type": "string",
+                      "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                    },
+                    "down_payment_id": {
+                      "type": "string"
+                    },
+                    "authorization_text": {
+                      "type": "string",
+                      "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                    },
+                    "authorized_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "authorized_by_user_id": {
+                      "type": "string"
+                    },
+                    "authorized_kind": {
+                      "type": "string",
+                      "enum": [
+                        "client_portal",
+                        "staff_phone"
+                      ]
+                    },
+                    "authorized_ip": {
+                      "type": "string"
+                    },
+                    "recorded_by": {
+                      "type": "string"
+                    },
+                    "cancelled_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "cancelled_by": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "invoice_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "matter_number": {
+                      "type": "string"
+                    },
+                    "matter_name": {
+                      "type": "string"
+                    },
+                    "payer_name": {
+                      "type": "string"
+                    },
+                    "paid_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "occurrence_id": {
+                            "type": "string"
+                          },
+                          "due_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amount_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "paid",
+                              "failed",
+                              "taken",
+                              "upcoming"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "lawpay_transaction_id": {
+                            "type": "string"
+                          },
+                          "payment_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "due_on",
+                          "amount_cents",
+                          "status",
+                          "attempts"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attention": {
+                      "type": "string",
+                      "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                    },
+                    "authorization_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment_plan.withdrawn"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "withdrawPaymentPlan",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "not_found",
+          "forbidden",
+          "conflict"
+        ]
+      }
+    },
+    "/api/v1/payment-plans/{plan_id}/cancel": {
+      "post": {
+        "operationId": "cancelPaymentPlan",
+        "summary": "Cancel a payment plan",
+        "description": "Calls LawPay's cancel for the recurring charge and, once LawPay confirms, marks the plan cancelled. Past payments stay. Staff with billing write access or the paying client may cancel. Emits payments.plan_cancelled. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter plan_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "matter_id",
+                    "payer_contact_id",
+                    "total_cents",
+                    "down_payment_cents",
+                    "installment_cents",
+                    "installment_count",
+                    "interval",
+                    "first_on",
+                    "destination",
+                    "status",
+                    "invoice_ids",
+                    "installments",
+                    "paid_cents"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "payer_contact_id": {
+                      "type": "string"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    },
+                    "total_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "down_payment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_count": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "interval": {
+                      "type": "string",
+                      "enum": [
+                        "week",
+                        "two_weeks",
+                        "month"
+                      ]
+                    },
+                    "first_on": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "enum": [
+                        "trust",
+                        "operating"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "offered",
+                        "active",
+                        "past_due",
+                        "completed",
+                        "cancelled",
+                        "setup_failed",
+                        "withdrawn"
+                      ]
+                    },
+                    "processor": {
+                      "type": "string",
+                      "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                    },
+                    "recurring_id": {
+                      "type": "string",
+                      "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                    },
+                    "down_payment_id": {
+                      "type": "string"
+                    },
+                    "authorization_text": {
+                      "type": "string",
+                      "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                    },
+                    "authorized_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "authorized_by_user_id": {
+                      "type": "string"
+                    },
+                    "authorized_kind": {
+                      "type": "string",
+                      "enum": [
+                        "client_portal",
+                        "staff_phone"
+                      ]
+                    },
+                    "authorized_ip": {
+                      "type": "string"
+                    },
+                    "recorded_by": {
+                      "type": "string"
+                    },
+                    "cancelled_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "cancelled_by": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "invoice_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "matter_number": {
+                      "type": "string"
+                    },
+                    "matter_name": {
+                      "type": "string"
+                    },
+                    "payer_name": {
+                      "type": "string"
+                    },
+                    "paid_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "occurrence_id": {
+                            "type": "string"
+                          },
+                          "due_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amount_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "paid",
+                              "failed",
+                              "taken",
+                              "upcoming"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "lawpay_transaction_id": {
+                            "type": "string"
+                          },
+                          "payment_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "due_on",
+                          "amount_cents",
+                          "status",
+                          "attempts"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attention": {
+                      "type": "string",
+                      "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                    },
+                    "authorization_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payments.plan_cancelled"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "cancelPaymentPlan",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "not_found",
+          "forbidden",
+          "conflict",
+          "lawpay_unavailable",
+          "cancel_not_confirmed",
+          "cancel_not_recorded",
+          "module_unreachable",
+          "module_unavailable",
+          "module_refused",
+          "already_active",
+          "plan_ended"
+        ]
+      }
+    },
+    "/api/v1/payment-plans/{plan_id}/occurrences": {
+      "get": {
+        "operationId": "listPaymentPlanOccurrences",
+        "summary": "List what LawPay reported for a plan's installments",
+        "description": "One row per installment LawPay has reached: due date, amount, status, attempts, LawPay transaction id and the payment recorded for it. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter plan_id."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "plan_id": {
+                            "type": "string"
+                          },
+                          "occurrence_id": {
+                            "type": "string"
+                          },
+                          "due_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amount_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "paid",
+                              "failed",
+                              "taken"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "lawpay_transaction_id": {
+                            "type": "string"
+                          },
+                          "payment_id": {
+                            "type": "string"
+                          },
+                          "last_read_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "plan_id",
+                          "occurrence_id",
+                          "due_on",
+                          "amount_cents",
+                          "status",
+                          "attempts",
+                          "last_read_at"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listPaymentPlanOccurrences",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/payment-plans/{plan_id}/authorize": {
+      "post": {
+        "operationId": "authorizePaymentPlan",
+        "summary": "Authorize a payment plan with Hosted Fields",
+        "description": "Only from the client's plan page (/portal/plans/{plan_id}) or the staff phone page, with a browser session: an API token, a module or an agent gets 403, so an agent can never authorize a plan. With a down payment, one LawPay charge pays it and sets up the installments with max_occurrences equal to the installment count and max_amount equal to the total less the down payment; with none, one recurring charge is created. The plan stores the frozen authorization text, time, user and IP. When LawPay charges the down payment but returns no recurring charge id, the down payment stays recorded, the plan is setup_failed and the responsible attorney and admins get the missed-charge email. Nothing is ever charged again. Phone enrollment needs payments.plan_allow_staff_enrollment. Emits payments.plan_activated. For a plan on a payment module no token is sent: Togavsu records the authorization, calls the module's create_plan and answers with authorization_url, the module's page where the payer enters card or bank details; the plan becomes active when the module reports plan.authorization_finished. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter plan_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "matter_id",
+                    "payer_contact_id",
+                    "total_cents",
+                    "down_payment_cents",
+                    "installment_cents",
+                    "installment_count",
+                    "interval",
+                    "first_on",
+                    "destination",
+                    "status",
+                    "invoice_ids",
+                    "installments",
+                    "paid_cents"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "payer_contact_id": {
+                      "type": "string"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    },
+                    "total_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "down_payment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_count": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "interval": {
+                      "type": "string",
+                      "enum": [
+                        "week",
+                        "two_weeks",
+                        "month"
+                      ]
+                    },
+                    "first_on": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "enum": [
+                        "trust",
+                        "operating"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "offered",
+                        "active",
+                        "past_due",
+                        "completed",
+                        "cancelled",
+                        "setup_failed",
+                        "withdrawn"
+                      ]
+                    },
+                    "processor": {
+                      "type": "string",
+                      "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                    },
+                    "recurring_id": {
+                      "type": "string",
+                      "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                    },
+                    "down_payment_id": {
+                      "type": "string"
+                    },
+                    "authorization_text": {
+                      "type": "string",
+                      "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                    },
+                    "authorized_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "authorized_by_user_id": {
+                      "type": "string"
+                    },
+                    "authorized_kind": {
+                      "type": "string",
+                      "enum": [
+                        "client_portal",
+                        "staff_phone"
+                      ]
+                    },
+                    "authorized_ip": {
+                      "type": "string"
+                    },
+                    "recorded_by": {
+                      "type": "string"
+                    },
+                    "cancelled_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "cancelled_by": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "invoice_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "matter_number": {
+                      "type": "string"
+                    },
+                    "matter_name": {
+                      "type": "string"
+                    },
+                    "payer_name": {
+                      "type": "string"
+                    },
+                    "paid_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "occurrence_id": {
+                            "type": "string"
+                          },
+                          "due_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amount_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "paid",
+                              "failed",
+                              "taken",
+                              "upcoming"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "lawpay_transaction_id": {
+                            "type": "string"
+                          },
+                          "payment_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "due_on",
+                          "amount_cents",
+                          "status",
+                          "attempts"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attention": {
+                      "type": "string",
+                      "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                    },
+                    "authorization_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payments.plan_activated",
+          "payment.created",
+          "payment.completed"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "authorizePaymentPlan",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "not_found",
+          "forbidden",
+          "conflict",
+          "card_declined",
+          "payment_outcome_unknown",
+          "post_charge_write_failed",
+          "module_unreachable",
+          "module_unavailable",
+          "module_refused",
+          "already_active",
+          "plan_ended"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token_id": {
+                    "type": "string",
+                    "description": "The one-time Hosted Fields token from the browser. Never stored. Required for a LawPay plan; a plan on a payment module takes none."
+                  },
+                  "authorize": {
+                    "type": "boolean",
+                    "description": "The I authorize these charges box. Required true when authorizing."
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payment-plans/{plan_id}/method": {
+      "post": {
+        "operationId": "updatePaymentPlanMethod",
+        "summary": "Change a plan's card or bank account",
+        "description": "The paying client, from /portal/plans/{plan_id}/method with a browser session, sends a new Hosted Fields token; Togavsu passes it to LawPay for later installments. A past due installment stays past due. For a plan on a payment module no token is sent: Togavsu calls the module's update_method and answers with authorization_url. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter plan_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "matter_id",
+                    "payer_contact_id",
+                    "total_cents",
+                    "down_payment_cents",
+                    "installment_cents",
+                    "installment_count",
+                    "interval",
+                    "first_on",
+                    "destination",
+                    "status",
+                    "invoice_ids",
+                    "installments",
+                    "paid_cents"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "payer_contact_id": {
+                      "type": "string"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    },
+                    "total_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "down_payment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_count": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "interval": {
+                      "type": "string",
+                      "enum": [
+                        "week",
+                        "two_weeks",
+                        "month"
+                      ]
+                    },
+                    "first_on": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "enum": [
+                        "trust",
+                        "operating"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "offered",
+                        "active",
+                        "past_due",
+                        "completed",
+                        "cancelled",
+                        "setup_failed",
+                        "withdrawn"
+                      ]
+                    },
+                    "processor": {
+                      "type": "string",
+                      "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                    },
+                    "recurring_id": {
+                      "type": "string",
+                      "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                    },
+                    "down_payment_id": {
+                      "type": "string"
+                    },
+                    "authorization_text": {
+                      "type": "string",
+                      "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                    },
+                    "authorized_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "authorized_by_user_id": {
+                      "type": "string"
+                    },
+                    "authorized_kind": {
+                      "type": "string",
+                      "enum": [
+                        "client_portal",
+                        "staff_phone"
+                      ]
+                    },
+                    "authorized_ip": {
+                      "type": "string"
+                    },
+                    "recorded_by": {
+                      "type": "string"
+                    },
+                    "cancelled_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "cancelled_by": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "invoice_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "matter_number": {
+                      "type": "string"
+                    },
+                    "matter_name": {
+                      "type": "string"
+                    },
+                    "payer_name": {
+                      "type": "string"
+                    },
+                    "paid_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "occurrence_id": {
+                            "type": "string"
+                          },
+                          "due_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amount_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "paid",
+                              "failed",
+                              "taken",
+                              "upcoming"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "lawpay_transaction_id": {
+                            "type": "string"
+                          },
+                          "payment_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "due_on",
+                          "amount_cents",
+                          "status",
+                          "attempts"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attention": {
+                      "type": "string",
+                      "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                    },
+                    "authorization_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment_plan.method_changed"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "updatePaymentPlanMethod",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "not_found",
+          "forbidden",
+          "conflict",
+          "card_declined",
+          "payment_outcome_unknown",
+          "post_charge_write_failed",
+          "module_unreachable",
+          "module_unavailable",
+          "module_refused",
+          "already_active",
+          "plan_ended"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token_id": {
+                    "type": "string",
+                    "description": "The one-time Hosted Fields token from the browser. Never stored. Required for a LawPay plan; a plan on a payment module takes none."
+                  },
+                  "authorize": {
+                    "type": "boolean",
+                    "description": "The I authorize these charges box. Required true when authorizing."
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payment-plans/{plan_id}/take-installment": {
+      "post": {
+        "operationId": "takePaymentPlanInstallment",
+        "summary": "Take a past due installment as a one-time payment",
+        "description": "Staff charge one failed installment once, from the plan page with Hosted Fields and a browser session. The payment counts toward the plan. LawPay's schedule is unchanged. Emits payments.plan_occurrence_paid. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter plan_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "matter_id",
+                    "payer_contact_id",
+                    "total_cents",
+                    "down_payment_cents",
+                    "installment_cents",
+                    "installment_count",
+                    "interval",
+                    "first_on",
+                    "destination",
+                    "status",
+                    "invoice_ids",
+                    "installments",
+                    "paid_cents"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "payer_contact_id": {
+                      "type": "string"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    },
+                    "total_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "down_payment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_count": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "interval": {
+                      "type": "string",
+                      "enum": [
+                        "week",
+                        "two_weeks",
+                        "month"
+                      ]
+                    },
+                    "first_on": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "enum": [
+                        "trust",
+                        "operating"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "offered",
+                        "active",
+                        "past_due",
+                        "completed",
+                        "cancelled",
+                        "setup_failed",
+                        "withdrawn"
+                      ]
+                    },
+                    "processor": {
+                      "type": "string",
+                      "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                    },
+                    "recurring_id": {
+                      "type": "string",
+                      "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                    },
+                    "down_payment_id": {
+                      "type": "string"
+                    },
+                    "authorization_text": {
+                      "type": "string",
+                      "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                    },
+                    "authorized_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "authorized_by_user_id": {
+                      "type": "string"
+                    },
+                    "authorized_kind": {
+                      "type": "string",
+                      "enum": [
+                        "client_portal",
+                        "staff_phone"
+                      ]
+                    },
+                    "authorized_ip": {
+                      "type": "string"
+                    },
+                    "recorded_by": {
+                      "type": "string"
+                    },
+                    "cancelled_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "cancelled_by": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "invoice_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "matter_number": {
+                      "type": "string"
+                    },
+                    "matter_name": {
+                      "type": "string"
+                    },
+                    "payer_name": {
+                      "type": "string"
+                    },
+                    "paid_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "occurrence_id": {
+                            "type": "string"
+                          },
+                          "due_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amount_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "paid",
+                              "failed",
+                              "taken",
+                              "upcoming"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "lawpay_transaction_id": {
+                            "type": "string"
+                          },
+                          "payment_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "due_on",
+                          "amount_cents",
+                          "status",
+                          "attempts"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attention": {
+                      "type": "string",
+                      "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                    },
+                    "authorization_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payments.plan_occurrence_paid",
+          "payment.created",
+          "payment.completed"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "takePaymentPlanInstallment",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "not_found",
+          "forbidden",
+          "conflict",
+          "card_declined",
+          "payment_outcome_unknown",
+          "post_charge_write_failed",
+          "module_unreachable",
+          "module_unavailable",
+          "module_refused",
+          "already_active",
+          "plan_ended"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "occurrence_id": {
+                    "type": "string"
+                  },
+                  "token_id": {
+                    "type": "string",
+                    "description": "The one-time Hosted Fields token from the staff page. Never stored."
+                  }
+                },
+                "required": [
+                  "occurrence_id",
+                  "token_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payment-plans/{plan_id}/checked": {
+      "post": {
+        "operationId": "markPaymentPlanChecked",
+        "summary": "Mark a payment plan as checked with its payment module",
+        "description": "Clears a plan's attention flag once staff have checked the plan with its payment module, after the module couldn't say whether the plan was set up, whether a new card or bank account was saved, or didn't know the plan when asked to cancel it. Changes nothing else. 409 when nothing is waiting to be checked. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter plan_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "matter_id",
+                    "payer_contact_id",
+                    "total_cents",
+                    "down_payment_cents",
+                    "installment_cents",
+                    "installment_count",
+                    "interval",
+                    "first_on",
+                    "destination",
+                    "status",
+                    "invoice_ids",
+                    "installments",
+                    "paid_cents"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "payer_contact_id": {
+                      "type": "string"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    },
+                    "total_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "down_payment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installment_count": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "interval": {
+                      "type": "string",
+                      "enum": [
+                        "week",
+                        "two_weeks",
+                        "month"
+                      ]
+                    },
+                    "first_on": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "enum": [
+                        "trust",
+                        "operating"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "offered",
+                        "active",
+                        "past_due",
+                        "completed",
+                        "cancelled",
+                        "setup_failed",
+                        "withdrawn"
+                      ]
+                    },
+                    "processor": {
+                      "type": "string",
+                      "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                    },
+                    "recurring_id": {
+                      "type": "string",
+                      "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                    },
+                    "down_payment_id": {
+                      "type": "string"
+                    },
+                    "authorization_text": {
+                      "type": "string",
+                      "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                    },
+                    "authorized_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "authorized_by_user_id": {
+                      "type": "string"
+                    },
+                    "authorized_kind": {
+                      "type": "string",
+                      "enum": [
+                        "client_portal",
+                        "staff_phone"
+                      ]
+                    },
+                    "authorized_ip": {
+                      "type": "string"
+                    },
+                    "recorded_by": {
+                      "type": "string"
+                    },
+                    "cancelled_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "cancelled_by": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "invoice_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "matter_number": {
+                      "type": "string"
+                    },
+                    "matter_name": {
+                      "type": "string"
+                    },
+                    "payer_name": {
+                      "type": "string"
+                    },
+                    "paid_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "number": {
+                            "type": "integer"
+                          },
+                          "occurrence_id": {
+                            "type": "string"
+                          },
+                          "due_on": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amount_cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "paid",
+                              "failed",
+                              "taken",
+                              "upcoming"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "lawpay_transaction_id": {
+                            "type": "string"
+                          },
+                          "payment_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "due_on",
+                          "amount_cents",
+                          "status",
+                          "attempts"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attention": {
+                      "type": "string",
+                      "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                    },
+                    "authorization_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payment-plans"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment_plan.checked"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "markPaymentPlanChecked",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "not_found",
+          "forbidden",
+          "conflict"
+        ]
       }
     }
   },
@@ -81416,6 +85924,40 @@
           },
           "included": {
             "$ref": "#/components/schemas/Included"
+          },
+          "payment_plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payment plan this LawPay charge paid: its down payment, an installment, or a past due installment staff took."
+          },
+          "plan_applications": {
+            "type": "array",
+            "description": "An operating plan payment applied to the plan's invoices, oldest first.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "invoice_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "UUIDv7."
+                },
+                "amount_cents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Integer cents, zero or greater."
+                }
+              },
+              "required": [
+                "invoice_id",
+                "amount_cents"
+              ]
+            }
+          },
+          "unapplied_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "What an operating plan payment had left after paying the plan's invoices. Staff apply it by hand."
           }
         },
         "required": [
@@ -89608,6 +94150,11 @@
           "lawpay.pay_session_minutes",
           "lawpay.webhook_token",
           "lawpay.missed_charge_email_extra",
+          "payments.plan_allow_operating",
+          "payments.plan_allow_staff_enrollment",
+          "payments.plan_authorization_text",
+          "payments.plan_poll_minutes",
+          "payments.plan_failure_notify",
           "payments.processor",
           "lawpay.secret_key",
           "lawpay.public_key",
@@ -101158,6 +105705,30 @@
     "domain.switched": [
       "modules:read"
     ],
+    "payments.plan_offered": [
+      "payments:read"
+    ],
+    "payment_plan.updated": [
+      "payments:read"
+    ],
+    "payment_plan.withdrawn": [
+      "payments:read"
+    ],
+    "payments.plan_cancelled": [
+      "payments:read"
+    ],
+    "payments.plan_activated": [
+      "payments:read"
+    ],
+    "payment_plan.method_changed": [
+      "payments:read"
+    ],
+    "payments.plan_occurrence_paid": [
+      "payments:read"
+    ],
+    "payment_plan.checked": [
+      "payments:read"
+    ],
     "matter.marker_removed": [
       "matters:read"
     ],
@@ -101233,22 +105804,10 @@
     "calendar.event_deleted": [
       "calendar:read"
     ],
-    "payments.plan_offered": [
-      "payments:read"
-    ],
-    "payments.plan_activated": [
-      "payments:read"
-    ],
-    "payments.plan_occurrence_paid": [
-      "payments:read"
-    ],
     "payments.plan_occurrence_failed": [
       "payments:read"
     ],
     "payments.plan_completed": [
-      "payments:read"
-    ],
-    "payments.plan_cancelled": [
       "payments:read"
     ],
     "payments.autopay_scheduled": [
@@ -103603,6 +108162,57 @@
       "help": "More email addresses that get missed-charge mail. Separate them with commas, semicolons, or spaces. Admins and the lead attorney always get it."
     },
     {
+      "key": "payments.plan_allow_operating",
+      "type": "boolean",
+      "tab": "payments",
+      "default": false,
+      "secret": false,
+      "locked": false,
+      "help": "Let a payment plan go to operating and pay the invoices picked on the plan. When it's off, every plan is a trust deposit."
+    },
+    {
+      "key": "payments.plan_allow_staff_enrollment",
+      "type": "boolean",
+      "tab": "payments",
+      "default": true,
+      "secret": false,
+      "locked": false,
+      "help": "Let staff take a client's plan authorization on a call, from the matter's plan page."
+    },
+    {
+      "key": "payments.plan_authorization_text",
+      "type": "string",
+      "tab": "payments",
+      "default": "I authorize {firm_name} to charge the card or bank account below for the down payment and each installment shown, on the dates shown, until the plan total is paid or I cancel the plan. I can cancel future installments at any time from my client portal or by contacting the firm.",
+      "secret": false,
+      "locked": false,
+      "help": "What the client agrees to on the plan page. {firm_name} becomes your firm's name. Each plan keeps a copy of the words the client saw."
+    },
+    {
+      "key": "payments.plan_poll_minutes",
+      "type": "integer",
+      "tab": "payments",
+      "default": 60,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "help": "How often, in minutes, Togavsu asks LawPay which installments it charged. Togavsu also checks a plan when LawPay sends a notice about it."
+    },
+    {
+      "key": "payments.plan_failure_notify",
+      "type": "string",
+      "tab": "payments",
+      "default": "responsible_attorney_and_admins",
+      "secret": false,
+      "locked": false,
+      "allowed": [
+        "responsible_attorney_and_admins",
+        "responsible_attorney",
+        "admins"
+      ],
+      "help": "Who gets a notice and an email when an installment fails: the responsible attorney and admins, the responsible attorney, or admins. The client always gets an email."
+    },
+    {
       "key": "payments.processor",
       "type": "string",
       "tab": "payments",
@@ -104271,6 +108881,10 @@
     "payment.refunded",
     "payment.reversed",
     "payment.updated",
+    "payment_plan.checked",
+    "payment_plan.method_changed",
+    "payment_plan.updated",
+    "payment_plan.withdrawn",
     "payments.autopay_failed",
     "payments.autopay_scheduled",
     "payments.plan_activated",
