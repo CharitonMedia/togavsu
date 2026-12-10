@@ -517,3 +517,39 @@ func TestRestoreCountdownForAnUpload(t *testing.T) {
 		t.Fatalf("a used upload was taken again: %d %s", r.code, r.body)
 	}
 }
+
+// A countdown starts the restore as the admin who set it. If that admin lost the
+// admin role or was deactivated while it counted down, the restore doesn't
+// start: the supervisor is never asked, staff see it didn't start, and the audit
+// log says so.
+func TestRestoreCountdownRechecksTheAdminWhoSetIt(t *testing.T) {
+	f := newCountdownFixture(t)
+	for i, tc := range []struct {
+		name, email string
+		revoke      func(id domain.ID)
+	}{
+		{"Ana Admin", "ana@firm.example", func(id domain.ID) {
+			f.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+string(id), map[string]any{"roles": []string{"staff"}})
+		}},
+		{"Bo Admin", "bo@firm.example", func(id domain.ID) {
+			f.admin.must(http.StatusOK, "POST", "/api/v1/users/"+string(id)+"/deactivate", nil)
+		}},
+	} {
+		setter, id := enrollUser(t, f.app, f.srv.URL, f.admin, tc.name, tc.email, domain.RoleAdmin)
+		setter.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})
+		tc.revoke(id)
+		f.clk.advance(time.Minute)
+		f.last(t).fire()
+		if got := f.sup.asked(); len(got) != 0 {
+			t.Fatalf("%s: the supervisor was asked %v", tc.name, got)
+		}
+		n := f.notice(t, f.staff)
+		if n["state"] != "called_off" || n["outcome"] != "did_not_start" {
+			t.Fatalf("%s: notice = %v", tc.name, n)
+		}
+		got := auditOrder(t, f.admin, heldBackup)
+		if want := 2 * (i + 1); len(got) != want || got[len(got)-2] != "scheduled" || got[len(got)-1] != "did_not_start" {
+			t.Fatalf("%s: audit = %v", tc.name, got)
+		}
+	}
+}

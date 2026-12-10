@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"sync"
@@ -237,7 +238,13 @@ func (s *restoreSched) fire(p *pendingRestore) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), restoreStartTimeout())
 	defer cancel()
-	rec, err := s.b.startRestore(ctx, p.by, p.src)
+	// The admin who set the countdown may have been deactivated, lost the admin
+	// role, or had their token revoked since. Check again before restoring.
+	err := s.b.stillAllowed(ctx, p.by)
+	var rec supRestore
+	if err == nil {
+		rec, err = s.b.startRestore(ctx, p.by, p.src)
+	}
 	s.mu.Lock()
 	s.starting = false
 	if err != nil {
@@ -422,4 +429,13 @@ func (b *backups) restoreNotice(w http.ResponseWriter, r *http.Request) {
 // passiveRead marks the requests that authenticate without sliding a session's idle time.
 func passiveRead(r *http.Request) bool {
 	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/api/v1/restore-notice"
+}
+
+// stillAllowed checks at start time that whoever set a waiting restore may still
+// start one.
+func (b *backups) stillAllowed(ctx context.Context, by domain.Principal) error {
+	if b.app == nil || b.app.Identity == nil {
+		return errors.New("identity service unavailable")
+	}
+	return b.app.Identity.StillHolds(ctx, by, domain.RoleAdmin, "backups:admin")
 }
