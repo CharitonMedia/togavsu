@@ -160,6 +160,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	dh.Accounts.EmailChange, dh.Accounts.ConfirmEmail = app.emailChangeTx()
 	u.Accounts = dh.Accounts
 	dh.Migration = &migrationAdmin{app: app}
+	dh.Backups = &backupsAdmin{app: app}
 	dh.PaymentProcessors = func(ctx context.Context) ([]dashboard.PaymentProcessorChoice, error) {
 		out := []dashboard.PaymentProcessorChoice{{ID: billing.BuiltinLawPay, Label: "LawPay (built in)"}}
 		if app.Modules == nil {
@@ -312,12 +313,13 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 	if in.Write && in.SessionToken != "" {
 		in.CSRF = r.Header.Get("X-CSRF-Token")
 		ct := r.Header.Get("Content-Type")
-		// The multipart forms, the profile picture and the Modules tab's package uploads,
-		// are read here only on their own routes, whose handlers capped the body with
+		// The multipart forms (the profile picture, the Modules tab's package uploads and
+		// the Backups tab's restore upload) are read here only on their own routes, whose
+		// handlers capped the body with
 		// http.MaxBytesReader first. Other multipart writes are not parsed before sign-in.
 		multipart := strings.HasPrefix(ct, "multipart/form-data") &&
 			(r.URL.Path == dashboard.PicturePath || strings.HasPrefix(r.URL.Path, dashboard.ModulesActionPrefix) ||
-				strings.HasPrefix(r.URL.Path, dashboard.MigrationActionPrefix))
+				strings.HasPrefix(r.URL.Path, dashboard.MigrationActionPrefix) || r.URL.Path == dashboard.BackupsActionPrefix+"restore")
 		if in.CSRF == "" && (strings.HasPrefix(ct, "application/x-www-form-urlencoded") || multipart) {
 			in.CSRF = r.FormValue("csrf")
 		}

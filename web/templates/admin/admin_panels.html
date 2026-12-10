@@ -283,6 +283,70 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{range .MigrationPreview}}<tr{{if not .OK}} class="warn"{{end}}><td>{{.Index}}</td><td>{{if .Skipped}}Already imported ({{.ExternalRef}}){{else if .OK}}OK{{else}}{{.Error}}{{end}}</td></tr>{{end}}
 </tbody></table></div>{{end}}
 {{if .MigrationNotice}}<p class="notice" role="status">{{.MigrationNotice}}</p>{{end}}
+{{else if eq $id "backup-list"}}{{with .BackupsTab}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/admin/backups/backup-now" class="inline" id="backup-now"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="primary">Back up now</button></form>
+<p class="muted">A backup holds the database and every stored file. The page waits until it's done, which can take a few minutes for a big firm.</p>
+{{if .Backups}}<table class="backups"><thead><tr><th>Made</th><th>How</th><th>Size</th><th>Files</th><th>Copies</th><th></th></tr></thead><tbody>
+{{range .Backups}}<tr id="backup-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{.KindLabel}}</td><td>{{.Size}}</td><td>{{if .Files}}Included{{else}}Database only{{end}}</td><td>{{if .DestinationErrors}}<span class="warning">Not every copy was made:</span> {{range $i, $e := .DestinationErrors}}{{if $i}}; {{end}}{{$e}}{{end}}{{else}}OK{{end}}</td><td>{{if eq .Status "deleting"}}<span class="tag">being deleted</span>{{else}}<a href="/api/v1/backups/{{.ID}}/download" download>Download</a>{{end}}</td></tr>{{end}}</tbody></table>
+<p class="muted">A download is one file locked with the backup passphrase. Each download goes in the audit log.</p>
+{{else if not .Error}}<p class="hint">No backups yet. Click Back up now to make the first one.</p>{{end}}
+{{end}}
+{{else if eq $id "backup-destinations"}}{{with .BackupsTab}}
+{{if .Destinations}}<table class="destinations"><thead><tr><th>Name</th><th>Kind</th><th>Keeps copies</th><th></th></tr></thead><tbody>
+{{range .Destinations}}<tr id="destination-{{.ID}}"><td>{{.Name}}</td><td>{{.KindLabel}}</td><td>{{.RetentionDays}} days</td><td><form method="post" action="/admin/backups/destination-test" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="destination_id" value="{{.ID}}"><button type="submit">Test</button></form></td></tr>{{end}}</tbody></table>
+{{else if not .Error}}<p class="hint">No destinations yet. Every backup stays on this server's disk only, and a dead disk takes them all. Add one below so a copy lives somewhere else.</p>{{end}}
+<form method="post" action="/admin/backups/destination" class="form-grid" id="add-destination"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <h3>Add a destination</h3>
+  <p class="muted">Every automatic backup gets copied here. Fill in the boxes for the kind you pick and leave the rest blank. Togavsu tests the destination right after it saves it.</p>
+  <label for="bd-kind">Kind</label><select id="bd-kind" name="kind" required><option value="network_path">Network folder</option><option value="local_path">Folder on this server</option><option value="s3">S3 storage</option><option value="sftp">SFTP server</option></select>
+  <label for="bd-name">Name</label><input id="bd-name" name="name" required maxlength="200" placeholder="Office NAS">
+  <label for="bd-retention">Keep copies for, days</label><input id="bd-retention" name="retention_days" type="number" min="1" max="36500" value="30" required>
+  <fieldset><legend>Folder</legend>
+    <label for="bd-path">Folder path</label><input id="bd-path" name="path" maxlength="1000" placeholder="/mnt/backups">
+    <p class="muted">A full path the supervisor can reach, such as a network share mounted on the server.</p>
+  </fieldset>
+  <fieldset><legend>S3 storage</legend>
+    <label for="bd-endpoint">Endpoint</label><input id="bd-endpoint" name="endpoint" maxlength="1000" placeholder="https://s3.us-east-1.amazonaws.com">
+    <label for="bd-region">Region</label><input id="bd-region" name="region" maxlength="200" placeholder="us-east-1">
+    <label for="bd-bucket">Bucket</label><input id="bd-bucket" name="bucket" maxlength="200">
+    <label for="bd-prefix">Folder in the bucket (optional)</label><input id="bd-prefix" name="prefix" maxlength="1000">
+    <label for="bd-access">Access key</label><input id="bd-access" name="access_key" maxlength="1000" autocomplete="off">
+    <label for="bd-secret">Secret key</label><input id="bd-secret" name="secret_key" type="password" maxlength="1000" autocomplete="new-password">
+  </fieldset>
+  <fieldset><legend>SFTP server</legend>
+    <label for="bd-host">Host</label><input id="bd-host" name="host" maxlength="500">
+    <label for="bd-port">Port</label><input id="bd-port" name="port" type="number" min="1" max="65535" placeholder="22">
+    <label for="bd-user">User</label><input id="bd-user" name="user" maxlength="200" autocomplete="off">
+    <label for="bd-identity">Private key file on the server</label><input id="bd-identity" name="identity_file" maxlength="1000" placeholder="/run/secrets/backup_sftp_key">
+    <label for="bd-known">Known hosts file on the server</label><input id="bd-known" name="known_hosts" maxlength="1000" placeholder="/run/secrets/backup_known_hosts">
+    <label for="bd-remote">Folder on the SFTP server</label><input id="bd-remote" name="remote_path" maxlength="1000" placeholder="/backups/togavsu">
+  </fieldset>
+  <div><button type="submit">Add destination</button> <span class="muted">The audit log records the change. It never records the keys.</span></div>
+</form>
+{{end}}
+{{else if eq $id "backup-restore"}}{{with .BackupsTab}}
+<p class="warning">A restore replaces everything in Togavsu with the backup. Anything saved after that backup is gone. Togavsu makes a safety backup of the current state first.</p>
+{{if .Warn}}<p>Everyone signed in gets a warning with a countdown so they can save their work. Then they see a maintenance screen until the restore is done.</p>{{else}}<p>Everyone signed in is cut off the moment it starts and sees a maintenance screen until it's done. Tell staff before you start.</p>{{end}}
+<form method="post" action="/admin/backups/restore" class="form-grid" id="restore-backup" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <label for="rs-backup">Backup on this server</label><select id="rs-backup" name="backup_id"><option value="">Use the file below instead</option>{{range .Backups}}{{if ne .Status "deleting"}}<option value="{{.ID}}">{{when .CreatedAt}}, {{.KindLabel}}, {{.Size}}</option>{{end}}{{end}}</select>
+  <label for="rs-file">Or a downloaded backup file (.tgbk)</label><input id="rs-file" name="archive" type="file" accept=".tgbk">
+  <label for="rs-pass">Backup passphrase</label><input id="rs-pass" name="passphrase" type="password" required autocomplete="off">
+  {{if .Warn}}<label for="rs-delay">Warn signed-in users for</label><select id="rs-delay" name="delay">{{range .Delays}}<option value="{{.}}"{{if eq . 5}} selected{{end}}>{{if eq . 0}}No warning, start now (emergency){{else}}{{.}} minutes{{end}}</option>{{end}}</select>{{end}}
+  <label class="check"><input type="checkbox" name="confirm" value="yes" required> I understand this replaces everything in Togavsu with the backup</label>
+  <div><button type="submit" class="danger">Restore</button></div>
+</form>
+{{if .Restores}}<h3>Past restores</h3><table class="restores"><thead><tr><th>Started</th><th>Backup</th><th>Status</th><th></th></tr></thead><tbody>
+{{range .Restores}}<tr id="restore-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{if .BackupID}}<code>{{.BackupID}}</code>{{else}}Uploaded file{{end}}</td><td>{{.StatusLabel}}</td><td>{{if .Error}}{{.Error}}{{end}}{{if .Reenter}}<p>Enter these again under Administrative:</p><ul>{{range .Reenter}}<li>{{.}}</li>{{end}}</ul>{{end}}</td></tr>{{end}}</tbody></table>{{end}}
+{{end}}
+{{else if eq $id "update-history"}}{{with .UpdatesTab}}
+<form method="post" action="/admin/updates/update-now" class="inline" id="update-now"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="primary">Update now</button></form>
+<p class="muted">Update now installs the newest signed release right away, even outside the update window or while automatic updates are paused. Togavsu backs up the database first. While the new version starts, Togavsu is down for a minute or two. If you already have the newest release, nothing changes.</p>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{if .Updates}}<table class="updates"><thead><tr><th>When</th><th>Result</th><th>From</th><th>To</th><th>Why it stopped</th></tr></thead><tbody>
+{{range .Updates}}<tr id="update-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{.StatusLabel}}</td><td><code>{{.FromImage}}</code></td><td><code>{{.ToImage}}</code></td><td>{{if ne .Status "completed"}}{{.Reason}}{{end}}</td></tr>{{end}}</tbody></table>
+{{else if not .Error}}<p class="hint">No updates yet.</p>{{end}}
+{{end}}
 {{else if eq $id "system-seats"}}
 <p><strong>{{.Seats.Staff}}</strong> active staff seats (admin, attorney, staff, and accountant users).</p>
 <p class="muted">{{.Seats.Clients}} active client-portal users, not counted as seats.</p>
