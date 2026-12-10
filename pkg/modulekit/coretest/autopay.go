@@ -16,8 +16,8 @@ import (
 // autopay code schedules, cancels and reads charges here. Nothing runs by itself: a test
 // decides each charge with RunScheduled and records it with PollAutopay.
 
-// LawPaySchedule is one charge the core scheduled from an earlier charge.
-type LawPaySchedule struct {
+// LawPayScheduledCharge is one charge the core scheduled from an earlier charge.
+type LawPayScheduledCharge struct {
 	ID          string
 	ChargeID    string // the earlier charge whose card or bank account it charges
 	AmountCents int64
@@ -35,16 +35,16 @@ const (
 )
 
 type lawPaySchedules struct {
-	byID  map[string]*LawPaySchedule
+	byID  map[string]*LawPayScheduledCharge
 	order []string
 	idem  map[string]string // idempotency key to schedule id
 }
 
 // Scheduled lists the scheduled charges in the order the core made them.
-func (l *LawPay) Scheduled() []LawPaySchedule {
+func (l *LawPay) Scheduled() []LawPayScheduledCharge {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	out := make([]LawPaySchedule, 0, len(l.sched.order))
+	out := make([]LawPayScheduledCharge, 0, len(l.sched.order))
 	for _, id := range l.sched.order {
 		out = append(out, *l.sched.byID[id])
 	}
@@ -91,7 +91,7 @@ func (l *LawPay) ConfigureTrust() string {
 	return id
 }
 
-func (s *LawPaySchedule) wire() map[string]any {
+func (s *LawPayScheduledCharge) wire() map[string]any {
 	next := ""
 	if s.Status == adapters.RecurringActive {
 		next = s.Start
@@ -112,8 +112,7 @@ func (l *LawPay) serveScheduled(w http.ResponseWriter, r *http.Request) bool {
 		defer l.mu.Unlock()
 		s, ok := l.sched.byID[id]
 		if !ok {
-			http.NotFound(w, r)
-			return true
+			return false // not a scheduled charge, so the next handler answers it
 		}
 		switch {
 		case r.Method == http.MethodGet && occurrences:
@@ -179,9 +178,9 @@ func (l *LawPay) schedule(w http.ResponseWriter, r *http.Request, chargeID strin
 		return
 	}
 	if l.sched.byID == nil {
-		l.sched.byID, l.sched.idem = map[string]*LawPaySchedule{}, map[string]string{}
+		l.sched.byID, l.sched.idem = map[string]*LawPayScheduledCharge{}, map[string]string{}
 	}
-	s := &LawPaySchedule{ID: "synthetic-scheduled-" + strconv.Itoa(len(l.sched.order)+1), ChargeID: chargeID, AmountCents: amount, Start: body.Schedule.Start, Status: adapters.RecurringActive}
+	s := &LawPayScheduledCharge{ID: "synthetic-scheduled-" + strconv.Itoa(len(l.sched.order)+1), ChargeID: chargeID, AmountCents: amount, Start: body.Schedule.Start, Status: adapters.RecurringActive}
 	l.sched.byID[s.ID] = s
 	l.sched.order = append(l.sched.order, s.ID)
 	if key != "" {
