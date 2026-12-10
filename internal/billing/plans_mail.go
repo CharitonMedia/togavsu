@@ -231,8 +231,12 @@ func (s *Service) sendPlanFailure(ctx context.Context, plan PaymentPlan, occ Pla
 	}
 	to, ids := s.planStaff(ctx, plan.MatterID, s.setting(ctx, "payments.plan_failure_notify"))
 	title := fmt.Sprintf("Plan installment of %s failed on %s", planMoney(occ.AmountCents), plan.MatterNumber)
-	s.mailPlan(ctx, to, title, fmt.Sprintf("%s.\n\nClient: %s\nMatter: %s, %s\nDue: %s\nThe plan is past due. The client was emailed a link to change the card or bank account. Staff can take the installment as a one-time payment from the plan page.\n",
-		title, plan.PayerName, plan.MatterNumber, plan.MatterName, occ.DueOn))
+	take := "Staff can take the installment as a one-time payment from the plan page."
+	if onModule(plan) {
+		take = "The plan's payment module charges it on its own dates; Togavsu never asks it to try again."
+	}
+	s.mailPlan(ctx, to, title, fmt.Sprintf("%s.\n\nClient: %s\nMatter: %s, %s\nDue: %s\nThe plan is past due. The client was emailed a link to change the card or bank account. %s\n",
+		title, plan.PayerName, plan.MatterNumber, plan.MatterName, occ.DueOn, take))
 	if s.plans.Notify != nil && len(ids) > 0 {
 		if err := s.plans.Notify(ctx, ids, "payment_plan_failed", title, "/billing/plans/"+string(plan.ID), plan.MatterID); err != nil {
 			logPlan("notice: %v", err)

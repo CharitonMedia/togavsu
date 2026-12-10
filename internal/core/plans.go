@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -16,26 +17,10 @@ import (
 
 // plansContract is the module contract a processor module provides to run payment plans
 // (batch 3 PRD 5.8).
-const plansContract = "payment.plans.v1"
+const plansContract = modules.PaymentPlansContract
 
-// plansOperations are the operations a payment.plans.v1 provider declares. The contract
-// reserves schedule_invoice and cancel_scheduled, so the core never calls them.
-var plansOperations = []string{"create_plan", "update_method", "cancel_plan"}
-
-// plansProvider reports whether an installed module meets payment.plans.v1's setup: it is
-// enabled, declares payment_processor, provides the contract with all three operations,
-// and the admin approved its contracts:provide and payments:write scopes.
-func plansProvider(in *modules.Installed) bool {
-	if !in.Enabled || in.Manifest.PaymentProcessor == nil || !in.Approved["contracts:provide"] || !in.Approved["payments:write"] {
-		return false
-	}
-	for _, op := range plansOperations {
-		if _, ok := in.Manifest.ProvideOperation(plansContract, op); !ok {
-			return false
-		}
-	}
-	return true
-}
+// plansProvider reports whether an installed module has payment.plans.v1's setup.
+func plansProvider(in *modules.Installed) bool { return modules.PaymentPlansReady(in) }
 
 // planOne is the smallest page size and installment count.
 const (
@@ -53,15 +38,38 @@ type planPoll struct {
 // openPlans wires payment plans into billing, the portal links and the close screen.
 func (a *App) openPlans() {
 	a.Billing.SetPlans(billing.PlanDeps{
-		Provides: func(ctx context.Context, module string) (bool, error) {
+		Module: func(ctx context.Context, module string) billing.PlanModule {
 			if a.ext == nil || a.ext.Modules == nil {
-				return false, nil
+				return billing.PlanModule{}
 			}
 			in, err := a.ext.Modules.Installed(ctx, module)
 			if err != nil || in == nil {
-				return false, nil
+				return billing.PlanModule{}
 			}
-			return plansProvider(in), nil
+			out := billing.PlanModule{Name: in.Manifest.Name, Ready: plansProvider(in)}
+			if in.Manifest.PaymentProcessor != nil {
+				out.Destinations = in.Manifest.PaymentProcessor.Destinations
+			}
+			return out
+		},
+		CallProvider: func(ctx context.Context, module, operation string, body []byte) (int, []byte, error) {
+			if a.ext == nil || a.ext.Modules == nil {
+				return 0, nil, billing.ErrModuleUnreachable
+			}
+			status, answer, err := a.ext.Modules.CallPlanProvider(ctx, module, operation, body)
+			switch {
+			case errors.Is(err, modules.ErrPlanModuleUnreachable):
+				err = billing.ErrModuleUnreachable
+			case errors.Is(err, modules.ErrPlanNoAnswer):
+				err = billing.ErrModuleNoAnswer
+			}
+			return status, answer, err
+		},
+		ReturnURL: func(_ context.Context, plan domain.ID, staff bool) string {
+			if staff {
+				return domain.PortalURL(a.portalHost(), "/billing/plans/"+string(plan))
+			}
+			return domain.PortalURL(a.portalHost(), domain.PortalPlanPath(plan))
 		},
 		PortalLink: func(_ context.Context, plan domain.ID, method bool) string {
 			path := domain.PortalPlanPath(plan)
@@ -72,6 +80,11 @@ func (a *App) openPlans() {
 		},
 		Notify: a.planNotify,
 	})
+	if a.ext != nil && a.ext.Modules != nil {
+		a.ext.Modules.SetPlanEvents(func(ctx context.Context, ev modules.PlanEvent) error {
+			return a.Billing.RecordModulePlanEvent(ctx, ev.Module, ev.Event, ev.EventID, ev.Data)
+		})
+	}
 	a.SetPortalPlanCheck(a.Billing.CheckPlanLink)
 	a.Practice.SetPlanWarnings(a.Billing.RunningPlanNames)
 }
@@ -136,6 +149,7 @@ func (a *App) planRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/payment-plans/{plan_id}/authorize", a.authorizePlanJSON)
 	m.HandleFunc("POST /api/v1/payment-plans/{plan_id}/method", a.planMethodJSON)
 	m.HandleFunc("POST /api/v1/payment-plans/{plan_id}/take-installment", a.takeInstallmentJSON)
+	m.HandleFunc("POST /api/v1/payment-plans/{plan_id}/checked", a.markPlanCheckedJSON)
 	a.planPageRoutes(m)
 }
 
@@ -237,7 +251,8 @@ func (a *App) planWrite(w http.ResponseWriter, r *http.Request, op string, statu
 		return idemResult{Status: status, Body: plan}, nil
 	})
 	if err != nil {
-		writeErr(w, err)
+		// A plan on a payment module answers a refused or unanswered call with its code.
+		writePaymentError(w, err)
 		return
 	}
 	writeJSON(w, res.Status, res.Body)
@@ -347,13 +362,30 @@ func (a *App) planCharge(w http.ResponseWriter, r *http.Request, op string, body
 		writeErr(w, err)
 		return
 	}
-	a.idempotentCharge(w, r, p, op, raw, func(w http.ResponseWriter) {
+	run := func(w http.ResponseWriter) {
 		plan, err := charge(r.Context(), p)
 		if err != nil {
 			writePaymentError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, plan)
+	}
+	// A plan on a payment module answers with the module's authorization_url, which
+	// must never be stored, so its answer isn't kept for replay. The module call is
+	// itself repeat-safe: an unanswered call is sent again with the same request_id.
+	if a.Billing.PlanRunsOnModule(r.Context(), planID(r)) {
+		run(w)
+		return
+	}
+	a.idempotentCharge(w, r, p, op, raw, run)
+}
+
+// markPlanCheckedJSON clears a module plan's attention flag once staff have checked
+// the plan with its payment module.
+func (a *App) markPlanCheckedJSON(w http.ResponseWriter, r *http.Request) {
+	id := planID(r)
+	a.planWrite(w, r, "markPaymentPlanChecked/"+string(id), http.StatusOK, nil, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
+		return a.Billing.MarkPlanChecked(ctx, p, id)
 	})
 }
 

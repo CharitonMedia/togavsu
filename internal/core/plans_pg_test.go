@@ -812,25 +812,41 @@ func TestPLN58PlansNeedAProcessorThatRunsThem(t *testing.T) {
 		t.Fatalf("offer without plan support %d %s", r.code, r.body)
 	}
 
-	// A module that provides payment.plans.v1 with its three operations and approved
-	// scopes shows plans. The core's side of the contract isn't built, so the plan's pages
-	// load no payment fields and authorizing is refused.
-	manifest := strings.Replace(strings.Replace(extProcessorManifest, "id: pay-proc", "id: plan-proc", 1),
-		"  - scope: events:read\n", "  - scope: events:read\n  - scope: contracts:provide\n", 1) +
-		"provides:\n  - contract: payment.plans.v1\n    operations:\n      - name: create_plan\n        path: /contracts/create_plan\n" +
+	// A module that provides payment.plans.v1 with only three of its five operations
+	// doesn't have the contract's setup, so plans stay off.
+	three := "provides:\n  - contract: payment.plans.v1\n    operations:\n      - name: create_plan\n        path: /contracts/create_plan\n" +
 		"      - name: update_method\n        path: /contracts/update_method\n      - name: cancel_plan\n        path: /contracts/cancel_plan\n"
+	withScope := strings.Replace(extProcessorManifest, "  - scope: events:read\n", "  - scope: events:read\n  - scope: contracts:provide\n", 1)
+	manifest := strings.Replace(withScope, "id: pay-proc", "id: plan-proc", 1) + three
 	x.rt.Handle("plan-proc", &processorInbox{})
 	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {
 		t.Fatalf("install plan-proc: %s", problem)
 	}
 	x.approveOnTab("plan-proc")
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "plan-proc"})
+	if ok, got := x.app.Billing.PlansAvailable(context.Background()); ok || got != why {
+		t.Fatalf("plans with three of five operations %v %q", ok, got)
+	}
+
+	// With all five operations and approved scopes, plans show. The plan's pages load no
+	// payment fields: the payer enters card or bank details on the module's own page.
+	five := three + "      - name: schedule_invoice\n        path: /contracts/schedule_invoice\n      - name: cancel_scheduled\n        path: /contracts/cancel_scheduled\n"
+	manifest = strings.Replace(withScope, "id: pay-proc", "id: plan-proc-five", 1) + five
+	x.rt.Handle("plan-proc-five", &processorInbox{})
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {
+		t.Fatalf("install plan-proc-five: %s", problem)
+	}
+	x.approveOnTab("plan-proc-five")
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "plan-proc-five"})
 	if ok, got := x.app.Billing.PlansAvailable(context.Background()); !ok {
 		t.Fatalf("plans with a provider: %q", got)
 	}
-	id := str(t, x.admin.must(201, "POST", "/api/v1/payment-plans", body).json, "id")
-	phone := x.admin.do("GET", "/billing/plans/"+id+"/phone", nil)
-	if phone.code != 409 || strings.Contains(phone.body, "hostedfields") || strings.Contains(phone.body, "card-number") || !strings.Contains(phone.body, "doesn&#39;t run plans") {
+	plan := x.admin.must(201, "POST", "/api/v1/payment-plans", body).json
+	if plan["processor"] != "plan-proc-five" {
+		t.Fatalf("plan processor %v", plan["processor"])
+	}
+	phone := x.admin.do("GET", "/billing/plans/"+str(t, plan, "id")+"/phone", nil)
+	if phone.code != 200 || strings.Contains(phone.body, "hostedfields") || strings.Contains(phone.body, "card-number") || !strings.Contains(phone.body, "plan-module-form") {
 		t.Fatalf("module plan page %d", phone.code)
 	}
 }

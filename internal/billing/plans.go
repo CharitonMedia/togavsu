@@ -97,9 +97,11 @@ type PaymentPlan struct {
 	RecordedBy         domain.ID    `json:"recorded_by,omitempty"`
 	CancelledAt        *time.Time   `json:"cancelled_at,omitempty"`
 	CancelledBy        domain.ID    `json:"cancelled_by,omitempty"`
-	CreatedAt          time.Time    `json:"created_at"`
-	UpdatedAt          time.Time    `json:"updated_at"`
-	InvoiceIDs         []domain.ID  `json:"invoice_ids"`
+	// AttentionCode is what staff need to check (payment_plans.attention).
+	AttentionCode string      `json:"-"`
+	CreatedAt     time.Time   `json:"created_at"`
+	UpdatedAt     time.Time   `json:"updated_at"`
+	InvoiceIDs    []domain.ID `json:"invoice_ids"`
 	// Shown with the plan, never stored on it.
 	MatterNumber string             `json:"matter_number,omitempty"`
 	MatterName   string             `json:"matter_name,omitempty"`
@@ -107,6 +109,12 @@ type PaymentPlan struct {
 	PaidCents    domain.Cents       `json:"paid_cents"`
 	Installments []PlanInstallment  `json:"installments"`
 	Invoices     []PlanInvoiceLabel `json:"invoices,omitempty"`
+	// Attention says, in plain words, what staff need to check on a plan run by a payment
+	// module: the module can't be reached, or an answer from it was unclear.
+	Attention string `json:"attention,omitempty"`
+	// AuthorizationURL is the payment module's own page, only in the answer to authorize or
+	// method on a module's plan. The browser is sent there at once; it is never stored.
+	AuthorizationURL string `json:"authorization_url,omitempty"`
 }
 
 // PlanInvoiceLabel names an invoice a plan pays.
@@ -181,7 +189,7 @@ func lockPlan(id domain.ID) func() {
 const planColumns = `id, matter_id, payer_contact_id, created_by, total_cents, down_payment_cents, installment_cents,
 installment_count, interval, first_on::text, destination, note, status, processor, recurring_id, down_payment_id,
 authorization_text, authorized_at, authorized_by_user_id, authorized_kind, authorized_ip, recorded_by,
-cancelled_at, cancelled_by, created_at, updated_at`
+cancelled_at, cancelled_by, attention, created_at, updated_at`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -191,7 +199,7 @@ func scanPlan(r rowScanner) (PaymentPlan, error) {
 	err := r.Scan(&p.ID, &p.MatterID, &p.PayerContactID, &p.CreatedBy, &p.TotalCents, &p.DownPaymentCents, &p.InstallmentCents,
 		&p.InstallmentCount, &p.Interval, &p.FirstOn, &p.Destination, &p.Note, &p.Status, &p.Processor, &p.RecurringID, &p.DownPaymentID,
 		&p.AuthorizationText, &authorizedAt, &p.AuthorizedByUserID, &p.AuthorizedKind, &p.AuthorizedIP, &p.RecordedBy,
-		&cancelledAt, &p.CancelledBy, &p.CreatedAt, &p.UpdatedAt)
+		&cancelledAt, &p.CancelledBy, &p.AttentionCode, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return PaymentPlan{}, err
 	}
@@ -332,11 +340,11 @@ func (t *txn) updatePlan(p PaymentPlan) error {
 	_, err = conn.ExecContext(t.ctx, `UPDATE payment_plans SET payer_contact_id=$2, total_cents=$3, down_payment_cents=$4, installment_cents=$5,
 installment_count=$6, interval=$7, first_on=$8, destination=$9, note=$10, status=$11, recurring_id=$12, down_payment_id=$13,
 authorization_text=$14, authorized_at=$15, authorized_by_user_id=$16, authorized_kind=$17, authorized_ip=$18, recorded_by=$19,
-cancelled_at=$20, cancelled_by=$21, updated_at=$22 WHERE id=$1`,
+cancelled_at=$20, cancelled_by=$21, updated_at=$22, attention=$23 WHERE id=$1`,
 		string(p.ID), string(p.PayerContactID), int64(p.TotalCents), int64(p.DownPaymentCents), int64(p.InstallmentCents),
 		p.InstallmentCount, p.Interval, p.FirstOn, p.Destination, p.Note, p.Status, p.RecurringID, string(p.DownPaymentID),
 		p.AuthorizationText, nullTime(p.AuthorizedAt), string(p.AuthorizedByUserID), p.AuthorizedKind, p.AuthorizedIP, string(p.RecordedBy),
-		nullTime(p.CancelledAt), string(p.CancelledBy), t.s.now())
+		nullTime(p.CancelledAt), string(p.CancelledBy), t.s.now(), p.AttentionCode)
 	return err
 }
 

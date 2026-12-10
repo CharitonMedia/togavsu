@@ -365,6 +365,7 @@
     "markAllNotificationsRead",
     "markFileStatus",
     "markNotificationRead",
+    "markPaymentPlanChecked",
     "matchMail",
     "mergeContact",
     "mergeMatter",

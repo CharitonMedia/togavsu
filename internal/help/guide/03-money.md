@@ -128,6 +128,18 @@ Click **Cancel the plan** to stop the remaining charges. Closing a matter with a
 
 An agent with `payments:write` can offer a plan through the API or MCP. Only the client on the portal page, or staff on the phone page, can authorize one.
 
+### Plans on a payment module {#billing-plans-module}
+<!-- path: /billing/plans/{id} | where: Matter screen > Billing > Payment plans | keywords: payment module, processor module, mark as checked, can't be reached -->
+When **Payment processor** names a payment module that supports plans, a new plan is saved with that module and stays with it, even if the setting changes later. The plan page shows which module runs it.
+
+The client reads the plan and the authorization text, ticks the box and clicks **Authorize the plan**. Togavsu then sends the client to the module's own page to enter a card or bank account. Card and bank details never reach Togavsu. The plan becomes **Active** once the module reports that it's set up. **Enroll by phone** works the same way: you go to the module's page while the client listens. To change the card, the client clicks **Change card** and goes to the module's page again.
+
+The module charges the installments on its own dates and reports each one. Togavsu records each payment once and never asks the module to charge again. **Take this payment** isn't offered on these plans.
+
+If the module can't say whether a plan was set up or a new card was saved, or doesn't know the plan when you cancel it, the plan page and the Billing tab say what to check. Check the plan with the module, then click **Mark as checked** on the plan page.
+
+If the plan's module is turned off, removed or loses a permission it needs, the plan page and the Billing tab say the module can't be reached. Changes and cancel are refused until an admin fixes the module on the Modules tab. The plan keeps its status, because the module may still charge on its own dates.
+
 ## Billing reports {#billing-report}
 <!-- template: billing/report.html | path: /billing/reports/{report} | where: Money > Billing / Generate > Reports | keywords: unbilled time, time by user, ar aging, payments received, write-offs, csv -->
 The Reports tab sits above every billing screen, Money > Invoices included. It opens on AR aging. The other reports are unbilled time, time by user, payments received, and write-offs.

@@ -156,7 +156,7 @@ func (s *Service) recordOccurrence(t *txn, plan PaymentPlan, prev PlanOccurrence
 		if o.TransactionID == "" || row.Status == InstallmentPaid {
 			break
 		}
-		pay, err := s.paymentByTransaction(t, o.TransactionID)
+		pay, err := s.planPaymentByReference(t, plan, o.TransactionID)
 		if err != nil {
 			return row, "", err
 		}
@@ -188,7 +188,11 @@ func (s *Service) recordOccurrence(t *txn, plan PaymentPlan, prev PlanOccurrence
 		return row, "", err
 	}
 	if changed != "" {
-		t.audit(RecordPlanOccurrence, domain.ID(o.ID), "status", prev.Status, row.Status, "read from LawPay")
+		reason := "read from LawPay"
+		if onModule(plan) {
+			reason = "reported by the payment module"
+		}
+		t.audit(RecordPlanOccurrence, domain.ID(o.ID), "status", prev.Status, row.Status, reason)
 	}
 	return row, changed, nil
 }

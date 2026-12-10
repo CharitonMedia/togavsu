@@ -22,10 +22,10 @@ type AuthorizeInput struct {
 	Authorize bool   `json:"authorize"`
 }
 
-// PlanModuleNotRun refuses a plan whose processor is a payment module. The core's side of
-// payment.plans.v1 (the provider's authorization page and its events) isn't built in this
-// version, so such a plan can be offered but not set up, and no payment fields load for it.
-const PlanModuleNotRun = "This plan's payment module doesn't run plans in this version of Togavsu. Use LawPay."
+// PlanModuleNotRun refuses a LawPay-only step on a plan a payment module runs. The payer
+// enters payment details only on the module's own page, so the core loads no payment
+// fields for it.
+const PlanModuleNotRun = "This plan runs on a payment module, which charges it on its own dates, so Togavsu can't take a payment for it here. Check the plan with the payment module."
 
 // ErrBrowserOnly refuses an API token, a module or an agent: a plan is authorized, and its
 // card changed, only on the client's plan page or the staff phone page (PRD 5.10).
@@ -111,6 +111,14 @@ func (s *Service) AuthorizePlan(ctx context.Context, p domain.Principal, id doma
 	}
 	if !in.Authorize {
 		return PaymentPlan{}, domain.Invalid("authorize", "Tick I authorize these charges to set up the plan.")
+	}
+	if plan.FirstOn <= s.today(ctx) && onModule(plan) {
+		return PaymentPlan{}, domain.Conflict("The first installment date has passed. Ask the firm to change the plan's first date.")
+	}
+	if onModule(plan) {
+		// payment.plans.v1: the payer enters the card or bank account on the module's own
+		// page, so no token comes here.
+		return s.authorizeOnModule(ctx, p, plan, kind, text, ip)
 	}
 	if strings.TrimSpace(in.TokenID) == "" {
 		return PaymentPlan{}, domain.Invalid("token_id", "Enter the card or bank account details.")
@@ -234,6 +242,11 @@ func (s *Service) planPayment(t *txn, plan PaymentPlan, amount domain.Cents, tx 
 	if strings.EqualFold(tx.MethodType, "bank") {
 		in.Method = "ach"
 	}
+	source := BuiltinLawPay
+	if onModule(plan) {
+		// The module doesn't say whether it charged a card or a bank account.
+		in.Method, source = "other", plan.Processor
+	}
 	if plan.Destination == DestTrust {
 		in.TrustAccountID = trustID
 	}
@@ -242,7 +255,7 @@ func (s *Service) planPayment(t *txn, plan PaymentPlan, amount domain.Cents, tx 
 		return Payment{}, err
 	}
 	now := s.now()
-	row.Source, row.FeeType, row.ProcessedAt, row.PlanID = BuiltinLawPay, "payment_plan", &now, plan.ID
+	row.Source, row.FeeType, row.ProcessedAt, row.PlanID = source, "payment_plan", &now, plan.ID
 	if plan.Destination == DestOperating {
 		if err := s.applyPlanInvoices(t, plan, &row); err != nil {
 			return Payment{}, err
@@ -306,6 +319,9 @@ func (s *Service) UpdatePlanMethod(ctx context.Context, p domain.Principal, id d
 	}
 	if !running(plan.Status) || plan.RecurringID == "" {
 		return PaymentPlan{}, domain.Conflict("This plan is " + strings.ToLower(planStatusLabel(plan.Status)) + ", so there's no card or bank account to change.")
+	}
+	if onModule(plan) {
+		return s.methodOnModule(ctx, p, plan)
 	}
 	if strings.TrimSpace(in.TokenID) == "" {
 		return PaymentPlan{}, domain.Invalid("token_id", "Enter the new card or bank account details.")
@@ -379,7 +395,11 @@ func (s *Service) CancelPlan(ctx context.Context, p domain.Principal, id domain.
 	if !running(plan.Status) && plan.Status != PlanSetupFailed {
 		return PaymentPlan{}, domain.Conflict("This plan is already " + strings.ToLower(planStatusLabel(plan.Status)) + ".")
 	}
-	if plan.RecurringID != "" {
+	if onModule(plan) {
+		if err := s.cancelOnModule(ctx, p, plan); err != nil {
+			return PaymentPlan{}, err
+		}
+	} else if plan.RecurringID != "" {
 		gw, _, _, err := s.planGateway(ctx, plan)
 		if err != nil {
 			return PaymentPlan{}, err
@@ -398,7 +418,7 @@ func (s *Service) CancelPlan(ctx context.Context, p domain.Principal, id domain.
 	}
 	before := plan
 	now := s.now()
-	plan.Status, plan.CancelledAt, plan.CancelledBy = PlanCancelled, &now, actor(p)
+	plan.Status, plan.CancelledAt, plan.CancelledBy, plan.AttentionCode = PlanCancelled, &now, actor(p), attentionNone
 	err = s.write(context.WithoutCancel(ctx), planActor(p), func(t *txn) error {
 		if err := t.updatePlan(plan); err != nil {
 			return err

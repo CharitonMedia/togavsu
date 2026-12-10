@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 
@@ -11,8 +12,17 @@ import (
 
 // PlanDeps is what the core wires into payment plans.
 type PlanDeps struct {
-	// Provides reports whether processor module provides payment.plans.v1 (PRD 5.8).
-	Provides func(ctx context.Context, module string) (bool, error)
+	// Module describes a processor module: its name, whether it has its payment.plans.v1
+	// setup (PRD 5.8), and the destinations it charges.
+	Module func(ctx context.Context, module string) PlanModule
+	// CallProvider posts one payment.plans.v1 request envelope to module's operation, as
+	// the core, and returns the provider's HTTP status and body. It answers
+	// ErrModuleUnreachable when the module lacks its setup and ErrModuleNoAnswer when no
+	// answer came back.
+	CallProvider func(ctx context.Context, module, operation string, body []byte) (int, []byte, error)
+	// ReturnURL is the core page a payment module sends the browser back to: the portal
+	// plan page, or the staff plan page.
+	ReturnURL func(ctx context.Context, plan domain.ID, staff bool) string
 	// PortalLink is the plan's (or its payment method page's) client portal address
 	// (CORE-42), "" when the firm has no public host.
 	PortalLink func(ctx context.Context, plan domain.ID, method bool) string
@@ -30,23 +40,18 @@ func (s *Service) PlansAvailable(ctx context.Context) (bool, string) {
 	if _, err := s.planDB(); err != nil {
 		return false, PlansNeedProcessor
 	}
-	processor := s.setting(ctx, "payments.processor")
+	return s.processorRunsPlans(ctx, s.setting(ctx, "payments.processor"))
+}
+
+// processorRunsPlans reports whether processor runs plans now.
+func (s *Service) processorRunsPlans(ctx context.Context, processor string) (bool, string) {
 	if processor == BuiltinLawPay || processor == "" {
 		return true, ""
 	}
-	if s.plans.Provides != nil {
-		if ok, err := s.plans.Provides(ctx, processor); err == nil && ok {
-			return true, ""
-		}
+	if s.planModule(ctx, processor).Ready {
+		return true, ""
 	}
 	return false, PlansNeedProcessor
-}
-
-func (s *Service) plansOn(ctx context.Context) error {
-	if ok, why := s.PlansAvailable(ctx); !ok {
-		return domain.Conflict(why)
-	}
-	return nil
 }
 
 // PlanInput is the New payment plan form and the create and update bodies.
@@ -97,16 +102,24 @@ func (s *Service) PreviewPlan(ctx context.Context, p domain.Principal, in PlanIn
 	if err := s.writePlan(ctx, p, in.MatterID); err != nil {
 		return PaymentPlan{}, err
 	}
-	plan, err := s.buildPlan(ctx, in)
+	plan, err := s.buildPlan(ctx, in, s.setting(ctx, "payments.processor"))
 	if err != nil {
 		return PaymentPlan{}, err
 	}
 	return s.viewPlan(ctx, plan, nil), nil
 }
 
-func (s *Service) buildPlan(ctx context.Context, in PlanInput) (PaymentPlan, error) {
-	if err := s.plansOn(ctx); err != nil {
-		return PaymentPlan{}, err
+// buildPlan checks a plan's terms. processor is payments.processor for a new plan, or the
+// module recorded on a plan being changed; changing the setting never moves a plan.
+func (s *Service) buildPlan(ctx context.Context, in PlanInput, processor string) (PaymentPlan, error) {
+	if processor == "" {
+		processor = BuiltinLawPay
+	}
+	if ok, why := s.processorRunsPlans(ctx, processor); !ok {
+		if processor != s.setting(ctx, "payments.processor") {
+			why = moduleUnreachable(s.planModule(ctx, processor).Name)
+		}
+		return PaymentPlan{}, domain.Conflict(why)
 	}
 	m, err := s.matter(ctx, in.MatterID)
 	if err != nil {
@@ -139,9 +152,14 @@ func (s *Service) buildPlan(ctx context.Context, in PlanInput) (PaymentPlan, err
 	}
 	plan := PaymentPlan{MatterID: m.ID, PayerContactID: in.PayerContactID, TotalCents: in.TotalCents, DownPaymentCents: down,
 		InstallmentCents: installment, InstallmentCount: count, Interval: in.Interval, FirstOn: first, Destination: in.Destination,
-		Note: trimNote(in.Note), Status: PlanOffered, Processor: s.setting(ctx, "payments.processor"), InvoiceIDs: []domain.ID{}}
-	if plan.Processor == "" {
-		plan.Processor = BuiltinLawPay
+		Note: trimNote(in.Note), Status: PlanOffered, Processor: processor, InvoiceIDs: []domain.ID{}}
+	if onModule(plan) {
+		if !slices.Contains(s.planModule(ctx, processor).Destinations, in.Destination) {
+			return PaymentPlan{}, domain.Invalid("destination", "The firm's payment module doesn't take payments to "+in.Destination+". Pick the other destination.")
+		}
+		if in.Destination == DestTrust && s.planTrustID(ctx).IsZero() {
+			return PaymentPlan{}, domain.Invalid("destination", "Trust plans need the Togavsu trust account that records deposits. An admin can pick it in Administrative > Payments.")
+		}
 	}
 	if !s.payerSees(ctx, plan) {
 		return PaymentPlan{}, errPayerOutsideWall
@@ -183,7 +201,7 @@ func (s *Service) CreatePlan(ctx context.Context, p domain.Principal, in PlanInp
 	if err := s.writePlan(ctx, p, in.MatterID); err != nil {
 		return PaymentPlan{}, err
 	}
-	plan, err := s.buildPlan(ctx, in)
+	plan, err := s.buildPlan(ctx, in, s.setting(ctx, "payments.processor"))
 	if err != nil {
 		return PaymentPlan{}, err
 	}
@@ -223,9 +241,17 @@ func (s *Service) UpdatePlan(ctx context.Context, p domain.Principal, id domain.
 		return PaymentPlan{}, domain.Conflict("Only an offered plan can be changed. Once a plan is active, the client can change the card or bank account, and anyone can cancel it.")
 	}
 	in.MatterID = before.MatterID
-	next, err := s.buildPlan(ctx, in)
+	next, err := s.buildPlan(ctx, in, before.Processor)
 	if err != nil {
 		return PaymentPlan{}, err
+	}
+	if onModule(before) {
+		if before.AttentionCode == attentionAuthorization {
+			return PaymentPlan{}, domain.Conflict("Check this plan with the payment module and mark it as checked before you change it.")
+		}
+		if err := s.endModuleSessions(ctx, p, before); err != nil {
+			return PaymentPlan{}, err
+		}
 	}
 	next.ID, next.CreatedBy, next.CreatedAt, next.Processor = before.ID, before.CreatedBy, before.CreatedAt, before.Processor
 	err = s.write(ctx, p, func(t *txn) error {
@@ -261,8 +287,17 @@ func (s *Service) WithdrawPlan(ctx context.Context, p domain.Principal, id domai
 	if before.Status != PlanOffered {
 		return PaymentPlan{}, domain.Conflict("Only an offered plan can be withdrawn. Cancel an active plan instead.")
 	}
+	if onModule(before) {
+		// End any open session first, and cancel a schedule an unclear setup may have made.
+		if err := s.endModuleSessions(ctx, p, before); err != nil {
+			return PaymentPlan{}, err
+		}
+		if before, err = s.loadPlan(ctx, id); err != nil {
+			return PaymentPlan{}, err
+		}
+	}
 	next := before
-	next.Status = PlanWithdrawn
+	next.Status, next.AttentionCode = PlanWithdrawn, attentionNone
 	err = s.write(ctx, p, func(t *txn) error {
 		if err := t.updatePlan(next); err != nil {
 			return err
@@ -445,6 +480,7 @@ func (s *Service) viewPlan(ctx context.Context, plan PaymentPlan, occ []PlanOccu
 		}
 		plan.Invoices = append(plan.Invoices, label)
 	}
+	plan.Attention = s.planAttention(ctx, plan)
 	plan.Installments = []PlanInstallment{}
 	plan.PaidCents = noCents
 	if !plan.DownPaymentID.IsZero() {

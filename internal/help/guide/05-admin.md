@@ -257,7 +257,7 @@ The Payment plans and autopay group on this tab holds the plan settings:
 - **Plan check interval** is how often Togavsu asks LawPay which installments it charged. The default is 60 minutes.
 - **Who hears about failed installments** picks the lead attorney, the admins, or both. The client always gets an email. The same people hear when a client's card change can't be confirmed.
 
-With a payment module as the **Payment processor**, plans show only if the module supports plans and you approved its contract and payment permissions.
+With a payment module as the **Payment processor**, plans show only if the module supports plans and you approved its contract and payment permissions. Changing the **Payment processor** moves only new plans: each plan stays with the module it was saved with. If you turn that module off or remove it, its plans say the module can't be reached, and they can't be changed or cancelled here until the module is back. A trust plan on a module deposits to the **Togavsu trust account**.
 
 See [Payment plans](/help/topics/billing-plans) for the flow.
 

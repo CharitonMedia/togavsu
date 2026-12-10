@@ -166,7 +166,7 @@ func (app *App) matterPlans(ctx context.Context, p domain.Principal, matter doma
 		out.PlansOff = why
 	}
 	for _, plan := range plans {
-		line := practice.PlanLine{ID: plan.ID, Payer: plan.PayerName, Total: plan.TotalCents, Paid: plan.PaidCents, Status: billing.PlanStatusLabel(plan.Status)}
+		line := practice.PlanLine{ID: plan.ID, Payer: plan.PayerName, Total: plan.TotalCents, Paid: plan.PaidCents, Status: billing.PlanStatusLabel(plan.Status), Attention: plan.Attention}
 		for _, inst := range plan.Installments {
 			if inst.Status == billing.InstallmentUpcoming || inst.Status == billing.InstallmentPending {
 				line.Next = inst.DueOn

@@ -1,0 +1,37 @@
+-- +goose Up
+-- b3-pln-plans range 2220-2239 (batch 3 PRD 5.8, payment.plans.v1).
+-- Plans a processor module runs: the core's calls to the module recorded on each plan,
+-- the authorization sessions those calls opened and how each ended, the events the
+-- module pushed (kept to answer a repeat event_id without recording it twice), and what
+-- a plan needs staff to check. No column holds a card number, bank account number,
+-- token, key or the module's authorization page address.
+ALTER TABLE payment_plans ADD COLUMN attention TEXT NOT NULL DEFAULT ''
+  CHECK (attention IN ('', 'authorization_unknown', 'method_unknown', 'cancel_not_found'));
+
+CREATE TABLE payment_plan_module_calls (
+  request_id TEXT PRIMARY KEY,
+  plan_id TEXT NOT NULL REFERENCES payment_plans (id),
+  module_id TEXT NOT NULL,
+  operation TEXT NOT NULL CHECK (operation IN ('create_plan', 'update_method', 'cancel_plan')),
+  status TEXT NOT NULL CHECK (status IN ('waiting', 'answered')),
+  session_id TEXT NOT NULL DEFAULT '',
+  outcome TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX payment_plan_module_calls_waiting ON payment_plan_module_calls (plan_id, operation) WHERE status = 'waiting';
+CREATE INDEX payment_plan_module_calls_session ON payment_plan_module_calls (module_id, session_id) WHERE session_id <> '';
+
+CREATE TABLE payment_plan_module_events (
+  module_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  event TEXT NOT NULL,
+  plan_id TEXT NOT NULL REFERENCES payment_plans (id),
+  received_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (module_id, event_id)
+);
+
+-- +goose Down
+DROP TABLE payment_plan_module_events;
+DROP TABLE payment_plan_module_calls;
+ALTER TABLE payment_plans DROP COLUMN attention;

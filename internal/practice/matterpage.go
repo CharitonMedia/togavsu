@@ -135,6 +135,9 @@ type PlanLine struct {
 	Paid   domain.Cents
 	Status string
 	Next   string
+	// Attention says, in plain words, why staff need to look at a plan on a payment
+	// module: the module lost its setup, or an outcome is waiting to be checked.
+	Attention string
 }
 
 // TimeLine is one time entry on the matter page.

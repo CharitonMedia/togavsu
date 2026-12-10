@@ -7,9 +7,8 @@ import (
 )
 
 // TestPLN58ProviderSetup: a processor module runs plans only while it meets
-// payment.plans.v1's setup: enabled, payment_processor declared, the three operations
-// provided and contracts:provide and payments:write approved. The reserved autopay
-// operations aren't needed.
+// payment.plans.v1's setup: enabled, payment_processor declared, all five operations
+// provided and contracts:provide and payments:write approved.
 func TestPLN58ProviderSetup(t *testing.T) {
 	ops := func(names ...string) []modules.ContractOperation {
 		var out []modules.ContractOperation
@@ -21,7 +20,7 @@ func TestPLN58ProviderSetup(t *testing.T) {
 	full := func() *modules.Installed {
 		return &modules.Installed{ID: "pay-proc", Enabled: true,
 			Manifest: modules.Manifest{PaymentProcessor: &modules.PaymentProcessor{Destinations: []string{"trust"}},
-				Provides: []modules.ContractProvide{{Contract: plansContract, Operations: ops("create_plan", "update_method", "cancel_plan")}}},
+				Provides: []modules.ContractProvide{{Contract: plansContract, Operations: ops(modules.PaymentPlansOperations...)}}},
 			Approved: map[string]bool{"contracts:provide": true, "payments:write": true}}
 	}
 	if !plansProvider(full()) {
@@ -33,7 +32,13 @@ func TestPLN58ProviderSetup(t *testing.T) {
 		"no contracts:provide": func(in *modules.Installed) { delete(in.Approved, "contracts:provide") },
 		"no payments:write":    func(in *modules.Installed) { delete(in.Approved, "payments:write") },
 		"no cancel_plan":       func(in *modules.Installed) { in.Manifest.Provides[0].Operations = ops("create_plan", "update_method") },
-		"other contract":       func(in *modules.Installed) { in.Manifest.Provides[0].Contract = "payment.plans.v2" },
+		"no schedule_invoice": func(in *modules.Installed) {
+			in.Manifest.Provides[0].Operations = ops("create_plan", "update_method", "cancel_plan", "cancel_scheduled")
+		},
+		"no cancel_scheduled": func(in *modules.Installed) {
+			in.Manifest.Provides[0].Operations = ops("create_plan", "update_method", "cancel_plan", "schedule_invoice")
+		},
+		"other contract": func(in *modules.Installed) { in.Manifest.Provides[0].Contract = "payment.plans.v2" },
 	}
 	for name, change := range cases {
 		in := full()

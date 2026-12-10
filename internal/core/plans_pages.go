@@ -29,6 +29,7 @@ func (a *App) planPageRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /billing/plans/{plan_id}/edit", a.editPlanPost)
 	m.HandleFunc("POST /billing/plans/{plan_id}/withdraw", a.withdrawPlanPost)
 	m.HandleFunc("POST /billing/plans/{plan_id}/cancel", a.cancelPlanPost)
+	m.HandleFunc("POST /billing/plans/{plan_id}/checked", a.checkedPlanPost)
 	m.HandleFunc("GET /billing/plans/{plan_id}/phone", a.phonePlanPage)
 	m.HandleFunc("POST /billing/plans/{plan_id}/phone", a.phonePlanPost)
 	m.HandleFunc("GET /billing/plans/{plan_id}/take", a.takeInstallmentPage)
@@ -453,6 +454,9 @@ type staffPlanView struct {
 	PhoneOn           bool
 	AuthorizedAt      string
 	AuthorizedByPhone bool
+	Module            bool
+	CheckedKey        string
+	Checkable         bool
 }
 
 var staffPlanPage = template.Must(template.New("plan").Funcs(planFuncs).Parse(`{{with .Plan}}<dl class="card">
@@ -467,10 +471,12 @@ var staffPlanPage = template.Must(template.New("plan").Funcs(planFuncs).Parse(`{
 {{if .Invoices}}<dt>Invoices</dt><dd>{{range $i, $v := .Invoices}}{{if $i}}, {{end}}<a href="/billing/invoices/{{$v.ID}}">{{$v.Number}}</a>{{end}}</dd>{{end}}
 {{if .Note}}<dt>Note to the client</dt><dd>{{.Note}}</dd>{{end}}
 {{if .AuthorizationText}}<dt>Authorization</dt><dd>{{.AuthorizationText}}{{if $.AuthorizedAt}}, {{$.AuthorizedAt}}{{end}}</dd>{{end}}
+{{if $.Module}}<dt>Runs on</dt><dd>The payment module {{.Processor}}</dd>{{end}}
 </dl>
+{{if .Attention}}<p class="card" role="alert" id="plan-attention">{{.Attention}}</p>{{end}}
 <h2>Installments</h2>
-<table><thead><tr><th>Installment</th><th>Date</th><th class="num">Amount</th><th>Status</th><th>LawPay transaction</th><th></th></tr></thead><tbody>
-{{range .Installments}}<tr><td>{{.Number}}</td><td>{{day .DueOn}}</td><td class="num">{{money .AmountCents}}</td><td>{{.Status}}</td><td>{{.TransactionID}}</td><td>{{if eq .Status "failed"}}<a href="/billing/plans/{{$.Plan.ID}}/take?occurrence_id={{.OccurrenceID}}">Take this payment</a>{{end}}</td></tr>
+<table><thead><tr><th>Installment</th><th>Date</th><th class="num">Amount</th><th>Status</th><th>{{if $.Module}}Transaction{{else}}LawPay transaction{{end}}</th><th></th></tr></thead><tbody>
+{{range .Installments}}<tr><td>{{.Number}}</td><td>{{day .DueOn}}</td><td class="num">{{money .AmountCents}}</td><td>{{.Status}}</td><td>{{.TransactionID}}</td><td>{{if and (eq .Status "failed") (not $.Module)}}<a href="/billing/plans/{{$.Plan.ID}}/take?occurrence_id={{.OccurrenceID}}">Take this payment</a>{{end}}</td></tr>
 {{end}}</tbody></table>{{end}}
 {{if .Offered}}<p><a class="button" href="/billing/plans/{{.Plan.ID}}/edit">Change the plan</a>{{if .PhoneOn}} <a class="button" href="/billing/plans/{{.Plan.ID}}/phone">Enroll by phone</a>{{end}}</p>
 <form class="card" method="post" action="/billing/plans/{{.Plan.ID}}/withdraw">
@@ -481,8 +487,14 @@ var staffPlanPage = template.Must(template.New("plan").Funcs(planFuncs).Parse(`{
 {{if .Running}}<form class="card" method="post" action="/billing/plans/{{.Plan.ID}}/cancel">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="idempotency_key" value="{{.CancelKey}}">
-<p>Cancelling stops LawPay's future charges. Payments already made stay.</p>
+<p>Cancelling stops {{if .Module}}the payment module's{{else}}LawPay's{{end}} future charges. Payments already made stay.</p>
 <button type="submit">Cancel the plan</button>
+</form>{{end}}
+{{if .Checkable}}<form class="card" method="post" action="/billing/plans/{{.Plan.ID}}/checked">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="idempotency_key" value="{{.CheckedKey}}">
+<p>Use this once you've checked the plan with the payment module.</p>
+<button type="submit">Mark as checked</button>
 </form>{{end}}`))
 
 func (a *App) staffPlanPage(w http.ResponseWriter, r *http.Request) {
@@ -498,7 +510,8 @@ func (a *App) staffPlanPage(w http.ResponseWriter, r *http.Request) {
 	}
 	phone, _ := a.Settings.Get(r.Context(), "payments.plan_allow_staff_enrollment")
 	view := staffPlanView{Plan: plan, CSRF: csrfOf(r), WithdrawKey: pageKey(), CancelKey: pageKey(), Offered: plan.Status == billing.PlanOffered,
-		Running: plan.Status == billing.PlanActive || plan.Status == billing.PlanPastDue, PhoneOn: phone == "true"}
+		Running: plan.Status == billing.PlanActive || plan.Status == billing.PlanPastDue, PhoneOn: phone == "true",
+		Module: plan.Processor != billing.BuiltinLawPay, CheckedKey: pageKey(), Checkable: plan.AttentionCode != ""}
 	if plan.AuthorizedAt != nil {
 		view.AuthorizedAt = plan.AuthorizedAt.UTC().Format("Jan 2, 2006 at 15:04 UTC")
 	}
@@ -552,7 +565,11 @@ func (a *App) withdrawPlanPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) cancelPlanPost(w http.ResponseWriter, r *http.Request) {
-	a.staffPlanAction(w, r, "Cancel payment plan", "cancelPaymentPlan", a.Billing.CancelPlan, "The plan is cancelled. LawPay won't charge any more installments. Payments already made stay.")
+	a.staffPlanAction(w, r, "Cancel payment plan", "cancelPaymentPlan", a.Billing.CancelPlan, "The plan is cancelled. No more installments will be charged. Payments already made stay.")
+}
+
+func (a *App) checkedPlanPost(w http.ResponseWriter, r *http.Request) {
+	a.staffPlanAction(w, r, "Mark payment plan as checked", "markPaymentPlanChecked", a.Billing.MarkPlanChecked, "The plan is marked as checked.")
 }
 
 // ---- Hosted Fields pages: phone enrollment, taking an installment, the client's pages ----
@@ -598,10 +615,45 @@ var planCard = template.Must(template.New("card").Funcs(planFuncs).Parse(`<link 
 <p>Payments processed securely by LawPay. Card details go straight to LawPay and never reach Togavsu.</p>
 <p><a href="{{.Return}}">Back</a></p>`))
 
+// planModuleCard is the form for a plan on a payment module (payment.plans.v1). The core
+// loads no payment fields: the post sends the browser to the module's own page.
+var planModuleCard = template.Must(template.New("module").Funcs(planFuncs).Parse(`{{with .Plan}}<dl class="card">
+<dt>Matter</dt><dd>{{.MatterNumber}} {{.MatterName}}</dd>
+<dt>Total</dt><dd>{{money .TotalCents}}</dd>
+{{if .DownPaymentCents}}<dt>Down payment</dt><dd>{{money .DownPaymentCents}}</dd>{{end}}
+<dt>Installments</dt><dd>{{.InstallmentCount}} of {{money .InstallmentCents}}, {{interval .Interval}}, from {{day .FirstOn}}</dd>
+<dt>Where the money goes</dt><dd>{{where .}}</dd>
+{{if .Note}}<dt>Note from the firm</dt><dd>{{.Note}}</dd>{{end}}
+</dl>{{end}}
+{{if .AuthText}}<p class="card" id="plan-authorization">{{.AuthText}}</p>{{end}}
+<form id="plan-module-form" class="card" method="post" action="{{.Action}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="idempotency_key" value="{{.Key}}">
+{{if .Authorize}}<p><label><input type="checkbox" name="authorize" value="true" required> {{.Authorize}}</label></p>{{end}}
+<button type="submit">{{.Button}}</button>
+</form>
+<p>The firm's payment module takes the card or bank details on its own page. They never reach Togavsu.</p>
+<p><a href="{{.Return}}">Back</a></p>`))
+
 func (a *App) renderPlanCard(w http.ResponseWriter, r *http.Request, title string, view planCardView) {
 	if view.Plan.Processor != billing.BuiltinLawPay {
-		// payment.plans.v1: the core loads no payment fields for a module's plan.
-		planOutcome(w, r, view.Portal, title, "", domain.Conflict(billing.PlanModuleNotRun), planLink{view.Return, "Back"})
+		if view.OccurrenceID != "" {
+			planOutcome(w, r, view.Portal, title, "", domain.Conflict(billing.PlanModuleNotRun), planLink{view.Return, "Back"})
+			return
+		}
+		view.CSRF, view.Key = csrfOf(r), pageKey()
+		var buf bytes.Buffer
+		if err := planModuleCard.Execute(&buf, view); err != nil {
+			planFail(w, r, view.Portal, err)
+			return
+		}
+		pg := frame.Page{Title: title, Area: "billing", Body: template.HTML(buf.String())}
+		if view.Portal {
+			w.Header().Set("Cache-Control", "no-store")
+			frame.Bare(w, pg)
+			return
+		}
+		frame.Write(w, r, pg)
 		return
 	}
 	hosted, err := a.hostedFieldsHeaders(w, r)
@@ -638,6 +690,22 @@ func (a *App) planCardPost(w http.ResponseWriter, r *http.Request, portal bool, 
 	p, err := a.paymentCaller(r, "payments:write")
 	if err != nil {
 		planFail(w, r, portal, err)
+		return
+	}
+	if a.Billing.PlanRunsOnModule(r.Context(), planID(r)) {
+		// payment.plans.v1: the module's authorization_url is never stored, so the answer
+		// isn't kept for replay; an unanswered module call is sent again with its request_id.
+		plan, err := call(r.Context(), p)
+		if err != nil {
+			planOutcome(w, r, portal, title, "", err, links...)
+			return
+		}
+		if plan.AuthorizationURL == "" {
+			planOutcome(w, r, portal, title, done, nil, links...)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, plan.AuthorizationURL, http.StatusSeeOther)
 		return
 	}
 	raw, _ := json.Marshal(body)
@@ -772,6 +840,7 @@ var portalPlanSummary = template.Must(template.New("portal").Funcs(planFuncs).Pa
 <dt>Paid so far</dt><dd>{{money .PaidCents}}</dd>
 <dt>Where the money goes</dt><dd>{{where .}}</dd>
 </dl>
+{{if .Attention}}<p class="card" role="alert">The firm is checking this plan with its payment module. Contact the firm if you have questions.</p>{{end}}
 <table><thead><tr><th>Installment</th><th>Date</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
 {{range .Installments}}<tr><td>{{.Number}}</td><td>{{day .DueOn}}</td><td class="num">{{money .AmountCents}}</td><td>{{.Status}}</td></tr>
 {{end}}</tbody></table>{{end}}
@@ -844,7 +913,11 @@ func (a *App) portalMethodPage(w http.ResponseWriter, r *http.Request) {
 		planOutcome(w, r, true, "Change card", "", domain.Conflict("Only a running plan's card can be changed."), planLink{self, "Open your payment plan"})
 		return
 	}
-	a.renderPlanCard(w, r, "Change card", planCardView{Action: domain.PortalPlanMethodPath(plan.ID), Plan: plan, Return: self, Portal: true, Button: "Use this card"})
+	button := "Use this card"
+	if plan.Processor != billing.BuiltinLawPay {
+		button = "Change it on the payment module's page"
+	}
+	a.renderPlanCard(w, r, "Change card", planCardView{Action: domain.PortalPlanMethodPath(plan.ID), Plan: plan, Return: self, Portal: true, Button: button})
 }
 
 func (a *App) portalMethodPost(w http.ResponseWriter, r *http.Request) {

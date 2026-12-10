@@ -7,6 +7,8 @@ Batch 3 PRD sections 5.1 to 5.6 and 5.8 to 5.10. A payment plan splits a balance
 | Part | Code |
 | --- | --- |
 | Tables `payment_plans`, `payment_plan_invoices`, `payment_plan_occurrences` | `internal/core/migrations/2220_payment_plans.sql` |
+| A plan on a payment module: `payment_plans.attention`, tables `payment_plan_module_calls`, `payment_plan_module_events` | `internal/core/migrations/2221_payment_plan_modules.sql` |
+| The core's side of payment.plans.v1: calls, sessions, events, attention | `internal/billing/plans_module.go`; signed calls and event intake in `internal/modules/plans_contract.go` |
 | Schedule, create, change, withdraw, read, list | `internal/billing/plans_service.go`, `plans.go` |
 | Authorize, new method, take a past due installment, cancel | `internal/billing/plans_charge.go` |
 | Poll, webhook nudge, recording installments | `internal/billing/plans_record.go` |
@@ -16,6 +18,7 @@ Batch 3 PRD sections 5.1 to 5.6 and 5.8 to 5.10. A payment plan splits a balance
 | Matter Billing tab and closing warning | `internal/practice/matterpage.go`, `matters.go`, `web/templates/practice/matter.html` |
 | Settings | `internal/settings/definitions.go`, group Payment plans and autopay on the Payments tab |
 | Tests (PLN-01 to PLN-09, PLN-13, PLN-14) | `internal/core/plans_pg_test.go`; module suite fixtures in `pkg/modulekit/coretest/plans.go` |
+| Tests for a plan on a payment module | `pkg/modulekit/coretest/plans_module_pg_test.go`, with the fake provider `coretest.PlanProcessor` in `plans_module.go` |
 
 ## Settings
 
@@ -90,6 +93,7 @@ Plans post the CORE-41 events `payments.plan_offered`, `payments.plan_activated`
 | `POST /api/v1/payment-plans/{id}/authorize` | `authorizePaymentPlan` | payments:write, client or staff session only |
 | `POST /api/v1/payment-plans/{id}/method` | `updatePaymentPlanMethod` | payments:write, the client's session only |
 | `POST /api/v1/payment-plans/{id}/take-installment` | `takePaymentPlanInstallment` | payments:write, staff session only |
+| `POST /api/v1/payment-plans/{id}/checked` | `markPaymentPlanChecked` | payments:write, staff |
 
 Walls and roles are checked in the billing service. An agent or module token can offer, change, withdraw and cancel a plan, but authorizing, changing the method and taking an installment are refused for tokens: they happen only on the client's portal page or the staff phone page, with Hosted Fields. Payments recorded by a plan show `payment_plan_id`, `plan_applications` and `unapplied_cents` on `GET /api/v1/payments/{id}`.
 
@@ -104,9 +108,30 @@ A plan on a walled matter is seen only by people on the wall, on every page, API
 
 ## Another processor (5.8)
 
-When **Payment processor** names a module, plans show only if that module meets the setup in `docs/modules/contracts/payment.plans.v1.md`: it's enabled, declares `payment_processor`, provides `payment.plans.v1` with `create_plan`, `update_method` and `cancel_plan`, and the admin approved its `contracts:provide` and `payments:write` scopes. Without one, the Billing tab says "Payment plans need LawPay or a payment module that supports plans." The contract covers plans only; `schedule_invoice` and `cancel_scheduled` are reserved names the core never calls.
+When **Payment processor** names a module, plans show only if that module meets the setup in `docs/modules/contracts/payment.plans.v1.md`: it's enabled, declares `payment_processor`, provides `payment.plans.v1` with all five operations (`create_plan`, `update_method`, `cancel_plan`, `schedule_invoice` and `cancel_scheduled`), and the admin approved its `contracts:provide` and `payments:write` scopes. Without one, the Billing tab says "Payment plans need LawPay or a payment module that supports plans." A module plan's destination must be one the module declares, and a trust plan's deposits land in **Togavsu trust account** (`lawpay.core_trust_account`).
 
-No processor module is built in this batch, so the core's side of the contract (sending the payer to the provider's page and taking its events) isn't built yet. A plan on a module processor can be offered. Its plan pages load no payment fields, and authorizing it is refused with a message saying to use LawPay.
+The core is the contract's only consumer. It checks roles and walls, or the client's own portal session, then calls the module itself, signed with the module's webhook secret and the core's own sender (`X-Togavsu-Sender: core`, `X-Togavsu-Contract-Consumer: core`) and no context token. Every call is audited as a contract call with consumer `core`.
+
+**Which module serves a plan.** When staff save a new plan, the core records on it (`payment_plans.processor`) the module **Payment processor** names. Every later call and event for that plan goes to that module, whatever the setting says later. Changing the setting moves only new plans. A push from any other module about the plan is refused (403) and records nothing.
+
+**Authorizing.** The client's plan page (or the staff phone page) shows the plan, the authorization text and the authorize box, with no payment fields. On submit the core records the authorization (text, time, user, IP, kind), calls `create_plan` with the plan's terms and a `return_url` (the portal plan page, or the staff plan page for a phone enrollment), and sends the browser straight to the module's `authorization_url`. The JSON answer carries `authorization_url` the same way. The core never stores, logs or audits that address. The plan stays offered until the module pushes `plan.authorization_finished`:
+
+| Outcome | What the core records |
+| --- | --- |
+| `active` | the down payment, if any; the plan becomes active with the module's `recurring_id` |
+| `setup_failed` | the down payment; the plan is setup_failed and staff get the missed-charge email |
+| `outcome_unknown` (create_plan) | the down payment, if any; the plan stays offered and is flagged for staff; no new session opens until staff mark it checked |
+| `updated` | the new card or bank account, as `payment_plan.method_changed` |
+| `outcome_unknown` (update_method) | the plan keeps its method and is flagged; no new method session until staff mark it checked |
+| `declined`, `ended` | nothing changes |
+
+**Installments.** `plan.occurrence_paid` and `plan.occurrence_failed` with `kind` `plan` are recorded the same way as LawPay's: one payment per transaction id (method other, source the module id), past due on a failure, completed when every installment is paid. The core never asks the module to charge again. An occurrence of `kind` `autopay` goes to `billing.Service.RecordModuleAutopayOccurrence`, which the autopay lane (5.7) fills in; until then it refuses the event (409) and records nothing, so the module retries it later.
+
+**Events.** The module pushes each event in the broadcast envelope to `POST /api/v1/modules/contracts/payment.plans.v1/events` with its own token, holding `contracts:provide` and `payments:write`. The core records it in the same request and answers 204. A repeat `event_id` answers 204 and records nothing. An unknown `plan_id` answers 404.
+
+**Unclear answers.** When `create_plan`, `update_method` or `cancel_plan` gets no answer, the core says so and calls again with the same `request_id` the next time. A cancel the module doesn't know (`not_found`) keeps the plan's status and flags it. A flagged plan shows the reason on the plan page and on the Billing tab's plan row, and staff clear it with **Mark as checked** (`POST /api/v1/payment-plans/{id}/checked`) once they've checked with the module.
+
+**When the module loses its setup.** If the plan's module is disabled, uninstalled, stops providing the contract or loses an approved scope, the plan page and the Billing tab say "This plan's payment module, {name}, can't be reached." Changes, a new card and cancel are refused with that message (409 `module_unreachable`), and the plan keeps its status: it's never treated as cancelled, because the module may still charge on its own dates. The module's pushes are refused until it has its setup again; a retried push is then recorded once.
 
 ## What's never stored
 
