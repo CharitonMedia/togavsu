@@ -30,7 +30,7 @@ var catalog = map[string]struct{}{
 	"reports:read":  {},
 	"calendar:read": {}, "calendar:write": {},
 	"deadlines:read": {}, "deadlines:write": {},
-	"files:read": {}, "files:write": {},
+	"files:read": {}, "files:write": {}, "files:share": {},
 	"editor:run":      {},
 	"doc_tender:read": {}, "doc_tender:write": {},
 	"search:use":         {},
@@ -103,7 +103,7 @@ func roleScopes(role domain.Role) map[string]struct{} {
 		return scopeSet(
 			"profile:read", "profile:write", "sessions:read", "sessions:write", "tokens:read",
 			"contacts:read", "contacts:write", "matters:read", "matters:write",
-			"notes:read", "notes:write", "files:read", "files:write", "editor:run",
+			"notes:read", "notes:write", "files:read", "files:write", "files:share", "editor:run",
 			"calendar:read", "calendar:write", "deadlines:read", "deadlines:write",
 			"time:read", "time:write", "expenses:read", "expenses:write",
 			"invoices:read", "invoices:write", "payments:read", "payments:write",

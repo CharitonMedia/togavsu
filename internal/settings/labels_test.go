@@ -144,6 +144,7 @@ var expectedLabels = map[string]string{
 	"files.default_folders":                    "Default matter folders",
 	"files.drop_steady_seconds":                "Drop folder wait",
 	"files.publication_grant_minutes":          "Module file access window",
+	"files.share_link_minutes":                 "File share link life",
 	"editor.lawcraft_commit":                   "LawCraft version",
 	"editor.lock_timeout":                      "Edit lock timeout",
 	"editor.max_runs":                          "Editor runs at once",

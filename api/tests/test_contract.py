@@ -410,7 +410,7 @@ class ContractTest(unittest.TestCase):
             "confirmPasswordReset",
             "confirmTotpEnrollment",
             "createSetup",
-            "downloadIcal",
+            "downloadFileShareLink", "downloadIcal",
             "getHealth",
             "getHealthz",
             "getLlmsTxt",
