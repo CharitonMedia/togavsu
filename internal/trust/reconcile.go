@@ -239,7 +239,8 @@ func (s *Service) Reconciliations(ctx context.Context, who domain.Principal, acc
 }
 
 // RemindReconciliations notifies the admins once per account per month when, on or after
-// the trust.reconciliation_reminder_day, last month has no reconciliation. The job runner
+// the trust.reconciliation_reminder_day, last month has no signed reconciliation. A
+// reconciliation saved and not signed, or signed and then reopened, doesn't count. The job runner
 // calls it daily. It returns how many reminders it sent.
 func (s *Service) RemindReconciliations(ctx context.Context, now time.Time) (int, error) {
 	day, err := s.intSetting(ctx, "trust.reconciliation_reminder_day")
@@ -262,22 +263,17 @@ func (s *Service) RemindReconciliations(ctx context.Context, now time.Time) (int
 		if err != nil {
 			return err
 		}
-		recs, err := s.reconciliations(ctx, "")
-		if err != nil {
-			return err
-		}
 		for _, a := range accts {
 			if !a.Active {
 				continue
 			}
-			done := false
-			for _, r := range recs {
-				// Dates are YYYY-MM-DD, so text order is date order.
-				if r.TrustAccountID == a.ID && r.StatementOn >= lastMonth {
-					done = true
-				}
+			// Signed, not reopened, through last month (PRD batch 3 section 7.7). Dates are
+			// YYYY-MM-DD, so text order is date order.
+			through, err := s.signedThrough(ctx, a.ID)
+			if err != nil {
+				return err
 			}
-			if done {
+			if through >= lastMonth {
 				continue
 			}
 			link := "/trust/reconciliation?trust_account_id=" + string(a.ID) + "&month=" + lastMonth

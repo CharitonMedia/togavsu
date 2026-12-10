@@ -38,6 +38,11 @@ var accountantBankWrites = map[string]bool{
 	"POST /api/v1/trust/matches": true, "POST /api/v1/trust/matches/{match_id}/unmatch": true,
 }
 
+// accountantSignsBySetting is the sign-off PRD 7.10 opens to the accountant only when the
+// firm adds the role to trust.recon_signoff_roles. The contract lists the role, and with
+// the default setting the sweep still expects it refused.
+var accountantSignsBySetting = map[string]bool{"POST /api/v1/trust/reconciliations/{reconciliation_id}/signoff": true}
+
 // TestReleaseAccountantWritesNothing is AC-004 across the whole contract: every mounted
 // write operation other than the accountant's own self-service, sent by an accountant
 // with real record ids in its path and a body built from the contract's request schema,
@@ -84,7 +89,7 @@ func TestReleaseAccountantWritesNothing(t *testing.T) {
 			continue
 		}
 		for _, r := range tl.Roles {
-			if r == "accountant" && !accountantSelfService[key] && !accountantBankWrites[key] {
+			if r == "accountant" && !accountantSelfService[key] && !accountantBankWrites[key] && !accountantSignsBySetting[key] {
 				t.Errorf("the contract opens %s to accountants and it is not self-service", key)
 			}
 		}

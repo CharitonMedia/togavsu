@@ -405,6 +405,14 @@ func pageForms(t *testing.T, page []byte) map[string][][]formField {
 				if named {
 					*fields = append(*fields, formField{name, typ, val})
 				}
+			case "textarea":
+				var text string
+				if n.FirstChild != nil {
+					text = n.FirstChild.Data
+				}
+				if named {
+					*fields = append(*fields, formField{name, "textarea", text})
+				}
 			case "select":
 				var first, chosen string
 				var found bool

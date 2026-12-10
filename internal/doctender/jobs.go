@@ -221,6 +221,16 @@ func (s *Service) Enqueue(ctx context.Context, fileID, versionID, matterID domai
 }
 
 func (s *Service) enqueue(ctx context.Context, kind string, fileID, versionID, matterID domain.ID, reason string) (domain.ID, error) {
+	if !fileID.IsZero() {
+		var class string
+		err := s.row(ctx, `SELECT financial_class FROM files WHERE id = ?`, string(fileID)).Scan(&class)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+		if class == string(domain.FileTrustRecord) {
+			return "", domain.Invalid("file_id", "trust records are not processed by Doc Tender")
+		}
+	}
 	id, err := s.id()
 	if err != nil {
 		return "", err
@@ -247,9 +257,11 @@ VALUES (?,?,?,?,?,?,?,0,?,'','',0,?,?,?,?) ON CONFLICT DO NOTHING`, id, at, at, 
 // at once (PRD 8.21 "each file as it arrives"). A grouped PDF Doc Tender made is queued
 // by the grouping step itself, with its pages already read, and a report or transcript
 // it derived from a recording is not read again. A new version of a file Doc Tender
-// already published is an edit: it waits for the file to settle (enqueueEdit).
+// already published is an edit: it waits for the file to settle (enqueueEdit). A trust
+// record (a signed reconciliation report) is never read: it holds every client's trust
+// balance, and only the system may open it, so no review item from it could be seen.
 func (s *Service) OnVersion(ctx context.Context, ev files.VersionCreated) {
-	if derivedVersion(ev) || ev.How == "grouping" || ev.Library {
+	if derivedVersion(ev) || ev.How == "grouping" || ev.Library || ev.FinancialClass == string(domain.FileTrustRecord) {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
@@ -736,11 +748,12 @@ func (s *Service) MatterReopened(ctx context.Context, matter domain.ID) error {
 
 // Sweep is the nightly check: every live file that arrived after install has a finished
 // job or an open exception on its current version, and any that has neither is queued.
+// Trust records are left out, as OnVersion leaves them out.
 // Files already there at install (created at or before the cutoff migration 2003
 // recorded) wait for Process with Doc Tender. It processes nothing itself.
 func (s *Service) Sweep(ctx context.Context) (int, error) {
 	rows, err := s.query(ctx, `SELECT f.id, f.current_version_id, COALESCE(f.matter_id, '') FROM files f
-WHERE f.trashed_at = 0 AND f.purged_at = 0 AND f.current_version_id <> '' AND NOT f.library
+WHERE f.trashed_at = 0 AND f.purged_at = 0 AND f.current_version_id <> '' AND NOT f.library AND f.financial_class <> 'trust_record'
   AND f.created_at > COALESCE((SELECT m.sent_at FROM doc_tender_mail m WHERE m.kind = 'installed'), 0)
   AND NOT EXISTS (SELECT 1 FROM doc_tender_jobs j WHERE j.file_version_id = f.current_version_id)
   AND NOT EXISTS (SELECT 1 FROM doc_tender_group_members g WHERE g.file_id = f.id)
