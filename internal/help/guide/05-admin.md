@@ -255,7 +255,9 @@ The Payment plans and autopay group on this tab holds the plan settings:
 - **Staff can enroll by phone** lets staff take a client's authorization on a call. It's on by default.
 - **Plan authorization text** is what the client agrees to. Each plan keeps a copy of the words the client saw.
 - **Plan check interval** is how often Togavsu asks LawPay which installments it charged. The default is 60 minutes.
-- **Who hears about failed installments** picks the lead attorney, the admins, or both. The client always gets an email.
+- **Who hears about failed installments** picks the lead attorney, the admins, or both. The client always gets an email. The same people hear when a client's card change can't be confirmed.
+
+With a payment module as the **Payment processor**, plans show only if the module supports plans and you approved its contract and payment permissions.
 
 See [Payment plans](/help/topics/billing-plans) for the flow.
 

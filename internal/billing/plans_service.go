@@ -143,6 +143,9 @@ func (s *Service) buildPlan(ctx context.Context, in PlanInput) (PaymentPlan, err
 	if plan.Processor == "" {
 		plan.Processor = BuiltinLawPay
 	}
+	if !s.payerSees(ctx, plan) {
+		return PaymentPlan{}, errPayerOutsideWall
+	}
 	switch in.Destination {
 	case DestTrust:
 		if len(in.InvoiceIDs) > 0 {
@@ -291,13 +294,21 @@ func (s *Service) GetPlan(ctx context.Context, p domain.Principal, id domain.ID)
 	return s.viewPlan(ctx, plan, occ), nil
 }
 
-// CheckPlanLink is CORE-42's check before the core hands out a plan's portal address.
+// CheckPlanLink is CORE-42's check before the core hands out a plan's portal address. The
+// caller must be able to read the plan, walls applied, and the link must pass the same
+// wall check as the plan's emails: on a walled matter the payer has to be on the wall.
 func (s *Service) CheckPlanLink(ctx context.Context, p domain.Principal, id domain.ID) error {
 	plan, err := s.loadPlan(ctx, id)
 	if err != nil {
 		return err
 	}
-	return s.readPlan(ctx, p, plan)
+	if err := s.readPlan(ctx, p, plan); err != nil {
+		return err
+	}
+	if !s.payerSees(ctx, plan) {
+		return errPayerOutsideWall
+	}
+	return nil
 }
 
 // ListPlans lists the plans p may read, oldest first, a page at a time.

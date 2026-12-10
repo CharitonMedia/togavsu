@@ -599,6 +599,11 @@ var planCard = template.Must(template.New("card").Funcs(planFuncs).Parse(`<link 
 <p><a href="{{.Return}}">Back</a></p>`))
 
 func (a *App) renderPlanCard(w http.ResponseWriter, r *http.Request, title string, view planCardView) {
+	if view.Plan.Processor != billing.BuiltinLawPay {
+		// payment.plans.v1: the core loads no payment fields for a module's plan.
+		planOutcome(w, r, view.Portal, title, "", domain.Conflict(billing.PlanModuleNotRun), planLink{view.Return, "Back"})
+		return
+	}
 	hosted, err := a.hostedFieldsHeaders(w, r)
 	if err != nil {
 		planFail(w, r, view.Portal, err)

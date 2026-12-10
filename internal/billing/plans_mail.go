@@ -13,13 +13,57 @@ import (
 // Plan mail goes out once through system mail after the write commits. A failed send is
 // logged; nothing retries it, as with the missed-charge email.
 
-// planLink is the plan's (or its payment method page's) portal address, "" without a host.
-func (s *Service) planLink(ctx context.Context, plan domain.ID, method bool) string {
-	if s.plans.PortalLink == nil {
+// planLink is the plan's (or its payment method page's) portal address. It is "" without
+// a host, and "" when the payer couldn't open the plan because the matter is walled and
+// no portal user of theirs is on the wall.
+func (s *Service) planLink(ctx context.Context, plan PaymentPlan, method bool) string {
+	if s.plans.PortalLink == nil || !s.payerSees(ctx, plan) {
 		return ""
 	}
-	return s.plans.PortalLink(ctx, plan, method)
+	return s.plans.PortalLink(ctx, plan.ID, method)
 }
+
+// walled reports whether matter has a wall. An error counts as walled, so a failed read
+// never sends matter details out.
+func (s *Service) walled(ctx context.Context, matter domain.ID) bool {
+	v, err := s.d.Walls.View(ctx, domain.Principal{}, matter)
+	return err != nil || v.Walled
+}
+
+// payerSees reports whether the plan's payer may see the plan and its matter. On a matter
+// with no wall that's always so, as before. On a walled matter it needs an active portal
+// user of the payer's contact who is on the wall and may read the plan.
+func (s *Service) payerSees(ctx context.Context, plan PaymentPlan) bool {
+	if !s.walled(ctx, plan.MatterID) {
+		return true
+	}
+	if s.lawpay.Users == nil || plan.PayerContactID.IsZero() {
+		return false
+	}
+	users, err := s.lawpay.Users(ctx)
+	if err != nil {
+		logPlan("users: %v", err)
+		return false
+	}
+	for _, u := range users {
+		if !u.Active || u.ContactID != plan.PayerContactID {
+			continue
+		}
+		roles, err := domain.ParseRoles(u.Roles)
+		if err != nil {
+			continue
+		}
+		p := domain.Principal{UserID: u.ID, Roles: roles}
+		if ClientOnly(p) && s.readPlan(ctx, p, plan) == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// errPayerOutsideWall refuses a plan the payer couldn't open: no link or email may name a
+// walled matter to someone outside its wall.
+var errPayerOutsideWall = domain.Conflict("This matter is walled and the payer isn't on the wall, so they couldn't open the plan. Add the payer's portal user to the matter's wall first.")
 
 func (s *Service) firmName(ctx context.Context) string {
 	if v := s.setting(ctx, "firm.name"); v != "" {
@@ -57,8 +101,12 @@ func (s *Service) sendPlanOffer(ctx context.Context, plan PaymentPlan) {
 	if to == "" {
 		return
 	}
+	if !s.payerSees(ctx, plan) {
+		logPlan("plan %s: the payer isn't on the matter's wall, so no offer email was sent", plan.ID)
+		return
+	}
 	plan = s.viewPlan(ctx, plan, nil)
-	link := s.planLink(ctx, plan.ID, false)
+	link := s.planLink(ctx, plan, false)
 	text := fmt.Sprintf("%s has set up a payment plan for matter %s, %s.\n\nTotal: %s\n%s\nWhere the money goes: %s\n",
 		s.firmName(ctx), plan.MatterNumber, plan.MatterName, planMoney(plan.TotalCents), s.planScheduleText(plan), PlanDestinationWords(plan))
 	if plan.Note != "" {
@@ -74,7 +122,7 @@ func (s *Service) sendPlanOffer(ctx context.Context, plan PaymentPlan) {
 }
 
 // planStaff lists the email addresses and user ids of the plan's responsible attorney and
-// admins, as who says.
+// admins, as who says, leaving out anyone outside a walled matter's wall.
 func (s *Service) planStaff(ctx context.Context, matter domain.ID, who string) ([]string, []domain.ID) {
 	if s.lawpay.Users == nil {
 		return nil, nil
@@ -99,6 +147,10 @@ func (s *Service) planStaff(ctx context.Context, matter domain.ID, who string) (
 		if !pick {
 			continue
 		}
+		// A walled matter's mail and notices go only to people on its wall.
+		if v, err := s.d.Walls.View(ctx, domain.Principal{UserID: u.ID}, matter); err != nil || v.Walled && !v.Allows {
+			continue
+		}
 		ids = append(ids, u.ID)
 		key := strings.ToLower(strings.TrimSpace(u.Email))
 		if key != "" && !seen[key] {
@@ -113,10 +165,6 @@ func (s *Service) planStaff(ctx context.Context, matter domain.ID, who string) (
 // payment but set up no installments (PLN-04), or that Togavsu couldn't record a set up plan.
 // It carries both outcomes, and nothing is charged again.
 func (s *Service) sendPlanSetupEmail(ctx context.Context, plan PaymentPlan, transaction, recurring string, unrecorded bool) {
-	to, _ := s.planStaff(ctx, plan.MatterID, settings.PlanNotifyAttorneyAndAdmins)
-	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
-		to = append(to, addr)
-	}
 	plan = s.viewPlan(ctx, plan, nil)
 	subject := "Payment plan set up failed in LawPay"
 	text := "LawPay charged the down payment but didn't set up the installments, so the plan is marked setup failed. Togavsu recorded the down payment and won't charge again. Contact the client to agree what happens next."
@@ -130,10 +178,40 @@ func (s *Service) sendPlanSetupEmail(ctx context.Context, plan PaymentPlan, tran
 	if recurring == "" {
 		recurring = "none"
 	}
-	text = fmt.Sprintf("%s\n\nClient: %s\nMatter: %s, %s\nPlan total: %s\nDown payment: %s, LawPay transaction id %s\nInstallments: %s, LawPay recurring charge id %s\nTime: %s\n",
-		text, plan.PayerName, plan.MatterNumber, plan.MatterName, planMoney(plan.TotalCents), planMoney(plan.DownPaymentCents), transaction,
+	who := fmt.Sprintf("Client: %s\nMatter: %s, %s\n", plan.PayerName, plan.MatterNumber, plan.MatterName)
+	rest := fmt.Sprintf("Plan total: %s\nDown payment: %s, LawPay transaction id %s\nInstallments: %s, LawPay recurring charge id %s\nTime: %s\n",
+		planMoney(plan.TotalCents), planMoney(plan.DownPaymentCents), transaction,
 		planMoney(plan.InstallmentCents)+" x "+fmt.Sprint(plan.InstallmentCount), recurring, s.now().UTC().Format(time.RFC3339))
-	s.mailPlan(ctx, to, subject, text)
+	s.mailPlanStaff(ctx, plan, settings.PlanNotifyAttorneyAndAdmins, subject, text+"\n\n"+who+rest, text+"\n\n"+rest)
+}
+
+// sendPlanMissedCharge is the missed-charge email for a plan payment LawPay took that
+// Togavsu couldn't record. It goes where the missed-charge email goes, inside the wall.
+func (s *Service) sendPlanMissedCharge(ctx context.Context, plan PaymentPlan, amount domain.Cents, transaction string) {
+	plan = s.viewPlan(ctx, plan, nil)
+	text := "LawPay approved this payment plan charge, but Togavsu couldn't record it, and nothing retries it. Before you record anything by hand, compare the transaction in the LawPay console with this client's payments in Togavsu, so the money isn't entered twice."
+	who := fmt.Sprintf("Client: %s\nMatter: %s, %s\n", plan.PayerName, plan.MatterNumber, plan.MatterName)
+	rest := fmt.Sprintf("Amount: %s\nGoes to: %s\nLawPay transaction id: %s\nTime: %s\n", planMoney(amount), plan.Destination, transaction, s.now().UTC().Format(time.RFC3339))
+	s.mailPlanStaff(ctx, plan, settings.PlanNotifyAttorneyAndAdmins, "LawPay charge could not be recorded", text+"\n\n"+who+rest, text+"\n\n"+rest)
+}
+
+// mailPlanStaff sends full to the plan's staff (as who says, inside the wall) and to the
+// extra missed-charge addresses. Those addresses are on no wall, so for a walled matter
+// they get short instead, which names no client or matter.
+func (s *Service) mailPlanStaff(ctx context.Context, plan PaymentPlan, who, subject, full, short string) {
+	to, _ := s.planStaff(ctx, plan.MatterID, who)
+	var extra []string
+	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
+		extra = append(extra, addr)
+	}
+	if s.walled(ctx, plan.MatterID) {
+		s.mailPlan(ctx, to, subject, full)
+		if len(extra) > 0 {
+			s.mailPlan(ctx, extra, subject, short+"\nThe matter is walled. Someone on its wall can open the plan in Togavsu.\n")
+		}
+		return
+	}
+	s.mailPlan(ctx, append(to, extra...), subject, full)
 }
 
 // sendPlanFailure emails the client the link to update the card or bank account, and
@@ -143,7 +221,7 @@ func (s *Service) sendPlanFailure(ctx context.Context, plan PaymentPlan, occ Pla
 	plan = s.viewPlan(ctx, plan, nil)
 	if to := s.contactEmail(ctx, plan.PayerContactID); to != "" {
 		text := fmt.Sprintf("The installment of %s due %s on your payment plan with %s didn't go through.\n\n", planMoney(occ.AmountCents), occ.DueOn, s.firmName(ctx))
-		if link := s.planLink(ctx, plan.ID, true); link != "" {
+		if link := s.planLink(ctx, plan, true); link != "" {
 			text += "To use a different card or bank account for the rest of the plan, sign in to your client portal here:\n" + link + "\n"
 		} else {
 			text += "To use a different card or bank account for the rest of the plan, sign in to your client portal and open Payment plans.\n"
@@ -157,6 +235,21 @@ func (s *Service) sendPlanFailure(ctx context.Context, plan PaymentPlan, occ Pla
 		title, plan.PayerName, plan.MatterNumber, plan.MatterName, occ.DueOn))
 	if s.plans.Notify != nil && len(ids) > 0 {
 		if err := s.plans.Notify(ctx, ids, "payment_plan_failed", title, "/billing/plans/"+string(plan.ID), plan.MatterID); err != nil {
+			logPlan("notice: %v", err)
+		}
+	}
+}
+
+// sendMethodUnknown tells the firm, by notice and email as payments.plan_failure_notify
+// says, that a client's card or bank account change may or may not have gone through.
+func (s *Service) sendMethodUnknown(ctx context.Context, plan PaymentPlan) {
+	plan = s.viewPlan(ctx, plan, nil)
+	to, ids := s.planStaff(ctx, plan.MatterID, s.setting(ctx, "payments.plan_failure_notify"))
+	title := "Check a plan's card change in LawPay on " + plan.MatterNumber
+	s.mailPlan(ctx, to, title, fmt.Sprintf("%s's change to the card or bank account on their payment plan may or may not have gone through. LawPay's answer was unclear.\n\nClient: %s\nMatter: %s, %s\nLawPay recurring charge id: %s\n\nCheck the recurring charge in LawPay. The plan stays as it was in Togavsu, and Togavsu won't try the change again. The client was asked to contact the firm before trying again.\n",
+		plan.PayerName, plan.PayerName, plan.MatterNumber, plan.MatterName, plan.RecurringID))
+	if s.plans.Notify != nil && len(ids) > 0 {
+		if err := s.plans.Notify(ctx, ids, "payment_plan_method_unknown", title, "/billing/plans/"+string(plan.ID), plan.MatterID); err != nil {
 			logPlan("notice: %v", err)
 		}
 	}

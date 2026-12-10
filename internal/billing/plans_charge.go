@@ -22,6 +22,11 @@ type AuthorizeInput struct {
 	Authorize bool   `json:"authorize"`
 }
 
+// PlanModuleNotRun refuses a plan whose processor is a payment module. The core's side of
+// payment.plans.v1 (the provider's authorization page and its events) isn't built in this
+// version, so such a plan can be offered but not set up, and no payment fields load for it.
+const PlanModuleNotRun = "This plan's payment module doesn't run plans in this version of Togavsu. Use LawPay."
+
 // ErrBrowserOnly refuses an API token, a module or an agent: a plan is authorized, and its
 // card changed, only on the client's plan page or the staff phone page (PRD 5.10).
 var ErrBrowserOnly = domain.Forbidden("A payment plan is authorized only on the client's plan page or the staff phone page, signed in with a browser.")
@@ -51,7 +56,7 @@ func planActor(p domain.Principal) domain.Principal {
 // planGateway checks LawPay is set up for the plan's destination and returns the account.
 func (s *Service) planGateway(ctx context.Context, plan PaymentPlan) (adapters.LawPay, lawPaySettings, string, error) {
 	if plan.Processor != BuiltinLawPay {
-		return nil, lawPaySettings{}, "", domain.Conflict("This plan's payment module doesn't run plans in this version of Togavsu. Use LawPay.")
+		return nil, lawPaySettings{}, "", domain.Conflict(PlanModuleNotRun)
 	}
 	st, err := s.lawPaySettings(ctx)
 	if err != nil {
@@ -310,6 +315,10 @@ func (s *Service) UpdatePlanMethod(ctx context.Context, p domain.Principal, id d
 		return PaymentPlan{}, err
 	}
 	rec, err := gw.UpdateRecurringMethod(ctx, plan.RecurringID, in.TokenID, planKey(plan.ID, "method", in.TokenID))
+	var lp *adapters.LawPayError
+	if err != nil && !errors.As(err, &lp) || err == nil && rec.ID == "" {
+		return PaymentPlan{}, s.methodOutcomeUnknown(context.WithoutCancel(ctx), p, plan, err, ua)
+	}
 	if err = s.recurringError(ctx, err, rec.ID, plan.MatterID, ua); err != nil {
 		return PaymentPlan{}, err
 	}
@@ -324,6 +333,27 @@ func (s *Service) UpdatePlanMethod(ctx context.Context, p domain.Principal, id d
 		return PaymentPlan{}, err
 	}
 	return s.GetPlan(ctx, p, id)
+}
+
+// methodOutcomeUnknown handles an unclear answer to a card or bank account change
+// (payment.plans.v1 outcome_unknown for update_method). The plan keeps its status and
+// recurring charge, so the method on file is taken to be the old one. The change is noted
+// in the plan's history and staff are told to check LawPay. Nothing tries it again.
+func (s *Service) methodOutcomeUnknown(ctx context.Context, p domain.Principal, plan PaymentPlan, cause error, ua string) error {
+	why := "LawPay returned no recurring charge id"
+	if cause != nil {
+		why = cause.Error()
+	}
+	s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-METHOD-UNKNOWN", fmt.Sprintf("Plan %s card change not confirmed: %s", plan.ID, why), ua, "")
+	if err := s.write(ctx, planActor(p), func(t *txn) error {
+		t.audit(RecordPlan, plan.ID, "payment_method", "", "change not confirmed by LawPay", "")
+		return nil
+	}); err != nil {
+		logPlan("plan %s: %v", plan.ID, err)
+	}
+	s.sendMethodUnknown(ctx, plan)
+	return &PaymentError{Message: "Togavsu couldn't confirm whether LawPay changed your card. Your plan stays as it was, and the firm will check with LawPay. Please contact the firm before you try again.",
+		Code: "payment_outcome_unknown", HTTPStatus: http.StatusBadGateway}
 }
 
 // CancelPlan stops a running plan in LawPay, then marks it cancelled once LawPay confirms
@@ -453,7 +483,7 @@ func (s *Service) TakeInstallment(ctx context.Context, p domain.Principal, id do
 	})
 	if err != nil {
 		s.logPaymentError(wctx, plan.MatterID, "PAY-DB-POST", fmt.Sprintf("Post-charge DB write failed for LawPay txn %s amount=%d: %v", tx.ID, occ.AmountCents, err), ua, "")
-		s.sendMissedChargeEmail(wctx, plan.PayerContactID, plan.MatterID, occ.AmountCents, plan.Destination, tx.ID)
+		s.sendPlanMissedCharge(wctx, plan, occ.AmountCents, tx.ID)
 		return PaymentPlan{}, &PaymentError{Message: "The card was charged but Togavsu couldn't record it. Don't charge it again; check LawPay for transaction " + tx.ID + ".", Code: "post_charge_write_failed", TransactionID: tx.ID, HTTPStatus: http.StatusInternalServerError}
 	}
 	return s.GetPlan(wctx, p, id)

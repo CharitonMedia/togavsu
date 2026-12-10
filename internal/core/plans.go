@@ -11,11 +11,31 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
 // plansContract is the module contract a processor module provides to run payment plans
 // (batch 3 PRD 5.8).
 const plansContract = "payment.plans.v1"
+
+// plansOperations are the operations a payment.plans.v1 provider declares. The contract
+// reserves schedule_invoice and cancel_scheduled, so the core never calls them.
+var plansOperations = []string{"create_plan", "update_method", "cancel_plan"}
+
+// plansProvider reports whether an installed module meets payment.plans.v1's setup: it is
+// enabled, declares payment_processor, provides the contract with all three operations,
+// and the admin approved its contracts:provide and payments:write scopes.
+func plansProvider(in *modules.Installed) bool {
+	if !in.Enabled || in.Manifest.PaymentProcessor == nil || !in.Approved["contracts:provide"] || !in.Approved["payments:write"] {
+		return false
+	}
+	for _, op := range plansOperations {
+		if _, ok := in.Manifest.ProvideOperation(plansContract, op); !ok {
+			return false
+		}
+	}
+	return true
+}
 
 // planOne is the smallest page size and installment count.
 const (
@@ -38,11 +58,10 @@ func (a *App) openPlans() {
 				return false, nil
 			}
 			in, err := a.ext.Modules.Installed(ctx, module)
-			if err != nil || in == nil || !in.Enabled {
+			if err != nil || in == nil {
 				return false, nil
 			}
-			_, ok := in.Manifest.Provide(plansContract)
-			return ok, nil
+			return plansProvider(in), nil
 		},
 		PortalLink: func(_ context.Context, plan domain.ID, method bool) string {
 			path := domain.PortalPlanPath(plan)

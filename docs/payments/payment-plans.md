@@ -63,6 +63,8 @@ Each charge is keyed by its LawPay transaction id, so a charge is recorded once 
 
 A failed charge marks the installment `failed` and the plan `past_due`. The people in **Who hears about failed installments** get an in-app notice and an email. The payer gets an email with a link to `/portal/plans/{id}/method`, where they enter a new card or bank account; that changes the recurring charge's method and charges nothing.
 
+If LawPay's answer to a card or bank account change is unclear, the plan stays as it was: same status, same recurring charge, and the method on file is taken to be the old one. The payer is asked to contact the firm before trying again. The plan's history notes the change wasn't confirmed, and the people in **Who hears about failed installments** get a notice and an email saying the change may or may not have gone through and to check the recurring charge in LawPay. Togavsu doesn't try the change again.
+
 Togavsu never retries a charge. Staff can take one failed installment by phone (`/billing/plans/{id}/take?occurrence_id=`), which charges it once. When no installment is still failed, the plan goes back to `active`.
 
 ## Cancel and close
@@ -91,9 +93,20 @@ Plans post the CORE-41 events `payments.plan_offered`, `payments.plan_activated`
 
 Walls and roles are checked in the billing service. An agent or module token can offer, change, withdraw and cancel a plan, but authorizing, changing the method and taking an installment are refused for tokens: they happen only on the client's portal page or the staff phone page, with Hosted Fields. Payments recorded by a plan show `payment_plan_id`, `plan_applications` and `unapplied_cents` on `GET /api/v1/payments/{id}`.
 
+## Walls
+
+A plan on a walled matter is seen only by people on the wall, on every page, API call, MCP tool and module call. Its emails and links follow the same rule:
+
+- The payer has to be able to open the plan. On a walled matter that means an active client portal user for the payer's contact who is on the wall. Otherwise offering or changing the plan is refused, so no email or link names the matter.
+- If the wall changes later so the payer is outside it, the payer's emails carry no portal link.
+- Staff emails and notices about the plan go only to the attorney and admins on the wall. The extra missed-charge addresses are on no wall, so for a walled matter they get the email without the client or matter.
+- `GET /api/v1/portal/links?kind=plan` (CORE-42) applies the same checks: the caller must read the plan, walls applied, and the payer must be able to open it.
+
 ## Another processor (5.8)
 
-When **Payment processor** names a module, plans show only if that module provides `payment.plans.v1` (see `docs/modules/contracts/payment.plans.v1.md`). Without one, the Billing tab says "Payment plans need LawPay or a payment module that supports plans." No processor module is built in this batch, so the core's calls to a provider's operations aren't built yet: a plan on a module processor can be offered, and authorizing it is refused with a message saying to use LawPay.
+When **Payment processor** names a module, plans show only if that module meets the setup in `docs/modules/contracts/payment.plans.v1.md`: it's enabled, declares `payment_processor`, provides `payment.plans.v1` with `create_plan`, `update_method` and `cancel_plan`, and the admin approved its `contracts:provide` and `payments:write` scopes. Without one, the Billing tab says "Payment plans need LawPay or a payment module that supports plans." The contract covers plans only; `schedule_invoice` and `cancel_scheduled` are reserved names the core never calls.
+
+No processor module is built in this batch, so the core's side of the contract (sending the payer to the provider's page and taking its events) isn't built yet. A plan on a module processor can be offered. Its plan pages load no payment fields, and authorizing it is refused with a message saying to use LawPay.
 
 ## What's never stored
 

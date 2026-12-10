@@ -120,6 +120,10 @@ Togavsu checks LawPay for charged installments on the **Plan check interval** an
 
 When an installment fails, the plan becomes **Past due**. The people picked in **Who hears about failed installments** get a notice and an email, and the client gets an email with a link to change the card or bank account. Togavsu never retries a charge. Staff can click **Take this payment** on a failed installment to charge it once by phone.
 
+If LawPay doesn't clearly answer a client's card change, the plan stays as it was. The same people get a notice and an email saying the change may or may not have gone through. Check the recurring charge in LawPay. Togavsu doesn't try the change again.
+
+On a walled matter, the payer needs a client portal user on the wall before you can send a plan, so no email or link names the matter to anyone outside the wall. Plan emails to staff go only to people on the wall.
+
 Click **Cancel the plan** to stop the remaining charges. Closing a matter with a running plan shows a warning first, because LawPay keeps charging until the plan is cancelled.
 
 An agent with `payments:write` can offer a plan through the API or MCP. Only the client on the portal page, or staff on the phone page, can authorize one.
