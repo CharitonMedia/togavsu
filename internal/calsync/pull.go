@@ -239,12 +239,15 @@ func (e *Engine) applyRemote(ctx context.Context, lk linked, r Remote, win Windo
 	return e.outsideAdded(ctx, lk, r, res)
 }
 
-// who names the person a provider gives for a change.
+// who names the person a provider gives for a change, or says why it names no one.
 func who(r Remote) string {
-	if r.ChangedBy == "" {
-		return ""
+	switch {
+	case r.ChangedBy != "":
+		return " by " + r.ChangedBy
+	case r.ChangedByWhy != "":
+		return " (no email is shown because " + r.ChangedByWhy + ")"
 	}
-	return " by " + r.ChangedBy
+	return ""
 }
 
 // outsideAdded brings in an event that exists only outside (PRD 6.5 Events made

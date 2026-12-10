@@ -64,7 +64,7 @@ ponytail: since 2026-11-16 new assignments run Cursor's CLI in the lane job with
 3. `internal/practice/contact_hub.go` `MatterChoices` — the contact page and the new contact form suggest at most `api.max_page_size` (200 by default) open matters the user can write, newest opened first, and only to a user who may write contacts. Ceiling: an older matter is not in the suggestions; `MatchMatter` still finds it on submit when its full number or name is typed. Upgrade path: a search-as-you-type matter lookup behind the picker. Trigger: a firm reports a matter it cannot find in the picker, or the contact page's p95 passes 300 ms with the cap in place.
 4. `internal/practice/matter_picker.go` `PickerMatters`: every matter picker (billing, trust, calendar, Doc Tender, LawPay, migration and the practice pages) lists at most `api.max_page_size` (200 by default) matters the user can read, open matters first and then newest opened, and the pickable list also leaves out closed, archived and no-go matters. Ceiling: once a firm passes the cap, an older matter is not in the list, and the form takes its typed matter id instead. Upgrade path: a search-as-you-type matter lookup behind the pickers. Trigger: a firm reports a matter it cannot find in a picker, or an install's open matters near the cap.
 
-Debt count: 71.
+Debt count: 72.
 
 ## Integration ceilings
 
@@ -122,3 +122,7 @@ Recorded by the documents integration (phase 4).
 ## Core update 3 ceilings
 
 1. `internal/billing/bus.go` `InvoicesDueSoon`: the daily `invoices.due_soon` pass reads every invoice record and filters open ones due in the window in Go. Ceiling: linear in the number of invoices, once a day. Upgrade path: query `billing_records` by status and `due_on`. Trigger: the daily pass takes over a second.
+
+## Calendar sync ceilings
+
+1. `internal/calsync/google/googlefake/fake.go` `expand`: with no timeMax (an incremental list, or a list with no window) an open-ended recurring series lists at most 730 instances; Google's reference gives no stopping point for that case. Recurrence the fake can't expand (BYDAY, BYMONTHDAY, WKST, YEARLY, EXDATE, RDATE and the like) is refused on write rather than listed wrong. Ceiling: open-ended series past 730 instances without a window. Upgrade: match Google's own limit once it is measured. Trigger: a sync test needs an open-ended series listed without timeMax past 730 instances.

@@ -86,6 +86,10 @@ type Remote struct {
 	TogavsuID string
 	// Deleted is set for a cancelled or removed event in a change list.
 	Deleted bool
+	// ChangedByWhy says in plain words why ChangedBy is empty, worded to follow "no
+	// email is shown because", such as Google naming the person only on a Workspace
+	// connection that granted the audit log scope. The history line carries it.
+	ChangedByWhy string
 }
 
 // Changes is one page set of a change list: every event changed since the token, or
