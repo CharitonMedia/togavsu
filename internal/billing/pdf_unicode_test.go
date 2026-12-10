@@ -95,7 +95,7 @@ func TestInvoicePDFPrintsNamesOutsideLatin1(t *testing.T) {
 	matterName := "Παπαδόπουλος 王小明 Łukasz Wiśniewski 김민준"
 	m, _ := f.matter(matterName, "hourly", 0, 0)
 	rate, five := domain.Cents(250_00), 5
-	day, desc := "2026-11-17", "Konferencja z klientem; 与客户会面; Συνάντηση; José Núñez"
+	day, desc := "2026-11-17", "Konferencja z klientem; 与客户会面; Συνάντηση; José Núñez; 雷\uF949"
 	if _, err := f.svc.CreateTime(f.ctx, f.attorney, TimeInput{MatterID: &m.ID, WorkedOn: &day, Increments: &five,
 		Description: &desc, ActivityTypeID: &f.activity, RateCents: &rate}); err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestInvoicePDFPrintsNamesOutsideLatin1(t *testing.T) {
 	if strings.Contains(text, "?") {
 		t.Fatalf("a character printed as ?:\n%s", text)
 	}
-	for _, want := range []string{"/Subtype /Type0", "/Encoding /Identity-H", "/Subtype /CIDFontType2", "/CIDToGIDMap /Identity",
+	for _, want := range []string{"/Subtype /Type0", "/Encoding /Identity-H", "/Subtype /CIDFontType2", "/CIDToGIDMap ",
 		"+NotoSans-Regular", "+NotoSans-Bold", "+NotoSansSC-Regular", "+NotoSansKR-Regular", "/FontFile2 "} {
 		if !bytes.Contains(pdf, []byte(want)) {
 			t.Fatalf("pdf lacks %q", want)

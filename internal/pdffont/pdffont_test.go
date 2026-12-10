@@ -2,6 +2,8 @@ package pdffont
 
 import (
 	"bytes"
+	"compress/zlib"
+	"io"
 	"strings"
 	"testing"
 )
@@ -42,9 +44,6 @@ func TestSplit(t *testing.T) {
 		runs[2].Font.Name != "NotoSansSC-Regular" || string(runs[2].Runes) != "王小" || runs[3].Text != "?!" {
 		t.Fatalf("runs: %+v", runs)
 	}
-	if h := runs[2].Hex(); len(h) != 2+8 || h[0] != '<' {
-		t.Fatalf("hex %q", h)
-	}
 }
 
 // A subset keeps glyph ids, keeps the outlines it uses and empties the rest, and parses
@@ -84,45 +83,80 @@ func parseNoCmap(b []byte) (*Font, error) {
 	return f, f.readLoca(long == 1)
 }
 
-// Objects writes a Type 0 font per embedded font with its widths, descriptor, font file and
-// a ToUnicode map that reads each glyph back as its character, including characters outside
-// the Basic Multilingual Plane.
+// Objects writes a Type 0 font per embedded font with its widths, descriptor, font file, a
+// ToUnicode map that reads each code back as its character, including characters outside
+// the Basic Multilingual Plane, and a CIDToGIDMap from codes to glyphs.
 func TestObjects(t *testing.T) {
 	var s Set
-	if res := s.Use(Split("Ωμέγα", false)[0]); res != "E1" {
-		t.Fatalf("first font is %s", res)
+	if res, codes := s.Use(Split("Ωμέγα", false)[0]); res != "E1" || codes != "<00010002000300040005>" {
+		t.Fatalf("first font is %s %s", res, codes)
 	}
-	if res := s.Use(Split("王", true)[0]); res != "E2" {
-		t.Fatalf("second font is %s", res)
+	if res, codes := s.Use(Split("王", true)[0]); res != "E2" || codes != "<0001>" {
+		t.Fatalf("second font is %s %s", res, codes)
 	}
-	if res := s.Use(Split("α", false)[0]); res != "E1" {
-		t.Fatalf("same font again is %s", res)
+	if res, codes := s.Use(Split("αΩ", false)[0]); res != "E1" || codes != "<00050001>" {
+		t.Fatalf("same font again is %s %s", res, codes)
 	}
 	objs, res, err := s.Objects(20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(objs) != 2*ObjectsPerFont || res != "/E1 20 0 R /E2 25 0 R" {
+	if len(objs) != 2*ObjectsPerFont || res != "/E1 20 0 R /E2 26 0 R" {
 		t.Fatalf("%d objects, resources %q", len(objs), res)
 	}
 	if !strings.Contains(objs[0].Dict, "/DescendantFonts [21 0 R] /ToUnicode 24 0 R") || !strings.Contains(objs[2].Dict, "/FontFile2 23 0 R") ||
-		!strings.Contains(objs[1].Dict, "/W [") || objs[3].Stream == nil || !strings.Contains(objs[3].Dict, "/FlateDecode") {
+		!strings.Contains(objs[1].Dict, "/CIDToGIDMap 25 0 R") || !strings.Contains(objs[1].Dict, "/W [1 [") ||
+		objs[3].Stream == nil || !strings.Contains(objs[3].Dict, "/FlateDecode") {
 		t.Fatalf("font objects: %+v", objs[:3])
 	}
-	g, _ := sansRegular().Glyph('Ω')
-	if want := "<" + hex4(g) + "> <03A9>"; !strings.Contains(string(objs[4].Stream), want) {
+	if want := "<0001> <03A9>"; !strings.Contains(string(objs[4].Stream), want) {
 		t.Fatalf("ToUnicode lacks %s:\n%s", want, objs[4].Stream)
 	}
-	if !strings.HasPrefix(objs[5].Dict, "<< /Type /Font /Subtype /Type0 /BaseFont /") || !strings.Contains(objs[5].Dict, "+NotoSansSC-Regular") {
-		t.Fatalf("second font: %s", objs[5].Dict)
+	g, _ := sansRegular().Glyph('Ω')
+	if m := inflate(t, objs[5].Stream); len(m) != 2*6 || m[0] != 0 || m[1] != 0 || uint16(m[2])<<8|uint16(m[3]) != g {
+		t.Fatalf("CIDToGIDMap % X; Ω is glyph %d", m, g)
 	}
-	tu := toUnicode([]uint16{7}, map[uint16]rune{7: '\U00020000'})
-	if !bytes.Contains(tu, []byte("<0007> <D840DC00>")) {
+	if !strings.HasPrefix(objs[6].Dict, "<< /Type /Font /Subtype /Type0 /BaseFont /") || !strings.Contains(objs[6].Dict, "+NotoSansSC-Regular") {
+		t.Fatalf("second font: %s", objs[6].Dict)
+	}
+	tu := toUnicode([]rune{'\U00020000'})
+	if !bytes.Contains(tu, []byte("<0001> <D840DC00>")) {
 		t.Fatalf("surrogate pair: %s", tu)
 	}
 }
 
-func hex4(g uint16) string {
-	const digits = "0123456789ABCDEF"
-	return string([]byte{digits[g>>12], digits[g>>8&15], digits[g>>4&15], digits[g&15]})
+// Two characters that share a glyph keep separate codes, so each reads back as written.
+func TestSharedGlyphKeepsBothCharacters(t *testing.T) {
+	a, _ := chinese().Glyph('\u96F7')
+	b, _ := chinese().Glyph('\uF949')
+	if a == 0 || a != b {
+		t.Skipf("the font gives U+96F7 glyph %d and U+F949 glyph %d", a, b)
+	}
+	var s Set
+	if _, codes := s.Use(Split("\u96F7\uF949\u96F7", false)[0]); codes != "<000100020001>" {
+		t.Fatalf("codes %s", codes)
+	}
+	objs, _, err := s.Objects(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tu := string(objs[4].Stream); !strings.Contains(tu, "<0001> <96F7>") || !strings.Contains(tu, "<0002> <F949>") {
+		t.Fatalf("ToUnicode:\n%s", tu)
+	}
+	if m := inflate(t, objs[5].Stream); len(m) != 6 || m[2] != m[4] || m[3] != m[5] {
+		t.Fatalf("CIDToGIDMap % X", m)
+	}
+}
+
+func inflate(t *testing.T, z []byte) []byte {
+	t.Helper()
+	r, err := zlib.NewReader(bytes.NewReader(z))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

@@ -140,30 +140,26 @@ func (r Run) Width() int {
 	return w
 }
 
-// Hex is the run's glyph ids as a PDF hex string for Identity-H, e.g. <0041002A>.
-func (r Run) Hex() string {
-	var b strings.Builder
-	b.WriteByte('<')
-	for _, g := range r.Glyphs {
-		fmt.Fprintf(&b, "%04X", g)
-	}
-	b.WriteByte('>')
-	return b.String()
-}
-
-// Set records the embedded fonts and glyphs one PDF draws, and writes their PDF objects.
+// Set records the embedded fonts and characters one PDF draws, and writes their PDF objects.
+// Each character gets its own code in its font, numbered from 1 in the order the document
+// first draws it, and the font's CIDToGIDMap points each code at its glyph. Two characters
+// that share a glyph (a CJK compatibility ideograph and its unified twin) so keep separate
+// codes, and copying or searching the PDF gives back the character that was written.
 type Set struct {
 	uses []*use
 }
 
 type use struct {
-	font   *Font
-	glyphs map[uint16]rune
+	font  *Font
+	codes map[rune]uint16
+	runes []rune   // runes[c-1] is the character of code c
+	gids  []uint16 // gids[c-1] is the glyph of code c
 }
 
-// Use records the run's glyphs and returns the font's resource name in the PDF: E1 for the
-// first embedded font the document uses, E2 for the next, and so on.
-func (s *Set) Use(r Run) string {
+// Use records the run's characters and returns the font's resource name in the PDF (E1 for
+// the first embedded font the document uses, E2 for the next, and so on) and the run as a
+// PDF hex string of codes for Identity-H, e.g. <00010002>.
+func (s *Set) Use(r Run) (string, string) {
 	var u *use
 	i := 0
 	for i = range s.uses {
@@ -173,16 +169,24 @@ func (s *Set) Use(r Run) string {
 		}
 	}
 	if u == nil {
-		u = &use{font: r.Font, glyphs: map[uint16]rune{}}
+		u = &use{font: r.Font, codes: map[rune]uint16{}}
 		s.uses = append(s.uses, u)
 		i = len(s.uses) - 1
 	}
+	var b strings.Builder
+	b.WriteByte('<')
 	for j, g := range r.Glyphs {
-		if _, ok := u.glyphs[g]; !ok {
-			u.glyphs[g] = r.Runes[j]
+		c, ok := u.codes[r.Runes[j]]
+		if !ok {
+			u.runes = append(u.runes, r.Runes[j])
+			u.gids = append(u.gids, g)
+			c = uint16(len(u.runes))
+			u.codes[r.Runes[j]] = c
 		}
+		fmt.Fprintf(&b, "%04X", c)
 	}
-	return fmt.Sprintf("E%d", i+1)
+	b.WriteByte('>')
+	return fmt.Sprintf("E%d", i+1), b.String()
 }
 
 // Object is one PDF object: a dictionary or other value, or a stream when Stream is set (Dict
@@ -193,37 +197,47 @@ type Object struct {
 }
 
 // ObjectsPerFont is how many objects Objects writes for each font.
-const ObjectsPerFont = 5
+const ObjectsPerFont = 6
 
 // Objects returns the PDF objects of every font the set used, numbered from first, and the
 // font resource entries that name them (e.g. "/E1 12 0 R"). Each font is a Type 0 font, its
-// CIDFontType2 descendant with widths, a font descriptor, the subset font file and a
-// ToUnicode map, in that order.
+// CIDFontType2 descendant with widths, a font descriptor, the subset font file, a
+// ToUnicode map and the CIDToGIDMap, in that order.
 func (s *Set) Objects(first int) ([]Object, string, error) {
 	var objs []Object
 	var res []string
 	for i, u := range s.uses {
 		n := first + ObjectsPerFont*i
 		f := u.font
-		gids := make([]uint16, 0, len(u.glyphs))
 		used := map[uint16]bool{}
-		for g := range u.glyphs {
-			gids = append(gids, g)
-			used[g] = true
+		gids := make([]uint16, 0, len(u.gids))
+		for _, g := range u.gids {
+			if !used[g] {
+				used[g] = true
+				gids = append(gids, g)
+			}
 		}
 		sort.Slice(gids, func(a, b int) bool { return gids[a] < gids[b] })
 		name := tag(f.Name, gids) + "+" + f.Name
 		var w strings.Builder
-		for _, g := range gids {
-			fmt.Fprintf(&w, "%d [%d] ", g, f.Width(g))
+		w.WriteString("1 [")
+		// cidMap is the CIDToGIDMap: two bytes per code, code 0 to .notdef.
+		cidMap := make([]byte, 2, 2+2*len(u.gids))
+		for c, g := range u.gids {
+			if c > 0 {
+				w.WriteByte(' ')
+			}
+			fmt.Fprintf(&w, "%d", f.Width(g))
+			cidMap = append(cidMap, byte(g>>8), byte(g))
 		}
-		var file bytes.Buffer
-		zw := zlib.NewWriter(&file)
+		w.WriteString("]")
 		sub := f.Subset(used)
-		if _, err := zw.Write(sub); err != nil {
+		file, err := deflate(sub)
+		if err != nil {
 			return nil, "", err
 		}
-		if err := zw.Close(); err != nil {
+		cidMapZ, err := deflate(cidMap)
+		if err != nil {
 			return nil, "", err
 		}
 		flags, stem := 32, 80
@@ -233,12 +247,13 @@ func (s *Set) Objects(first int) ([]Object, string, error) {
 		objs = append(objs,
 			Object{Dict: fmt.Sprintf("<< /Type /Font /Subtype /Type0 /BaseFont /%s /Encoding /Identity-H /DescendantFonts [%d 0 R] /ToUnicode %d 0 R >>",
 				name, n+1, n+4)},
-			Object{Dict: fmt.Sprintf("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /%s /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor %d 0 R /CIDToGIDMap /Identity /DW 1000 /W [%s] >>",
-				name, n+2, strings.TrimSpace(w.String()))},
+			Object{Dict: fmt.Sprintf("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /%s /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor %d 0 R /CIDToGIDMap %d 0 R /DW 1000 /W [%s] >>",
+				name, n+2, n+5, w.String())},
 			Object{Dict: fmt.Sprintf("<< /Type /FontDescriptor /FontName /%s /Flags %d /FontBBox [%d %d %d %d] /ItalicAngle 0 /Ascent %d /Descent %d /CapHeight %d /StemV %d /FontFile2 %d 0 R >>",
 				name, flags, f.bbox[0], f.bbox[1], f.bbox[2], f.bbox[3], f.ascent, f.descent, f.capHeight, stem, n+3)},
-			Object{Dict: fmt.Sprintf("/Filter /FlateDecode /Length1 %d", len(sub)), Stream: file.Bytes()},
-			Object{Dict: "", Stream: toUnicode(gids, u.glyphs)},
+			Object{Dict: fmt.Sprintf("/Filter /FlateDecode /Length1 %d", len(sub)), Stream: file},
+			Object{Dict: "", Stream: toUnicode(u.runes)},
+			Object{Dict: "/Filter /FlateDecode", Stream: cidMapZ},
 		)
 		res = append(res, fmt.Sprintf("/E%d %d 0 R", i+1, n))
 	}
@@ -261,20 +276,33 @@ func tag(name string, gids []uint16) string {
 	return string(b)
 }
 
-// toUnicode is the CMap that maps each glyph id back to its character, so text copied or
-// searched in the PDF reads as written.
-func toUnicode(gids []uint16, runes map[uint16]rune) []byte {
+// deflate is data compressed for a /FlateDecode stream.
+func deflate(data []byte) ([]byte, error) {
+	var b bytes.Buffer
+	zw := zlib.NewWriter(&b)
+	if _, err := zw.Write(data); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+// toUnicode is the CMap that maps each code back to its character, so text copied or
+// searched in the PDF reads as written. runes[c-1] is the character of code c.
+func toUnicode(runes []rune) []byte {
 	var b bytes.Buffer
 	b.WriteString("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n" +
 		"/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n" +
 		"/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n" +
 		"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
-	for start := 0; start < len(gids); start += 100 {
-		end := min(start+100, len(gids))
+	for start := 0; start < len(runes); start += 100 {
+		end := min(start+100, len(runes))
 		fmt.Fprintf(&b, "%d beginbfchar\n", end-start)
-		for _, g := range gids[start:end] {
-			fmt.Fprintf(&b, "<%04X> <", g)
-			for _, u := range utf16.Encode([]rune{runes[g]}) {
+		for c := start; c < end; c++ {
+			fmt.Fprintf(&b, "<%04X> <", c+1)
+			for _, u := range utf16.Encode([]rune{runes[c]}) {
 				fmt.Fprintf(&b, "%04X", u)
 			}
 			b.WriteString(">\n")

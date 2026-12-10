@@ -498,12 +498,12 @@ func (p *pdfPage) text(x, y float64, f pdfFont, size float64, c rgb, s string) {
 			fmt.Fprintf(&p.buf, " /F%d %.1f Tf (%s) Tj", int(f)+1, size, latin1(r.Text))
 			continue
 		}
-		res := p.doc.fonts.Use(r)
+		res, codes := p.doc.fonts.Use(r)
 		if r.FakeBold {
-			fmt.Fprintf(&p.buf, " %.3f %.3f %.3f RG %.3f w 2 Tr /%s %.1f Tf %s Tj 0 Tr", c.r, c.g, c.b, size*0.03, res, size, r.Hex())
+			fmt.Fprintf(&p.buf, " %.3f %.3f %.3f RG %.3f w 2 Tr /%s %.1f Tf %s Tj 0 Tr", c.r, c.g, c.b, size*0.03, res, size, codes)
 			continue
 		}
-		fmt.Fprintf(&p.buf, " /%s %.1f Tf %s Tj", res, size, r.Hex())
+		fmt.Fprintf(&p.buf, " /%s %.1f Tf %s Tj", res, size, codes)
 	}
 	p.buf.WriteString(" ET\n")
 }
