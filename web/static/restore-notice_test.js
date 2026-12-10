@@ -291,6 +291,11 @@ test("a failed poll after scheduled shows the overlay", async () => {
   r = () => ({ status: 504, body: null });
   await p.advance(10000);
   assert.ok(p.overlay(), "504 after scheduled opens the overlay");
+  r = scheduledServer(600000);
+  await p.advance(5000);
+  assert.strictEqual(p.overlay(), null, "the core answering scheduled with time left takes the box away");
+  assert.ok(!p.doc.dispatch("submit").defaultPrevented, "saves work again during the countdown");
+  assert.ok(!p.doc.dispatch("htmx:beforeRequest").defaultPrevented, "htmx requests go again");
 });
 
 test("a failed poll with nothing scheduled shows nothing", async () => {

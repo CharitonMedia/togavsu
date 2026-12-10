@@ -10,7 +10,7 @@
 
   var URL_NOTICE = "/api/v1/restore-notice";
   var CLOSED_KEY = "togavsu.restoreNoticeClosed";
-  var EVERY = 30000, SCHEDULED_EVERY = 10000, DOWN_EVERY = 5000, URGENT = 60;
+  var EVERY = 30000, SCHEDULED_EVERY = 10000, DOWN_EVERY = 5000, URGENT = 60, EARLY_GRACE = 5;
 
   var pollTimer = null;
   var tickTimer = null;
@@ -270,6 +270,9 @@
       return r.json().then(function (n) {
         var live = n && (n.state === "scheduled" || n.state === "running");
         if (overlay && overlayMode === "running" && !live) showBack();
+        // A failed poll during the countdown opened the box early. When the core
+        // answers again with time left, take the box away so people can save.
+        if (overlay && overlayMode === "running" && n && n.state === "scheduled" && n.seconds_left > EARLY_GRACE) closeOverlay();
         render(n);
       });
     }, function () { down(); }).then(function () { schedule(nextDelay()); }, function () { schedule(nextDelay()); });
