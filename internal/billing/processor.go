@@ -113,7 +113,7 @@ type ProcessorInit struct {
 	SecretHash             string       `json:"secret_hash"`
 	AuthorizedBy           domain.ID    `json:"authorized_by"`
 	// Autopay is set when the client ticked the autopay box for this payment.
-	Autopay *ProcessorAutopay `json:"autopay,omitempty"`
+	Autopay *ProcessorAutopay `json:"autopay_request,omitempty"`
 }
 
 // processorFields are the payment fields a processor sets on its granted calls.

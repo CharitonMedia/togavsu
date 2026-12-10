@@ -517,7 +517,7 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 	if event != EventModulePlanPaid && event != EventModulePlanFailed {
 		return domain.Invalid("event", "use plan.occurrence_paid or plan.occurrence_failed")
 	}
-	if optString(in.AutopayID) == "" || optString(in.InvoiceID) == "" || optString(in.ScheduledID) == "" || in.ProviderOccurrenceID == "" || in.DueOn == "" || in.AmountCents <= 0 {
+	if optString(in.AutopayID) == "" || optString(in.InvoiceID) == "" || optString(in.ScheduledID) == "" || in.ProviderOccurrenceID == "" || in.DueOn == "" || in.AmountCents <= int64(planZero) {
 		return domain.Invalid("data", "an autopay occurrence needs autopay_id, invoice_id, scheduled_id, provider_occurrence_id, due_on and amount_cents over zero")
 	}
 	if optString(in.PlanID) != "" || optString(in.RecurringID) != "" {
@@ -531,7 +531,7 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 	if err := s.apConn(ctx).QueryRowContext(ctx, `SELECT COUNT(*) FROM invoice_autopay_module_events WHERE module_id = $1 AND event_id = $2`, module, eventID).Scan(&seen); err != nil {
 		return err
 	}
-	if seen > 0 {
+	if seen > planZero {
 		return nil
 	}
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
@@ -568,7 +568,7 @@ ON CONFLICT (module_id, event_id) DO NOTHING`, module, eventID, event, string(c.
 		if err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if n, err := res.RowsAffected(); err != nil || n == int64(planZero) {
 			if err == nil {
 				err = errEventRepeat
 			}
