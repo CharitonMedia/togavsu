@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -613,9 +614,12 @@ func TestAutopayNotOfferedWithAProcessorModule(t *testing.T) {
 		t.Fatalf("schedule calls before the switch %v", g.RecurringCalls)
 	}
 
+	// The module provides payment.plans.v1 and even declares paths under the reserved
+	// autopay names; the core must still never call them.
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
-	x.rt.Handle("pay-proc", &processorInbox{})
-	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extProcessorManifest))); problem != "" {
+	proc := &recordingProcessor{}
+	x.rt.Handle("pay-proc", proc)
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(autopayProviderManifest))); problem != "" {
 		t.Fatalf("install pay-proc: %s", problem)
 	}
 	x.approveOnTab("pay-proc")
@@ -656,6 +660,52 @@ func TestAutopayNotOfferedWithAProcessorModule(t *testing.T) {
 	if f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid' AND payment_id <> ''`, charge) != 1 {
 		t.Fatal("paid charge not recorded after the switch")
 	}
+	if got := proc.reserved(); len(got) != 0 {
+		t.Fatalf("the core called the module's reserved autopay operations: %v", got)
+	}
+}
+
+// autopayProviderManifest is the processor module from extProcessorManifest as a
+// payment.plans.v1 provider that also declares paths under the reserved autopay names.
+var autopayProviderManifest = strings.Replace(extProcessorManifest, "  - scope: events:read\n",
+	"  - scope: events:read\n  - scope: contracts:provide\n", 1) + `provides:
+  - contract: payment.plans.v1
+    operations:
+      - name: create_plan
+        path: /contracts/create_plan
+      - name: update_method
+        path: /contracts/update_method
+      - name: cancel_plan
+        path: /contracts/cancel_plan
+      - name: schedule_invoice
+        path: /contracts/schedule_invoice
+      - name: cancel_scheduled
+        path: /contracts/cancel_scheduled
+`
+
+// recordingProcessor answers every request to the processor module with 204 and keeps
+// any that names a reserved autopay operation by path or contract header.
+type recordingProcessor struct {
+	mu  sync.Mutex
+	hit []string
+}
+
+func (p *recordingProcessor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	op := r.Header.Get("X-Togavsu-Contract-Operation")
+	for _, name := range []string{"schedule_invoice", "cancel_scheduled"} {
+		if op == name || strings.Contains(r.URL.Path, name) {
+			p.mu.Lock()
+			p.hit = append(p.hit, r.Method+" "+r.URL.Path+" "+op)
+			p.mu.Unlock()
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (p *recordingProcessor) reserved() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.hit...)
 }
 
 // TestAutopayEmailsKeepTheWall: on a walled matter the autopay emails name the matter
