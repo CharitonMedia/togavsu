@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -62,6 +63,7 @@ const (
 func (a *App) portalSignaturePage(w http.ResponseWriter, r *http.Request) {
 	p, err := a.principal(r)
 	if err != nil {
+		rememberSigning(w, r)
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
@@ -140,6 +142,47 @@ func (a *App) portalSignaturePage(w http.ResponseWriter, r *http.Request) {
 	}
 	q := url.Values{signingIDColumn: {string(id)}}
 	http.Redirect(w, r, "/portal/"+signingModule+"/"+signingTab+"?"+q.Encode(), http.StatusSeeOther)
+}
+
+// signingReturnCookie holds the signing address a signed-out client opened, so that
+// sign-in, a two-factor step and the required password change bring them back to it
+// rather than to the portal home. It only ever holds a /portal/signatures/{id} path.
+const signingReturnCookie = "togavsu_signing_return"
+
+// rememberSigning keeps r's signing address for after sign-in, for 30 minutes.
+func rememberSigning(w http.ResponseWriter, r *http.Request) {
+	if !signingReturnPath(r.URL.Path) {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: signingReturnCookie, Value: r.URL.Path, Path: "/", MaxAge: 1800,
+		HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteLaxMode})
+}
+
+// signingReturn is where a signed-in client goes instead of fallback: the signing
+// address kept by rememberSigning, once, when there is one and fallback is the portal
+// home. Anything else is left alone, so a temporary password still goes to the
+// security page first and the signing address waits for the change.
+func signingReturn(w http.ResponseWriter, r *http.Request, fallback string) string {
+	c, err := r.Cookie(signingReturnCookie)
+	if err != nil || fallback != "/portal" {
+		return fallback
+	}
+	http.SetCookie(w, &http.Cookie{Name: signingReturnCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteLaxMode})
+	if !signingReturnPath(c.Value) {
+		return fallback
+	}
+	return c.Value
+}
+
+// signingReturnPath reports a local signing address: /portal/signatures/ and an id.
+func signingReturnPath(path string) bool {
+	id, ok := strings.CutPrefix(path, "/portal/signatures/")
+	if !ok {
+		return false
+	}
+	_, err := domain.ParseID(id)
+	return err == nil
 }
 
 // expired reports a view's expires_at (unix seconds or null) at or before now.

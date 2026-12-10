@@ -278,12 +278,25 @@ func (s *Service) allowed(ctx context.Context, p domain.Principal, record string
 		}
 		rows.Close()
 	}
+	flags, err := s.fileFlags(ctx, record, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := map[domain.ID]domain.Decision{}
 	for _, id := range ids {
 		if _, known := matters[id]; rr.matter != "" && !known {
 			continue
 		}
-		dec, err := s.policy().Authorize(ctx, p, domain.ResourceRef{Resource: rr.res, Action: domain.ActionRead, ID: id, MatterID: matters[id], SharedWithClient: true})
+		ref := domain.ResourceRef{Resource: rr.res, Action: domain.ActionRead, ID: id, MatterID: matters[id], SharedWithClient: true}
+		if f, ok := flags[id]; ok {
+			// A file keeps its own attorney-only and client-sharing flags, as the files
+			// service reads them, so a view row keyed to a file the firm unshared or
+			// marked attorney-only is hidden from whoever that hides the file from.
+			ref.AttorneyOnly, ref.SharedWithClient = f.attorneyOnly, f.shared
+		} else if record == "file" {
+			continue
+		}
+		dec, err := s.policy().Authorize(ctx, p, ref)
 		if err != nil {
 			return nil, err
 		}
@@ -309,6 +322,36 @@ func (s *Service) allowed(ctx context.Context, p domain.Principal, record string
 		return s.contactWalls(ctx, p, out)
 	}
 	return out, nil
+}
+
+type fileFlag struct{ attorneyOnly, shared bool }
+
+// fileFlags reads core.files' attorney-only and client-sharing flags for file record
+// ids; other records have none.
+func (s *Service) fileFlags(ctx context.Context, record string, ids []domain.ID) (map[domain.ID]fileFlag, error) {
+	out := map[domain.ID]fileFlag{}
+	if record != "file" || len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	marks := make([]string, len(ids))
+	for i, id := range ids {
+		args[i], marks[i] = string(id), fmt.Sprintf("$%d", i+1)
+	}
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, attorney_only, shared_with_client FROM core.files WHERE id IN (`+strings.Join(marks, ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var ao, sh int
+		if err := rows.Scan(&id, &ao, &sh); err != nil {
+			return nil, err
+		}
+		out[domain.ID(id)] = fileFlag{attorneyOnly: ao == 1, shared: sh == 1}
+	}
+	return out, rows.Err()
 }
 
 // ContactReader is the core contact service: GetContact fails for a contact p may not

@@ -75,6 +75,12 @@ func sigPortalClient(t *testing.T, x *ext, grantor *client, contact, email, link
 	userID := str(t, grant.json, "user_id")
 	pw := str(t, grantor.must(http.StatusOK, "POST", "/api/v1/client-access/"+userID+"/temporary-password", nil).json, "temporary_password")
 	portal := newClient(t, x.srv.URL)
+	if link != "" {
+		// Opened signed out, the link goes to sign-in and is kept for afterwards.
+		if r := portal.raw("GET", link, nil); r.code != http.StatusSeeOther || r.loc != "/login" {
+			t.Fatalf("signing link signed out: %d location=%q", r.code, r.loc)
+		}
+	}
 	login := portal.must(http.StatusOK, "POST", "/api/v1/auth/login", map[string]string{"email": email, "password": pw})
 	if str(t, login.json, "status") != "authenticated" {
 		t.Fatalf("temporary password sign-in: %s", login.body)
@@ -86,10 +92,29 @@ func sigPortalClient(t *testing.T, x *ext, grantor *client, contact, email, link
 		}
 	}
 	next := "synthetic-portal-" + userID[:8]
+	after := "/portal"
+	if link != "" {
+		after = link
+	}
+	// The required password change goes on to the signing link the client opened.
 	if r := portal.do("POST", "/portal/security", url.Values{
 		"csrf": {portal.csrf}, "current_password": {pw}, "new_password": {next}, "confirm_password": {next},
-	}); r.code != http.StatusSeeOther {
-		t.Fatalf("password change: %d %s", r.code, r.body)
+	}); r.code != http.StatusSeeOther || r.loc != after {
+		t.Fatalf("password change: %d location=%q want %q %s", r.code, r.loc, after, r.body)
+	}
+	if link != "" {
+		// A later browser that opens the link signed out and signs in on the form lands
+		// back on the link, once; the next sign-in goes to the portal home.
+		b := newClient(t, x.srv.URL)
+		if r := b.raw("GET", link, nil); r.code != http.StatusSeeOther || r.loc != "/login" {
+			t.Fatalf("signing link signed out again: %d location=%q", r.code, r.loc)
+		}
+		if r := b.do("POST", "/login", url.Values{"email": {email}, "password": {next}}); r.code != http.StatusSeeOther || r.loc != link {
+			t.Fatalf("sign-in from the signing link: %d location=%q want %q", r.code, r.loc, link)
+		}
+		if r := b.do("POST", "/login", url.Values{"email": {email}, "password": {next}}); r.code != http.StatusSeeOther || r.loc != "/portal" {
+			t.Fatalf("second sign-in: %d location=%q", r.code, r.loc)
+		}
 	}
 	return wrapClient(testkit.SignIn(t, x.srv.URL, email, next))
 }
@@ -122,9 +147,16 @@ func TestCORE42SignatureLink(t *testing.T) {
 	openFile := str(t, x.upload(x.staff, open, "engagement.pdf", "application/pdf", []byte("%PDF-1.4 engagement"), nil), "id")
 	otherFile := str(t, x.upload(x.staff, other, "release.pdf", "application/pdf", []byte("%PDF-1.4 release"), nil), "id")
 	walledFile := str(t, x.upload(x.atty, walled, "walled.pdf", "application/pdf", []byte("%PDF-1.4 walled"), nil), "id")
+	// The signing module files the copy the client signs as shared with the client.
+	x.staff.must(http.StatusOK, "PATCH", "/api/v1/files/"+openFile, map[string]any{"shared_with_client": true})
+	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+walledFile, map[string]any{"shared_with_client": true})
+	unsharedFile := str(t, x.upload(x.staff, open, "unshared.pdf", "application/pdf", []byte("%PDF-1.4 unshared"), nil), "id")
+	attyFile := str(t, x.upload(x.atty, open, "attorney.pdf", "application/pdf", []byte("%PDF-1.4 attorney only"), nil), "id")
+	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+attyFile, map[string]any{"shared_with_client": true})
+	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+attyFile, map[string]any{"attorney_only": true})
 
 	ids := map[string]string{}
-	for _, k := range []string{"open", "signed", "completed", "declined", "void", "expired", "walled", "unknown"} {
+	for _, k := range []string{"open", "signed", "completed", "declined", "void", "expired", "walled", "unknown", "unshared", "attorney"} {
 		id, err := domain.NewID()
 		if err != nil {
 			t.Fatal(err)
@@ -174,6 +206,8 @@ func TestCORE42SignatureLink(t *testing.T) {
 	slot(ids["void"], openFile, open, avery, "void", nil)
 	slot(ids["expired"], openFile, open, avery, "awaiting_client", now-3600)
 	slot(ids["walled"], walledFile, walled, walledClient, "awaiting_client", nil)
+	slot(ids["unshared"], unsharedFile, open, avery, "awaiting_client", nil)
+	slot(ids["attorney"], attyFile, open, avery, "awaiting_client", nil)
 	_ = otherFile
 
 	// A module holding invoices:read gets the address; staff get the same one.
@@ -204,6 +238,12 @@ func TestCORE42SignatureLink(t *testing.T) {
 		}
 	}
 	x.atty.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["walled"], nil)
+	// A request on a file the firm hasn't shared with the client, or marked attorney-only,
+	// follows the file: staff get no link for the attorney-only one, the attorney does.
+	if r := x.staff.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["attorney"], nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
+		t.Errorf("attorney-only file's request link for staff: %d %s", r.code, r.body)
+	}
+	x.atty.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["attorney"], nil)
 	if r := asModule.do("GET", "/api/v1/portal/links?kind=signature&id=not-an-id", nil); r.code != http.StatusBadRequest && r.code != http.StatusUnprocessableEntity {
 		t.Errorf("bad signature id: %d %s", r.code, r.body)
 	}
@@ -260,7 +300,7 @@ func TestCORE42SignatureLink(t *testing.T) {
 		}
 	}
 	// A request the client isn't a signer on, and one they can't see.
-	for _, k := range []string{"walled", "unknown"} {
+	for _, k := range []string{"walled", "unknown", "unshared", "attorney"} {
 		if got := averyClient.raw("GET", pathOf(k), nil); got.code != http.StatusNotFound || !strings.Contains(got.body, "for your account") {
 			t.Errorf("%s request for Avery Sample: %d location=%q %s", k, got.code, got.loc, got.body)
 		}
@@ -284,6 +324,13 @@ func TestCORE42SignatureLink(t *testing.T) {
 	if got := x.staff.raw("GET", path, nil); got.code != http.StatusNotFound || got.loc != "" || !strings.Contains(got.body, "for clients") {
 		t.Errorf("staff on the signing page: %d location=%q %s", got.code, got.loc, got.body)
 	}
+
+	// Once the firm stops sharing the file, the open request's link stops working too.
+	x.staff.must(http.StatusOK, "PATCH", "/api/v1/files/"+openFile, map[string]any{"shared_with_client": false})
+	if got := averyClient.raw("GET", path, nil); got.code != http.StatusNotFound || got.loc != "" || !strings.Contains(got.body, "for your account") {
+		t.Errorf("open request after the file was unshared: %d location=%q %s", got.code, got.loc, got.body)
+	}
+	x.staff.must(http.StatusOK, "PATCH", "/api/v1/files/"+openFile, map[string]any{"shared_with_client": true})
 
 	// With the signing module off, the page and the API say so.
 	x.admin.must(http.StatusOK, "POST", "/api/v1/modules/lawpay-docuseal/disable", nil)
