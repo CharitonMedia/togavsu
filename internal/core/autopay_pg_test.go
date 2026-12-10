@@ -594,12 +594,13 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 }
 
 // TestAutopayNotOfferedWithAProcessorModule: with a processor module that doesn't provide
-// payment.plans.v1, the pay page offers no autopay, the API refuses it before anything is
-// authorized or charged, nothing new is scheduled and no over-limit email goes out.
-// Charges LawPay already holds still follow their invoices and are recorded when they
-// run. (Batch 3's final payment.plans.v1 adds schedule_invoice and cancel_scheduled, so a
-// module that provides it with its setup does get autopay; pkg/modulekit/coretest's
-// autopay module tests cover that.)
+// payment.plans.v1, the pay page offers no autopay and the API refuses it before anything
+// is authorized or charged. An autopay recorded with built-in LawPay stays with LawPay
+// (payment.plans.v1, "When the setting changes"): new invoices are still scheduled there,
+// over-limit emails still go out, a changed invoice's charge is moved, and a charge that
+// runs is recorded. The module is never called for autopay. (A module that provides
+// payment.plans.v1 with its setup does get autopay; pkg/modulekit/coretest's autopay
+// module tests cover that.)
 func TestAutopayNotOfferedWithAProcessorModule(t *testing.T) {
 	g := fake.NewLawPay()
 	x := newExt(t, func(c *Config) { c.LawPayGateway = func(string, string) adapters.LawPay { return g } })
@@ -651,18 +652,28 @@ func TestAutopayNotOfferedWithAProcessorModule(t *testing.T) {
 		t.Fatal("refused autopay charged")
 	}
 
-	// New invoices, under or over the limit, schedule nothing and email nobody.
+	// The LawPay autopay stays with LawPay: a new invoice under the limit is scheduled
+	// there, and one over it emails the client and the attorney.
 	mails := len(f.smtp.messages())
 	r.invoice(t, matter, 25, 300_00)
+	if g.RecurringCalls["ScheduleFromCharge"] != 3 || len(f.smtp.messages()) != mails {
+		t.Fatalf("new invoice after the switch: %v, %d new mails", g.RecurringCalls, len(f.smtp.messages())-mails)
+	}
 	r.invoice(t, matter, 25, 1000_00)
-	if g.RecurringCalls["ScheduleFromCharge"] != 2 || len(f.smtp.messages()) != mails {
-		t.Fatalf("scheduled or emailed with a module: %v, %d new mails", g.RecurringCalls, len(f.smtp.messages())-mails)
+	if g.RecurringCalls["ScheduleFromCharge"] != 3 || len(f.smtp.messages()) != mails+2 {
+		t.Fatalf("over-limit invoice after the switch: %v, %d new mails", g.RecurringCalls, len(f.smtp.messages())-mails)
 	}
 
-	// A charge LawPay holds is cancelled when its invoice changes, not moved.
+	// A charge LawPay holds is moved when its invoice changes: cancelled, then scheduled
+	// again at LawPay for the new balance.
+	old, _, _, _ := r.charge(t, changed)
 	f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+changed+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
-	if _, _, status, _ := r.charge(t, changed); status != "cancelled" || g.RecurringCalls["ScheduleFromCharge"] != 2 {
-		t.Fatalf("changed invoice's charge %s, calls %v", status, g.RecurringCalls)
+	if f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='cancelled'`, old) != 1 || g.RecurringCalls["ScheduleFromCharge"] != 4 {
+		t.Fatalf("changed invoice's charge, calls %v", g.RecurringCalls)
+	}
+	if moved, _, status, _ := r.charge(t, changed); moved == old || status != "scheduled" ||
+		f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND processor='lawpay'`, moved) != 1 {
+		t.Fatalf("changed invoice's new charge %s %s", moved, status)
 	}
 
 	// And one that runs is still recorded.

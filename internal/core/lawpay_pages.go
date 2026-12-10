@@ -160,8 +160,9 @@ const payHostedFields = `(function () {
  function showFee(){var amount=fees[value('fee-type')];if(expectedField)expectedField.value=amount===undefined?'':String(amount);document.getElementById('fee-amount').textContent=amount?'$'+(amount/100).toFixed(2):'Set the consultation fee in Admin > Payments.';}
  function report(code,detail){out.textContent=detail;fetch('/api/v1/portal/pay/client-error',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value},body:JSON.stringify({matter_id:form.getAttribute('data-matter'),error_code:code,error_message:detail,page_url:window.location.href})}).catch(function(){});}
  function showAutopay(init){if(init.autopay&&init.autopay.offered){autopayText=init.autopay.authorization_text;document.getElementById('autopay-terms').textContent=autopayText;document.getElementById('autopay-cap').value=(init.autopay.default_cap_cents/100).toFixed(2);document.getElementById('autopay').hidden=false;}}
- // PRD 5.8: with a processor module the card is entered with the module, so the page keeps
- // the amount and the autopay box and hands the deposit to the module.
+ // PRD 5.8: with a processor module that offers autopay, the card is entered with the
+ // module, so the page keeps the amount and the autopay box and hands the deposit to the
+ // module. Any other module handles the payment on its own.
  function moduleForm(){['billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year','card-number','card-cvv'].forEach(function(id){var el=document.getElementById(id),label=el&&el.closest('label');if(el)el.required=false;if(label)label.hidden=true;});
   document.getElementById('pay-by').textContent='The firm\'s payment module takes your card or bank details. They never reach our servers.';
   document.getElementById('pay-amount').value=moduleInit.amount_cents?(moduleInit.amount_cents/100).toFixed(2):'';showAutopay(moduleInit);
@@ -173,7 +174,7 @@ const payHostedFields = `(function () {
   out.textContent='The payment module has your payment. It finishes the charge, and the payment shows in your portal once it goes through.';}
  function post(path,body,key){var headers={'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value};if(key)headers['Idempotency-Key']=key;return fetch(path,{method:'POST',headers:headers,body:JSON.stringify(body)}).then(async function(res){var data=await res.json();if(!res.ok){var error=new Error(data.error||data.message||'Payment failed');error.code=data.code;error.details=data.details;throw error;}return data;});}
  async function start(){
-  if(!staff){var init=await post('/api/v1/portal/pay/init',{purpose:'trust_deposit',matter_id:form.getAttribute('data-matter'),replenishment_request_id:form.getAttribute('data-replenishment')});if(init.processor!=='lawpay'){moduleInit=init;moduleForm();return;}session=init.session_token;document.getElementById('pay-amount').value=init.amount_cents?(init.amount_cents/100).toFixed(2):'';
+  if(!staff){var init=await post('/api/v1/portal/pay/init',{purpose:'trust_deposit',matter_id:form.getAttribute('data-matter'),replenishment_request_id:form.getAttribute('data-replenishment')});if(init.processor!=='lawpay'){if(init.autopay&&init.autopay.offered){moduleInit=init;moduleForm();return;}out.textContent='The selected payment processor module is handling this payment.';return;}session=init.session_token;document.getElementById('pay-amount').value=init.amount_cents?(init.amount_cents/100).toFixed(2):'';
    // PRD 5.7: the autopay box shows only when the core offers it, with the firm's own words.
    showAutopay(init);}
   var config=await fetch('/api/v1/payments/hosted-fields').then(async function(r){var data=await r.json();if(!r.ok)throw new Error(data.error||data.message||'Payment configuration unavailable');return data;});
