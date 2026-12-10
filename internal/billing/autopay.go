@@ -579,11 +579,16 @@ type paidCharge struct {
 	// Source and Method are the payment's source (the processor) and method.
 	Source, Method string
 	// Mark runs first in the recording transaction: a module event's dedupe row. When it
-	// is set the charge is recorded paid from any status but paid, since a module may run
-	// a charge Togavsu holds as cancelled or failed, and a failure to record sends no email
-	// because the module pushes the event again.
+	// is set the charge is recorded paid from scheduled or failed (the processor's own
+	// retry), a repeat of its own transaction records nothing, and any other status
+	// answers errChargeNotOwn so the event is set aside (setAsideCharge). A failure to
+	// record sends no email because the module pushes the event again.
 	Mark func(t *txn) error
 }
+
+// errChargeNotOwn: by the time a module's occurrence event was recorded, the charge was no
+// longer one the core holds as scheduled for its autopay, so the event is set aside.
+var errChargeNotOwn = errors.New("billing: the autopay charge isn't held as scheduled")
 
 // recordChargePaid writes the paid charge as a completed payment and its trust deposit on
 // the matter, where portal payments go, once. With payments.autopay_apply_to_invoice on,
@@ -602,19 +607,20 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 			}
 		}
 		row, err := s.chargeRow(t.ctx, c.ID, true)
-		if err != nil || row == nil || row.Status == AutopayChargePaid || in.Mark == nil && row.Status != AutopayChargeScheduled {
+		if err != nil || row == nil {
 			return err
 		}
-		pay, err = s.buildPayment(t.ctx, t.p, PaymentInput{ContactID: ap.ContactID, MatterID: ap.MatterID, AmountCents: in.AmountCents, Destination: DestTrust,
-			TrustAccountID: in.TrustID, Method: in.Method, Status: PayCompleted, ReferenceNumber: in.TransactionID})
+		if in.Mark != nil && (row.Status == AutopayChargeCancelled || row.Status == AutopayChargePaid && row.TransactionID != in.TransactionID) {
+			return errChargeNotOwn
+		}
+		if row.Status == AutopayChargePaid || in.Mark == nil && row.Status != AutopayChargeScheduled {
+			return nil
+		}
+		pay, err = s.autopayDeposit(t, ap, in)
 		if err != nil {
 			return err
 		}
 		now := s.now()
-		pay.Source, pay.FeeType, pay.ProcessedAt = in.Source, "trust_deposit", &now
-		if err := s.insertPayment(t, &pay); err != nil {
-			return err
-		}
 		before := *row
 		row.Status, row.TransactionID, row.PaymentID, row.AttentionCode, row.UpdatedAt = AutopayChargePaid, in.TransactionID, pay.ID, "", now
 		if err := s.updateCharge(t.ctx, *row); err != nil {
@@ -625,6 +631,9 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 	})
 	if errors.Is(err, errEventRepeat) {
 		return nil
+	}
+	if errors.Is(err, errChargeNotOwn) {
+		return err
 	}
 	if err != nil {
 		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-POST", "Autopay charge "+string(c.ID)+" was paid by "+s.autopayProcessorName(ctx, c.Processor)+" transaction "+in.TransactionID+" but could not be recorded: "+err.Error(), "", "")
@@ -643,6 +652,22 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		}
 	}
 	return nil
+}
+
+// autopayDeposit records a charge's money as a completed trust deposit on the autopay's
+// matter, where portal payments go.
+func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Payment, error) {
+	pay, err := s.buildPayment(t.ctx, t.p, PaymentInput{ContactID: ap.ContactID, MatterID: ap.MatterID, AmountCents: in.AmountCents, Destination: DestTrust,
+		TrustAccountID: in.TrustID, Method: in.Method, Status: PayCompleted, ReferenceNumber: in.TransactionID})
+	if err != nil {
+		return Payment{}, err
+	}
+	now := s.now()
+	pay.Source, pay.FeeType, pay.ProcessedAt = in.Source, "trust_deposit", &now
+	if err := s.insertPayment(t, &pay); err != nil {
+		return Payment{}, err
+	}
+	return pay, nil
 }
 
 // applyAutopay moves the deposit from trust to the invoice it was scheduled for, as a
@@ -681,8 +706,14 @@ func (s *Service) recordChargeFailed(ctx context.Context, c AutopayCharge, reaso
 			}
 		}
 		row, err := s.chargeRow(t.ctx, c.ID, true)
-		if err != nil || row == nil || row.Status != AutopayChargeScheduled {
+		if err != nil || row == nil {
 			return err
+		}
+		if mark != nil && row.Status == AutopayChargeCancelled {
+			return errChargeNotOwn
+		}
+		if row.Status != AutopayChargeScheduled {
+			return nil
 		}
 		before := *row
 		row.Status, row.FailureReason, row.AttentionCode, row.UpdatedAt = AutopayChargeFailed, reason, "", s.now()

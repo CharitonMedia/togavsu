@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -758,4 +759,45 @@ func TestAutopayEmailsKeepTheWall(t *testing.T) {
 	if !mailWith(news, "needs attention") || mailWith(news, "Placeholder") {
 		t.Fatal("client failure note on a walled matter")
 	}
+}
+
+// TestAutopayAuthorizedIPBehindProxy (PLN-10, PRD 5.7): behind the reverse proxy the
+// autopay authorization records the client's address, the right-most X-Forwarded-For hop
+// the proxy added, the same rule payment plans use (modules.ClientIP). A peer that isn't
+// loopback, private or link-local can't set the address with that header; its own address
+// is recorded.
+func TestAutopayAuthorizedIPBehindProxy(t *testing.T) {
+	f, _ := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", apClientEmail, nil)
+	c := pmsClient(t, f, contact, apClientEmail)
+	pay := func(c *client, forwarded, want string) {
+		t.Helper()
+		init := c.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": matter})
+		offer, _ := init.json["autopay"].(map[string]any)
+		if offer == nil || offer["offered"] != true {
+			t.Fatalf("autopay offer: %s", init.body)
+		}
+		res := c.do("POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": str(t, init.json, "session_token"),
+			"amount_cents": 10000, "autopay": true, "autopay_cap_cents": apCapCents, "autopay_authorization_text": str(t, offer, "authorization_text")},
+			"X-Forwarded-For", forwarded)
+		if res.code != http.StatusOK {
+			t.Fatalf("pay with the box ticked: %d %s", res.code, res.body)
+		}
+		id := str(t, res.json, "autopay_id")
+		if f.count(`SELECT count(*) FROM core.invoice_autopay WHERE id=$1 AND authorized_ip=$2`, id, want) != 1 {
+			t.Fatalf("autopay %s: authorized_ip in the table isn't %s", id, want)
+		}
+	}
+	// The test server's peer is 127.0.0.1, as Caddy's is on the same host.
+	pay(c, "192.0.2.77, 198.51.100.23", "198.51.100.23")
+
+	// A public peer: the same core, reached with its peer address set to a public one.
+	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "203.0.113.50:40000"
+		(*f.handler.Load()).ServeHTTP(w, r)
+	}))
+	t.Cleanup(public.Close)
+	direct := *c
+	direct.base = public.URL
+	pay(&direct, "198.51.100.23", "203.0.113.50")
 }

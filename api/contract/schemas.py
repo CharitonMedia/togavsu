@@ -1538,7 +1538,7 @@ SCHEMAS = _register(
                 "matter_id": _uuid(),
                 "scheduled_id": {"type": "string", "description": "The processor's id for the scheduled charge."},
                 "processor": {"type": "string", "description": "Where the charge is scheduled: lawpay, or the id of the payment module that schedule_invoice went to (payment.plans.v1). Every call and event for the charge goes there."},
-                "attention_code": _enum(["cancel_not_found", "cancel_unknown"], "Set while staff need to check the charge with its payment module: the module didn't know it when asked to cancel it, or couldn't say whether it ran. Nothing more is scheduled for the invoice until staff mark it checked."),
+                "attention_code": _enum(["cancel_not_found", "cancel_unknown", "set_aside"], "Set while staff need to check the charge with its payment module: the module didn't know it when asked to cancel it, or couldn't say whether it ran (nothing more is scheduled for the invoice until staff mark it checked), or the module reported it paid or failed while Togavsu didn't hold it as scheduled for the autopay, so the event was set aside: any money is a trust deposit on the matter, not applied to the invoice."),
                 "attention": {"type": "string", "description": "What staff need to know about the charge, in plain words, such as its payment module being unreachable."},
                 "amount_cents": _cents(),
                 "scheduled_for": _date("The day the processor charges it: the invoice's due date, or the next day when that had passed."),

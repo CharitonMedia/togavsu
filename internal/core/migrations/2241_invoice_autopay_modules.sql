@@ -8,12 +8,15 @@
 -- schedule_invoice, the charge's status and scheduled id for cancel_scheduled. A call that
 -- got no answer is sent again with the same request_id only while that state holds; it is
 -- marked abandoned once the state changes, so an old answer is never replayed for a new
--- intent. Rows made before this migration ran on built-in LawPay. No column holds a card
--- number, bank account number, token or key.
+-- intent. An occurrence event counts toward a charge only while the core holds that
+-- charge as scheduled (or failed, for the processor's own retry); any other is set aside:
+-- its money is recorded once as a trust deposit, the event row says set_aside and the
+-- charge gets attention set_aside for staff. Rows made before this migration ran on
+-- built-in LawPay. No column holds a card number, bank account number, token or key.
 ALTER TABLE invoice_autopay ADD COLUMN processor TEXT NOT NULL DEFAULT 'lawpay' CHECK (processor <> '');
 ALTER TABLE invoice_autopay_charges ADD COLUMN processor TEXT NOT NULL DEFAULT 'lawpay' CHECK (processor <> '');
 ALTER TABLE invoice_autopay_charges ADD COLUMN attention TEXT NOT NULL DEFAULT ''
-  CHECK (attention IN ('', 'cancel_not_found', 'cancel_unknown'));
+  CHECK (attention IN ('', 'cancel_not_found', 'cancel_unknown', 'set_aside'));
 
 -- A scheduled charge id and a transaction id are each the processor's own, so they are
 -- unique for each processor.
@@ -46,6 +49,7 @@ CREATE TABLE invoice_autopay_module_events (
   event_id TEXT NOT NULL,
   event TEXT NOT NULL,
   charge_id TEXT NOT NULL REFERENCES invoice_autopay_charges (id),
+  set_aside BOOLEAN NOT NULL DEFAULT false,
   received_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (module_id, event_id)
 );
