@@ -88,7 +88,7 @@ func (t *EventTime) Time() (time.Time, error) { return t.TimeIn("") }
 // all-day date that names none.
 func (t *EventTime) TimeIn(calendarZone string) (time.Time, error) {
 	if t == nil {
-		return time.Time{}, &Error{Op: "time", Kind: KindInvalid, Message: "missing time"}
+		return time.Time{}, localError("time", KindInvalid, "The event has no start or end time.")
 	}
 	if t.DateTime != "" {
 		return time.Parse(time.RFC3339, t.DateTime)
@@ -106,12 +106,15 @@ func (t *EventTime) TimeIn(calendarZone string) (time.Time, error) {
 	return time.ParseInLocation(time.DateOnly, t.Date, loc)
 }
 
-// ChangedBy is the email of whoever last changed the event, as far as Google says, and it
-// is always "". Google's Events resource names no editor: creator and organizer are
-// read-only and stay the same on every edit, and updated is only a time. A history line
-// for a change made in Google (PRD 6.5, CAL-05) therefore has no email to show. Don't use
-// Creator or Organizer in its place; they would name someone who may not have made the
-// change.
+// ChangedBy is the email of whoever last changed the event, as far as the Events resource
+// says, and it is always "". Google's Events resource names no editor: creator and
+// organizer are read-only and stay the same on every edit, and updated is only a time.
+// Don't use Creator or Organizer in its place; they would name someone who may not have
+// made the change. The email for a history line (PRD 6.5, CAL-05) comes only from the
+// Google Workspace audit log, through EditorLookup: that works only on a Workspace
+// connection with an admin email for domain-wide delegation and the optional
+// ReportsScope granted. Anywhere else, the history names Google with no email, and the
+// Editor's Why says why.
 func (e Event) ChangedBy() string { return "" }
 
 // TogavsuID is the Togavsu event id this event carries, or "" for an event made outside.
@@ -274,7 +277,7 @@ type EventPage struct {
 // ListEvents is one events.list call. An expired sync token is ErrFullSyncRequired.
 func (c *Client) ListEvents(ctx context.Context, calendarID string, opt ListOptions) (EventPage, error) {
 	if opt.SyncToken != "" && (!opt.TimeMin.IsZero() || !opt.TimeMax.IsZero() || len(opt.PrivateProperty) > 0) {
-		return EventPage{}, &Error{Op: "events.list", Kind: KindInvalid, Message: "a sync token can't be combined with a time window or property filter"}
+		return EventPage{}, localError("events.list", KindInvalid, "Togavsu asked for changes since a sync token together with a time window or event filter, which Google doesn't allow, so nothing was sent to Google.")
 	}
 	q := url.Values{}
 	if opt.SyncToken != "" {

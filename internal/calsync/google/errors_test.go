@@ -135,3 +135,33 @@ func TestNoKeyOrTokenLeaks(t *testing.T) {
 	}
 	check(sent, pemBody, "PRIVATE KEY", "ya29.", "eyJ")
 }
+
+// Errors the client makes itself, with nothing sent to Google, never say "Google said"
+// and never read as Google turning the request down.
+func TestLocalErrorsNeverQuoteGoogle(t *testing.T) {
+	e := newEnv(t)
+	ch, err := google.NewChannel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, watchErr := e.c.Watch(ctx, firmCal, "http://togavsu.examplelaw.test/push", ch)
+	_, listErr := e.c.ListEvents(ctx, firmCal, google.ListOptions{SyncToken: "x", TimeMin: start})
+	_, timeErr := (*google.EventTime)(nil).TimeIn(zone)
+	for name, err := range map[string]error{"watch": watchErr, "list": listErr, "time": timeErr} {
+		ge, ok := err.(*google.Error)
+		if !ok || !ge.Local || ge.Kind != google.KindInvalid {
+			t.Fatalf("%s: %#v", name, err)
+		}
+		for _, text := range []string{ge.Error(), ge.Plain()} {
+			if strings.Contains(text, "Google said") || strings.Contains(text, "turned down") || text == "" {
+				t.Fatalf("%s reads as Google's answer: %q", name, text)
+			}
+		}
+	}
+	if !strings.Contains(watchErr.Error(), "https") || !strings.Contains(listErr.Error(), "nothing was sent to Google") {
+		t.Fatalf("watch %q list %q", watchErr, listErr)
+	}
+	if e.fake.Count("events.watch") != 0 || e.fake.Count("events.list") != 0 || e.fake.Count("token") != 0 {
+		t.Fatal("a local error sent a request")
+	}
+}

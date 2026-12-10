@@ -19,12 +19,19 @@ import (
 
 // Google's fixed values for the service account sign-in. These are set by Google, not the firm.
 const (
-	// CalendarScope is the one scope Togavsu asks for.
+	// CalendarScope is the scope every calendar call signs in with.
 	CalendarScope = "https://www.googleapis.com/auth/calendar"
+	// ReportsScope is optional. On a Google Workspace connection with domain-wide
+	// delegation, it lets Togavsu read the calendar audit log through the Admin SDK
+	// Reports API to name who made a change in Google (PRD 6.5, CAL-05). Togavsu asks for
+	// it only in its own sign-in for that lookup, so calendar sync works without it.
+	ReportsScope = "https://www.googleapis.com/auth/admin.reports.audit.readonly"
 	// TokenURL is Google's OAuth token endpoint and the JWT audience.
 	TokenURL = "https://oauth2.googleapis.com/token"
 	// BaseURL is the Calendar API v3 root.
 	BaseURL = "https://www.googleapis.com/calendar/v3"
+	// ReportsURL is the Admin SDK Reports API v1 root.
+	ReportsURL = "https://admin.googleapis.com/admin/reports/v1"
 	// jwtBearerGrant is the RFC 7523 grant type Google takes for service accounts.
 	jwtBearerGrant = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 	// assertionSeconds is the longest assertion Google accepts: one hour.
@@ -77,7 +84,7 @@ func parseKey(raw []byte) (*serviceAccount, error) {
 }
 
 // assertion signs the RS256 JWT for one token request. sub is the delegated user, or "".
-func (sa *serviceAccount) assertion(now time.Time, sub string) (string, error) {
+func (sa *serviceAccount) assertion(now time.Time, sub, scope string) (string, error) {
 	header := map[string]string{"alg": "RS256", "typ": "JWT"}
 	if sa.keyID != "" {
 		header["kid"] = sa.keyID
@@ -85,7 +92,7 @@ func (sa *serviceAccount) assertion(now time.Time, sub string) (string, error) {
 	iat := now.Unix()
 	claims := map[string]any{
 		"iss":   sa.email,
-		"scope": CalendarScope,
+		"scope": scope,
 		"aud":   TokenURL,
 		"iat":   iat,
 		"exp":   iat + assertionSeconds,
@@ -117,27 +124,30 @@ type token struct {
 	expires time.Time
 }
 
-// tokenCache holds one access token per subject ("" is the service account itself).
-// Clients made with As share it, so delegation to many users signs in once per user.
+// tokenCache holds one access token per subject ("" is the service account itself) and
+// scope. Clients made with As share it, so delegation to many users signs in once per user.
 type tokenCache struct {
 	mu       sync.Mutex
 	tokens   map[string]token
-	inflight map[string]chan struct{} // a sign-in under way, by subject
+	inflight map[string]chan struct{} // a sign-in under way, by subject and scope
 }
+
+// cacheKey is the token cache's key for this client's subject and scope.
+func (c *Client) cacheKey() string { return c.subject + " " + c.scope }
 
 // accessToken returns a cached token, or signs in for a new one. A token is used until the
 // expiry Google gave; a 401 from the Calendar API drops it and signs in again once. Only one
 // sign-in per subject runs at a time, the lock is not held during it, and a caller waiting
 // on someone else's sign-in gives up when its own context ends.
 func (c *Client) accessToken(ctx context.Context) (string, error) {
-	tc := c.tokens
+	tc, key := c.tokens, c.cacheKey()
 	for {
 		tc.mu.Lock()
-		if t, ok := tc.tokens[c.subject]; ok && c.now().Before(t.expires) {
+		if t, ok := tc.tokens[key]; ok && c.now().Before(t.expires) {
 			tc.mu.Unlock()
 			return t.value, nil
 		}
-		if wait, ok := tc.inflight[c.subject]; ok {
+		if wait, ok := tc.inflight[key]; ok {
 			tc.mu.Unlock()
 			select {
 			case <-wait:
@@ -147,15 +157,15 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 			}
 		}
 		done := make(chan struct{})
-		tc.inflight[c.subject] = done
+		tc.inflight[key] = done
 		tc.mu.Unlock()
 
 		t, err := c.fetchToken(ctx)
 
 		tc.mu.Lock()
-		delete(tc.inflight, c.subject)
+		delete(tc.inflight, key)
 		if err == nil {
-			tc.tokens[c.subject] = t
+			tc.tokens[key] = t
 		}
 		close(done)
 		tc.mu.Unlock()
@@ -170,8 +180,8 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 func (c *Client) dropToken(value string) {
 	c.tokens.mu.Lock()
 	defer c.tokens.mu.Unlock()
-	if t, ok := c.tokens.tokens[c.subject]; ok && t.value == value {
-		delete(c.tokens.tokens, c.subject)
+	if t, ok := c.tokens.tokens[c.cacheKey()]; ok && t.value == value {
+		delete(c.tokens.tokens, c.cacheKey())
 	}
 }
 
@@ -183,7 +193,7 @@ type tokenError struct {
 
 func (c *Client) fetchToken(ctx context.Context) (token, error) {
 	now := c.now()
-	jwt, err := c.sa.assertion(now, c.subject)
+	jwt, err := c.sa.assertion(now, c.subject, c.scope)
 	if err != nil {
 		return token{}, &Error{Op: "token", Kind: KindKey, Account: c.sa.email}
 	}
