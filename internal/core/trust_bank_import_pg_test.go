@@ -1,0 +1,149 @@
+package core
+
+import (
+	"bytes"
+	"encoding/base64"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+)
+
+// The import form's sample statement: a debit and credit CSV, which comes back as the
+// column mapping step.
+const bankImportCSV = "Transaction Date,Posting Date,Payee,Debit,Credit,Check #,Ref No.\n" +
+	"2026-11-02,2026-11-03,Avery Sample retainer,,\"1,500.00\",,TX1\n" +
+	"2026-11-09,2026-11-10,Check 1001,250.00,,1001,TX2\n"
+
+// TestTrustBankImportBrowserForm posts the Bank statements import form (PRD batch 3
+// section 7.4, TRC-02 and TRC-03) through the core router the way a browser does: the
+// session cookie, the form's own csrf field ahead of the file, and no CSRF header. The
+// core reads the token from the multipart body (bankImportFormPath), a wrong or missing
+// token is refused, and a file over files.max_upload_bytes is refused with a plain error
+// while the body is capped near the limit, not read whole.
+func TestTrustBankImportBrowserForm(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	action := "/trust/bank/" + f.account + "/import"
+	page := f.staff.must(http.StatusOK, "GET", "/trust/bank", nil)
+	var form *htmlForm
+	for _, fm := range pageForms(t, page.body) {
+		if fm.Action == action {
+			form = &fm
+			break
+		}
+	}
+	if form == nil || form.Fields.Get("csrf") == "" || form.Fields.Get("idempotency_key") == "" || !form.Fields.Has("file") {
+		t.Fatalf("import form missing or incomplete: %+v", form)
+	}
+	if !strings.Contains(page.body, `enctype="multipart/form-data"`) {
+		t.Fatal("import form isn't multipart")
+	}
+	body := func(fields url.Values, csrf, name string, data []byte) ([]byte, string) {
+		t.Helper()
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		if csrf != "" {
+			_ = mw.WriteField("csrf", csrf)
+		}
+		for k, vs := range fields {
+			if k == "csrf" || k == "file" {
+				continue
+			}
+			for _, v := range vs {
+				_ = mw.WriteField(k, v)
+			}
+		}
+		fw, err := mw.CreateFormFile("file", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fw.Write(data)
+		_ = mw.Close()
+		return buf.Bytes(), mw.FormDataContentType()
+	}
+	post := func(csrf string, data []byte) resp {
+		t.Helper()
+		b, ct := body(form.Fields, csrf, "nov.csv", data)
+		return f.staff.raw("POST", action, b, "Content-Type", ct, "X-CSRF-Token", "")
+	}
+	imports := func() int { return f.count(`SELECT count(*) FROM bank_statement_imports`) }
+	staged := func() int { return f.count(`SELECT count(*) FROM bank_import_uploads`) }
+
+	for _, token := range []string{"", "wrong-token"} {
+		r := post(token, []byte(bankImportCSV))
+		if r.code != http.StatusForbidden || !strings.Contains(r.body, "Reload the page") {
+			t.Errorf("csrf %q: %d %s", token, r.code, r.body)
+		}
+	}
+	if imports() != 0 || staged() != 0 {
+		t.Fatal("a refused form stored a statement")
+	}
+
+	// The form's own token goes through the core and the CSV comes back as the mapping step.
+	r := post(form.Fields.Get("csrf"), []byte(bankImportCSV))
+	if r.code != http.StatusOK || !strings.Contains(r.body, "Pick which column holds each value") {
+		t.Fatalf("browser import: %d %s %s", r.code, r.loc, r.body)
+	}
+	if staged() != 1 {
+		t.Fatalf("mapping step staged %d uploads, want 1", staged())
+	}
+
+	// Over the limit: a plain error back on the Bank statements list.
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/files.max_upload_bytes", map[string]any{"value": 1024})
+	before := staged()
+	r = post(form.Fields.Get("csrf"), bytes.Repeat([]byte("x"), (1<<20)+4096))
+	if r.code != http.StatusSeeOther || !strings.Contains(r.loc, "error=") {
+		t.Fatalf("oversized import: %d %s %s", r.code, r.loc, r.body)
+	}
+	if msg, _ := url.QueryUnescape(r.loc); !strings.Contains(msg, "larger than the largest upload allowed") {
+		t.Errorf("oversized import message: %s", r.loc)
+	}
+	if imports() != 0 || staged() != before {
+		t.Fatal("an oversized file was stored")
+	}
+
+	// A much larger body stops at the limit plus the form's slack and leaves no
+	// temporary file behind.
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	b, ct := body(form.Fields, form.Fields.Get("csrf"), "big.csv", nil)
+	end := bytes.LastIndex(b, []byte("\r\n--"))
+	counted := &receiptCountingReader{Reader: io.MultiReader(bytes.NewReader(b[:end]),
+		strings.NewReader(strings.Repeat("x", 8<<20)), bytes.NewReader(b[end:])), tempDir: dir, t: t}
+	req := httptest.NewRequest("POST", action, counted)
+	req.Header.Set("Content-Type", ct)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.staff.kit().Session()})
+	w := httptest.NewRecorder()
+	f.app.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "error=") {
+		t.Fatalf("large import body: %d %s %s", w.Code, w.Header().Get("Location"), w.Body.String())
+	}
+	if limit := 1024 + 1<<20 + 1; counted.n > limit {
+		t.Errorf("read %d bytes of an oversized import; the cap is %d", counted.n, limit)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("%d temporary files left after an oversized import", len(entries))
+	}
+	if imports() != 0 || staged() != before {
+		t.Fatal("an oversized body was stored")
+	}
+
+	// The JSON import endpoint refuses a body over the limit with a plain error too.
+	api := f.staff.do("POST", "/api/v1/trust/accounts/"+f.account+"/statements", map[string]any{
+		"file_name": "big.csv", "content_base64": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 128<<10)),
+	})
+	if api.code != http.StatusBadRequest && api.code != http.StatusUnprocessableEntity || !strings.Contains(api.body, "larger than") {
+		t.Fatalf("oversized API import: %d %s", api.code, api.body)
+	}
+	if imports() != 0 {
+		t.Fatal("an oversized API import was stored")
+	}
+}

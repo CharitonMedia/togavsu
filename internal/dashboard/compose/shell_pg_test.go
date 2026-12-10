@@ -205,6 +205,10 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 		"/doc-tender/review/{exception_id}":    "/doc-tender/review/" + missing,
 		"/doc-tender/guide":                    "/doc-tender/guide",
 	}
+	// Bank statements (PRD batch 3 section 7.4 to 7.6).
+	staffScreens["/trust/bank"] = "/trust/bank"
+	staffScreens["/trust/bank/{trust_account_id}"] = "/trust/bank/" + e.account
+	staffScreens["/trust/bank/{trust_account_id}/worksheet"] = "/trust/bank/" + e.account + "/worksheet"
 	for _, route := range staffRoutes(t) {
 		if _, ok := notScreens[route]; ok {
 			continue

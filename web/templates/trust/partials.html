@@ -95,30 +95,32 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 </section>{{end}}
 
 {{define "panel-new-entry"}}
-<details class="new"{{if .Error}} open{{end}}>
+<details class="new"{{if or .Error .Prefill.On}} open{{end}}>
 <summary class="button primary">New entry</summary>
 <p class="hint">An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the lead attorney. Entries can't be edited or deleted. An attorney or admin fixes one by reversing it.</p>
+{{if .Prefill.On}}<p class="hint">Filled in from a bank line. Pick the matter, check the rest, and post. Togavsu then matches the entry to the bank line.</p>{{end}}
 <form method="post" action="/trust/ledger" class="grid">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{with .Prefill.BankLineID}}<input type="hidden" name="bank_line_id" value="{{.}}">{{end}}
   <label>Account
-    <select name="trust_account_id" required>{{range .Accounts}}<option value="{{.ID}}">{{.Name}} ****{{.LastFour}}</option>{{end}}</select></label>
+    <select name="trust_account_id" required>{{range .Accounts}}<option value="{{.ID}}"{{if eq .ID $.Prefill.TrustAccountID}} selected{{end}}>{{.Name}} ****{{.LastFour}}</option>{{end}}</select></label>
   <label>Matter
     {{.Matters.Readable.Field "matter_id" "trust-entry-matter" "Select matter" true ""}}</label>
   <label>Type
     <select name="entry_type">
       <option value="deposit">Deposit</option>
-      {{if .CanWithdraw}}<option value="withdrawal">Withdrawal</option>
+      {{if .CanWithdraw}}<option value="withdrawal"{{if eq .Prefill.EntryType "withdrawal"}} selected{{end}}>Withdrawal</option>
       <option value="transfer_to_operating">Transfer to operating</option>
       <option value="refund">Refund</option>
       <option value="adjustment">Adjustment</option>{{end}}
     </select></label>
   {{if .CanWithdraw}}<label>Adjustment direction
     <select name="adjustment_direction"><option value="credit">Credit</option><option value="debit">Debit</option></select></label>{{end}}
-  <label>Amount <input name="amount" inputmode="decimal" required placeholder="0.00"></label>
+  <label>Amount <input name="amount" inputmode="decimal" required placeholder="0.00" value="{{.Prefill.Amount}}"></label>
   <label>Method
-    <select name="method"><option>check</option><option>ach</option><option>card</option><option>cash</option><option>internal_transfer</option><option>other</option></select></label>
+    <select name="method">{{range $m := methods}}<option{{if eq $m $.Prefill.Method}} selected{{end}}>{{$m}}</option>{{end}}</select></label>
   {{template "check-fields" .}}
-  <label class="wide">Description <input name="description" required></label>
+  <label class="wide">Description <input name="description" required value="{{.Prefill.Description}}"></label>
   <button type="submit">Post entry</button>
 </form>
 </details>
@@ -184,6 +186,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 
 {{define "panel-reconcile"}}
 <p class="hint">Type the date and ending balance from the bank statement. Togavsu totals the ledger and the client balances as of that date and saves them with the difference between the statement and the ledger.</p>
+<p class="hint">To import the statement, match bank lines and see the worksheet first, open <a href="/trust/bank">Bank statements</a>.</p>
 <form method="post" action="/trust/reconciliation" class="grid">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label>Account <select name="trust_account_id" required>{{range .Accounts}}<option value="{{.ID}}">{{.Name}} ****{{.LastFour}}</option>{{end}}</select></label>
@@ -249,7 +252,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 
 {{/* The check number and check or slip date on both new-entry forms (PRD batch 3 section 7.3). */}}
 {{define "check-fields"}}
-  <label>Check number <input name="check_number" autocomplete="off"></label>
-  <label>Check or slip date <input type="date" name="effective_on" required value="{{.Today}}"></label>
+  <label>Check number <input name="check_number" autocomplete="off" value="{{.Prefill.CheckNumber}}"></label>
+  <label>Check or slip date <input type="date" name="effective_on" required value="{{if .Prefill.EffectiveOn}}{{.Prefill.EffectiveOn}}{{else}}{{.Today}}{{end}}"></label>
   <p class="hint wide">A withdrawal or refund paid by check needs the check number. A check deposit can have one too. Leave it blank for other methods. The date is the one on the check or deposit slip.</p>
 {{end}}

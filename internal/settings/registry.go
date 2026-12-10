@@ -99,6 +99,7 @@ type Definition struct {
 const (
 	GroupConnectedCalendars = "Connected calendars"
 	GroupPaymentPlans       = "Payment plans and autopay"
+	GroupBankReconciliation = "Bank import and reconciliation"
 )
 
 // Change is the audit record for one update or reset. Secret values are redacted.

@@ -39034,6 +39034,1421 @@
         }
       }
     },
+    "/api/v1/trust/accounts/{trust_account_id}/statements": {
+      "get": {
+        "operationId": "listBankStatements",
+        "summary": "List imported bank statements",
+        "description": "Lists the statement files imported for the trust account, oldest first. The files themselves aren't kept. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "trust_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter trust_account_id."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BankStatementImport"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listBankStatements",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "import_bank_statement",
+        "summary": "Import a bank statement",
+        "description": "Imports an OFX, QFX, QBO or CSV statement file sent in base64. Lines already imported for the account are skipped, by the bank's transaction id for OFX and by a hash of the line for CSV, so the same file twice imports nothing new. An OFX-family file fills the statement's ending balance and date. A file holding statements for several accounts imports the one ending in the account's last four digits, or the one named by statement. The first CSV file for an account needs mapping, which is saved for the account; later CSV files use it without asking, and a CSV file with no saved or sent mapping returns validation on mapping with nothing stored. After the import each new line is matched on its own when exactly one unmatched ledger entry has the same amount and direction within trust.recon_match_days and the check numbers agree when both have one. The ledger never changes. The bank account number is never stored or answered. Staff, attorneys, admins and accountants may import. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "trust_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter trust_account_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankStatementImportResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "trust.statement_imported",
+          "trust.matched"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "import_bank_statement",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankStatementImportWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/trust/accounts/{trust_account_id}/statements:preview": {
+      "post": {
+        "operationId": "previewBankStatement",
+        "summary": "Read a bank statement file without importing it",
+        "description": "Reads the file and stores nothing: its format, the account statements in it, and for a CSV file the saved mapping or one proposed from the header row, with the headers and first rows. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "trust_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter trust_account_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankStatementPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "previewBankStatement",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankStatementImportWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/trust/accounts/{trust_account_id}/bank-lines": {
+      "get": {
+        "operationId": "list_bank_lines",
+        "summary": "List bank statement lines",
+        "description": "Lists the account's imported bank lines with their match state. An unmatched line lists the unmatched ledger entries that fit it one to one; more than one means a person picks. status is matched, unmatched or all. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "trust_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter trust_account_id."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Status filter."
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Inclusive start date."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Inclusive end date."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BankLine"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "list_bank_lines",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/trust/accounts/{trust_account_id}/unmatched-entries": {
+      "get": {
+        "operationId": "listUnmatchedTrustEntries",
+        "summary": "List ledger entries with no bank match",
+        "description": "Lists the account's ledger entries that no match holds, with each one's book date and signed amount. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "trust_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter trust_account_id."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/UnmatchedTrustEntry"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listUnmatchedTrustEntries",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/trust/accounts/{trust_account_id}/worksheet": {
+      "get": {
+        "operationId": "get_reconciliation_worksheet",
+        "summary": "Get the reconciliation worksheet",
+        "description": "The three-way reconciliation of the account on a statement end date. Statement balance, from statement_balance_cents or else an import whose statement ends on that date, plus deposits in transit, less outstanding checks and withdrawals, against the trust ledger balance and the total of client balances, each client and matter listed. Each pair that doesn't agree is in differences, and bank lines with no ledger entry are listed. Ledger entries use their check or slip date. Nothing is stored. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "trust_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter trust_account_id."
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Statement end date, YYYY-MM-DD."
+          },
+          {
+            "name": "statement_balance_cents",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Statement ending balance typed in, in cents. Without it the imported statement's balance for the end date is used."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconciliationWorksheet"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "get_reconciliation_worksheet",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/trust/matches": {
+      "post": {
+        "operationId": "match_trust_entries",
+        "summary": "Match bank lines and ledger entries",
+        "description": "Matches bank lines and ledger entries on one account by hand, or accepts a suggested match with its ids. Every item must be unmatched and the totals equal: one to one, many to one, or entries that net to zero with no bank line. An item already matched returns conflict. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustMatch"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "trust.matched"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "match_trust_entries",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustMatchWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/trust/matches/{match_id}": {
+      "get": {
+        "operationId": "getTrustMatch",
+        "summary": "Get a match",
+        "description": "Returns one match group, including one that was undone. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter match_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustMatch"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getTrustMatch",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/trust/matches/{match_id}/unmatch": {
+      "post": {
+        "operationId": "unmatchTrustEntries",
+        "summary": "Undo a match",
+        "description": "Undoes a match with a new row; the match's rows and the ledger stay as they are, and its bank lines and entries are unmatched again. Undoing it twice returns conflict. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "match_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter match_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustMatch"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "trust.unmatched"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "unmatchTrustEntries",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/trust/match-suggestions": {
+      "get": {
+        "operationId": "listTrustMatchSuggestions",
+        "summary": "List suggested matches",
+        "description": "Lists suggested many-to-one matches on the account: an unmatched bank deposit equal to the sum of two or more unmatched card or ACH deposits booked on days in a row, from trust.recon_match_days before the bank date up to it. Accept one by sending its bank_line_ids and ledger_ids to match_trust_entries. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "tags": [
+          "Trust"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "name": "trust_account_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Trust account filter."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TrustMatchSuggestion"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "trust-reconciliation"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "trust:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listTrustMatchSuggestions",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/calendar-events": {
       "get": {
         "operationId": "listCalendarEvent",
@@ -86200,6 +87615,885 @@
         ],
         "description": "The caller enters the statement. The server computes the ledger total, the client sum, and both differences."
       },
+      "BankCsvMapping": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "no_header": {
+            "type": "boolean",
+            "description": "True when the file has no header row. Columns are then Column 1 to Column N."
+          },
+          "delimiter": {
+            "type": "string",
+            "maxLength": 1,
+            "description": "One character. Empty is a comma."
+          },
+          "date_format": {
+            "type": "string",
+            "description": "One of the formats the preview lists in date_formats, such as MM/DD/YYYY."
+          },
+          "date": {
+            "type": "string",
+            "description": "Header of the date column."
+          },
+          "amount": {
+            "type": "string",
+            "description": "Header of the signed amount column. Use amount, or debit and credit."
+          },
+          "direction": {
+            "type": "string",
+            "description": "With amount: header of a column saying debit or credit, for banks that print every amount without a sign."
+          },
+          "decimal_comma": {
+            "type": "boolean",
+            "description": "True reads 1.500,00 as fifteen hundred."
+          },
+          "debit": {
+            "type": "string",
+            "description": "Header of the money out column."
+          },
+          "credit": {
+            "type": "string",
+            "description": "Header of the money in column."
+          },
+          "description": {
+            "type": "string"
+          },
+          "check_number": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "date_format",
+          "date"
+        ],
+        "description": "Which CSV columns hold each value. The first CSV import for a trust account needs one; it's saved for the account and reused."
+      },
+      "BankStatementImportWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file_name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The file's name, such as november.ofx. The extension helps tell the format."
+          },
+          "content_base64": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The file's bytes in base64. The file itself isn't kept."
+          },
+          "mapping": {
+            "$ref": "#/components/schemas/BankCsvMapping"
+          },
+          "statement": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Which statement to import, from 0, when the file holds statements for several accounts and none ends in this account's last four digits."
+          }
+        },
+        "required": [
+          "file_name",
+          "content_base64"
+        ],
+        "description": "An OFX, QFX, QBO or CSV bank statement file for the trust account."
+      },
+      "BankStatementImport": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "User who imported the file."
+          },
+          "trust_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "file_name": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 of the file's bytes."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "ofx",
+              "qfx",
+              "qbo",
+              "csv"
+            ]
+          },
+          "line_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "imported_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skipped_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Lines already imported from an earlier file."
+          },
+          "statement_end_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The statement's ending balance date, when the file has one."
+          },
+          "statement_balance_cents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "The statement's ending balance, when the file has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "created_by",
+          "trust_account_id",
+          "file_name",
+          "sha256",
+          "format",
+          "line_count",
+          "imported_count",
+          "skipped_count",
+          "statement_balance_cents"
+        ],
+        "description": "One imported statement file. The bank account number is never stored; only the trust account's last four digits are shown."
+      },
+      "BankStatementImportResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "import": {
+            "$ref": "#/components/schemas/BankStatementImport"
+          },
+          "imported": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "already_imported": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "left_out": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "CSV rows with no amount, such as an opening balance row."
+          },
+          "auto_matched": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "needs_pick": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "New lines more than one ledger entry fits."
+          },
+          "suggestions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Suggested many-to-one matches now open on the account."
+          },
+          "mapping_saved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "import",
+          "imported",
+          "already_imported",
+          "left_out",
+          "auto_matched",
+          "needs_pick",
+          "suggestions",
+          "mapping_saved"
+        ],
+        "description": "What an import did."
+      },
+      "BankCsvProposal": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mapping": {
+            "$ref": "#/components/schemas/BankCsvMapping"
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sample": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "mapping",
+          "headers",
+          "sample"
+        ],
+        "description": "A mapping guessed from the header row, with the headers and the first rows for a person to check."
+      },
+      "BankStatementPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file_name": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "ofx",
+              "qfx",
+              "qbo",
+              "csv"
+            ]
+          },
+          "statements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "label": {
+                  "type": "string",
+                  "description": "Account type and last four digits, such as Checking ending 4242."
+                },
+                "lines": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "end_on": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "Calendar date, YYYY-MM-DD."
+                },
+                "balance_cents": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "description": "Integer cents. A balance or an adjustment can be negative."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "matches_account": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "index",
+                "label",
+                "lines",
+                "balance_cents",
+                "matches_account"
+              ]
+            }
+          },
+          "needs_mapping": {
+            "type": "boolean"
+          },
+          "saved_mapping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BankCsvMapping"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BankCsvProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "date_formats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "file_name",
+          "format",
+          "statements",
+          "needs_mapping",
+          "saved_mapping",
+          "proposal",
+          "date_formats"
+        ],
+        "description": "A statement file read without storing anything."
+      },
+      "BankLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "trust_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "import_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "posted_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Calendar date, YYYY-MM-DD."
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Money in is positive, money out negative."
+          },
+          "description": {
+            "type": "string"
+          },
+          "check_number": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "matched",
+              "unmatched"
+            ]
+          },
+          "match_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The match group holding the line."
+          },
+          "candidate_entry_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "Unmatched ledger entries that fit an unmatched line one to one. More than one means a person picks."
+          }
+        },
+        "required": [
+          "id",
+          "trust_account_id",
+          "import_id",
+          "posted_on",
+          "amount_cents",
+          "description",
+          "status",
+          "candidate_entry_ids"
+        ],
+        "description": "One bank statement line."
+      },
+      "UnmatchedTrustEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/TrustEntry"
+          },
+          "signed_cents": {
+            "type": "integer",
+            "description": "Effect on the client balance."
+          },
+          "book_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The check or slip date, or the day it was entered when it has none."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "matched",
+              "unmatched"
+            ]
+          },
+          "match_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_label": {
+            "type": "string"
+          },
+          "client_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry",
+          "signed_cents",
+          "book_on",
+          "status",
+          "matter_label",
+          "client_name"
+        ],
+        "description": "A ledger entry no match holds."
+      },
+      "TrustMatchWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trust_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "bank_line_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            }
+          },
+          "ledger_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            }
+          }
+        },
+        "required": [
+          "trust_account_id"
+        ],
+        "description": "Bank lines and ledger entries on one account, all unmatched, whose totals are equal. At least two items in all. An accepted suggestion sends its ids here."
+      },
+      "TrustMatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The match group id."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "trust_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "automatic": {
+            "type": "boolean"
+          },
+          "bank_line_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            }
+          },
+          "ledger_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            }
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "The bank lines' total."
+          },
+          "unmatched": {
+            "type": "boolean"
+          },
+          "unmatched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "UTC timestamp."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unmatched_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "created_by",
+          "trust_account_id",
+          "automatic",
+          "bank_line_ids",
+          "ledger_ids",
+          "amount_cents",
+          "unmatched",
+          "unmatched_at",
+          "unmatched_by"
+        ],
+        "description": "One match group. Its rows are append-only: an unmatch adds a row and the group stays readable."
+      },
+      "TrustMatchSuggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable for the same grouping."
+          },
+          "trust_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "bank_line_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            }
+          },
+          "ledger_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            }
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Integer cents. A balance or an adjustment can be negative."
+          },
+          "posted_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Calendar date, YYYY-MM-DD."
+          },
+          "first_book_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Calendar date, YYYY-MM-DD."
+          },
+          "last_book_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Calendar date, YYYY-MM-DD."
+          }
+        },
+        "required": [
+          "id",
+          "trust_account_id",
+          "bank_line_ids",
+          "ledger_ids",
+          "amount_cents",
+          "posted_on",
+          "first_book_on",
+          "last_book_on"
+        ],
+        "description": "A bank deposit that equals two or more unmatched card or ACH deposits booked on days in a row up to the bank date, within trust.recon_match_days."
+      },
+      "ReconciliationWorksheetEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "book_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Calendar date, YYYY-MM-DD."
+          },
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_label": {
+            "type": "string"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "check_number": {
+            "type": "string"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Positive, also for money out."
+          }
+        },
+        "required": [
+          "entry_id",
+          "book_on",
+          "matter_id",
+          "matter_label",
+          "client_name",
+          "description",
+          "amount_cents"
+        ]
+      },
+      "ReconciliationWorksheet": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trust_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "account_name": {
+            "type": "string"
+          },
+          "end_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Calendar date, YYYY-MM-DD."
+          },
+          "statement_balance_cents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "Integer cents. A balance or an adjustment can be negative."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "statement_balance_source": {
+            "type": "string",
+            "enum": [
+              "statement",
+              "typed",
+              "missing"
+            ]
+          },
+          "deposits_in_transit": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReconciliationWorksheetEntry"
+            }
+          },
+          "deposits_in_transit_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Integer cents, zero or greater."
+          },
+          "outstanding_checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReconciliationWorksheetEntry"
+            }
+          },
+          "outstanding_checks_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Integer cents, zero or greater."
+          },
+          "adjusted_bank_cents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "Statement balance plus deposits in transit less outstanding checks."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "book_cents": {
+            "type": "integer",
+            "description": "Trust ledger balance on the end date."
+          },
+          "client_balances": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "client_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "UUIDv7."
+                },
+                "client_name": {
+                  "type": "string"
+                },
+                "matter_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "UUIDv7."
+                },
+                "matter_label": {
+                  "type": "string"
+                },
+                "balance_cents": {
+                  "type": "integer",
+                  "description": "Integer cents. A balance or an adjustment can be negative."
+                }
+              },
+              "required": [
+                "client_id",
+                "client_name",
+                "matter_id",
+                "matter_label",
+                "balance_cents"
+              ]
+            }
+          },
+          "client_balances_cents": {
+            "type": "integer",
+            "description": "Integer cents. A balance or an adjustment can be negative."
+          },
+          "differences": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "between": {
+                  "type": "string",
+                  "enum": [
+                    "bank_book",
+                    "bank_clients",
+                    "book_clients"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "amount_cents": {
+                  "type": "integer",
+                  "description": "Integer cents. A balance or an adjustment can be negative."
+                }
+              },
+              "required": [
+                "between",
+                "label",
+                "amount_cents"
+              ]
+            }
+          },
+          "unmatched_bank_lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BankLine"
+            }
+          },
+          "balanced": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "trust_account_id",
+          "account_name",
+          "end_on",
+          "statement_balance_cents",
+          "statement_balance_source",
+          "deposits_in_transit",
+          "deposits_in_transit_cents",
+          "outstanding_checks",
+          "outstanding_checks_cents",
+          "adjusted_bank_cents",
+          "book_cents",
+          "client_balances",
+          "client_balances_cents",
+          "differences",
+          "unmatched_bank_lines",
+          "balanced"
+        ],
+        "description": "The three-way reconciliation of one account on a statement end date."
+      },
       "BindingContractEvent": {
         "type": "object",
         "additionalProperties": false,
@@ -90888,6 +93182,7 @@
           "billing.processor_authorization_lifetime",
           "trust.flag_email_extra",
           "trust.evergreen_minimum_cents",
+          "trust.recon_match_days",
           "trust.reconciliation_reminder_day",
           "calendar.deadline_reminder_days",
           "calendar.event_reminder_days",
@@ -99839,6 +102134,59 @@
         },
         "description": "The caller enters the statement. The server computes the ledger total, the client sum, and both differences. Patch: every field is optional."
       },
+      "BankStatementImportWritePatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file_name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The file's name, such as november.ofx. The extension helps tell the format."
+          },
+          "content_base64": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The file's bytes in base64. The file itself isn't kept."
+          },
+          "mapping": {
+            "$ref": "#/components/schemas/BankCsvMapping"
+          },
+          "statement": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Which statement to import, from 0, when the file holds statements for several accounts and none ends in this account's last four digits."
+          }
+        },
+        "description": "An OFX, QFX, QBO or CSV bank statement file for the trust account. Patch: every field is optional."
+      },
+      "TrustMatchWritePatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trust_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "bank_line_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            }
+          },
+          "ledger_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            }
+          }
+        },
+        "description": "Bank lines and ledger entries on one account, all unmatched, whose totals are equal. At least two items in all. An accepted suggestion sends its ids here. Patch: every field is optional."
+      },
       "ProcessorPaymentWritePatch": {
         "type": "object",
         "additionalProperties": false,
@@ -102304,6 +104652,15 @@
     "trust.reconciled": [
       "trust:read"
     ],
+    "trust.statement_imported": [
+      "trust:read"
+    ],
+    "trust.matched": [
+      "trust:read"
+    ],
+    "trust.unmatched": [
+      "trust:read"
+    ],
     "calendar_event.created": [
       "calendar:read"
     ],
@@ -103114,6 +105471,17 @@
       "locked": false,
       "minimum": 0,
       "help": "Lowest trust balance for any matter that doesn't set its own. Empty means none. A payment out of trust that drops a matter below it opens a replenishment request and tells the lead attorney."
+    },
+    {
+      "key": "trust.recon_match_days",
+      "type": "integer",
+      "tab": "trust",
+      "default": 5,
+      "secret": false,
+      "locked": false,
+      "minimum": 0,
+      "maximum": 31,
+      "help": "How far apart, in days, a bank line's date and a ledger entry's date can be and still match. Default 5. Togavsu matches on its own only when exactly one entry has the same amount and direction in that window, and the check numbers agree when both have one."
     },
     {
       "key": "trust.reconciliation_reminder_day",
@@ -105725,10 +108093,13 @@
     "trust.entry_reversed",
     "trust.flag_raised",
     "trust.flag_resolved",
+    "trust.matched",
     "trust.reconciled",
     "trust.replenishment_cancelled",
     "trust.replenishment_requested",
     "trust.replenishment_satisfied",
+    "trust.statement_imported",
+    "trust.unmatched",
     "trust_account.created",
     "trust_account.updated",
     "update.started",

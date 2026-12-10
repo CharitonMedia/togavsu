@@ -128,6 +128,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/notifications/{notification_id}", h.deleteNotification)
 	mux.HandleFunc("POST /api/v1/notifications/{notification_id}/read", h.readNotification)
 	mux.HandleFunc("POST /api/v1/notifications:read-all", h.readAll)
+	h.bankRoutes(mux)
 	h.pageRoutes(mux)
 	return mux
 }

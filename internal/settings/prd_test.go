@@ -64,6 +64,7 @@ func TestPRDDefaults(t *testing.T) {
 		"billing.late_interest_enabled":                        "false",
 		"trust.evergreen_minimum_cents":                        "",
 		"trust.reconciliation_reminder_day":                    "5",
+		"trust.recon_match_days":                               "5",
 		"calendar.deadline_reminder_days":                      "7,1",
 		"calendar.event_reminder_days":                         "1",
 		"calendar.available_dates_range_months":                "3",

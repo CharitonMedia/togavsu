@@ -437,6 +437,22 @@ CORE_EXTENSION_EXCLUSIONS = {
         "client trust replenishment view",
         'client-facing replenishment projection (CORE-12 / PRD 9.10). TrustReplenishment is the extension target.',
     ),
+    "BankStatementImport": (
+        "bank_statement_imports",
+        "bank reconciliation working data (batch 3 PRD 7.4 and 7.9). A record of one imported statement file; the trust ledger entries are the target.",
+    ),
+    "BankLine": (
+        "bank_statement_lines",
+        "bank reconciliation working data (batch 3 PRD 7.4 and 7.9). The bank's own lines, matched to trust ledger entries, which are the target.",
+    ),
+    "TrustMatch": (
+        "trust_matches",
+        "bank reconciliation working data (batch 3 PRD 7.5 and 7.9). Append-only links between bank lines and trust ledger entries, which are the target.",
+    ),
+    "TrustMatchSuggestion": (
+        "trust match suggestions",
+        "computed, not stored (batch 3 PRD 7.5). A suggested grouping of bank lines and trust ledger entries, which are the target.",
+    ),
 }
 # Section 5 records that have no read or list operation of their own, so there is no read to take include=.
 # edit_locks is returned only by acquire and renew. doc_tender_units is internal to a job.
