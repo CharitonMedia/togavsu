@@ -19,6 +19,7 @@ var backends = []string{"local_disk", "network_path", "s3", "dropbox"}
 // AutopayAuthorizationText is the default words a client agrees to when they tick the
 // autopay box on the pay page (batch 3 PRD 5.7). It is worded like the plan text.
 const AutopayAuthorizationText = "I authorize {firm_name} to charge the card or bank account I paid with today for each future invoice on this matter, on its due date, up to the limit I set per invoice, until I turn autopay off. I can turn off autopay at any time from my client portal or by contacting the firm."
+
 // PlanAuthorizationText is the default words a client agrees to on a payment plan page
 // (batch 3 PRD 5.5).
 const PlanAuthorizationText = "I authorize {firm_name} to charge the card or bank account below for the down payment and each installment shown, on the dates shown, until the plan total is paid or I cancel the plan. I can cancel future installments at any time from my client portal or by contacting the firm."
