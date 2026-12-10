@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -256,9 +257,10 @@ func TestAppliedVersions(t *testing.T) {
 // ErrMigrationNotReversible.
 func TestDockerRevertRunsMigrateDown(t *testing.T) {
 	for _, tc := range []struct {
-		code int
-		want error
-	}{{0, nil}, {3, ErrMigrationNotReversible}, {1, nil}} {
+		code  int
+		want  error
+		stuck bool
+	}{{0, nil, false}, {3, ErrMigrationNotReversible, false}, {1, nil, false}, {0, ErrRevertCleanup, true}} {
 		var mu sync.Mutex
 		var cmd []string
 		gone := false
@@ -293,6 +295,10 @@ func TestDockerRevertRunsMigrateDown(t *testing.T) {
 			_, _ = w.Write([]byte(`{"Id":"rev","State":{"Status":"exited","Running":false},"Config":{"Tty":true}}`))
 		})
 		mux.HandleFunc("/v1.44/containers/rev", func(w http.ResponseWriter, r *http.Request) {
+			if tc.stuck {
+				http.Error(w, "removal failed", http.StatusInternalServerError)
+				return
+			}
 			mu.Lock()
 			gone = true
 			mu.Unlock()
@@ -303,10 +309,10 @@ func TestDockerRevertRunsMigrateDown(t *testing.T) {
 		err := (DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, LogDir: dir}}).Revert(context.Background(), testReleaseImage, "togavsu-migrate-undo", []int{3000, 3001})
 		srv.Close()
 		switch {
-		case tc.code == 0 && err != nil, tc.want != nil && !errors.Is(err, tc.want), tc.code == 1 && (err == nil || errors.Is(err, ErrMigrationNotReversible)):
+		case tc.code == 0 && tc.want == nil && err != nil, tc.want != nil && !errors.Is(err, tc.want), tc.code == 1 && (err == nil || errors.Is(err, ErrMigrationNotReversible)):
 			t.Fatalf("exit %d: %v", tc.code, err)
 		}
-		if !slices.Equal(cmd, []string{"migrate-down", "3000,3001"}) || !gone {
+		if !slices.Equal(cmd, []string{"migrate-down", "3000,3001"}) || gone == tc.stuck {
 			t.Fatalf("exit %d: cmd %v removed %v", tc.code, cmd, gone)
 		}
 		if files, _ := filepath.Glob(filepath.Join(dir, "migrate-*.log")); len(files) != 1 {
@@ -374,4 +380,78 @@ func (r newCoreUnhealthy) WaitHealthy(ctx context.Context, id string, timeout ti
 		return errors.New("unhealthy")
 	}
 	return nil
+}
+
+// migrate-down committed but its finished container couldn't be removed. The
+// undo stands: no backup is restored, the admin hears the changes were reversed,
+// and Recover removes the container later without a second email.
+func TestRevertCleanupFailureKeepsTheUndo(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order, err: fmt.Errorf("%w: remove failed", ErrRevertCleanup)}
+	up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+	got, err := up.Apply(context.Background(), true)
+	if !errors.Is(err, ErrHealth) {
+		t.Fatalf("got %v", err)
+	}
+	if got.Rollback != "migrations_reversed" || got.Restored || containsStep(order, "restore") {
+		t.Fatalf("result %+v order %v", got, order)
+	}
+	rec, ok, err := up.Journal.Latest(got.BackupID)
+	if err != nil || !ok || rec.RevertName == "" || !rec.RevertSettled || rec.terminal() {
+		t.Fatalf("journal %+v %v %v", rec, ok, err)
+	}
+	if err := up.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !containsStep(order, "remove:"+rec.RevertName) {
+		t.Fatalf("order %v", order)
+	}
+	after, _, _ := up.Journal.Latest(got.BackupID)
+	if after.RevertName != "" || after.RevertSettled || !after.terminal() {
+		t.Fatalf("journal %+v", after)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: database changes reversed") {
+		t.Fatalf("notes %q", notes)
+	}
+}
+
+// The new core failed its health check and couldn't be confirmed gone. Its
+// database changes stay until it is, so it never runs against a schema being
+// taken out from under it. Recover removes it, then undoes them.
+func TestRollbackWaitsForTheNewCoreToBeGone(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, rt := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+	rt.failRemove = 1
+	got, err := up.Apply(context.Background(), true)
+	if !errors.Is(err, ErrHealth) || !strings.Contains(err.Error(), "still present") {
+		t.Fatalf("got %v", err)
+	}
+	if got.Rollback != "cleanup_unreconciled" || containsStep(order, "revert:") || containsStep(order, "restore") {
+		t.Fatalf("result %+v order %v", got, order)
+	}
+	rec, ok, err := up.Journal.Latest(got.BackupID)
+	if err != nil || !ok || !rec.RollbackPending || !slices.Equal(rec.RollbackApplied, []int{3000, 3001}) || rec.RollbackReason != "health" || rec.terminal() {
+		t.Fatalf("journal %+v %v %v", rec, ok, err)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.Contains(notes[0], "Togavsu undoes them once that container is gone") {
+		t.Fatalf("notes %q", notes)
+	}
+	if err := up.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	removed, reverted := stepIndex(order, "remove:new-"), stepIndex(order, "revert:")
+	if removed < 0 || reverted < removed || !slices.Equal(rev.versions, []int{3000, 3001}) {
+		t.Fatalf("order %v reverted %v", order, rev.versions)
+	}
+	after, _, _ := up.Journal.Latest(got.BackupID)
+	if after.RollbackPending || !after.terminal() {
+		t.Fatalf("journal %+v", after)
+	}
+	notes = mailed(t, up)
+	if len(notes) != 2 || !strings.HasPrefix(notes[1], "Update undone: database changes reversed") {
+		t.Fatalf("notes %q", notes)
+	}
 }

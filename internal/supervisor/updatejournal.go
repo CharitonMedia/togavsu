@@ -19,20 +19,30 @@ type updateIntent struct {
 	MigrationID   string `json:"migration_id,omitempty"`
 	MigrationRan  string `json:"migration_ran,omitempty"`
 	// RevertName is the one-shot container that undoes the update's migrations.
-	RevertName  string    `json:"revert_name,omitempty"`
-	CurrentID   string    `json:"current_id,omitempty"`
-	CurrentName string    `json:"current_name,omitempty"`
-	NextName    string    `json:"next_name,omitempty"`
-	NextID      string    `json:"next_id,omitempty"`
-	SwitchTo    string    `json:"switch_to,omitempty"`
-	Cleanup     string    `json:"cleanup,omitempty"`
-	BackupID    string    `json:"backup_id,omitempty"`
-	Started     time.Time `json:"started"`
-	Finished    time.Time `json:"finished,omitempty"`
+	RevertName string `json:"revert_name,omitempty"`
+	// RevertSettled means that undo ended in the supervisor that ran it and the
+	// admin was emailed; only removing its container is left.
+	RevertSettled bool `json:"revert_settled,omitempty"`
+	// RollbackPending holds a database rollback that waits until the new core is
+	// confirmed gone, so the undo never runs while that core may still use the new
+	// schema. Recover runs it with these versions, reason and image.
+	RollbackPending bool      `json:"rollback_pending,omitempty"`
+	RollbackApplied []int     `json:"rollback_applied,omitempty"`
+	RollbackReason  string    `json:"rollback_reason,omitempty"`
+	RollbackImage   string    `json:"rollback_image,omitempty"`
+	CurrentID       string    `json:"current_id,omitempty"`
+	CurrentName     string    `json:"current_name,omitempty"`
+	NextName        string    `json:"next_name,omitempty"`
+	NextID          string    `json:"next_id,omitempty"`
+	SwitchTo        string    `json:"switch_to,omitempty"`
+	Cleanup         string    `json:"cleanup,omitempty"`
+	BackupID        string    `json:"backup_id,omitempty"`
+	Started         time.Time `json:"started"`
+	Finished        time.Time `json:"finished,omitempty"`
 }
 
 func (r updateIntent) terminal() bool {
-	if r.Cleanup != "" {
+	if r.Cleanup != "" || r.RevertName != "" || r.RollbackPending {
 		return false
 	}
 	return r.Status == "completed" || r.Status == "failed"

@@ -835,8 +835,12 @@ func (m DockerMigrator) Revert(ctx context.Context, image, name string, versions
 		return errors.Join(ErrMigrationNotReversible, cerr)
 	case waited.StatusCode != 0:
 		return errors.Join(fmt.Errorf("migrate-down exited %d", waited.StatusCode), cerr)
+	case cerr != nil:
+		// The undo committed. Only the container cleanup failed, which must not
+		// send the update on to restoring the backup and losing later writes.
+		return fmt.Errorf("%w: %v", ErrRevertCleanup, cerr)
 	}
-	return cerr
+	return nil
 }
 
 // exitNotReversible is core migrate-down's exit status when a migration has no down

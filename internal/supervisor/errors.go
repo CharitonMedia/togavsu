@@ -33,13 +33,16 @@ var (
 	// ErrMigrationNotReversible means a migration the update applied has no down
 	// section, so it can't be undone in place and the pre-update backup is restored.
 	ErrMigrationNotReversible = errors.New("migration has no down section")
-	ErrRestoreCleanup         = errors.New("restored database is live and the previous database was not dropped")
-	ErrProxyUnreconciled      = errors.New("caddy kept the new upstream and it could not be rolled back")
-	ErrCleanupUnreconciled    = errors.New("aborted update container was not stopped and removed")
-	ErrMigrationUnknown       = errors.New("migration outcome is unknown")
-	ErrProxyUnknown           = errors.New("caddy upstream is not one managed container")
-	ErrShuttingDown           = errors.New("supervisor is shutting down")
-	ErrRecoveryRequired       = errors.New("a restore is waiting for recovery")
+	// ErrRevertCleanup means migrate-down committed its undo but its finished
+	// one-shot container couldn't be removed. The undo stands.
+	ErrRevertCleanup       = errors.New("migrate-down container not removed")
+	ErrRestoreCleanup      = errors.New("restored database is live and the previous database was not dropped")
+	ErrProxyUnreconciled   = errors.New("caddy kept the new upstream and it could not be rolled back")
+	ErrCleanupUnreconciled = errors.New("aborted update container was not stopped and removed")
+	ErrMigrationUnknown    = errors.New("migration outcome is unknown")
+	ErrProxyUnknown        = errors.New("caddy upstream is not one managed container")
+	ErrShuttingDown        = errors.New("supervisor is shutting down")
+	ErrRecoveryRequired    = errors.New("a restore is waiting for recovery")
 	// errFilesLost is a committed restore whose spooled file export did not survive
 	// a supervisor restart, so the core never wrote those bytes.
 	errFilesLost              = errors.New("the restore's file export was lost before the core wrote it")
