@@ -13,6 +13,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
+	"github.com/CharitonMedia/togavsu/internal/calsync"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
@@ -40,7 +41,7 @@ func migrations() ([]db.Migration, error) {
 	}
 	for _, more := range []func() ([]db.Migration, error){billing.Migrations, trust.Migrations,
 		calendar.Migrations, files.Migrations, editor.Migrations, doctender.Migrations,
-		dashboard.Migrations, help.Migrations, modules.Migrations, marketplace.Migrations, coreMigrations} {
+		dashboard.Migrations, help.Migrations, modules.Migrations, marketplace.Migrations, calsync.Migrations, coreMigrations} {
 		add, err := more()
 		if err != nil {
 			return nil, err

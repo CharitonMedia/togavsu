@@ -100,12 +100,15 @@ func (p *Postgres) PutEvent(ctx context.Context, row Event) error {
 			video = string(body)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO calendar_events (id, created_at, updated_at, created_by, title, kind, starts_at, ends_at,
-all_day, matter_id, location, travel_minutes, notes, video) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+all_day, matter_id, location, travel_minutes, notes, video, origin, external_owner_user_id, external_busy_only)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, title = EXCLUDED.title, kind = EXCLUDED.kind,
 starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, all_day = EXCLUDED.all_day, matter_id = EXCLUDED.matter_id,
-location = EXCLUDED.location, travel_minutes = EXCLUDED.travel_minutes, notes = EXCLUDED.notes, video = EXCLUDED.video`,
+location = EXCLUDED.location, travel_minutes = EXCLUDED.travel_minutes, notes = EXCLUDED.notes, video = EXCLUDED.video,
+origin = EXCLUDED.origin, external_owner_user_id = EXCLUDED.external_owner_user_id, external_busy_only = EXCLUDED.external_busy_only`,
 			string(e.ID), domain.UnixMicroUTC(e.CreatedAt), domain.UnixMicroUTC(e.UpdatedAt), string(e.CreatedBy), e.Title, e.Kind,
-			e.StartsAt, e.EndsAt, bit(e.AllDay), nullID(e.MatterID), e.Location, e.TravelMinutes, e.Notes, video); err != nil {
+			e.StartsAt, e.EndsAt, bit(e.AllDay), nullID(e.MatterID), e.Location, e.TravelMinutes, e.Notes, video,
+			originOf(row), nullID(row.ExternalOwner), bit(row.BusyOnly)); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM calendar_event_attendees WHERE event_id = $1`, string(e.ID)); err != nil {
@@ -142,7 +145,8 @@ func (p *Postgres) DeleteEvent(ctx context.Context, id domain.ID) error {
 	})
 }
 
-const eventCols = `id, created_at, updated_at, created_by, title, kind, starts_at, ends_at, all_day, matter_id, location, travel_minutes, notes, video`
+const eventCols = `id, created_at, updated_at, created_by, title, kind, starts_at, ends_at, all_day, matter_id, location, travel_minutes, notes, video,
+origin, external_owner_user_id, external_busy_only`
 
 func (p *Postgres) events(ctx context.Context, where string, args ...any) ([]Event, error) {
 	return p.eventsTail(ctx, where, "", args...)
@@ -161,10 +165,11 @@ func (p *Postgres) eventsTail(ctx context.Context, where, tail string, args ...a
 	for rows.Next() {
 		var e domain.CalendarEvent
 		var created, updated int64
-		var allDay int
-		var matter, video sql.NullString
+		var allDay, busyOnly int
+		var matter, video, owner sql.NullString
+		var origin string
 		if err := rows.Scan(&e.ID, &created, &updated, &e.CreatedBy, &e.Title, &e.Kind, &e.StartsAt, &e.EndsAt, &allDay, &matter,
-			&e.Location, &e.TravelMinutes, &e.Notes, &video); err != nil {
+			&e.Location, &e.TravelMinutes, &e.Notes, &video, &origin, &owner, &busyOnly); err != nil {
 			return nil, err
 		}
 		if video.Valid {
@@ -174,7 +179,7 @@ func (p *Postgres) eventsTail(ctx context.Context, where, tail string, args ...a
 		}
 		e.CreatedAt, e.UpdatedAt, e.AllDay, e.MatterID = domain.FromUnixMicro(created), domain.FromUnixMicro(updated), allDay == pgTrue, domain.ID(matter.String)
 		idx[e.ID] = len(out)
-		out = append(out, Event{CalendarEvent: e})
+		out = append(out, Event{CalendarEvent: e, Origin: origin, ExternalOwner: domain.ID(owner.String), BusyOnly: busyOnly == pgTrue})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

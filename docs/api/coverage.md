@@ -279,6 +279,17 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | deadlines | `PATCH` | `/api/v1/deadlines/{deadline_id}` | `updateDeadline` | required:updateDeadline | admin, attorney, staff | deadlines:write |
 | deadlines, bulk | `POST` | `/api/v1/deadlines:bulk` | `bulkDeadline` | required:bulkDeadline | admin, attorney, staff | deadlines:write |
 | available-dates | `POST` | `/api/v1/calendar/available-dates` | `previewAvailableDates` | required:previewAvailableDates | admin, attorney, staff | calendar:read |
+| calendar-sync | `GET` | `/api/v1/calendar/accounts` | `listCalendarAccounts` | required:listCalendarAccounts | admin | calendar:read |
+| calendar-sync | `POST` | `/api/v1/calendar/accounts` | `saveCalendarAccount` | required:saveCalendarAccount | admin | calendar:write |
+| calendar-sync | `DELETE` | `/api/v1/calendar/accounts/{account_id}` | `deleteCalendarAccount` | required:deleteCalendarAccount | admin | calendar:write |
+| calendar-sync | `GET` | `/api/v1/calendar/links` | `listCalendarLinks` | required:listCalendarLinks | admin, attorney, staff | calendar:read |
+| calendar-sync | `POST` | `/api/v1/calendar/links` | `saveCalendarLink` | required:saveCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `DELETE` | `/api/v1/calendar/links/{link_id}` | `deleteCalendarLink` | required:deleteCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `POST` | `/api/v1/calendar/links/{link_id}/sync` | `syncCalendarLink` | required:syncCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `POST` | `/api/v1/calendar/links/{link_id}/test` | `testCalendarLink` | required:testCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `POST` | `/api/v1/calendar/events/{calendar_event_id}/link-matter` | `linkExternalEvent` | required:linkExternalEvent | admin, attorney, staff | calendar:write |
+| calendar-sync | `GET` | `/api/v1/calendar/deleted-events` | `listDeletedCalendarEvents` | required:listDeletedCalendarEvents | admin, attorney, staff | calendar:read |
+| calendar-sync | `POST` | `/api/v1/calendar/deleted-events/{calendar_event_id}/restore` | `restoreCalendarEvent` | required:restoreCalendarEvent | admin, attorney, staff | calendar:write |
 | ical | `GET` | `/api/v1/ical-feeds` | `listIcalFeed` | required:listIcalFeed | admin, attorney, staff | calendar:read |
 | ical | `POST` | `/api/v1/ical-feeds` | `createIcalFeed` | required:createIcalFeed | admin, attorney, staff | calendar:write |
 | ical | `GET` | `/api/v1/ical-feeds/{feed_id}` | `getIcalFeed` | required:getIcalFeed | admin, attorney, staff | calendar:read |
@@ -510,4 +521,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 504.
+Operations: 515.

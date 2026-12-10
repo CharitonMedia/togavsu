@@ -6,11 +6,15 @@ billing_core_rows_backfill
 billing_projection_versions
 billing_records
 billing_unbilled
+calendar_accounts
 calendar_event_attendees
+calendar_event_copies
 calendar_events
 calendar_idempotency
+calendar_links
 calendar_notices
 calendar_reminders_sent
+calendar_sync_deleted
 conflict_audit_records
 conflict_records
 conflict_reviews
