@@ -90,7 +90,15 @@ type Definition struct {
 	More string
 	// Placeholder is shown in an empty field, such as the format used when it is empty.
 	Placeholder string
+	// Group heads a set of settings inside a tab on the admin page, such as Connected
+	// calendars on the Calendar tab. Empty is the tab's ungrouped settings.
+	Group string
 }
+
+// Settings groups inside a tab (CORE-46).
+const (
+	GroupConnectedCalendars = "Connected calendars"
+)
 
 // Change is the audit record for one update or reset. Secret values are redacted.
 // Role, Source, TokenID, and ModuleID are the caller's provenance, not a fixed system actor.
@@ -808,6 +816,14 @@ func validateSpecial(def Definition, value string) error {
 	case "time_of_day":
 		if !timeOfDay.MatchString(value) {
 			return fmt.Errorf("%w: %s needs a 24-hour time, such as 07:00", ErrInvalid, def.Key)
+		}
+	case "event_kinds":
+		for _, part := range strings.Split(value, ",") {
+			switch strings.TrimSpace(part) {
+			case "", "court_date", "client_meeting", "deadline", "block", "other":
+			default:
+				return fmt.Errorf("%w: %s takes court_date, client_meeting, deadline, block or other, separated by commas", ErrInvalid, def.Key)
+			}
 		}
 	case "day_list":
 		parts := strings.Split(value, ",")
