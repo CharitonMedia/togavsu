@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/netpolicy"
+	"github.com/CharitonMedia/togavsu/internal/smtpsend"
 )
 
 // Config is the service's own configuration, read from a JSON file named on the command
@@ -30,6 +31,7 @@ type Config struct {
 	MailRetryMaxMinutes       int      `json:"mail_retry_max_minutes"`
 	SMTPHost                  string   `json:"smtp_host"`
 	SMTPPort                  int      `json:"smtp_port"`
+	SMTPSecurity              string   `json:"smtp_security"`
 	SMTPUser                  string   `json:"smtp_user"`
 	SMTPPasswordFile          string   `json:"smtp_password_file"`
 	MailFrom                  string   `json:"mail_from"`
@@ -133,6 +135,9 @@ func validateConfig(c Config) error {
 	}
 	if c.SMTPHost != "" && (c.SMTPPort != 465 && c.SMTPPort != 587 || strings.TrimSpace(c.MailFrom) == "" || strings.TrimSpace(c.OperatorEmail) == "") {
 		return errors.New("marketplace: mail needs operator_email, mail_from and port 465 or 587")
+	}
+	if _, err := smtpsend.ImplicitTLS(c.SMTPSecurity, "0"); err != nil {
+		return errors.New("marketplace: smtp_security must be auto, starttls or implicit_tls")
 	}
 	for _, address := range []string{c.PublicURL, c.ScannerURL, c.StripeURL} {
 		if address != "" {

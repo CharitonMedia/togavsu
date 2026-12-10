@@ -3,40 +3,79 @@
 // stops answering holds the caller forever; that blocked graceful shutdown (PRD 6, core
 // updates self-apply overnight). Callers bound a send with ctx: its deadline becomes the
 // connection's, and cancelling it closes the connection.
+//
+// A send is encrypted by STARTTLS or by implicit TLS (SMTPS), as mail.smtp_security
+// says; see ImplicitTLS.
 package smtpsend
 
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
 	"net"
 	"net/smtp"
+	"strconv"
 
 	"github.com/CharitonMedia/togavsu/internal/bootstrap"
 	"github.com/CharitonMedia/togavsu/internal/demo"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // ErrNoSTARTTLS is returned, before any address or message is sent, when STARTTLS is
 // required and the server does not offer it.
 var ErrNoSTARTTLS = errors.New("smtp: the server does not offer STARTTLS, which mail.smtp_starttls requires")
 
-// Send delivers raw from from to every address in to through addr ("host:port"),
-// upgrading to STARTTLS when offered and authenticating with auth when non-nil, as
-// net/smtp.SendMail does. With requireTLS it sends nothing unless STARTTLS succeeds
-// (mail.smtp_starttls). It returns once ctx is cancelled or passes its deadline.
-func Send(ctx context.Context, addr string, requireTLS bool, auth smtp.Auth, from string, to []string, raw []byte) error {
+// dialContext opens the TCP connection. Tests point it at a local listener.
+var dialContext = (&net.Dialer{}).DialContext
+
+// rootCAs verifies the server's certificate; nil is the system roots. Only tests set it.
+var rootCAs *x509.CertPool
+
+// ImplicitTLS reports whether a send to port with the mail.smtp_security value security
+// starts TLS on connect (SMTPS) instead of upgrading with STARTTLS. auto, or empty for
+// an install that predates the setting, is implicit TLS on port 465 and STARTTLS on any
+// other port, so installs on 587 or 25 keep STARTTLS.
+func ImplicitTLS(security, port string) (bool, error) {
+	switch security {
+	case domain.MailSecurityImplicitTLS:
+		return true, nil
+	case domain.MailSecuritySTARTTLS:
+		return false, nil
+	case domain.MailSecurityAuto, "":
+		n, err := strconv.Atoi(port)
+		return err == nil && n == domain.ModuleSMTPSPort, nil
+	}
+	return false, fmt.Errorf("smtp: mail.smtp_security %q isn't auto, starttls or implicit_tls", security)
+}
+
+func tlsConfig(host string) *tls.Config {
+	return &tls.Config{ServerName: host, RootCAs: rootCAs, MinVersion: tls.VersionTLS12}
+}
+
+// Send delivers raw from from to every address in to through addr ("host:port") and
+// authenticates with auth when non-nil, as net/smtp.SendMail does. security is
+// mail.smtp_security (see ImplicitTLS). With implicit TLS the connection is TLS from the
+// first byte and verified against host. Otherwise it upgrades to STARTTLS when offered,
+// and with requireTLS it sends nothing unless STARTTLS succeeds (mail.smtp_starttls).
+// It returns once ctx is cancelled or passes its deadline.
+func Send(ctx context.Context, addr, security string, requireTLS bool, auth smtp.Auth, from string, to []string, raw []byte) error {
 	if demo.Enabled {
-		addr, requireTLS, auth = bootstrap.DemoSMTP(), false, nil
+		addr, security, requireTLS, auth = bootstrap.DemoSMTP(), domain.MailSecuritySTARTTLS, false, nil
 		if addr == "" {
 			return errors.New("Demo mail held: TOGAVSU_DEMO_SMTP is empty; not sent")
 		}
 	}
-	host, _, err := net.SplitHostPort(addr)
+	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return err
 	}
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", addr)
+	implicit, err := ImplicitTLS(security, port)
+	if err != nil {
+		return err
+	}
+	conn, err := dialContext(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}
@@ -49,14 +88,25 @@ func Send(ctx context.Context, addr string, requireTLS bool, auth smtp.Auth, fro
 	// Cancellation before the deadline closes the connection so a blocked read returns.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	err = send(conn, host, requireTLS, auth, from, to, raw)
+	if implicit {
+		tc := tls.Client(conn, tlsConfig(host))
+		if err = tc.HandshakeContext(ctx); err != nil {
+			err = fmt.Errorf("smtp: couldn't start implicit TLS: %w", err)
+		} else {
+			err = send(tc, host, true, false, auth, from, to, raw)
+		}
+	} else {
+		err = send(conn, host, false, requireTLS, auth, from, to, raw)
+	}
 	if err != nil && ctx.Err() != nil {
 		return errors.Join(ctx.Err(), err)
 	}
 	return err
 }
 
-func send(conn net.Conn, host string, requireTLS bool, auth smtp.Auth, from string, to []string, raw []byte) error {
+// send speaks SMTP on conn. With implicit, conn is already a *tls.Conn, which
+// smtp.NewClient sees as encrypted, so STARTTLS is skipped.
+func send(conn net.Conn, host string, implicit, requireTLS bool, auth smtp.Auth, from string, to []string, raw []byte) error {
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
 		return err
@@ -65,12 +115,14 @@ func send(conn net.Conn, host string, requireTLS bool, auth smtp.Auth, from stri
 	if err := c.Hello("localhost"); err != nil {
 		return err
 	}
-	if ok, _ := c.Extension("STARTTLS"); ok && !demo.Enabled {
-		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
-			return err
+	if !implicit {
+		if ok, _ := c.Extension("STARTTLS"); ok && !demo.Enabled {
+			if err := c.StartTLS(tlsConfig(host)); err != nil {
+				return err
+			}
+		} else if requireTLS {
+			return ErrNoSTARTTLS
 		}
-	} else if requireTLS {
-		return ErrNoSTARTTLS
 	}
 	if auth != nil {
 		if ok, _ := c.Extension("AUTH"); !ok {

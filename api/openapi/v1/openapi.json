@@ -94033,6 +94033,7 @@
           "mail.smtp_port",
           "mail.smtp_timeout_seconds",
           "mail.smtp_username",
+          "mail.smtp_security",
           "mail.smtp_starttls",
           "mail.route_through_email_module",
           "mail.problem_recipients",
@@ -106994,13 +106995,27 @@
       "help": "User name for the mail server."
     },
     {
+      "key": "mail.smtp_security",
+      "type": "string",
+      "tab": "notifications_mail",
+      "default": "auto",
+      "secret": false,
+      "locked": false,
+      "allowed": [
+        "auto",
+        "starttls",
+        "implicit_tls"
+      ],
+      "help": "How Togavsu encrypts outgoing mail. auto picks implicit TLS on port 465 and STARTTLS on any other port. Pick starttls or implicit_tls if your mail server needs the other one."
+    },
+    {
       "key": "mail.smtp_starttls",
       "type": "boolean",
       "tab": "notifications_mail",
       "default": true,
       "secret": false,
       "locked": false,
-      "help": "Turn on to require STARTTLS. If the mail server doesn't offer it, mail waits in the queue with an error."
+      "help": "Turn on to require STARTTLS. If the mail server doesn't offer it, mail waits in the queue with an error. It doesn't apply to implicit TLS, which is always encrypted."
     },
     {
       "key": "mail.route_through_email_module",

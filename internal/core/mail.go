@@ -580,7 +580,7 @@ func (m smtpMailer) Send(ctx context.Context, msg billing.Message) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	return smtpsend.Send(ctx, net.JoinHostPort(host, port), get("mail.smtp_starttls") != "false", auth, from, msg.To, raw)
+	return smtpsend.Send(ctx, net.JoinHostPort(host, port), get("mail.smtp_security"), get("mail.smtp_starttls") != "false", auth, from, msg.To, raw)
 }
 
 // buildMessage renders msg as text/plain, or multipart/mixed with base64 attachments.

@@ -177,7 +177,7 @@ Each email is saved in the same atomic state write as the action that caused it.
 
 Delivery is at least once. If the service crashes after the SMTP server takes a message but before state is saved, that message can go out twice.
 
-Port 465 uses TLS from the start. Port 587 requires STARTTLS. No other port is accepted.
+On `smtp_security` auto, port 465 uses TLS from the start and port 587 requires STARTTLS. Set `starttls` or `implicit_tls` when the server needs the other one. No other port is accepted.
 
 ## Secrets
 
@@ -249,6 +249,7 @@ Config is JSON. Fields you leave out take the defaults in `fixed.json`. Unknown 
 | `allowed_insecure_registries` | `[]` | Exact registry `host[:port]` exemptions, for tests and development only. |
 | `smtp_host` | empty | SMTP server. Required; empty stops startup. |
 | `smtp_port` | `587` | `465` (TLS) or `587` (STARTTLS). |
+| `smtp_security` | `auto` | `auto` (by port), `starttls` or `implicit_tls`. |
 | `smtp_user` | empty | SMTP user. Empty skips SMTP sign-in. |
 | `smtp_password_file` | empty | SMTP password file. |
 | `mail_from` | empty | Sender address. Required. |

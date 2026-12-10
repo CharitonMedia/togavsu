@@ -123,7 +123,7 @@ The committed values:
 - `fee_mode` is `off`. The fee settings are `2000`, `usd`, and `once`: with `stripe` on, each author pays $20 one time. `dummy` runs a test checkout that takes no money.
 - `secure_cookies` is `false`, and `listen` is `0.0.0.0:8090`.
 
-Mail needs `smtp_host`, port 465 or 587, `mail_from`, and `operator_email`. Add `smtp_user` and `smtp_password_file` if your server needs a sign-in. Port 465 uses TLS from the start; 587 requires STARTTLS. Failed messages stay in the operator outbox and retry after 1, 2, 4 minutes and so on, capped at 60 (`mail_retry_minutes: 1`, `mail_retry_max_minutes: 60`).
+Mail needs `smtp_host`, port 465 or 587, `mail_from`, and `operator_email`. Add `smtp_user` and `smtp_password_file` if your server needs a sign-in. With `smtp_security` on its default, `auto`, port 465 uses TLS from the start and 587 requires STARTTLS; set `starttls` or `implicit_tls` if your server needs the other one. Failed messages stay in the operator outbox and retry after 1, 2, 4 minutes and so on, capped at 60 (`mail_retry_minutes: 1`, `mail_retry_max_minutes: 60`).
 
 The safety defaults in the committed file:
 

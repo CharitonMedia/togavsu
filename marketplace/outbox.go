@@ -3,7 +3,6 @@ package marketplace
 import (
 	"context"
 	"crypto/rand"
-	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/smtpsend"
 )
 
 // Message stays in state until the sender succeeds. Delivery is at least once.
@@ -49,7 +50,7 @@ func (m *Market) MailTick(ctx context.Context) error {
 		if cfg.SMTPHost == "" {
 			return nil
 		}
-		send = func(_ context.Context, msg Message) error { return sendSMTP(cfg, msg) }
+		send = func(ctx context.Context, msg Message) error { return sendSMTP(ctx, cfg, msg) }
 	}
 	var failures []error
 	for _, msg := range pending {
@@ -99,8 +100,10 @@ func (m *Market) MailTick(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-// sendSMTP requires TLS on both supported ports. Passwords are loaded from files only.
-func sendSMTP(cfg Config, msg Message) error {
+// sendSMTP requires TLS on both supported ports: implicit TLS or STARTTLS, as
+// smtp_security says (auto is implicit TLS on 465 and STARTTLS on 587), through the
+// core's internal/smtpsend. Passwords are loaded from files only.
+func sendSMTP(ctx context.Context, cfg Config, msg Message) error {
 	from, err := mail.ParseAddress(cfg.MailFrom)
 	if err != nil {
 		return err
@@ -112,64 +115,22 @@ func sendSMTP(cfg Config, msg Message) error {
 	if strings.ContainsAny(msg.Subject, "\r\n") {
 		return errors.New("mail subject contains a newline")
 	}
-	address := net.JoinHostPort(cfg.SMTPHost, fmt.Sprint(cfg.SMTPPort))
-	tlsConfig := &tls.Config{ServerName: cfg.SMTPHost, MinVersion: tls.VersionTLS12}
-	var conn net.Conn
-	if cfg.SMTPPort == 465 {
-		conn, err = tls.Dial("tcp", address, tlsConfig)
-	} else if cfg.SMTPPort == 587 {
-		conn, err = net.Dial("tcp", address)
-	} else {
-		return errors.New("SMTP port must be 465 or 587")
-	}
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	c, err := smtp.NewClient(conn, cfg.SMTPHost)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	if cfg.SMTPPort == 587 {
-		if err = c.StartTLS(tlsConfig); err != nil {
-			return err
-		}
-	}
+	var auth smtp.Auth
 	if cfg.SMTPUser != "" {
 		password, e := os.ReadFile(cfg.SMTPPasswordFile)
 		if e != nil {
 			return e
 		}
-		if err = c.Auth(smtp.PlainAuth("", cfg.SMTPUser, strings.TrimSpace(string(password)), cfg.SMTPHost)); err != nil {
-			return err
-		}
-	}
-	if err = c.Mail(from.Address); err != nil {
-		return err
-	}
-	if err = c.Rcpt(to.Address); err != nil {
-		return err
-	}
-	w, err := c.Data()
-	if err != nil {
-		return err
+		auth = smtp.PlainAuth("", cfg.SMTPUser, strings.TrimSpace(string(password)), cfg.SMTPHost)
 	}
 	body := strings.ReplaceAll(strings.ReplaceAll(msg.Body, "\r\n", "\n"), "\n", "\r\n")
 	head, err := mailHeader(from, to, msg.Subject, time.Now())
 	if err != nil {
-		w.Close()
 		return err
 	}
-	_, err = fmt.Fprintf(w, "%s\r\n%s\r\n", head, body)
-	if err != nil {
-		w.Close()
-		return err
-	}
-	if err = w.Close(); err != nil {
-		return err
-	}
-	return c.Quit()
+	raw := []byte(head + "\r\n" + body + "\r\n")
+	address := net.JoinHostPort(cfg.SMTPHost, fmt.Sprint(cfg.SMTPPort))
+	return smtpsend.Send(ctx, address, cfg.SMTPSecurity, true, auth, from.Address, []string{to.Address}, raw)
 }
 
 // mailHeader writes the message header. Date and Message-ID are required by RFC 5322,
