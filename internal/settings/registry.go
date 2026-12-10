@@ -98,6 +98,7 @@ type Definition struct {
 // Settings groups inside a tab (CORE-46).
 const (
 	GroupConnectedCalendars = "Connected calendars"
+	GroupBankReconciliation = "Bank import and reconciliation"
 )
 
 // Change is the audit record for one update or reset. Secret values are redacted.

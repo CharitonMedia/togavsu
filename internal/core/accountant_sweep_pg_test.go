@@ -30,6 +30,14 @@ var accountantSelfService = map[string]bool{
 	"POST /api/v1/modules/{module_id}/context-tokens": true,
 }
 
+// accountantBankWrites are the bank reconciliation writes PRD 7.10 opens to the
+// accountant role: "The accountant role can import, match and read". They change no
+// ledger row; internal/trust tests cover them.
+var accountantBankWrites = map[string]bool{
+	"POST /api/v1/trust/accounts/{trust_account_id}/statements": true, "POST /api/v1/trust/accounts/{trust_account_id}/statements:preview": true,
+	"POST /api/v1/trust/matches": true, "POST /api/v1/trust/matches/{match_id}/unmatch": true,
+}
+
 // TestReleaseAccountantWritesNothing is AC-004 across the whole contract: every mounted
 // write operation other than the accountant's own self-service, sent by an accountant
 // with real record ids in its path and a body built from the contract's request schema,
@@ -76,11 +84,11 @@ func TestReleaseAccountantWritesNothing(t *testing.T) {
 			continue
 		}
 		for _, r := range tl.Roles {
-			if r == "accountant" && !accountantSelfService[key] {
+			if r == "accountant" && !accountantSelfService[key] && !accountantBankWrites[key] {
 				t.Errorf("the contract opens %s to accountants and it is not self-service", key)
 			}
 		}
-		if accountantSelfService[key] {
+		if accountantSelfService[key] || accountantBankWrites[key] {
 			continue
 		}
 		path := tl.Path

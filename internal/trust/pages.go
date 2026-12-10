@@ -24,7 +24,7 @@ const csrfCookie = "togavsu_practice_csrf"
 // balances and replenishment.
 var trustTabs = []struct{ Path, Label string }{
 	{"/trust/ledger", "Ledger"}, {"/trust/balances", "Balances"}, {"/trust/replenishment", "Replenishment"},
-	{"/trust/flags", "Flags"}, {"/trust/reconciliation", "Reconciliation"}, {"/trust/notifications", "Trust notifications"},
+	{"/trust/flags", "Flags"}, {"/trust/reconciliation", "Reconciliation"}, {"/trust/bank", "Bank statements"}, {"/trust/notifications", "Trust notifications"},
 }
 
 var funcs = template.FuncMap{
@@ -32,6 +32,7 @@ var funcs = template.FuncMap{
 	"on":        func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
 	"money":     func(c int64) string { return domain.Cents(c).String() },
 	"date":      dateIn,
+	"methods":   func() []string { return []string{"check", "ach", "card", "cash", "internal_transfer", "other"} },
 	"label":     func(m map[string]string, k any) string { return m[fmt.Sprint(k)] },
 	"flagLabel": func(m map[string]string, id domain.ID) string { return m["flag:"+string(id)] },
 	"feeLabel": func(s string) string {
@@ -101,6 +102,10 @@ type view struct {
 	ReportCSV     string
 	// Layout is the viewer's arrangement of the screen's panels and its setup bar.
 	Layout pagelayout.Arrangement
+	// Bank is the Bank statements screens' content; Prefill fills the ledger's new-entry
+	// form from a bank line.
+	Bank    *bankView
+	Prefill entryPrefill
 }
 
 func reportCSV(name string, account domain.ID) string {
@@ -160,6 +165,9 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	msg := "This page didn't load because of a server error. Reload it; if it still fails, tell your admin."
 	if api, ok := err.(*domain.APIError); ok {
 		status, msg = api.HTTPStatus(), api.Message
+		if api.Code == "csrf_required" {
+			msg = "Togavsu couldn't verify this form. Reload the page and submit it again."
+		}
 	}
 	h.write(w, r, status, "error.html", &view{Title: "Trust", Path: r.URL.Path, Error: msg})
 }
@@ -255,6 +263,10 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Accounts = h.activeAccounts(ctx)
 	h.pickers(ctx, p, v)
+	var refused string
+	if v.Prefill, refused = prefillFrom(r.URL.Query(), v.CanDeposit, v.CanWithdraw); refused != "" && v.Error == "" {
+		v.Error = refused
+	}
 	if !h.arrange(w, r, p, v, pagelayout.TrustLedger(), dropUnless(v.CanDeposit, pagelayout.PanelTrustNewEntry)...) {
 		return
 	}
@@ -322,6 +334,11 @@ func (h *Handler) ledgerPost(w http.ResponseWriter, r *http.Request) {
 	notice := "Posted."
 	if len(res.Flags) > 0 {
 		notice = "Posted. The balance is now below zero. Togavsu raised a trust flag and emailed the admins and the lead attorney."
+	}
+	// Create ledger entry on a bank line comes back here with the line to match.
+	if line := domain.ID(r.FormValue("bank_line_id")); err == nil && !line.IsZero() {
+		notice += h.matchBankLine(r.Context(), p, in.TrustAccountID, line, res.Entry.ID)
+		ret = "/trust/bank/" + string(in.TrustAccountID)
 	}
 	back(w, r, ret, err, notice)
 }
