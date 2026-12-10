@@ -1,0 +1,87 @@
+{{template "subnav" .}}
+{{$b := .Bank}}
+<p><a href="/trust/bank">Bank statements</a> · <a href="/trust/bank/{{$b.Account.ID}}">Bank lines and matching</a></p>
+<section class="card">
+<h2>Reconciliation worksheet, {{$b.AccountLabel}}</h2>
+<form method="get" action="/trust/bank/{{$b.Account.ID}}/worksheet" class="grid">
+  <label>Statement end date <input type="date" name="end" required value="{{$b.End}}"></label>
+  <label>Statement balance <input name="statement_balance" inputmode="decimal" placeholder="From the imported statement" value="{{$b.BalanceText}}"></label>
+  <p class="hint wide">Leave the balance blank to use the one in a statement imported for that end date.</p>
+  <button type="submit">Show worksheet</button>
+</form>
+</section>
+{{with $b.Worksheet}}
+<section class="card" id="three-way">
+<h2>Three-way reconciliation on {{.EndOn}}</h2>
+<p>{{if .Balanced}}<strong>Balanced.</strong> The adjusted bank balance, the trust ledger and the client balances agree.{{else if not .StatementBalanceCents}}No statement balance for this date. Import the statement for this end date or type the balance.{{else}}<strong>Not balanced.</strong> The differences are below.{{end}}</p>
+<div class="table-wrap"><table>
+<tbody>
+<tr><th>Statement balance</th><td class="num">{{if .StatementBalanceCents}}{{money (derefc .StatementBalanceCents)}}{{else}}Missing{{end}}</td></tr>
+<tr><th>Plus deposits in transit</th><td class="num">{{money .DepositsInTransitCents}}</td></tr>
+<tr><th>Less outstanding checks and withdrawals</th><td class="num">{{money .OutstandingOutCents}}</td></tr>
+<tr><th>Adjusted bank balance</th><td class="num">{{if .AdjustedBankCents}}{{money (derefc .AdjustedBankCents)}}{{end}}</td></tr>
+<tr><th>Trust ledger balance</th><td class="num">{{money .BookCents}}</td></tr>
+<tr><th>Total of client balances</th><td class="num">{{money .ClientsCents}}</td></tr>
+</tbody>
+</table></div>
+{{if .Differences}}<h3>Differences</h3>
+<ul>{{range .Differences}}<li>{{.Label}}: {{money .AmountCents}}</li>{{end}}</ul>{{end}}
+</section>
+
+<section class="card" id="in-transit">
+<h2>Deposits in transit</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Date</th><th>Matter</th><th>Client</th><th>Description</th><th class="num">Amount</th></tr></thead>
+<tbody>{{range .DepositsInTransit}}<tr><td>{{.BookOn}}</td><td>{{.MatterLabel}}</td><td>{{.ClientName}}</td><td>{{.Description}}</td><td class="num">{{money .AmountCents}}</td></tr>
+{{else}}<tr><td colspan="5">None.</td></tr>{{end}}</tbody>
+</table></div>
+</section>
+
+<section class="card" id="outstanding">
+<h2>Outstanding checks and withdrawals</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Date</th><th>Check number</th><th>Matter</th><th>Client</th><th>Description</th><th class="num">Amount</th></tr></thead>
+<tbody>{{range .OutstandingOut}}<tr><td>{{.BookOn}}</td><td>{{.CheckNumber}}</td><td>{{.MatterLabel}}</td><td>{{.ClientName}}</td><td>{{.Description}}</td><td class="num">{{money .AmountCents}}</td></tr>
+{{else}}<tr><td colspan="6">None.</td></tr>{{end}}</tbody>
+</table></div>
+</section>
+
+<section class="card" id="client-balances">
+<h2>Client balances</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Client</th><th>Matter</th><th class="num">Balance</th></tr></thead>
+<tbody>{{range .Clients}}<tr><td>{{.ClientName}}</td><td><a href="/trust/matters/{{.MatterID}}">{{.MatterLabel}}</a></td><td class="num">{{money .BalanceCents}}</td></tr>
+{{else}}<tr><td colspan="3">No client balances.</td></tr>{{end}}</tbody>
+</table></div>
+</section>
+
+{{with $b.Sign}}{{if .Show}}
+<section class="card" id="sign-off">
+<h2>Sign off</h2>
+{{if .Signed}}<p>Signed by {{.Signed.SignerName}}, version {{.Signed.Version}}. <a href="/trust/reconciliations/{{.Signed.ReconciliationID}}">Open the signed reconciliation and its report</a>.</p>
+{{else if not .CanSign}}<p class="hint">Your role can't sign trust reconciliations. An admin sets who can sign on the Trust tab of the Administrative page.</p>
+{{else if and (not $b.Worksheet.Balanced) (not .UnbalancedAllowed)}}<p class="hint">This doesn't balance, and the firm's settings don't allow signing it until it does.</p>
+{{else}}<form method="post" action="/trust/bank/{{$b.Account.ID}}/signoff" class="grid">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="idempotency_key" value="{{$b.Key}}-sign">
+  <input type="hidden" name="end" value="{{$b.End}}">
+  <input type="hidden" name="statement_balance" value="{{$b.BalanceText}}">
+  <p class="wide">Signing saves this reconciliation and its report with the trust records. After that, matches in the period can't change unless an admin reopens it.</p>
+  {{if not $b.Worksheet.Balanced}}<label class="wide">Why it doesn't balance <textarea name="explanation" rows="3" required></textarea></label>
+  <p class="hint wide">Required. The explanation prints on the report.</p>{{end}}
+  <button type="submit" class="primary">Sign off</button>
+</form>{{end}}
+</section>
+{{end}}{{end}}
+
+{{if .UnmatchedBankLines}}
+<section class="card" id="bank-only">
+<h2>Bank lines with no ledger entry</h2>
+<p class="hint">These lines are on the statement but not matched. Match them or create ledger entries on the <a href="/trust/bank/{{$b.Account.ID}}">bank lines</a> page.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Bank date</th><th>Description</th><th class="num">Amount</th></tr></thead>
+<tbody>{{range .UnmatchedBankLines}}<tr><td>{{.PostedOn}}</td><td>{{.Description}}</td><td class="num">{{money .AmountCents}}</td></tr>{{end}}</tbody>
+</table></div>
+</section>
+{{end}}
+{{end}}

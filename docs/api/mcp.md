@@ -100,9 +100,11 @@ Here is the OpenAPI shape for a chunk upload. `/mcp` reads `path`, `query`, `ide
 
 `tools/list` leaves out any tool whose route this install doesn't serve. `docs/api/coverage.md` is the full matrix of operations and tools. `sh api/check.sh` fails when these files are out of date. Regenerate them from the repository root with `PYTHONPATH=api python3 -m contract.build`.
 
-## Invoice autopay tools
+## Bank reconciliation tools
 
-The batch 3 PRD (section 5.10) names two autopay tools, and they keep those names: `list_invoice_autopay` and `stop_invoice_autopay`. Reading one autopay uses the usual name, `getInvoiceAutopay`. No tool turns autopay on: only the client can, by ticking the autopay box on the core pay page when they pay. Staff and agents need `payments:read` to read and `payments:write` to stop, and a caller outside a matter's wall gets `not_found`. A client, or a module acting for one, sees and stops only that client's own autopay.
+The batch 3 PRD (section 7.10) names four trust tools, and they keep those names: `import_bank_statement`, `list_bank_lines`, `match_trust_entries` and `get_reconciliation_worksheet`. The other bank reconciliation operations use the usual names: `listBankStatements`, `previewBankStatement`, `listUnmatchedTrustEntries`, `getTrustMatch`, `unmatchTrustEntries` and `listTrustMatchSuggestions`. `import_bank_statement` takes the file in the body as `content_base64`. A caller outside the wall of any matter with money in the account gets `not_found` from every one of them, and nothing is stored.
+
+Signing a reconciliation uses the fifth named tool, `sign_reconciliation`. It signs a reconciliation stored with `createTrustReconciliation`, so an agent saves the reconciliation first and signs its id. The caller needs a role in `trust.recon_signoff_roles`, and a reconciliation that doesn't balance needs `explanation`. `getReconciliationSignoff` reads the frozen figures, `reopenTrustReconciliation` is for admins and needs `reason`, and `getReconciliationReport` returns the saved PDF, or one section as CSV with `format=csv` and `section`. The same wall rule applies to all four.
 
 ## Module records and walls
 

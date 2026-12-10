@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -153,14 +152,10 @@ func (a *App) planRoutes(m *http.ServeMux) {
 	a.planPageRoutes(m)
 }
 
-// requestIP is the address the request came from, as the plan's authorization records it.
-func requestIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
+// requestIP is the client's address, as the plan's authorization records it (PLN-03).
+// Behind the reverse proxy it is the right-most X-Forwarded-For hop, trusted only
+// when the peer is loopback, private or link-local, the same rule the public pages use.
+func requestIP(r *http.Request) string { return modules.ClientIP(r) }
 
 func planID(r *http.Request) domain.ID { return domain.ID(r.PathValue("plan_id")) }
 

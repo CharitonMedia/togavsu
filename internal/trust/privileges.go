@@ -19,7 +19,9 @@ import (
 // application role holds only SELECT, INSERT and REFERENCES (id), and this is a no-op.
 //
 // trust_ledger_details (PRD batch 3 section 7.3) gets the same treatment without the
-// row_guard column: nothing references it, so it needs no updatable column.
+// row_guard column: nothing references it, so it needs no updatable column. trust_matches
+// (PRD batch 3 section 7.5) is append-only the same way: an unmatch is a new row, and so is
+// trust_reconciliation_signoffs (section 7.7): a reopen is a new row.
 func InstallPrivileges(ctx context.Context, pool *sql.DB) error {
 	// A sealed ledger (db.SealLedgers) is owned by db.LedgerOwner and the application
 	// role already holds only SELECT and INSERT; foreign-key checks run as that owner.
@@ -30,6 +32,12 @@ func InstallPrivileges(ctx context.Context, pool *sql.DB) error {
 		},
 		"trust_ledger_details": {
 			`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE core.trust_ledger_details FROM PUBLIC, CURRENT_USER`,
+		},
+		"trust_matches": {
+			`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE core.trust_matches FROM PUBLIC, CURRENT_USER`,
+		},
+		"trust_reconciliation_signoffs": {
+			`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE core.trust_reconciliation_signoffs FROM PUBLIC, CURRENT_USER`,
 		},
 	} {
 		owns, err := db.OwnsTable(ctx, pool, table)

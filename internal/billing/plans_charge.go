@@ -418,7 +418,7 @@ func (s *Service) CancelPlan(ctx context.Context, p domain.Principal, id domain.
 	}
 	before := plan
 	now := s.now()
-	plan.Status, plan.CancelledAt, plan.CancelledBy, plan.AttentionCode = PlanCancelled, &now, actor(p), attentionNone
+	plan.Status, plan.CancelledAt, plan.CancelledBy, plan.AttentionCode = PlanCancelled, &now, actor(p), keptAttention(plan.AttentionCode)
 	err = s.write(context.WithoutCancel(ctx), planActor(p), func(t *txn) error {
 		if err := t.updatePlan(plan); err != nil {
 			return err

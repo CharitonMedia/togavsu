@@ -64,7 +64,7 @@ The values below are the defaults.
 
 ## Trust {#admin-trust}
 <!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->
-Trust flag emails always go to the admins and the matter's lead attorney. Add other addresses here. Set the default evergreen minimum for new matters; leave it blank for none. The reconciliation reminder goes out on the 5th of each month by default, and you can pick any day from 1 to 28.
+Trust flag emails always go to the admins and the matter's lead attorney. Add other addresses here. Set the default evergreen minimum for new matters; leave it blank for none. The reconciliation reminder goes out on the 5th of each month by default, and you can pick any day from 1 to 28. It goes to each account whose reconciliation for last month isn't signed, and stops once it is.
 
 ## Calendar {#admin-calendar}
 <!-- tab: calendar | path: /admin?tab=calendar | where: Administrative > Calendar | keywords: reminder offsets, ical, available dates -->

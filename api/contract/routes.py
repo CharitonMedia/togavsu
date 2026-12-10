@@ -229,6 +229,7 @@ def add_routes(api: Contract) -> None:
     _practice(api)
     _billing(api)
     _trust(api)
+    _trust_bank(api)
     _calendar(api)
     _files(api)
     _doc_tender(api)
@@ -2887,6 +2888,291 @@ def _trust(api: Contract) -> None:
         filters=["trust_account_id"],
         events={"created": "trust.reconciled"},
         replaceable="trust",
+    )
+
+
+def _trust_bank(api: Contract) -> None:
+    """Bank import, matching and the reconciliation worksheet (PRD batch 3 sections 7.4 to 7.6, 7.10)."""
+    wall_note = (
+        " A caller outside the wall of any matter with money in the account gets not_found, the same as for a "
+        "missing account, and nothing is stored. Someone on every wall sees the whole account."
+    )
+    account = "/api/v1/trust/accounts/{trust_account_id}"
+    api.add(
+        "get",
+        account + "/statements",
+        operation_id="listBankStatements",
+        summary="List imported bank statements",
+        description="Lists the statement files imported for the trust account, oldest first. The files themselves aren't kept." + wall_note,
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:read"],
+        response_schema=_page("BankStatementImport"),
+        paginate=True,
+        extra_access=WALL,
+    )
+    api.add(
+        "post",
+        account + "/statements",
+        operation_id="import_bank_statement",
+        summary="Import a bank statement",
+        description=(
+            "Imports an OFX, QFX, QBO or CSV statement file sent in base64. Lines already imported for the account are skipped, "
+            "by the bank's transaction id for OFX and by a hash of the line for CSV, so the same file twice imports nothing new. "
+            "An OFX-family file fills the statement's ending balance and date. A file holding statements for several accounts "
+            "imports the one ending in the account's last four digits, or the one named by statement. The first CSV file for an "
+            "account needs mapping, which is saved for the account; later CSV files use it without asking, and a CSV file with "
+            "no saved or sent mapping returns validation on mapping with nothing stored. After the import each new line is "
+            "matched on its own when exactly one unmatched ledger entry has the same amount and direction within "
+            "trust.recon_match_days and the check numbers agree when both have one. The ledger never changes. The bank account "
+            "number is never stored or answered. Staff, attorneys, admins and accountants may import." + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:write"],
+        body="BankStatementImportWrite",
+        response="BankStatementImportResult",
+        success="201",
+        events=["trust.statement_imported", "trust.matched"],
+        extra_access=WALL,
+    )
+    api.add(
+        "post",
+        account + "/statements:preview",
+        operation_id="previewBankStatement",
+        summary="Read a bank statement file without importing it",
+        description=(
+            "Reads the file and stores nothing: its format, the account statements in it, and for a CSV file the saved mapping "
+            "or one proposed from the header row, with the headers and first rows." + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:write"],
+        body="BankStatementImportWrite",
+        response="BankStatementPreview",
+        writes=False,
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        account + "/bank-lines",
+        operation_id="list_bank_lines",
+        summary="List bank statement lines",
+        description=(
+            "Lists the account's imported bank lines with their match state. An unmatched line lists the unmatched ledger "
+            "entries that fit it one to one; more than one means a person picks. status is matched, unmatched or all."
+            + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:read"],
+        query=["status", "from_date", "to_date"],
+        response_schema=_page("BankLine"),
+        paginate=True,
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        account + "/unmatched-entries",
+        operation_id="listUnmatchedTrustEntries",
+        summary="List ledger entries with no bank match",
+        description="Lists the account's ledger entries that no match holds, with each one's book date and signed amount." + wall_note,
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:read"],
+        response_schema=_page("UnmatchedTrustEntry"),
+        paginate=True,
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        account + "/worksheet",
+        operation_id="get_reconciliation_worksheet",
+        summary="Get the reconciliation worksheet",
+        description=(
+            "The three-way reconciliation of the account on a statement end date. Statement balance, from "
+            "statement_balance_cents or else an import whose statement ends on that date, plus deposits in transit, less "
+            "outstanding checks and withdrawals, against the trust ledger balance and the total of client balances, each "
+            "client and matter listed. Each pair that doesn't agree is in differences, and bank lines with no ledger entry "
+            "are listed. Ledger entries use their check or slip date. Nothing is stored." + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:read"],
+        response="ReconciliationWorksheet",
+        extra_parameters=[
+            {"name": "end", "in": "query", "required": True, "schema": {"type": "string", "format": "date"}, "description": "Statement end date, YYYY-MM-DD."},
+            {"name": "statement_balance_cents", "in": "query", "required": False, "schema": {"type": "integer"}, "description": "Statement ending balance typed in, in cents. Without it the imported statement's balance for the end date is used."},
+        ],
+        extra_access=WALL,
+    )
+    api.add(
+        "post",
+        "/api/v1/trust/matches",
+        operation_id="match_trust_entries",
+        summary="Match bank lines and ledger entries",
+        description=(
+            "Matches bank lines and ledger entries on one account by hand, or accepts a suggested match with its ids. Every item "
+            "must be unmatched and the totals equal: one to one, many to one, or entries that net to zero with no bank line. "
+            "An item already matched returns conflict, and so does a bank line in a signed reconciliation's period." + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:write"],
+        body="TrustMatchWrite",
+        response="TrustMatch",
+        success="201",
+        events=["trust.matched"],
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        "/api/v1/trust/matches/{match_id}",
+        operation_id="getTrustMatch",
+        summary="Get a match",
+        description="Returns one match group, including one that was undone." + wall_note,
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:read"],
+        response="TrustMatch",
+        extra_access=WALL,
+    )
+    api.add(
+        "post",
+        "/api/v1/trust/matches/{match_id}/unmatch",
+        operation_id="unmatchTrustEntries",
+        summary="Undo a match",
+        description=(
+            "Undoes a match with a new row; the match's rows and the ledger stay as they are, and its bank lines and entries "
+            "are unmatched again. Undoing it twice returns conflict. A match with a bank line in a signed reconciliation's period "
+            "returns conflict until an admin reopens that reconciliation." + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:write"],
+        response="TrustMatch",
+        events=["trust.unmatched"],
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        "/api/v1/trust/match-suggestions",
+        operation_id="listTrustMatchSuggestions",
+        summary="List suggested matches",
+        description=(
+            "Lists suggested many-to-one matches on the account: an unmatched bank deposit equal to the sum of two or more "
+            "unmatched card or ACH deposits booked on days in a row, from trust.recon_match_days before the bank date up to it. "
+            "Accept one by sending its bank_line_ids and ledger_ids to match_trust_entries." + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:read"],
+        query=["trust_account_id"],
+        required_query=["trust_account_id"],
+        response_schema=_page("TrustMatchSuggestion"),
+        paginate=True,
+        extra_access=WALL,
+    )
+    _trust_signoff(api, wall_note)
+
+
+def _trust_signoff(api: Contract, wall_note: str) -> None:
+    """Sign-off, reopen and the report (PRD batch 3 sections 7.7, 7.8, 7.10)."""
+    recon = "/api/v1/trust/reconciliations/{reconciliation_id}"
+    api.add(
+        "post",
+        recon + "/signoff",
+        operation_id="sign_reconciliation",
+        summary="Sign a reconciliation",
+        description=(
+            "Signs a reconciliation stored with POST /api/v1/trust-reconciliations. The worksheet on its statement date with its "
+            "statement balance is frozen with every match group in the period in an append-only sign-off row, and the report "
+            "PDF is saved on the core's files as a trust record. After that, matches in the period can't change. The caller "
+            "needs a role listed in trust.recon_signoff_roles (default attorney and admin). A reconciliation that doesn't "
+            "balance needs explanation, which prints on the report, and returns conflict when "
+            "trust.recon_allow_unbalanced_signoff is off. A date already signed returns conflict until an admin reopens it."
+            + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:write"],
+        body="ReconciliationSignoffWrite",
+        response="ReconciliationSignoff",
+        success="201",
+        events=["trust.reconciliation_signed"],
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        recon + "/signoff",
+        operation_id="getReconciliationSignoff",
+        summary="Get a reconciliation's sign-off",
+        description="Returns the signed version of the reconciliation with its frozen figures, and the reopen when there was one. An unsigned reconciliation returns not_found." + wall_note,
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:read"],
+        response="ReconciliationSignoff",
+        extra_access=WALL,
+    )
+    api.add(
+        "post",
+        recon + "/reopen",
+        operation_id="reopenTrustReconciliation",
+        summary="Reopen a signed reconciliation",
+        description=(
+            "Admins only. Reopens a signed version with a reason. It writes a reopen row and a new, unsigned reconciliation "
+            "for the same date and statement balance through the reconciliation service; the signed version and its report "
+            "stay. Matches in the period can change again, and signing the new reconciliation makes the next version. A "
+            "version already reopened, or a later signed date, returns conflict." + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=["admin"],
+        scopes=["trust:write"],
+        body="ReconciliationReopenWrite",
+        response="ReconciliationReopenResult",
+        events=["trust.reconciliation_reopened"],
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        recon + "/report",
+        operation_id="getReconciliationReport",
+        summary="Download a signed reconciliation's report",
+        description=(
+            "The report PDF saved at sign-off: firm and account, period, the three balances, deposits in transit, outstanding "
+            "checks, the client balance listing, differences and explanation, the match groups, and the signer's name and "
+            "time. A reopened version's report still opens. format=csv returns one section as text/csv. An unsigned "
+            "reconciliation returns not_found." + wall_note
+        ),
+        tag="Trust",
+        features=["trust-reconciliation"],
+        roles=BILLING,
+        scopes=["trust:read"],
+        response_content={
+            "application/pdf": {"schema": {"type": "string", "contentMediaType": "application/pdf"}},
+            "text/csv": {"schema": {"type": "string"}},
+        },
+        writes=False,
+        extra_parameters=[
+            {"name": "format", "in": "query", "required": False, "schema": {"type": "string", "enum": ["pdf", "csv"]}, "description": "pdf is the default."},
+            {"name": "section", "in": "query", "required": False,
+             "schema": {"type": "string", "enum": ["summary", "deposits_in_transit", "outstanding_checks", "client_balances", "differences", "match_groups"]},
+             "description": "The section for format=csv. summary is the default."},
+        ],
+        extra_access=WALL,
     )
 
 

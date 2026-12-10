@@ -43,6 +43,7 @@ var notScreens = map[string]string{
 	"/help/guide.pdf": "PDF download",
 	"/admin/doc-tender/category-training.jsonl":              "training file download",
 	"/billing/invoices/{invoice_id}/pdf":                     "PDF download",
+	"/trust/reconciliations/{reconciliation_id}/report":      "PDF and CSV download",
 	"/files/{file_id}/edit/document":                         "the document inside the editor's iframe",
 	"/files/{file_id}/edit/context":                          "JSON for the editor",
 	"/editor/{rest...}":                                      "the editor's own build, inside its iframe",
@@ -207,6 +208,12 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 		"/doc-tender/review/{exception_id}":    "/doc-tender/review/" + missing,
 		"/doc-tender/guide":                    "/doc-tender/guide",
 	}
+	// Bank statements (PRD batch 3 section 7.4 to 7.6).
+	staffScreens["/trust/bank"] = "/trust/bank"
+	staffScreens["/trust/bank/{trust_account_id}"] = "/trust/bank/" + e.account
+	staffScreens["/trust/bank/{trust_account_id}/worksheet"] = "/trust/bank/" + e.account + "/worksheet"
+	// Reconciliation sign-off (PRD batch 3 sections 7.7 and 7.8).
+	staffScreens["/trust/reconciliations/{reconciliation_id}"] = "/trust/reconciliations/" + missing
 	for _, route := range staffRoutes(t) {
 		if _, ok := notScreens[route]; ok {
 			continue

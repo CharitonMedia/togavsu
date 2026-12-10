@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
@@ -305,7 +306,7 @@ func TestPLN03ClientAuthorizesOnPortal(t *testing.T) {
 		t.Fatalf("charge %+v", ch)
 	}
 	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
-	if got["status"] != "active" || got["authorized_kind"] != "client_portal" || !strings.HasPrefix(str(t, got, "authorization_text"), text) || got["authorized_ip"] == "" || got["authorized_at"] == nil || got["recurring_id"] == "" {
+	if got["status"] != "active" || got["authorized_kind"] != "client_portal" || !strings.HasPrefix(str(t, got, "authorization_text"), text) || got["authorized_ip"] != "127.0.0.1" || got["authorized_at"] == nil || got["recurring_id"] == "" {
 		t.Fatalf("plan %v", got)
 	}
 	if f.count(`SELECT count(*) FROM core.payments WHERE id=$1 AND source='lawpay' AND status='completed' AND trust_entry_id IS NOT NULL`, str(t, got, "down_payment_id")) != 1 {
@@ -401,6 +402,58 @@ func authorized(t *testing.T, f *fin, c *client, matter string, body map[string]
 	id := str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", b).json, "id")
 	c.must(200, "POST", "/api/v1/payment-plans/"+id+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
 	return id
+}
+
+// TestPLN03AuthorizedIPBehindProxy: behind the reverse proxy the authorization records the
+// client's address, the right-most X-Forwarded-For hop the proxy added, on the JSON path and
+// the portal form. A peer that isn't loopback, private or link-local can't set the address
+// with that header; its own address is recorded.
+func TestPLN03AuthorizedIPBehindProxy(t *testing.T) {
+	f, _ := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+	offer := func() string {
+		return str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 90000,
+			"installment_count": 3, "interval": "month", "first_on": planDay(2), "destination": "trust"}).json, "id")
+	}
+	stored := func(id, ip string) {
+		t.Helper()
+		if f.count(`SELECT count(*) FROM core.payment_plans WHERE id=$1 AND authorized_ip=$2`, id, ip) != 1 {
+			t.Fatalf("plan %s: authorized_ip in the table isn't %s", id, ip)
+		}
+	}
+
+	// The test server's peer is 127.0.0.1, as Caddy's is on the same host.
+	id := offer()
+	if r := c.do("POST", "/api/v1/payment-plans/"+id+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true},
+		"X-Forwarded-For", "192.0.2.77, 198.51.100.23"); r.code != 200 || r.json["authorized_ip"] != "198.51.100.23" {
+		t.Fatalf("JSON authorize behind the proxy: %d %v", r.code, r.json)
+	}
+	stored(id, "198.51.100.23")
+
+	id = offer()
+	v := planPageForms(t, c.must(200, "GET", "/portal/plans/"+id, nil).body, "/portal/plans/"+id)[0]
+	v.Set("token_id", fake.CardToken)
+	v.Set("authorize", "true")
+	if r := c.do("POST", "/portal/plans/"+id, v, "X-CSRF-Token", "", "X-Forwarded-For", "198.51.100.24"); r.code != 200 || !strings.Contains(r.body, "is set up") {
+		t.Fatalf("portal authorize behind the proxy: %d %s", r.code, r.body)
+	}
+	stored(id, "198.51.100.24")
+
+	// A public peer: the same core, reached with its peer address set to a public one.
+	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "203.0.113.50:40000"
+		(*f.handler.Load()).ServeHTTP(w, r)
+	}))
+	t.Cleanup(public.Close)
+	direct := *c
+	direct.base = public.URL
+	id = offer()
+	if r := direct.do("POST", "/api/v1/payment-plans/"+id+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true},
+		"X-Forwarded-For", "198.51.100.23"); r.code != 200 || r.json["authorized_ip"] != "203.0.113.50" {
+		t.Fatalf("JSON authorize from a public peer: %d %v", r.code, r.json)
+	}
+	stored(id, "203.0.113.50")
 }
 
 // TestPLN06RecordOccurrences: paid installments are recorded once each, by poll and by the
@@ -900,7 +953,7 @@ func TestPLNPRDNumbers(t *testing.T) {
 	if ch.AmountCents != 10000 || ch.Recurring == nil || ch.Recurring.MaxOccurrences != 11 || ch.Recurring.MaxAmountCents != 110000 {
 		t.Fatalf("PLN-03 charge %+v", ch)
 	}
-	if authorized["status"] != "active" || authorized["authorization_text"] == "" || authorized["authorized_at"] == nil || authorized["authorized_ip"] == "" || authorized["authorized_by_user_id"] == nil {
+	if authorized["status"] != "active" || authorized["authorization_text"] == "" || authorized["authorized_at"] == nil || authorized["authorized_ip"] != "127.0.0.1" || authorized["authorized_by_user_id"] == nil {
 		t.Fatalf("PLN-03 plan %v", authorized)
 	}
 }

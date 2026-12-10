@@ -1,0 +1,72 @@
+{{template "subnav" .}}
+{{$s := .Signoff}}
+<p><a href="/trust/reconciliation">Reconciliation history</a> · <a href="/trust/bank/{{$s.Recon.TrustAccountID}}/worksheet?end={{$s.Recon.StatementOn}}">Worksheet for this date</a> · <a href="/trust/bank/{{$s.Recon.TrustAccountID}}">Bank lines and matching</a></p>
+<section class="card" id="reconciliation">
+<h2>Reconciliation for {{$s.Recon.StatementOn}}, {{$s.AccountLabel}}</h2>
+<dl class="facts">
+  <dt>Statement balance</dt><dd>{{money $s.Recon.StatementBalanceCents}}</dd>
+  <dt>Trust ledger total</dt><dd>{{money $s.Recon.LedgerTotalCents}}</dd>
+  <dt>Sum of client balances</dt><dd>{{money $s.Recon.ClientBalancesSumCents}}</dd>
+  <dt>Statement difference</dt><dd class="{{if ne $s.Recon.StatementDifferenceCents 0}}debit{{end}}">{{money $s.Recon.StatementDifferenceCents}}</dd>
+  <dt>Saved</dt><dd>{{date $s.Recon.CreatedAt $.Zone}}</dd>
+</dl>
+</section>
+
+{{with $s.Signoff}}
+<section class="card" id="sign-off">
+<h2>Signed, version {{.Version}}</h2>
+<dl class="facts">
+  <dt>Signed by</dt><dd>{{.SignerName}}</dd>
+  <dt>Signed on</dt><dd>{{date .SignedAt $.Zone}}</dd>
+  <dt>Result</dt><dd>{{if .Balanced}}Balanced{{else}}Doesn't balance{{end}}</dd>
+  {{if not .Balanced}}<dt>Explanation</dt><dd>{{.Explanation}}</dd>{{end}}
+  <dt>Adjusted bank balance</dt><dd>{{if .Worksheet.AdjustedBankCents}}{{money (derefc .Worksheet.AdjustedBankCents)}}{{end}}</dd>
+  <dt>Deposits in transit</dt><dd>{{money .Worksheet.DepositsInTransitCents}}</dd>
+  <dt>Outstanding checks and withdrawals</dt><dd>{{money .Worksheet.OutstandingOutCents}}</dd>
+  <dt>Match groups in the period</dt><dd>{{len .MatchGroups}}</dd>
+</dl>
+{{if .Reopened}}<p><strong>Reopened</strong> by {{.ReopenedByName}}. Reason: {{.ReopenReason}}{{with .NextReconciliationID}} <a href="/trust/reconciliations/{{deref .}}">Open the new version</a>.{{end}}</p>{{end}}
+<h3>Report</h3>
+<p><a href="/trust/reconciliations/{{$s.Recon.ID}}/report">Download the report (PDF)</a></p>
+<p>Each section as CSV:</p>
+<ul>{{range $s.Sections}}<li><a href="{{.Href}}">{{.Label}}</a></li>{{end}}</ul>
+</section>
+{{if and $s.CanReopen (not .Reopened)}}
+<section class="card" id="reopen">
+<h2>Reopen</h2>
+<form method="post" action="/trust/reconciliations/{{$s.Recon.ID}}/reopen" class="grid">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="idempotency_key" value="{{$s.Key}}-reopen">
+  <p class="wide">Reopening keeps this signed version and its report. It starts a new version that someone signs again. Matches in the period can change until then.</p>
+  <label class="wide">Reason <textarea name="reason" rows="3" required></textarea></label>
+  <button type="submit">Reopen</button>
+</form>
+</section>
+{{end}}
+{{else}}
+<section class="card" id="sign-off">
+<h2>Not signed</h2>
+{{if $s.Live}}<p>Version {{$s.Live.Version}} for this date is signed. <a href="/trust/reconciliations/{{$s.Live.ReconciliationID}}">Open it</a>.</p>
+{{else if not $s.CanSign}}<p class="hint">Your role can't sign trust reconciliations. An admin sets who can sign on the Trust tab of the Administrative page.</p>
+{{else if and (not $s.Balanced) (not $s.UnbalancedAllowed)}}<p class="hint">This doesn't balance, and the firm's settings don't allow signing it until it does.</p>
+{{else}}<form method="post" action="/trust/reconciliations/{{$s.Recon.ID}}/signoff" class="grid">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="idempotency_key" value="{{$s.Key}}-sign">
+  <p class="wide">{{if $s.Balanced}}It balances.{{else}}It doesn't balance.{{end}} Signing saves the report with the trust records. After that, matches in the period can't change unless an admin reopens it.</p>
+  {{if not $s.Balanced}}<label class="wide">Why it doesn't balance <textarea name="explanation" rows="3" required></textarea></label>
+  <p class="hint wide">Required. The explanation prints on the report.</p>{{end}}
+  <button type="submit" class="primary">Sign off</button>
+</form>{{end}}
+</section>
+{{end}}
+
+{{if $s.Versions}}
+<section class="card" id="versions">
+<h2>Versions for {{$s.Recon.StatementOn}}</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Version</th><th>Signed by</th><th>Signed on</th><th>Result</th><th>State</th></tr></thead>
+<tbody>{{range $s.Versions}}<tr><td><a href="/trust/reconciliations/{{.ReconciliationID}}">Version {{.Version}}</a></td><td>{{.SignerName}}</td><td>{{date .SignedAt $.Zone}}</td>
+<td>{{if .Balanced}}Balanced{{else}}Doesn't balance{{end}}</td><td>{{if .Reopened}}Reopened by {{.ReopenedByName}}: {{.ReopenReason}}{{else}}Signed{{end}}</td></tr>{{end}}</tbody>
+</table></div>
+</section>
+{{end}}

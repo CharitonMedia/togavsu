@@ -11,7 +11,7 @@ import "strings"
 const Owner = "togavsu_ledger_owner"
 
 // Tables are the append-only tables in schema core (PRD section 5).
-var Tables = []string{"audit_log", "trust_ledger", "events", "ai_call_log", "file_versions", "file_renditions", "trust_ledger_details"}
+var Tables = []string{"audit_log", "trust_ledger", "events", "ai_call_log", "file_versions", "file_renditions", "trust_ledger_details", "trust_matches", "trust_reconciliation_signoffs"}
 
 // Writers are the NOINHERIT writer roles the core switches to for one statement.
 // The owner grants them SELECT and INSERT directly, since the application role holds

@@ -7,10 +7,21 @@
 -- when it was made. A call that got no answer is sent again with the same request_id only
 -- while the plan is in that state; it is marked abandoned once the state changes, a later
 -- create_plan is sent, or a session of its operation finishes, so an old answer is never
--- replayed for a new intent. No column holds a card number, bank account number, token,
--- key or the module's authorization page address.
+-- replayed for a new intent. A create_plan call's session_ended is set once the core
+-- ends its session before the plan's terms change or the plan is withdrawn: a finished
+-- session the core no longer stands behind never starts the plan, and any down payment
+-- it charged is recorded and flagged for staff (earlier_session_finished). A call's outcome
+-- is the first finish reported for its own session; an installment starts an offered plan
+-- only when one of its create_plan calls that isn't session_ended finished outcome_unknown,
+-- whatever the plan's attention says, since Mark as checked clears that. Each event row
+-- keeps the recurring_id it reported, and set_aside marks one the core didn't count toward
+-- the plan: a finish of an ended or unknown session, a card change from a session the core
+-- didn't open for the plan's schedule, or an installment from a schedule that isn't the
+-- plan's own. Its money is recorded once, the plan isn't changed, and a set-aside
+-- recurring_id never starts an offered plan later. No column holds a card number, bank
+-- account number, token, key or the module's authorization page address.
 ALTER TABLE payment_plans ADD COLUMN attention TEXT NOT NULL DEFAULT ''
-  CHECK (attention IN ('', 'authorization_unknown', 'method_unknown', 'cancel_not_found'));
+  CHECK (attention IN ('', 'authorization_unknown', 'method_unknown', 'cancel_not_found', 'earlier_session_finished'));
 
 CREATE TABLE payment_plan_module_calls (
   request_id TEXT PRIMARY KEY,
@@ -21,6 +32,7 @@ CREATE TABLE payment_plan_module_calls (
   plan_state TEXT NOT NULL,
   session_id TEXT NOT NULL DEFAULT '',
   outcome TEXT NOT NULL DEFAULT '',
+  session_ended BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL
 );
@@ -32,9 +44,12 @@ CREATE TABLE payment_plan_module_events (
   event_id TEXT NOT NULL,
   event TEXT NOT NULL,
   plan_id TEXT NOT NULL REFERENCES payment_plans (id),
+  recurring_id TEXT NOT NULL DEFAULT '',
+  set_aside BOOLEAN NOT NULL DEFAULT false,
   received_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (module_id, event_id)
 );
+CREATE INDEX payment_plan_module_events_set_aside ON payment_plan_module_events (plan_id, recurring_id) WHERE set_aside;
 
 -- +goose Down
 DROP TABLE payment_plan_module_events;

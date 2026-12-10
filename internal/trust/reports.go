@@ -107,13 +107,19 @@ func (s *Service) ReconciliationReport(ctx context.Context, who domain.Principal
 	if err != nil {
 		return Report{}, err
 	}
-	rep := Report{Report: "reconciliations", Columns: []string{"statement_on", "trust_account_id", "statement_balance", "ledger_total", "client_balances_sum", "statement_difference", "client_sum_difference", "reconciled_by", "reconciliation_id"}, Rows: []map[string]string{}}
+	rep := Report{Report: "reconciliations", Columns: []string{"statement_on", "trust_account_id", "statement_balance", "ledger_total", "client_balances_sum", "statement_difference", "client_sum_difference", "reconciled_by", "reconciliation_id", "signoff"}, Rows: []map[string]string{}}
+	// The sign-off state (PRD batch 3 section 7.7), as the history screen shows it.
+	signed, err := s.signoffLabels(ctx, all)
+	if err != nil {
+		return Report{}, err
+	}
 	for _, r := range all {
 		rep.Rows = append(rep.Rows, map[string]string{
 			"statement_on": r.StatementOn, "trust_account_id": string(r.TrustAccountID),
 			"statement_balance": domain.Cents(r.StatementBalanceCents).String(), "ledger_total": domain.Cents(r.LedgerTotalCents).String(),
 			"client_balances_sum": domain.Cents(r.ClientBalancesSumCents).String(), "statement_difference": domain.Cents(r.StatementDifferenceCents).String(),
 			"client_sum_difference": domain.Cents(r.ClientSumDifferenceCents).String(), "reconciled_by": string(r.CreatedBy), "reconciliation_id": string(r.ID),
+			"signoff": signed[r.ID],
 		})
 	}
 	return rep, nil

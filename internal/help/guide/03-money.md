@@ -138,6 +138,10 @@ The module charges the installments on its own dates and reports each one. Togav
 
 If the module can't say whether a plan was set up or a new card was saved, or doesn't know the plan when you cancel it, the plan page and the Billing tab say what to check. Check the plan with the module, then click **Mark as checked** on the plan page.
 
+If the module couldn't say whether a plan was set up and then reports an installment on the schedule it set up for that plan, Togavsu starts the plan and counts the installment. That's the same before and after you click **Mark as checked**, unless you changed or withdrew the plan in between.
+
+If you change or withdraw a plan while the client has the module's page open, Togavsu ends that page. If the module still reports that the client finished it, Togavsu doesn't start the plan on the old terms. If the module then charges installments on the old version's schedule, Togavsu doesn't count them toward the plan either. In both cases it records any money the module charged and flags the plan. Check with the module and cancel anything it set up for the old version, then click **Mark as checked**.
+
 If the plan's module is turned off, removed or loses a permission it needs, the plan page and the Billing tab say the module can't be reached. Changes and cancel are refused until an admin fixes the module on the Modules tab. The plan keeps its status, because the module may still charge on its own dates.
 
 ## Invoice autopay {#billing-autopay}
@@ -185,7 +189,7 @@ A withdrawal or refund paid by check needs the check number. A check deposit can
 
 An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the lead attorney.
 
-The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, and Trust notifications.
+The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, Bank statements, and Trust notifications.
 
 Seven trust pages can be rearranged: the ledger, Balances, Replenishment, Flags, a single flag, Reconciliation, and a matter's trust page. Click **Customize** and use the buttons on each panel to move it or hide it. Each page keeps its own setups; the [Matter screen](/help/topics/practice-matter) topic covers how they work. Arranging a page never changes the ledger or its totals.
 
@@ -222,6 +226,37 @@ The list shows the date requested, matter, client, amount, minimum, message, and
 ## Trust reconciliation {#trust-reconciliation}
 <!-- template: trust/reconciliation.html | path: /trust/reconciliation | where: Money > Trust > Reconciliation | keywords: statement balance, monthly, difference -->
 Do this each month when the bank statement comes. Pick the account, then type the statement date and the statement balance. Click **Reconcile**. Togavsu saves the result and shows the difference at the top of the page. The History list below gets a new row with the ledger total and the sum of client balances. The difference is the statement balance minus the ledger total. The totals count every entry through the end of the statement date in the firm's time zone.
+The **Sign-off** column says whether each row is signed. Click it to open the reconciliation.
+
+## Bank statements {#trust-bank}
+<!-- template: trust/bank.html, trust/banklines.html, trust/bankimport.html | path: /trust/bank, /trust/bank/{trust_account_id}, /trust/bank/{trust_account_id}/import | where: Money > Trust > Bank statements | keywords: OFX, QFX, CSV, import, match, unmatch, bank line, card deposit, ACH -->
+Bank statements lists each trust account. Click an account to import its statement and match bank lines to ledger entries.
+
+To import, pick an OFX, QFX, or CSV file and click **Import**. Togavsu skips lines it already has, so importing the same file twice adds nothing. The first time you import a CSV for an account, Togavsu asks which column holds the date, the amount, and the description. Pick them and click **Import**. Togavsu saves your choices for that account and uses them next time.
+
+After each import, Togavsu matches a bank line to a ledger entry when the amounts are the same and the dates are close enough. **Days apart for automatic matches** on the Trust tab of the Administrative page sets how close, and starts at 5. A check also needs the same check number. When more than one entry fits, the line waits with each candidate and a **Match** button.
+
+Card and ACH deposits often reach the bank as one total for several payments. Togavsu suggests those matches. Click **Accept match** to take one.
+
+To match by hand, tick the bank lines and ledger entries that go together and click **Match**. The totals must be the same. Click **Unmatch** to undo a match. Matching never changes a ledger entry.
+
+A bank line with no ledger entry has a **Create ledger entry** link. It opens the new entry form on the ledger, filled in from the bank line. Post the entry and Togavsu matches it to the line.
+
+## Reconciliation worksheet {#trust-bank-worksheet}
+<!-- template: trust/worksheet.html | path: /trust/bank/{trust_account_id}/worksheet | where: Money > Trust > Bank statements > Worksheet | keywords: three-way, outstanding checks, deposits in transit, adjusted bank balance -->
+The worksheet compares the bank balance, the ledger, and the sum of client balances on one date. Type the end date, and the statement balance if no imported statement ends that day, and click **Show worksheet**.
+
+It lists outstanding checks, deposits in transit, and bank lines with no ledger entry, then the adjusted bank balance, the ledger balance, and each client's balance. Any difference shows at the bottom. The account is balanced when all three agree.
+
+## Sign off a reconciliation {#trust-signoff}
+<!-- template: trust/signoff.html, trust/worksheet.html | path: /trust/reconciliations/{reconciliation_id}, /trust/bank/{trust_account_id}/worksheet | where: Money > Trust > Bank statements > Worksheet > Sign off | keywords: sign off, signed, reopen, report, PDF, CSV, explanation, version -->
+When the worksheet is right, click **Sign off** at the bottom of it. Togavsu saves the reconciliation, keeps a copy of every figure and every match in the period, and saves the report as a PDF with the trust records. After that, matches in the period can't change. On the Bank statements tab, bank lines and matches in a signed period show **Signed** instead of Match, Unmatch or Create ledger entry.
+
+Attorneys and admins can sign. **Who can sign reconciliations** on the Trust tab of the Administrative page changes that. If it doesn't balance, write why in the box before you sign. The explanation prints on the report. A firm can turn off **Allow signing when it doesn't balance** to refuse sign-off until it balances.
+
+Each signed reconciliation has its own page. It shows who signed and when, a link to the PDF report, and a CSV link for each section of the report. The monthly reminder to reconcile stops once last month is signed.
+
+An admin can click **Reopen** on that page and write a reason. The signed version and its report stay. Togavsu starts a new version for the same date, and matches can change again until someone signs it.
 
 ## Trust notifications {#trust-notifications}
 <!-- template: trust/notifications.html | path: /trust/notifications | where: Header > Bell > All notifications | keywords: unread, mark read -->
