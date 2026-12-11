@@ -16,7 +16,9 @@ Reading for a staff member. When texting acts for a signed-in staff member (a de
 
 What payments:read doesn't open. Matter payability (GET /api/v1/matters/{matter_id}/payability) needs matters:read, and the consultation fee list (GET /api/v1/payments/consult-fees) needs settings:read, so texting reads neither with payments:read alone. An intake operating receipt (GET /api/v1/operating/payments/{payment_id}) answers only the module that started the intake, so texting can't read another module's receipt even for a staff member.
 
-Without a staff member. A module's own token with payments:read can already read the Hosted Fields setup, consultation fee amounts included, with no viewer. That is true today, before and after PR 207, and holds no card, bank or secret key. Patrick approved this access as it stands on Dec 11 (record below). Patrick approved this on Dec 11 (record below).
+Without a staff member. A module's own token with payments:read can already read the Hosted Fields setup, consultation fee amounts included, with no viewer. That is true today, before and after PR 207, and holds no card, bank or secret key. Patrick approved this access as it stands on Dec 11 (record below). It is the only payment read texting has with no staff member signed in.
+
+The matter timeline. Before PR 216, GET /api/v1/matters/{matter_id}/timeline showed payment, refund, payment plan and installment entries to any module with events:read, with or without a staff member and without payments:read. That was a core gap for every module, not a texting choice. PR 216 closes it: money entries on the timeline now need payments:read, as the activity feed already did, and a module token without payments:read sees none of them.
 
 Consent, opt-out and quiet hours apply to these notices as to every automated text (8.6 and 8.7), and the plan emails go out whether or not texting is installed.
 
