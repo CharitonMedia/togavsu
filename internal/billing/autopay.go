@@ -1100,6 +1100,11 @@ type paidCharge struct {
 	// recorded for one charge belongs to that charge: autopayDeposit never hands it to
 	// another (depositAsideElsewhere).
 	Charge domain.ID
+	// Aside is set when setAsideCharge records the money as set-aside money for Charge. Only
+	// then may a deposit a set-aside event recorded for Charge be reused: any other path that
+	// finds one answers *reuseConflict, so set-aside money stays set aside and is never
+	// marked as the charge's payment or applied to its invoice.
+	Aside bool
 	// Mark runs first in the recording transaction: a module event's dedupe row. When it
 	// is set the charge is recorded paid from scheduled or failed (the processor's own
 	// retry), a repeat of its own transaction records nothing, and any other status
@@ -1337,8 +1342,10 @@ func (s *Service) clearApplyPending(ctx context.Context, t *txn, id domain.ID) e
 // key holds under concurrency, and t also takes the lock on that pair,
 // lockProcessorTransaction, so two paths racing for the same transaction wait for each
 // other, a processor's payment under its grant included). A transaction already deposited on this
-// matter returns that deposit instead of a second one, unless a set-aside event recorded it
-// for another charge (depositAsideElsewhere), which answers *reuseConflict; one already
+// matter returns that deposit instead of a second one only when it is this money: for the
+// payer and amount reported, in the trust account in names (depositMisfit), and not money a
+// set-aside event recorded for another charge (depositAsideElsewhere) or, outside
+// setAsideCharge, for this one (depositAsideFor). Anything else answers *reuseConflict; one already
 // deposited on another matter answers *depositConflict and records nothing, so the caller
 // sets the event aside.
 // One already recorded as some other payment from the same processor is reused only when
@@ -1366,14 +1373,41 @@ func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Paym
 			if elsewhere {
 				return Payment{}, &reuseConflict{Why: "was set aside for another autopay charge"}
 			}
-			return s.payment(t.ctx, domain.ID(payment))
+			// Money set aside for this charge stays set aside too: only another set-aside
+			// event of the charge reuses it. A later report that would mark the charge paid
+			// with it, such as one with the scheduled amount after a mismatched one set its
+			// money aside, records nothing and flags the charge.
+			if !in.Aside {
+				// A transaction another charge already holds answers *chargeConflict, which
+				// names that charge's invoice, before the deposit is compared with this one.
+				if err := s.transactionHeldElsewhere(t, AutopayCharge{ID: in.Charge, Processor: in.Source}, in.TransactionID); err != nil {
+					return Payment{}, err
+				}
+				own, err := s.depositAsideFor(t, in)
+				if err != nil {
+					return Payment{}, err
+				}
+				if own {
+					return Payment{}, &reuseConflict{Why: "was set aside for this charge for staff to check"}
+				}
+			}
+			pay, err := s.payment(t.ctx, domain.ID(payment))
+			if err != nil {
+				return Payment{}, err
+			}
+			// The deposit is reused only when it is this money: for the payer and amount
+			// reported, in the trust account the autopay's source payment went to.
+			if why := depositMisfit(ap, in, pay); why != "" {
+				return Payment{}, &reuseConflict{Why: why}
+			}
+			return pay, nil
 		case !errors.Is(err, sql.ErrNoRows):
 			return Payment{}, err
 		}
 		// A payment from the same processor with the same reference, recorded another way, is
 		// the same money. It counts as this deposit only when it is one: a completed trust
-		// deposit on this matter for this client and amount, posted to the trust ledger and
-		// held by nothing else (reusedDepositMisfit). Anything else answers *reuseConflict,
+		// deposit on this matter for this client and amount, in the trust account in names,
+		// posted to the trust ledger and held by nothing else (reusedDepositMisfit). Anything else answers *reuseConflict,
 		// so nothing is posted, saved or applied and the caller flags the charge. A pending
 		// payment is left as it is: it posts its own trust deposit when its processor
 		// completes it, and only then can a later report of the transaction count it.
@@ -1446,6 +1480,15 @@ func (s *Service) depositAsideElsewhere(t *txn, in paidCharge) (bool, error) {
 	var held bool
 	err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM invoice_autopay_module_events
  WHERE module_id = $1 AND deposit_transaction_id = $2 AND charge_id <> $3)`, in.Source, in.TransactionID, string(in.Charge)).Scan(&held)
+	return held, err
+}
+
+// depositAsideFor reports whether a set-aside event of in.Charge itself recorded the
+// processor's deposit of in.TransactionID: that deposit is the charge's set-aside money.
+func (s *Service) depositAsideFor(t *txn, in paidCharge) (bool, error) {
+	var held bool
+	err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM invoice_autopay_module_events
+ WHERE module_id = $1 AND deposit_transaction_id = $2 AND charge_id = $3 AND set_aside)`, in.Source, in.TransactionID, string(in.Charge)).Scan(&held)
 	return held, err
 }
 
