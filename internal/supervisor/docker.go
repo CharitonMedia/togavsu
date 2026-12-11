@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -402,6 +403,9 @@ func (d *DockerRuntime) Inspect(ctx context.Context, id string) (ContainerInfo, 
 			Status  string `json:"Status"`
 			Running bool   `json:"Running"`
 		} `json:"State"`
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
 		NetworkSettings struct {
 			Networks map[string]struct {
 				Aliases  []string `json:"Aliases"`
@@ -431,7 +435,7 @@ func (d *DockerRuntime) Inspect(ctx context.Context, id string) (ContainerInfo, 
 			DNSNames []string `json:"DNSNames"`
 		}{network: inspected.NetworkSettings.Networks[network]}
 	}
-	return ContainerInfo{ID: gotID, Name: name, Aliases: networkAliases([]string{"/" + name}, aliases), State: state, Running: running}, nil
+	return ContainerInfo{ID: gotID, Name: name, Labels: inspected.Config.Labels, Aliases: networkAliases([]string{"/" + name}, aliases), State: state, Running: running}, nil
 }
 
 func networkAliases(names []string, networks map[string]struct {
@@ -476,7 +480,9 @@ func (d *DockerRuntime) CreateCore(ctx context.Context, image, name string) (Con
 			"togavsu.role":        "core",
 			"togavsu.core.active": "0",
 		},
-		"Env": d.coreEnv(),
+		// The new core asks the supervisor whether it is still held, by this name,
+		// until Caddy sends requests to it (UpdateJournal.CandidateHold).
+		"Env": append(slices.Clone(d.coreEnv()), "TOGAVSU_UPDATE_CANDIDATE="+name),
 		"HostConfig": map[string]any{
 			"NetworkMode": d.Network,
 			"Binds":       d.coreBinds(),
@@ -500,7 +506,15 @@ func (d *DockerRuntime) CreateCore(ctx context.Context, image, name string) (Con
 		}
 		return info, nil
 	}
-	return ContainerInfo{ID: created.ID, Name: name, Image: image}, nil
+	// The labels say whether the image's core honors the update hold. A failed
+	// read leaves them empty, which counts as a core that doesn't.
+	var made struct {
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
+	}
+	_ = d.call(ctx, http.MethodGet, dockerAPI+"/containers/"+created.ID+"/json", nil, &made)
+	return ContainerInfo{ID: created.ID, Name: name, Image: image, Labels: made.Config.Labels}, nil
 }
 
 func (d *DockerRuntime) StartCore(ctx context.Context, image, name string) (ContainerInfo, error) {
@@ -788,12 +802,9 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 		pending, cerr := m.finishMigrationContainer(id)
 		return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(err, cerr)
 	}
-	if err := m.Docker.Start(ctx, id); err != nil {
-		info, ierr := m.Docker.Inspect(ctx, id)
-		if ierr != nil || !info.Running {
-			pending, cerr := m.finishMigrationContainer(id)
-			return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(err, cerr)
-		}
+	if err := m.Docker.Start(ctx, id); err != nil && m.Docker.neverStarted(ctx, id) {
+		pending, cerr := m.finishMigrationContainer(id)
+		return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(err, cerr)
 	}
 	var waited struct {
 		StatusCode int `json:"StatusCode"`
@@ -894,12 +905,9 @@ func (m DockerMigrator) Revert(ctx context.Context, image, name string, versions
 		_, cerr := m.finishMigrationContainer(name)
 		return errors.Join(fmt.Errorf("%w: %v", ErrRevertFailed, err), left(cerr))
 	}
-	if err := m.Docker.Start(ctx, id); err != nil {
-		info, ierr := m.Docker.Inspect(ctx, id)
-		if ierr != nil || !info.Running {
-			_, cerr := m.finishMigrationContainer(id)
-			return errors.Join(fmt.Errorf("%w: %v", ErrRevertFailed, err), left(cerr))
-		}
+	if err := m.Docker.Start(ctx, id); err != nil && m.Docker.neverStarted(ctx, id) {
+		_, cerr := m.finishMigrationContainer(id)
+		return errors.Join(fmt.Errorf("%w: %v", ErrRevertFailed, err), left(cerr))
 	}
 	code, werr := m.Docker.waitExit(ctx, id)
 	var logs string
@@ -928,6 +936,15 @@ func (m DockerMigrator) Revert(ctx context.Context, image, name string, versions
 	default:
 		return errors.Join(fmt.Errorf("%w: migrate-down exited %d without reporting whether its undo committed", ErrMigrationUnknown, code), left(cerr))
 	}
+}
+
+// neverStarted reports, after Docker answered a start with an error, whether the
+// one-shot surely never ran: only a container still in the created state. Docker
+// may have started it and lost the reply, so any other state, or a failed inspect,
+// is read like a normal run: wait for its exit and read its report.
+func (d *DockerRuntime) neverStarted(ctx context.Context, id string) bool {
+	info, err := d.Inspect(ctx, id)
+	return err == nil && info.State == "created"
 }
 
 // revertedValue reads the reverted= line core migrate-down prints: the versions it

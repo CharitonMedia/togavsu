@@ -39,19 +39,26 @@ type updateIntent struct {
 	// the update stopped, so staff may have saved work in its database changes.
 	// Recover then leaves those changes in place and emails the admin, because
 	// undoing them would delete that work, and that is the admin's call.
-	RollbackMayHaveServed bool      `json:"rollback_may_have_served,omitempty"`
-	RollbackApplied       []int     `json:"rollback_applied,omitempty"`
-	RollbackReason        string    `json:"rollback_reason,omitempty"`
-	RollbackImage         string    `json:"rollback_image,omitempty"`
-	CurrentID             string    `json:"current_id,omitempty"`
-	CurrentName           string    `json:"current_name,omitempty"`
-	NextName              string    `json:"next_name,omitempty"`
-	NextID                string    `json:"next_id,omitempty"`
-	SwitchTo              string    `json:"switch_to,omitempty"`
-	Cleanup               string    `json:"cleanup,omitempty"`
-	BackupID              string    `json:"backup_id,omitempty"`
-	Started               time.Time `json:"started"`
-	Finished              time.Time `json:"finished,omitempty"`
+	RollbackMayHaveServed bool `json:"rollback_may_have_served,omitempty"`
+	// CandidateUnheld means the new core's image predates the update hold, so it
+	// could write through module requests and its background workers before any
+	// switch. Its database changes are then treated like ones that served.
+	CandidateUnheld bool `json:"candidate_unheld,omitempty"`
+	// CandidateReleased means Caddy may send requests to the new core, so the
+	// supervisor stops holding it (CandidateHold) and it opens.
+	CandidateReleased bool      `json:"candidate_released,omitempty"`
+	RollbackApplied   []int     `json:"rollback_applied,omitempty"`
+	RollbackReason    string    `json:"rollback_reason,omitempty"`
+	RollbackImage     string    `json:"rollback_image,omitempty"`
+	CurrentID         string    `json:"current_id,omitempty"`
+	CurrentName       string    `json:"current_name,omitempty"`
+	NextName          string    `json:"next_name,omitempty"`
+	NextID            string    `json:"next_id,omitempty"`
+	SwitchTo          string    `json:"switch_to,omitempty"`
+	Cleanup           string    `json:"cleanup,omitempty"`
+	BackupID          string    `json:"backup_id,omitempty"`
+	Started           time.Time `json:"started"`
+	Finished          time.Time `json:"finished,omitempty"`
 }
 
 func (r updateIntent) terminal() bool {
@@ -136,6 +143,28 @@ func (j *UpdateJournal) Latest(id string) (updateIntent, bool, error) {
 	}
 	rec, ok := all[id]
 	return rec, ok, nil
+}
+
+// CandidateHold reports whether the core container named name is an update's new
+// core that Caddy can't have sent requests to yet. Such a core stays held: it
+// serves only its health check, takes no module request and starts no background
+// worker, so undoing the update's database changes can't remove anyone's work.
+// The update journals the name before it creates the container, so a name it
+// doesn't hold isn't a waiting new core. A completed update releases its core.
+func (j *UpdateJournal) CandidateHold(name string) (bool, error) {
+	if name == "" {
+		return false, nil
+	}
+	all, err := j.read()
+	if err != nil {
+		return true, err
+	}
+	for _, rec := range all {
+		if rec.NextName == name {
+			return rec.Status != "completed" && !rec.CandidateReleased, nil
+		}
+	}
+	return false, nil
 }
 
 func (j *UpdateJournal) Incomplete() ([]updateIntent, error) {

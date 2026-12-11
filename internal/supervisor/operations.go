@@ -2289,6 +2289,19 @@ func (o *Operations) keepFiles(id, path, safety string) error {
 // file write is being rolled back. The core serves only its health check and
 // the supervisor's file import until this is false, so nothing a user does in
 // that window can be lost to a rollback. An unreadable journal holds.
+// CandidateHold reports whether the update's new core named name is still held
+// (UpdateJournal.CandidateHold). An unreadable journal holds it.
+func (o *Operations) CandidateHold(name string) (bool, error) {
+	j := o.UpdateJournal
+	if o.Updater != nil && o.Updater.Journal != nil {
+		j = o.Updater.Journal
+	}
+	if name == "" || j == nil {
+		return false, nil
+	}
+	return j.CandidateHold(name)
+}
+
 func (o *Operations) FileHold() (bool, error) {
 	o.jobsMu.Lock()
 	busy := len(o.files) > 0 || o.rollingBack > 0

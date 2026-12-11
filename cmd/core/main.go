@@ -90,6 +90,12 @@ func migrate(ctx context.Context, stdout, stderr io.Writer) int {
 		return 2
 	}
 	applied, err := core.MigrateSealedVersions(ctx, cfg.DatabaseURL, bootstrap.AdminDatabaseURL())
+	if errors.Is(err, db.ErrCommitUnknown) {
+		// Which migrations committed isn't known, so no migrated= line: the
+		// supervisor reads that as an unknown outcome and changes nothing.
+		fmt.Fprintln(stderr, "core: migrate:", err.Error())
+		return 1
+	}
 	fmt.Fprintf(stdout, "migrated=%t\n", len(applied) > 0)
 	if len(applied) > 0 {
 		fmt.Fprintf(stdout, "applied=%s\n", joinVersions(applied))
@@ -188,7 +194,8 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		return 2
 	}
 	app, err := core.Open(ctx, core.Config{DatabaseURL: cfg.DatabaseURL, Key: cfg.EncryptionKey, Domain: cfg.Domain,
-		SupervisorURL: core.SupervisorURL, SupervisorSecret: cfg.SupervisorSecret, RequireSealed: true})
+		SupervisorURL: core.SupervisorURL, SupervisorSecret: cfg.SupervisorSecret, RequireSealed: true,
+		UpdateCandidate: strings.TrimSpace(os.Getenv("TOGAVSU_UPDATE_CANDIDATE"))})
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 1
@@ -200,7 +207,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	proxyServer := &http.Server{Handler: app.EgressProxy(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	proxyServer := &http.Server{Handler: app.HoldEgress(app.EgressProxy()), BaseContext: func(net.Listener) context.Context { return ctx }}
 	done := make(chan error, 2)
 	if proxyListener != nil {
 		defer proxyListener.Close()

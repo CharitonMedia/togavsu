@@ -36,6 +36,8 @@ type scriptRuntime struct {
 	failRemove   int
 	failInspect  int
 	savedLogs    map[string]string
+	// unheld makes the new core's image one that predates the update hold.
+	unheld bool
 }
 
 func (r *scriptRuntime) add(step string) {
@@ -124,7 +126,11 @@ func (r *scriptRuntime) CreateCore(_ context.Context, image, name string) (Conta
 	r.used[name] = true
 	r.add("start:" + image)
 	r.add("name:" + name)
-	info := ContainerInfo{ID: "new-" + name, Name: name, Image: image, Labels: map[string]string{"togavsu.version": "1.1.0"}, State: "running", Running: true}
+	labels := map[string]string{"togavsu.version": "1.1.0", updateHoldLabel: "1"}
+	if r.unheld {
+		delete(labels, updateHoldLabel)
+	}
+	info := ContainerInfo{ID: "new-" + name, Name: name, Image: image, Labels: labels, State: "running", Running: true}
 	r.started = append(r.started, info)
 	if r.loseCreate {
 		return ContainerInfo{}, errors.New("lost create reply")

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,16 +24,23 @@ import (
 // opens once the supervisor says no restore holds it (GET /v1/restores/hold).
 // It fails closed: until the supervisor answers, the core stays held. A core
 // with no supervisor configured, or a public demo build, never holds.
+//
+// An update's new core asks with its container name (candidate=), and the
+// supervisor holds it until Caddy, the web server, sends requests to it. Until
+// then the core takes no module request and runs no background worker, so an
+// update stopped before the switch can undo its database changes without
+// removing anyone's work.
 type restoreHold struct {
-	held   atomic.Bool
-	b      *backups
-	stop   context.CancelFunc
-	done   chan struct{}
-	closed sync.Once
+	held      atomic.Bool
+	b         *backups
+	candidate string
+	stop      context.CancelFunc
+	done      chan struct{}
+	closed    sync.Once
 }
 
-func newRestoreHold(b *backups) *restoreHold {
-	h := &restoreHold{b: b}
+func newRestoreHold(b *backups, candidate string) *restoreHold {
+	h := &restoreHold{b: b, candidate: candidate}
 	// A public demo build never talks to the supervisor and has no restores, so
 	// nothing can hold it.
 	h.held.Store(!demo.Enabled && b != nil && b.secret != "")
@@ -84,7 +92,11 @@ func (h *restoreHold) watch(poll time.Duration, open func()) {
 }
 
 func (h *restoreHold) ask(ctx context.Context) (bool, error) {
-	res, err := h.b.send(ctx, http.MethodGet, "/v1/restores/hold", "", nil)
+	path := "/v1/restores/hold"
+	if h.candidate != "" {
+		path += "?candidate=" + url.QueryEscape(h.candidate)
+	}
+	res, err := h.b.send(ctx, http.MethodGet, path, "", nil)
 	if err != nil {
 		return true, err
 	}

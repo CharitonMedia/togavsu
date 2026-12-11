@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1196,5 +1197,236 @@ func TestRestartReadsTheSavedMigrateLog(t *testing.T) {
 				t.Fatalf("notes %q", notes)
 			}
 		})
+	}
+}
+
+// Docker can start a one-shot and lose the reply. Only a container still in the
+// created state surely never ran; any other answer means its report is read, so a
+// committed undo or migration isn't mistaken for one that never happened.
+func TestLostStartReplyStillReadsTheReport(t *testing.T) {
+	serve := func(state string, code int, logs string) *httptest.Server {
+		var mu sync.Mutex
+		gone := false
+		mux := http.NewServeMux()
+		mux.HandleFunc("/v1.44/images/create", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("{\"status\":\"Status: downloaded\"}\n"))
+		})
+		mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]string{"Id": "one"})
+		})
+		mux.HandleFunc("/v1.44/containers/one/start", func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "connection reset", http.StatusInternalServerError)
+		})
+		mux.HandleFunc("/v1.44/containers/one/stop", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotModified) })
+		mux.HandleFunc("/v1.44/containers/one/wait", func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]int{"StatusCode": code})
+		})
+		mux.HandleFunc("/v1.44/containers/one/logs", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(logs)) })
+		mux.HandleFunc("/v1.44/containers/one/json", func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			if gone {
+				http.Error(w, "no such container", http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"Id":"one","State":{"Status":"` + state + `","Running":false},"Config":{"Tty":true}}`))
+		})
+		mux.HandleFunc("/v1.44/containers/one", func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			gone = true
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		})
+		return httptest.NewServer(mux)
+	}
+	migrator := func(srv *httptest.Server) DockerMigrator {
+		return DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, LogDir: t.TempDir()}}
+	}
+	t.Run("undo committed", func(t *testing.T) {
+		srv := serve("exited", 0, "reverted=3000,3001\n")
+		defer srv.Close()
+		if err := migrator(srv).Revert(context.Background(), testReleaseImage, "togavsu-migrate-undo", []int{3000, 3001}); err != nil {
+			t.Fatalf("revert %v", err)
+		}
+	})
+	t.Run("undo never started", func(t *testing.T) {
+		srv := serve("created", 0, "")
+		defer srv.Close()
+		if err := migrator(srv).Revert(context.Background(), testReleaseImage, "togavsu-migrate-undo", []int{3000}); !errors.Is(err, ErrRevertFailed) {
+			t.Fatalf("revert %v", err)
+		}
+	})
+	t.Run("migration committed", func(t *testing.T) {
+		srv := serve("exited", 1, "migrated=true\napplied=3000\n")
+		defer srv.Close()
+		st, err := migrator(srv).RunMigration(context.Background(), testReleaseImage, "togavsu-migrate-x", func(string, migrationStatus) error { return nil })
+		if err == nil || errors.Is(err, ErrMigrationUnknown) || !st.Known || !st.Ran || !slices.Equal(st.Applied, []int{3000}) {
+			t.Fatalf("status %+v err %v", st, err)
+		}
+	})
+	t.Run("migration never started", func(t *testing.T) {
+		srv := serve("created", 0, "")
+		defer srv.Close()
+		st, err := migrator(srv).RunMigration(context.Background(), testReleaseImage, "togavsu-migrate-x", func(string, migrationStatus) error { return nil })
+		if err == nil || st.Ran {
+			t.Fatalf("status %+v err %v", st, err)
+		}
+	})
+}
+
+// crashMigrator stands in for a supervisor that stops just after core migrate
+// started: it journals migration_starting and returns, leaving the container.
+type crashMigrator struct{ journal *UpdateJournal }
+
+func (m crashMigrator) Apply(context.Context, string) (bool, error) { return false, nil }
+
+func (m crashMigrator) RunMigration(_ context.Context, _, name string, before migrationStep) (migrationStatus, error) {
+	if err := before("migration_starting", migrationStatus{Name: name, ID: "mig1"}); err != nil {
+		return migrationStatus{}, err
+	}
+	return migrationStatus{}, errors.New("supervisor stopped")
+}
+
+// The backup ID goes in the journal before core migrate starts, and a recovery
+// that can't remove the migrate container keeps the "may have started" phase, so
+// the recovery that finally removes it still reads the saved report and undoes
+// the committed changes.
+func TestFailedCleanupKeepsTheStartedMigration(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, rt := rollbackUpdater(t, &order, nil, rev)
+	up.Migrator = crashMigrator{journal: up.Journal}
+	ctx := context.Background()
+	if _, err := up.Apply(ctx, false); err == nil {
+		t.Fatal("apply should fail")
+	}
+	var opID string
+	recs, err := up.Journal.read()
+	if err != nil || len(recs) == 0 {
+		t.Fatalf("journal %v %v", recs, err)
+	}
+	for id := range recs {
+		opID = id
+	}
+	if rec := recs[opID]; rec.BackupID == "" || rec.MigrationName == "" {
+		t.Fatalf("migration started without the backup ID: %+v", rec)
+	}
+	// Put the journal back where a crash would have left it.
+	latest, _, _ := up.Journal.Latest(opID)
+	latest.Status, latest.Phase, latest.Cleanup, latest.Finished = "running", "migration_starting", "", time.Time{}
+	latest.MigrationImage = testReleaseImage
+	if err := up.Journal.Put(latest); err != nil {
+		t.Fatal(err)
+	}
+	order = nil
+	rt.savedLogs = map[string]string{"mig1": "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n"}
+	rt.failRemove = 1
+	rt.removed = map[string]bool{}
+	if err := up.Recover(ctx); err == nil {
+		t.Fatal("first recovery should report the container still present")
+	}
+	mid, _, _ := up.Journal.Latest(opID)
+	if mid.Phase != "migration_starting" || mid.Cleanup != "migration" {
+		t.Fatalf("cleanup retry lost the phase: %+v", mid)
+	}
+	if err := up.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if stepIndex(order, "revert:") < 0 || !slices.Equal(rev.versions, []int{3000, 3001}) {
+		t.Fatalf("order %v reverted %v", order, rev.versions)
+	}
+	after, _, _ := up.Journal.Latest(opID)
+	if after.RollbackPending || !after.terminal() {
+		t.Fatalf("journal %+v", after)
+	}
+}
+
+// checkProxy runs check just before the switch reaches Caddy.
+type checkProxy struct {
+	*scriptProxy
+	check func()
+}
+
+func (p checkProxy) Switch(ctx context.Context, upstream string) error {
+	p.check()
+	return p.scriptProxy.Switch(ctx, upstream)
+}
+
+// candidateHoldOf asks the hold endpoint as the new core does, by its name.
+func candidateHoldOf(t *testing.T, ops *Operations, name string) bool {
+	t.Helper()
+	srv := httptest.NewServer(NewMux("hold-token", ops, nil))
+	defer srv.Close()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/restores/hold?candidate="+url.QueryEscape(name), nil)
+	req.Header.Set("Authorization", "Bearer hold-token")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var body struct {
+		Hold *bool `json:"hold"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil || res.StatusCode != http.StatusOK || body.Hold == nil {
+		t.Fatalf("hold answer %d %v", res.StatusCode, err)
+	}
+	return *body.Hold
+}
+
+// An update's new core writes nothing before Caddy may send it requests: the
+// supervisor holds it, by its container name, from before it is created until the
+// switch, so undoing the update's database changes before then removes no work.
+// The core Compose started, which asks with no name, is never held by an update.
+func TestNewCoreStaysHeldUntilTheSwitch(t *testing.T) {
+	var order []string
+	up, rt := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order})
+	ops := &Operations{UpdateJournal: up.Journal}
+	name := ""
+	heldAtStart, heldAtSwitch := false, false
+	rt.afterStart = func() {
+		name = rt.started[len(rt.started)-1].Name
+		heldAtStart = candidateHoldOf(t, ops, name)
+	}
+	up.Proxy = checkProxy{scriptProxy: up.Proxy.(*scriptProxy), check: func() { heldAtSwitch = candidateHoldOf(t, ops, name) }}
+	res, err := up.Apply(context.Background(), false)
+	if err != nil || res.Status != "applied" {
+		t.Fatalf("apply %+v %v (order %v)", res, err, order)
+	}
+	if !heldAtStart || !heldAtSwitch {
+		t.Fatalf("new core not held before the switch: start %v switch %v", heldAtStart, heldAtSwitch)
+	}
+	if candidateHoldOf(t, ops, name) {
+		t.Fatal("new core still held after the update completed")
+	}
+	if candidateHoldOf(t, ops, "core") || candidateHoldOf(t, ops, "togavsu-core-unknown") {
+		t.Fatal("a core the update didn't start is held")
+	}
+}
+
+// A new core from an image that predates the update hold could write through
+// module requests and its background workers before any switch. When it then
+// fails its health check, its database changes stay and the admin is emailed,
+// as for a core that served.
+func TestUnheldNewCoreLeavesTheDatabaseChanges(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, rt := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+	rt.unheld = true
+	res, err := up.Apply(context.Background(), false)
+	if err == nil || res.Rollback != "preserved_writes" {
+		t.Fatalf("apply %+v %v", res, err)
+	}
+	if stepIndex(order, "revert:") >= 0 || containsStep(order, "restore") {
+		t.Fatalf("undid the changes: %v", order)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database changes left for you") {
+		t.Fatalf("notes %q", notes)
+	}
+	recs, _ := up.Journal.read()
+	for _, rec := range recs {
+		if rec.RollbackPending || !rec.terminal() || !rec.CandidateUnheld {
+			t.Fatalf("journal %+v", rec)
+		}
 	}
 }

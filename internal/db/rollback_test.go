@@ -253,3 +253,21 @@ func TestRevertFailureChangesNothing(t *testing.T) {
 }
 
 func sleepBrief() { time.Sleep(25 * time.Millisecond) }
+
+// A migration whose connection drops mid-run leaves which ones committed unknown:
+// the ledger can't be read back, so the run says so instead of reporting a list.
+func TestLostConnectionLeavesTheCommittedSetUnknown(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	release := []Migration{
+		{Version: 1, SQL: "CREATE TABLE clients (id TEXT PRIMARY KEY);\n"},
+		{Version: 2, SQL: "SELECT pg_terminate_backend(pg_backend_pid());\n"},
+	}
+	_, err := applyVersions(ctx, db, ApplySpec{Owner: CoreOwner, Dialect: "postgres", Migrations: release})
+	if !errors.Is(err, ErrCommitUnknown) {
+		t.Fatalf("err %v", err)
+	}
+	if got := appliedVersions(t, db, CoreOwner); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("ledger %v", got)
+	}
+}

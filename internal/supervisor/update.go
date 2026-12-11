@@ -279,7 +279,12 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		}
 		rolled := u.abort(ctx, opID, backupID, ran, applied, nil, reason, release.Image)
 		if cerr := u.confirmMigrationGone(opID, st); cerr != nil {
-			_ = u.keepPending(opID, "migration", "migration_intended")
+			_ = u.note(opID, func(rec *updateIntent) {
+				rec.Status = "running"
+				rec.Phase = cleanupPhase(rec.Phase)
+				rec.Cleanup = "migration"
+				rec.Finished = time.Time{}
+			})
 		} else if rolled.Mode == "cleanup_unreconciled" {
 			_ = u.keepPending(opID, "migration", "migration_cleanup")
 		} else {
@@ -355,6 +360,10 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		return UpdateResult{Status: "refused", Reason: "proxy", From: current.Image, To: release.Image, BackupID: backupID}, err
 	}
 	switchErr := u.Proxy.Switch(ctx, upstream)
+	if mayHaveServed(switchErr) {
+		// Caddy may send requests to the new core now, so it opens.
+		u.releaseCandidate(opID)
+	}
 	if errors.Is(switchErr, ErrProxyUnreconciled) {
 		_ = u.note(opID, func(rec *updateIntent) {
 			rec.Status = "running"
@@ -390,7 +399,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			// When Caddy never took the new core, nobody could have saved work through
 			// it, so its database changes are undone like any other stop. Otherwise
 			// they stay and the admin decides.
-			if served {
+			if served || u.candidateUnheld(opID) {
 				rolled := u.leaveForAdmin(ctx, backupID, release.Image)
 				u.dropHold(opID)
 				u.record("update", map[string]string{
@@ -462,11 +471,17 @@ func (u *Updater) abort(ctx context.Context, opID, backupID string, migrated boo
 				rec.RollbackApplied = append([]int(nil), applied...)
 				rec.RollbackReason = reason
 				rec.RollbackImage = image
+				rec.RollbackMayHaveServed = rec.RollbackMayHaveServed || rec.CandidateUnheld
 				rec.BackupID = backupID
 			})
 			body += " The update's database changes are still in place. Togavsu undoes them once that container is gone, and emails you what it did."
 		}
 		u.notify(cleanCtx, "Update needs attention: stopped core container not removed", body)
+	} else if migrated && u.candidateUnheld(opID) {
+		// The new core could have written before it stopped (startCandidate), so
+		// undoing its database changes could delete work. The admin decides.
+		out = u.leaveForAdmin(ctx, backupID, image)
+		u.dropHold(opID)
 	} else if migrated {
 		out = u.rollback(context.WithoutCancel(ctx), opID, backupID, image, reason, applied, true)
 		u.dropHold(opID)
@@ -499,9 +514,25 @@ func (u *Updater) holdRollbackFor(opID, backupID string, migrated bool, applied 
 		rec.RollbackApplied = append([]int(nil), applied...)
 		rec.RollbackReason = reason
 		rec.RollbackImage = image
-		rec.RollbackMayHaveServed = served
+		rec.RollbackMayHaveServed = served || rec.CandidateUnheld
 		rec.BackupID = backupID
 	})
+}
+
+// updateHoldLabel marks a core image whose core stays held, writing nothing,
+// until the supervisor switches requests to it (UpdateJournal.CandidateHold).
+const updateHoldLabel = "togavsu.update-hold"
+
+// releaseCandidate lets the update's new core open: Caddy may send requests to it.
+func (u *Updater) releaseCandidate(opID string) {
+	_ = u.note(opID, func(rec *updateIntent) { rec.CandidateReleased = true })
+}
+
+// candidateUnheld reports whether the update's new core could have written
+// before any switch, because its image predates the update hold.
+func (u *Updater) candidateUnheld(opID string) bool {
+	rec, ok, err := u.Journal.Latest(opID)
+	return err == nil && ok && rec.CandidateUnheld
 }
 
 // dropHold clears the journaled rollback once it ran here, so Recover doesn't
@@ -831,6 +862,7 @@ func (u *Updater) runMigration(ctx context.Context, opID, backupID, image string
 		rec.Phase = "migration_intended"
 		rec.MigrationName = name
 		rec.MigrationImage = image
+		rec.BackupID = backupID
 		rec.CurrentID = current.ID
 		rec.CurrentName = current.Name
 	}); err != nil {
@@ -907,10 +939,20 @@ func (u *Updater) startCandidate(ctx context.Context, opID, image, name string, 
 	if info.Name == "" {
 		info.Name = name
 	}
+	unheld := info.Labels[updateHoldLabel] != "1"
 	if err := u.note(opID, func(rec *updateIntent) {
 		rec.Phase = "candidate_created"
 		rec.NextID = info.ID
 		rec.NextName = info.Name
+		if unheld {
+			// This core's image predates the update hold, so it can write through
+			// module requests and background workers before any switch. Its
+			// database changes are then treated like ones that served.
+			rec.CandidateUnheld = true
+			if rec.RollbackPending {
+				rec.RollbackMayHaveServed = true
+			}
+		}
 	}); err != nil {
 		return info, err
 	}
@@ -992,6 +1034,7 @@ func (u *Updater) route(ctx context.Context, opID string, current, next Containe
 	hit := hits[0]
 	switch {
 	case sameCore(hit, next):
+		u.releaseCandidate(opID)
 		if err := u.persistObservedRoute(live); err != nil {
 			_ = u.keepPending(opID, "route_file", "route_unpersisted")
 			return "route_unpersisted", err
@@ -1144,6 +1187,18 @@ func (u *Updater) finalize(opID, status, phase string) error {
 		rec.Cleanup = ""
 		rec.Finished = u.now().UTC()
 	})
+}
+
+// cleanupPhase is the phase journaled while a migration container waits to be
+// removed. A phase that says core migrate may have started, or what it reported,
+// stays, so the recovery that finally removes the container still reads the
+// saved migrate log.
+func cleanupPhase(phase string) string {
+	switch phase {
+	case "migration_starting", "migration_reported", "migration_unknown":
+		return phase
+	}
+	return "migration_intended"
 }
 
 func (u *Updater) keepPending(opID, cleanup, phase string) error {
@@ -1310,14 +1365,14 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 		if id == "" {
 			item.Status = "running"
 			item.Cleanup = "migration"
-			item.Phase = "migration_intended"
+			item.Phase = cleanupPhase(item.Phase)
 			_ = u.Journal.Put(item)
 			return errors.New("migration name was not observed")
 		}
 		if err := confirmAbsent(id, logLabelMigrate, u.Runtime); err != nil {
 			item.Status = "running"
 			item.Cleanup = "migration"
-			item.Phase = "migration_intended"
+			item.Phase = cleanupPhase(item.Phase)
 			_ = u.Journal.Put(item)
 			return err
 		}
@@ -1352,6 +1407,8 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 		hit := hits[0]
 		switch {
 		case hit.ID == item.NextID || (item.NextName != "" && hit.Name == item.NextName):
+			// Caddy sends requests to the new core, so it opens.
+			item.CandidateReleased = true
 			if err := u.persistObservedRoute(live); err != nil {
 				item.Status = "running"
 				item.Cleanup = "route_file"

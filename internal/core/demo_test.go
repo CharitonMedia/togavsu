@@ -340,7 +340,7 @@ func TestPublicDemoCardFormBrowser(t *testing.T) {
 }
 
 func TestPublicDemoRestoreHoldOpens(t *testing.T) {
-	h := newRestoreHold(&backups{secret: "supervisor-secret"})
+	h := newRestoreHold(&backups{secret: "supervisor-secret"}, "")
 	opened := false
 	h.watch(time.Millisecond, func() { opened = true })
 	if !opened || h.held.Load() {

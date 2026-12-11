@@ -355,8 +355,29 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 			return err
 		}
 		if !spec.OneTransaction {
-			versions, err = run(ctx, provider)
-			return err
+			before, err := ledgerVersions(ctx, private, store, spec.Schema)
+			if err != nil {
+				return err
+			}
+			var runErr error
+			versions, runErr = run(ctx, provider)
+			if runErr == nil {
+				return nil
+			}
+			// Each migration commits on its own, and a COMMIT whose reply was lost
+			// may have gone in. The ledger, not goose's results, says which did.
+			after, err := ledgerVersions(ctx, private, store, spec.Schema)
+			if err != nil {
+				return fmt.Errorf("%w: %w (ledger unreadable: %v)", ErrCommitUnknown, runErr, err)
+			}
+			versions = versions[:0]
+			for _, m := range spec.Migrations {
+				if after[m.Version] && !before[m.Version] {
+					versions = append(versions, m.Version)
+				}
+			}
+			sort.Ints(versions)
+			return runErr
 		}
 		if err := state.begin(ctx, dc); err != nil {
 			return err
@@ -373,6 +394,26 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 		return nil
 	})
 	return versions, err
+}
+
+// ledgerVersions reads which of the owner's versions schema_migrations holds. Goose's
+// session lock resets search_path when a run ends, so a schema's ledger is found by
+// setting it again first.
+func ledgerVersions(ctx context.Context, db *sql.DB, store *ledgerStore, schema string) (map[int]bool, error) {
+	if schema != "" {
+		if _, err := db.ExecContext(ctx, "SET search_path TO "+schema); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := store.ListMigrations(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int]bool, len(rows))
+	for _, r := range rows {
+		out[int(r.Version)] = true
+	}
+	return out, nil
 }
 
 func ensureLedger(ctx context.Context, db *sql.DB, store *ledgerStore) error {

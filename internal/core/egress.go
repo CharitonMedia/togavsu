@@ -35,6 +35,20 @@ func (a *App) EgressProxy() http.Handler {
 	}
 }
 
+// HoldEgress refuses module traffic while a hold keeps users out
+// (restorehold.go): a denied request is written to the audit log, and a held core
+// writes nothing.
+func (a *App) HoldEgress(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.hold != nil && a.hold.held.Load() {
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "Togavsu is not open yet", http.StatusServiceUnavailable)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // ModuleNetworkLimitsWarning is also printed at startup so an operator can follow
 // the same instructions before signing in.
 const ModuleNetworkLimitsWarning = "Module network limits are off until the compose file and supervisor are updated. Follow docs/release/INSTALL.md#module-network-limits-on-existing-installs."
