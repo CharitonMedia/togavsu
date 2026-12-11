@@ -5460,13 +5460,46 @@ def _admin(api: Contract) -> None:
         "/api/v1/backups/{backup_id}/download",
         operation_id="downloadBackup",
         summary="Download a backup",
-        description="Downloads the encrypted archive. Admin only.",
+        description=(
+            "Downloads the encrypted archive. Admin only. A Range header such as bytes=0-8388607 returns that part "
+            "as 206 with Content-Range, so an agent can read a large archive over /mcp in parts. Only one range is "
+            "taken. A read that starts at byte 0, or reads the whole archive, checks its checksum first. Join the "
+            "parts and compare their SHA-256 with checksum from getBackup. Each read, whole or ranged, is in the "
+            "audit log. An older supervisor sends the whole archive for a range, so the core keeps one copy and "
+            "answers ranges from it until the last range is sent."
+        ),
         tag="Backups",
         features=["backups"],
         roles=ADMIN,
         scopes=["backups:admin"],
         response_content={"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
         writes=False,
+        extra_parameters=[
+            {
+                "name": "Range",
+                "in": "header",
+                "required": False,
+                "schema": {"type": "string", "pattern": "^bytes=[0-9]+-[0-9]*$"},
+                "description": "One byte range: bytes=start-end or bytes=start-. Leave it out for the whole archive.",
+            }
+        ],
+        extra_responses={
+            "206": {
+                "description": "The bytes the Range header asked for.",
+                "headers": {
+                    "X-Request-Id": {"$ref": "#/components/headers/RequestId"},
+                    "Content-Range": {
+                        "description": "bytes start-end/total",
+                        "schema": {"type": "string"},
+                    },
+                },
+                "content": {"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
+            },
+            "416": {
+                "description": "The range starts past the end of the archive (range_not_satisfiable).",
+                "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}},
+            },
+        },
     )
     api.resource(
         collection="/api/v1/backup-destinations",
@@ -5532,7 +5565,12 @@ def _admin(api: Contract) -> None:
         summary="Upload a backup archive",
         description=(
             "Accepts the encrypted archive from downloadBackup, or another backup file the admin holds, and "
-            "returns upload_token. It doesn't start a restore; createRestore takes the token and the passphrase."
+            "returns upload_token. It doesn't start a restore; createRestore takes the token and the passphrase. "
+            "To send the archive in parts, as /mcp must, give each part a Content-Range header, bytes "
+            "start-end/total. The first part starts at 0 and answers 201 with upload_token. Send each later part "
+            "with that upload_token in the query, starting at next_offset; it answers 200. complete is true and "
+            "checksum is set when the archive is ready to restore. Use a separate Idempotency-Key for each part "
+            "and reuse it with the same request on retry. A part that starts at a different offset is conflict."
         ),
         tag="Backups",
         features=["backups", "restores"],
@@ -5545,6 +5583,22 @@ def _admin(api: Contract) -> None:
         },
         response="BackupUpload",
         success="201",
+        extra_parameters=[
+            {
+                "name": "Content-Range",
+                "in": "header",
+                "required": False,
+                "schema": {"type": "string", "pattern": "^bytes [0-9]+-[0-9]+/[0-9]+$"},
+                "description": "bytes start-end/total for one part. Leave it out to send the whole archive at once.",
+            }
+        ],
+        extra_responses={
+            "200": {
+                "description": "A later part was stored.",
+                "headers": {"X-Request-Id": {"$ref": "#/components/headers/RequestId"}},
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BackupUpload"}}},
+            },
+        },
     )
     api.spec["paths"]["/api/v1/backup-uploads"]["post"].setdefault("parameters", []).append({
         "name": "backup_id",
@@ -5554,8 +5608,15 @@ def _admin(api: Contract) -> None:
         "description": (
             "The archive's file name, with or without .tgbk; its encrypted manifest names this id. An archive "
             "this install still holds byte for byte restores by its own id without it. Any other archive needs "
-            "it."
+            "it. In a part upload, send it with the first part."
         ),
+    })
+    api.spec["paths"]["/api/v1/backup-uploads"]["post"]["parameters"].append({
+        "name": "upload_token",
+        "in": "query",
+        "required": False,
+        "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "description": "For a part after the first: the upload_token the first part returned.",
     })
     api.add(
         "get",

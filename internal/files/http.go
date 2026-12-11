@@ -454,7 +454,15 @@ func SharedHeaders(w http.ResponseWriter, d Download) {
 func stream(w http.ResponseWriter, r *http.Request, d *Download, inline bool) {
 	defer d.Close()
 	downloadHeaders(w, d, inline)
-	w.WriteHeader(http.StatusOK)
+	status := http.StatusOK
+	if d.Part != nil {
+		// A partial download gets
+		// just those bytes with the range they hold.
+		w.Header().Set("Content-Length", fmt.Sprint(d.Part.Length()))
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", d.Part.First, d.Part.Last, d.Size))
+		status = http.StatusPartialContent
+	}
+	w.WriteHeader(status)
 	if r.Method == http.MethodHead {
 		return
 	}

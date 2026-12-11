@@ -31,7 +31,7 @@ services:
       bootstrap:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U togavsu -d togavsu"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U togavsu -d togavsu"]
       interval: 5s
       timeout: 5s
       retries: 12

@@ -952,6 +952,9 @@ def _attach_mcp_transfer(operation: dict) -> None:
             arguments.append("idempotency_key")
             break
     headers = [parameter["name"] for parameter in operation.get("parameters", []) if parameter.get("in") == "header"]
+    file_ranges = {"downloadFileVersion", "downloadFileRendition", "createFileArchive"}
+    if operation["operationId"] in file_ranges:
+        headers.append("Range")
     if headers:
         arguments.append("headers")
         transfer["headers"] = headers
@@ -1032,6 +1035,18 @@ def _attach_mcp_transfer(operation: dict) -> None:
             "encoding": "per_media_type",
             "media_types": {media: _mcp_encoding(media) for media in result_content},
         }
+    result = transfer["result"]
+    if result["encoding"] == "base64" or "base64" in result.get("media_types", {}).values():
+        result["max_bytes"] = 16 << 20
+    if "Range" in headers:
+        transfer["range"] = {
+            "header": "Range",
+            "format": "bytes=start-end or bytes=start-",
+            "result_fields": ["content_range", "total_bytes"],
+            "whole_if_omitted": True,
+        }
+        if operation["operationId"] == "createFileArchive":
+            transfer["range"]["checksum"] = "SHA-256 of the complete ZIP, in checksum."
     transfer["arguments"] = arguments
     mcp["transfer"] = transfer
 

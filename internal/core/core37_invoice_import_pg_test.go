@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -233,7 +234,11 @@ func TestCORE37OpeningInvoiceImport(t *testing.T) {
 	if mcp.code != http.StatusOK || strings.Contains(mcp.body, `"isError":true`) || strings.Contains(mcp.body, "See Other") {
 		t.Fatalf("IMP-06 MCP getInvoicePdf: %d %s", mcp.code, mcp.body[:min(400, len(mcp.body))])
 	}
-	if !strings.Contains(mcp.body, "%PDF-1.4 synthetic opening invoice") {
+	// /mcp sends the PDF as base64, so binary bytes arrive intact.
+	mcpResult, _ := mcp.json["result"].(map[string]any)
+	mcpPDF, _ := mcpResult["structuredContent"].(map[string]any)
+	mcpBytes, _ := base64.StdEncoding.DecodeString(fmt.Sprint(mcpPDF["body_base64"]))
+	if !bytes.Equal(mcpBytes, pdfBytes) || mcpPDF["media_type"] != "application/pdf" {
 		t.Fatalf("IMP-06 MCP missing DoR PDF bytes: %s", mcp.body[:min(400, len(mcp.body))])
 	}
 	// Legacy rows from before pinning are backfilled using import time on reopen.
