@@ -123,9 +123,12 @@ type restoreSched struct {
 	startedAt time.Time // when that start began
 	running   *pendingRestore
 	runningID string
-	off       *calledOff
-	closed    bool
-	inflight  sync.WaitGroup
+	// unsure marks a running restore whose start the supervisor may or may not have
+	// taken: its answer was lost. The slot stays held until confirm learns which.
+	unsure   bool
+	off      *calledOff
+	closed   bool
+	inflight sync.WaitGroup
 
 	cacheMu sync.Mutex
 	cacheAt time.Time
@@ -176,6 +179,55 @@ func (s *restoreSched) settle(ctx context.Context) {
 	s.mu.Unlock()
 	if running && id != "" {
 		s.ended(ctx, id)
+	}
+	s.confirm(ctx)
+}
+
+// confirm asks the supervisor what an unsure start did, by its request id. A restore
+// it took becomes the running one; a list without it means the restore never
+// started. A failed read leaves the slot held and asks again next time.
+func (s *restoreSched) confirm(ctx context.Context) {
+	s.mu.Lock()
+	p := s.running
+	ask := p != nil && s.unsure && !s.starting
+	s.mu.Unlock()
+	if !ask {
+		return
+	}
+	rec, found, err := s.b.restoreByRequest(ctx, p.reqID)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	if s.running != p || !s.unsure {
+		s.mu.Unlock()
+		return
+	}
+	s.unsure = false
+	if found {
+		s.runningID = rec.ID
+	} else {
+		s.running = nil
+		s.off = &calledOff{p: p, outcome: "did_not_start", at: s.b.now()}
+	}
+	s.mu.Unlock()
+	if found {
+		if p.src.backup == "" {
+			s.b.removeUpload(p.src.upload)
+		}
+		return
+	}
+	s.didNotStart(p, errors.New("the supervisor did not take it"))
+}
+
+// didNotStart drops a set restore that will never run and audits why.
+func (s *restoreSched) didNotStart(p *pendingRestore, err error) {
+	s.b.dropFormUpload(p)
+	log.Printf("backups: the restore of %s set for %s did not start: %v", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339), err)
+	actx, acancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer acancel()
+	if aerr := s.b.record(actx, p.by, "restore", p.src.entity(), "did_not_start", err.Error()); aerr != nil {
+		log.Printf("backups: the restore that did not start was not audited: %v", aerr)
 	}
 }
 
@@ -332,7 +384,10 @@ func (s *restoreSched) fire(p *pendingRestore) {
 	}
 	s.waiting, s.stop = nil, nil
 	s.starting, s.startedAt = true, p.startsAt
-	s.running, s.runningID = p, ""
+	s.running, s.runningID, s.unsure = p, "", false
+	if p.reqID == "" {
+		p.reqID = newRequestID()
+	}
 	s.inflight.Add(1)
 	s.mu.Unlock()
 	defer s.inflight.Done()
@@ -344,29 +399,29 @@ func (s *restoreSched) fire(p *pendingRestore) {
 	err := s.b.stillAllowed(ctx, p.by)
 	var rec supRestore
 	if err == nil {
-		start := ctx
-		if p.reqID != "" {
-			start = withRestoreRequest(ctx, p.reqID)
-		}
-		rec, err = s.b.startRestore(start, p.by, p.src)
+		rec, err = s.b.startRestore(withRestoreRequest(ctx, p.reqID), p.by, p.src)
 	}
+	var un errUnsettled
+	unsure := errors.As(err, &un)
 	s.mu.Lock()
 	s.starting = false
-	if err != nil {
+	switch {
+	case err == nil:
+		s.runningID = rec.ID
+	case unsure:
+		// The supervisor may be restoring: keep the slot and show the restore as
+		// running until confirm learns what it did.
+		s.unsure = true
+	default:
 		s.running = nil
 		s.off = &calledOff{p: p, outcome: "did_not_start", at: s.b.now()}
-	} else {
-		s.runningID = rec.ID
 	}
 	s.mu.Unlock()
-	if err != nil {
-		s.b.dropFormUpload(p)
-		log.Printf("backups: the restore of %s set for %s did not start: %v", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339), err)
-		actx, acancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer acancel()
-		if aerr := s.b.record(actx, p.by, "restore", p.src.entity(), "did_not_start", err.Error()); aerr != nil {
-			log.Printf("backups: the restore that did not start was not audited: %v", aerr)
-		}
+	switch {
+	case unsure:
+		log.Printf("backups: the restore of %s set for %s may have started; asking the supervisor: %v", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339), err)
+	case err != nil:
+		s.didNotStart(p, err)
 	}
 }
 
@@ -447,6 +502,7 @@ func (s *restoreSched) notice(ctx context.Context) map[string]any {
 	if demo.Enabled || s.b.secret == "" {
 		return out
 	}
+	s.confirm(ctx)
 	now := s.b.now()
 	fill := func(p *pendingRestore) {
 		out["starts_at"] = p.startsAt.UTC()

@@ -569,6 +569,36 @@ func TestRestoreCountdownForAnUpload(t *testing.T) {
 	}
 }
 
+// A stored backup's archive renamed to another backup's file name restores as the
+// stored backup, so the countdown names that backup's date, not the name's.
+func TestRestoreCountdownNamesTheBackupItRestores(t *testing.T) {
+	f := newCountdownFixture(t)
+	admin := f.admin
+	req, _ := http.NewRequest("POST", f.srv.URL+"/api/v1/backup-uploads?backup_id=20261001T080000Z-fedcba9876543210.tgbk", strings.NewReader("HELD"))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-CSRF-Token", admin.csrf)
+	res, err := admin.http.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("upload %d %v", res.StatusCode, out)
+	}
+	token := out["upload_token"].(string)
+	admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": f.passOK, "warning_minutes": 5})
+	if n := f.notice(t, f.staff); n["state"] != "scheduled" || n["backup_made_at"] != "2026-11-12T09:00:00Z" {
+		t.Fatalf("a renamed archive's notice = %v", n)
+	}
+	f.clk.advance(5 * time.Minute)
+	f.last(t).fire()
+	if got := f.sup.asked(); len(got) != 1 || got[0] != heldBackup {
+		t.Fatalf("supervisor asked %v", got)
+	}
+}
+
 // A countdown starts the restore as the admin who set it. If that admin lost the
 // admin role or was deactivated while it counted down, the restore doesn't
 // start: the supervisor is never asked, staff see it didn't start, and the audit
@@ -1086,8 +1116,10 @@ func TestRestoreCountdownStartsUnderItsKeysRequestID(t *testing.T) {
 	if err := json.Unmarshal(raw, &saved); err != nil || len(saved) != 1 || saved[0].Req == "" {
 		t.Fatalf("kept keys: %v %s", err, raw)
 	}
+	// The answer is lost and the list can't be read either: the restore may be
+	// running, so users see it running and the slot stays held.
 	f.sup.mu.Lock()
-	f.sup.lose = true
+	f.sup.lose, f.sup.noList = true, true
 	f.sup.mu.Unlock()
 	f.last(t).fire()
 	f.sup.mu.Lock()
@@ -1100,9 +1132,52 @@ func TestRestoreCountdownStartsUnderItsKeysRequestID(t *testing.T) {
 	if got := f.sup.asked(); len(got) != 1 {
 		t.Fatalf("restores started: %v", got)
 	}
-	// The restore the lost answer hid holds the slot while it runs.
+	if n := f.notice(t, f.staff); n["state"] != "running" {
+		t.Fatalf("an unsure start shows %v", n)
+	}
 	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}); r.code != http.StatusConflict {
-		t.Fatalf("a countdown set while the found restore runs: %d %s", r.code, r.body)
+		t.Fatalf("a countdown set while the start is unsure: %d %s", r.code, r.body)
+	}
+	if got := auditOrder(t, f.admin, heldBackup); len(got) > 0 && got[len(got)-1] == "did_not_start" {
+		t.Fatalf("an unsure start was audited as not started: %v", got)
+	}
+	// Once the list reads, the restore the supervisor took is the running one.
+	f.sup.mu.Lock()
+	f.sup.noList = false
+	f.sup.mu.Unlock()
+	if n := f.notice(t, f.staff); n["state"] != "running" || n["restore_id"] != "restore-20261112T090200Z-00000000000000bb" {
+		t.Fatalf("the confirmed restore shows %v", n)
+	}
+
+	// It finishes; a second countdown's start is lost and the supervisor never took
+	// it: once the list reads without it, the restore is shown as not started.
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": heldBackup, "status": "completed",
+		"started": "2026-11-12T09:02:00Z", "finished": "2026-11-12T09:03:00Z", "request": saved[0].Req}}
+	f.sup.mu.Unlock()
+	f.clk.advance(2 * time.Minute)
+	if r := f.admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "cd-2"); r.code != http.StatusAccepted {
+		t.Fatalf("schedule after the first finished: %d %s", r.code, r.body)
+	}
+	f.sup.mu.Lock()
+	f.sup.lose, f.sup.noList = true, true
+	f.sup.mu.Unlock()
+	f.last(t).fire()
+	f.sup.mu.Lock()
+	second := f.sup.reqIDs[len(f.sup.reqIDs)-1]
+	kept := f.sup.list[:0]
+	for _, rec := range f.sup.list {
+		if rec["request"] != second {
+			kept = append(kept, rec)
+		}
+	}
+	f.sup.list, f.sup.lose, f.sup.noList = kept, false, false
+	f.sup.mu.Unlock()
+	if n := f.notice(t, f.staff); n["state"] != "called_off" || n["outcome"] != "did_not_start" {
+		t.Fatalf("a start the supervisor never took shows %v", n)
+	}
+	if got := auditOrder(t, f.admin, heldBackup); len(got) == 0 || got[len(got)-1] != "did_not_start" {
+		t.Fatalf("audit after a start the supervisor never took: %v", got)
 	}
 }
 

@@ -1020,7 +1020,12 @@ const planHostedFields = `(function () {
    var token=await fields.getPaymentToken(extra);
    form.elements.token_id.value=token.id;
    // requestSubmit, so the restore check sees the post; with the token set, this listener lets it go.
-   if(form.requestSubmit){form.requestSubmit();}else{form.submit();}
+   // If the restore check keeps the page, the payer can press again: the same token and
+   // idempotency key go with the retry, and the check guards a press while a save is out.
+   if(form.requestSubmit){form.requestSubmit();sent=false;show();}else{form.submit();}
   }catch(err){sent=false;show();out.textContent=err.message;}
  });
+ // A changed field needs a new token, so the next press tokenizes what was typed.
+ function retoken(e){if(e.target!==form.elements.token_id)form.elements.token_id.value='';}
+ form.addEventListener('input',retoken);form.addEventListener('change',retoken);
 })();`

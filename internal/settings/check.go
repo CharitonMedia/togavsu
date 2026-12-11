@@ -567,11 +567,12 @@ func fixedSite(path, fn string) bool {
 		// the running one by its id), the bound on a start that runs outside any request,
 		// a backup id's 16-character time prefix, the audit entity's 32-character token
 		// prefix, whole-second rounding, the warning's minutes as a duration and a
-		// countdown given back with no time left starting at once. The countdown itself
+		// countdown given back with no time left starting at once, and the bound on the
+		// audit row for a restore that did not start. The countdown itself
 		// is backups.restore_warning_minutes.
 		switch fn {
 		case "restoreStartTimeout", "calledOffFor", "finishedFor", "noticeCacheFor", "entity", "backupMadeAt",
-			"secondsLeft", "fire", "newest", "track", "arm", "resume":
+			"secondsLeft", "fire", "didNotStart", "newest", "track", "arm", "resume":
 			return true
 		}
 		return false

@@ -1082,17 +1082,13 @@ func (b *backups) restoreRequest(r *http.Request) (restoreRequest, error) {
 			return restoreRequest{}, invalid("upload_token is not an upload")
 		}
 		out.src = restoreSource{upload: in.UploadToken}
-		raw, _ := os.ReadFile(filepath.Join(b.uploads, in.UploadToken+".id"))
-		if id := strings.TrimSpace(string(raw)); backupID.MatchString(id) {
-			out.src.madeOf = id
-		} else {
-			// With no name beside it, only an archive the supervisor holds can be restored.
-			held, err := b.heldUpload(r.Context(), in.UploadToken)
-			if err != nil {
-				return restoreRequest{}, err
-			}
-			out.src.madeOf = held
+		// The warning names the backup the restore will run as, by the same rule the
+		// start uses: a stored backup with the same bytes first, then the upload's name.
+		id, _, err := b.uploadIdentity(r.Context(), in.UploadToken)
+		if err != nil {
+			return restoreRequest{}, err
 		}
+		out.src.madeOf = id
 	}
 	if demo.Enabled {
 		return restoreRequest{}, domain.Forbidden(demo.Unavailable)
@@ -1103,25 +1099,31 @@ func (b *backups) restoreRequest(r *http.Request) (restoreRequest, error) {
 	return out, nil
 }
 
-// heldUpload is the id of the backup the supervisor holds byte for byte as the
-// upload, or an error naming what the admin must do when it holds none.
-func (b *backups) heldUpload(ctx context.Context, token string) (string, error) {
+// uploadIdentity is the backup an upload restores as: the backup the supervisor
+// holds byte for byte as the upload (held true), else the name the upload was given.
+// With neither, the error names what the admin must do. Scheduling and starting both
+// use it, so the countdown names the backup the supervisor restores.
+func (b *backups) uploadIdentity(ctx context.Context, token string) (id string, held bool, err error) {
 	sum, err := fileSHA(filepath.Join(b.uploads, token+".tgbk"))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	var held struct {
+	var list struct {
 		Backups []supBackup `json:"backups"`
 	}
-	if err := b.call(ctx, http.MethodGet, "/v1/backups", "", nil, &held); err != nil {
-		return "", err
+	if err := b.call(ctx, http.MethodGet, "/v1/backups", "", nil, &list); err != nil {
+		return "", false, err
 	}
-	for _, m := range held.Backups {
+	for _, m := range list.Backups {
 		if m.SHA256 == sum && !m.Deleting {
-			return m.ID, nil
+			return m.ID, true, nil
 		}
 	}
-	return "", domain.Invalid("backup_id", "this installation does not hold the archive; upload it again with backup_id set to its file name")
+	raw, rerr := os.ReadFile(filepath.Join(b.uploads, token+".id"))
+	if name := strings.TrimSpace(string(raw)); rerr == nil && backupID.MatchString(name) {
+		return name, false, nil
+	}
+	return "", false, domain.Invalid("backup_id", "this installation does not hold the archive; upload it again with backup_id set to its file name")
 }
 
 // createRestore starts a restore at once (warning_minutes 0, 201) or sets it to
@@ -1335,27 +1337,18 @@ func (b *backups) heldBackup(ctx context.Context, id string) error {
 // checks, decrypts and admits it.
 func (b *backups) restoreUpload(ctx context.Context, token string) (supRestore, error) {
 	path := filepath.Join(b.uploads, token+".tgbk")
-	sum, err := fileSHA(path)
+	id, held, err := b.uploadIdentity(ctx, token)
 	if err != nil {
 		return supRestore{}, err
 	}
-	var held struct {
-		Backups []supBackup `json:"backups"`
-	}
-	if err := b.call(ctx, http.MethodGet, "/v1/backups", "", nil, &held); err != nil {
-		return supRestore{}, err
-	}
 	var rec supRestore
-	for _, m := range held.Backups {
-		if m.SHA256 == sum && !m.Deleting {
-			err := b.call(ctx, http.MethodPost, "/v1/restores", "application/json", jsonBody(map[string]string{"backup_id": m.ID}), &rec)
-			return rec, err
-		}
+	if held {
+		err := b.call(ctx, http.MethodPost, "/v1/restores", "application/json", jsonBody(map[string]string{"backup_id": id}), &rec)
+		return rec, err
 	}
-	raw, err := os.ReadFile(filepath.Join(b.uploads, token+".id"))
-	id := strings.TrimSpace(string(raw))
-	if err != nil || !backupID.MatchString(id) {
-		return supRestore{}, domain.Invalid("backup_id", "this installation does not hold the archive; upload it again with backup_id set to its file name")
+	sum, err := fileSHA(path)
+	if err != nil {
+		return supRestore{}, err
 	}
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
