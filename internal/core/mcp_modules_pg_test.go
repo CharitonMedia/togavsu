@@ -55,12 +55,22 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var calls []seen
-	var stall atomic.Bool
+	var stall, stallBody atomic.Bool
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/openapi.json" {
-			if stall.Load() {
+			if stall.Load() || stallBody.Load() {
+				if stallBody.Load() {
+					// Headers and part of the body, then nothing: the proxy aborts
+					// partway, which must not take the core down.
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, `{"openapi":`)
+					if f, ok := w.(http.Flusher); ok {
+						f.Flush()
+					}
+				}
 				select {
 				case <-r.Context().Done():
 				case <-release:
@@ -206,6 +216,12 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		t.Fatalf("tools/list waited %v on a stalled module", took)
 	}
 	stall.Store(false)
+	stallBody.Store(true)
+	list = x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 5, "method": "tools/list"})
+	if strings.Contains(list.body, "matter-clock__") || !strings.Contains(list.body, `"listMatter"`) {
+		t.Fatalf("module that stalls mid-answer: %s", list.body)
+	}
+	stallBody.Store(false)
 	list = x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
 	if !strings.Contains(list.body, "matter-clock__listNotes") {
 		t.Fatal("the module's tools didn't come back once it answered")

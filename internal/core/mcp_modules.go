@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -57,7 +58,8 @@ var errModuleAnswerTooLarge = errors.New("mcp: module answer is over the limit")
 // moduleRecorder records a module's answer and stops taking bytes past the limit.
 type moduleRecorder struct {
 	*httptest.ResponseRecorder
-	over bool
+	over    bool
+	aborted bool // the module proxy gave up partway through the answer
 }
 
 func (m *moduleRecorder) Write(p []byte) (int, error) {
@@ -71,11 +73,14 @@ func (m *moduleRecorder) Write(p []byte) (int, error) {
 func (m *moduleRecorder) WriteString(s string) (int, error) { return m.Write([]byte(s)) }
 
 // serveModule runs one request into rec. The module proxy aborts with
-// http.ErrAbortHandler when the limit stops its copy; that abort ends here.
+// http.ErrAbortHandler when the limit stops its copy, or when the module stops
+// or stalls partway through its answer; either abort ends here, as rec.over or
+// rec.aborted, so a caller off the request goroutine can't crash the core.
 func (a *App) serveModule(rec *moduleRecorder, r *http.Request) {
 	defer func() {
 		if v := recover(); v != nil {
-			if v == http.ErrAbortHandler && rec.over {
+			if v == http.ErrAbortHandler {
+				rec.aborted = !rec.over
 				return
 			}
 			panic(v)
@@ -98,6 +103,14 @@ func (a *App) moduleTools(ctx context.Context) []moduleTool {
 	var wg sync.WaitGroup
 	for i, in := range enabled {
 		wg.Go(func() {
+			// A panic here is off the request goroutine, where nothing would
+			// recover it; that module is left out of this list instead.
+			defer func() {
+				if v := recover(); v != nil {
+					log.Printf("mcp: tool list for module %s: %v", in.ID, v)
+					lists[i] = nil
+				}
+			}()
 			c, cancel := context.WithTimeout(ctx, wait)
 			defer cancel()
 			lists[i] = a.toolsOf(c, in)
@@ -143,7 +156,7 @@ func (a *App) toolsOf(ctx context.Context, in *modules.Installed) []moduleTool {
 	req.Header.Set("Accept", "application/json")
 	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
 	a.serveModule(rec, req)
-	if rec.over || rec.Code != http.StatusOK || ctx.Err() != nil {
+	if rec.over || rec.aborted || rec.Code != http.StatusOK || ctx.Err() != nil {
 		return nil // not cached: a module that is starting is read again on the next list
 	}
 	name := in.Manifest.Name
@@ -428,6 +441,11 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
 	a.serveModule(rec, call)
+	if rec.aborted {
+		rpcReply(w, req.ID, toolResult(http.StatusBadGateway, "application/json",
+			[]byte(`{"code":"module_unavailable","status":502,"message":"The module stopped partway through its answer. Try the call again."}`)), nil)
+		return
+	}
 	if rec.over {
 		rpcReply(w, req.ID, toolResult(http.StatusRequestEntityTooLarge, "application/json",
 			[]byte(`{"code":"response_too_large","status":413,"message":"The module's answer is over 16 MiB, more than /mcp returns in one call."}`)), nil)
