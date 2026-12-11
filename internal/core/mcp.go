@@ -29,6 +29,7 @@ type tool struct {
 		} `json:"body"`
 		Result struct {
 			Encoding   string            `json:"encoding"`
+			MediaType  string            `json:"media_type"`
 			MediaTypes map[string]string `json:"media_types"`
 		} `json:"result"`
 	} `json:"transfer"`
@@ -51,16 +52,19 @@ func (t tool) requiredScopes(r *http.Request) []string {
 	return t.Scopes
 }
 
-// binaryResult reports whether the contract sends this response media type
-// as base64. A JSON body, such as a problem, never is.
+// binaryResult reports whether the contract sends a successful answer with
+// this media type as base64. A download is bytes whatever media type its file
+// was stored with, a file labeled application/json too. Only an operation whose
+// contract allows any media type (an inbound webhook's reply) sends a JSON
+// answer as JSON. The caller sends every error as JSON.
 func (t tool) binaryResult(contentType string) bool {
 	media, _, _ := strings.Cut(contentType, ";")
 	media = strings.ToLower(strings.TrimSpace(media))
-	if media == "application/json" || media == "application/problem+json" {
-		return false
-	}
 	switch t.Transfer.Result.Encoding {
 	case "base64":
+		if strings.Contains(t.Transfer.Result.MediaType, "*") {
+			return media != "application/json" && media != "application/problem+json"
+		}
 		return true
 	case "per_media_type":
 		return t.Transfer.Result.MediaTypes[media] == "base64"
@@ -68,21 +72,21 @@ func (t tool) binaryResult(contentType string) bool {
 	return false
 }
 
-// mayBeBinary reports whether any answer of this tool can be base64.
-func (t tool) mayBeBinary() bool {
-	if t.Transfer.Result.Encoding == "base64" {
-		return true
-	}
-	for _, enc := range t.Transfer.Result.MediaTypes {
-		if enc == "base64" {
+// takesRange reports whether the operation reads its bytes one range at a
+// time (Range is one of its transfer headers), as downloadBackup does. Only
+// such an answer is capped at mcpBinaryLimit, because a larger one has a way
+// to come back in parts. Every other answer comes back whole.
+func (t tool) takesRange() bool {
+	for _, name := range t.Transfer.Headers {
+		if strings.EqualFold(name, "Range") {
 			return true
 		}
 	}
 	return false
 }
 
-// mcpBinaryLimit is the most bytes one /mcp call returns as base64. A larger
-// file is read in parts with a Range header where the operation takes one.
+// mcpBinaryLimit is the most bytes one /mcp call returns as base64 for an
+// operation that takes a Range header. A larger answer is read in parts.
 const mcpBinaryLimit = 16 << 20
 
 var errResponseTooLarge = errors.New("mcp: response is over the binary limit")
@@ -107,20 +111,35 @@ func (c *capRecorder) WriteString(s string) (int, error) {
 	return c.Write([]byte(s))
 }
 
-// serveCapped runs one tool's handler into rec. A download handler that hits the cap
-// sees its copy fail and aborts with http.ErrAbortHandler; that abort is the cap, so it
-// ends here and the caller answers response_too_large. Any other panic, including an
-// abort below the cap, goes on up as it would on the REST route.
-func serveCapped(h http.Handler, rec *capRecorder, r *http.Request) {
+// serveCapped runs one tool's handler into rec and reports whether it aborted. A
+// download handler aborts with http.ErrAbortHandler when its copy fails: at the cap
+// (rec.over), or when the bytes it streams end short. On the REST route the abort cuts
+// the connection, so the client sees a short body; here it ends, and the caller answers
+// an error instead of the cut bytes. Any other panic goes on up.
+func serveCapped(h http.Handler, rec *capRecorder, r *http.Request) (aborted bool) {
 	defer func() {
 		if v := recover(); v != nil {
-			if v == http.ErrAbortHandler && rec.over {
+			if v == http.ErrAbortHandler {
+				aborted = true
 				return
 			}
 			panic(v)
 		}
 	}()
 	h.ServeHTTP(rec, r)
+	return false
+}
+
+// toolProblem answers a tool call with a problem the handler didn't write.
+func toolProblem(w http.ResponseWriter, id json.RawMessage, status int, code, msg string) {
+	text, _ := json.Marshal(map[string]any{"code": code, "status": status, "message": msg})
+	var problem map[string]any
+	_ = json.Unmarshal(text, &problem)
+	rpcReply(w, id, map[string]any{
+		"content":           []map[string]any{{"type": "text", "text": string(text)}},
+		"isError":           true,
+		"structuredContent": problem,
+	}, nil)
 }
 
 func loadTools(raw []byte) ([]tool, error) {
@@ -472,20 +491,18 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 		inner.Header.Set("Accept", "application/pdf")
 	}
 	rec := &capRecorder{ResponseRecorder: httptest.NewRecorder(), limit: int(^uint(0) >> 1)}
-	if t.mayBeBinary() {
+	if t.takesRange() {
 		rec.limit = mcpBinaryLimit
 	}
-	serveCapped(a.Handler(), rec, inner)
+	aborted := serveCapped(a.Handler(), rec, inner)
 	if rec.over {
-		text, _ := json.Marshal(map[string]any{"code": "response_too_large", "status": http.StatusRequestEntityTooLarge,
-			"message": "The answer is over 16 MiB, more than /mcp returns in one call. Ask for part of it with a Range header where the operation takes one."})
-		var problem map[string]any
-		_ = json.Unmarshal(text, &problem)
-		rpcReply(w, req.ID, map[string]any{
-			"content":           []map[string]any{{"type": "text", "text": string(text)}},
-			"isError":           true,
-			"structuredContent": problem,
-		}, nil)
+		toolProblem(w, req.ID, http.StatusRequestEntityTooLarge, "response_too_large",
+			"The answer is over 16 MiB, more than /mcp returns in one call. Ask for part of it with a Range header.")
+		return
+	}
+	if aborted {
+		toolProblem(w, req.ID, http.StatusBadGateway, "response_incomplete",
+			"The answer ended before all of its bytes arrived, so /mcp returns none of them. Call again.")
 		return
 	}
 	if rec.Code < http.StatusBadRequest && t.binaryResult(rec.Header().Get("Content-Type")) {
