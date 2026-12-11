@@ -1,0 +1,21 @@
+# Render-1 review runner guard
+
+These are reviewed copies of two files that live on Render-1, outside this
+repository, for the render-1-codex GitHub Actions runner.
+
+- `job-started.sh` is installed at `/opt/github-runner/guard/job-started.sh`
+  and set as the runner's `ACTIONS_RUNNER_HOOK_JOB_STARTED`. It runs before
+  every job and fails the job unless it is `codex-checkpoint.yml` on a pull
+  request into main, or `module-checkpoint.yml` dispatched on main, and that
+  workflow file matches the copy on main. Any error, including a failed fetch,
+  refuses the job.
+- `togavsu-ci-review.config.toml` is the Codex permission profile at
+  `~/.codex/togavsu-ci-review.config.toml`. Both checkpoint workflows check its
+  sha256 before calling Codex and stop if it differs or if any MCP server is
+  enabled.
+
+Tested on Render-1 on Dec 10, 2026: the guard refused an unknown workflow, a
+changed checkpoint workflow and a pull request into a branch other than main,
+and allowed the checkpoint workflow as it is on main. Under the profile, a
+reviewer command could read the workspace but not the Codex sign-in, could not
+list /opt, write a file or reach the network.

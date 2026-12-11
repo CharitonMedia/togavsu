@@ -1,0 +1,17 @@
+# Togavsu CI review profile. Used only by the Codex checkpoint jobs on the
+# render-1-codex runner (codex exec -p togavsu-ci-review). Commands the
+# reviewer runs may read the review workspace and basic system files only;
+# the Codex sign-in is not readable. Writes are blocked.
+default_permissions = "togavsu-ci-review"
+
+[permissions.togavsu-ci-review.filesystem]
+":minimal" = "read"
+":project_roots" = "read"
+"/home/patrick/.codex/packages" = "read"
+
+# The review job uses no MCP servers.
+[mcp_servers.forgejo]
+enabled = false
+
+[mcp_servers.nlf-hub]
+enabled = false

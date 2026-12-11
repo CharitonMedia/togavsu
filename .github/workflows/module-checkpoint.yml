@@ -109,13 +109,22 @@ jobs:
           codex_bin="$release/bin/codex"
           bwrap_bin="$release/codex-resources/bwrap"
           test -x "$codex_bin" && test -x "$bwrap_bin" || { echo "Codex is not installed on this runner"; exit 1; }
+          # The Codex permission profile that keeps the reviewer's commands inside the
+          # workspace must be the reviewed copy in docs/build/runner-guard, and no MCP
+          # server may be switched on. Either check failing stops the job.
+          echo "2be24bff0bf4317bb4df7be2969480de3a3298235aea09a4fe5f0b526a89d748  $HOME/.codex/togavsu-ci-review.config.toml" \
+            | sha256sum --check --quiet --status || { echo "Codex review profile is missing or changed"; exit 1; }
+          "$codex_bin" -p togavsu-ci-review mcp list --json 2>/dev/null \
+            | python3 -c 'import json,sys; sys.exit(any(s.get("enabled", True) for s in json.load(sys.stdin)))' \
+            || { echo "An MCP server is enabled for the review profile"; exit 1; }
 
           # The outer bubblewrap hides the rest of Render-1 from the reviewer: home
           # (apart from the Codex sign-in), /opt (the runner and its credentials),
           # /mnt, /media, /srv, /run and /tmp. The workspace is read-only and only the
-          # output folder is writable. Inside it, Codex's own read-only sandbox keeps
-          # every shell command it runs from writing or reaching the network. Personal
-          # config, rules, MCP servers, apps, plugins and hooks stay out of the review.
+          # output folder is writable. Inside it, Codex's togavsu-ci-review permission
+          # profile lets each shell command it runs read only the workspace and basic
+          # system files, never the Codex sign-in, and blocks writes and network. Rules,
+          # MCP servers, apps, plugins and hooks stay out of the review.
           "$bwrap_bin" \
             --ro-bind / / \
             --tmpfs "$HOME" --bind "$HOME/.codex" "$HOME/.codex" \
@@ -128,10 +137,9 @@ jobs:
             --chdir "$GITHUB_WORKSPACE" \
             "$codex_bin" exec \
               --ephemeral \
-              --ignore-user-config \
               --ignore-rules \
               --skip-git-repo-check \
-              --sandbox read-only \
+              -p togavsu-ci-review \
               --disable apps \
               --disable plugins \
               --disable hooks \
@@ -142,7 +150,6 @@ jobs:
               --disable goals \
               --disable multi_agent \
               -c model_reasoning_effort=high \
-              -c 'mcp_servers={}' \
               --output-schema docs/build/review.schema.json \
               -o "$raw" \
               -C "$GITHUB_WORKSPACE" \
