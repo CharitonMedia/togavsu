@@ -1,0 +1,260 @@
+package supervisor
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+	"time"
+)
+
+// Carry-over: the work staff saved after a backup, kept when that backup is restored.
+//
+// Togavsu never decides on its own to drop work staff saved. A restore (one an admin
+// starts, or the one a failed update runs) puts the database back to the backup, so
+// before the core starts again the supervisor compares the safety backup it took just
+// before the restore (the database as staff left it) with the database the restore
+// loaded, and keeps every row that differs as a carry-over set. The admin then sees that
+// work on the Backups tab, by record, and brings records back one at a time or all at
+// once. Bringing a record back writes the row as staff saved it. A record the restored
+// version has no table or column for waits in the set until an update adds them.
+//
+// The pieces:
+//   - ParseDump (carryover_dump.go) reads the COPY data and primary keys out of a plain
+//     pg_dump, the form every backup holds.
+//   - CarryDiff (carryover_dump.go) compares the safety backup's data with the restored
+//     data and returns one CarryItem per row that differs.
+//   - CarryDB (carryover_pg.go, PsqlCarry) reads live tables and schema and writes the
+//     rows an admin brings back, in one transaction.
+//   - CarryStore (carryover_store.go) keeps each set encrypted with the backup passphrase,
+//     next to the backups, and records what the admin did with each item.
+//   - Carryover (carryover_ops.go) collects a set when a restore commits, before the core
+//     starts again, and runs bring-back jobs with the core stopped.
+
+// Carry-over item operations: what happened to the row after the backup.
+const (
+	// CarryAdded is a row staff created after the backup; the restore removed it.
+	// Bringing it back inserts it.
+	CarryAdded = "added"
+	// CarryChanged is a row staff changed after the backup; the restore put the older
+	// version back. Bringing it back writes the version staff saved.
+	CarryChanged = "changed"
+	// CarryDeleted is a row staff deleted after the backup; the restore put it back.
+	// Bringing it back deletes it again.
+	CarryDeleted = "deleted"
+)
+
+// Carry-over item statuses, worked out each time a set is read.
+const (
+	// CarryPending is ready to bring back.
+	CarryPending = "pending"
+	// CarryApplied was brought back.
+	CarryApplied = "applied"
+	// CarryWaiting has no place in the live database yet: its table, or a column that
+	// holds a value, is missing. It waits until an update adds them.
+	CarryWaiting = "waiting"
+	// CarryConflict is a row someone changed after the restore. Bringing it back would
+	// replace that newer work, so it needs force.
+	CarryConflict = "conflict"
+	// CarryLeftOut is an item the admin chose to leave out. It can still be brought back.
+	CarryLeftOut = "left_out"
+	// CarryRefused is a row the restored database keeps append-only (a sealed ledger or
+	// the audit log): only an added row can come back, never a change or a delete.
+	CarryRefused = "refused"
+)
+
+// CarryTable is one table's data in COPY text form.
+type CarryTable struct {
+	// Name is schema-qualified and unquoted, such as core.matters.
+	Name string
+	// Columns are the column names in the order Rows holds them.
+	Columns []string
+	// Key lists the primary key columns in key order. Empty when the table has no
+	// primary key; then the whole row is its key.
+	Key []string
+	// Rows are COPY text rows split on tabs: each field is exactly as COPY writes it,
+	// with its escapes, and \N is NULL. Kept raw so a row is compared byte for byte and
+	// written back through COPY FROM STDIN unchanged.
+	Rows [][]string
+}
+
+// CarryData is a database's tables by Name.
+type CarryData map[string]*CarryTable
+
+// CarryNull is how COPY text writes NULL.
+const CarryNull = `\N`
+
+// CarryItem is one row that differs between the database staff left (the safety
+// backup) and the one the restore loaded.
+type CarryItem struct {
+	// Key is a stable opaque id for the item within its set: CarryKey(Table, key values).
+	Key string `json:"key"`
+	// Table is the schema-qualified table, such as core.practice_records.
+	Table string `json:"table"`
+	// Kind is the value of the row's kind column when the table has one (practice_records
+	// and billing_records hold one document kind per row: matter, contact, time, ...).
+	Kind string `json:"kind,omitempty"`
+	// RecordID is the row's id: its single primary key value, the id column of a
+	// (kind, id) key, or the key values joined with "|".
+	RecordID string `json:"record_id"`
+	// MatterID is the matter the row belongs to when one can be read from it: a matter_id
+	// column, a matter document's own id, or a "matter_id" field of a JSON body column.
+	MatterID string `json:"matter_id,omitempty"`
+	// Op is CarryAdded, CarryChanged or CarryDeleted.
+	Op string `json:"op"`
+	// History marks an audit_log or events row. History rows are not listed as work; they
+	// come back with the record they describe (their entity_id or record_id), or with a
+	// bring-back of the whole set.
+	History bool `json:"history,omitempty"`
+	// KeyColumns are the table's primary key columns (empty: the whole row is the key).
+	KeyColumns []string `json:"key_columns,omitempty"`
+	// SavedColumns and Saved are the row as staff left it (from the safety backup). Nil
+	// for CarryDeleted.
+	SavedColumns []string `json:"saved_columns,omitempty"`
+	Saved        []string `json:"saved,omitempty"`
+	// RestoredColumns and Restored are the row as the restore loaded it. Nil for
+	// CarryAdded. Used to tell whether someone changed the row after the restore.
+	RestoredColumns []string `json:"restored_columns,omitempty"`
+	Restored        []string `json:"restored,omitempty"`
+	// Fields names the columns whose value differs, for a CarryChanged item.
+	Fields []string `json:"fields,omitempty"`
+}
+
+// CarrySet is one restore's carry-over: everything staff saved after the backup.
+type CarrySet struct {
+	// ID is "carry-" plus the restore's id without its "restore-" prefix.
+	ID string `json:"id"`
+	// RestoreID is the restore that put the backup back.
+	RestoreID string `json:"restore_id"`
+	// BackupID is the backup that restore loaded.
+	BackupID string `json:"backup_id"`
+	// SafetyID is the safety backup taken just before the restore. It holds every item
+	// here too.
+	SafetyID string `json:"safety_backup_id"`
+	// Source is the restore's source: empty, "upload", "destination:<id>", or
+	// RestoreSourceUpdate for the restore a failed update ran.
+	Source    string      `json:"source,omitempty"`
+	CreatedAt time.Time   `json:"created_at"`
+	Items     []CarryItem `json:"items"`
+}
+
+// CarryMark is what the admin did with one item. Kept apart from the set's rows, in the
+// set's state file, so marking an item never rewrites the encrypted rows.
+type CarryMark struct {
+	// State is CarryApplied or CarryLeftOut.
+	State string    `json:"state"`
+	At    time.Time `json:"at"`
+	// By is the user id the core passed, or "system".
+	By string `json:"by,omitempty"`
+	// Job is the bring-back job that applied the item.
+	Job string `json:"job,omitempty"`
+}
+
+// CarryJob is one bring-back. It stops every core, writes the items in one transaction,
+// and starts the cores again, so the core loads the rows it keeps in memory.
+type CarryJob struct {
+	ID     string `json:"id"`
+	SetID  string `json:"carryover_id"`
+	Status string `json:"status"` // running, completed, failed, interrupted
+	// Items are the keys asked for, history rows that come with them included.
+	Items    []string  `json:"items"`
+	Force    bool      `json:"force,omitempty"`
+	By       string    `json:"by,omitempty"`
+	Started  time.Time `json:"started"`
+	Finished time.Time `json:"finished,omitempty"`
+	// Applied counts the rows written.
+	Applied int    `json:"applied"`
+	Error   string `json:"error,omitempty"`
+	// Stopped lists the core containers the job stopped, so a supervisor that restarts
+	// mid-job starts them again.
+	Stopped []string `json:"stopped,omitempty"`
+}
+
+// CarryLiveTable is a live table's columns and primary key.
+type CarryLiveTable struct {
+	Columns []string
+	Key     []string
+	// AppendOnly is true for a table the core may only insert into: the audit log and
+	// the sealed ledgers (internal/ledgerseal). Only CarryAdded items apply there.
+	AppendOnly bool
+}
+
+// CarryDB is the live database side of carry-over. PsqlCarry implements it with psql.
+type CarryDB interface {
+	// Schema returns every user table's columns and primary key, by schema-qualified name.
+	Schema(ctx context.Context) (map[string]CarryLiveTable, error)
+	// Read returns the live rows of each named table that exists, in COPY text form,
+	// with the same session settings pg_dump uses, so a row that did not change reads
+	// byte for byte as the dump wrote it. Columns are the live table's columns. A name
+	// with no live table is left out of the result.
+	Read(ctx context.Context, tables []string) (CarryData, error)
+	// Rows returns the live row for each item's key, in the item's RestoredColumns order
+	// when it has them, else SavedColumns; an item whose row is not there is absent.
+	Rows(ctx context.Context, items []CarryItem) (map[string][]string, error)
+	// Apply writes the items in one transaction: an added or changed item inserts its
+	// Saved row or replaces the live row with it (columns the item doesn't carry keep
+	// their live value or default), and a deleted item deletes the live row. Any error
+	// rolls the whole transaction back and names the item it failed on.
+	Apply(ctx context.Context, items []CarryItem) error
+}
+
+// CarryKey is the stable item key: the first 16 bytes of SHA-256 over the table and its
+// key values, hex encoded.
+func CarryKey(table string, key []string) string {
+	h := sha256.New()
+	h.Write([]byte(table))
+	for _, v := range key {
+		h.Write([]byte{0})
+		h.Write([]byte(v))
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// carrySkip are tables never carried over: bookkeeping, sign-in secrets and sessions,
+// caches the core rebuilds, and outboxes whose rows would send mail or deliveries again.
+// Matched on the table name without its schema, so a module schema's table of the same
+// name is skipped too only when listed with its schema.
+var carrySkip = map[string]bool{
+	"schema_migrations":           true,
+	"togavsu_restore_op":          true,
+	"sessions":                    true,
+	"edit_locks":                  true,
+	"core_setup_code":             true,
+	"core_field_key":              true,
+	"password_credentials":        true,
+	"totp_secrets":                true,
+	"recovery_codes":              true,
+	"api_tokens":                  true,
+	"core_idempotency":            true,
+	"calendar_idempotency":        true,
+	"trust_idempotency":           true,
+	"trust_balance_cache":         true,
+	"billing_aging":               true,
+	"billing_unbilled":            true,
+	"billing_projection_versions": true,
+	"billing_core_rows_backfill":  true,
+	"file_search_text":            true,
+	"mail_outbox":                 true,
+	"module_egress_mail_batches":  true,
+	"module_egress_notices":       true,
+	"module_event_cursor":         true,
+	"module_deliveries":           true,
+	"calendar_reminders_sent":     true,
+	"marketplace_checks":          true,
+}
+
+// CarrySkipped reports whether a schema-qualified table is never carried over. Only core
+// tables are matched by bare name; a module schema's tables are all carried.
+func CarrySkipped(table string) bool {
+	schema, name, ok := strings.Cut(table, ".")
+	if !ok {
+		return carrySkip[table]
+	}
+	return schema == "core" && carrySkip[name]
+}
+
+// CarryHistory reports whether a table is a history table (audit_log, events): its rows
+// come back with the records they describe rather than being listed as work.
+func CarryHistory(table string) bool {
+	return table == "core.audit_log" || table == "core.events"
+}
