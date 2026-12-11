@@ -3788,7 +3788,7 @@ SCHEMAS = _register(
         ),
         "CarryoverBringBack": _obj(
             {
-                "items": _arr(_CARRY_KEY, "Keys from getCarryover. A named item that was left out still comes back. An item that points to other new work, such as a file and its new version, needs that work named too, or brought back first; otherwise the call is refused and lists the missing keys. all skips such an item when its other work stays out."),
+                "items": dict(_arr(_CARRY_KEY, "Keys from getCarryover. A named item that was left out still comes back. An item that points to other new work, such as a file and its new version, needs that work named too, or brought back first; otherwise the call is refused and lists the missing keys. all skips such an item when its other work stays out."), maxItems=10000),
                 "all": {"type": "boolean", "description": "Every pending item not left out."},
                 "force": {"type": "boolean", "description": "Also bring back conflict items, replacing what was saved after the restore."},
             },
@@ -3796,7 +3796,7 @@ SCHEMAS = _register(
         ),
         "CarryoverLeaveOut": _obj(
             {
-                "items": _arr(_CARRY_KEY),
+                "items": dict(_arr(_CARRY_KEY), maxItems=10000),
                 "all": {"type": "boolean", "description": "Every item not brought back."},
                 "undo": {"type": "boolean", "description": "Take the left-out mark away."},
             },

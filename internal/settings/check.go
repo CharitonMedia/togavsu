@@ -771,6 +771,28 @@ func fixedSite(path, fn string) bool {
 		// AES-256 needs a 32-byte key, and a non-positive idle time is refused. Fixed
 		// rules of the cipher and of the setting's meaning, not firm limits.
 		return fn == "newUploadKey" || fn == "uploadLife"
+	case strings.HasSuffix(slash, "internal/trust/ledger.go"):
+		// A check claimed by another run deletes no row, and the newest entry is one
+		// entry. Not firm limits.
+		return fn == "flagRebuilt"
+	case strings.HasSuffix(slash, "internal/core/carryovers.go"):
+		// The request key cap is the API contract's maxItems, the audit value names up to
+		// a fixed number of keys before it counts the rest, and counts never go below
+		// zero. Not firm limits.
+		switch fn {
+		case "carryKeys", "carryAudit", "shownCarry", "carryJobShown":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/core/backups_admin.go"):
+		// One list or many: English singular and plural. Not a firm limit.
+		return fn == "carryUnopenedLine"
+	case strings.HasSuffix(slash, "internal/dashboard/backups_tab.go"):
+		// Singular and plural of record labels, and the letters a plural looks at. Not
+		// firm limits.
+		switch fn {
+		case "carrySummary", "CarryCount", "carryPlural":
+			return true
+		}
 	case strings.HasSuffix(slash, "internal/trust/create_notification.go"):
 		// Exactly-one recipient rule; title max is domain.NotificationTitleMaxChars.
 		return fn == "CreateNotification"

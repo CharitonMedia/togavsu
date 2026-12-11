@@ -54,7 +54,7 @@ func TestCarryKeysAndAudit(t *testing.T) {
 			t.Errorf("key %q was taken", bad)
 		}
 	}
-	many := make([]string, maxCarryItems+1)
+	many := make([]string, 10001)
 	for i := range many {
 		many[i] = key
 	}

@@ -98248,7 +98248,8 @@
               "pattern": "^[0-9a-f]{32}$",
               "description": "Item key, stable within its list."
             },
-            "description": "Keys from getCarryover. A named item that was left out still comes back. An item that points to other new work, such as a file and its new version, needs that work named too, or brought back first; otherwise the call is refused and lists the missing keys. all skips such an item when its other work stays out."
+            "description": "Keys from getCarryover. A named item that was left out still comes back. An item that points to other new work, such as a file and its new version, needs that work named too, or brought back first; otherwise the call is refused and lists the missing keys. all skips such an item when its other work stays out.",
+            "maxItems": 10000
           },
           "all": {
             "type": "boolean",
@@ -98271,7 +98272,8 @@
               "type": "string",
               "pattern": "^[0-9a-f]{32}$",
               "description": "Item key, stable within its list."
-            }
+            },
+            "maxItems": 10000
           },
           "all": {
             "type": "boolean",

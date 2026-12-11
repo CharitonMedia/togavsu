@@ -227,7 +227,7 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 		return nil, msg, err
 	}
 	var out []dashboard.CarryoverSet
-	locked, failed := 0, 0
+	var locked, failed int
 	for _, c := range list.Data {
 		if c.Unreadable {
 			if c.Problem == carryUnreadableMsg {
@@ -281,8 +281,10 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 			continue
 		}
 		set := dashboard.CarryoverSet{ID: d.ID, RestoredAt: d.CreatedAt, BackupID: d.BackupID, SafetyID: d.SafetyID, Walled: d.Walled}
-		if len(d.BackupID) >= 16 {
-			set.BackupAt, _ = time.Parse("20060102T150405Z", d.BackupID[:16])
+		// A backup id starts with the time it was taken, in this layout.
+		const stamp = "20060102T150405Z"
+		if len(d.BackupID) >= len(stamp) {
+			set.BackupAt, _ = time.Parse(stamp, d.BackupID[:len(stamp)])
 		}
 		if d.Job != nil {
 			set.Job = &dashboard.CarryJobRow{ID: d.Job.ID, Status: d.Job.Status, Applied: d.Job.Applied, Error: d.Job.Error,

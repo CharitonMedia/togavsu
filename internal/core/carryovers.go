@@ -35,9 +35,6 @@ var (
 	carryKey   = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
-// maxCarryItems bounds the keys one request names.
-const maxCarryItems = 10000
-
 // supCarryCounts .. supCarryDetail are the supervisor's CarryCounts, CarryJob, CarryMark,
 // CarryItemView, CarrySummary and CarryDetail. The core answers in the same shape.
 type supCarryCounts struct {
@@ -283,8 +280,11 @@ func carryKeys(items []string, all bool, what string) string {
 	if len(items) == 0 && !all {
 		return "name the items to " + what + ", or set all"
 	}
-	if len(items) > maxCarryItems {
-		return fmt.Sprintf("name at most %d items in one request", maxCarryItems)
+	// The API contract caps a request at this many keys (CarryoverBringBack and
+	// CarryoverLeaveOut, maxItems).
+	const maxItems = 10000
+	if len(items) > maxItems {
+		return fmt.Sprintf("name at most %d items in one request", maxItems)
 	}
 	for _, k := range items {
 		if !carryKey.MatchString(k) {
