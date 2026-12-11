@@ -1,0 +1,88 @@
+package coretest_test
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
+)
+
+// TestPLNModuleReadsPlanAsItself: a module with payments:read reads one payment plan with
+// its own token, as a texting module does before it sends a plan notice. It gets the
+// payer the staff picked, who need not be the client, and the plan's current status, in
+// the same answer staff get and nothing more. A plan on a walled matter answers not_found,
+// a module without payments:read is refused, and listing plans stays viewer-only.
+func TestPLNModuleReadsPlanAsItself(t *testing.T) {
+	c := coretest.New(t)
+	c.EnablePaymentPlans()
+	const texter, other = "plan-texter", "plan-no-payments"
+	for id, scopes := range map[string][]string{texter: {"payments:read", "contacts:read"}, other: {"contacts:read"}} {
+		c.Handle(id, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+		install2d(t, c, id, scopes, "")
+	}
+	first := time.Now().AddDate(0, 0, 10).Format(time.DateOnly)
+
+	// The client's own plan: the module sees it offered, then active once authorized.
+	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 100000, 10000, 3, "month", first)
+	got := c.ModulePaymentPlan(texter, plan.ID)
+	if got.ID != plan.ID || got.PayerContactID != c.ClientContact || got.Status != "offered" {
+		t.Fatalf("module read offered plan: %+v", got)
+	}
+	staff := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/payment-plans/"+plan.ID, nil).JSON
+	if !sameKeys(got.Raw, staff) {
+		t.Fatalf("module answer keys differ from staff answer: module %v staff %v", keys(got.Raw), keys(staff))
+	}
+	c.AuthorizePaymentPlan(c.Client, plan.ID)
+	if got := c.ModulePaymentPlan(texter, plan.ID); got.Status != "active" {
+		t.Fatalf("module re-read after authorize: %+v", got)
+	}
+
+	// A payer who isn't the client: another contact on the matter.
+	matter, _ := c.Matter("Sample v. Placeholder", "avery@client.example", nil)
+	payer, _ := c.Admin.Must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{
+		"kind": "person", "given_name": "Riley", "family_name": "Placeholder"}).JSON["id"].(string)
+	c.Admin.Must(http.StatusCreated, "POST", "/api/v1/contact-emails", map[string]any{
+		"contact_id": payer, "label": "home", "email": "riley@payer.example", "primary": true})
+	c.Admin.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{
+		"matter_id": matter, "contact_id": payer, "role": "authorized user"})
+	paid := c.OfferPaymentPlan(matter, payer, 50000, 0, 2, "month", first)
+	if got := c.ModulePaymentPlan(texter, paid.ID); got.PayerContactID != payer || got.Status != "offered" {
+		t.Fatalf("module read of a plan paid by another contact: %+v", got)
+	}
+
+	// MCP parity: the same read as a tool.
+	out := toolResult2d(t, c.ModuleClient(texter), "getPaymentPlan", map[string]any{"path": map[string]string{"plan_id": paid.ID}}, false)
+	if out["payer_contact_id"] != payer {
+		t.Fatalf("MCP plan read: %v", out)
+	}
+
+	// Walls: the module's own token sits outside every wall.
+	c.Wall(matter, c.Attorney)
+	if r := c.ModuleClient(texter).Do("GET", "/api/v1/payment-plans/"+paid.ID, nil); r.Code != http.StatusNotFound || r.JSON["code"] != "not_found" {
+		t.Fatalf("module read a walled plan: %d %s", r.Code, r.Body)
+	}
+	c.Attorney.Must(http.StatusOK, "GET", "/api/v1/payment-plans/"+paid.ID, nil)
+
+	// No payments:read: refused. Listing and the occurrences list stay viewer-only.
+	if r := c.ModuleClient(other).Do("GET", "/api/v1/payment-plans/"+plan.ID, nil); r.Code != http.StatusForbidden {
+		t.Fatalf("module without payments:read: %d %s", r.Code, r.Body)
+	}
+	for _, path := range []string{"/api/v1/payment-plans", "/api/v1/payment-plans/" + plan.ID + "/occurrences"} {
+		if r := c.ModuleClient(texter).Do("GET", path, nil); r.Code != http.StatusForbidden || r.JSON["code"] != "scope_denied" {
+			t.Fatalf("module own token on %s: %d %s", path, r.Code, r.Body)
+		}
+	}
+}
+
+func keys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func sameKeys(a, b map[string]any) bool { return slices.Equal(keys(a), keys(b)) }

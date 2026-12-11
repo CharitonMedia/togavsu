@@ -537,9 +537,17 @@ SCHEMAS = _register(
                 "name": {"type": "string", "description": "The contact's display name."},
                 "phone_id": _uuid(),
                 "matters": {"type": "array", "items": _ref("PhoneLookupMatter")},
+                "has_hidden_matters": {
+                    "type": "boolean",
+                    "description": (
+                        "True when the contact is a party on at least one matter, of any status, that the caller can't read "
+                        "because of a wall or access. Nothing else about that matter is given: no id, count, name or status. "
+                        "When it is true, don't file a text on the only matter in matters without a person checking."
+                    ),
+                },
             },
-            ["contact_id", "name", "phone_id", "matters"],
-            "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out.",
+            ["contact_id", "name", "phone_id", "matters", "has_hidden_matters"],
+            "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out; has_hidden_matters says one exists.",
         ),
         "PhoneLookupResult": _obj(
             {"data": {"type": "array", "items": _ref("PhoneLookupContact")}},

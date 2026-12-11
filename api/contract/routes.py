@@ -1239,7 +1239,9 @@ def _practice(api: Contract) -> None:
             "CORE-43. Returns every contact whose current phone number, read as E.164, is e164, with each "
             "contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. "
             "Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters "
-            "are walled comes back with its name and no matter. A module may call it with a viewer or with its "
+            "are walled comes back with its name and no matter. has_hidden_matters is true on a contact who is a party "
+            "on at least one matter the caller can't read, of any status, and says nothing else about it (no id, count, "
+            "name or status). A module may call it with a viewer or with its "
             "own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164; "
             "the running core sends the code validation."
         ),
@@ -6789,8 +6791,13 @@ def _payment_plans(api: Contract) -> None:
     )
     api.add(
         "get", "/api/v1/payment-plans/{plan_id}", operation_id="getPaymentPlan", summary="Read a payment plan",
-        description="One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay." + rules,
-        tag="Billing", features=["payment-plans"], roles=ANY, scopes=["payments:read"], response_schema=plan, extra_access=access,
+        description=(
+            "One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay. "
+            "A module may read it with a viewer or with its own token and payments:read, for example to find the payer and check the status before "
+            "sending a plan notice. Its own token sits outside every wall, so a plan on a walled matter answers 404 not_found." + rules
+        ),
+        tag="Billing", features=["payment-plans"], roles=ANY, scopes=["payments:read"], response_schema=plan,
+        extra_access={**access, "module_delegation": "delegated_viewer_or_service_principal"},
     )
     api.add(
         "patch", "/api/v1/payment-plans/{plan_id}", operation_id="updatePaymentPlan", summary="Change an offered payment plan",

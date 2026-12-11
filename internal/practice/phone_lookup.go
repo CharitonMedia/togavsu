@@ -9,11 +9,15 @@ import (
 
 // PhoneMatch is one contact holding a looked-up phone number (CORE-43), with the open
 // and on-hold matters the caller may read. It is the contract's PhoneLookupContact.
+// HasHiddenMatters is true when the contact is a party on at least one matter, of any
+// status, that the caller may not read (a wall or access); it says nothing else about
+// that matter, so a texting module knows not to auto-file a text on the only matter it sees.
 type PhoneMatch struct {
-	ContactID domain.ID          `json:"contact_id"`
-	Name      string             `json:"name"`
-	PhoneID   domain.ID          `json:"phone_id"`
-	Matters   []PhoneMatchMatter `json:"matters"`
+	ContactID        domain.ID          `json:"contact_id"`
+	Name             string             `json:"name"`
+	PhoneID          domain.ID          `json:"phone_id"`
+	Matters          []PhoneMatchMatter `json:"matters"`
+	HasHiddenMatters bool               `json:"has_hidden_matters"`
 }
 
 // PhoneMatchMatter is the contract's PhoneLookupMatter: an open or on-hold matter by its
@@ -30,7 +34,9 @@ type PhoneMatchMatter struct {
 // contact carries its open and on-hold matters that p may read; a walled matter p is
 // outside of is left out. A contact whose only matters are walled for p still comes
 // back, with its name and no matter, so a text from that number goes to triage rather
-// than to a new contact (PRD CU3-04). Nothing else about the contact is returned.
+// than to a new contact (PRD CU3-04). has_hidden_matters tells the caller that at least
+// one matter it can't read has the contact as a party, with no id, count, name or status.
+// Nothing else about the contact is returned.
 // ponytail: ceiling: one pass over the cached phone rows per lookup. Upgrade path: an
 // indexed normalized-number column. Trigger: a lookup's p95 passes 100 ms.
 func (s *Service) LookupPhone(ctx context.Context, p domain.Principal, e164 string) ([]PhoneMatch, error) {
@@ -57,11 +63,15 @@ func (s *Service) LookupPhone(ctx context.Context, p domain.Principal, e164 stri
 		seen[phone.ContactID] = true
 		match := PhoneMatch{ContactID: c.ID, Name: contactName(c), PhoneID: phone.ID, Matters: []PhoneMatchMatter{}}
 		for _, party := range s.db.Parties(domain.ID(""), c.ID) {
-			if !s.visibleMatter(ctx, p, party.MatterID) {
+			m, err := s.db.Matter(ctx, party.MatterID)
+			if err != nil {
 				continue
 			}
-			m, err := s.db.Matter(ctx, party.MatterID)
-			if err != nil || (m.Status != StatusOpen && m.Status != StatusOnHold) {
+			if !s.visibleMatter(ctx, p, party.MatterID) {
+				match.HasHiddenMatters = true
+				continue
+			}
+			if m.Status != StatusOpen && m.Status != StatusOnHold {
 				continue
 			}
 			match.Matters = append(match.Matters, PhoneMatchMatter{ID: m.ID, Number: m.Number, Name: m.Name, Status: m.Status})

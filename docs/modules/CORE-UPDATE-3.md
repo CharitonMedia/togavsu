@@ -87,6 +87,29 @@ matters is walled. That is a deliberate exception to getContact, which hides suc
 contact: the PRD's CU3-04 asks for Avery Sample with no matter, so a texting module can
 show a known sender without learning anything about the walled matter.
 
+Each match also carries `has_hidden_matters`. It is true when the contact is a party on
+at least one matter, of any status, that the caller can't read because of a wall or
+access, and false otherwise. It gives nothing else about that matter: no id, count, name
+or status. A texting module that links an inbound text to a contact's only visible open
+matter checks it first; when it is true, the text goes to a person instead of being
+filed, because it may be about the hidden work. Regression evidence:
+`TestCU304PhoneLookup`, `TestCU304PhoneLookupFromModule`,
+`TestPhoneLookupPathAndShapeCU304`.
+
+## Payment plan reads for a module's own token
+
+`GET /api/v1/payment-plans/{plan_id}` (`getPaymentPlan`) takes a module's own token
+with `payments:read`, the same way `getInvoice` and `getContact` do. A texting module
+uses it on `payments.plan_offered` and `payments.plan_occurrence_failed` to find the
+plan's payer (`payer_contact_id`, any contact on the matter) and to check that the plan
+is still `offered`, `active` or `past_due` before it sends a notice. The answer is the
+one staff get, with no card or bank details. The module's own token sits outside every
+wall, so a plan on a walled matter answers `not_found`; an event about a walled matter
+never reaches the module anyway. A module without `payments:read` gets 403. Listing
+plans and a plan's occurrences still need a viewer (`scope_denied` otherwise). In
+coretest, `c.ModulePaymentPlan(module, id)` makes the call. Regression evidence:
+`TestPLNModuleReadsPlanAsItself`.
+
 ## CORE-44: file share links
 
 | Piece | Detail |

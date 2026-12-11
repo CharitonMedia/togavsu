@@ -255,6 +255,14 @@ func (c *Core) GetPaymentPlan(who *User, id string) PaymentPlan {
 	return c.plan(who.Must(http.StatusOK, "GET", "/api/v1/payment-plans/"+id, nil).Body)
 }
 
+// ModulePaymentPlan reads plan id with module's own token, outside every wall, the way a
+// texting module finds a plan's payer and checks its status before sending a plan notice.
+// module needs payments:read; a plan on a walled matter fails the test.
+func (c *Core) ModulePaymentPlan(module, id string) PaymentPlan {
+	c.T.Helper()
+	return c.plan(c.ModuleClient(module).Must(http.StatusOK, "GET", "/api/v1/payment-plans/"+id, nil).Body)
+}
+
 // CheckPaymentPlans runs the core's plan check now, the way the timer does, and returns
 // how many running plans it read from LawPay.
 func (c *Core) CheckPaymentPlans() int {

@@ -11050,7 +11050,7 @@
       "get": {
         "operationId": "lookupContactPhone",
         "summary": "Find contacts by phone number",
-        "description": "CORE-43. Returns every contact whose current phone number, read as E.164, is e164, with each contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters are walled comes back with its name and no matter. A module may call it with a viewer or with its own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164; the running core sends the code validation.",
+        "description": "CORE-43. Returns every contact whose current phone number, read as E.164, is e164, with each contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters are walled comes back with its name and no matter. has_hidden_matters is true on a contact who is a party on at least one matter the caller can't read, of any status, and says nothing else about it (no id, count, name or status). A module may call it with a viewer or with its own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164; the running core sends the code validation.",
         "tags": [
           "Contacts"
         ],
@@ -78029,7 +78029,7 @@
       "get": {
         "operationId": "getPaymentPlan",
         "summary": "Read a payment plan",
-        "description": "One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "description": "One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay. A module may read it with a viewer or with its own token and payments:read, for example to find the payer and check the status before sending a plan notice. Its own token sits outside every wall, so a plan on a walled matter answers 404 not_found. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
         "tags": [
           "Billing"
         ],
@@ -78321,7 +78321,7 @@
           "matter_wall": true,
           "client": "own",
           "access_inherits": "matter",
-          "module_delegation": "delegated_viewer"
+          "module_delegation": "delegated_viewer_or_service_principal"
         },
         "x-togavsu-events": [],
         "x-togavsu-writes": false,
@@ -78337,6 +78337,13 @@
                 "header": "X-Togavsu-Context-Token",
                 "argument": "context_token",
                 "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
               }
             },
             "forbidden_header_overrides": [
@@ -82824,15 +82831,20 @@
             "items": {
               "$ref": "#/components/schemas/PhoneLookupMatter"
             }
+          },
+          "has_hidden_matters": {
+            "type": "boolean",
+            "description": "True when the contact is a party on at least one matter, of any status, that the caller can't read because of a wall or access. Nothing else about that matter is given: no id, count, name or status. When it is true, don't file a text on the only matter in matters without a person checking."
           }
         },
         "required": [
           "contact_id",
           "name",
           "phone_id",
-          "matters"
+          "matters",
+          "has_hidden_matters"
         ],
-        "description": "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out."
+        "description": "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out; has_hidden_matters says one exists."
       },
       "PhoneLookupResult": {
         "type": "object",

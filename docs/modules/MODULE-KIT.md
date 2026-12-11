@@ -1369,7 +1369,20 @@ contact whose current phone is that E.164 number, each with its open and on-hold
 (`modulekit.PhoneLookupMatter`: id, number, name, status). Stored numbers typed with
 spaces, dashes or brackets match. A walled matter is left out for a caller outside the
 wall, so a module's own token can get a contact back with no matter; never treat that
-contact as unmatched to the walled matter. In coretest, `c.LookupPhone(module, e164)`.
+contact as unmatched to the walled matter. `HasHiddenMatters` (`has_hidden_matters`) is
+true when the contact is a party on a matter the caller can't read, and says nothing
+else about it. When it is true, don't file a text on the only matter in `Matters`
+without a person checking. In coretest, `c.LookupPhone(module, e164)`.
+
+### Payment plan reads
+
+With `payments:read`, a module's own token can read one plan:
+`GET /api/v1/payment-plans/{plan_id}`. Use it on `payments.plan_offered` and
+`payments.plan_occurrence_failed` to find the payer (`payer_contact_id`, any contact on
+the matter) and to check the status is still `offered`, `active` or `past_due` before
+sending a notice. A plan on a walled matter answers `not_found`. Listing plans still
+needs a viewer. In coretest, `c.ModulePaymentPlan(module, id)` returns a
+`coretest.PaymentPlan`.
 
 ### File share links
 
