@@ -165,6 +165,9 @@ class ReviewContextTests(unittest.TestCase):
 
     def test_a_labeled_task_may_change_its_workflows_but_not_the_gate(self):
         self.assertEqual(self.gate("platform", ".github/workflows/product-ci.yml"), 0)
+        self.assertNotEqual(self.gate("alpha-first-run", ".github/workflows/product-ci.yml"), 0)
+        self.assertNotEqual(self.gate("platform", ".github/workflows/brand-new.yml"), 0)
+        self.assertNotEqual(self.gate("platform", ".github/CODEOWNERS"), 0)
         self.assertNotEqual(self.gate("unassigned", ".github/workflows/product-ci.yml"), 0)
         self.assertNotEqual(self.gate("platform", ".github/workflows/codex-checkpoint.yml"), 0)
         self.assertNotEqual(self.gate("platform", ".github/workflows/module-checkpoint.yml"), 0)

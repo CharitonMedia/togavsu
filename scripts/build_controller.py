@@ -1604,7 +1604,7 @@ class Controller:
 
     def wait_for_review(self, task, record, pr, reason):
         signature = hashlib.sha256(json.dumps({"head": pr["head"]["sha"], "body": pr.get("body"),
-            "labels": pr.get("labels", [])}, sort_keys=True).encode()).hexdigest()
+            "title": pr.get("title") or "", "labels": pr.get("labels", [])}, sort_keys=True).encode()).hexdigest()
         if record.get("evidence_wait", {}).get("signature") != signature:
             record["evidence_wait"] = {"signature": signature, "since": now()}
         record["waiting"] = reason + "; await fresh matching Codex review"

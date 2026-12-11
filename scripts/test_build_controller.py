@@ -2391,6 +2391,14 @@ class ControllerTests(unittest.TestCase):
         self.assertIn("90 minutes", self.record["halted"])
         self.assertFalse(self.posts())
 
+    def test_each_title_edit_restarts_the_review_wait(self):
+        self.controller.wait_for_review("one", self.record, dict(self.remote.pr, title="First"), "Title changed")
+        self.record["evidence_wait"]["since"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=80)).isoformat()
+        self.controller.wait_for_review("one", self.record, dict(self.remote.pr, title="Second"), "Title changed")
+        self.assertNotIn("halted", self.record)
+        self.assertLess((dt.datetime.now(dt.timezone.utc)
+                         - dt.datetime.fromisoformat(self.record["evidence_wait"]["since"])).total_seconds(), 60)
+
 
 class FakeMailer:
     def __init__(self):
