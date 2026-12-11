@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/testkit/heldrow"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -311,43 +312,23 @@ func TestPostgresScriptConcurrentWritersFromHardenedOwner(t *testing.T) {
 				t.Fatalf("round %d: installer creates %s: %v", round, writers[table], err)
 			}
 		}
-		start := make(chan struct{})
-		done := make(chan struct{})
-		errs := make([]error, n)
-		var wg sync.WaitGroup
-		for i, db := range dbs {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				<-start
-				_, errs[i] = db.ExecContext(ctx, seal)
-			}()
+		// Commit once a seal blocks on the installer's uncommitted role. No seal can finish
+		// before that commit, so a seal that ends first (a connection error, say) makes the
+		// barrier roll the installer back, which frees the other seals, and report what that
+		// seal returned.
+		ready := func() (bool, error) {
+			var blocked bool
+			err := admin.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+				WHERE datname = ANY($1) AND wait_event_type = 'Lock' AND wait_event = 'transactionid')`, roundNames).Scan(&blocked)
+			return blocked, err
 		}
-		go func() {
-			wg.Wait()
-			close(done)
-		}()
-		close(start)
-		// Wait until a seal blocks on the installer's uncommitted role, then commit it. If
-		// every seal ends first, none reached the writer roles, and the errors say why.
-		blocked := false
-		for !blocked {
-			select {
-			case <-done:
-				_ = installer.Rollback()
-				t.Fatalf("round %d: the seals ended before one waited on the installer: %v", round, errs)
-			default:
-			}
-			if err := admin.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-				WHERE datname = ANY($1) AND wait_event_type = 'Lock' AND wait_event = 'transactionid')`, roundNames).Scan(&blocked); err != nil {
-				_ = installer.Rollback()
-				t.Fatal(err)
-			}
+		errs, err := heldrow.Run(n, installer, ready, func(i int) error {
+			_, err := dbs[i].ExecContext(ctx, seal)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("round %d: %v", round, err)
 		}
-		if err := installer.Commit(); err != nil {
-			t.Fatalf("round %d: installer commit: %v", round, err)
-		}
-		<-done
 		for i, err := range errs {
 			if err != nil {
 				t.Fatalf("round %d, database %d: %v", round, i, err)

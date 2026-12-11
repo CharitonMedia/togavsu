@@ -6,10 +6,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
-	"sync"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/testkit/heldrow"
 )
 
 // InstallPrivileges runs at every core start, and the writer role it creates is shared by
@@ -116,37 +116,21 @@ func TestPostgresInstallPrivilegesConcurrentFromAbsentRole(t *testing.T) {
 			_ = holder.Rollback()
 			t.Fatalf("round %d: hold role: %v", round, err)
 		}
-		errs := make([]error, n)
-		done := make(chan struct{})
-		var wg sync.WaitGroup
-		for i, sqlDB := range dbs {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				errs[i] = installPrivileges(ctx, sqlDB, role)
-			}()
+		// Commit once every installer waits on the held role. An installer that ends first
+		// (a connection error, say) makes the barrier roll the role back, which frees its
+		// peers, and report what that installer returned.
+		ready := func() (bool, error) {
+			var waiting int
+			err := admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = ANY($1) AND wait_event_type = 'Lock' AND wait_event = 'transactionid'`, roundNames).Scan(&waiting)
+			return waiting >= n, err
 		}
-		go func() {
-			wg.Wait()
-			close(done)
-		}()
-		for waiting := 0; waiting < n; {
-			select {
-			case <-done:
-				_ = holder.Rollback()
-				t.Fatalf("round %d: the installers ended before all %d waited on the held role: %v", round, n, errs)
-			default:
-			}
-			if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
-				WHERE datname = ANY($1) AND wait_event_type = 'Lock' AND wait_event = 'transactionid'`, roundNames).Scan(&waiting); err != nil {
-				_ = holder.Rollback()
-				t.Fatal(err)
-			}
+		errs, err := heldrow.Run(n, holder, ready, func(i int) error {
+			return installPrivileges(ctx, dbs[i], role)
+		})
+		if err != nil {
+			t.Fatalf("round %d: %v", round, err)
 		}
-		if err := holder.Commit(); err != nil {
-			t.Fatalf("round %d: commit held role: %v", round, err)
-		}
-		<-done
 		for i, err := range errs {
 			if err != nil {
 				t.Fatalf("round %d, database %d: %v", round, i, err)
