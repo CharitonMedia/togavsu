@@ -26,10 +26,21 @@ type txValue struct {
 // Conn(ctx, pool) joins it, so every write fn makes commits or rolls back together.
 // A call inside another WithTx on the same pool joins the outer transaction.
 func WithTx(ctx context.Context, pool *sql.DB, fn func(ctx context.Context) error) error {
+	return withTx(ctx, pool, func() (*sql.Tx, error) { return pool.BeginTx(ctx, nil) }, fn)
+}
+
+// WithConnTx is WithTx on conn, a connection the caller took from pool and holds,
+// such as one that keeps a session lock across several transactions. Stores that
+// read their connection with Conn(ctx, pool) join it the same way.
+func WithConnTx(ctx context.Context, pool *sql.DB, conn *sql.Conn, fn func(ctx context.Context) error) error {
+	return withTx(ctx, pool, func() (*sql.Tx, error) { return conn.BeginTx(ctx, nil) }, fn)
+}
+
+func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn func(ctx context.Context) error) error {
 	if Tx(ctx, pool) != nil {
 		return fn(ctx)
 	}
-	tx, err := pool.BeginTx(ctx, nil)
+	tx, err := begin()
 	if err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -68,9 +69,12 @@ type chunkMeta struct {
 }
 
 // pendingPart is a received part whose audit row may not have committed yet.
+// Row is the id its audit row is written under, every time it is written, so a
+// later request finds that row by its id without reading the upload's other rows.
 type pendingPart struct {
 	Note string     `json:"note"`
 	By   partSender `json:"by"`
+	Row  domain.ID  `json:"row_id"`
 }
 
 // partSender keeps the parts of a principal that its audit row records, so a
@@ -181,22 +185,11 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 	if err := ctx.Err(); err != nil {
 		return
 	}
-	// A request that may publish the upload saves that intent first, before
-	// its transaction holds a connection.
-	var planned string
-	if bodyErr == nil && chunk.End+1 == chunk.Total {
-		var err error
-		if planned, err = b.recordUploadIntent(context.WithoutCancel(ctx), p, chunk, key, fingerprint); err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
 	// Let the write finish if the caller disconnects. Canceling the SQL
 	// transaction during a file write would release its advisory lock early.
 	var finished, touched string
 	pending := &uploadNotes{}
-	txCtx := context.WithValue(withUploadNotes(ctx, pending), plannedAuditKey{}, planned)
-	res, _, err := b.app.idempotentTx(context.WithoutCancel(txCtx), p, "createBackupUpload", key, fingerprint, func(ctx context.Context) (idemResult, error) {
+	work := func(ctx context.Context) (idemResult, error) {
 		if bodyErr != nil {
 			return idemResult{}, bodyErr
 		}
@@ -206,7 +199,27 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 			finished = reply.Token
 		}
 		return idemResult{Status: status, Body: reply}, err
-	})
+	}
+	txCtx := context.WithoutCancel(withUploadNotes(ctx, pending))
+	var res idemResult
+	mayPublish := bodyErr == nil && chunk.End+1 == chunk.Total
+	switch {
+	case mayPublish && key != "":
+		// The key's lock decides whether this request does the work, and
+		// only then is the intent saved.
+		res, err = b.keyedPublish(txCtx, p, chunk, key, fingerprint, work)
+	case mayPublish:
+		// A request that may publish the upload saves that intent first,
+		// before its transaction holds a connection.
+		var planned string
+		if planned, err = b.recordUploadIntent(txCtx, p, chunk); err != nil {
+			writeErr(w, err)
+			return
+		}
+		res, _, err = b.app.idempotentTx(context.WithValue(txCtx, plannedAuditKey{}, planned), p, "createBackupUpload", key, fingerprint, work)
+	default:
+		res, _, err = b.app.idempotentTx(txCtx, p, "createBackupUpload", key, fingerprint, work)
+	}
 	if err != nil {
 		b.saveUploadNotes(context.WithoutCancel(ctx), p, pending)
 		// A part saved before the rollback gets its row now, under the lock.
@@ -311,22 +324,13 @@ func (b *backups) receiveWhole(w http.ResponseWriter, r *http.Request, base, bac
 
 type plannedAuditKey struct{}
 
-// recordUploadIntent saves that an upload is about to be published, before any
-// database work for the request starts, so the record holds even if the core
-// stops between the rename and its commit. It returns the audit id the upload
-// uses. A request that won't publish records nothing: a stored answer replays, or
-// the upload is gone or already published.
-func (b *backups) recordUploadIntent(ctx context.Context, p domain.Principal, chunk uploadChunk, key string, fingerprint []byte) (string, error) {
-	_, stored, err := b.app.idemStored(ctx, p, "createBackupUpload", key, fingerprint)
-	var api *domain.APIError
-	switch {
-	case errors.As(err, &api):
-		return "", nil // the transaction refuses the key the same way
-	case err != nil:
-		return "", err // publishing waits until the intent can be saved
-	case stored:
-		return "", nil // the transaction replays the answer
-	}
+// recordUploadIntent saves that an upload is about to be published, in its own
+// committed write before the publishing transaction, so the record holds even if
+// the core stops between the rename and its commit. It returns the audit id the
+// upload uses. The caller has already decided that this request does the work: for
+// a keyed request, under the key's lock (keyedPublish). An upload that is gone or
+// already published records nothing.
+func (b *backups) recordUploadIntent(ctx context.Context, p domain.Principal, chunk uploadChunk) (string, error) {
 	var id string
 	if chunk.Token != "" {
 		meta, err := readChunkMeta(filepath.Join(b.uploads, chunk.Token+".part.json"))
@@ -349,6 +353,70 @@ func (b *backups) recordUploadIntent(ctx context.Context, p domain.Principal, ch
 		id = string(fresh)
 	}
 	return id, b.record(ctx, p, "backup_upload", id, "requested", fmt.Sprintf("%d bytes", chunk.Total))
+}
+
+// uploadIdemLocked, when a test sets it, runs once keyedPublish holds the key's
+// lock and before it looks for a stored answer.
+var uploadIdemLocked func(ctx context.Context)
+
+// keyedPublish runs a keyed request that may publish the upload. One connection
+// holds the key's lock, a session lock, across two transactions. The first decides
+// under that lock whether a stored answer replays; only when this request will do
+// the work does it save the upload's intent, and it commits before anything is
+// published. The second does the work and stores the answer, as idempotentTx does;
+// its own lock on the key is the one this session already holds. A repeat of the
+// key waits for the lock, then replays the stored answer and saves no intent. The
+// retention is read once, before the connection is taken, so an answer that
+// expires during the request is decided once, under the lock, and the request
+// never takes a second connection while it holds this one.
+func (b *backups) keyedPublish(ctx context.Context, p domain.Principal, chunk uploadChunk, key string, fingerprint []byte, work func(ctx context.Context) (idemResult, error)) (res idemResult, err error) {
+	const op = "createBackupUpload"
+	if len(key) > domain.IdempotencyKeyMaxChars {
+		return res, domain.Invalid("Idempotency-Key", "an Idempotency-Key is at most 200 characters")
+	}
+	keep, err := b.app.idemKeep(ctx)
+	if err != nil {
+		return res, err
+	}
+	conn, err := b.app.Pool.Conn(ctx)
+	if err != nil {
+		return res, err
+	}
+	lock := idemLockName(p, op, key)
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1::text, 0))`, lock); err != nil {
+		_ = conn.Close()
+		return res, err
+	}
+	defer func() {
+		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtextextended($1::text, 0))`, lock); err != nil {
+			// A lock that can't be released leaves with its connection.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+		_ = conn.Close()
+	}()
+	if uploadIdemLocked != nil {
+		uploadIdemLocked(ctx)
+	}
+	var replay bool
+	var planned string
+	err = audit.WithConnTx(ctx, b.app.Pool, conn, func(ctx context.Context) error {
+		var err error
+		res, replay, err = idemCheck(ctx, audit.Tx(ctx, b.app.Pool), p, op, key, fingerprint, keep)
+		if err != nil || replay {
+			return err
+		}
+		planned, err = b.recordUploadIntent(ctx, p, chunk)
+		return err
+	})
+	if err != nil || replay {
+		return res, err
+	}
+	err = audit.WithConnTx(context.WithValue(ctx, plannedAuditKey{}, planned), b.app.Pool, conn, func(ctx context.Context) error {
+		var err error
+		res, _, err = b.app.idempotentTxKeep(ctx, p, op, key, fingerprint, keep, work)
+		return err
+	})
+	return res, err
 }
 
 // uploadNotes holds audit rows that must outlast a rolled-back upload
@@ -479,13 +547,17 @@ func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c up
 		if err := writeChunk(part, c, in); err != nil {
 			return reply, 0, err
 		}
-		received := fmt.Sprintf("bytes %d to %d of %d", c.Start, c.End, c.Total)
+		row, err := domain.NewID()
+		if err != nil {
+			return reply, 0, err
+		}
+		part := pendingPart{Note: fmt.Sprintf("bytes %d to %d of %d", c.Start, c.End, c.Total), By: senderOf(p), Row: row}
 		meta.Offset, meta.LastFrom, meta.LastSHA = c.End+1, c.Start, c.SHA256
-		meta.Pending = append(meta.Pending, pendingPart{Note: received, By: senderOf(p)})
+		meta.Pending = append(meta.Pending, part)
 		if err := saveChunkMeta(state, meta); err != nil {
 			return reply, 0, err
 		}
-		if err := b.record(ctx, p, "backup_upload", meta.AuditID, "received", received); err != nil {
+		if err := b.recordReceived(ctx, meta.AuditID, part); err != nil {
 			return reply, 0, err
 		}
 	case c.End+1 == meta.Offset && c.Start == meta.LastFrom && c.SHA256 == meta.LastSHA:
@@ -529,27 +601,33 @@ func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c up
 // caller holds the upload's lock, so no other request writes these rows at the
 // same time. A row this transaction can see before it writes any has committed,
 // so that part leaves the list. A part whose row it writes stays listed until a
-// later transaction sees the row: if this one rolls back, nothing is lost. It
-// reports whether it wrote any.
+// later transaction sees the row: if this one rolls back, nothing is lost. Only
+// the listed parts' rows are looked up, by their ids, so the work grows with the
+// parts still listed and not with every part the upload has had. It reports
+// whether it wrote any.
 func (b *backups) auditReceived(ctx context.Context, meta *chunkMeta) (bool, error) {
 	if len(meta.Pending) == 0 {
 		return false, nil
 	}
-	rows, err := b.app.Audit.Rows(ctx, audit.RowQuery{Entity: "backup_upload", EntityID: domain.ID(meta.AuditID), Field: "received"})
+	ids := make([]domain.ID, len(meta.Pending))
+	for i, part := range meta.Pending {
+		ids[i] = part.Row
+	}
+	rows, err := b.app.Audit.Rows(ctx, audit.RowQuery{Entity: "backup_upload", EntityID: domain.ID(meta.AuditID), Field: "received", IDs: ids})
 	if err != nil {
 		return false, err
 	}
-	seen := make(map[string]bool, len(rows))
+	seen := make(map[domain.ID]bool, len(rows))
 	for _, row := range rows {
-		seen[row.NewValue] = true
+		seen[row.ID] = true
 	}
 	wrote := false
 	waiting := meta.Pending[:0]
 	for _, part := range meta.Pending {
-		if seen[part.Note] {
+		if seen[part.Row] {
 			continue
 		}
-		if err := b.record(ctx, part.By.principal(), "backup_upload", meta.AuditID, "received", part.Note); err != nil {
+		if err := b.recordReceived(ctx, meta.AuditID, part); err != nil {
 			return wrote, err
 		}
 		wrote = true
@@ -557,6 +635,15 @@ func (b *backups) auditReceived(ctx context.Context, meta *chunkMeta) (bool, err
 	}
 	meta.Pending = waiting
 	return wrote, nil
+}
+
+// recordReceived writes a part's received row under its sender and its row id.
+func (b *backups) recordReceived(ctx context.Context, auditID string, part pendingPart) error {
+	if part.Row.IsZero() {
+		return errors.New("backup upload: a received part has no audit row id")
+	}
+	_, err := b.app.Audit.Record(ctx, part.By.principal(), audit.Change{Entity: "backup_upload", EntityID: domain.ID(auditID), Field: "received", New: part.Note, ID: part.Row})
+	return err
 }
 
 // recoverReceived writes the rows of parts that a failed request saved before

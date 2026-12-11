@@ -28,14 +28,20 @@ type Change struct {
 	New      string
 	Reason   string
 	Secret   bool
+	// ID, when set, is the row's id, so the caller can look the row up by it
+	// later. Otherwise the row gets a new one.
+	ID domain.ID
 }
 
 // RowQuery selects audit rows. Empty Field and a zero Since omit those predicates.
+// IDs, when set, keeps only the rows with those ids. They are found by the primary
+// key, so the work grows with len(IDs), not with the record's rows.
 type RowQuery struct {
 	Entity   string
 	EntityID domain.ID
 	Field    string
 	Since    time.Time
+	IDs      []domain.ID
 }
 
 // Store is the append-only persistence surface.
@@ -94,9 +100,12 @@ func (s *Service) Record(ctx context.Context, who domain.Principal, change Chang
 			newValue = Redacted
 		}
 	}
-	id, err := s.ids()
-	if err != nil {
-		return domain.AuditEntry{}, err
+	id := change.ID
+	if id.IsZero() {
+		var err error
+		if id, err = s.ids(); err != nil {
+			return domain.AuditEntry{}, err
+		}
 	}
 	at := s.now().UTC()
 	row := domain.AuditEntry{

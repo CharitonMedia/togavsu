@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -381,5 +383,75 @@ func TestCU305ShareLinkServesLikeADownload(t *testing.T) {
 	a := fetch(http.MethodGet, link(fileID))
 	if a.code == http.StatusOK && a.readErr == nil {
 		t.Fatalf("a file that failed its SHA-256 check came through clean: %q", a.body)
+	}
+}
+
+// TestCU305ShareLinkOpensAfterItsTransaction: the link's transaction has committed
+// before the stored object is opened, so a slow storage backend holds no database
+// connection and no lock on the link. Another connection sees the link used and can
+// lock its row at once; the download is already logged.
+func TestCU305ShareLinkOpensAfterItsTransaction(t *testing.T) {
+	d := newDocs(t)
+	matter, _ := d.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
+	body := []byte("SYNTHETIC SHARE LINK BODY FOR SAMPLE V. PLACEHOLDER\n")
+	fileID := str(t, d.upload(d.atty, matter, "after-commit.txt", "text/plain", body, nil), "id")
+	u, err := url.Parse(str(t, d.atty.must(http.StatusOK, "GET", "/api/v1/files/"+fileID+"/share-link", nil).json, "url"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.TrimPrefix(u.Path, shareLinkPath)
+	hash := sha256.Sum256([]byte(token))
+
+	var ran atomic.Bool
+	var hookErr atomic.Value
+	t.Cleanup(func() { beforeShareOpen = nil })
+	beforeShareOpen = func(ctx context.Context, got string) {
+		if got != token {
+			return
+		}
+		ran.Store(true)
+		fail := func(err error) { hookErr.Store(err) }
+		if audit.Tx(ctx, d.app.Pool) != nil {
+			fail(fmt.Errorf("the object is opened inside a transaction"))
+			return
+		}
+		tx, err := d.app.Pool.BeginTx(ctx, nil)
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		var usedAt int64
+		if err := tx.QueryRowContext(ctx, `SELECT used_at FROM core_file_share_links WHERE token_hash = $1 FOR UPDATE NOWAIT`, hash[:]).Scan(&usedAt); err != nil {
+			fail(fmt.Errorf("the link's row is still locked or unreadable: %w", err))
+			return
+		}
+		if usedAt == 0 {
+			fail(fmt.Errorf("the link's use was not committed before the object was opened"))
+			return
+		}
+		var logged bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log WHERE entity_id = $1 AND field = 'download' AND new_value LIKE '%by share link')`, fileID).Scan(&logged); err != nil {
+			fail(err)
+			return
+		}
+		if !logged {
+			fail(fmt.Errorf("the download was not logged before the object was opened"))
+		}
+	}
+	res, err := http.Get(d.srv.URL + u.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil || res.StatusCode != http.StatusOK || !bytes.Equal(got, body) {
+		t.Fatalf("share link: %d %v %q", res.StatusCode, err, got)
+	}
+	if !ran.Load() {
+		t.Fatal("the hook before the object is opened did not run")
+	}
+	if err, _ := hookErr.Load().(error); err != nil {
+		t.Fatal(err)
 	}
 }

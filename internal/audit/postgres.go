@@ -149,15 +149,26 @@ func (p *Postgres) Rows(ctx context.Context, query RowQuery) ([]domain.AuditEntr
 	if !query.Since.IsZero() {
 		since = domain.UnixMicroUTC(query.Since)
 	}
-	var items []domain.AuditEntry
-	err := p.asWriter(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason
+	q := `SELECT id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason
 			FROM audit_log
 			WHERE entity = $1 AND entity_id = $2
 			AND ($3 = '' OR field = $3)
-			AND (CAST($4 AS bigint) = 0 OR created_at >= CAST($4 AS bigint))
-			ORDER BY created_at, id`,
-			query.Entity, string(query.EntityID), query.Field, since)
+			AND (CAST($4 AS bigint) = 0 OR created_at >= CAST($4 AS bigint))`
+	args := []any{query.Entity, string(query.EntityID), query.Field, since}
+	if query.IDs != nil {
+		// The ids are looked up by the primary key, not read from every row
+		// the record has.
+		ids := make([]string, len(query.IDs))
+		for i, id := range query.IDs {
+			ids[i] = string(id)
+		}
+		q += ` AND id = ANY($5::text[])`
+		args = append(args, ids)
+	}
+	q += ` ORDER BY created_at, id`
+	var items []domain.AuditEntry
+	err := p.asWriter(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, q, args...)
 		if err != nil {
 			return err
 		}

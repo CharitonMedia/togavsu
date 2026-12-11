@@ -180,8 +180,10 @@ type shareMaker struct {
 
 // openFileShare takes the link and opens its file as the person or module that made it.
 // The take is one atomic update, so two requests at once can't both get the file. The
-// take, the size check and the opening share one transaction, so a file over limit
-// leaves the link unused.
+// take, the checks on the file, the size check and the download's log share one
+// transaction, so a file over limit leaves the link unused. The stored object is
+// opened only after that transaction has ended, for the exact version it checked, so a
+// slow or failing storage backend never holds a database connection or the link's row.
 func (a *App) openFileShare(ctx context.Context, token string, limit *shareLimit) (*files.Download, error) {
 	if len(token) != base64.RawURLEncoding.EncodedLen(shareTokenBytes) || a.docs == nil || a.docs.Files == nil {
 		return nil, domain.NotFound("share link")
@@ -190,13 +192,9 @@ func (a *App) openFileShare(ctx context.Context, token string, limit *shareLimit
 	if limit != nil {
 		fits = func(size int64) bool { return size <= limit.max }
 	}
-	var dl *files.Download
-	var openErr error
-	// A storage alert raised while the link is taken waits until the
-	// transaction has ended, so it never waits on a second connection.
-	held, sendAlerts := files.HoldAlerts(ctx)
-	defer sendAlerts()
-	err := audit.WithTx(held, a.Pool, func(ctx context.Context) error {
+	var sv files.SharedVersion
+	var checkErr error
+	err := audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
 		row, err := a.shareRow(ctx, token, true)
 		if err != nil {
 			return err
@@ -205,19 +203,16 @@ func (a *App) openFileShare(ctx context.Context, token string, limit *shareLimit
 		// except a file over the caller's limit.
 		p, err := a.sharePrincipal(ctx, domain.ID(row.user), row.module, domain.ActorSource(row.source))
 		if err != nil {
-			openErr = err
+			checkErr = err
 			return nil
 		}
-		dl, openErr = a.docs.Files.OpenShared(ctx, p, domain.ID(row.file), fits)
-		if errors.Is(openErr, files.ErrShareTooLarge) {
-			return openErr
+		sv, checkErr = a.docs.Files.CheckShared(ctx, p, domain.ID(row.file), fits)
+		if errors.Is(checkErr, files.ErrShareTooLarge) {
+			return checkErr
 		}
 		return nil
 	})
 	if err != nil {
-		if dl != nil {
-			_ = dl.Body.Close()
-		}
 		if errors.Is(err, files.ErrShareTooLarge) && limit != nil {
 			limit.refused = true
 			return nil, domain.Conflict("This file is over the size this caller can carry. The link was not used.")
@@ -225,13 +220,26 @@ func (a *App) openFileShare(ctx context.Context, token string, limit *shareLimit
 		return nil, err
 	}
 	switch {
-	case errors.Is(openErr, errShareGone):
-		return nil, openErr
-	case openErr != nil:
-		return nil, shareFileErr(openErr)
+	case errors.Is(checkErr, errShareGone):
+		return nil, checkErr
+	case checkErr != nil:
+		return nil, shareFileErr(checkErr)
+	}
+	if beforeShareOpen != nil {
+		beforeShareOpen(ctx, token)
+	}
+	// A missing or changed object raises its storage alert here, apart from
+	// any transaction; the link stays used.
+	dl, err := a.docs.Files.OpenSharedVersion(audit.Detach(ctx), sv)
+	if err != nil {
+		return nil, shareFileErr(err)
 	}
 	return dl, nil
 }
+
+// beforeShareOpen, when a test sets it, runs after a share link's transaction has
+// ended and before its stored object is opened.
+var beforeShareOpen func(ctx context.Context, token string)
 
 // peekFileShare checks the link as openFileShare does, without taking it, and returns
 // the current version's details for a HEAD answer.

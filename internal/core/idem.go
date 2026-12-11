@@ -35,48 +35,28 @@ func (a *App) idempotentTx(ctx context.Context, p domain.Principal, op, key stri
 	}
 	// Settings read through the pool, so read this one before the
 	// transaction holds a connection. A full pool cannot then hang a request.
-	var hours int
+	var keep time.Duration
 	if key != "" {
-		if hours, err = a.intSetting(ctx, "api.idempotency_retention_hours"); err != nil {
+		if keep, err = a.idemKeep(ctx); err != nil {
 			return idemResult{}, false, err
 		}
 	}
+	return a.idempotentTxKeep(ctx, p, op, key, body, keep, fn)
+}
+
+// idempotentTxKeep is idempotentTx with the retention already read. Inside a
+// transaction the caller opened, it runs in that transaction.
+func (a *App) idempotentTxKeep(ctx context.Context, p domain.Principal, op, key string, body []byte, keep time.Duration, fn func(ctx context.Context) (idemResult, error)) (res idemResult, replay bool, err error) {
 	err = audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
 		if key == "" {
 			res, err = fn(ctx)
 			return err
 		}
 		tx := audit.Tx(ctx, a.Pool)
-		sum := sha256.Sum256(body)
-		hash := hex.EncodeToString(sum[:])
-		actor := idempotencyActor(p)
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
-			"togavsu.core_idempotency/"+actor+"/"+op+"/"+key); err != nil {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, idemLockName(p, op, key)); err != nil {
 			return err
 		}
-		keep, err := time.ParseDuration(strconv.Itoa(hours) + "h")
-		if err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		var stored, response string
-		var status int
-		var at int64
-		err = tx.QueryRowContext(ctx, `SELECT request_hash, status, response, created_at FROM core_idempotency WHERE actor = $1 AND operation = $2 AND idem_key = $3`,
-			actor, op, key).Scan(&stored, &status, &response, &at)
-		switch {
-		case err == nil && domain.FromUnixMicro(at).Add(keep).After(now):
-			if stored != hash {
-				return &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"}
-			}
-			res, replay = idemResult{Status: status, Body: json.RawMessage(response)}, true
-			return nil
-		case err == nil:
-			// Past retention: the key is free again.
-			if _, err := tx.ExecContext(ctx, `DELETE FROM core_idempotency WHERE actor = $1 AND operation = $2 AND idem_key = $3`, actor, op, key); err != nil {
-				return err
-			}
-		case !errors.Is(err, sql.ErrNoRows):
+		if res, replay, err = idemCheck(ctx, tx, p, op, key, body, keep); err != nil || replay {
 			return err
 		}
 		if res, err = fn(ctx); err != nil {
@@ -87,10 +67,57 @@ func (a *App) idempotentTx(ctx context.Context, p domain.Principal, op, key stri
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO core_idempotency (actor, operation, idem_key, request_hash, status, response, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-			actor, op, key, hash, res.Status, string(out), domain.UnixMicroUTC(now))
+			idempotencyActor(p), op, key, idemHash(body), res.Status, string(out), domain.UnixMicroUTC(time.Now().UTC()))
 		return err
 	})
 	return res, replay, err
+}
+
+// idemKeep reads api.idempotency_retention_hours through the pool.
+func (a *App) idemKeep(ctx context.Context) (time.Duration, error) {
+	hours, err := a.intSetting(ctx, "api.idempotency_retention_hours")
+	if err != nil {
+		return 0, err
+	}
+	return time.ParseDuration(strconv.Itoa(hours) + "h")
+}
+
+// idemLockName names the advisory lock on the caller, op and key. A
+// transaction's lock and a session's lock on it are the same lock.
+func idemLockName(p domain.Principal, op, key string) string {
+	return "togavsu.core_idempotency/" + idempotencyActor(p) + "/" + op + "/" + key
+}
+
+func idemHash(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+// idemCheck decides, for a caller that holds the key's lock, whether a stored answer
+// replays: found and inside keep, it replays, or is idempotency_conflict for a
+// different body. A stored answer past keep is deleted, so the key is free again.
+func idemCheck(ctx context.Context, tx audit.Querier, p domain.Principal, op, key string, body []byte, keep time.Duration) (idemResult, bool, error) {
+	actor := idempotencyActor(p)
+	var stored, response string
+	var status int
+	var at int64
+	err := tx.QueryRowContext(ctx, `SELECT request_hash, status, response, created_at FROM core_idempotency WHERE actor = $1 AND operation = $2 AND idem_key = $3`,
+		actor, op, key).Scan(&stored, &status, &response, &at)
+	switch {
+	case err == nil && domain.FromUnixMicro(at).Add(keep).After(time.Now().UTC()):
+		if stored != idemHash(body) {
+			return idemResult{}, false, &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"}
+		}
+		return idemResult{Status: status, Body: json.RawMessage(response)}, true, nil
+	case err == nil:
+		// Past retention: the key is free again.
+		_, err = tx.ExecContext(ctx, `DELETE FROM core_idempotency WHERE actor = $1 AND operation = $2 AND idem_key = $3`, actor, op, key)
+		return idemResult{}, false, err
+	case errors.Is(err, sql.ErrNoRows):
+		return idemResult{}, false, nil
+	default:
+		return idemResult{}, false, err
+	}
 }
 
 // editorIdem is the Idempotency-Key handling for createPleading (editor.Handler.Idem).
