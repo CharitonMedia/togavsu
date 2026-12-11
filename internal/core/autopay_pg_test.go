@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1733,6 +1734,64 @@ func TestAutopayWriteDuringASyncIsCompared(t *testing.T) {
 	}
 	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync`) != 0 {
 		t.Fatal("finished work was left to do again")
+	}
+}
+
+// TestAutopayTwoCoresScheduleAnInvoiceOnce: during a core swap an old and a new core run on
+// one database. The first core's sync reads a sent invoice with no charge; before it saves
+// its schedule call, the second core's sync schedules the invoice and records the charge.
+// The first core finds the invoice decided in Postgres and asks LawPay for nothing, so
+// LawPay holds one schedule for the invoice and Togavsu records one charge.
+func TestAutopayTwoCoresScheduleAnInvoiceOnce(t *testing.T) {
+	r := newAutopayRig(t)
+	// The send's own work is left for the timed reads, so the two cores' syncs are the only ones.
+	billing.StopAutopaySyncForTest(true)
+	t.Cleanup(func() { billing.StopAutopaySyncForTest(false) })
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	billing.StopAutopaySyncForTest(false)
+
+	other, err := Open(context.Background(), r.f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+
+	var entered atomic.Bool
+	var otherErr error
+	billing.OnAutopayInvoiceReadForTest(func(id domain.ID) {
+		if string(id) != inv || !entered.CompareAndSwap(false, true) {
+			return
+		}
+		otherErr = other.Billing.PollAutopay(context.Background())
+	})
+	t.Cleanup(func() { billing.OnAutopayInvoiceReadForTest(nil) })
+	_ = r.f.app.Billing.PollAutopay(context.Background())
+	billing.OnAutopayInvoiceReadForTest(nil)
+	if !entered.Load() || otherErr != nil {
+		t.Fatalf("the second core's sync: ran %v, %v", entered.Load(), otherErr)
+	}
+
+	if n := r.g.RecurringCalls["ScheduleFromCharge"]; n != 1 || len(r.g.RecurringIDs()) != 1 {
+		t.Fatalf("LawPay got %d schedule requests and holds %d schedules for one invoice", n, len(r.g.RecurringIDs()))
+	}
+	_, sid, status, amount := r.charge(t, inv)
+	rec, _ := r.g.GetScheduled(context.Background(), sid)
+	if status != "scheduled" || amount != 75000 || rec.Status != adapters.RecurringActive || rec.Schedule.Start != due {
+		t.Fatalf("the charge: %s %d, LawPay %+v", status, amount, rec)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1`, inv) != 1 ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id=$1 AND operation='schedule_invoice'`, inv) != 1 ||
+		r.lawPayCalls(inv, "waiting") != 0 {
+		t.Fatal("the invoice has more than its one schedule call and charge")
+	}
+
+	// A later read by either core keeps the one charge.
+	r.poll(t)
+	if err := other.Billing.PollAutopay(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r.g.RecurringCalls["ScheduleFromCharge"] != 1 {
+		t.Fatalf("a later read scheduled again: %v", r.g.RecurringCalls)
 	}
 }
 

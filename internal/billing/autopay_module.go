@@ -414,14 +414,56 @@ func (s *Service) sendAutopayCall(ctx context.Context, c autopayCall, input any,
 // from the source charge: schedule_invoice on a module, ScheduleFromCharge on LawPay. The
 // call is stored as waiting before it is sent, so one that gets no clear answer is sent
 // again with the same request_id (and, for LawPay, the idempotency key made from it).
+// The call is saved only through claimScheduleCall, so when two core processes decide the
+// same invoice at once (an update runs the old and the new core on one database for a
+// short time), only one of them asks the processor.
 func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Invoice, start string) error {
 	call := autopayCall{Module: processorOf(ap.Processor), Operation: opScheduleInvoice, AutopayID: ap.ID, InvoiceID: inv.ID, AmountCents: inv.BalanceDueCents,
 		ScheduledFor: start, State: scheduleCallState(ap)}
-	if err := s.insertCall(audit.Detach(ctx), &call); err != nil {
+	claimed, err := s.claimScheduleCall(audit.Detach(ctx), &call)
+	if err != nil || !claimed {
 		return err
 	}
-	_, err := s.finishScheduleCall(ctx, call)
+	_, err = s.finishScheduleCall(ctx, call)
 	return err
+}
+
+// claimScheduleCall saves a new schedule_invoice call as waiting, unless the invoice's
+// scheduling was already decided in Postgres since the caller read it: another call for
+// the invoice is waiting, or the invoice has a charge that is scheduled, paid or failed, or
+// held as schedule_unknown. autopayMu only orders the syncs of one process; this claim
+// orders those of every process on the database. A transaction-scoped advisory lock on
+// the invoice makes each claim read what the one before it committed, and a call's answer
+// commits with the charge it records, so a later claim always sees either the waiting
+// call or its charge. A claim that finds the invoice decided saves nothing and reports
+// false: the call already waiting is sent again with its own request_id by the next sync
+// or the minute tick, and the charge it recorded is compared with the invoice then.
+func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (bool, error) {
+	claimed := false
+	err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		claimed = false
+		if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "autopay-schedule:"+string(call.InvoiceID)); err != nil {
+			return err
+		}
+		var decided bool
+		if err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM invoice_autopay_module_calls WHERE invoice_id = $1 AND status = 'waiting' AND operation = 'schedule_invoice')
+ OR EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND (status IN ('scheduled', 'paid', 'failed') OR attention = $2))`,
+			string(call.InvoiceID), attentionScheduleUnknown).Scan(&decided); err != nil || decided {
+			return err
+		}
+		if err := s.insertCall(t.ctx, call); err != nil {
+			return err
+		}
+		claimed = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	if !claimed {
+		logPlan("autopay: invoice %s: another sync already decided its schedule; this one asks the processor for nothing", call.InvoiceID)
+	}
+	return claimed, nil
 }
 
 // retryScheduleCall sends again, with its own request_id and input, a schedule_invoice
