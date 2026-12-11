@@ -30377,7 +30377,8 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/pdf"
+              "media_type": "application/pdf",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -41098,7 +41099,8 @@
               "media_types": {
                 "application/pdf": "base64",
                 "text/csv": "text"
-              }
+              },
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -48771,6 +48773,9 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
             "credentials": {
               "context_token": {
                 "header": "X-Togavsu-Context-Token",
@@ -48794,11 +48799,22 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true
             },
             "arguments": [
               "path",
               "query",
+              "headers",
               "context_token",
               "task_authorization"
             ]
@@ -49027,7 +49043,8 @@
             "query": "Object of query parameters.",
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -49740,6 +49757,9 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
             "credentials": {
               "context_token": {
                 "header": "X-Togavsu-Context-Token",
@@ -49760,11 +49780,22 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true
             },
             "arguments": [
               "path",
               "query",
+              "headers",
               "context_token"
             ]
           }
@@ -50543,6 +50574,9 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
             "credentials": {
               "context_token": {
                 "header": "X-Togavsu-Context-Token",
@@ -50560,12 +50594,24 @@
             },
             "result": {
               "encoding": "base64",
-              "media_type": "application/zip"
+              "media_type": "application/zip",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true,
+              "checksum": "SHA-256 of the complete ZIP, in checksum."
             },
             "arguments": [
               "path",
               "query",
               "idempotency_key",
+              "headers",
               "context_token",
               "body"
             ]
@@ -63638,7 +63684,8 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/pdf"
+              "media_type": "application/pdf",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -68323,7 +68370,7 @@
       "get": {
         "operationId": "downloadBackup",
         "summary": "Download a backup",
-        "description": "Downloads the encrypted archive. Admin only.",
+        "description": "Downloads the encrypted archive. Admin only. A Range header such as bytes=0-8388607 returns that part as 206 with Content-Range, so an agent can read a large archive over /mcp in parts. Only one range is taken. A read that starts at byte 0, or reads the whole archive, checks its checksum first. Join the parts and compare their SHA-256 with checksum from getBackup. Each read, whole or ranged, is in the audit log. An older supervisor sends the whole archive for a range, so the core keeps one copy and answers ranges from it until the last range is sent.",
         "tags": [
           "Backups"
         ],
@@ -68337,6 +68384,16 @@
               "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
             },
             "description": "Path parameter backup_id."
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^bytes=[0-9]+-[0-9]*$"
+            },
+            "description": "One byte range: bytes=start-end or bytes=start-. Leave it out for the whole archive."
           }
         ],
         "responses": {
@@ -68370,6 +68427,38 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "206": {
+            "description": "The bytes the Range header asked for.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Content-Range": {
+                "description": "bytes start-end/total",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/octet-stream"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "The range starts past the end of the archive (range_not_satisfiable).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "x-togavsu-features": [
@@ -68395,13 +68484,27 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true
             },
             "arguments": [
               "path",
-              "query"
+              "query",
+              "headers"
             ]
           }
         },
@@ -69425,7 +69528,7 @@
       "post": {
         "operationId": "createBackupUpload",
         "summary": "Upload a backup archive",
-        "description": "Accepts the encrypted archive from downloadBackup, or another backup file the admin holds, and returns upload_token. It doesn't start a restore; createRestore takes the token and the passphrase.",
+        "description": "Accepts the encrypted archive from downloadBackup, or another backup file the admin holds, and returns upload_token. It doesn't start a restore; createRestore takes the token and the passphrase. To send the archive in parts, as /mcp must, give each part a Content-Range header, bytes start-end/total. The first part starts at 0 and answers 201 with upload_token. Send each later part with that upload_token in the query, starting at next_offset; it answers 200. complete is true and checksum is set when the archive is ready to restore. Use a separate Idempotency-Key for each part and reuse it with the same request on retry. A part that starts at a different offset is conflict.",
         "tags": [
           "Backups"
         ],
@@ -69437,6 +69540,16 @@
             "$ref": "#/components/parameters/csrfToken"
           },
           {
+            "name": "Content-Range",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^bytes [0-9]+-[0-9]+/[0-9]+$"
+            },
+            "description": "bytes start-end/total for one part. Leave it out to send the whole archive at once."
+          },
+          {
             "name": "backup_id",
             "in": "query",
             "required": false,
@@ -69444,7 +69557,17 @@
               "type": "string",
               "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}(\\.tgbk)?$"
             },
-            "description": "The archive's file name, with or without .tgbk; its encrypted manifest names this id. An archive this install still holds byte for byte restores by its own id without it. Any other archive needs it."
+            "description": "The archive's file name, with or without .tgbk; its encrypted manifest names this id. An archive this install still holds byte for byte restores by its own id without it. Any other archive needs it. In a part upload, send it with the first part."
+          },
+          {
+            "name": "upload_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "description": "For a part after the first: the upload_token the first part returned."
           }
         ],
         "responses": {
@@ -69483,6 +69606,21 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "200": {
+            "description": "A later part was stored.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupUpload"
+                }
+              }
+            }
           }
         },
         "x-togavsu-features": [
@@ -69513,6 +69651,9 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Content-Range"
+            ],
             "body": {
               "encoding": "base64",
               "media_type": "application/octet-stream"
@@ -69525,6 +69666,7 @@
               "path",
               "query",
               "idempotency_key",
+              "headers",
               "body_base64"
             ]
           }
@@ -75224,7 +75366,8 @@
             },
             "result": {
               "encoding": "base64",
-              "media_type": "*/*"
+              "media_type": "*/*",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -95334,6 +95477,7 @@
           "backups.local_retention_days",
           "backups.test_restore_day",
           "backups.log_retention_days",
+          "backups.unfinished_upload_hours",
           "backups.passphrase",
           "api.webhook_attempts",
           "api.webhook_window_hours",
@@ -98258,19 +98402,39 @@
             "type": "string"
           },
           "checksum": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "SHA-256 of the whole archive. null until the last part is in."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "bytes": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Bytes stored so far."
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Where the next part starts. Equals bytes."
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "true once the whole archive is in. Only a complete upload restores."
           }
         },
         "required": [
           "upload_token",
           "checksum",
-          "bytes"
+          "bytes",
+          "next_offset",
+          "complete"
         ],
-        "description": "Returned when an admin uploads a backup archive. Pass upload_token to createRestore as the restore source; the upload alone restores nothing."
+        "description": "Returned when an admin uploads a backup archive, whole or one part at a time. Pass upload_token to createRestore as the restore source once complete is true; the upload alone restores nothing."
       },
       "RestoreWrite": {
         "type": "object",
@@ -108691,6 +108855,17 @@
       "minimum": 1,
       "maximum": 36500,
       "help": "Removes files older than this from the supervisor's log folder, saved container logs included. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs to a dated file in this folder. A file's age counts from when it's saved. Logs of containers still running stay in Docker, under the server's own logging settings. The first time the supervisor reads this setting, it saves the value the server was installed with."
+    },
+    {
+      "key": "backups.unfinished_upload_hours",
+      "type": "integer",
+      "tab": "backups",
+      "default": 24,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 8760,
+      "help": "Hours an unfinished backup upload waits before Togavsu deletes it. It counts from the last piece that arrived. Togavsu checks every hour and when a new piecewise upload starts. A piece that comes after that gets told the upload is gone, so the sender starts over."
     },
     {
       "key": "backups.passphrase",

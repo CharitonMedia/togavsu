@@ -9097,7 +9097,8 @@
         ],
         "result": {
           "encoding": "base64",
-          "media_type": "application/pdf"
+          "media_type": "application/pdf",
+          "max_bytes": 16777216
         },
         "arguments": [
           "path",
@@ -12170,7 +12171,8 @@
           "media_types": {
             "application/pdf": "base64",
             "text/csv": "text"
-          }
+          },
+          "max_bytes": 16777216
         },
         "arguments": [
           "path",
@@ -14490,6 +14492,9 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "headers": [
+          "Range"
+        ],
         "credentials": {
           "context_token": {
             "header": "X-Togavsu-Context-Token",
@@ -14513,11 +14518,22 @@
         ],
         "result": {
           "encoding": "base64",
-          "media_type": "application/octet-stream"
+          "media_type": "application/octet-stream",
+          "max_bytes": 16777216
+        },
+        "range": {
+          "header": "Range",
+          "format": "bytes=start-end or bytes=start-",
+          "result_fields": [
+            "content_range",
+            "total_bytes"
+          ],
+          "whole_if_omitted": true
         },
         "arguments": [
           "path",
           "query",
+          "headers",
           "context_token",
           "task_authorization"
         ]
@@ -14588,7 +14604,8 @@
         "query": "Object of query parameters.",
         "result": {
           "encoding": "base64",
-          "media_type": "application/octet-stream"
+          "media_type": "application/octet-stream",
+          "max_bytes": 16777216
         },
         "arguments": [
           "path",
@@ -14777,6 +14794,9 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "headers": [
+          "Range"
+        ],
         "credentials": {
           "context_token": {
             "header": "X-Togavsu-Context-Token",
@@ -14797,11 +14817,22 @@
         ],
         "result": {
           "encoding": "base64",
-          "media_type": "application/octet-stream"
+          "media_type": "application/octet-stream",
+          "max_bytes": 16777216
+        },
+        "range": {
+          "header": "Range",
+          "format": "bytes=start-end or bytes=start-",
+          "result_fields": [
+            "content_range",
+            "total_bytes"
+          ],
+          "whole_if_omitted": true
         },
         "arguments": [
           "path",
           "query",
+          "headers",
           "context_token"
         ]
       }
@@ -15061,6 +15092,9 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "headers": [
+          "Range"
+        ],
         "credentials": {
           "context_token": {
             "header": "X-Togavsu-Context-Token",
@@ -15078,12 +15112,24 @@
         },
         "result": {
           "encoding": "base64",
-          "media_type": "application/zip"
+          "media_type": "application/zip",
+          "max_bytes": 16777216
+        },
+        "range": {
+          "header": "Range",
+          "format": "bytes=start-end or bytes=start-",
+          "result_fields": [
+            "content_range",
+            "total_bytes"
+          ],
+          "whole_if_omitted": true,
+          "checksum": "SHA-256 of the complete ZIP, in checksum."
         },
         "arguments": [
           "path",
           "query",
           "idempotency_key",
+          "headers",
           "context_token",
           "body"
         ]
@@ -19002,7 +19048,8 @@
         ],
         "result": {
           "encoding": "base64",
-          "media_type": "application/pdf"
+          "media_type": "application/pdf",
+          "max_bytes": 16777216
         },
         "arguments": [
           "path",
@@ -20256,13 +20303,27 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "headers": [
+          "Range"
+        ],
         "result": {
           "encoding": "base64",
-          "media_type": "application/octet-stream"
+          "media_type": "application/octet-stream",
+          "max_bytes": 16777216
+        },
+        "range": {
+          "header": "Range",
+          "format": "bytes=start-end or bytes=start-",
+          "result_fields": [
+            "content_range",
+            "total_bytes"
+          ],
+          "whole_if_omitted": true
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "headers"
         ]
       }
     },
@@ -20558,6 +20619,9 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "headers": [
+          "Content-Range"
+        ],
         "body": {
           "encoding": "base64",
           "media_type": "application/octet-stream"
@@ -20570,6 +20634,7 @@
           "path",
           "query",
           "idempotency_key",
+          "headers",
           "body_base64"
         ]
       }
@@ -22066,7 +22131,8 @@
         },
         "result": {
           "encoding": "base64",
-          "media_type": "*/*"
+          "media_type": "*/*",
+          "max_bytes": 16777216
         },
         "arguments": [
           "path",

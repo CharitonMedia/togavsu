@@ -551,15 +551,29 @@ func fixedSite(path, fn string) bool {
 		// the row lock uses 0/1 for persistent completion and two required settings.
 		return fn == "newSetupCode" || fn == "matchesSetupCode" || fn == "lockSetupCode" || fn == "setupWithCode"
 	case strings.HasSuffix(slash, "internal/core/backups.go"):
-		// Private file modes for the passphrase and uploaded archives, a page size of at
-		// least one, a positive retention, the TCP port range, the length of an upload
-		// token and subtle.ConstantTimeCompare's 1 for equal. None is a firm setting; the
-		// firm's backup tunables are backups.* settings the supervisor reads.
+		// Private passphrase file mode, range offsets, positive page size and
+		// retention, TCP port bounds, and the constant-time comparison result.
 		switch fn {
-		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "supervisor":
+		case "syncPassphrase", "page", "download", "apply", "createRestore", "supervisor":
 			return true
 		}
 		return false
+	case strings.HasSuffix(slash, "internal/core/backup_upload.go"):
+		// Private files and the byte counts and zero offset in Content-Range.
+		switch fn {
+		case "upload", "receiveWhole", "writeChunk", "saveUploadFile":
+			return true
+		}
+		return false
+	case strings.HasSuffix(slash, "internal/core/backup_legacy_copy.go"):
+		// The private copy folder and the decimal Content-Length.
+		return fn == "keepLegacyCopy" || fn == "serveCopyRange"
+	case strings.HasSuffix(slash, "internal/core/byte_range.go"):
+		// Header capture groups and zero-based byte offsets.
+		return fn == "parseByteRange" || fn == "within" || fn == "parseContentRange"
+	case strings.HasSuffix(slash, "internal/core/mcp_transfer.go"):
+		// Response recorder initialization, byte offsets, and the JSON opening brace.
+		return fn == "WriteHeader" || fn == "Write" || fn == "incomplete" || fn == "rpcBinaryReply"
 	case strings.HasSuffix(slash, "internal/core/updates.go"):
 		// The RFC 9562 UUIDv7 layout: a 48-bit millisecond time, the version and variant
 		// bits, and the 8-4-4-4-12 hex grouping.
