@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -239,6 +241,17 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 		b.saveUploadNotes(context.WithoutCancel(ctx), p, pending)
 		// A part saved before the rollback gets its row now, under the lock.
 		b.recoverReceived(context.WithoutCancel(ctx), touched)
+		if key != "" && chunk.Token == "" && touched != "" {
+			// This request made the upload's token, and the caller never
+			// got it, so a retry with the key starts a new upload. Its bytes
+			// go now, so the retry has room for its own copy. Closing the
+			// staged body first frees the space as the names are removed.
+			_ = in.Close()
+			if uploadRolledBack != nil {
+				uploadRolledBack(touched)
+			}
+			b.discardStranded(context.WithoutCancel(ctx), p, key, touched)
+		}
 		writeErr(w, err)
 		return
 	}
@@ -308,6 +321,101 @@ func (b *backups) replayUpload(w http.ResponseWriter, r *http.Request, chunk upl
 // uploadReplaying, when a test sets it, runs when a keyed request will replay a
 // stored answer, before it reads the body.
 var uploadReplaying func(ctx context.Context)
+
+// uploadRolledBack, when a test sets it, gets the token a keyed request made
+// for a new upload whose transaction failed, before its files are removed.
+var uploadRolledBack func(token string)
+
+// discardStranded removes the files of a new upload that a keyed request made
+// when the transaction that would store the request's answer failed. Nobody
+// else holds the token, since only that answer would have named it.
+//
+// The removal waits for the key's lock. The transaction that would store the
+// answer holds that lock until it ends on the server, even when its commit
+// reply was lost, so once the lock is taken the stored answer is final. If an
+// answer names the token, it committed and the files stay. Under the upload's
+// lock, rows for parts on disk are written first, as cleanup does, and the
+// files go once those rows have committed. The sidecar goes last.
+//
+// If any step fails, the rest is logged and left: the hourly cleanup
+// (sweepIdleUpload, and sweepIncoming for a staged body) finds the upload by
+// its sidecar and removes it once idle.
+func (b *backups) discardStranded(ctx context.Context, p domain.Principal, key, token string) {
+	const op = "createBackupUpload"
+	base := filepath.Join(b.uploads, token)
+	// A pass that writes a part's row keeps the files until that row has
+	// committed, so a second pass removes them.
+	for range []struct{}{{}, {}} {
+		wrote := false
+		err := audit.WithTx(ctx, b.app.Pool, func(ctx context.Context) error {
+			tx := audit.Tx(ctx, b.app.Pool)
+			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, idemLockName(p, op, key)); err != nil {
+				return err
+			}
+			var stored string
+			err := tx.QueryRowContext(ctx, `SELECT response FROM core_idempotency WHERE actor = $1 AND operation = $2 AND idem_key = $3`,
+				idempotencyActor(p), op, key).Scan(&stored)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+			case err != nil:
+				return err
+			default:
+				var answer backupUploadReply
+				if err := json.Unmarshal([]byte(stored), &answer); err != nil {
+					return err
+				}
+				if answer.Token == token {
+					return nil // The answer committed after all; its upload stays.
+				}
+			}
+			locked, err := b.tryUploadLock(ctx, token)
+			if err != nil {
+				return err
+			}
+			if !locked {
+				return errors.New("the upload is busy")
+			}
+			meta, err := readChunkMeta(base + ".part.json")
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if wrote, err = b.auditReceived(ctx, &meta); err != nil || wrote {
+				return err
+			}
+			return removeUploadFiles(base)
+		})
+		if err != nil {
+			var path *os.PathError
+			if errors.As(err, &path) {
+				err = path.Err // Keep the upload token out of the log.
+			}
+			log.Printf("backups: a keyed upload whose answer was not stored kept its bytes; cleanup removes them once idle: %v", err)
+			return
+		}
+		if !wrote {
+			return
+		}
+	}
+}
+
+// removeUploadFiles removes every file an upload can have under base, the
+// sidecar last. It stops at the first file it cannot remove, so the sidecar
+// stays for cleanup to find.
+func removeUploadFiles(base string) error {
+	names := []string{base + publishingArchiveSuffix, base + uploadedArchiveSuffix, base + ".id", base + ".id.tmp", base + ".part", base + ".part.json.tmp"}
+	for _, name := range names {
+		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if err := syncUploadDir(filepath.Dir(base)); err != nil {
+		return err
+	}
+	if err := os.Remove(base + ".part.json"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncUploadDir(filepath.Dir(base))
+}
 
 // A whole upload without a key can stream directly to its part, as the
 // restore form does. The only copy on disk becomes the published archive.

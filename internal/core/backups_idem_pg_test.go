@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -243,5 +245,220 @@ func TestBackupUploadKeyedReplayStagesNothing(t *testing.T) {
 	}
 	if after, _ := os.ReadDir(app.backups.uploads); len(after) != len(before) {
 		t.Fatalf("uploads folder went from %d to %d entries after a refusal", len(before), len(after))
+	}
+}
+
+// A keyed first part or whole upload whose answer fails to commit made a token
+// the caller never got. Its bytes are removed before the error is answered, so
+// the uploads folder holds nothing extra and a retry with the same key has room
+// for its own copy. The rows for its received part still commit. Bytes whose
+// token a stored answer names are kept.
+func TestBackupUploadKeyedRollbackRemovesItsBytes(t *testing.T) {
+	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
+	supSrv := httptest.NewServer(sup.handler(t))
+	defer supSrv.Close()
+	app, dsn, _, bot := backupBot(t, supSrv.URL)
+	super, err := db.OpenPostgres(dsn, "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer super.Close()
+	ctx := context.Background()
+	uploads := app.backups.uploads
+	if err := os.MkdirAll(uploads, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := super.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The answer's insert fails at commit, after the work has saved its bytes.
+	// An answer marked stored-elsewhere stands in for one that did commit.
+	exec(`CREATE FUNCTION test_fail_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.operation = 'createBackupUpload' AND NEW.request_hash <> 'stored-elsewhere' THEN
+			RAISE EXCEPTION 'synthetic late failure'; END IF; RETURN NEW; END $$`)
+	defer exec(`DROP FUNCTION test_fail_receipt()`)
+	failing := func(send func() testkit.Resp) testkit.Resp {
+		t.Helper()
+		exec(`CREATE CONSTRAINT TRIGGER test_fail_receipt AFTER INSERT ON core_idempotency DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_fail_receipt()`)
+		defer exec(`DROP TRIGGER test_fail_receipt ON core_idempotency`)
+		return send()
+	}
+	listing := func() []string {
+		t.Helper()
+		entries, err := os.ReadDir(uploads)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		return names
+	}
+	under := func(token string) []string {
+		t.Helper()
+		names, err := filepath.Glob(filepath.Join(uploads, token+"*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	received := func(auditID string) int {
+		t.Helper()
+		var n int
+		if err := super.QueryRowContext(ctx, `SELECT count(*) FROM audit_log WHERE entity = 'backup_upload' AND field = 'received' AND entity_id = $1`, auditID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	type stranded struct {
+		token, auditID string
+		files          []string
+	}
+	var got []stranded
+	var storeAnswer func(token string)
+	uploadRolledBack = func(token string) {
+		meta, err := readChunkMeta(filepath.Join(uploads, token+".part.json"))
+		if err != nil {
+			t.Errorf("stranded upload's sidecar: %v", err)
+		}
+		got = append(got, stranded{token, meta.AuditID, under(token)})
+		if storeAnswer != nil {
+			storeAnswer(token)
+		}
+	}
+	t.Cleanup(func() { uploadRolledBack = nil })
+	// added is what the uploads folder holds now that it did not hold before.
+	added := func(before []string) []string {
+		t.Helper()
+		was := map[string]bool{}
+		for _, name := range before {
+			was[name] = true
+		}
+		var out []string
+		for _, name := range listing() {
+			if !was[name] {
+				out = append(out, name)
+			}
+		}
+		return out
+	}
+	holds := func(files []string, suffix string) bool {
+		for _, name := range files {
+			if strings.HasSuffix(name, suffix) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// A keyed first part of a ranged upload.
+	firstPart := func() testkit.Resp {
+		return bot.kit().Raw("POST", "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000cc", []byte("abc"),
+			"Content-Type", "application/octet-stream", "Content-Range", "bytes 0-2/6", "Idempotency-Key", "rollback-first-part")
+	}
+	before := listing()
+	if r := failing(firstPart); r.Code < http.StatusInternalServerError {
+		t.Fatalf("first part whose answer failed to commit: %d %s", r.Code, r.Body)
+	}
+	if len(got) != len("x") || !holds(got[0].files, ".part") {
+		t.Fatalf("the failed first part saved no bytes under its token: %+v", got)
+	}
+	part := got[0]
+	if left := under(part.token); len(left) > 0 {
+		t.Fatalf("bytes left under the stranded token: %v", left)
+	}
+	if extra := added(before); len(extra) > 0 {
+		t.Fatalf("uploads folder holds more after the failure: %v", extra)
+	}
+	if n := received(part.auditID); n != len("x") {
+		t.Fatalf("the removed part has %d received rows", n)
+	}
+	retry := firstPart()
+	if retry.Code != http.StatusCreated || retry.JSON["complete"] != false {
+		t.Fatalf("first part retry: %d %s", retry.Code, retry.Body)
+	}
+	token := str(t, retry.JSON, "upload_token")
+	if token == part.token {
+		t.Fatal("the retry got the token the failed request never answered with")
+	}
+	if extra := added(before); len(extra) != len("xx") || !holds(extra, token+".part") || !holds(extra, token+".part.json") {
+		t.Fatalf("uploads folder after the retry: %v", extra)
+	}
+	if parts, _ := filepath.Glob(filepath.Join(uploads, "*.part")); len(parts) != len("x") {
+		t.Fatalf("parts on disk after the retry: %v", parts)
+	}
+	if data, err := os.ReadFile(filepath.Join(uploads, token+".part")); err != nil || string(data) != "abc" {
+		t.Fatalf("retried part: %q, %v", data, err)
+	}
+
+	// A keyed whole upload. Its archive was published under the interim name
+	// before the answer failed to commit.
+	body := []byte("a whole archive whose answer failed to commit")
+	whole := func(key string) func() testkit.Resp {
+		return func() testkit.Resp {
+			return bot.kit().Raw("POST", "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000dd", body,
+				"Content-Type", "application/octet-stream", "Idempotency-Key", key)
+		}
+	}
+	before = listing()
+	if r := failing(whole("rollback-whole")); r.Code < http.StatusInternalServerError {
+		t.Fatalf("whole upload whose answer failed to commit: %d %s", r.Code, r.Body)
+	}
+	if len(got) != len("xx") || !holds(got[1].files, publishingArchiveSuffix) {
+		t.Fatalf("the failed whole upload published nothing under its token: %+v", got)
+	}
+	archive := got[1]
+	if left := under(archive.token); len(left) > 0 {
+		t.Fatalf("bytes left under the stranded token: %v", left)
+	}
+	if extra := added(before); len(extra) > 0 {
+		t.Fatalf("uploads folder holds more after the failure: %v", extra)
+	}
+	if n := received(archive.auditID); n != len("x") {
+		t.Fatalf("the removed archive has %d received rows", n)
+	}
+	again := whole("rollback-whole")()
+	if again.Code != http.StatusCreated || again.JSON["complete"] != true {
+		t.Fatalf("whole upload retry: %d %s", again.Code, again.Body)
+	}
+	token = str(t, again.JSON, "upload_token")
+	for _, name := range added(before) {
+		if !strings.HasPrefix(name, token) {
+			t.Fatalf("uploads folder after the retry holds %s, not under the retry's token", name)
+		}
+	}
+	archives, _ := filepath.Glob(filepath.Join(uploads, "*.tgbk"))
+	if len(archives) != len("x") || archives[0] != filepath.Join(uploads, token+uploadedArchiveSuffix) {
+		t.Fatalf("archives after the retry: %v", archives)
+	}
+	if data, err := os.ReadFile(archives[0]); err != nil || !bytes.Equal(data, body) {
+		t.Fatalf("retried archive: %q, %v", data, err)
+	}
+
+	// An answer that names the token committed after all, as when only the
+	// commit's reply was lost: the bytes stay.
+	var actor string
+	if err := super.QueryRowContext(ctx, `SELECT actor FROM core_idempotency WHERE idem_key = 'rollback-whole'`).Scan(&actor); err != nil {
+		t.Fatal(err)
+	}
+	storeAnswer = func(token string) {
+		// The hook runs on the server's goroutine, so it reports with Error.
+		if _, err := super.ExecContext(ctx, `INSERT INTO core_idempotency (actor, operation, idem_key, request_hash, status, response, created_at) VALUES ($1, 'createBackupUpload', 'rollback-stored', 'stored-elsewhere', 201, $2, $3)`,
+			actor, `{"upload_token":"`+token+`"}`, time.Now().UnixMicro()); err != nil {
+			t.Error(err)
+		}
+	}
+	if r := failing(whole("rollback-stored")); r.Code < http.StatusInternalServerError {
+		t.Fatalf("whole upload whose answer failed to commit: %d %s", r.Code, r.Body)
+	}
+	if len(got) != len("xxx") {
+		t.Fatalf("stranded uploads: %+v", got)
+	}
+	if kept := under(got[2].token); !reflect.DeepEqual(kept, got[2].files) || !holds(kept, publishingArchiveSuffix) {
+		t.Fatalf("bytes a stored answer names: had %v, kept %v", got[2].files, kept)
 	}
 }
