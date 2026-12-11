@@ -87,7 +87,7 @@ jobs:
           release=$(readlink -f "$HOME/.codex/packages/standalone/current")
           codex_bin="$release/bin/codex"
           bwrap_bin="$release/codex-resources/bwrap"
-          test -x "$codex_bin" && test -x "$bwrap_bin" || { echo "Codex is not installed on this runner"; exit 1; }
+          if [ ! -x "$codex_bin" ] || [ ! -x "$bwrap_bin" ]; then echo "Codex is not installed on this runner"; exit 1; fi
           # The Codex permission profile that keeps the reviewer's commands inside the
           # workspace must be the reviewed copy in docs/build/runner-guard, and no MCP
           # server may be switched on. Either check failing stops the job.
