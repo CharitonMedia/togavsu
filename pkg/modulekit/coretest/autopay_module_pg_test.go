@@ -455,6 +455,47 @@ func TestAutopayModuleStaysWithItsModule(t *testing.T) {
 	}
 }
 
+// TestAutopayModulePushCantSendAnotherModulesCall: an occurrence event can be the first
+// word of a schedule_invoice answer that never reached the core, so the core sends that
+// call again before it answers the event. A second module that pushes an occurrence naming
+// the first module's autopay and invoice, while the first module's schedule call for that
+// invoice waits, must not get that call sent: the first module gets no call, the call
+// stays waiting, no charge is recorded and the push is refused. The first module's own
+// retry then schedules the invoice once.
+func TestAutopayModulePushCantSendAnotherModulesCall(t *testing.T) {
+	c, first := planModuleFixture(t)
+	autopay := moduleAutopay(t, c, first, "synthetic-module-charge-cross")
+	first.SetUnavailable("schedule_invoice", true)
+	invoice, _ := sendModuleInvoice(t, c, 10)
+	waiting := scheduleCalls(first, "schedule_invoice")
+	if len(waiting) == 0 || len(first.ScheduledInvoices()) != 0 || c.Count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id = $1 AND status = 'waiting'`, invoice) != 1 {
+		t.Fatal("no waiting schedule call for the invoice")
+	}
+	first.SetUnavailable("schedule_invoice", false)
+	second := installPlanProcessor(t, c, "synthetic-plans-two")
+
+	calls := len(first.Calls())
+	autopayPush(t, second, http.StatusForbidden, true, autopay, invoice, "synthetic-second-scheduled", time.Now().UTC().Format(time.DateOnly), "synthetic-second-tx", 100)
+	if len(first.Calls()) != calls || len(first.ScheduledInvoices()) != 0 || len(second.Calls()) != 0 {
+		t.Fatalf("another module's push sent a call: first %d calls after %d, %d scheduled; second %d", len(first.Calls()), calls, len(first.ScheduledInvoices()), len(second.Calls()))
+	}
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id = $1 AND status = 'waiting' AND request_id = $2`, invoice, waiting[0].RequestID) != 1 ||
+		c.Count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id = $1`, invoice) != 0 ||
+		c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'synthetic-second-tx'`) != 0 {
+		t.Fatal("another module's push changed the first module's call, charges or payments")
+	}
+
+	// The first module's own retry sends its call with its request_id and records the charge.
+	c.PollAutopay()
+	held := first.ScheduledInvoices()
+	if len(held) != 1 || held[0].InvoiceID != invoice || callsWith(first, "schedule_invoice", waiting[0].RequestID) != len(scheduleCalls(first, "schedule_invoice")) {
+		t.Fatalf("the first module's retry: %+v", held)
+	}
+	if ch := autopayCharge(t, c, autopay, invoice); ch == nil || ch["status"] != "scheduled" || ch["scheduled_id"] != held[0].ID {
+		t.Fatalf("charge after the retry: %v", ch)
+	}
+}
+
 // TestAutopayModuleWalls: only the client in their own session can tick the box, walls
 // apply to reads and the checked action, and a module without the setup can't push.
 func TestAutopayModuleWalls(t *testing.T) {

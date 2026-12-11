@@ -552,12 +552,16 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	aside := false
 	var out Payment
 	err = s.write(ctx, dp, func(t *txn) error {
+		// Another core process on the database can take the same grant's calls at once; the
+		// initialization's row lock orders them (lockProcessorInit).
 		if grant.Checkout != nil {
 			// The checkout can be denied between the grant check above and this write; read
-			// it again under a lock so a denial that lands first wins.
+			// it again under the lock so a denial that lands first wins.
 			if err := s.lockedCheckoutOpen(t, grant.ID); err != nil {
 				return err
 			}
+		} else if err := s.lockProcessorInit(t, grant.ID); err != nil {
+			return err
 		}
 		if prior, err := s.payment(t.ctx, grant.PaymentID); err == nil {
 			if prior.Status != row.Status || prior.Method != row.Method || prior.ReferenceNumber != row.ReferenceNumber {
@@ -659,6 +663,14 @@ func (s *Service) UpdateProcessorPaymentStatus(ctx context.Context, p domain.Pri
 	aside := false
 	var out Payment
 	err = s.write(ctx, dp, func(t *txn) error {
+		// Two core processes on one database (an update runs the old and the new core
+		// together) can each take a callback for this payment. The initialization's row
+		// lock, the one CreateProcessorPayment takes, makes the second wait for the first
+		// to commit; updatePaymentStatusIn then reads the payment again under the lock and
+		// completes it only while it is still pending, so its trust deposit posts once.
+		if err := s.lockProcessorInit(t, grant.ID); err != nil {
+			return err
+		}
 		var changed bool
 		var err error
 		if out, changed, err = s.updatePaymentStatusIn(t, dp, id, status); err != nil {
