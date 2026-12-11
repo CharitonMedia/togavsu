@@ -476,8 +476,13 @@ func (f *LawPay) GetScheduled(_ context.Context, id string) (adapters.Recurring,
 }
 
 // CancelScheduled cancels a charge made by ScheduleFromCharge before it runs.
+// "cancel_network" fails only the next CancelScheduled, as if 8am never saw it.
 func (f *LawPay) CancelScheduled(_ context.Context, id, key string) (adapters.Recurring, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.take("cancel_network") != "" {
+		f.count("CancelScheduled")
+		return adapters.Recurring{}, ErrNetwork
+	}
 	return f.cancel("CancelScheduled", id, key)
 }

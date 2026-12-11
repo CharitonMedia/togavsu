@@ -459,29 +459,81 @@ func (s *Service) cancelCharge(ctx context.Context, c AutopayCharge, reason stri
 	if processorOf(c.Processor) != BuiltinLawPay {
 		return s.cancelOnModuleCharge(ctx, c, reason)
 	}
+	return s.cancelOnLawPayCharge(ctx, c, reason)
+}
+
+// cancelOnLawPayCharge asks LawPay to cancel a scheduled charge. The cancel is stored as a
+// waiting cancel_scheduled call (module lawpay) before it is sent, as a module's is, so
+// one that gets no clear answer is sent again with the same idempotency key by the next
+// sync, the minute tick's retry and a stop, until LawPay confirms it; the charge stays
+// scheduled meanwhile and the poll still records anything LawPay charges. A cancel LawPay
+// clearly refuses, or one still unclear when the charge's date comes (LawPay may be
+// running it), is answered, the charge is marked cancel_unknown for staff to check, which
+// holds its invoice until they mark it checked, and the responsible attorney is emailed to
+// check LawPay. A cancel_scheduled call whose charge is no longer scheduled with the same
+// id is abandoned (retireAutopayCalls).
+func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, reason string) error {
+	ctx = audit.Detach(ctx)
+	if _, err := s.retireAutopayCalls(ctx, c.InvoiceID); err != nil {
+		return err
+	}
+	call, err := s.waitingCall(ctx, `operation = 'cancel_scheduled' AND charge_id = $1`, c.ID)
+	if err != nil {
+		return err
+	}
+	if call == nil {
+		call = &autopayCall{Module: BuiltinLawPay, Operation: opCancelScheduled, AutopayID: c.AutopayID, InvoiceID: c.InvoiceID, ChargeID: c.ID,
+			AmountCents: c.AmountCents, ScheduledFor: c.ScheduledFor, State: cancelCallState(c)}
+		if err := s.insertCall(ctx, call); err != nil {
+			return err
+		}
+	}
 	g, _, err := s.autopayGateway(ctx)
 	if err != nil {
 		return err
 	}
-	if _, err := g.CancelScheduled(ctx, c.ScheduledID, autopayKeyFor("cancel", c.ScheduledID)); err != nil {
-		rec, gerr := g.GetScheduled(ctx, c.ScheduledID)
-		if gerr != nil || rec.Status != adapters.RecurringCancelled {
-			s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" could not be cancelled: "+err.Error(), "", "")
-			return err
+	if _, err = g.CancelScheduled(ctx, c.ScheduledID, autopayKeyFor("cancel", c.ScheduledID)); err != nil {
+		if rec, gerr := g.GetScheduled(ctx, c.ScheduledID); gerr == nil && rec.Status == adapters.RecurringCancelled {
+			err = nil
 		}
 	}
-	return s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
-		row, err := s.chargeRow(t.ctx, c.ID, true)
-		if err != nil || row == nil || row.Status != AutopayChargeScheduled {
-			return err
-		}
-		before := *row
-		row.Status, row.UpdatedAt = AutopayChargeCancelled, s.now()
-		if err := s.updateCharge(t.ctx, *row); err != nil {
-			return err
-		}
-		return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), reason)
-	})
+	if err == nil {
+		return s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+			if err := s.answerCall(t.ctx, call.RequestID, AutopayChargeCancelled); err != nil {
+				return err
+			}
+			row, err := s.chargeRow(t.ctx, c.ID, true)
+			if err != nil || row == nil || row.Status != AutopayChargeScheduled {
+				return err
+			}
+			before := *row
+			row.Status, row.AttentionCode, row.UpdatedAt = AutopayChargeCancelled, "", s.now()
+			if err := s.updateCharge(t.ctx, *row); err != nil {
+				return err
+			}
+			return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), reason)
+		})
+	}
+	lp, refused := lawPayRefused(err)
+	if !refused && c.ScheduledFor > s.today(ctx) {
+		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" couldn't be confirmed cancelled; Togavsu asks LawPay again on the next read: "+err.Error(), "", "")
+		return err
+	}
+	outcome := outcomeUnknown
+	if refused {
+		outcome = "refused:" + lp.Code
+	}
+	if err := s.answerCall(ctx, call.RequestID, outcome); err != nil {
+		return err
+	}
+	if err := s.setChargeAttention(ctx, c.ID, attentionCancelUnknown, "LawPay didn't confirm a cancel"); err != nil {
+		return err
+	}
+	c.AttentionCode = attentionCancelUnknown
+	msg := s.chargeAttention(ctx, c)
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+": "+msg+" LawPay said: "+err.Error(), "", "")
+	s.cancelUnknownEmail(ctx, c)
+	return &PaymentError{Message: msg, Code: "autopay_cancel_failed", HTTPStatus: http.StatusBadGateway}
 }
 
 func autopayKeyFor(parts ...string) string {
@@ -1111,6 +1163,22 @@ func (s *Service) scheduleUnknownEmail(ctx context.Context, ap InvoiceAutopay, i
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), "Check LawPay for the autopay of invoice "+inv.Number, fmt.Sprintf(
 		"Togavsu asked LawPay to schedule the autopay charge of %s for invoice %s on %s %s, set for %s, but couldn't get a clear answer before that date. LawPay may run that charge without Togavsu recording it, and Togavsu won't ask again. Check the scheduled charges in LawPay, and record any payment it made by hand.",
 		dollars(call.AmountCents), inv.Number, m.Number, m.Name, call.ScheduledFor))
+}
+
+// cancelUnknownEmail asks the responsible attorney, within the wall, to check LawPay for a
+// scheduled charge Togavsu couldn't get LawPay to confirm cancelled.
+func (s *Service) cancelUnknownEmail(ctx context.Context, c AutopayCharge) {
+	m, err := s.d.Practice.Matter(ctx, c.MatterID)
+	if err != nil || !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
+		return
+	}
+	number := string(c.InvoiceID)
+	if inv, err := s.invoice(ctx, c.InvoiceID); err == nil {
+		number = inv.Number
+	}
+	s.autopayMail(ctx, s.attorneyEmail(ctx, m), "Check LawPay for the autopay of invoice "+number, fmt.Sprintf(
+		"Togavsu asked LawPay to cancel the autopay charge of %s for invoice %s on %s %s, set for %s, but LawPay didn't confirm the cancel. LawPay may still run that charge; if it does, Togavsu records it as a trust deposit on the matter. Check the scheduled charges in LawPay, cancel or refund it there if it shouldn't run, then mark the charge as checked in Togavsu under Money > Payments > Invoice autopay.",
+		dollars(c.AmountCents), number, m.Number, m.Name, c.ScheduledFor))
 }
 
 // Dollars writes cents as the autopay screens and emails show money, such as $2,000.00.

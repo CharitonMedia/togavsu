@@ -172,6 +172,10 @@ func (s *Service) chargeAttention(ctx context.Context, c AutopayCharge) string {
 	case attentionCancelNotFound:
 		parts = append(parts, "The payment module didn't know this charge when asked to cancel it. Check it with the payment module, then mark it as checked.")
 	case attentionCancelUnknown:
+		if processorOf(c.Processor) == BuiltinLawPay {
+			parts = append(parts, "LawPay didn't confirm a cancel of this charge, so it may still run. Togavsu records the charge if LawPay reports it paid. Check it in LawPay, then mark it as checked.")
+			break
+		}
 		parts = append(parts, "The payment module couldn't say whether this charge ran when asked to cancel it. Togavsu records the charge if the module reports it. Check it with the payment module, then mark it as checked.")
 	}
 	return strings.Join(parts, " ")
@@ -532,18 +536,16 @@ func scanIDs(rows *sql.Rows) ([]domain.ID, error) {
 	return ids, rows.Err()
 }
 
-// cancelWaiting reports whether a cancel of the charge got no answer yet. That cancel is
-// finished before anything else happens to the charge, since the module may have done it.
+// cancelWaiting reports whether a cancel of the charge got no answer yet, from a module or
+// LawPay. That cancel is finished before anything else happens to the charge, since the
+// processor may have done it.
 func (s *Service) cancelWaiting(ctx context.Context, c AutopayCharge) (bool, error) {
-	if processorOf(c.Processor) == BuiltinLawPay {
-		return false, nil
-	}
 	call, err := s.waitingCall(ctx, `operation = 'cancel_scheduled' AND charge_id = $1`, c.ID)
 	return call != nil, err
 }
 
 // retryModuleCalls sends again every stored call that got no clear answer, to a module or
-// a LawPay schedule, with its own request_id. The minute tick runs it with the LawPay
+// a LawPay schedule or cancel, with its own request_id. The minute tick runs it with the LawPay
 // poll.
 func (s *Service) retryModuleCalls(ctx context.Context) error {
 	if !s.autopayOn() {

@@ -78,7 +78,8 @@ func NewLawPay() *LawPay {
 // CreateRecurring, the updates, the cancels and ScheduleFromCharge) takes effect at 8am,
 // then the answer is lost and the caller gets ErrNetwork. A repeat with the same
 // idempotency key then gets the first answer. "list_network" fails only the next
-// ListOccurrences, as if 8am never saw it.
+// ListOccurrences and "cancel_network" only the next CancelScheduled, as if 8am never
+// saw it.
 func (f *LawPay) Script(outcomes ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

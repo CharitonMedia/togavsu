@@ -903,3 +903,86 @@ func TestAutopayLawPayScheduleLostThenPaid(t *testing.T) {
 		t.Fatalf("the paid invoice was charged: %+v", occ)
 	}
 }
+
+// lawPayCancels counts the stored LawPay cancel calls for the invoice in status.
+func (r *autopayRig) lawPayCancels(invoice, status string) int {
+	return r.f.count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id=$1 AND module_id='lawpay' AND operation='cancel_scheduled' AND status=$2`, invoice, status)
+}
+
+// payByHand records a check that pays the invoice in full.
+func (r *autopayRig) payByHand(inv string) {
+	r.f.admin.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{"contact_id": r.contact, "matter_id": r.matter, "amount_cents": 75000,
+		"destination": "operating", "method": "check", "invoice_id": inv})
+}
+
+// TestAutopayLawPayCancelRetried: the invoice is paid by hand and LawPay never sees the
+// cancel. The cancel is kept as a waiting call, the charge stays scheduled, and the next
+// timed read sends the cancel again and cancels the charge before its date, so nothing
+// is charged. A cancel still unconfirmed when the charge's date comes marks the charge
+// for staff to check and emails the attorney, and isn't sent again; a cancel LawPay
+// refuses does the same at once.
+func TestAutopayLawPayCancelRetried(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	_, sid, _, _ := r.charge(t, inv)
+	r.g.Script("cancel_network")
+	r.payByHand(inv)
+	if _, _, status, _ := r.charge(t, inv); status != "scheduled" || r.lawPayCancels(inv, "waiting") != 1 {
+		t.Fatalf("after a failed cancel: charge %s, waiting cancels %d", status, r.lawPayCancels(inv, "waiting"))
+	}
+	if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringActive {
+		t.Fatalf("LawPay's charge after a failed cancel: %s", rec.Status)
+	}
+	r.poll(t)
+	if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("the next read didn't cancel LawPay's charge: %s", rec.Status)
+	}
+	if _, _, status, _ := r.charge(t, inv); status != "cancelled" || r.lawPayCancels(inv, "waiting") != 0 || r.lawPayCancels(inv, "answered") != 1 {
+		t.Fatalf("after the retry: charge %s, waiting cancels %d", status, r.lawPayCancels(inv, "waiting"))
+	}
+	payments := r.f.count(`SELECT count(*) FROM core.payments`)
+	r.reach(t, due)
+	r.poll(t)
+	if occ, _ := r.g.ListOccurrences(context.Background(), sid); len(occ) != 0 || r.f.count(`SELECT count(*) FROM core.payments`) != payments {
+		t.Fatalf("the paid invoice was charged: %+v", occ)
+	}
+
+	// A cancel still unconfirmed on the charge's date.
+	r.g.SetNow(time.Now().UTC())
+	inv2, _ := r.invoice(t, r.matter, 25, 300_00)
+	r.g.Script("cancel_network")
+	r.payByHand(inv2)
+	if r.lawPayCancels(inv2, "waiting") != 1 {
+		t.Fatal("the second failed cancel wasn't kept")
+	}
+	if _, err := r.f.app.Pool.Exec(`UPDATE core.invoice_autopay_charges SET scheduled_for = '2020-01-01' WHERE invoice_id=$1 AND status='scheduled'`, inv2); err != nil {
+		t.Fatal(err)
+	}
+	r.g.Script("cancel_network")
+	_ = r.f.app.Billing.PollAutopay(context.Background())
+	var number string
+	if err := r.f.app.Pool.QueryRow(`SELECT number FROM core.invoices WHERE id=$1`, inv2).Scan(&number); err != nil {
+		t.Fatal(err)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled' AND attention='cancel_unknown'`, inv2) != 1 ||
+		r.lawPayCancels(inv2, "waiting") != 0 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id=$1 AND operation='cancel_scheduled' AND outcome='outcome_unknown'`, inv2) != 1 {
+		t.Fatal("an unconfirmed cancel on the date wasn't marked for staff")
+	}
+	if !mailWith(r.f.smtp.to(attyEmail), "Check LawPay for the autopay of invoice "+number) || mailWith(r.f.smtp.to(apClientEmail), "Check LawPay") {
+		t.Fatal("the attorney wasn't asked to check LawPay")
+	}
+	cancels := r.g.RecurringCalls["CancelScheduled"]
+	r.poll(t)
+	if r.g.RecurringCalls["CancelScheduled"] != cancels {
+		t.Fatal("a cancel marked for staff was sent again")
+	}
+
+	// A cancel LawPay refuses.
+	inv3, _ := r.invoice(t, r.matter, 25, 300_00)
+	r.g.Script("invalid")
+	r.payByHand(inv3)
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled' AND attention='cancel_unknown'`, inv3) != 1 ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id=$1 AND operation='cancel_scheduled' AND outcome LIKE 'refused:%'`, inv3) != 1 {
+		t.Fatal("a refused cancel wasn't marked for staff")
+	}
+}
