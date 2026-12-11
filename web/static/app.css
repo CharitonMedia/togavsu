@@ -528,6 +528,11 @@ body.popout-open{overflow:hidden}
 .matter-pick{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:100%;min-width:0}
 .matter-pick-q{flex:1 1 16rem;max-width:100%;min-width:0}
 .matter-pick-status:empty{display:none}
+/* While a lookup is on its way the status line shows a small spinner before "Searching
+   matters."; with reduced motion it stays still. */
+.matter-pick-status.is-busy::before{content:"";display:inline-block;width:.85em;height:.85em;margin-right:6px;vertical-align:-.1em;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:matter-pick-spin .8s linear infinite}
+@keyframes matter-pick-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.matter-pick-status.is-busy::before{animation:none}}
 .popout-form .matter-pick,.timer-card .matter-pick{display:flex;width:100%}
 .popout-foot{display:flex;justify-content:flex-end;gap:8px;margin:12px 0 0}
 .popout-note{margin-top:14px}

@@ -7,7 +7,8 @@
 // changed nor a failed lookup leaves a match that Enter can pick, and an Enter waiting
 // for a lookup never replaces a matter the user has since picked by hand. Two pickers
 // that share a list id (the Log time form and the Quick create popout) each use only
-// their list.
+// their list. Changing the search text takes the old matches off the list at once,
+// keeping the matter chosen, and a loading indicator shows until the answer comes.
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -174,6 +175,21 @@ const formF = body.appendChild(new El("form"));
 const pickF = idPicker("/broken/lookup", "m-f1", "2026-0301 · Inline");
 formF.appendChild(pickF.wrap);
 
+// A select picker whose lookups answer only when the test says, for the checks on old
+// matches leaving at once, the loading indicator and replies that come out of order.
+const wrapH = body.appendChild(new El("span"));
+wrapH.className = "matter-pick";
+wrapH.setAttribute("data-matter-lookup", "/slow/lookup");
+const selH = wrapH.appendChild(new El("select"));
+selH.setAttribute("id", "running-timer-matter");
+selH.setAttribute("name", "matter_id");
+selH.appendChild(opt("", "Select matter", true));
+selH.appendChild(opt("m-h1", "2026-0501 · Running"));
+selH.appendChild(opt("m-h2", "2026-0502 · Other"));
+let changesH = 0;
+selH.addEventListener("change", () => { changesH++; });
+const slow = {};
+
 const asked = [];
 const timers = [];
 const ctx = {
@@ -185,6 +201,15 @@ const ctx = {
   fetch: (url, opts) => {
     asked.push({ url, opts });
     if (url.indexOf("/broken/") === 0 || url.indexOf("q=down") >= 0) return Promise.resolve({ ok: false, status: 503 });
+    if (url.indexOf("/slow/") === 0) {
+      const q = decodeURIComponent(url.split("q=")[1]);
+      return new Promise((resolve, reject) => {
+        slow[q] = {
+          answer: (data) => resolve({ ok: true, json: () => Promise.resolve({ data, more: false }) }),
+          fail: () => resolve({ ok: false, status: 503 }),
+        };
+      });
+    }
     const data = url.indexOf("q=old") >= 0
       ? [{ matter_id: "m-old", label: "2019-0042 · Old estate", client: "Avery Sample" }, { matter_id: "m-old2", label: "2018-0001 · Old trust", client: "" }]
       : url.indexOf("q=two") >= 0 ? [{ matter_id: "m-two", label: "2020-0002 · Second", client: "" }] : [];
@@ -271,7 +296,6 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
   // neither redraws the list nor picks a matter, and no change event reaches the form.
   const boxD = wrapD.querySelectorAll("input").find((e) => e.className === "matter-pick-q");
   const statusD = wrapD.querySelector(".matter-pick-status");
-  const startD = "|m-d1|m-d2";
   boxD.value = "old";
   boxD.dispatchEvent({ type: "input" });
   key(boxD, "Enter");
@@ -279,7 +303,7 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
   boxD.dispatchEvent({ type: "input" });
   await flush(); await flush();
   if (selD.value !== "" || changesD !== 0) fail("a reply for text since changed picked " + selD.value);
-  if (selD.options.map((o) => o.value).join("|") !== startD) fail("a reply for text since changed redrew the list: " + selD.options.map((o) => o.value).join("|"));
+  if (selD.options.map((o) => o.value).join("|") !== "") fail("a reply for text since changed redrew the list: " + selD.options.map((o) => o.value).join("|"));
   timers[timers.length - 1]();
   await flush(); await flush();
   if (selD.options.map((o) => o.value).join("|") !== "|m-two" || selD.value !== "" || changesD !== 0) fail("the Enter before the edit still picked: " + selD.value);
@@ -300,6 +324,7 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
   if (selD.options.map((o) => o.value).join("|") !== "|m-two|m-d1|m-d2" || selD.value !== "m-two") fail("a failed lookup didn't bring back the starting list: " + selD.options.map((o) => o.value).join("|"));
   if (selD.options.some((o) => o.hasAttribute("data-hit"))) fail("a failed lookup left matches Enter can pick");
   if (statusD.textContent !== "Search isn't working right now. Pick from the list.") fail("failure status: " + statusD.textContent);
+  if (statusD.className.split(" ").includes("is-busy") || selD.hasAttribute("aria-busy")) fail("a failed lookup left the loading indicator on");
   key(boxD, "Enter");
   if (selD.value !== "m-two" || changesD !== 1) fail("Enter after a failed lookup picked " + selD.value);
   if (boxD.parentNode !== wrapD) fail("a failed lookup on a list that isn't capped took the search box away");
@@ -315,25 +340,29 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
     s.dispatchEvent({ type: "input" });
     s.dispatchEvent({ type: "change" });
   };
+  // While a lookup is on its way the list holds only the blank choice and the matter
+  // chosen, so the pick by hand is one of those two.
+  pickByHand(selE, "m-e2");
   boxE.value = "old";
   boxE.dispatchEvent({ type: "input" });
   timers[timers.length - 1]();
   key(boxE, "Enter");
-  pickByHand(selE, "m-e2");
-  if (selE.value !== "m-e2" || changesE !== 1) fail("the pick by hand didn't take: " + selE.value);
+  pickByHand(selE, "");
+  if (selE.value !== "" || changesE !== 2) fail("the pick by hand didn't take: " + selE.value);
   await flush(); await flush();
   if (!selE.options.some((o) => o.value === "m-old" && o.hasAttribute("data-hit"))) fail("the answer after a pick by hand drew no matches");
-  if (selE.value !== "m-e2" || changesE !== 1) fail("the waiting Enter replaced the pick by hand with " + selE.value + " (" + changesE + " change events)");
+  if (selE.value !== "" || changesE !== 2) fail("the waiting Enter replaced the pick by hand with " + selE.value + " (" + changesE + " change events)");
   // The same with Enter before the wait ran, which starts the lookup at once.
+  pickByHand(selE, "m-old2");
   boxE.value = "two";
   boxE.dispatchEvent({ type: "input" });
   key(boxE, "Enter");
-  pickByHand(selE, "m-old2");
+  pickByHand(selE, "");
   await flush(); await flush();
-  if (selE.value !== "m-old2" || changesE !== 2) fail("an early Enter replaced the pick by hand with " + selE.value + " (" + changesE + " change events)");
+  if (selE.value !== "" || changesE !== 4) fail("an early Enter replaced the pick by hand with " + selE.value + " (" + changesE + " change events)");
   // A new Enter after that is a new choice, and picks the first match as always.
   key(boxE, "Enter");
-  if (selE.value !== "m-two" || changesE !== 3) fail("Enter after a pick by hand didn't pick the first match: " + selE.value);
+  if (selE.value !== "m-two" || changesE !== 5) fail("Enter after a pick by hand didn't pick the first match: " + selE.value);
 
   // The inline form's failed lookup puts its list back. The popout then opens with the
   // same list id: each picker must use only its list, and leave the other's in place.
@@ -362,6 +391,63 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
   await flush(); await flush();
   if (pickG.list.parentNode !== pickG.wrap || pickG.wrap.querySelector("input[list]") !== pickG.input) fail("the popout's failed lookup didn't bring back its list");
   if (pickF.wrap.querySelectorAll("datalist").length !== 1 || pickG.wrap.querySelectorAll("datalist").length !== 1) fail("a list moved between the pickers");
+
+  // The search text changes: the old matches leave the list at once, before the wait
+  // runs, keeping the blank choice and the matter chosen, and no change event is sent.
+  // The loading indicator shows until the answer comes, and a reply for older text that
+  // comes after a newer one changes nothing.
+  const boxH = wrapH.querySelectorAll("input").find((e) => e.className === "matter-pick-q");
+  const statusH = wrapH.querySelector(".matter-pick-status");
+  const valsH = () => selH.options.map((o) => o.value).join("|");
+  const busyH = () => statusH.className.split(" ").includes("is-busy") && selH.getAttribute("aria-busy") === "true" && statusH.textContent === "Searching matters.";
+  const idleH = () => !statusH.className.split(" ").includes("is-busy") && !selH.hasAttribute("aria-busy");
+  selH.selectedIndex = 1; // m-h1, the matter on a running timer
+  boxH.value = "old";
+  boxH.dispatchEvent({ type: "input" });
+  if (valsH() !== "|m-h1" || selH.value !== "m-h1" || changesH !== 0) fail("typing left the old list on show: " + valsH() + " (picked " + selH.value + ")");
+  if (!busyH()) fail("no loading indicator while the search waits: " + statusH.className + " " + statusH.textContent);
+  timers[timers.length - 1]();
+  if (!busyH()) fail("no loading indicator while the lookup is on its way");
+  slow.old.answer([{ matter_id: "m-old", label: "2019-0042 · Old estate", client: "" }, { matter_id: "m-old2", label: "2018-0001 · Old trust", client: "" }]);
+  await flush(); await flush();
+  if (valsH() !== "|m-h1|m-old|m-old2" || selH.value !== "m-h1") fail("the answer didn't draw its matches: " + valsH());
+  if (!idleH() || statusH.textContent !== "2 matters found.") fail("the loading indicator stayed after the answer: " + statusH.className + " " + statusH.textContent);
+  // New text clears those matches at once, keeping the pick.
+  boxH.value = "olde";
+  boxH.dispatchEvent({ type: "input" });
+  if (valsH() !== "|m-h1" || selH.value !== "m-h1" || changesH !== 0) fail("the matches of the text before stayed on show: " + valsH());
+  if (selH.options.some((o) => o.hasAttribute("data-hit"))) fail("the kept pick is marked as a match");
+  timers[timers.length - 1]();
+  // Newer text before that answer comes: the newer reply draws its matches, and the
+  // older reply, coming after, is dropped.
+  boxH.value = "two";
+  boxH.dispatchEvent({ type: "input" });
+  timers[timers.length - 1]();
+  slow.two.answer([{ matter_id: "m-two", label: "2020-0002 · Second", client: "" }]);
+  await flush(); await flush();
+  if (valsH() !== "|m-h1|m-two" || !idleH()) fail("the newer reply didn't draw: " + valsH());
+  slow.olde.answer([{ matter_id: "m-stale", label: "2017-0001 · Stale", client: "" }]);
+  await flush(); await flush();
+  if (valsH() !== "|m-h1|m-two" || selH.value !== "m-h1" || changesH !== 0 || statusH.textContent !== "1 matter found.") fail("a reply for older text was used: " + valsH() + " " + statusH.textContent);
+  // A search that a newer one replaces keeps the indicator for the newer one; clearing
+  // the box hides it and brings the starting list back with the pick.
+  boxH.value = "slow";
+  boxH.dispatchEvent({ type: "input" });
+  timers[timers.length - 1]();
+  if (!busyH()) fail("no loading indicator for a new search");
+  boxH.value = "";
+  boxH.dispatchEvent({ type: "input" });
+  if (!idleH() || statusH.textContent !== "" || valsH() !== "|m-h1|m-h2") fail("clearing the box left the indicator or the list: " + statusH.className + " " + valsH());
+  slow.slow.answer([{ matter_id: "m-late", label: "2016-0001 · Late", client: "" }]);
+  await flush(); await flush();
+  if (!idleH() || valsH() !== "|m-h1|m-h2") fail("a reply after the box was cleared was used: " + valsH());
+  // A failed lookup hides the indicator too.
+  boxH.value = "gone";
+  boxH.dispatchEvent({ type: "input" });
+  timers[timers.length - 1]();
+  slow.gone.fail();
+  await flush(); await flush();
+  if (!idleH() || statusH.textContent !== "Search isn't working right now. Pick from the list.") fail("a failed lookup left the indicator: " + statusH.className + " " + statusH.textContent);
 
   const boxes = body.querySelectorAll("input").length;
   ctx.TogavsuMatterPick.scan(doc);

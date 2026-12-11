@@ -7,6 +7,7 @@
   "use strict";
   var WAIT_MS = 250;
   var PLACEHOLDER = "Search by matter number, name or client";
+  var SEARCHING = "Searching matters.";
 
   function option(value, text, selected) {
     var o = document.createElement("option");
@@ -98,6 +99,18 @@
     var status = document.createElement("span");
     status.className = "matter-pick-status muted";
     status.setAttribute("role", "status");
+    // busy shows a small spinner and "Searching matters." in the status line while a
+    // lookup is on its way, and marks the list busy for screen readers.
+    function busy(on) {
+      status.className = "matter-pick-status muted" + (on ? " is-busy" : "");
+      if (on) {
+        status.textContent = SEARCHING;
+        sel.setAttribute("aria-busy", "true");
+      } else {
+        if (status.textContent === SEARCHING) { status.textContent = ""; }
+        sel.removeAttribute("aria-busy");
+      }
+    }
     sel.parentNode.insertBefore(box, sel.nextSibling);
     box.parentNode.insertBefore(status, box.nextSibling);
 
@@ -143,11 +156,13 @@
         waiting = 0;
         pickWhenDone = false;
         fill(start);
+        busy(false);
         status.textContent = "";
         return;
       }
       var mine = asked;
       waiting = mine;
+      busy(true);
       var url = lookup + (lookup.indexOf("?") < 0 ? "?" : "&") + "q=" + encodeURIComponent(text);
       fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
         .then(function (r) {
@@ -155,8 +170,11 @@
           return r.json();
         })
         .then(function (body) {
+          // A reply for text the user has since changed is dropped; the newer search
+          // keeps the spinner until its reply comes.
           if (mine !== asked) { return; }
           waiting = 0;
+          busy(false);
           var rows = (body.data || []).map(function (m) {
             return { value: String(m.matter_id), text: m.label + (m.client ? " · " + m.client : "") };
           });
@@ -176,6 +194,7 @@
           if (mine !== asked) { return; }
           waiting = 0;
           pickWhenDone = false;
+          busy(false);
           if (picked.restore) {
             // The list stops at the cap, so the matter id box comes back, with the matter
             // already chosen, and the search box goes.
@@ -208,11 +227,21 @@
     box.addEventListener("input", function () {
       clearTimeout(timer);
       // The text changed, so the lookup on its way, an Enter waiting for it and the matches
-      // on show are all for the text before: none of them may pick a matter now.
+      // on show are all for the text before: none of them may pick a matter now. The old
+      // matches leave the list at once, keeping the blank choice and the matter chosen,
+      // so no one can pick a match of the text before (on a running timer that pick
+      // would move the time at once). Clearing the box brings the starting list back.
       asked++;
       waiting = 0;
       pickWhenDone = false;
-      for (var i = 0; i < sel.options.length; i++) { sel.options[i].removeAttribute("data-hit"); }
+      if (box.value.trim()) {
+        fill([]);
+        busy(true);
+      } else {
+        fill(start);
+        busy(false);
+        status.textContent = "";
+      }
       timer = setTimeout(run, WAIT_MS);
     });
     box.addEventListener("keydown", function (e) {
