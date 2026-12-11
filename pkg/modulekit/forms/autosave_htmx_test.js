@@ -142,7 +142,7 @@ async function checkScriptOrder(inlineQueueFirst) {
     upload = new EventTarget();
     open(verb, url) { this.readyState = 1; opened.push({ verb, url }); }
     setRequestHeader(key, value) { this.headers[key.toLowerCase()] = value; }
-    getResponseHeader() { return null; }
+    getResponseHeader(name) { return this.responseHeaders?.get(name) ?? null; }
     overrideMimeType() {}
     send(body) {
       requests.push({ ...opened.at(-1), body });
@@ -152,9 +152,13 @@ async function checkScriptOrder(inlineQueueFirst) {
     }
     abort() { this.readyState = 0; }
     succeed() {
+      this.respond(204, new Headers({ "X-Togavsu-Autosave": "saved" }));
+    }
+    respond(status, headers) {
       live = undefined;
       this.readyState = 4;
-      this.status = 204;
+      this.status = status;
+      this.responseHeaders = headers;
       this.dispatchEvent(new BrowserEvent("load"));
       this.dispatchEvent(new BrowserEvent("loadend"));
     }
@@ -173,6 +177,7 @@ async function checkScriptOrder(inlineQueueFirst) {
   };
   const timers = new Set();
   window.setTimeout = (fn) => { timers.add(fn); return fn; };
+  window.clearTimeout = (fn) => timers.delete(fn);
   const locks = new Map();
   const globals = {
     window, document, location, localStorage, Element, Document, HTMLFormElement,
@@ -191,10 +196,10 @@ async function checkScriptOrder(inlineQueueFirst) {
     fetch: async (url, { body, headers }) => {
       assert.equal(live, undefined, "replay waits for the live HTMX request");
       sent.push({ body, csrf: headers["X-CSRF-Token"] });
-      return { ok: true };
+      return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "saved" }) };
     },
     console: { ...console, error(message) {
-      if (!/^htmx:(afterRequest|sendAbort),/.test(message)) console.error(message);
+      if (!/^(htmx:(afterRequest|sendAbort|responseError),|Response Status Error Code 304 from \/save,)/.test(message)) console.error(message);
     } },
   };
   vm.createContext(globals);
@@ -258,6 +263,35 @@ async function checkScriptOrder(inlineQueueFirst) {
     await unrelated;
   }
   assert.equal(values.size, 0, "requests with another verb or URL never enter the autosave queue");
+
+  globals.navigator.onLine = true;
+  const errors = [];
+  form.addEventListener("htmx:beforeSwap", (event) => { event.detail.shouldSwap = false; });
+  form.addEventListener("htmx:responseError", (event) => errors.push(event.detail.xhr.status));
+  for (const reportInHTMX of [false, true]) {
+    if (reportInHTMX) window.htmx.config.responseHandling.unshift({ code: "304", error: true, swap: false });
+    name.value = reportInHTMX ? "reported by HTMX" : "reported by the queue";
+    const request = window.htmx.ajax("POST", "/save", { source: form });
+    await new Promise(setImmediate);
+    live.respond(304);
+    await request;
+    await new Promise(setImmediate);
+    assert.equal(errors.length, reportInHTMX ? 2 : 1);
+  }
+  assert.deepEqual(errors, [304, 304]);
+  const held = await window.TogavsuFormsOffline.heldDrafts();
+  assert.deepEqual(Array.from(held, ({ heldStatus }) => heldStatus), [304, 304]);
+
+  window.htmx.config.location = location;
+  name.value = "unsaved";
+  const request = window.htmx.ajax("POST", "/save", { source: form });
+  await new Promise(setImmediate);
+  live.respond(200, new Headers({ "HX-Redirect": "https://forms.example.test/sign-in" }));
+  await request;
+  await window.TogavsuFormsOffline.flush();
+  assert.equal(location.href, document.baseURI, "an unacknowledged save cannot navigate away");
+  assert.ok(Array.from(values.values(), (value) => JSON.parse(value)).some(({ body, heldStatus }) =>
+    body === "name=unsaved" && !heldStatus), "the unsaved edit is still retryable");
 }
 
 async function main() {

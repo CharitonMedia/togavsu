@@ -26,7 +26,7 @@ func applyOpaqueOriginCORS(h http.Header, r *http.Request) {
 	h.Set("Access-Control-Allow-Credentials", "true")
 	h.Set("Access-Control-Allow-Headers", opaqueOriginCORSHeaders)
 	h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
-	h.Add("Access-Control-Expose-Headers", "Retry-After")
+	h.Add("Access-Control-Expose-Headers", "Retry-After, X-Togavsu-Autosave")
 	h.Add("Vary", "Origin")
 }
 

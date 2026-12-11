@@ -501,10 +501,11 @@ const OfflineQueueJS = `(function(){
     });
     return matches.length === 1 ? matches[0] : null;
   }
-  function makeEntry(url, body, headers, formId){
+  function makeEntry(url, body, headers, formId, withCredentials){
     // Reserve room for a rejection status even if storage reaches quota.
     var entry = {id:queueId(), url:saveURL(url), body:body, headers:headers||{}, at:Date.now(), heldStatus:null};
     if (formId) entry.formId = formId;
+    if (withCredentials !== undefined) entry.withCredentials = withCredentials;
     return entry;
   }
   function enqueue(url, body, headers, formId){
@@ -530,6 +531,14 @@ const OfflineQueueJS = `(function(){
       saved[name] = value;
     }
     return saved;
+  }
+  function saveResult(url, status, responseURL, redirected, getHeader){
+    if (redirected || (responseURL && saveURL(responseURL) !== saveURL(url))) return {status:0, redirected:true};
+    return {
+      status:status,
+      saved:status >= 200 && status < 300 && getHeader("X-Togavsu-Autosave") === "saved",
+      retryAfter:getHeader("Retry-After")
+    };
   }
   async function post(item, form, params){
     var invalid = {status:400};
@@ -566,14 +575,17 @@ const OfflineQueueJS = `(function(){
         method: "POST",
         headers: hdrs,
         body: body,
-        credentials: "include"
+        credentials: item.withCredentials === false ? "same-origin" : "include",
+        redirect: "manual"
       });
+      var result = saveResult(item.url, res.status, res.url, res.redirected || res.type === "opaqueredirect",
+        function(name){ return res.headers.get(name); });
       // Wait for the response to finish. A broken body cannot undo its status.
       if (res.body) {
         try { await res.arrayBuffer(); }
         catch (e) {}
       }
-      return {status:res.ok ? 204 : res.status || 0, retryAfter:res.headers && res.headers.get("Retry-After")};
+      return result;
     } catch (e) { return {status:0}; }
   }
   function rejected(status){
@@ -595,7 +607,7 @@ const OfflineQueueJS = `(function(){
     if (retry && retry.id === draftId(item.id) && retry.at > (item.retryAt || 0)) return retry;
     return {at:item.retryAt || 0, delay:item.retryDelay || 0};
   }
-  function deferRetry(item, retryAfter){
+  async function deferRetry(item, retryAfter, form){
     var now = Date.now();
     var delay = Math.min(60000, (retryState(item).delay || 500) * 2);
     var hint = (retryAfter || "").trim();
@@ -605,12 +617,25 @@ const OfflineQueueJS = `(function(){
     retry = {id:draftId(item.id), at:now + wait, delay:delay};
     item.retryAt = retry.at;
     item.retryDelay = delay;
-    // Hold the send turn while publishing the retry time for the other tabs.
-    if (shared && !mem.has(item.id)) {
-      try { localStorage.setItem(ENTRY_PREFIX + item.id, JSON.stringify(item)); }
-      catch (e) { /* This tab still honors the delay if the write fails. */ }
+    // Keep the send turn until the retry time is shared or has passed.
+    while (shared && Date.now() < item.retryAt) {
+      var published = await withQueue(async function(){
+        if (mem.has(item.id)) {
+          await storeEntry(item, form);
+          return !mem.has(item.id);
+        }
+        try {
+          localStorage.setItem(ENTRY_PREFIX + item.id, JSON.stringify(item));
+          return true;
+        } catch (e) { return false; }
+      });
+      if (published) break;
+      var remaining = item.retryAt - Date.now();
+      if (remaining > 0) {
+        await new Promise(function(resolve){ window.setTimeout(resolve, Math.min(1000, remaining)); });
+      }
     }
-    if (navigator.onLine) wakeAfter(wait);
+    if (navigator.onLine) wakeAfter(Math.max(0, item.retryAt - Date.now()));
   }
   function notifyFailure(form, status){
     var target = form || document.body;
@@ -662,13 +687,16 @@ const OfflineQueueJS = `(function(){
       var form = useXHR ? liveForm : findForm(head, params);
       var result = useXHR ? await transmit() : await post(head, form, params);
       var status = result.status;
-      if (status !== 204 && !rejected(status)) {
-        await withQueue(function(){ deferRetry(head, result.retryAfter); });
+      if (!result.saved && !rejected(status)) {
+        await deferRetry(head, result.retryAfter, form);
         return;
       }
       retry = null;
       var completed = new Promise(function(release){
-        finished = {item:head, status:status === 204 ? 0 : status, form:form, notify:!useXHR, release:release};
+        finished = {
+          item:head, status:result.saved ? 0 : status, form:form,
+          notify:!useXHR || (status >= 300 && status < 400 && !result.reported), release:release
+        };
       });
       // Keep the send turn until other tabs can see the terminal result.
       await withQueue(finishEntry);
@@ -821,31 +849,51 @@ const OfflineQueueJS = `(function(){
     var xhr = detail.xhr;
     var send = xhr.send.bind(xhr);
     xhr.send = function(body){
-      var entry = makeEntry(path, body, replayHeaders(request.headers), request._togavsuFormId);
+      var entry = makeEntry(path, body, replayHeaders(request.headers), request._togavsuFormId, !!xhr.withCredentials);
       if (typeof body !== "string" || !isWholeForm(entry)) return send(body);
       var started = false;
       function transmit(){
         return new Promise(function(resolve){
           if (xhr.readyState !== 1) { resolve({status:0}); return; }
           var response;
+          var reported = false;
+          function responseError(e){
+            if (e.detail && e.detail.xhr === xhr) reported = true;
+          }
+          function beforeOnLoad(e){
+            if (!e.detail || e.detail.xhr !== xhr) return;
+            captureStatus();
+            // Navigation can discard a draft that only lives in this tab.
+            if (response && (response.redirected || (!response.saved && xhr.status >= 200 && xhr.status < 300))) {
+              e.preventDefault();
+            }
+          }
+          function cleanup(){
+            request.elt.removeEventListener("htmx:responseError", responseError, true);
+            request.elt.removeEventListener("htmx:beforeOnLoad", beforeOnLoad, true);
+            xhr.removeEventListener("readystatechange", captureStatus);
+            xhr.removeEventListener("loadend", loadEnd);
+          }
           function captureStatus(){
             if (response || xhr.readyState < 2 || !xhr.status) return;
-            response = {
-              status:xhr.status >= 200 && xhr.status < 300 ? 204 : xhr.status,
-              retryAfter:xhr.getResponseHeader("Retry-After")
-            };
+            response = saveResult(entry.url, xhr.status, xhr.responseURL, false,
+              function(name){ return xhr.getResponseHeader(name); });
+          }
+          function loadEnd(){
+            cleanup();
+            captureStatus();
+            if (response) response.reported = reported;
+            resolve(response || {status:0});
           }
           started = true;
           // XHR can reset its status to zero if the body fails after the headers.
+          request.elt.addEventListener("htmx:responseError", responseError, true);
+          request.elt.addEventListener("htmx:beforeOnLoad", beforeOnLoad, true);
           xhr.addEventListener("readystatechange", captureStatus);
-          xhr.addEventListener("loadend", function(){
-            xhr.removeEventListener("readystatechange", captureStatus);
-            captureStatus();
-            resolve(response || {status:0});
-          }, {once:true});
+          xhr.addEventListener("loadend", loadEnd);
           try { send(body); }
           catch (err) {
-            xhr.removeEventListener("readystatechange", captureStatus);
+            cleanup();
             started = false;
             resolve({status:0});
           }
@@ -1029,11 +1077,13 @@ func (p AutosavePatch) Apply(dst *Answers) {
 	dst.Set(p.Field, Answer{Value: p.Value})
 }
 
+const autosaveMaxBytes = 1 << 20
+
 // DecodeAutosave reads a JSON AutosavePatch from r. Body is limited to maxBytes
 // (1 MiB when maxBytes <= 0).
 func DecodeAutosave(r io.Reader, maxBytes int64) (AutosavePatch, error) {
 	if maxBytes <= 0 {
-		maxBytes = 1 << 20
+		maxBytes = autosaveMaxBytes
 	}
 	dec := json.NewDecoder(io.LimitReader(r, maxBytes))
 	dec.UseNumber()
@@ -1054,9 +1104,10 @@ var ErrAutosaveRejected = errors.New("autosave rejected")
 
 // AutosaveHandler returns an http.Handler that decodes the whole-form autosave shape
 // (JSON or application/x-www-form-urlencoded), calls save, and answers 204 (or 200 with
-// the merged answers when ?echo=1). Origin: null gets CORS so HTMX from sandboxed /p/
-// and /m/ pages can complete. Prefer AutosaveHandlerForm when the form definition is known
-// (required for typed ParseFormAnswers and masked empty-preserve).
+// the merged answers when ?echo=1) with X-Togavsu-Autosave: saved. Origin: null gets
+// CORS so HTMX from sandboxed /p/ and /m/ pages can complete. Prefer AutosaveHandlerForm
+// when the form definition is known (required for typed ParseFormAnswers and masked
+// empty-preserve).
 func AutosaveHandler(save AutosaveFunc) http.Handler {
 	return AutosaveHandlerForm(Form{}, save)
 }
@@ -1074,8 +1125,14 @@ func AutosaveHandlerForm(form Form, save AutosaveFunc) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, autosaveMaxBytes)
 		patch, err := decodeAutosaveRequest(r, form)
 		if err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				http.Error(w, "autosave body is too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, "invalid autosave body", http.StatusBadRequest)
 			return
 		}
@@ -1089,6 +1146,7 @@ func AutosaveHandlerForm(form Form, save AutosaveFunc) http.Handler {
 			http.Error(w, "save failed", status)
 			return
 		}
+		w.Header().Set("X-Togavsu-Autosave", "saved")
 		if strings.Contains(r.URL.RawQuery, "echo=1") {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(answers)
@@ -1106,13 +1164,13 @@ func applyFormsOpaqueCORS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Credentials", "true")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-Match, If-Unmodified-Since, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, HX-Boosted, HX-History-Restore-Request, X-Togavsu-Forms-Offline")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, OPTIONS")
-	w.Header().Add("Access-Control-Expose-Headers", "Retry-After")
+	w.Header().Add("Access-Control-Expose-Headers", "Retry-After, X-Togavsu-Autosave")
 	w.Header().Add("Vary", "Origin")
 }
 
 func decodeAutosaveRequest(r *http.Request, form Form) (AutosavePatch, error) {
 	ct := r.Header.Get("Content-Type")
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return AutosavePatch{}, err
 	}

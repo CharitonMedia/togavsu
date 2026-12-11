@@ -644,9 +644,17 @@ How the pieces behave:
 - Replay always sets `X-Togavsu-Forms-Offline: 1` and keeps request headers such
   as `If-Match`, `If-Unmodified-Since`, `X-CSRF-Token` and `HX-Request`. The
   `/p/` and core-served `/m/` proxies allow the conditional headers on
-  opaque-origin preflights. The browser supplies headers such as
-  `Cookie` and `Origin` for the new request. The destination's CORS policy
-  applies to cross-origin requests.
+  opaque-origin preflights and expose `X-Togavsu-Autosave` and `Retry-After`.
+  Replay uses `same-origin` credentials when the original XHR had
+  `withCredentials` off and `include` when it was on. Drafts queued directly
+  with `enqueue` use `include`. The browser supplies headers such as `Cookie`
+  and `Origin`, and the destination's CORS policy applies.
+- Both live autosave and replay require a 2xx response with
+  `X-Togavsu-Autosave: saved` from the save URL. The handler sends this header
+  after the save callback succeeds. Replay stops at redirects, and live autosave
+  checks the final response URL. A redirect or missing acknowledgment leaves
+  the draft pending for retry. The queue stops HTMX from applying a redirected
+  response or a 2xx without the acknowledgment.
 - When exactly one form matches the save URL, response and screen, replay uses
   the first available CSRF token from the form's `hx-headers`, its hidden
   `csrf` field, `TOGAVSU_PUBLIC_CSRF`, and the saved request. The queue can
@@ -659,13 +667,16 @@ How the pieces behave:
   wait. Network failures, 5xx responses, and HTTP 408, 425, and 429 keep the
   draft at the front for automatic retry when online. The delay starts at one
   second and doubles up to 60 seconds. A longer `Retry-After` delay takes
-  precedence. Other 4xx responses and final 3xx responses move the draft to
-  the held-drafts list and fire `htmx:responseError` on the matching form when
-  present. This includes expired CSRF tokens and oversized bodies rejected by
-  the `/p/` proxy. Read held drafts
-  with `await TogavsuFormsOffline.heldDrafts()`. They keep their original data and
-  the HTTP status as `heldStatus`. `AutosaveHandlerForm` returns 400 for an
-  invalid body and 503 for a save callback error. Return or wrap
+  precedence. If storage is full, the queue keeps the send turn until it can
+  share the retry time or that time passes. Other 4xx responses and final 3xx
+  responses move the draft to the held-drafts list and fire `htmx:responseError`
+  on the matching form when present. For a live final 3xx, the queue reports
+  the error if HTMX has yet to report it. Held drafts include expired CSRF
+  tokens and requests rejected with 413 by the form handler or `/p/` proxy.
+  Read them with `await TogavsuFormsOffline.heldDrafts()`. They keep their
+  original data and the HTTP status as `heldStatus`. The autosave handler
+  returns 413 for a body over 1 MiB before it calls the save callback. It returns
+  400 for an invalid body and 503 for a save callback error. Return or wrap
   `forms.ErrAutosaveRejected` for a permanent rejection with status 422.
 - Web Locks coordinate the replay turn across tabs, with IndexedDB available
   as a fallback. When both are unavailable, each tab still sends one at a time

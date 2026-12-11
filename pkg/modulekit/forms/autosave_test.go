@@ -42,6 +42,9 @@ func TestAutosaveHandler(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("code = %d body=%s", rec.Code, rec.Body.String())
 	}
+	if got := rec.Header().Get("X-Togavsu-Autosave"); got != "saved" {
+		t.Fatalf("autosave acknowledgment = %q", got)
+	}
 	if stored.Get("name").StringValue() != "Avery" {
 		t.Fatalf("stored = %#v", stored)
 	}
@@ -51,6 +54,9 @@ func TestAutosaveHandler(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("echo code = %d", rec.Code)
+	}
+	if got := rec.Header().Get("X-Togavsu-Autosave"); got != "saved" {
+		t.Fatalf("echo acknowledgment = %q", got)
 	}
 	var got Answers
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
@@ -80,6 +86,54 @@ func TestAutosaveHandler(t *testing.T) {
 		if rec.Code != test.want {
 			t.Fatalf("save error %v: status = %d, want %d", test.err, rec.Code, test.want)
 		}
+		if got := rec.Header().Get("X-Togavsu-Autosave"); got != "" {
+			t.Fatalf("save error %v: acknowledgment = %q", test.err, got)
+		}
+	}
+}
+
+func TestAutosaveHandlerBodyLimit(t *testing.T) {
+	for _, tt := range []struct {
+		contentType string
+		prefix      string
+		extra       string
+	}{
+		{"application/x-www-form-urlencoded", "name=Avery&padding=", "&later=discarded"},
+		{"application/json", `{"field":"name","value":"Avery"}`, " "},
+	} {
+		t.Run(tt.contentType, func(t *testing.T) {
+			const limit = 1 << 20
+			padding := "x"
+			if tt.contentType == "application/json" {
+				padding = " "
+			}
+			body := tt.prefix + strings.Repeat(padding, limit-len(tt.prefix))
+			saves := 0
+			h := AutosaveHandler(func(*http.Request, AutosavePatch) (Answers, error) {
+				saves++
+				return nil, nil
+			})
+			for _, tc := range []struct {
+				body string
+				code int
+				ack  string
+			}{
+				{body + tt.extra, http.StatusRequestEntityTooLarge, ""},
+				{body, http.StatusNoContent, "saved"},
+			} {
+				req := httptest.NewRequest(http.MethodPost, "/save", strings.NewReader(tc.body))
+				req.ContentLength = -1
+				req.Header.Set("Content-Type", tt.contentType)
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				if got := rec.Header().Get("X-Togavsu-Autosave"); rec.Code != tc.code || got != tc.ack {
+					t.Errorf("body length %d: got status %d, acknowledgment %q; want %d, %q", len(tc.body), rec.Code, got, tc.code, tc.ack)
+				}
+			}
+			if saves != 1 {
+				t.Errorf("save called %d times, want 1", saves)
+			}
+		})
 	}
 }
 
@@ -241,6 +295,12 @@ func TestAutosaveHandlerOpaqueCORS(t *testing.T) {
 	}
 	if rec.Header().Get("Access-Control-Allow-Origin") != "null" {
 		t.Fatalf("ACAO = %q", rec.Header().Get("Access-Control-Allow-Origin"))
+	}
+	if got := rec.Header().Get("X-Togavsu-Autosave"); got != "" {
+		t.Fatalf("preflight acknowledgment = %q", got)
+	}
+	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "Retry-After, X-Togavsu-Autosave" {
+		t.Fatalf("exposed response headers = %q", got)
 	}
 	headers := strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers"))
 	for _, name := range []string{"x-csrf-token", "hx-request", "if-match", "if-unmodified-since"} {

@@ -24,11 +24,6 @@ if (!js.includes("var mem") && !js.includes("mem =")) {
   console.error("OfflineQueueJS must keep an in-memory queue fallback");
   process.exit(1);
 }
-if (!js.includes('credentials: "include"')) {
-  console.error("offline fetch must use credentials include for ACAO null");
-  process.exit(1);
-}
-
 const storageThrows = true;
 const localStorage = {
   getItem() {
@@ -71,7 +66,7 @@ const fetches = [];
 async function main() {
   const fetchFn = async function (url, opts) {
     fetches.push({ url, opts });
-    return { ok: true };
+    return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "saved" }) };
   };
   vm.runInNewContext(js, {
     window: windowObj,
@@ -100,6 +95,10 @@ async function main() {
   }
   if (!fetches[0].opts.headers["X-CSRF-Token"]) {
     console.error("flush must send CSRF");
+    process.exit(1);
+  }
+  if (fetches[0].opts.credentials !== "include") {
+    console.error("explicitly enqueued drafts must retain their credential policy");
     process.exit(1);
   }
   console.log("opaque-origin offline queue behavioural ok");

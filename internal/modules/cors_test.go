@@ -70,10 +70,15 @@ func TestOpaqueOriginProxyPreflight(t *testing.T) {
 }
 
 func TestPublicProxyOversizeReplayIsHeld(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available for public proxy replay check")
+	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/save" || r.Header.Get("X-Togavsu-Forms-Offline") != "1" {
 			t.Errorf("unexpected proxied replay: %s %s, offline %q", r.Method, r.URL.Path, r.Header.Get("X-Togavsu-Forms-Offline"))
 		}
+		w.Header().Set("X-Togavsu-Autosave", "saved")
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer upstream.Close()
@@ -81,7 +86,7 @@ func TestPublicProxyOversizeReplayIsHeld(t *testing.T) {
 	defer server.Close()
 
 	script := filepath.Join("..", "..", "pkg", "modulekit", "forms", "offline_queue_test.js")
-	out, err := exec.Command("node", script, "--public-proxy", server.URL).CombinedOutput()
+	out, err := exec.Command(node, script, "--public-proxy", server.URL).CombinedOutput()
 	if err != nil {
 		t.Fatalf("public proxy replay: %v\n%s", err, out)
 	}
