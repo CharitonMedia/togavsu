@@ -554,9 +554,16 @@ func (m SMTP) Send(ctx context.Context, to, subject, body string) error {
 	if err != nil {
 		return fmt.Errorf("trust: system mail is not configured (mail.smtp_timeout_seconds)")
 	}
+	// A failed read of mail.smtp_security must not become "" (auto): that could turn an
+	// explicit implicit_tls into STARTTLS or plaintext. The registry supplies the default
+	// when nothing is stored, so an error here is a real failure.
+	security, err := m.Settings.Get(ctx, "mail.smtp_security")
+	if err != nil {
+		return fmt.Errorf("trust: read mail.smtp_security: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	return smtpsend.Send(ctx, net.JoinHostPort(host, port), get("mail.smtp_security"), get("mail.smtp_starttls") != "false", auth, from, []string{to}, []byte(msg))
+	return smtpsend.Send(ctx, net.JoinHostPort(host, port), security, get("mail.smtp_starttls") != "false", auth, from, []string{to}, []byte(msg))
 }
 
 func headerSafe(s string) string {

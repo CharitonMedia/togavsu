@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"net/smtp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,9 +209,87 @@ func TestSendImplicitTLSRefusesBadCertificate(t *testing.T) {
 	}
 }
 
+// oneConn is a listener that hands out conn once, so fake.serve can answer one
+// connection that another loop accepted.
+type oneConn struct {
+	net.Listener
+	conn net.Conn
+	used atomic.Bool
+}
+
+func (l *oneConn) Accept() (net.Conn, error) {
+	if l.used.Swap(true) {
+		return nil, net.ErrClosed
+	}
+	return l.conn, nil
+}
+
 // Implicit TLS against a server that speaks plain SMTP fails; it never falls back to an
-// unencrypted dialogue.
+// unencrypted dialogue. The send dials exactly once: the server answers every
+// connection, so a second, plaintext connection would be served and counted, not left
+// waiting.
 func TestSendImplicitTLSNeverFallsBackToPlaintext(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dials atomic.Int32
+	oldDial := dialContext
+	dialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		return oldDial(ctx, network, addr)
+	}
+	t.Cleanup(func() { dialContext = oldDial })
+	got := make(chan string, 4)
+	seen := make(chan string, 256)
+	// Every connection is answered at once, each by a separate fake, and counted.
+	var accepts atomic.Int32
+	var conns sync.WaitGroup
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepts.Add(1)
+			conns.Add(1)
+			go func() {
+				defer conns.Done()
+				fake{got: got, seen: seen, auth: true}.serve(t, &oneConn{Listener: ln, conn: c})
+			}()
+		}
+	}()
+	var sawTLS bool
+	err = Send(context.Background(), ln.Addr().String(), domain.MailSecurityImplicitTLS, false, tlsOnlyAuth{&sawTLS}, "from@example.test", []string{"to@example.test"}, []byte("x"))
+	if err == nil {
+		t.Fatal("implicit TLS to a plain SMTP server succeeded")
+	}
+	if n := dials.Load(); n != 1 {
+		t.Fatalf("the send dialed %d times, want exactly 1", n)
+	}
+	ln.Close()
+	<-served
+	conns.Wait()
+	close(seen)
+	if n := accepts.Load(); n != 1 {
+		t.Fatalf("the server accepted %d connections, want exactly 1", n)
+	}
+	for c := range seen {
+		if strings.HasPrefix(c, "AUTH") || strings.HasPrefix(c, "MAIL") || strings.HasPrefix(c, "RCPT") || strings.HasPrefix(c, "DATA") {
+			t.Fatalf("the server saw %q in plaintext", c)
+		}
+	}
+	if len(got) != 0 {
+		t.Fatal("the message was delivered without TLS")
+	}
+}
+
+// A send that signs in never offers credentials on an unencrypted connection, even to
+// 127.0.0.1, where net/smtp.PlainAuth would allow it, and even with STARTTLS not
+// required. Nothing else crosses the connection either.
+func TestSendRefusesAuthWithoutTLS(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -217,19 +297,38 @@ func TestSendImplicitTLSNeverFallsBackToPlaintext(t *testing.T) {
 	defer ln.Close()
 	got := make(chan string, 1)
 	done := run(t, ln, fake{got: got, auth: true})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var sawTLS bool
-	if err := Send(ctx, ln.Addr().String(), domain.MailSecurityImplicitTLS, false, tlsOnlyAuth{&sawTLS}, "from@example.test", []string{"to@example.test"}, []byte("x")); err == nil {
-		t.Fatal("implicit TLS to a plain SMTP server succeeded")
+	auth := smtp.PlainAuth("", "user", "password", "127.0.0.1")
+	err = Send(context.Background(), ln.Addr().String(), domain.MailSecuritySTARTTLS, false, auth, "from@example.test", []string{"to@example.test"}, []byte("Subject: hi\r\n\r\nbody\r\n"))
+	if !errors.Is(err, ErrAuthWithoutTLS) {
+		t.Fatalf("err = %v, want ErrAuthWithoutTLS", err)
 	}
-	cancel()
 	for _, c := range <-done {
 		if strings.HasPrefix(c, "AUTH") || strings.HasPrefix(c, "MAIL") || strings.HasPrefix(c, "RCPT") || strings.HasPrefix(c, "DATA") {
 			t.Fatalf("the server saw %q in plaintext", c)
 		}
 	}
 	if len(got) != 0 {
-		t.Fatal("the message was delivered without TLS")
+		t.Fatal("the message was delivered")
+	}
+}
+
+// With no username and STARTTLS not required, a server without STARTTLS still gets the
+// message as a plaintext relay, with no AUTH.
+func TestSendUnauthenticatedPlaintextRelay(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	got := make(chan string, 1)
+	done := run(t, ln, fake{got: got, auth: true})
+	if err := Send(context.Background(), ln.Addr().String(), domain.MailSecuritySTARTTLS, false, nil, "from@example.test", []string{"to@example.test"}, []byte("Subject: hi\r\n\r\nrelayed\r\n")); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if b := <-got; !strings.Contains(b, "relayed") {
+		t.Fatalf("server got %q", b)
+	}
+	if cmds := <-done; has(cmds, "AUTH") || has(cmds, "STARTTLS") {
+		t.Fatalf("an unauthenticated relay sent %v", cmds)
 	}
 }

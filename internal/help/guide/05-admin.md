@@ -113,8 +113,15 @@ Every number here is a default.
 - The Activities Feed covers 30 days and shows 100 entries to a page, and notes list 25 to a page.
 
 ## Notifications and mail {#admin-notifications_mail}
-<!-- tab: notifications_mail | path: /admin?tab=notifications_mail | where: Administrative > Notifications and mail | keywords: smtp, system mail, problem report recipients, default channels -->
-Enter the SMTP server for system mail: host, port, username, password, and From address. STARTTLS is required by default. With it on, mail that can't use STARTTLS waits in the queue with an error instead of going out. A send still running after 60 seconds, the default, is cut off and tried again later. Once the email module is installed, you can send system mail through it.
+<!-- tab: notifications_mail | path: /admin?tab=notifications_mail | where: Administrative > Notifications and mail | keywords: smtp, system mail, starttls, implicit tls, port 465, mail encryption, problem report recipients, default channels -->
+Enter the SMTP server for system mail: host, port, username, password, and From address. **Mail encryption** sets how Togavsu encrypts the connection:
+- **auto**, the default: port 465 uses implicit TLS, and any other port uses STARTTLS.
+- **implicit_tls**: TLS from the first byte, on any port. If the server doesn't answer in TLS or its certificate isn't trusted, mail waits in the queue with an error. It never falls back to plain text.
+- **starttls**: a plain connection that switches to TLS with STARTTLS, even on port 465.
+
+**Require STARTTLS** is on by default and applies only when the connection uses STARTTLS. With it on, mail to a server that doesn't offer STARTTLS waits in the queue with an error instead of going out. Implicit TLS is always encrypted, so the checkbox doesn't apply there. Togavsu sends the username and password only over an encrypted connection, so a server with no encryption works only as a relay with no username, and only with the checkbox off.
+
+A send still running after 60 seconds, the default, is cut off and tried again later. Once the email module is installed, you can send system mail through it.
 
 This tab also sets the firm's default channels for each kind of notification. Trust-flag email always stays on. Problem reports go to the admins unless you name other recipients.
 

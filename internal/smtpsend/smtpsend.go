@@ -27,6 +27,14 @@ import (
 // required and the server does not offer it.
 var ErrNoSTARTTLS = errors.New("smtp: the server does not offer STARTTLS, which mail.smtp_starttls requires")
 
+// ErrAuthWithoutTLS is returned, before any credentials, address or message is sent,
+// when a send that signs in would do so on an unencrypted connection. Credentials only
+// cross an encrypted connection, even to localhost, where net/smtp.PlainAuth would allow
+// plaintext. A send with no username (auth nil) may still relay in plaintext when
+// mail.smtp_starttls is off. The text keeps net/smtp.PlainAuth's "unencrypted
+// connection", which the setup docs name.
+var ErrAuthWithoutTLS = errors.New("smtp: unencrypted connection; the mail user name and password are sent only over TLS")
+
 // dialContext opens the TCP connection. Tests point it at a local listener.
 var dialContext = (&net.Dialer{}).DialContext
 
@@ -59,6 +67,7 @@ func tlsConfig(host string) *tls.Config {
 // mail.smtp_security (see ImplicitTLS). With implicit TLS the connection is TLS from the
 // first byte and verified against host. Otherwise it upgrades to STARTTLS when offered,
 // and with requireTLS it sends nothing unless STARTTLS succeeds (mail.smtp_starttls).
+// auth is used only on an encrypted connection; otherwise Send returns ErrAuthWithoutTLS.
 // It returns once ctx is cancelled or passes its deadline.
 func Send(ctx context.Context, addr, security string, requireTLS bool, auth smtp.Auth, from string, to []string, raw []byte) error {
 	if demo.Enabled {
@@ -125,6 +134,9 @@ func send(conn net.Conn, host string, implicit, requireTLS bool, auth smtp.Auth,
 		}
 	}
 	if auth != nil {
+		if _, encrypted := c.TLSConnectionState(); !encrypted {
+			return ErrAuthWithoutTLS
+		}
 		if ok, _ := c.Extension("AUTH"); !ok {
 			return errors.New("smtp: server doesn't support AUTH")
 		}

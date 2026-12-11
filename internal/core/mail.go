@@ -578,9 +578,16 @@ func (m smtpMailer) Send(ctx context.Context, msg billing.Message) error {
 	if err != nil {
 		return errMailNotConfigured
 	}
+	// A failed read of mail.smtp_security must not become "" (auto): that could turn an
+	// explicit implicit_tls into STARTTLS or plaintext. The registry supplies the default
+	// when nothing is stored, so an error here is a real failure.
+	security, err := m.Settings.Get(ctx, "mail.smtp_security")
+	if err != nil {
+		return fmt.Errorf("system mail: read mail.smtp_security: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	return smtpsend.Send(ctx, net.JoinHostPort(host, port), get("mail.smtp_security"), get("mail.smtp_starttls") != "false", auth, from, msg.To, raw)
+	return smtpsend.Send(ctx, net.JoinHostPort(host, port), security, get("mail.smtp_starttls") != "false", auth, from, msg.To, raw)
 }
 
 // buildMessage renders msg as text/plain, or multipart/mixed with base64 attachments.
