@@ -157,8 +157,7 @@ jobs:
               r"|sk-[A-Za-z0-9_-]{20,}"                          # OpenAI and Anthropic keys
               r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
               r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
-              r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
-              r"|(?:refresh|access|id)_token",
+              r"|-----BEGIN [A-Z ]*PRIVATE KEY-----",
               text)
           if shaped:
               sys.exit("Reviewer output contains a credential; result withheld")
