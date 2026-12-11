@@ -49,6 +49,8 @@ type Runtime struct {
 	// the supervisor does while a backup or restore holds the modules. Set it only
 	// while no module call is running.
 	DeployBusy int
+	// DeployFail, when set, is Deploy's error, which then starts nothing.
+	DeployFail error
 	// LeaseBusy and StopBusy are how many coming Lease and Stop calls answer
 	// modules.ErrSupervisorBusy. Set them only while no module call is running.
 	LeaseBusy int
@@ -114,6 +116,10 @@ func (f *Runtime) Deploy(ctx context.Context, d modules.Deployment) error {
 		return modules.ErrSupervisorBusy
 	}
 	f.noteLease(ctx, "deploy", d.Module)
+	if f.DeployFail != nil {
+		f.mu.Unlock()
+		return f.DeployFail
+	}
 	build, ok := f.handlers[d.Module]
 	if !ok {
 		build = f.Default

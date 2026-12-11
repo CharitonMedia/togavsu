@@ -1757,16 +1757,17 @@ func (s *Service) backupHasFiles(ctx context.Context, r modRow, b Backup) error 
 // freshBackup locks the module's login and stops its container, so nothing writes
 // its rows or its data folder between the backup and the delete, and takes a full
 // backup. If the backup fails, the login is unlocked again and the module starts
-// again.
-func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, error) {
+// again. On success it returns the undo for the stop and the lock, which the caller
+// runs if the uninstall fails before it is saved.
+func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, func(), error) {
 	exists, err := s.schemas.SchemaExists(ctx, r.ID)
 	if err != nil {
-		return Backup{}, err
+		return Backup{}, nil, err
 	}
 	locked := false
 	if exists && r.DataQuietSince == int64(zero) {
 		if err := s.schemas.Lock(ctx, r.ID); err != nil {
-			return Backup{}, err
+			return Backup{}, nil, err
 		}
 		locked = true
 	}
@@ -1777,8 +1778,9 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, error) {
 		if err = s.stopWhenFree(ctx, r.ID); err != nil {
 			err = fmt.Errorf("stop the module: %w", err)
 		}
-		stopped = err == nil && r.Enabled
+		stopped = err == nil
 	}
+	undo := s.undoStop(ctx, r, locked, stopped)
 	var b Backup
 	if err == nil {
 		b, err = s.d.Backups.Create(ctx, "before deleting module "+r.ID+" data")
@@ -1790,19 +1792,46 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, error) {
 		}
 	}
 	if err != nil {
-		if locked && r.Enabled {
-			if uerr := s.schemas.Unlock(ctx, r.ID); uerr != nil {
-				log.Printf("modules: unlock %s after a failed backup: %v", r.ID, uerr)
+		undo()
+		return Backup{}, nil, domain.Conflict("the backup failed, so the module data wasn't deleted: " + err.Error())
+	}
+	return b, undo, nil
+}
+
+// undoStop returns the step that puts back what an uninstall changed before it was
+// saved: it unlocks the login it locked and starts the container it stopped, for a
+// module that is enabled. The step runs on a context cut loose from the request, so
+// a canceled request still gets the module back; it has no time limit. A step that
+// fails is logged and emailed to the admins.
+func (s *Service) undoStop(ctx context.Context, r modRow, locked, stopped bool) func() {
+	ctx = context.WithoutCancel(ctx)
+	return func() {
+		if !r.Enabled {
+			return
+		}
+		var failed []string
+		if locked {
+			if err := s.schemas.Unlock(ctx, r.ID); err != nil {
+				failed = append(failed, "unlock its database login: "+err.Error())
 			}
 		}
 		if stopped {
-			if derr := s.redeploy(ctx, r); derr != nil {
-				log.Printf("modules: start %s after a failed backup: %v", r.ID, derr)
+			if err := s.redeploy(ctx, r); err != nil {
+				failed = append(failed, "start its container: "+err.Error())
 			}
 		}
-		return Backup{}, domain.Conflict("the backup failed, so the module data wasn't deleted: " + err.Error())
+		if len(failed) == int(zero) {
+			return
+		}
+		log.Printf("modules: put %s back after a stopped uninstall: %s", r.ID, strings.Join(failed, "; "))
+		body := "An uninstall of the module " + r.ID + " stopped before it deleted anything, and Togavsu couldn't put the module back as it was. " +
+			"It couldn't " + strings.Join(failed, ", and couldn't ") + ".\n\n" +
+			"The module stays installed and enabled, but it may not run or reach its data until it is put back. " +
+			"Disable the module and enable it again on the Modules screen, or try the uninstall again."
+		if err := s.tellAdmins(ctx, r.ID, "Module "+r.ID+" needs a hand after a stopped uninstall", body); err != nil {
+			log.Printf("modules: email the admins about %s: %v", r.ID, err)
+		}
 	}
-	return b, nil
 }
 
 // redeploy starts the module's container again from its installed package.
@@ -1856,6 +1885,15 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		return View{}, domain.Conflict("module " + id + " replaces " + d + "; switch " + d + " back to the core first")
 	}
 	backup := ""
+	// undo puts back a stop and a login lock made for this uninstall. It runs if the
+	// uninstall fails before it is saved, after the lease below is released.
+	undo := func() {}
+	saved := false
+	defer func() {
+		if !saved {
+			undo()
+		}
+	}()
 	if r.DeleteBackupID != "" && in.Data != "delete" {
 		return View{}, domain.Conflict("an uninstall that deletes this module's data is under way and may have deleted some of it; finish it with data set to delete")
 	}
@@ -1879,6 +1917,8 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			if err == nil && s.d.Runtime != nil {
 				if serr := s.stopWhenFree(ctx, id); serr != nil {
 					err = fmt.Errorf("the module's container couldn't be confirmed stopped: %w", serr)
+				} else {
+					undo = s.undoStop(ctx, r, false, true)
 				}
 			}
 			if err != nil {
@@ -1887,10 +1927,11 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			}
 			backup = b.ID
 		} else {
-			b, err := s.freshBackup(ctx, r)
+			b, u, err := s.freshBackup(ctx, r)
 			if err != nil {
 				return View{}, err
 			}
+			undo = u
 			backup = b.ID
 		}
 	}
@@ -1910,6 +1951,7 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	if err := s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) }); err != nil {
 		return View{}, err
 	}
+	saved = true
 	if r.TokenID != "" {
 		if err := s.d.Tokens.RevokeModuleToken(ctx, p, r.TokenID); err != nil && !isNotFound(err) {
 			return View{}, err
