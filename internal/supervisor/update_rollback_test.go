@@ -651,13 +651,12 @@ func (f funcReverter) Revert(ctx context.Context, image, name string, versions [
 
 // A held rollback marks itself started before it changes the database, and a
 // supervisor that stops after that point emails the admin once instead of running
-// it again: a second undo would fail on versions already undone and restore the
-// backup over writes the first one kept.
+// it again: a second undo would fail on versions already undone.
 func TestInterruptedHeldRollbackIsNotRunAgain(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		revert string
-	}{{"undo cut short", "togavsu-migrate-abc"}, {"restore cut short", ""}} {
+	}{{"undo cut short", "togavsu-migrate-abc"}, {"started, no undo container", ""}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var order []string
 			up, rt := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order})
@@ -705,23 +704,41 @@ func TestInterruptedHeldRollbackIsNotRunAgain(t *testing.T) {
 			t.Fatalf("started=%v journal %+v", started, got)
 		}
 	})
-	t.Run("marked before the restore", func(t *testing.T) {
-		var order []string
-		up, _ := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order, err: ErrMigrationNotReversible})
-		started := false
-		up.Restore = func(context.Context, string) error {
-			rec, _, _ := up.Journal.Latest("op1")
-			started = rec.RollbackStarted
-			return nil
-		}
-		if err := up.Journal.Put(updateIntent{ID: "op1", Status: "failed", Phase: "failed", BackupID: "op1", RollbackPending: true, RollbackReason: "health", RollbackImage: "togavsu-core:2.0.0"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := up.Recover(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		if !started {
-			t.Fatal("restore ran before the rollback was marked started")
-		}
-	})
+}
+
+// A held rollback can run long after the pre-update backup was taken. When its undo
+// fails, Togavsu leaves the changes in place and emails the admin which backup to
+// restore; restoring it is the admin's call.
+func TestHeldRollbackWhoseUndoFailsDoesNotRestore(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		applied []int
+	}{{"undo fails", ErrRevertFailed, []int{3000, 3001}}, {"no down section", ErrMigrationNotReversible, []int{3000, 3001}}, {"versions unknown", nil, nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var order []string
+			up, _ := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order, err: tc.err})
+			up.Restore = func(context.Context, string) error {
+				order = append(order, "restore")
+				return nil
+			}
+			if err := up.Journal.Put(updateIntent{ID: "op1", Status: "failed", Phase: "failed", BackupID: "op1", RollbackPending: true, RollbackApplied: tc.applied, RollbackReason: "health", RollbackImage: "togavsu-core:2.0.0"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := up.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if containsStep(order, "restore") {
+				t.Fatalf("held rollback restored the backup: %v", order)
+			}
+			got, _, _ := up.Journal.Latest("op1")
+			if got.RollbackPending || !got.terminal() {
+				t.Fatalf("journal %+v", got)
+			}
+			notes := mailed(t, up)
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database changes not undone") || !strings.Contains(notes[0], "restore backup op1") {
+				t.Fatalf("notes %q", notes)
+			}
+		})
+	}
 }

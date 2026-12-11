@@ -410,7 +410,7 @@ func (u *Updater) abort(ctx context.Context, opID, backupID string, migrated boo
 		}
 		u.notify(cleanCtx, "Update needs attention: stopped core container not removed", body)
 	} else if migrated {
-		out = u.rollback(context.WithoutCancel(ctx), opID, backupID, image, reason, applied)
+		out = u.rollback(context.WithoutCancel(ctx), opID, backupID, image, reason, applied, true)
 	}
 	u.record("update", map[string]string{
 		"status":   "refused",
@@ -465,8 +465,11 @@ func stopCause(reason string) string {
 // since stay. When that isn't possible (a migration has no down section, the undo
 // failed, or the versions aren't known), it restores the pre-update backup, which
 // stops every core while the dump loads and drops changes made after the backup.
-// Either way it emails the admin what failed and what was put back.
-func (u *Updater) rollback(ctx context.Context, opID, backupID, image, reason string, applied []int) rollbackOutcome {
+// Either way it emails the admin what failed and what was put back. A rollback held
+// until the new core was gone (restore false) may run long after the backup was taken,
+// so when its undo fails it leaves the changes in place and emails the admin which
+// backup to restore instead of restoring it: that is the admin's call.
+func (u *Updater) rollback(ctx context.Context, opID, backupID, image, reason string, applied []int, restore bool) rollbackOutcome {
 	cause := "Togavsu stopped the update to " + image + " because " + stopCause(reason) + "."
 	var revertErr error
 	switch {
@@ -481,15 +484,14 @@ func (u *Updater) rollback(ctx context.Context, opID, backupID, image, reason st
 			return rollbackOutcome{Mode: "migrations_reversed"}
 		}
 	}
+	if !restore && backupID != "" {
+		u.notify(ctx, "Update stopped: database changes not undone", cause+" It couldn't undo the update's database changes ("+Scrub(revertErr.Error())+"), so those changes are still in the database. The current version is running. Togavsu didn't restore the pre-update backup on its own, because staff may have saved work since it was taken. To go back, restore backup "+backupID+", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them.")
+		return rollbackOutcome{Mode: "preserved_writes"}
+	}
 	if u.Restore == nil || backupID == "" {
 		u.notify(ctx, "Update stopped: database changes not undone", cause+" It couldn't undo the update's database changes ("+Scrub(revertErr.Error())+") and has no pre-update backup, so those changes are still in the database. The current version is still running. To go back, restore the last backup from before the update in Backups. Togavsu is down while it loads, and changes made since that backup are lost.")
 		return rollbackOutcome{Mode: "preserved_writes"}
 	}
-	_ = u.note(opID, func(rec *updateIntent) {
-		if rec.RollbackPending {
-			rec.RollbackStarted = true
-		}
-	})
 	if err := u.Restore(ctx, backupID); err != nil {
 		u.notify(ctx, "Update rollback failed", cause+" It couldn't undo the update's database changes in place ("+Scrub(revertErr.Error())+"), and restoring pre-update backup "+backupID+" failed too. Cause: "+Scrub(err.Error())+". Restore that backup from Backups before staff go back to work.")
 		return rollbackOutcome{Mode: "failed", Err: err}
@@ -1078,7 +1080,7 @@ func (u *Updater) finishPendingRollback(ctx context.Context, opID string, told b
 			"rollback": "interrupted",
 		})
 	case rec.Status == "failed":
-		out = u.rollback(context.WithoutCancel(ctx), opID, rec.BackupID, rec.RollbackImage, rec.RollbackReason, rec.RollbackApplied)
+		out = u.rollback(context.WithoutCancel(ctx), opID, rec.BackupID, rec.RollbackImage, rec.RollbackReason, rec.RollbackApplied, false)
 		u.record("update", map[string]string{
 			"status":   "rolled_back",
 			"reason":   rec.RollbackReason,

@@ -28,9 +28,9 @@ type updateIntent struct {
 	// schema. Recover runs it with these versions, reason and image.
 	RollbackPending bool `json:"rollback_pending,omitempty"`
 	// RollbackStarted means a held rollback has begun to change the database (its
-	// undo container is named, or its backup restore is next). A supervisor that
-	// stops after that point emails the admin instead of running it again, since a
-	// second run could restore the backup over writes the first one kept.
+	// undo container is named). A supervisor that stops after that point emails the
+	// admin instead of running it again, since a second run could fail on versions
+	// already undone.
 	RollbackStarted bool      `json:"rollback_started,omitempty"`
 	RollbackApplied []int     `json:"rollback_applied,omitempty"`
 	RollbackReason  string    `json:"rollback_reason,omitempty"`
