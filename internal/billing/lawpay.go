@@ -313,8 +313,15 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err = s.chargeError(ctx, tx, err, amount, v.MatterID, userAgent); err != nil {
 		return PayResult{}, err
 	}
-	res, err := s.recordChargedPayment(ctx, p, v.ContactID, v.MatterID, st.trustID, repl, amount, DestTrust, "trust_deposit", tx, userAgent)
-	if err != nil || !in.Autopay {
+	// The autopay box is saved with the deposit, in its transaction. turnOnAutopay below
+	// runs only when that save failed and the deposit committed without it.
+	var ask *autopayAsk
+	if in.Autopay {
+		a := in.autopayAsk()
+		ask = &a
+	}
+	res, err := s.recordChargedPayment(ctx, p, v.ContactID, v.MatterID, st.trustID, repl, amount, DestTrust, "trust_deposit", tx, userAgent, ask)
+	if err != nil || !in.Autopay || !res.AutopayID.IsZero() || paymentStopped.Load() {
 		return res, err
 	}
 	if res.AutopayID, err = s.turnOnAutopay(context.WithoutCancel(ctx), p.UserID, in.autopayAsk(), v.ContactID, v.MatterID,
@@ -371,11 +378,17 @@ func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err 
 	}
 	return nil
 }
-func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, contact, matter, account, repl domain.ID, amount domain.Cents, dest, fee string, tx adapters.Transaction, ua string) (PayResult, error) {
+
+// recordChargedPayment records a payment LawPay charged. ask, when set, is the autopay
+// box the client ticked: it is saved in the payment's own transaction (enrollWithPayment),
+// so the consent commits with the payment. A failure to save it leaves the payment as it
+// is, with no AutopayID.
+func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, contact, matter, account, repl domain.ID, amount domain.Cents, dest, fee string, tx adapters.Transaction, ua string, ask *autopayAsk) (PayResult, error) {
 	// Gateway approval is irreversible here. Finish recording and diagnostics even
 	// when the browser disconnects; retain transaction values without a new deadline.
 	ctx = context.WithoutCancel(ctx)
 	var row Payment
+	var autopayID domain.ID
 	// The client role stays read-only; this write executes the verified payment intent.
 	actor := p
 	if ClientOnly(p) {
@@ -403,14 +416,25 @@ func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, 
 		}
 		row.FeeType = fee
 		row.ProcessedAt = &now
-		return s.insertPayment(t, &row)
+		if err := s.insertPayment(t, &row); err != nil {
+			return err
+		}
+		if ask == nil {
+			return nil
+		}
+		var failed error
+		autopayID, failed, err = s.enrollWithPayment(t, p.UserID, *ask, contact, matter, autopaySource{Processor: BuiltinLawPay, ChargeID: tx.ID, PaymentID: row.ID})
+		if failed != nil {
+			log.Printf("autopay: not saved with LawPay charge %s; trying again after the payment commits: %v", tx.ID, failed)
+		}
+		return err
 	})
 	if err != nil {
 		s.logPaymentError(ctx, matter, "PAY-DB-POST", fmt.Sprintf("Post-charge DB write failed for LawPay txn %s amount=%d: %v", tx.ID, amount, err), ua, "")
 		s.sendMissedChargeEmail(ctx, contact, matter, amount, dest, tx.ID)
 		return PayResult{}, &PaymentError{Message: "Your card was charged but we could not finalize the deposit record. Please contact the firm immediately and reference transaction " + tx.ID, Code: "post_charge_write_failed", TransactionID: tx.ID, HTTPStatus: http.StatusInternalServerError}
 	}
-	return PayResult{OK: true, PaymentID: row.ID, LedgerID: row.TrustEntryID, TransactionID: tx.ID, AmountCents: amount, Status: tx.Status}, nil
+	return PayResult{OK: true, PaymentID: row.ID, LedgerID: row.TrustEntryID, TransactionID: tx.ID, AmountCents: amount, Status: tx.Status, AutopayID: autopayID}, nil
 }
 
 // OperatingFee is the server-authoritative online intake fee. Phone-intake modules
@@ -481,7 +505,7 @@ func (s *Service) ValidateConsultPayment(ctx context.Context, p domain.Principal
 // it. The transaction id comes from CreateOperatingCharge, not from browser card data.
 func (s *Service) RecordConsultPayment(ctx context.Context, p domain.Principal, contact, matter domain.ID, fee string, tx adapters.Transaction) (PayResult, error) {
 	amount := domain.Cents(tx.AmountCents)
-	return s.recordChargedPayment(ctx, p, contact, matter, "", "", amount, DestOperating, fee, tx, "")
+	return s.recordChargedPayment(ctx, p, contact, matter, "", "", amount, DestOperating, fee, tx, "", nil)
 }
 
 func clip(s string, n int) string {

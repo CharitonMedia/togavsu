@@ -210,6 +210,34 @@ func (s *Service) autopayFromProcessor(ctx context.Context, grant ProcessorInit,
 	}
 }
 
+// processorAutopayAllowed reports whether a payment under grant may turn on the autopay
+// its client asked for: the checks autopayFromProcessor makes, read before the payment's
+// write so they hold no billing lock. The write then saves the autopay with the payment
+// (autopayFromProcessorIn).
+func (s *Service) processorAutopayAllowed(ctx context.Context, grant ProcessorInit) bool {
+	return grant.Autopay != nil && grant.SetAsideAt == nil && s.autopayOn() &&
+		s.autopayOfferFor(ctx, grant.ProcessorModuleID).Offered && s.autopayClientAccess(ctx, grant) == nil
+}
+
+// autopayFromProcessorIn saves, in the transaction t that records pay as completed, the
+// autopay the client asked for with grant, so the client's consent commits with the payment
+// and a crash after that commit can't lose it. A save that fails rolls back alone and the
+// payment still commits; autopayFromProcessor then tries again after the commit and logs
+// it for the firm. The error it returns leaves t unusable.
+func (s *Service) autopayFromProcessorIn(t *txn, grant ProcessorInit, pay Payment) error {
+	if pay.Status != PayCompleted || pay.ReferenceNumber == "" {
+		return nil
+	}
+	capCents := grant.Autopay.CapCents
+	ask := autopayAsk{On: true, CapCents: &capCents, Text: grant.Autopay.AuthorizationText, IP: grant.Autopay.AuthorizedIP}
+	_, failed, err := s.enrollWithPayment(t, grant.Autopay.ClientUserID, ask, grant.ContactID, grant.MatterID,
+		autopaySource{Processor: grant.ProcessorModuleID, ChargeID: pay.ReferenceNumber, PaymentID: pay.ID})
+	if failed != nil {
+		logPlan("autopay from payment %s: not saved with the payment; trying again after it commits: %v", pay.ID, failed)
+	}
+	return err
+}
+
 // autopayFromPayment reports whether payment already gave an autopay, active or stopped.
 func (s *Service) autopayFromPayment(ctx context.Context, payment domain.ID) (bool, error) {
 	var done bool
