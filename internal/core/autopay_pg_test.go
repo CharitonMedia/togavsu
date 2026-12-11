@@ -801,3 +801,105 @@ func TestAutopayAuthorizedIPBehindProxy(t *testing.T) {
 	direct.base = public.URL
 	pay(&direct, "198.51.100.23", "203.0.113.50")
 }
+
+// lawPayCalls counts the stored LawPay schedule calls for the invoice in status.
+func (r *autopayRig) lawPayCalls(invoice, status string) int {
+	return r.f.count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id=$1 AND module_id='lawpay' AND operation='schedule_invoice' AND status=$2`, invoice, status)
+}
+
+// TestAutopayLawPayScheduleAnswerLost: LawPay schedules the charge but its answer is lost,
+// and the sync after the send can't reach LawPay either. The call waits, and the next
+// timed read asks again with the same idempotency key and records the one charge LawPay
+// holds, not a second.
+func TestAutopayLawPayScheduleAnswerLost(t *testing.T) {
+	r := newAutopayRig(t)
+	r.g.Script("lost", "network")
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	if len(r.g.RecurringIDs()) != 1 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1`, inv) != 0 || r.lawPayCalls(inv, "waiting") != 1 {
+		t.Fatalf("after a lost answer: LawPay holds %d, waiting calls %d", len(r.g.RecurringIDs()), r.lawPayCalls(inv, "waiting"))
+	}
+	r.poll(t)
+	recs := r.scheduled(t)
+	_, sid, status, amount := r.charge(t, inv)
+	if len(recs) != 1 || sid != recs[0].ID || status != "scheduled" || amount != 75000 || recs[0].Schedule.Start != due || recs[0].Status != adapters.RecurringActive {
+		t.Fatalf("recorded %s %s %d, LawPay holds %+v", sid, status, amount, recs)
+	}
+	if r.g.RecurringCalls["ScheduleFromCharge"] != 3 || r.lawPayCalls(inv, "waiting") != 0 || r.lawPayCalls(inv, "answered") != 1 || r.events("payments.autopay_scheduled") != 1 {
+		t.Fatalf("calls %v, waiting %d, events %d", r.g.RecurringCalls, r.lawPayCalls(inv, "waiting"), r.events("payments.autopay_scheduled"))
+	}
+	r.poll(t)
+	if len(r.g.RecurringIDs()) != 1 || r.g.RecurringCalls["ScheduleFromCharge"] != 3 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1`, inv) != 1 {
+		t.Fatal("a second read scheduled or recorded again")
+	}
+}
+
+// TestAutopayLawPayScheduleRetriedAfterAFailure: LawPay never saw the first call or the
+// sync's retry after the send. The next timed read asks again and records the charge.
+func TestAutopayLawPayScheduleRetriedAfterAFailure(t *testing.T) {
+	r := newAutopayRig(t)
+	r.g.Script("network", "network")
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	if len(r.g.RecurringIDs()) != 0 || r.lawPayCalls(inv, "waiting") != 1 {
+		t.Fatalf("after a failure: LawPay holds %d, waiting calls %d", len(r.g.RecurringIDs()), r.lawPayCalls(inv, "waiting"))
+	}
+	r.poll(t)
+	recs := r.scheduled(t)
+	_, sid, status, amount := r.charge(t, inv)
+	if len(recs) != 1 || sid != recs[0].ID || status != "scheduled" || amount != 75000 || recs[0].Schedule.Start != due || r.lawPayCalls(inv, "waiting") != 0 {
+		t.Fatalf("recorded %s %s %d, LawPay holds %+v", sid, status, amount, recs)
+	}
+}
+
+// TestAutopayLawPayScheduleRefused: LawPay's clear refusal ends the attempt. The client
+// and the attorney get the failed-charge email, and nothing asks LawPay again.
+func TestAutopayLawPayScheduleRefused(t *testing.T) {
+	r := newAutopayRig(t)
+	r.g.Script("invalid")
+	inv, _ := r.invoice(t, r.matter, 25, 300_00)
+	if len(r.g.RecurringIDs()) != 0 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1`, inv) != 0 ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id=$1 AND module_id='lawpay' AND status='answered' AND outcome LIKE 'refused:%'`, inv) != 1 {
+		t.Fatal("the refusal wasn't recorded on the call")
+	}
+	var number string
+	if err := r.f.app.Pool.QueryRow(`SELECT number FROM core.invoices WHERE id=$1`, inv).Scan(&number); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{apClientEmail, attyEmail} {
+		if !mailWith(r.f.smtp.to(to), "Autopay for invoice "+number+" didn") {
+			t.Fatalf("no failure email to %s", to)
+		}
+	}
+	mails := len(r.f.smtp.messages())
+	r.poll(t)
+	if r.g.RecurringCalls["ScheduleFromCharge"] != 1 || len(r.f.smtp.messages()) != mails || r.lawPayCalls(inv, "waiting") != 0 {
+		t.Fatalf("a refused schedule was asked again: %v", r.g.RecurringCalls)
+	}
+}
+
+// TestAutopayLawPayScheduleLostThenPaid: the invoice is paid by hand while a schedule
+// call whose answer was lost waits. The charge LawPay made is found and cancelled before
+// its date, and nothing is charged.
+func TestAutopayLawPayScheduleLostThenPaid(t *testing.T) {
+	r := newAutopayRig(t)
+	r.g.Script("lost", "network")
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	ids := r.g.RecurringIDs()
+	if len(ids) != 1 || r.lawPayCalls(inv, "waiting") != 1 {
+		t.Fatalf("after a lost answer: LawPay holds %d, waiting calls %d", len(ids), r.lawPayCalls(inv, "waiting"))
+	}
+	r.f.admin.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{"contact_id": r.contact, "matter_id": r.matter, "amount_cents": 75000,
+		"destination": "operating", "method": "check", "invoice_id": inv})
+	r.poll(t)
+	if rec, _ := r.g.GetScheduled(context.Background(), ids[0]); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("LawPay's charge after the invoice was paid: %s", rec.Status)
+	}
+	if len(r.g.RecurringIDs()) != 1 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status <> 'cancelled'`, inv) != 0 || r.lawPayCalls(inv, "waiting") != 0 {
+		t.Fatal("the paid invoice still has a charge")
+	}
+	payments := r.f.count(`SELECT count(*) FROM core.payments`)
+	r.reach(t, due)
+	r.poll(t)
+	if occ, _ := r.g.ListOccurrences(context.Background(), ids[0]); len(occ) != 0 || r.f.count(`SELECT count(*) FROM core.payments`) != payments {
+		t.Fatalf("the paid invoice was charged: %+v", occ)
+	}
+}

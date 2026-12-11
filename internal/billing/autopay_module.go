@@ -60,12 +60,15 @@ func cancelCallState(c AutopayCharge) string { return c.Status + "/" + c.Schedul
 // schedule_invoice whose autopay is no longer active with the same source, and a
 // cancel_scheduled whose charge is no longer scheduled with the same id. It reports
 // whether a schedule_invoice was abandoned, so the invoice is compared as a sent one and
-// may be scheduled again with a new request_id.
+// may be scheduled again with a new request_id. A LawPay schedule call is never
+// abandoned: LawPay pushes nothing about a charge Togavsu didn't record, so asking again
+// with the same idempotency key is the only way to learn whether it holds one
+// (finishLawPaySchedule).
 func (s *Service) retireAutopayCalls(ctx context.Context, invoice domain.ID) (bool, error) {
 	ctx = audit.Detach(ctx)
 	res, err := s.apConn(ctx).ExecContext(ctx, `UPDATE invoice_autopay_module_calls c SET status = 'abandoned', updated_at = $2
 FROM invoice_autopay a WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'schedule_invoice' AND a.id = c.autopay_id
- AND a.status || '/' || a.source_charge_id <> c.call_state`, invoice, s.now())
+ AND c.module_id <> $3 AND a.status || '/' || a.source_charge_id <> c.call_state`, invoice, s.now(), BuiltinLawPay)
 	if err != nil {
 		return false, err
 	}
@@ -286,45 +289,53 @@ func (s *Service) sendAutopayCall(ctx context.Context, c autopayCall, input any,
 	return answer.Result, "", "", nil
 }
 
-// scheduleOnModule asks the autopay's module to charge the invoice's balance on start from
-// the source charge (schedule_invoice), then records the charge with that module.
-func (s *Service) scheduleOnModule(ctx context.Context, ap InvoiceAutopay, inv Invoice, start string) error {
-	call := autopayCall{Module: ap.Processor, Operation: opScheduleInvoice, AutopayID: ap.ID, InvoiceID: inv.ID, AmountCents: inv.BalanceDueCents, ScheduledFor: start,
-		State: scheduleCallState(ap)}
+// scheduleCharge asks the autopay's processor to charge the invoice's balance on start
+// from the source charge: schedule_invoice on a module, ScheduleFromCharge on LawPay. The
+// call is stored as waiting before it is sent, so one that gets no clear answer is sent
+// again with the same request_id (and, for LawPay, the idempotency key made from it).
+func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Invoice, start string) error {
+	call := autopayCall{Module: processorOf(ap.Processor), Operation: opScheduleInvoice, AutopayID: ap.ID, InvoiceID: inv.ID, AmountCents: inv.BalanceDueCents,
+		ScheduledFor: start, State: scheduleCallState(ap)}
 	if err := s.insertCall(audit.Detach(ctx), &call); err != nil {
 		return err
 	}
-	return s.finishScheduleCall(ctx, call)
+	_, err := s.finishScheduleCall(ctx, call)
+	return err
 }
 
 // retryScheduleCall sends again, with its own request_id and input, a schedule_invoice
 // call for the invoice that got no answer, while its autopay is still active with the
-// same source (a changed one is abandoned first). The answer is recorded for the call's
-// own autopay, amount and date, as if it had come the first time; the caller then
-// compares the charge with the invoice as it is now.
-func (s *Service) retryScheduleCall(ctx context.Context, invoice domain.ID) error {
+// same source (a changed one is abandoned first; a LawPay one is always sent again). The
+// answer is recorded for the call's own autopay, amount and date, as if it had come the
+// first time; the caller then compares the charge with the invoice as it is now. It
+// reports whether the call ended with no charge for an autopay that has since been turned
+// off or replaced, so the invoice is compared as a sent one.
+func (s *Service) retryScheduleCall(ctx context.Context, invoice domain.ID) (bool, error) {
 	if !s.autopayOn() {
-		return nil
+		return false, nil
 	}
 	if _, err := s.retireAutopayCalls(ctx, invoice); err != nil {
-		return err
+		return false, err
 	}
 	call, err := s.waitingCall(ctx, `operation = 'schedule_invoice' AND invoice_id = $1`, invoice)
 	if err != nil || call == nil {
-		return err
+		return false, err
 	}
 	return s.finishScheduleCall(ctx, *call)
 }
 
-func (s *Service) finishScheduleCall(ctx context.Context, call autopayCall) error {
+func (s *Service) finishScheduleCall(ctx context.Context, call autopayCall) (bool, error) {
+	if processorOf(call.Module) == BuiltinLawPay {
+		return s.finishLawPaySchedule(ctx, call)
+	}
 	ctx = audit.Detach(ctx)
 	ap, err := s.autopayRow(ctx, call.AutopayID, false)
 	if err != nil {
-		return err
+		return false, err
 	}
 	inv, err := s.invoice(ctx, call.InvoiceID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var result struct {
 		ScheduledID string `json:"scheduled_id"`
@@ -336,12 +347,12 @@ func (s *Service) finishScheduleCall(ctx context.Context, call autopayCall) erro
 		return json.Unmarshal(raw, &result) == nil && result.ScheduledID != "" && result.Status == AutopayChargeScheduled
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	name := s.autopayProcessorName(ctx, call.Module)
 	if raw == nil {
 		if err := s.answerCall(ctx, call.RequestID, code); err != nil {
-			return err
+			return false, err
 		}
 		msg := name + " didn't schedule invoice " + inv.Number + ": "
 		switch code {
@@ -355,14 +366,22 @@ func (s *Service) finishScheduleCall(ctx context.Context, call autopayCall) erro
 			msg += strings.TrimSuffix(firstNonEmpty(message, "it refused the request ("+code+")"), ".") + "."
 		}
 		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": "+msg, "", "")
-		return &PaymentError{Message: msg, Code: "module_refused", HTTPStatus: http.StatusBadGateway}
+		return false, &PaymentError{Message: msg, Code: "module_refused", HTTPStatus: http.StatusBadGateway}
 	}
+	return false, s.recordScheduledCall(ctx, call, ap, inv, result.ScheduledID)
+}
+
+// recordScheduledCall records the charge a processor scheduled for a stored call, in the
+// same transaction that marks the call answered. If that write fails the call stays
+// waiting, so the next try gets the same scheduled charge back and records it.
+func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap InvoiceAutopay, inv Invoice, scheduledID string) error {
+	name := s.autopayProcessorName(ctx, call.Module)
 	now := s.now()
 	id, err := s.d.NewID()
 	if err != nil {
 		return err
 	}
-	row := AutopayCharge{ID: id, AutopayID: ap.ID, InvoiceID: inv.ID, MatterID: inv.MatterID, ScheduledID: result.ScheduledID, Processor: call.Module,
+	row := AutopayCharge{ID: id, AutopayID: ap.ID, InvoiceID: inv.ID, MatterID: inv.MatterID, ScheduledID: scheduledID, Processor: processorOf(call.Module),
 		AmountCents: call.AmountCents, ScheduledFor: call.ScheduledFor, Status: AutopayChargeScheduled, CreatedAt: now, UpdatedAt: now}
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 		if err := s.answerCall(t.ctx, call.RequestID, AutopayChargeScheduled); err != nil {
@@ -382,7 +401,7 @@ func (s *Service) finishScheduleCall(ctx context.Context, call autopayCall) erro
 	})
 	if err != nil {
 		// The call stays waiting, so the next try gets the same scheduled charge back.
-		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" scheduled "+name+" charge "+result.ScheduledID+" for invoice "+inv.Number+" but could not record it yet: "+err.Error(), "", "")
+		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" scheduled "+name+" charge "+scheduledID+" for invoice "+inv.Number+" but could not record it yet: "+err.Error(), "", "")
 	}
 	return err
 }
@@ -490,7 +509,7 @@ func (s *Service) retryAutopayCalls(ctx context.Context, autopay domain.ID) erro
 		return err
 	}
 	for _, id := range ids {
-		if err := s.retryScheduleCall(ctx, id); err != nil {
+		if _, err := s.retryScheduleCall(ctx, id); err != nil {
 			return err
 		}
 	}
@@ -523,8 +542,9 @@ func (s *Service) cancelWaiting(ctx context.Context, c AutopayCharge) (bool, err
 	return call != nil, err
 }
 
-// retryModuleCalls sends again every module call that got no answer, with its own
-// request_id. The minute tick runs it with the LawPay poll.
+// retryModuleCalls sends again every stored call that got no clear answer, to a module or
+// a LawPay schedule, with its own request_id. The minute tick runs it with the LawPay
+// poll.
 func (s *Service) retryModuleCalls(ctx context.Context) error {
 	if !s.autopayOn() {
 		return nil
@@ -607,7 +627,7 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 	c, err := s.moduleCharge(ctx, module, scheduled)
 	if err == nil && c == nil {
 		// The answer to schedule_invoice may not have reached the core yet.
-		if rerr := s.retryScheduleCall(ctx, domain.ID(optString(in.InvoiceID))); rerr != nil {
+		if _, rerr := s.retryScheduleCall(ctx, domain.ID(optString(in.InvoiceID))); rerr != nil {
 			logPlan("autopay event %s: %v", eventID, rerr)
 		}
 		c, err = s.moduleCharge(ctx, module, scheduled)

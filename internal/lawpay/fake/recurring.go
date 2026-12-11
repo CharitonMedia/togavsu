@@ -433,16 +433,18 @@ func (f *LawPay) ScheduleFromCharge(_ context.Context, r adapters.ScheduleReques
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.count("ScheduleFromCharge")
+	// "network" means 8am never saw the call, so it fails a repeat of an earlier key too.
+	if f.take("network") != "" {
+		return adapters.Recurring{}, ErrNetwork
+	}
 	if res, ok, err := f.replay("ScheduleFromCharge", r.IdempotencyKey, r); ok || err != nil {
 		out, _ := res.(adapters.Recurring)
 		return out, err
 	}
 	lost := false
-	switch f.take("network", "invalid", "not_found", "lost") {
+	switch f.take("invalid", "not_found", "lost") {
 	case "lost":
 		lost = true
-	case "network":
-		return adapters.Recurring{}, ErrNetwork
 	case "invalid":
 		return adapters.Recurring{}, f.invalid("The request was invalid.")
 	case "not_found":

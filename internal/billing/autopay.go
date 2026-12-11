@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/access"
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 )
@@ -276,10 +276,11 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 	if err != nil {
 		return err
 	}
-	sent = sent || abandoned
-	if err := s.retryScheduleCall(ctx, id); err != nil {
+	again, err := s.retryScheduleCall(ctx, id)
+	if err != nil {
 		return err
 	}
+	sent = sent || abandoned || again
 	cur, err := s.scheduledCharge(ctx, id)
 	if err != nil || cur == nil && !sent {
 		return err
@@ -367,57 +368,88 @@ func (s *Service) autopayGateway(ctx context.Context) (adapters.LawPay, lawPaySe
 	return s.gateway(st), st, nil
 }
 
-// scheduleCharge asks LawPay for one charge of the balance on start from the autopay's
-// source charge, then records it. The idempotency key names the invoice, the attempt,
-// the amount and the date, so asking again after an unclear answer makes no second
-// charge.
-func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Invoice, start string) error {
-	if processorOf(ap.Processor) != BuiltinLawPay {
-		return s.scheduleOnModule(ctx, ap, inv, start)
+// outcomeUnknown is the outcome stored on a LawPay schedule call whose answer stayed
+// unclear until its date came, when asking again could no longer tell.
+const outcomeUnknown = "outcome_unknown"
+
+// lawPayRefused reports whether err is LawPay's clear refusal of a request: a 4xx answer
+// other than a timeout, a conflict (an idempotent request still running), too early or
+// too many requests. Anything else (no answer, a 5xx, an unreadable body) is unclear.
+func lawPayRefused(err error) (*adapters.LawPayError, bool) {
+	var lp *adapters.LawPayError
+	if !errors.As(err, &lp) {
+		return nil, false
+	}
+	switch lp.HTTPStatus {
+	case http.StatusRequestTimeout, http.StatusConflict, http.StatusTooEarly, http.StatusTooManyRequests:
+		return lp, false
+	}
+	return lp, lp.HTTPStatus >= http.StatusBadRequest && lp.HTTPStatus < http.StatusInternalServerError
+}
+
+// finishLawPaySchedule sends a stored LawPay schedule call: ScheduleFromCharge from the
+// call's autopay's source charge, for the call's amount and date, with an idempotency key
+// made from the call's request_id, so asking again after an unclear answer gets the same
+// scheduled charge back and never a second one. The charge LawPay returns is recorded for
+// the call's own autopay; the caller then compares it with the invoice as it is now, so
+// one for an invoice that was paid, voided or credited meanwhile, or for an autopay that
+// was turned off or replaced, is cancelled before its date. An unclear answer keeps the
+// call waiting for the next sync or timed read. A clear refusal answers the call; while
+// its autopay holds and the invoice is open, the client and responsible attorney get the
+// failed-charge email. A call still unclear when its date comes can't be asked again
+// (LawPay takes no schedule that starts today or earlier), so it is answered as
+// outcome_unknown and the responsible attorney is asked to check LawPay. It reports
+// whether the call ended with no charge for an autopay that no longer holds.
+func (s *Service) finishLawPaySchedule(ctx context.Context, call autopayCall) (bool, error) {
+	ctx = audit.Detach(ctx)
+	ap, err := s.autopayRow(ctx, call.AutopayID, false)
+	if err != nil {
+		return false, err
+	}
+	inv, err := s.invoice(ctx, call.InvoiceID)
+	if err != nil {
+		return false, err
+	}
+	holds := scheduleCallState(ap) == call.State
+	if call.ScheduledFor <= s.today(ctx) {
+		if err := s.answerCall(ctx, call.RequestID, outcomeUnknown); err != nil {
+			return false, err
+		}
+		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" asked LawPay to schedule "+dollars(call.AmountCents)+" for invoice "+inv.Number+
+			" on "+call.ScheduledFor+" but got no clear answer before that date. LawPay may run that charge without Togavsu recording it. Check the scheduled charges in LawPay.", "", "")
+		s.scheduleUnknownEmail(ctx, ap, inv, call)
+		return false, nil
 	}
 	g, _, err := s.autopayGateway(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
-	prior, err := s.queryCharges(ctx, `WHERE invoice_id = $1`, inv.ID)
-	if err != nil {
-		return err
-	}
-	key := autopayKeyFor("schedule", string(inv.ID), strconv.Itoa(len(prior)), string(ap.ID), inv.BalanceDueCents.String(), start)
-	rec, err := g.ScheduleFromCharge(ctx, adapters.ScheduleRequest{ChargeID: ap.SourceChargeID, AmountCents: int64(inv.BalanceDueCents),
-		Schedule: adapters.Schedule{Start: start, IntervalUnit: adapters.IntervalMonth, IntervalDelay: autopayOne}, MaxOccurrences: autopayOne, IdempotencyKey: key})
+	rec, err := g.ScheduleFromCharge(ctx, adapters.ScheduleRequest{ChargeID: ap.SourceChargeID, AmountCents: int64(call.AmountCents),
+		Schedule:       adapters.Schedule{Start: call.ScheduledFor, IntervalUnit: adapters.IntervalMonth, IntervalDelay: autopayOne},
+		MaxOccurrences: autopayOne, IdempotencyKey: autopayKeyFor("schedule", call.RequestID)})
 	if err == nil && rec.ID == "" {
-		err = fmt.Errorf("LawPay returned no scheduled charge id")
+		err = errors.New("LawPay returned no scheduled charge id")
 	}
-	if err != nil {
-		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" could not schedule invoice "+inv.Number+": "+err.Error(), "", "")
-		return err
+	if err == nil {
+		return false, s.recordScheduledCall(ctx, call, ap, inv, rec.ID)
 	}
-	now := s.now()
-	id, err := s.d.NewID()
-	if err != nil {
-		return err
+	lp, refused := lawPayRefused(err)
+	if !refused {
+		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" couldn't confirm whether LawPay scheduled invoice "+inv.Number+
+			"; Togavsu asks again with the same idempotency key on the next read: "+err.Error(), "", "")
+		return false, err
 	}
-	row := AutopayCharge{ID: id, AutopayID: ap.ID, InvoiceID: inv.ID, MatterID: inv.MatterID, ScheduledID: rec.ID, Processor: BuiltinLawPay,
-		AmountCents: inv.BalanceDueCents, ScheduledFor: start, Status: AutopayChargeScheduled, CreatedAt: now, UpdatedAt: now}
-	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
-		if err := s.insertCharge(t.ctx, row); err != nil {
-			return err
-		}
-		if err := t.created(AutopayChargeRecord, id, chargeAudit(row), "Autopay "+string(ap.ID)+" scheduled invoice "+inv.Number); err != nil {
-			return err
-		}
-		return t.event(EventAutopayScheduled, AutopayChargeRecord, id, inv.MatterID,
-			"Autopay scheduled "+dollars(row.AmountCents)+" for invoice "+inv.Number+" on "+start, false)
-	})
-	if err != nil {
-		// LawPay holds a charge Togavsu couldn't record: cancel it rather than let it run.
-		if _, cerr := g.CancelScheduled(ctx, rec.ID, autopayKeyFor("cancel", rec.ID)); cerr != nil {
-			s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-ORPHAN", "Autopay "+string(ap.ID)+" scheduled LawPay charge "+rec.ID+" for invoice "+inv.Number+" but could not record or cancel it: "+cerr.Error(), "", "")
-		}
-		return err
+	if err := s.answerCall(ctx, call.RequestID, "refused:"+lp.Code); err != nil {
+		return false, err
 	}
-	return nil
+	s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": LawPay didn't schedule invoice "+inv.Number+": "+lp.Message, "", "")
+	if !holds {
+		return true, nil
+	}
+	if inv.Open() {
+		s.failedEmail(ctx, ap, inv, AutopayCharge{AmountCents: call.AmountCents, ScheduledFor: call.ScheduledFor})
+	}
+	return false, nil
 }
 
 // cancelCharge cancels a scheduled charge with the processor recorded on it and marks it
@@ -459,8 +491,8 @@ func autopayKeyFor(parts ...string) string {
 
 // PollAutopayIfDue reads the LawPay charges whose date has come (or comes tomorrow, in
 // case LawPay's day starts before the firm's) from LawPay, paced by
-// payments.plan_poll_minutes (PRD 5.6), and sends again any call to a payment module that
-// got no answer, with its same request_id. The core's minute tick calls it. Until
+// payments.plan_poll_minutes (PRD 5.6), and sends again any schedule call to LawPay or
+// call to a payment module that got no clear answer, with its same request_id. The core's minute tick calls it. Until
 // payments.plan_poll_minutes is in the registry, each tick reads.
 func (s *Service) PollAutopayIfDue(ctx context.Context) error {
 	if !s.autopayOn() {
@@ -487,8 +519,8 @@ func (s *Service) PollAutopayIfDue(ctx context.Context) error {
 // PollAutopay reads every scheduled LawPay charge's occurrences from LawPay and records
 // what it finds: a paid charge once, keyed by its transaction id, and a failed one once.
 // Money is written only from what the LawPay API returns. A payment module reports its
-// own charges with events instead; PollAutopay sends again any call to a module that got
-// no answer.
+// own charges with events instead. PollAutopay also sends again any schedule call to
+// LawPay or call to a module that got no clear answer.
 func (s *Service) PollAutopay(ctx context.Context) error {
 	err := s.pollCharges(ctx, func(AutopayCharge) bool { return true })
 	if rerr := s.retryModuleCalls(ctx); err == nil {
@@ -1067,6 +1099,18 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
 		"The autopay charge of %s for invoice %s on %s %s, set for %s, didn't go through. %s got an email. The invoice is still open and Togavsu won't try the charge again.",
 		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, client))
+}
+
+// scheduleUnknownEmail asks the responsible attorney, within the wall, to check LawPay for
+// a schedule whose outcome Togavsu couldn't learn before its date.
+func (s *Service) scheduleUnknownEmail(ctx context.Context, ap InvoiceAutopay, inv Invoice, call autopayCall) {
+	m, err := s.d.Practice.Matter(ctx, inv.MatterID)
+	if err != nil || !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
+		return
+	}
+	s.autopayMail(ctx, s.attorneyEmail(ctx, m), "Check LawPay for the autopay of invoice "+inv.Number, fmt.Sprintf(
+		"Togavsu asked LawPay to schedule the autopay charge of %s for invoice %s on %s %s, set for %s, but couldn't get a clear answer before that date. LawPay may run that charge without Togavsu recording it, and Togavsu won't ask again. Check the scheduled charges in LawPay, and record any payment it made by hand.",
+		dollars(call.AmountCents), inv.Number, m.Number, m.Name, call.ScheduledFor))
 }
 
 // Dollars writes cents as the autopay screens and emails show money, such as $2,000.00.
