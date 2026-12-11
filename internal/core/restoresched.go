@@ -242,6 +242,21 @@ func (s *restoreSched) started(p *pendingRestore, id string) {
 	}
 }
 
+// adopt marks rec running when a retry learns the supervisor took it after the run
+// that asked lost its answer, so no new restore is set while it runs. A slot some
+// other restore holds is left as it is.
+func (s *restoreSched) adopt(by domain.Principal, rec supRestore) {
+	if rec.Status == "completed" || rec.Status == "failed" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.busy() != nil {
+		return
+	}
+	s.running, s.runningID = &pendingRestore{src: restoreSource{backup: rec.BackupID}, by: by, createdAt: rec.Started, startsAt: rec.Started}, rec.ID
+}
+
 // hold stops the waiting restore's countdown while its call-off is audited. The
 // restore stays shown and keeps its slot; fire skips it while it is held.
 func (s *restoreSched) hold(setAt time.Time) (*pendingRestore, error) {
@@ -515,7 +530,7 @@ func (b *backups) cancelScheduled(w http.ResponseWriter, r *http.Request) {
 		}
 		setAt = t
 	}
-	status, _, err := b.keys.do(r.Context(), b, who, "cancelScheduledRestore", r.Header.Get("Idempotency-Key"), []byte(r.URL.RawQuery), func() (int, any, error) {
+	status, _, err := b.keys.do(r.Context(), b, who, "cancelScheduledRestore", r.Header.Get("Idempotency-Key"), []byte(r.URL.RawQuery), func(string) (int, any, error) {
 		p, err := b.sched.hold(setAt)
 		if err != nil {
 			return 0, nil, err
@@ -528,7 +543,7 @@ func (b *backups) cancelScheduled(w http.ResponseWriter, r *http.Request) {
 		}
 		b.sched.callOff(p)
 		return http.StatusNoContent, nil, nil
-	}, func(time.Time) (int, any, bool, error) {
+	}, func(string) (int, any, bool, error) {
 		// A call-off whose process stopped before it answered: the restore it called
 		// off went with that process, and any restore waiting now was set after it.
 		return http.StatusNoContent, nil, true, nil

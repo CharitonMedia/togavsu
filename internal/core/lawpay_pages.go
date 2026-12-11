@@ -146,6 +146,7 @@ func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff 
 	if staff {
 		frame.Write(w, r, page)
 	} else {
+		page.RestoreNotice = true
 		frame.Bare(w, page)
 	}
 }

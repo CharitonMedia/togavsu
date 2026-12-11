@@ -119,6 +119,10 @@ type RestoreRecord struct {
 	// from another computer without its field key, so what was sealed with that
 	// key does not open here. Empty when nothing was lost.
 	Reenter []string `json:"reenter,omitempty"`
+	// Request is the caller's id for the request that admitted this restore. A
+	// repeat of that request gets this record back and starts nothing, so a
+	// caller that lost the answer can ask again without a second restore.
+	Request string `json:"request,omitempty"`
 }
 
 // Catalog reads live database names. An error means the catalog was not
@@ -501,9 +505,55 @@ func (o *Operations) LookupRestore(id string) (RestoreRecord, bool, error) {
 	return RestoreRecord{}, false, nil
 }
 
+// RestoreByRequest finds the restore that a caller's request id admitted, in
+// memory or in the ledger. A failed admission carries no request id, so it is
+// never found here: that request restored nothing.
+func (o *Operations) RestoreByRequest(request string) (RestoreRecord, bool, error) {
+	if request == "" {
+		return RestoreRecord{}, false, nil
+	}
+	o.jobsMu.Lock()
+	for _, rec := range o.jobs {
+		if rec.Request == request {
+			o.jobsMu.Unlock()
+			return rec, true, nil
+		}
+	}
+	for _, rec := range o.held {
+		if rec != nil && rec.Request == request {
+			got := *rec
+			o.jobsMu.Unlock()
+			return got, true, nil
+		}
+	}
+	o.jobsMu.Unlock()
+	if o.Ledger == nil {
+		return RestoreRecord{}, false, nil
+	}
+	events, err := o.Ledger.List("restore")
+	if err != nil {
+		return RestoreRecord{}, false, err
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Fields["request"] != request {
+			continue
+		}
+		rec, ok, err := o.LookupRestore(events[i].Fields["id"])
+		if err != nil {
+			return RestoreRecord{}, false, err
+		}
+		if !ok {
+			rec = recordFromEvent(events[i])
+		}
+		return rec, true, nil
+	}
+	return RestoreRecord{}, false, nil
+}
+
 func recordFromEvent(ev Event) RestoreRecord {
 	rec := RestoreRecord{
 		ID:       ev.Fields["id"],
+		Request:  ev.Fields["request"],
 		BackupID: ev.Fields["backup_id"],
 		Status:   ev.Fields["status"],
 		Error:    ev.Fields["error"],
@@ -560,6 +610,17 @@ type restoreSource struct {
 // decrypt and checksum work before it publishes the archive. A nil src
 // validates an archive already on the local volume.
 func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src *restoreSource) (RestoreRecord, func(), error) {
+	return o.admitRequested(ctx, backupID, src, "")
+}
+
+// admitRequested is admitRestoreFrom for a caller's request id. When a restore
+// that id admitted is already on record, it returns that record with a nil
+// release and a nil error, and starts nothing. The id is checked again under
+// the gate, so a repeat that races its first request finds the first's record.
+func (o *Operations) admitRequested(ctx context.Context, backupID string, src *restoreSource, request string) (RestoreRecord, func(), error) {
+	if rec, ok, err := o.RestoreByRequest(request); err != nil || ok {
+		return rec, nil, err
+	}
 	source := ""
 	if src != nil {
 		source = src.Origin
@@ -574,6 +635,10 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 	if o.shutting.Load() {
 		release()
 		return RestoreRecord{}, nil, ErrShuttingDown
+	}
+	if rec, ok, err := o.RestoreByRequest(request); err != nil || ok {
+		release()
+		return rec, nil, err
 	}
 	if err := o.admit(ctx); err != nil {
 		release()
@@ -624,7 +689,7 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 		release()
 		return RestoreRecord{}, nil, err
 	}
-	rec := RestoreRecord{ID: opID, BackupID: backupID, Source: source, Status: "accepted", Started: o.now().UTC()}
+	rec := RestoreRecord{ID: opID, BackupID: backupID, Source: source, Status: "accepted", Started: o.now().UTC(), Request: request}
 	if _, err := o.persist(rec, phaseAccepted, nil); err != nil {
 		release()
 		return RestoreRecord{}, nil, err
@@ -2183,6 +2248,9 @@ func (o *Operations) recordRestore(rec RestoreRecord) {
 	}
 	if rec.Source != "" {
 		fields["source"] = rec.Source
+	}
+	if rec.Request != "" {
+		fields["request"] = rec.Request
 	}
 	if len(rec.Reenter) > 0 {
 		fields["reenter"] = strings.Join(rec.Reenter, "\n")

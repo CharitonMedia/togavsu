@@ -537,6 +537,24 @@ test("a checked POST is sent by fetch and follows Togavsu's redirect", async () 
   assert.deepStrictEqual(p.assigned, ["https://firm.example/matters/1?notice=Saved"]);
 });
 
+test("a save that sends staff to the payment provider goes there, as a native submit would", async () => {
+  // The card authorization answers 303 to another site; Togavsu hands that back as an
+  // address, because the shell's fetch can't follow a redirect off the site.
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 204, headers: { "togavsu-location": "https://pay.example.test/authorize?plan=9" } }
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post", action: "/practice/plans/9/card" });
+  f.fields = [["token_id", "tok"], ["authorize", "true"]];
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  const post = p.requests.find((r) => isPost(r.init));
+  assert.strictEqual(post.init.headers["Togavsu-Save"], "1", "the save says it came by fetch");
+  assert.deepStrictEqual(p.assigned, ["https://pay.example.test/authorize?plan=9"]);
+  assert.deepStrictEqual(p.doc.written, []);
+  assert.strictEqual(p.overlay(), null, "no outage box");
+});
+
 test("a save Togavsu's maintenance page answers keeps the page and what was typed", async () => {
   const p = load({ respond: (now, url, init) => (isPost(init)
     ? { status: 503, body: "html", headers: { "content-type": "text/html" }, text: "<h1>Togavsu isn't answering right now</h1>" }

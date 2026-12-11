@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -24,7 +25,8 @@ import (
 // and body inside api.idempotency_retention_hours gets the first answer again and runs
 // nothing; the same key with another body is idempotency_conflict; a repeat that comes
 // while the first still runs waits for it; a write that fails keeps nothing, so a retry
-// runs again. The answers are kept in the uploads folder, not in core_idempotency: a
+// runs again, unless the supervisor may have taken it (errUnsettled): then the key
+// stays, and a retry first asks the supervisor what its request id did. The answers are kept in the uploads folder, not in core_idempotency: a
 // restore replaces the database and restarts the core, and a retry that comes after
 // either must still get the first answer, not a second countdown or call-off.
 type restoreKeys struct {
@@ -44,6 +46,7 @@ const restoreKeysFile = ".restore-keys.json"
 type savedKey struct {
 	ID      string          `json:"id"`
 	Hash    string          `json:"hash"`
+	Req     string          `json:"req,omitempty"`
 	Pending bool            `json:"pending,omitempty"`
 	Status  int             `json:"status,omitempty"`
 	Body    json.RawMessage `json:"body,omitempty"`
@@ -74,7 +77,7 @@ func (k *restoreKeys) load() {
 	for _, s := range saved {
 		done := make(chan struct{})
 		close(done)
-		e := &restoreKeyed{hash: s.Hash, done: done, at: s.At}
+		e := &restoreKeyed{hash: s.Hash, req: s.Req, done: done, at: s.At}
 		if s.Pending {
 			e.orphan = true
 		} else {
@@ -92,7 +95,7 @@ func (k *restoreKeys) save() error {
 	}
 	saved := []savedKey{}
 	for id, e := range k.seen {
-		s := savedKey{ID: id, Hash: e.hash, At: e.at, Pending: !e.ok}
+		s := savedKey{ID: id, Hash: e.hash, Req: e.req, At: e.at, Pending: !e.ok}
 		if e.ok {
 			body, err := json.Marshal(e.body)
 			if err != nil {
@@ -118,6 +121,7 @@ func (k *restoreKeys) save() error {
 
 type restoreKeyed struct {
 	hash   string
+	req    string        // the request id every run under this key sends the supervisor
 	done   chan struct{} // closed once the first request has its answer
 	ok     bool          // the first request succeeded; status and body are its answer
 	orphan bool          // an earlier process took the key and stopped before it had an answer
@@ -126,17 +130,41 @@ type restoreKeyed struct {
 	at     time.Time // when the write began, or when its answer came
 }
 
-// restoreDid tells what a key's first request did when the process that ran it stopped
-// before keeping the answer. known is false when it did nothing that lasts, so the
-// request runs again; an error leaves the key unsettled for the next try.
-type restoreDid func(since time.Time) (status int, out any, known bool, err error)
+// restoreDid tells what a key's earlier run did when no answer was kept: its process
+// stopped first, or the supervisor's answer was lost (errUnsettled). req is the
+// request id that run sent. known is false when it did nothing that lasts, so the
+// request runs again under the same id; an error leaves the key unsettled for the
+// next try.
+type restoreDid func(req string) (status int, out any, known bool, err error)
 
-// do runs fn once for p's op and key. An empty key just runs fn. The key is written
-// down as pending before fn runs, so a restart in the middle can't let a retry run fn
-// a second time without first asking did what the first run did.
-func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op, key string, body []byte, fn func() (int, any, error), did restoreDid) (int, any, error) {
+// errUnsettled marks a write whose outcome isn't known: the supervisor may have
+// taken it. The key keeps its request id, so a retry asks before it runs again.
+type errUnsettled struct{ err error }
+
+func (e errUnsettled) Error() string { return e.err.Error() }
+func (e errUnsettled) Unwrap() error { return e.err }
+
+// newRequestID is a fresh supervisor request id.
+func newRequestID() string {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(raw[:])
+}
+
+// do runs fn once for p's op and key, giving it the request id to send the
+// supervisor. An empty key just runs fn with a fresh id. The key is written down as
+// pending before fn runs, so a restart in the middle can't let a retry run fn a second
+// time without first asking did what the first run did.
+func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op, key string, body []byte, fn func(req string) (int, any, error), did restoreDid) (int, any, error) {
 	if key == "" {
-		return fn()
+		status, out, err := fn(newRequestID())
+		var un errUnsettled
+		if errors.As(err, &un) {
+			err = un.err
+		}
+		return status, out, err
 	}
 	if len(key) > domain.IdempotencyKeyMaxChars {
 		return 0, nil, domain.Invalid("Idempotency-Key", "an Idempotency-Key is at most 200 characters")
@@ -153,10 +181,15 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 	hash := hex.EncodeToString(sum[:])
 	id := idempotencyActor(p) + "\x00" + op + "\x00" + key
 	// finish records fn's outcome for e and gives it to every waiter. Callers hold mu.
-	finish := func(e *restoreKeyed, status int, out any, err error) {
-		if err != nil {
+	finish := func(e *restoreKeyed, status int, out any, err error) error {
+		var un errUnsettled
+		switch {
+		case errors.As(err, &un):
+			// The supervisor may have taken it: keep the key and its request id.
+			e.orphan, e.at, err = true, b.now(), un.err
+		case err != nil:
 			delete(k.seen, id)
-		} else {
+		default:
 			e.ok, e.status, e.body, e.at = true, status, out, b.now()
 		}
 		// The write is made or refused either way; a file that can't be written can't
@@ -165,6 +198,7 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 			log.Printf("backups: restore Idempotency-Key %q was not kept past a restart: %v", key, serr)
 		}
 		close(e.done)
+		return err
 	}
 	for {
 		k.mu.Lock()
@@ -186,7 +220,7 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 			// This process asks; a repeat that comes meanwhile waits for the answer.
 			e.orphan, e.done = false, make(chan struct{})
 			k.mu.Unlock()
-			status, out, known, derr := did(e.at)
+			status, out, known, derr := did(e.req)
 			k.mu.Lock()
 			if derr != nil {
 				e.orphan = true
@@ -199,20 +233,24 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 				k.mu.Unlock()
 				return status, out, nil
 			}
+			if e.req == "" {
+				e.req = newRequestID()
+			}
 			// The first request did nothing that lasts: run it now, under the same key.
 			e.at = b.now()
 			if serr := k.save(); serr != nil {
 				log.Printf("backups: restore Idempotency-Key %q was not kept past a restart: %v", key, serr)
 			}
+			req := e.req
 			k.mu.Unlock()
-			status, out, err = fn()
+			status, out, err = fn(req)
 			k.mu.Lock()
-			finish(e, status, out, err)
+			err = finish(e, status, out, err)
 			k.mu.Unlock()
 			return status, out, err
 		}
 		if !found {
-			e = &restoreKeyed{hash: hash, done: make(chan struct{}), at: now}
+			e = &restoreKeyed{hash: hash, req: newRequestID(), done: make(chan struct{}), at: now}
 			k.seen[id] = e
 			if serr := k.save(); serr != nil {
 				// Without the pending mark a restart could run the write twice: refuse it.
@@ -221,10 +259,11 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 				k.mu.Unlock()
 				return 0, nil, serr
 			}
+			req := e.req
 			k.mu.Unlock()
-			status, out, err := fn()
+			status, out, err := fn(req)
 			k.mu.Lock()
-			finish(e, status, out, err)
+			err = finish(e, status, out, err)
 			k.mu.Unlock()
 			return status, out, err
 		}
@@ -241,8 +280,8 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 		if ok {
 			return status, out, nil
 		}
-		// The first request failed and kept nothing, or still waits on what an earlier
-		// process did: go round again.
+		// The first request failed and kept nothing, or its outcome still waits to be
+		// asked about: go round again.
 	}
 }
 

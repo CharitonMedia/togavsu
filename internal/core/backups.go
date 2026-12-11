@@ -206,6 +206,7 @@ type supRestore struct {
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished,omitempty"`
 	Reenter  []string  `json:"reenter,omitempty"`
+	Request  string    `json:"request,omitempty"`
 }
 
 // supError is a supervisor error answer, passed to the caller with its status.
@@ -247,6 +248,9 @@ func (b *backups) send(ctx context.Context, method, path, ctype string, body io.
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+b.secret)
+	if id := restoreRequestOf(ctx); id != "" && method == http.MethodPost {
+		req.Header.Set("Togavsu-Request-Id", id)
+	}
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
 	}
@@ -1134,24 +1138,19 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	status, out, err := b.keys.do(r.Context(), b, p, "createRestore", r.Header.Get("Idempotency-Key"), raw, func() (int, any, error) {
-		return b.makeRestore(r, p)
-	}, func(since time.Time) (int, any, bool, error) {
-		// The core stopped before it answered, maybe because the restore it started
-		// restarted it. A restore the supervisor started since is that request's.
-		var got struct {
-			Restores []supRestore `json:"restores"`
-		}
-		if err := b.call(r.Context(), http.MethodGet, "/v1/restores", "", nil, &got); err != nil {
+	status, out, err := b.keys.do(r.Context(), b, p, "createRestore", r.Header.Get("Idempotency-Key"), raw, func(req string) (int, any, error) {
+		return b.makeRestore(r, p, req)
+	}, func(req string) (int, any, bool, error) {
+		// The earlier run's answer was lost: its process stopped, maybe because the
+		// restore it started restarted it, or the supervisor's reply never came. Only
+		// a restore the supervisor took under that run's own request id is its answer.
+		rec, ok, err := b.restoreByRequest(r.Context(), req)
+		if err != nil || !ok {
+			// Not taken: a countdown it set went with that process. Run it again.
 			return 0, nil, false, err
 		}
-		for _, rec := range got.Restores {
-			if !rec.Started.Before(since.Truncate(time.Second)) {
-				return http.StatusCreated, restoreJSON(rec, string(p.UserID)), true, nil
-			}
-		}
-		// Nothing started: a countdown it set went with that process.
-		return 0, nil, false, nil
+		b.sched.adopt(p, rec)
+		return http.StatusCreated, restoreJSON(rec, string(p.UserID)), true, nil
 	})
 	if err != nil {
 		restoreFail(w, err)
@@ -1171,7 +1170,9 @@ func restoreFail(w http.ResponseWriter, err error) {
 }
 
 // makeRestore is createRestore's one run: it sets the restore waiting or starts it.
-func (b *backups) makeRestore(r *http.Request, p domain.Principal) (int, any, error) {
+// reqID is the request id the supervisor gets with the restore, so a retry can ask
+// what it did.
+func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string) (int, any, error) {
 	req, err := b.restoreRequest(r)
 	if err != nil {
 		return 0, nil, err
@@ -1214,7 +1215,7 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal) (int, any, er
 	if err := b.sched.claim(); err != nil {
 		return 0, nil, err
 	}
-	rec, err := b.startRestore(r.Context(), p, req.src)
+	rec, err := b.startRestore(withRestoreRequest(r.Context(), reqID), p, req.src)
 	if err != nil {
 		b.sched.started(nil, "")
 		return 0, nil, err
@@ -1233,16 +1234,80 @@ func (b *backups) startRestore(ctx context.Context, p domain.Principal, src rest
 	if err := b.record(ctx, p, "restore", src.entity(), "started", src.desc()); err != nil {
 		return supRestore{}, err
 	}
-	var rec supRestore
-	if src.backup != "" {
-		err := b.call(ctx, http.MethodPost, "/v1/restores", "application/json", jsonBody(map[string]string{"backup_id": src.backup}), &rec)
-		return rec, err
+	req := restoreRequestOf(ctx)
+	if req == "" {
+		req = newRequestID()
+		ctx = withRestoreRequest(ctx, req)
 	}
-	rec, err := b.restoreUpload(ctx, src.upload)
-	if err == nil {
+	var rec supRestore
+	var err error
+	if src.backup != "" {
+		err = b.call(ctx, http.MethodPost, "/v1/restores", "application/json", jsonBody(map[string]string{"backup_id": src.backup}), &rec)
+	} else {
+		rec, err = b.restoreUpload(ctx, src.upload)
+	}
+	if err != nil && admitUnsure(err) {
+		// The answer was lost or the supervisor was busy, maybe with this same
+		// request: ask what this request id did before calling it failed.
+		got, ok, lerr := b.restoreByRequest(context.WithoutCancel(ctx), req)
+		switch {
+		case lerr == nil && ok:
+			rec, err = got, nil
+		default:
+			return rec, errUnsettled{err}
+		}
+	}
+	if err == nil && src.backup == "" {
 		b.removeUpload(src.upload)
 	}
 	return rec, err
+}
+
+// admitUnsure tells whether a failed restore POST may still have started a restore:
+// anything but the supervisor's own refusal of the request as written.
+func admitUnsure(err error) bool {
+	var se *supError
+	if errors.As(err, &se) {
+		switch se.Status {
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity, http.StatusForbidden, http.StatusUnauthorized:
+			return false
+		}
+	}
+	var fe fieldError
+	var ae *domain.APIError
+	return !errors.As(err, &fe) && !errors.As(err, &ae)
+}
+
+// restoreByRequest finds the restore the supervisor took under request id req.
+func (b *backups) restoreByRequest(ctx context.Context, req string) (supRestore, bool, error) {
+	if req == "" {
+		return supRestore{}, false, nil
+	}
+	var got struct {
+		Restores []supRestore `json:"restores"`
+	}
+	if err := b.call(ctx, http.MethodGet, "/v1/restores", "", nil, &got); err != nil {
+		return supRestore{}, false, err
+	}
+	for _, rec := range got.Restores {
+		if rec.Request == req {
+			return rec, true, nil
+		}
+	}
+	return supRestore{}, false, nil
+}
+
+// restoreRequestKey carries a restore's request id to the supervisor calls that
+// start it, which send it as the Togavsu-Request-Id header.
+type restoreRequestKey struct{}
+
+func withRestoreRequest(ctx context.Context, req string) context.Context {
+	return context.WithValue(ctx, restoreRequestKey{}, req)
+}
+
+func restoreRequestOf(ctx context.Context) string {
+	req, _ := ctx.Value(restoreRequestKey{}).(string)
+	return req
 }
 
 // heldBackup checks that the supervisor holds stored backup id and isn't deleting it.

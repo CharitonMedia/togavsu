@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -971,5 +972,92 @@ func TestRestoreAdmittedAtReleaseKeepsEarlierRecord(t *testing.T) {
 	defer cancel()
 	if err := ops.Wait(ctx); err != nil {
 		t.Fatalf("Wait after both restores: %v", err)
+	}
+}
+
+// A repeat of a restore request, under the Togavsu-Request-Id the first sent, gets
+// that restore back and starts nothing: while it runs, after it ends, and from a
+// supervisor that restarted and knows it only from the ledger. A failed admission
+// carries no request id, so a retry of it runs.
+func TestRestoreRequestIDStartsOneRestore(t *testing.T) {
+	store := testStore(t)
+	started := make(chan struct{}, 4)
+	releaseApply := make(chan struct{})
+	var applies atomic.Int32
+	ledger := OpenLedger(filepath.Join(t.TempDir(), "ledger.jsonl"))
+	newOps := func() *Operations {
+		return &Operations{
+			Store:      store,
+			Gate:       &Gate{},
+			Now:        store.Now,
+			Ledger:     ledger,
+			Passphrase: func() (string, error) { return store.Passphrase, nil },
+			ApplyDump: func(ctx context.Context, r io.Reader) error {
+				applies.Add(1)
+				started <- struct{}{}
+				<-releaseApply
+				_, err := io.Copy(io.Discard, r)
+				return err
+			},
+			Runtime: &scriptRuntime{order: &[]string{}, cores: []ContainerInfo{{ID: "core-1"}}},
+		}
+	}
+	meta, err := store.Create(context.Background(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewMux("local-token", newOps(), nil))
+	post := func(base, request string) (int, RestoreRecord, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, base+"/v1/restores", strings.NewReader(`{"backup_id":"`+meta.ID+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer local-token")
+		if request != "" {
+			req.Header.Set("Togavsu-Request-Id", request)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		var rec RestoreRecord
+		_ = json.Unmarshal(raw, &rec)
+		return res.StatusCode, rec, raw
+	}
+	code, first, raw := post(srv.URL, "req-a")
+	if code != http.StatusAccepted || first.Request != "req-a" {
+		t.Fatalf("first: %d %s", code, raw)
+	}
+	<-started
+	code, again, raw := post(srv.URL, "req-a")
+	if code != http.StatusAccepted || again.ID != first.ID {
+		t.Fatalf("a repeat while the restore runs: %d %s", code, raw)
+	}
+	if code, _, raw := post(srv.URL, "req-b"); code != http.StatusConflict {
+		t.Fatalf("another request while the restore runs: %d %s", code, raw)
+	}
+	close(releaseApply)
+	waitRestoreStatus(t, srv.URL, first.ID, "completed")
+	code, after, raw := post(srv.URL, "req-a")
+	if code != http.StatusAccepted || after.ID != first.ID || after.Status != "completed" {
+		t.Fatalf("a repeat after the restore ended: %d %s", code, raw)
+	}
+	srv.Close()
+
+	// The supervisor restarted: its memory is gone and the ledger still has the id.
+	srv = httptest.NewServer(NewMux("local-token", newOps(), nil))
+	defer srv.Close()
+	code, restarted, raw := post(srv.URL, "req-a")
+	if code != http.StatusAccepted || restarted.ID != first.ID {
+		t.Fatalf("a repeat after a restart: %d %s", code, raw)
+	}
+	if n := applies.Load(); n != 1 {
+		t.Fatalf("one request ran %d restores", n)
+	}
+	if code, _, raw := post(srv.URL, "not a request id"); code != http.StatusBadRequest {
+		t.Fatalf("a malformed request id: %d %s", code, raw)
 	}
 }

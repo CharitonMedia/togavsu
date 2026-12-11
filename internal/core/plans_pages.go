@@ -105,6 +105,7 @@ func planOutcome(w http.ResponseWriter, r *http.Request, portal bool, title, mes
 	_ = planResult.Execute(&buf, view)
 	pg.Body = template.HTML(buf.String())
 	if portal {
+		pg.RestoreNotice = true
 		frame.Bare(w, pg)
 		return
 	}
@@ -668,6 +669,7 @@ func (a *App) renderPlanCard(w http.ResponseWriter, r *http.Request, title strin
 		pg := frame.Page{Title: title, Area: "billing", Body: template.HTML(buf.String())}
 		if view.Portal {
 			w.Header().Set("Cache-Control", "no-store")
+			pg.RestoreNotice = true
 			frame.Bare(w, pg)
 			return
 		}
@@ -691,6 +693,7 @@ func (a *App) renderPlanCard(w http.ResponseWriter, r *http.Request, title strin
 	}
 	pg := frame.Page{Title: title, Area: "billing", Body: template.HTML(buf.String()), Scripts: []string{"/portal/plans/hostedfields.js"}}
 	if view.Portal {
+		pg.RestoreNotice = true
 		frame.Bare(w, pg)
 		return
 	}
@@ -899,7 +902,7 @@ func (a *App) portalPlanPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	frame.Bare(w, frame.Page{Title: "Your payment plan", Area: "billing", Body: template.HTML(buf.String())})
+	frame.Bare(w, frame.Page{Title: "Your payment plan", Area: "billing", Body: template.HTML(buf.String()), RestoreNotice: true})
 }
 
 func (a *App) portalPlanPost(w http.ResponseWriter, r *http.Request) {

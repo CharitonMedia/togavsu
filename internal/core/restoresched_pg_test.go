@@ -28,7 +28,10 @@ type countdownSupervisor struct {
 	refuse   bool     // POST /v1/restores answers 409
 	listErr  bool     // GET /v1/restores answers 500
 	list     []map[string]any
-	listed   int // GET /v1/restores calls
+	listed   int  // GET /v1/restores calls
+	lose     bool // POST /v1/restores takes the restore and lists it, then answers 502
+	noList   bool // GET /v1/restores (the whole list) answers 500
+	reqIDs   []string
 }
 
 func (f *countdownSupervisor) handler() http.Handler {
@@ -51,13 +54,28 @@ func (f *countdownSupervisor) handler() http.Handler {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		req := r.Header.Get("Togavsu-Request-Id")
+		f.reqIDs = append(f.reqIDs, req)
+		// A repeat of a request the supervisor already took gets that restore back.
+		for _, rec := range f.list {
+			if req != "" && rec["request"] == req {
+				writeJSON(w, http.StatusAccepted, rec)
+				return
+			}
+		}
 		f.restores = append(f.restores, body["backup_id"])
 		if f.refuse {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "conflict", "message": "a restore is already running"})
 			return
 		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": body["backup_id"],
-			"status": "accepted", "started": "2026-11-12T09:02:00Z"})
+		rec := map[string]any{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": body["backup_id"],
+			"status": "accepted", "started": "2026-11-12T09:02:00Z", "request": req}
+		if f.lose {
+			f.list = append(f.list, rec)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "bad_gateway", "message": "synthetic"})
+			return
+		}
+		writeJSON(w, http.StatusAccepted, rec)
 	})
 	// One restore by its id: from the list when it's there, else still running.
 	mux.HandleFunc("GET /v1/restores/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +97,7 @@ func (f *countdownSupervisor) handler() http.Handler {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.listed++
-		if f.listErr {
+		if f.listErr || f.noList {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "boom", "message": "synthetic"})
 			return
 		}
@@ -946,9 +964,17 @@ func TestRestoreKeyPendingAtARestartIsReconciled(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.sup.mu.Lock()
-	f.sup.list = []map[string]any{{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": heldBackup, "status": "running",
-		"started": saved[0].At.Add(time.Second).UTC().Format(time.RFC3339)}}
+	// Another admin's restore started since is not this request's; the one the
+	// supervisor took under this key's request id is.
+	f.sup.list = []map[string]any{
+		{"id": "restore-20261112T090300Z-00000000000000cc", "backup_id": heldBackup, "status": "running",
+			"started": saved[0].At.Add(2 * time.Second).UTC().Format(time.RFC3339), "request": "someone-else"},
+		{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": heldBackup, "status": "running",
+			"started": saved[0].At.Add(time.Second).UTC().Format(time.RFC3339), "request": saved[0].Req}}
 	f.sup.mu.Unlock()
+	if saved[0].Req == "" {
+		t.Fatalf("the pending key kept no request id: %s", raw)
+	}
 	b.keys = &restoreKeys{file: b.keys.file}
 	b.sched = newRestoreSched(b) // the restart drops what the old process held
 	again := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "now-1")
@@ -993,6 +1019,53 @@ func TestRestoreKeyPendingAtARestartIsReconciled(t *testing.T) {
 	}
 	if f.count() != armed+1 {
 		t.Fatalf("the retried countdown armed %d", f.count()-armed)
+	}
+}
+
+// A restore the supervisor took whose answer never reached the core is not started a
+// second time: the core asks by the request id it sent, at once or on the retry.
+func TestRestoreAnswerLostIsAskedNotRepeated(t *testing.T) {
+	f := newCountdownFixture(t)
+	now := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0}
+	f.sup.mu.Lock()
+	f.sup.lose = true
+	f.sup.mu.Unlock()
+	r := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "lost-1")
+	if r.code != http.StatusCreated || r.json["id"] != "restore-20261112T090200Z-00000000000000bb" {
+		t.Fatalf("a restore whose answer was lost: %d %s", r.code, r.body)
+	}
+	if got := f.sup.asked(); len(got) != 1 {
+		t.Fatalf("restores started: %v", got)
+	}
+
+	// The answer is lost and the list can't be read either: the request fails, keeps
+	// its key, and the retry finds the restore instead of starting another.
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": heldBackup, "status": "completed",
+		"started": "2026-11-12T09:02:00Z", "finished": "2026-11-12T09:03:00Z", "request": f.sup.reqIDs[0]}}
+	f.sup.noList = true
+	f.sup.mu.Unlock()
+	if r := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "lost-2"); r.code < 500 {
+		t.Fatalf("a restore with no answer and no list: %d %s", r.code, r.body)
+	}
+	f.sup.mu.Lock()
+	f.sup.noList, f.sup.lose = false, false
+	sent := f.sup.reqIDs[len(f.sup.reqIDs)-1]
+	f.sup.list[len(f.sup.list)-1]["id"] = "restore-20261112T091000Z-00000000000000dd"
+	f.sup.mu.Unlock()
+	again := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "lost-2")
+	if again.code != http.StatusCreated || again.json["id"] != "restore-20261112T091000Z-00000000000000dd" {
+		t.Fatalf("the retry: %d %s", again.code, again.body)
+	}
+	if got := f.sup.asked(); len(got) != 2 {
+		t.Fatalf("the retry started another restore: %v", got)
+	}
+	if sent == f.sup.reqIDs[0] {
+		t.Fatal("two keys sent one request id")
+	}
+	// The restore the retry found holds the slot while it runs.
+	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}); r.code != http.StatusConflict {
+		t.Fatalf("a countdown set while the found restore runs: %d %s", r.code, r.body)
 	}
 }
 

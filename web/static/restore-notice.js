@@ -344,14 +344,18 @@
     var action = (by && by.hasAttribute && by.hasAttribute("formaction") ? by.formAction : f.action) || window.location.href;
     var req;
     try {
-      req = fetch(action, { method: "POST", body: formBody(f, by), credentials: "same-origin", headers: { Accept: "text/html" } });
+      req = fetch(action, { method: "POST", body: formBody(f, by), credentials: "same-origin", headers: { Accept: "text/html", "Togavsu-Save": "1" } });
     } catch (e) {
       notSaved();
       return;
     }
     req.then(function (r) {
       if (r.status === 502 || r.status === 503 || r.status === 504) return notSaved(r);
-      // Togavsu has the save. Show its answer as the native submit would have.
+      // Togavsu has the save. Show its answer as the native submit would have. A
+      // redirect comes back as an address (core savenav.go), since a fetch can't
+      // follow one to another site, like a payment provider's card page.
+      var moved = (r.headers && r.headers.get && r.headers.get("Togavsu-Location")) || "";
+      if (moved) { window.location.assign(moved); return null; }
       if (r.redirected) { window.location.assign(r.url); return null; }
       var disposition = (r.headers && r.headers.get && r.headers.get("Content-Disposition")) || "";
       if (/^\s*attachment/i.test(disposition)) return r.blob().then(function (b) { saveFile(b, disposition); });

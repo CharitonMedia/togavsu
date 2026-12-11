@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -327,12 +328,29 @@ func (h *handlers) postRestoreUpload(w http.ResponseWriter, r *http.Request) {
 	h.startRestore(w, r, "", src)
 }
 
+// restoreRequestHeader carries the caller's id for one restore request. The
+// core sends it so it can ask again after losing an answer, or after its own
+// restart, without starting a second restore.
+const restoreRequestHeader = "Togavsu-Request-Id"
+
+var restoreRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
 // uploadFraming is the body allowance above the archive bound for part
 // headers, boundaries, and the checksum part.
 const uploadFraming = 64 << 10
 
 func (h *handlers) startRestore(w http.ResponseWriter, r *http.Request, backupID string, src *restoreSource) {
-	rec, release, err := h.ops.admitRestoreFrom(r.Context(), backupID, src)
+	request := r.Header.Get(restoreRequestHeader)
+	if request != "" && !restoreRequestID.MatchString(request) {
+		writeErr(w, fmtBad(restoreRequestHeader))
+		return
+	}
+	rec, release, err := h.ops.admitRequested(r.Context(), backupID, src, request)
+	if err == nil && release == nil {
+		// A repeat of a request that already admitted this restore.
+		writeJSON(w, http.StatusAccepted, rec)
+		return
+	}
 	if err != nil {
 		if rec.ID != "" {
 			writeAPI(w, err, rec, nil)
