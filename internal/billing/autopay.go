@@ -1790,11 +1790,15 @@ func OnAutopayApplyFitForTest(f func(invoice domain.ID)) {
 // paid in full by then gets none: apply_pending is cleared as finished and the deposit
 // stays in trust. A refund or reversal of the deposit that commits before the application
 // leaves a smaller one too, and a deposit with nothing left gets none, so the application
-// never draws on the client's other trust money. The transaction holds the invoice's row
-// lock from its read to its commit, so a payment or credit on another core waits for it
-// and then reads the balance it left, and trust's write lock from the deposit's read to
-// its commit, so a refund or reversal on another core either commits before that read or
-// waits for the application.
+// never draws on the client's other trust money. It is also never more than the client's
+// trust balance on the matter in the deposit's trust account (trustAvailable), read under
+// the same lock: when staff withdrew or applied some of that money elsewhere before the
+// application ran, it applies only what is still there, or nothing, the invoice owes the
+// rest, and staff are told (shortAttention), so trust never goes below zero. The
+// transaction holds the invoice's row lock from its read to its commit, so a payment or
+// credit on another core waits for it and then reads the balance it left, and trust's
+// write lock from the deposit's read to its commit, so a refund, reversal, withdrawal or
+// transfer on another core either commits before that read or waits for the application.
 func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, pay Payment, trustID domain.ID) error {
 	inv, err := s.invoice(ctx, c.InvoiceID)
 	if err != nil {
@@ -1806,10 +1810,13 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 	if f := autopayApplyRead.Load(); f != nil {
 		(*f)(inv.ID)
 	}
-	// spent is set when the deposit had nothing left to apply.
-	spent := false
+	// spent is set when the deposit had nothing left to apply. short is set when the
+	// client's trust balance held less than the application would otherwise take: wanted
+	// is that amount and avail what the balance held, which is what is applied.
+	spent, short := false, false
+	var wanted, avail domain.Cents
 	fit := func(t *txn, now Invoice) (domain.Cents, error) {
-		spent = false
+		spent, short = false, false
 		if !now.Open() {
 			return 0, nil
 		}
@@ -1818,10 +1825,20 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 			return 0, err
 		}
 		spent = !positive(int64(left))
+		amount := min(left, now.BalanceDueCents)
+		if !spent {
+			// depositLeft took trust's write lock, so this balance holds until the commit.
+			if avail, err = s.trustAvailable(t, now.MatterID, ap.ContactID, trustID); err != nil {
+				return 0, err
+			}
+			if avail < amount {
+				short, wanted, amount = true, amount, avail
+			}
+		}
 		if f := autopayApplyFit.Load(); f != nil {
 			(*f)(now.ID)
 		}
-		return min(left, now.BalanceDueCents), nil
+		return amount, nil
 	}
 	_, _, err = s.applyTrust(ctx, domain.SystemPrincipal(), inv.ID, ap.ContactID, trustID, pay.AmountCents,
 		"Applied to invoice "+inv.Number+" by autopay "+string(ap.ID), fit, func(t *txn, applied Payment) error {
@@ -1834,6 +1851,10 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 				return errAlreadyApplied
 			}
 			switch {
+			case short && applied.ID.IsZero():
+				t.audit(AutopayChargeRecord, c.ID, "apply_pending", "true", "false", "Autopay "+string(ap.ID)+" applied nothing to invoice "+inv.Number+": the client's trust balance on the matter was used for something else before the application ran, so none of the "+dollars(wanted)+" it would have applied was left")
+			case short:
+				t.audit(AutopayChargeRecord, c.ID, "applied_payment_id", "", string(applied.ID), "Autopay "+string(ap.ID)+" applied "+dollars(avail)+" of its trust deposit to invoice "+inv.Number+", not "+dollars(wanted)+": the rest of the client's trust balance on the matter was used for something else before the application ran")
 			case applied.ID.IsZero() && spent:
 				t.audit(AutopayChargeRecord, c.ID, "apply_pending", "true", "false", "Autopay "+string(ap.ID)+" applied nothing to invoice "+inv.Number+": its trust deposit was refunded or reversed first, so none of it was left to apply")
 			case applied.ID.IsZero():
@@ -1846,7 +1867,48 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 	if errors.Is(err, errAlreadyApplied) {
 		return nil
 	}
+	if err == nil && short {
+		s.shortAttention(ctx, ap, c, inv, wanted, avail)
+	}
 	return err
+}
+
+// trustAvailable is the client's trust balance on the matter in the trust account, read
+// with trust's own balance reader in t, after trust's write lock: a withdrawal, transfer,
+// refund or reversal either committed before this read and is counted, or waits for t.
+// A balance at or below zero has nothing available.
+func (s *Service) trustAvailable(t *txn, matter, client, account domain.ID) (domain.Cents, error) {
+	rows, err := s.d.Trust.Balances(t.ctx, matter)
+	if err != nil {
+		return noCents, err
+	}
+	var sum domain.Cents
+	for _, r := range rows {
+		if r.ClientID == client && r.AccountID == account {
+			sum += r.BalanceCents
+		}
+	}
+	if !positive(int64(sum)) {
+		return noCents, nil
+	}
+	return sum, nil
+}
+
+// shortAttention logs an autopay application that applied less than its deposit would
+// have, or nothing, because staff had already withdrawn or applied some of the client's
+// trust money on the matter, and tells the responsible attorney and admins inside the
+// wall once the application commits. The invoice still owes the rest; autopay doesn't
+// charge it again, and staff decide how the rest is paid.
+func (s *Service) shortAttention(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, inv Invoice, wanted, applied domain.Cents) {
+	ctx = context.WithoutCancel(ctx)
+	name := s.autopayProcessorName(ctx, c.Processor)
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-LOW", "Autopay charge "+string(c.ID)+" for invoice "+inv.Number+" was deposited to trust, but only "+dollars(applied)+
+		" of the "+dollars(wanted)+" it would have applied was still in the client's trust balance on the matter when the application ran. Togavsu applied "+dollars(applied)+" and left the rest owing on the invoice.")
+	text := name + " collected an autopay charge for invoice " + inv.Number + " and Togavsu recorded it as a trust deposit. Before Togavsu applied it to the invoice, some of the client's trust money on the matter was withdrawn or applied elsewhere, " +
+		"so only " + dollars(applied) + " of the " + dollars(wanted) + " was still in trust. Togavsu applied " + dollars(applied) + " to the invoice and didn't take trust below zero. " +
+		"The invoice still owes the rest, and autopay won't charge it again. Check the client's trust ledger and decide how the rest is paid." +
+		"\nInvoice: " + inv.Number + "\nAutopay charge id: " + string(c.ID)
+	s.sendAutopayAttention(ctx, ap, "Check an autopay payment applied short", text)
 }
 
 // depositLeft is what remains in trust of the autopay deposit payment id, read in t after
