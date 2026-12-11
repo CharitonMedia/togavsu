@@ -12,9 +12,9 @@ import (
 // same matter paid with the same transaction. That deposit is the cancelled charge's
 // set-aside money, so the scheduled charge must not take it: it isn't marked paid, nothing
 // is posted or applied to its invoice, its event records no deposit, it is flagged
-// transaction_conflict and staff are told why. The cancelled charge keeps its deposit and
-// its set_aside flag, and a check of the scheduled charge never marks it paid from that
-// money.
+// transaction_conflict and staff are told why. The cancelled charge, marked paid once its
+// money was set aside, keeps its deposit and its set_aside flag, and a check of the
+// scheduled charge never marks it paid from that money.
 func TestAutopayModuleSetAsideDepositStaysWithItsCharge(t *testing.T) {
 	c, pp := planModuleFixture(t)
 	c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/payments.autopay_apply_to_invoice", map[string]any{"value": "true"})
@@ -33,10 +33,11 @@ func TestAutopayModuleSetAsideDepositStaysWithItsCharge(t *testing.T) {
 		return int64(c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoices/"+inv, nil).JSON["balance_due_cents"].(float64))
 	}
 
-	// The late payment on the cancelled charge is set aside on it.
+	// The late payment on the cancelled charge is set aside on it, and the charge is marked
+	// paid so it holds its invoice.
 	autopayPush(t, pp, http.StatusNoContent, true, autopay, invoice, ended.ID, ended.ScheduledFor, tx, ended.AmountCents)
 	cancelled := chargeOf(t, c, autopay, ended.ID)
-	if cancelled["status"] != "cancelled" || cancelled["attention_code"] != "set_aside" || cancelled["payment_id"] != nil {
+	if cancelled["status"] != "paid" || cancelled["attention_code"] != "set_aside" || cancelled["payment_id"] != nil {
 		t.Fatalf("cancelled charge after its late payment: %v", cancelled)
 	}
 	if n := deposits(); n != 1 {
@@ -72,7 +73,7 @@ func TestAutopayModuleSetAsideDepositStaysWithItsCharge(t *testing.T) {
 	if n := c.Count(`SELECT count(*) FROM core.invoice_autopay_module_events WHERE deposit_transaction_id = $1 AND charge_id = $2 AND set_aside`, tx, cancelled["id"]); n != 1 {
 		t.Fatalf("the cancelled charge's event lost its deposit: %d", n)
 	}
-	if again := chargeOf(t, c, autopay, ended.ID); again["status"] != "cancelled" || again["attention_code"] != "set_aside" {
+	if again := chargeOf(t, c, autopay, ended.ID); again["status"] != "paid" || again["attention_code"] != "set_aside" {
 		t.Fatalf("cancelled charge after the second report: %v", again)
 	}
 	told := attentionMails(c, c.Attorney.Email, mails)

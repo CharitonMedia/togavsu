@@ -879,6 +879,14 @@ func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap 
 		// call was still waiting. So a charge that no longer matches the invoice as it is now
 		// saves the invoice's work too, and the next sync resizes, moves or cancels it.
 		drift = !cur.Open() || cur.BalanceDueCents != row.AmountCents || cur.BalanceDueCents > ap.CapCents || autopayStart(cur, today) != row.ScheduledFor
+		if !drift {
+			// Another charge for the invoice was collected while the call waited, such as a
+			// cancelled charge the module ran anyway (setAsideCharge): the next sync cancels
+			// this one (syncInvoice).
+			if drift, err = s.invoiceCollected(t.ctx, inv.ID, id); err != nil {
+				return err
+			}
+		}
 		if late || changed || drift {
 			// The answer came after the invoice's sync may have finished, so the invoice's
 			// work is saved with the charge: the next sync compares the invoice with it and
@@ -1479,9 +1487,10 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 	}
 	trust, method := s.autopayDepositTo(ctx, ap)
 	// heldPaid is set when the report's money ends a cancelled charge's hold on its invoice
-	// by marking the charge paid; changedPaid when it marks paid a charge recorded after its
+	// by marking the charge paid; endedPaid when it marks paid any other cancelled charge
+	// the module ran anyway; changedPaid when it marks paid a charge recorded after its
 	// autopay was turned off or replaced.
-	heldPaid, changedPaid := false, false
+	heldPaid, endedPaid, changedPaid := false, false, false
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 		if adopt {
 			if err := s.adoptCharge(t, c, call); err != nil {
@@ -1517,13 +1526,24 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 		// deposit on its matter (paidAside), the charge is marked paid, as a confirmed cancel
 		// marks a flagged charge whose money was set aside: autopay never schedules the
 		// invoice for that amount again, and staff apply the deposit by hand.
-		heldPaid, changedPaid = false, false
-		if paid && row.Status == AutopayChargeCancelled && (row.AttentionCode == attentionMismatch || row.AttentionCode == attentionConflict) && processorOf(row.Processor) != BuiltinLawPay {
-			if heldPaid, err = s.paidAside(t.ctx, row.ID); err != nil {
+		//
+		// Any other cancelled charge the module ran anyway (one the core cancelled when the
+		// invoice changed or the autopay was turned off or replaced, or one adopted from an
+		// abandoned schedule call) is marked paid the same way once its money is set aside
+		// on its matter: the invoice was collected for once, and the replacement charge the
+		// core may already have scheduled must never collect it a second time. Marked paid
+		// in this transaction, the charge holds the invoice from any new schedule (syncInvoice),
+		// and the invoice's saved work below has the sync cancel that replacement.
+		heldPaid, endedPaid, changedPaid = false, false, false
+		if paid && row.Status == AutopayChargeCancelled && processorOf(row.Processor) != BuiltinLawPay {
+			flagged := row.AttentionCode == attentionMismatch || row.AttentionCode == attentionConflict
+			aside, err := s.paidAside(t.ctx, row.ID)
+			if err != nil {
 				return err
 			}
-			if heldPaid {
+			if aside {
 				row.Status = AutopayChargePaid
+				heldPaid, endedPaid = flagged, !flagged
 			}
 		}
 		// A charge recorded after its autopay was turned off or replaced (autopayChanged)
@@ -1542,6 +1562,21 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 				if changedPaid {
 					row.Status = AutopayChargePaid
 				}
+			}
+		}
+		// A charge this report marked paid holds its invoice from now on. A replacement charge
+		// still scheduled for the invoice, or a schedule call for it still waiting for an
+		// answer, is the invoice's work, saved in this transaction: the sync right after the
+		// commit cancels that charge with its processor (LawPay or a module) through the
+		// stored cancel call, and the minute tick finishes what a crash or a cancel with no
+		// answer leaves.
+		if heldPaid || endedPaid || changedPaid {
+			if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `INSERT INTO invoice_autopay_sync (invoice_id, sent, seq, created_at, updated_at)
+SELECT $1, false, 1, $3, $3 WHERE EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND id <> $2 AND status = 'scheduled')
+ OR EXISTS (SELECT 1 FROM invoice_autopay_module_calls WHERE invoice_id = $1 AND status = 'waiting')
+ON CONFLICT (invoice_id) DO UPDATE SET seq = invoice_autopay_sync.seq + 1, version = nextval('invoice_autopay_sync_version'), updated_at = EXCLUDED.updated_at`,
+				string(row.InvoiceID), string(row.ID), s.now()); err != nil {
+				return err
 			}
 		}
 		// The flag names the latest set-aside occurrence, which is what staff check next. An
@@ -1571,6 +1606,9 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 		if heldPaid {
 			note += ". The charge was cancelled with its flag kept and held its invoice, and money is now set aside for it, so it is marked paid and autopay schedules nothing more for the invoice"
 		}
+		if endedPaid {
+			note += ". The charge was cancelled, but the module ran it, and its money is set aside, so it is marked paid, autopay schedules nothing more for the invoice and any newer charge scheduled for the invoice is cancelled"
+		}
 		if changedPaid {
 			note += ". The charge was scheduled for an autopay that was turned off or replaced, and its money is set aside, so it is marked paid and autopay schedules nothing more for the invoice"
 		}
@@ -1593,6 +1631,13 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 	}
 	if err != nil {
 		return err
+	}
+	if heldPaid || endedPaid || changedPaid {
+		// The invoice's saved work: a replacement charge still scheduled for it is cancelled
+		// now. One whose cancel gets no answer keeps the work for the minute tick.
+		if err := s.runAutopaySync(ctx, c.InvoiceID); err != nil {
+			logPlan("autopay %s: invoice %s: cancelling the charge scheduled after money was set aside: %v", ap.ID, c.InvoiceID, err)
+		}
 	}
 	tx := transaction
 	if tx == "" {
@@ -1665,6 +1710,9 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 		}
 		if heldPaid {
 			text += "This charge was held for staff to check, and the module has now reported money for it, so the charge is marked paid and autopay won't charge this invoice again; apply the deposit to the invoice by hand if it belongs there. "
+		}
+		if endedPaid {
+			text += "The module ran this charge after Togavsu cancelled it. The charge is marked paid, so autopay won't charge this invoice again, and Togavsu cancels any newer autopay charge scheduled for the invoice; apply the deposit to the invoice by hand if it belongs there, or refund it. "
 		}
 		if changedPaid {
 			text += "This charge was scheduled from the card or bank account of an autopay that was turned off or replaced, so it isn't a payment under the autopay now in place. The charge is marked paid, so autopay won't charge this invoice again; apply the deposit to the invoice by hand if it belongs there, or refund it. "

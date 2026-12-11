@@ -247,6 +247,17 @@ func (s *Service) scheduledCharge(ctx context.Context, invoice domain.ID) (*Auto
 	return first(s.queryCharges(ctx, `WHERE invoice_id = $1 AND status = 'scheduled'`, invoice))
 }
 
+// invoiceCollected reports whether an autopay charge on the invoice other than except is
+// marked paid: its processor collected it, or staff or Togavsu settled it as collected
+// with its money set aside. Such a charge holds the invoice from any further autopay
+// charge (syncInvoice). It reads in ctx's transaction, if any.
+func (s *Service) invoiceCollected(ctx context.Context, invoice, except domain.ID) (bool, error) {
+	var taken bool
+	err := s.apConn(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND id <> $2 AND status = 'paid')`,
+		string(invoice), string(except)).Scan(&taken)
+	return taken, err
+}
+
 func (s *Service) insertAutopay(ctx context.Context, a InvoiceAutopay) error {
 	_, err := s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay (`+autopayColumns+`)
  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,

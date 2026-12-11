@@ -596,6 +596,27 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 			}
 		}
 	}
+	// An invoice another autopay charge was already collected for is charged no second time.
+	// A charge marked paid holds its invoice from any new schedule, so a scheduled charge
+	// beside it is one scheduled before that money came in: most often the replacement of a
+	// cancelled charge the processor ran anyway, whose money is set aside for staff
+	// (setAsideCharge). It is cancelled with its processor through the stored cancel call,
+	// whatever its date, and nothing new is scheduled. A cancel that gets no answer stays
+	// waiting and keeps the invoice's saved work, so the minute tick sends it again.
+	if cur != nil && (cur.AttentionCode == "" || scheduleMayRun(*cur)) {
+		taken, err := s.invoiceCollected(ctx, id, cur.ID)
+		if err != nil {
+			return err
+		}
+		if taken {
+			err := s.cancelCharge(ctx, *cur, "Another autopay charge for this invoice was already collected, so this one is cancelled and autopay charges the invoice no second time")
+			if errors.Is(err, errAutopayAlreadyCharged) {
+				// It ran before the cancel; its occurrence event records the money once.
+				return nil
+			}
+			return err
+		}
+	}
 	// A charge staff need to check is left alone, except a module charge flagged
 	// occurrence_mismatch or transaction_conflict whose schedule may still run
 	// (scheduleMayRun): it is still compared with the invoice, and cancelled with its
