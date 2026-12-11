@@ -351,6 +351,12 @@ func (a *App) replayOperatingCharge(w http.ResponseWriter, r *http.Request, p do
 		writeErr(w, err)
 		return true
 	}
+	// Someone walled out of the matter since the charge doesn't get its receipt again;
+	// the receipt's payment and ledger ids resolve to their matter (replayWall).
+	if err := a.replayWall(r.Context(), p, raw, body); err != nil {
+		writeErr(w, err)
+		return true
+	}
 	w.Header().Set("Content-Type", response.ContentType)
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(response.Data))

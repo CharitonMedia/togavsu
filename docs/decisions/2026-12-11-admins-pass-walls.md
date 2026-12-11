@@ -10,7 +10,7 @@ Walls still hold for every other role: attorney, staff, accountant and client. A
 
 The rule lives in one place, `domain.PassesWalls`. `domain.Decide` and both wall readers apply it, so every check that asks whether a wall lets a person in gets the same answer.
 
-A saved answer to a repeated request (an Idempotency-Key replay) passes the same check before it goes out. `domain.Policy.ReplayBlocked` reads every record id in the stored request and answer and asks `Decide` about each matter, and about the matters a contact in it is a party to, the way a contact read does. Someone taken off a wall gets not found in place of the stored answer; an admin gets it.
+A saved answer to a repeated request (an Idempotency-Key replay) passes the same check before it goes out. `domain.Policy.ReplayBlocked` reads every record id the stored request and answer refer to (an `id`, `*_id` or `*_ids` field, a link's path, or a receipt kept as JSON text; an id typed into a note is not a reference) and asks `Decide` about each matter, about the matters a contact in it is a party to, the way a contact read does, and about the matter a payment, ledger row, calendar event or other matter record sits on now. Someone taken off a wall gets not found in place of the stored answer; an admin gets it.
 
 ## Acceptance
 

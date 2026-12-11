@@ -35,6 +35,8 @@ type Service struct {
 	mailFiling      func(ctx context.Context, p domain.Principal, matter domain.ID) error
 	// runningPlans names the matter's active or past due payment plans (SetPlanWarnings).
 	runningPlans func(ctx context.Context, matter domain.ID) ([]string, error)
+	// recordMatters names the matters any other stored record sits on (SetRecordMatters).
+	recordMatters func(ctx context.Context, id domain.ID) ([]domain.ID, error)
 }
 
 type wallSource struct{ s *Service }
@@ -43,16 +45,31 @@ func (w wallSource) View(ctx context.Context, p domain.Principal, matterID domai
 	return w.s.viewWall(ctx, p, matterID)
 }
 
-// RecordMatters names the matters a contact is a party to, so a replayed answer about the
-// contact goes through those matters' walls (domain.Policy.ReplayBlocked).
-func (w wallSource) RecordMatters(_ context.Context, id domain.ID) ([]domain.ID, error) {
+// RecordMatters names the matters a stored record sits on: the matters a contact is a
+// party to, and, once SetRecordMatters is set, the matter of a payment, ledger row, event
+// or other matter record. A replayed answer about the record goes through those matters'
+// walls as they stand now (domain.Policy.ReplayBlocked).
+func (w wallSource) RecordMatters(ctx context.Context, id domain.ID) ([]domain.ID, error) {
 	var matters []domain.ID
 	for _, party := range w.s.db.Parties(domain.ID(""), id) {
 		if party.ContactID == id {
 			matters = append(matters, party.MatterID)
 		}
 	}
+	if w.s.recordMatters != nil {
+		more, err := w.s.recordMatters(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		matters = append(matters, more...)
+	}
 	return matters, nil
+}
+
+// SetRecordMatters gives the wall reader the matters any stored record sits on, so a
+// replay that names a payment or an event is judged by that record's matter now.
+func (s *Service) SetRecordMatters(fn func(ctx context.Context, id domain.ID) ([]domain.ID, error)) {
+	s.recordMatters = fn
 }
 
 type quietAudit struct{}

@@ -228,4 +228,22 @@ func TestReplayBlocked(t *testing.T) {
 			t.Fatalf("%s: got %v, %v; want %v", tc.name, got, err, tc.want)
 		}
 	}
+
+	// Only typed references count. A walled matter's id typed into a note on an open
+	// matter is free text; a receipt kept as a JSON string still names its matter.
+	note := []byte(`{"id":"018f1a00-7b3c-7d4e-8a11-777777777777","matter_id":"` + string(open) + `","body":"see ` + string(walled) + ` and /matters/` + string(walled) + `"}`)
+	if got, err := p.ReplayBlocked(ctx, principal(RoleStaff), nil, note); err != nil || got {
+		t.Fatalf("id inside a note: %v %v", got, err)
+	}
+	if got, err := (Policy{}).ReplayBlocked(ctx, principal(RoleStaff), []byte(`{"notes":"`+string(walled)+`"}`)); err != nil || got {
+		t.Fatalf("free text needs no reader: %v %v", got, err)
+	}
+	receipt := []byte(`{"status":"paid","data":"{\"payment_id\":\"018f1a00-7b3c-7d4e-8a11-888888888888\",\"matter_id\":\"` + string(walled) + `\"}"}`)
+	if got, err := p.ReplayBlocked(ctx, principal(RoleStaff), nil, receipt); err != nil || !got {
+		t.Fatalf("receipt kept as text: %v %v", got, err)
+	}
+	listed := []byte(`{"matter_ids":["` + string(open) + `","` + string(walled) + `"]}`)
+	if got, err := p.ReplayBlocked(ctx, principal(RoleStaff), listed); err != nil || !got {
+		t.Fatalf("id list: %v %v", got, err)
+	}
 }

@@ -443,6 +443,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	docs.Files.SetModuleCheck(app.moduleEnabled)
 	docs.Files.SetFeeSignatureFile(app.Billing.IsSignatureFile)
 	app.Practice.SetModuleCheck(app.moduleEnabled)
+	app.Practice.SetRecordMatters(recordMatters{app.Pool}.Find)
 	if app.tools, err = loadTools(api.MCPTools); err != nil {
 		return fail(err)
 	}

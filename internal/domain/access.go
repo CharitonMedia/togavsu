@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -153,8 +155,85 @@ func (p Policy) Authorize(ctx context.Context, pr Principal, ref ResourceRef) (D
 	return Decide(pr, in), nil
 }
 
-// storedID matches an id anywhere in a stored request or answer, a link's path included.
-var storedID = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
+// storedID matches one whole id.
+var storedID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// storedRefs lists the record ids a stored request, answer or path refers to. Only typed
+// references count: in JSON, a string under a key named id, *_id or *_ids, or a path
+// segment of a string under a link key (link, url, href, path, or one ending in _link,
+// _url or _path). A string that is itself JSON, such as a processor receipt kept as
+// text, is read the same way. Anything that isn't JSON is read as a path. An id that
+// only shows up inside free text, such as a note, is not a reference.
+func storedRefs(raw []byte) []ID {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return nil
+	}
+	var refs []ID
+	var v any
+	if json.Unmarshal(raw, &v) == nil {
+		collectRefs(v, "", &refs, 0)
+		return refs
+	}
+	return pathRefs(string(raw))
+}
+
+func collectRefs(v any, key string, refs *[]ID, depth int) {
+	if depth > 32 {
+		return
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for k, child := range x {
+			collectRefs(child, strings.ToLower(k), refs, depth+1)
+		}
+	case []any:
+		for _, child := range x {
+			collectRefs(child, key, refs, depth+1)
+		}
+	case string:
+		switch {
+		case idKey(key) && storedID.MatchString(x):
+			*refs = append(*refs, ID(strings.ToLower(x)))
+		case linkKey(key):
+			*refs = append(*refs, pathRefs(x)...)
+		default:
+			s := strings.TrimSpace(x)
+			if len(s) > 1 && (s[0] == '{' || s[0] == '[') {
+				var inner any
+				if json.Unmarshal([]byte(s), &inner) == nil {
+					collectRefs(inner, key, refs, depth+1)
+				}
+			}
+		}
+	}
+}
+
+func idKey(key string) bool {
+	return key == "id" || strings.HasSuffix(key, "_id") || strings.HasSuffix(key, "_ids")
+}
+
+func linkKey(key string) bool {
+	switch key {
+	case "link", "url", "href", "path":
+		return true
+	}
+	return strings.HasSuffix(key, "_link") || strings.HasSuffix(key, "_url") || strings.HasSuffix(key, "_path")
+}
+
+// pathRefs lists the path segments of s that are whole ids.
+func pathRefs(s string) []ID {
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	var refs []ID
+	for _, seg := range strings.Split(s, "/") {
+		if storedID.MatchString(seg) {
+			refs = append(refs, ID(strings.ToLower(seg)))
+		}
+	}
+	return refs
+}
 
 // RecordMatters is a WallReader that also names the matters a stored record sits on
 // when the record isn't a matter, such as the matters a contact is a party to.
@@ -163,8 +242,8 @@ type RecordMatters interface {
 }
 
 // ReplayBlocked reports whether a stored answer, an Idempotency-Key replay or a kept
-// page, must not be shown to pr again. Every id the stored request or answer names is
-// read as a matter through the wall reader and Decide, the rule every matter read
+// page, must not be shown to pr again. Every id the stored request or answer refers to
+// (storedRefs; an id inside free text such as a note is not a reference) is read as a matter through the wall reader and Decide, the rule every matter read
 // applies. When the wall reader is also a RecordMatters, an id that sits on matters
 // (a contact on its matters) is kept back unless pr can read at least one of them, as
 // a contact read is. When Decide refuses pr one of them for its wall, the whole answer
@@ -178,7 +257,7 @@ func (p Policy) ReplayBlocked(ctx context.Context, pr Principal, stored ...[]byt
 	}
 	if p.Walls == nil {
 		for _, raw := range stored {
-			if storedID.Match(raw) {
+			if len(storedRefs(raw)) > 0 {
 				return false, ErrWallReader
 			}
 		}
@@ -187,8 +266,7 @@ func (p Policy) ReplayBlocked(ctx context.Context, pr Principal, stored ...[]byt
 	records, _ := p.Walls.(RecordMatters)
 	seen := map[ID]bool{}
 	for _, raw := range stored {
-		for _, match := range storedID.FindAll(raw, -1) {
-			id := ID(strings.ToLower(string(match)))
+		for _, id := range storedRefs(raw) {
 			if seen[id] {
 				continue
 			}
