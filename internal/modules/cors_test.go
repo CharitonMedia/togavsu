@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
 )
 
 type corsTestSettings struct {
@@ -47,7 +49,7 @@ func corsTestRoutes(upstream string) http.Handler {
 
 func TestOpaqueOriginProxyPreflight(t *testing.T) {
 	routes := corsTestRoutes("http://unused.example.test")
-	requested := []string{"content-type", "x-csrf-token", "hx-request", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "x-togavsu-forms-offline", "x-togavsu-public-step", "x-togavsu-context-token"}
+	requested := []string{"content-type", "x-csrf-token", "hx-request", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "x-togavsu-forms-offline", "x-togavsu-autosave-draft", "x-togavsu-autosave-form", "x-togavsu-autosave-check", "x-togavsu-public-step", "x-togavsu-context-token"}
 	for _, path := range []string{"/p/forms/save", "/m/forms/save"} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodOptions, path, nil)
@@ -67,6 +69,58 @@ func TestOpaqueOriginProxyPreflight(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPublicAutosaveStatusSharesRateLimit(t *testing.T) {
+	routes := corsTestRoutes("http://unused.example.test")
+	const path = "/p/forms/removed"
+	preflight := httptest.NewRequest(http.MethodOptions, path, nil)
+	preflight.Header.Set("Origin", "null")
+	preflight.Header.Set("Access-Control-Request-Method", "GET")
+	preflight.Header.Set("Access-Control-Request-Headers", "x-togavsu-autosave-check, x-togavsu-autosave-form")
+	res := httptest.NewRecorder()
+	routes.ServeHTTP(res, preflight)
+	if res.Code != http.StatusNoContent {
+		t.Fatalf("status check preflight returned %d", res.Code)
+	}
+	for i := 1; i <= 60; i++ {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Origin", "null")
+		req.Header.Set("X-Togavsu-Autosave-Check", "10.example")
+		res := httptest.NewRecorder()
+		routes.ServeHTTP(res, req)
+		want := http.StatusNotFound
+		if i == 60 {
+			want = http.StatusTooManyRequests
+			if res.Header().Get("Retry-After") == "" {
+				t.Error("status check rate limit lacked Retry-After")
+			}
+		}
+		if res.Code != want || res.Header().Get("Access-Control-Allow-Origin") != "null" {
+			t.Fatalf("status check %d: status %d, want %d, headers %v", i, res.Code, want, res.Header())
+		}
+	}
+}
+
+func TestFrameProxyAutosaveStatus(t *testing.T) {
+	upstream := httptest.NewServer(forms.AutosaveHandler(func(*http.Request, forms.AutosavePatch) (forms.Answers, error) {
+		return nil, nil
+	}))
+	defer upstream.Close()
+	routes := corsTestRoutes(upstream.URL)
+	post := httptest.NewRequest(http.MethodPost, "/m/forms/save", strings.NewReader("name=Avery"))
+	post.Header.Set("X-Togavsu-Autosave-Draft", "10.example")
+	check := httptest.NewRequest(http.MethodGet, "/m/forms/save", nil)
+	check.Header.Set("X-Togavsu-Autosave-Check", "10.example")
+	for _, req := range []*http.Request{post, check} {
+		req.Header.Set("Origin", "null")
+		res := httptest.NewRecorder()
+		routes.ServeHTTP(res, req)
+		if res.Code != http.StatusNoContent || res.Header().Get("X-Togavsu-Autosave") != "saved" ||
+			res.Header().Get("Access-Control-Allow-Origin") != "null" {
+			t.Fatalf("%s: status %d, headers %v", req.Method, res.Code, res.Header())
+		}
 	}
 }
 
@@ -128,7 +182,7 @@ func TestPublicProxyRejectedReplaysAreHeld(t *testing.T) {
 		if r.Method != http.MethodPost || r.URL.Path != "/save" || r.Header.Get("X-Togavsu-Forms-Offline") != "1" {
 			t.Errorf("unexpected proxied replay: %s %s, offline %q", r.Method, r.URL.Path, r.Header.Get("X-Togavsu-Forms-Offline"))
 		}
-		// Older modulekit endpoints acknowledge the save with a bare 204.
+		w.Header().Set("X-Togavsu-Autosave", "saved")
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer upstream.Close()

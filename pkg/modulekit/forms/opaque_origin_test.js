@@ -59,6 +59,8 @@ const windowObj = {
     (listeners[type] = listeners[type] || []).push(fn);
   },
   localStorage,
+  setTimeout,
+  clearTimeout,
 };
 const navigator = { onLine: true };
 const fetches = [];
@@ -75,6 +77,8 @@ async function main() {
     console,
     localStorage,
     AbortController,
+    btoa,
+    crypto: require("node:crypto").webcrypto,
     Headers,
     fetch: fetchFn,
   });

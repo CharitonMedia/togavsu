@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { webcrypto: crypto } = require("node:crypto");
 
 const source = fs.readFileSync(path.join(__dirname, "autosave.go"), "utf8");
 const js = source.split("const OfflineQueueJS = `")[1].split("`\n\n// RepeatingJS")[0];
@@ -160,8 +161,9 @@ function browser(opaque, storage = sharedStorage()) {
   const liveCalls = [];
   let fetchImpl = async () => saved;
   const navigator = { onLine: true, locks: storage.locks };
-  vm.runInNewContext(js, { window, document, console: { warn: (message) => warnings.push(message) }, localStorage, navigator, URL, URLSearchParams, Event, Headers,
+  vm.runInNewContext(js, { window, document, console: { warn: (message) => warnings.push(message) }, localStorage, navigator, URL, URLSearchParams, Event, Headers, AbortController, crypto,
     Date: { now, parse: Date.parse },
+    btoa,
     async fetch(url, options) {
       calls.push(options.body);
       const response = await fetchImpl(url, options);
@@ -211,7 +213,7 @@ function browser(opaque, storage = sharedStorage()) {
         status: 0,
         withCredentials: !!requestConfig.withCredentials,
         headers: { ...requestConfig.headers },
-        setRequestHeader() {},
+        setRequestHeader(name, value) { this.headers[name] = value; },
         getResponseHeader(name) { return this.responseHeaders?.get(name) ?? null; },
         abort() {
           this.readyState = 0;
@@ -1434,6 +1436,67 @@ async function offlineKeepsSaveInFlight(live) {
   assert.deepEqual(b.queue(), []);
 }
 
+async function checksHungReplay(outcome) {
+  const b = browser(false);
+  const hungSave = deferred();
+  const hungCheck = deferred();
+  const started = deferred();
+  const attempts = [];
+  let original, statusCheck;
+  b.fetch(async (url, options) => {
+    if (options.method === "GET") {
+      statusCheck = options;
+      if (outcome === "hung") return hungCheck.promise;
+      if (outcome === "failed") throw new TypeError("Network error");
+      return outcome === "saved" ? saved : { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "not-saved" }) };
+    }
+    attempts.push(options);
+    if (attempts.length === 1) {
+      original = options;
+      started.resolve();
+      return hungSave.promise;
+    }
+    return saved;
+  });
+  await b.api.enqueue("/save", "name=First", {}, "response:screen");
+  await b.api.enqueue("/save", "name=Second", {}, "response:screen");
+  const turn = b.api.flush();
+  await started.promise;
+  await b.advance(59999);
+  assert.equal(statusCheck, undefined);
+  assert.equal(original.signal.aborted, false);
+  await b.advance(1);
+  assert.equal(statusCheck.headers["X-Togavsu-Autosave-Check"], original.headers["X-Togavsu-Autosave-Draft"]);
+  assert.equal(statusCheck.headers["X-Togavsu-Autosave-Form"], original.headers["X-Togavsu-Autosave-Form"]);
+  assert.equal(statusCheck.cache, "no-store");
+  assert.equal(statusCheck.body, undefined);
+  if (outcome === "hung") {
+    await b.advance(59999);
+    assert.equal(original.signal.aborted, false);
+    assert.equal(statusCheck.signal.aborted, false);
+    assert.equal(attempts.length, 1);
+    await b.advance(1);
+  }
+  await turn;
+  assert.equal(statusCheck.signal.aborted, true);
+  assert.equal(original.signal.aborted, true);
+  if (outcome !== "saved") {
+    assert.deepEqual(b.queue().map(({ body }) => body), ["name=First", "name=Second"]);
+    await b.advance(999);
+    assert.equal(attempts.length, 1);
+    await b.advance(1);
+    assert.equal(attempts[1].headers["X-Togavsu-Autosave-Draft"], original.headers["X-Togavsu-Autosave-Draft"]);
+  }
+  assert.deepEqual(attempts.map(({ body }) => body), outcome === "saved" ?
+    ["name=First", "name=Second"] : ["name=First", "name=First", "name=Second"]);
+  assert.deepEqual(b.queue(), []);
+  hungSave.resolve(saved);
+  hungCheck.resolve(saved);
+  await new Promise(setImmediate);
+  await b.api.flush();
+  assert.equal(attempts.length, outcome === "saved" ? 2 : 3);
+}
+
 async function retriesWithoutNewEdits(live, retryAfter = null) {
   const b = browser(false);
   const form = { "hx-post": "/save", "data-autosave": "1" };
@@ -1862,7 +1925,7 @@ async function publicProxyRejectionIsHeld(baseURI) {
   assert.deepEqual(b.calls, [old, removed, newer]);
   assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[old, 413], [removed, 404]]);
   await b.advance(1000);
-  assert.deepEqual(b.calls, [old, removed, newer], "the legacy 204 settled the save");
+  assert.deepEqual(b.calls, [old, removed, newer], "the acknowledgment settled the save");
 }
 
 async function main() {
@@ -1900,6 +1963,7 @@ async function main() {
     retriesWithoutNewEdits(true, "75"), retriesWithoutNewEdits(false, "date"), retriesWithoutNewEdits(false),
     interruptedResponseKeepsItsStatus(true), interruptedResponseKeepsItsStatus(false),
     acknowledgmentReleasesReplayWithOpenBody(), replayNavigationWaitsForMemoryDraft(), navigationKeepsHeldDraftThroughCleanup(),
+    ...["saved", "not saved", "failed", "hung"].map(checksHungReplay),
     errorResponsesReleaseReplayWithOpenBody(), enqueueDropsCredentialHeaders(),
     unsuccessfulAcknowledgmentKeepsDraft(true, { status: 200, url: "https://forms.example.test/sign-in" }),
     unsuccessfulAcknowledgmentKeepsDraft(true, { ...saved, url: "https://forms.example.test/other-save" }),
@@ -1911,6 +1975,7 @@ async function main() {
     unsuccessfulAcknowledgmentKeepsDraft(false, { status: 0, type: "opaqueredirect" }),
     unsuccessfulAcknowledgmentKeepsDraft(false, { status: 204, redirected: true, url: "https://forms.example.test/save" }),
     unsuccessfulAcknowledgmentKeepsDraft(false, { status: 204 }),
+    unsuccessfulAcknowledgmentKeepsDraft(false, { status: 204, url: "https://forms.example.test/save" }),
     unsuccessfulAcknowledgmentKeepsDraft(false, { status: 204, url: "https://forms.example.test/save", headers: new Headers({ "X-Togavsu-Autosave": "pending" }) }),
     quotaDoesNotShortenRetryAfter(sharedStorage(), true),
     quotaDoesNotShortenRetryAfter(sharedStorage(), true, true),

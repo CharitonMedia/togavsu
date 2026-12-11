@@ -169,8 +169,9 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		in, _ = h.Svc.Installed(r.Context(), moduleID)
 	}
 
-	// Rate-limit preflights too. Answer them before checking the public route,
-	// so a removed route can return a readable rejection to the actual POST.
+	// Autosave status GETs and their preflights share the public page limit.
+	// Answer preflights before checking the route so a removed route can return a
+	// readable rejection to the actual request.
 	rate, err := h.Svc.intSetting(r.Context(), publicPageRateKey)
 	if err != nil {
 		fail(err)

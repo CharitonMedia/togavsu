@@ -614,7 +614,7 @@ own schema.
 | Conditions (`eq`, `neq`, `in`, `exists`, `notExists`, `gt`/`lt`/`gte`/`lte`, count ops on repeating groups) | `Condition`, `Op*`, `Eval` |
 | Validation | `Validate`, `ValidateScreen`, `Issues` |
 | HTMX renderer | `RenderScreen(w, screen, answers, audience, RenderOptions)` |
-| Autosave and offline queue | `AutosaveHandler`, `AutosaveHandlerForm`, `AutosavePatch.Apply`, `DecodeAutosave`, `OfflineQueueJS` |
+| Autosave and offline queue | `AutosaveHandler`, `AutosaveHandlerForm`, `PostgresAutosaveHandlerForm`, `AutosavePatch.Apply`, `DecodeAutosave`, `OfflineQueueJS` |
 | Masked fields | `SecretStore` (`PutSecret`/`GetSecret`), optional `CreateIfAbsentStore`, `HTTPSecretStore`, `EncryptMasked`, `DecryptMasked`, `SealAnswers`, `EnsureKey`, `LoadKey` |
 
 How the pieces behave:
@@ -656,21 +656,30 @@ How the pieces behave:
   on the form or a parent, using commas or spaces between names. For direct
   `enqueue(url, body, headers, formId, credentialHeaders)` calls, pass additional
   names as an array in the fifth argument. Header names are case-insensitive. The
-  `/p/` and core-served `/m/` proxies allow the conditional headers on
-  opaque-origin preflights and expose `X-Togavsu-Autosave`, `Retry-After`, and
-  the three HTMX navigation headers.
+  `/p/` and core-served `/m/` proxies allow the conditional and autosave draft,
+  form, and check headers on opaque-origin preflights. They expose
+  `X-Togavsu-Autosave`, `Retry-After`, and the three HTMX navigation headers.
   Replay uses `same-origin` credentials when the original XHR had
   `withCredentials` off and `include` when it was on. Drafts queued directly
   with `enqueue` use `include`. The browser supplies headers such as `Cookie`
   and `Origin`, and the destination's CORS policy applies.
-- The handler sends `X-Togavsu-Autosave: saved` after the save callback succeeds.
-  A live save needs a 2xx with this header from the save URL. A live 2xx without
-  the header queues the draft for retry. Replay uses manual redirects and also
-  accepts a bare 204 from the save URL for older modules. An opaque redirect
-  keeps the draft queued. Replay uses the status and headers to decide what to
-  do and cancels the unused body. The queue applies `HX-Redirect`, `HX-Refresh`,
-  or `HX-Location` from an acknowledged save only after all pending drafts are
-  saved or durably stored.
+- Live saves and replays need a 2xx with `X-Togavsu-Autosave: saved` from the
+  save URL. A 2xx without the header keeps the draft queued. Replay uses manual
+  redirects and cancels the unused body after reading the status and headers.
+  The queue applies `HX-Redirect`, `HX-Refresh`, or `HX-Location` from an
+  acknowledged save only after all pending drafts are saved or durably stored.
+- After 60 seconds without a save response, the queue issues a GET to the same
+  URL. It sends the ID from `X-Togavsu-Autosave-Draft` in
+  `X-Togavsu-Autosave-Check` and keeps `X-Togavsu-Autosave-Form` when present.
+  A 204 with `X-Togavsu-Autosave: saved` completes the draft. A check that
+  reports `not-saved`, fails, or goes unanswered for 60 seconds sends the draft
+  through the usual retry backoff. The queue cancels requests it stops waiting
+  for. Public status checks and their preflights share the public page rate limit.
+- The handler serializes tagged saves for the same URL and form. It returns a
+  saved acknowledgment for the exact ID of a committed draft without running
+  the callback again. It returns 409 for an older, unsaved ID once a newer one
+  has committed, which keeps the older draft available in the held-drafts list.
+  Give forms sharing a URL a stable response and screen ID for this ordering.
 - When exactly one form matches the save URL, response and screen, replay uses
   the first available CSRF token from the form's `hx-headers`, its hidden
   `csrf` field, `TOGAVSU_PUBLIC_CSRF`, and the saved request. The queue can
@@ -737,6 +746,34 @@ mux.Handle("/m/intake/api/autosave", forms.AutosaveHandlerForm(def, func(r *http
     return cur, save(r, cur)
 }))
 ```
+
+### Autosave receipts across restarts
+
+`AutosaveHandler` and `AutosaveHandlerForm` keep receipts in memory for the
+lifetime of the handler. After a restart, an unknown ID reports `not-saved`.
+Use a callback that can safely reapply a patch with these handlers.
+Use `PostgresAutosaveHandlerForm(form, db, save)` to make both the receipt and
+the answers survive restarts across module instances. Add this table and index
+to a module migration and use the same module schema for the handler's database
+connection and the answers.
+
+```sql
+CREATE TABLE autosave_drafts (
+    scope text NOT NULL,
+    draft_id text NOT NULL,
+    sequence bigint NOT NULL,
+    PRIMARY KEY (scope, draft_id)
+);
+CREATE INDEX autosave_drafts_latest ON autosave_drafts
+    (scope, sequence DESC, draft_id COLLATE "C" DESC);
+```
+
+The callback takes `func(*http.Request, *sql.Tx, forms.AutosavePatch) (forms.Answers, error)`.
+It must load and write answers through the supplied transaction. The handler
+commits the transaction after the callback succeeds. Keep receipts for as long
+as a draft can replay. Mount GET, POST, and OPTIONS at the autosave URL and
+apply the module's access checks before the handler. Status checks return only
+the receipt state, and repeat saves with a receipt return a 204 acknowledgment.
 
 ## Testing with coretest
 

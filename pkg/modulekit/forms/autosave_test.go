@@ -1,9 +1,12 @@
 package forms
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -12,6 +15,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 func TestAutosavePatchApply(t *testing.T) {
@@ -25,6 +31,167 @@ func TestAutosavePatchApply(t *testing.T) {
 	}
 	if !dst.Get("c").Unknown || dst.Get("c").Value != nil {
 		t.Fatalf("unknown answer = %#v", dst["c"])
+	}
+}
+
+func autosaveDraftRequest(method, id, form string, body io.Reader) *http.Request {
+	r := httptest.NewRequest(method, "/autosave?echo=1", body)
+	r.Header.Set("Origin", "null")
+	r.Header.Set(autosaveFormHeader, form)
+	header := autosaveDraftHeader
+	if method == http.MethodGet {
+		header = autosaveCheckHeader
+	}
+	r.Header.Set(header, id)
+	return r
+}
+
+func assertAutosaveStatus(t *testing.T, h http.Handler, id, form, want string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, autosaveDraftRequest(http.MethodGet, id, form, nil))
+	if w.Code != http.StatusNoContent || w.Header().Get("X-Togavsu-Autosave") != want || w.Body.Len() != 0 ||
+		w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Access-Control-Allow-Origin") != "null" {
+		t.Fatalf("check %s: status %d, headers %v, body %q", id, w.Code, w.Header(), w.Body.String())
+	}
+}
+
+func TestAutosaveDraftArrivingLateDoesNotOverwrite(t *testing.T) {
+	var stored Answers
+	saves := 0
+	h := AutosaveHandler(func(_ *http.Request, patch AutosavePatch) (Answers, error) {
+		saves++
+		patch.Apply(&stored)
+		return stored, nil
+	})
+	const form = "response:screen"
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	late := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := autosaveDraftRequest(http.MethodPost, "1.old", form, reader)
+		req.URL.RawQuery += "&view=earlier"
+		h.ServeHTTP(late, req)
+	}()
+	// Send the start of the old request and hold the rest of its body.
+	if _, err := io.WriteString(writer, `{"field":"name",`); err != nil {
+		t.Fatal(err)
+	}
+	assertAutosaveStatus(t, h, "1.old", form, "not-saved")
+	const latest = `{"field":"name","value":"New"}`
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, autosaveDraftRequest(http.MethodPost, "2.new", form, strings.NewReader(latest)))
+	if w.Code != http.StatusOK || w.Header().Get("X-Togavsu-Autosave") != "saved" {
+		t.Fatalf("new draft: status %d, headers %v", w.Code, w.Header())
+	}
+	if _, err := io.WriteString(writer, `"value":"Old"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if late.Code != http.StatusConflict || late.Header().Get("X-Togavsu-Autosave") != "" ||
+		stored.Get("name").StringValue() != "New" || saves != 1 {
+		t.Fatalf("late draft: status %d, headers %v, stored %v, saves %d", late.Code, late.Header(), stored, saves)
+	}
+	assertAutosaveStatus(t, h, "1.old", form, "not-saved")
+	assertAutosaveStatus(t, h, "2.new", "another-response:screen", "not-saved")
+	assertAutosaveStatus(t, h, "2.new", form, "saved")
+}
+
+func TestAutosaveDraftRepeatWhileSaving(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	saves := 0
+	h := AutosaveHandler(func(_ *http.Request, _ AutosavePatch) (Answers, error) {
+		saves++
+		if saves == 1 {
+			close(started)
+			<-release
+		}
+		return nil, nil
+	})
+	var wg sync.WaitGroup
+	var responses [2]*httptest.ResponseRecorder
+	for i := range responses {
+		responses[i] = httptest.NewRecorder()
+		wg.Go(func() {
+			h.ServeHTTP(responses[i], autosaveDraftRequest(http.MethodPost, "1.draft", "form", strings.NewReader("name=Avery")))
+		})
+	}
+	<-started
+	assertAutosaveStatus(t, h, "1.draft", "form", "not-saved")
+	finish()
+	wg.Wait()
+	for _, w := range responses {
+		if w.Code/100 != 2 || w.Header().Get("X-Togavsu-Autosave") != "saved" {
+			t.Fatalf("draft: status %d, headers %v", w.Code, w.Header())
+		}
+	}
+	if saves != 1 {
+		t.Fatalf("save was called %d times", saves)
+	}
+	assertAutosaveStatus(t, h, "1.draft", "form", "saved")
+	assertAutosaveStatus(t, AutosaveHandler(nil), "1.draft", "form", "not-saved")
+}
+
+func TestPostgresAutosaveDraftReceipts(t *testing.T) {
+	dsn := testkit.NewDatabase(t, "forms", t.Name())
+	conn, err := db.OpenPostgres(dsn, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	ctx := context.Background()
+	if _, err := conn.ExecContext(ctx, `CREATE TABLE autosave_drafts (
+		scope text NOT NULL, draft_id text NOT NULL, sequence bigint NOT NULL,
+		PRIMARY KEY (scope, draft_id))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `CREATE TABLE answers (name text)`); err != nil {
+		t.Fatal(err)
+	}
+	saves := 0
+	save := func(r *http.Request, tx *sql.Tx, patch AutosavePatch) (Answers, error) {
+		saves++
+		if _, err := tx.ExecContext(r.Context(), `INSERT INTO answers VALUES ($1)`, patch.Value); err != nil {
+			return nil, err
+		}
+		if patch.Value == "Rollback" {
+			return nil, ErrAutosaveTransient
+		}
+		return nil, nil
+	}
+	post := func(h http.Handler, id, value string, code int, ack string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		body := fmt.Sprintf(`{"field":"name","value":%q}`, value)
+		h.ServeHTTP(w, autosaveDraftRequest(http.MethodPost, id, "form", strings.NewReader(body)))
+		if w.Code != code || w.Header().Get("X-Togavsu-Autosave") != ack {
+			t.Fatalf("post %s: status %d, headers %v, body %q", id, w.Code, w.Header(), w.Body.String())
+		}
+	}
+	h := PostgresAutosaveHandlerForm(Form{}, conn, save)
+	post(h, "3.draft", "Rollback", http.StatusServiceUnavailable, "")
+	assertAutosaveStatus(t, h, "3.draft", "form", "not-saved")
+	post(h, "2.draft", "Avery", http.StatusOK, "saved")
+	post(h, "3.draft", "Casey", http.StatusOK, "saved")
+	h = PostgresAutosaveHandlerForm(Form{}, conn, save)
+	assertAutosaveStatus(t, h, "2.draft", "form", "saved")
+	post(h, "2.draft", "Repeat", http.StatusNoContent, "saved")
+	post(h, "1.draft", "Stale", http.StatusConflict, "")
+	assertAutosaveStatus(t, h, "1.draft", "form", "not-saved")
+	var names string
+	if err := conn.QueryRowContext(ctx, `SELECT string_agg(name, ',' ORDER BY name) FROM answers`).Scan(&names); err != nil {
+		t.Fatal(err)
+	}
+	if names != "Avery,Casey" || saves != 3 {
+		t.Fatalf("answers %s, saves %d", names, saves)
 	}
 }
 

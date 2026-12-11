@@ -8,7 +8,7 @@ import (
 // opaqueOriginCORSHeaders are the non-safelisted headers HTMX and the forms kit send
 // from CSP-sandboxed /p/ and /m/ pages (Origin: null). Without a preflight answer the
 // browser blocks autosave and offline replay (CORE-33).
-const opaqueOriginCORSHeaders = "Content-Type, If-Match, If-None-Match, If-Modified-Since, If-Unmodified-Since, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, HX-History-Restore-Request, X-Togavsu-Forms-Offline, X-Togavsu-Public-CSRF, " + PublicStepHeader + ", " + ContextHeader
+const opaqueOriginCORSHeaders = "Content-Type, If-Match, If-None-Match, If-Modified-Since, If-Unmodified-Since, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, HX-History-Restore-Request, X-Togavsu-Forms-Offline, X-Togavsu-Autosave-Draft, X-Togavsu-Autosave-Form, X-Togavsu-Autosave-Check, X-Togavsu-Public-CSRF, " + PublicStepHeader + ", " + ContextHeader
 
 // isOpaqueOrigin reports a browser Origin produced by a CSP sandbox without
 // allow-same-origin (the string "null", not an https origin).

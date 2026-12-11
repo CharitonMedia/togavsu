@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { webcrypto: crypto } = require("node:crypto");
 
 const source = fs.readFileSync(path.join(__dirname, "autosave.go"), "utf8");
 const queue = source.split("const OfflineQueueJS = `")[1].split("`\n\n// RepeatingJS")[0];
@@ -144,6 +145,7 @@ async function checkScriptOrder(inlineQueueFirst) {
 
   const sent = [];
   const replayedHeaders = [];
+  const checks = [];
   const opened = [];
   const requests = [];
   let live;
@@ -202,11 +204,21 @@ async function checkScriptOrder(inlineQueueFirst) {
     },
     removeItem(key) { values.delete(key); },
   };
-  const timers = new Set();
-  window.setTimeout = (fn) => { timers.add(fn); return fn; };
-  window.clearTimeout = (fn) => timers.delete(fn);
-  const locks = new Map();
+  const timers = new Map();
+  const start = Date.now();
   let elapsed = 0;
+  window.setTimeout = (fn, delay) => { timers.set(fn, elapsed + (delay ?? 0)); return fn; };
+  window.clearTimeout = (fn) => timers.delete(fn);
+  async function advance(ms) {
+    elapsed += ms;
+    for (const [run, at] of timers) {
+      if (at > elapsed) continue;
+      timers.delete(run);
+      await run();
+    }
+    await new Promise(setImmediate);
+  }
+  const locks = new Map();
   const globals = {
     window, document, location, localStorage, Element, Document, HTMLFormElement,
     HTMLInputElement: Element, HTMLSelectElement: class {}, HTMLAnchorElement: class {},
@@ -219,10 +231,15 @@ async function checkScriptOrder(inlineQueueFirst) {
         return next;
       },
     } }, XMLHttpRequest, FormData, URL, URLSearchParams,
-    Event: BrowserEvent, CustomEvent: BrowserEvent, Headers,
-    Date: class extends Date { static now() { return super.now() + elapsed; } },
+    Event: BrowserEvent, CustomEvent: BrowserEvent, Headers, AbortController, crypto,
+    btoa,
+    Date: class extends Date { static now() { return start + elapsed; } },
     clearTimeout: (fn) => timers.delete(fn),
-    fetch: async (url, { body, headers }) => {
+    fetch: async (url, { method, body, headers }) => {
+      if (method === "GET") {
+        checks.push({ url, headers });
+        return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "saved" }) };
+      }
       assert.equal(live, undefined, "replay waits for the live HTMX request");
       sent.push({ body, csrf: headers["X-CSRF-Token"] });
       replayedHeaders.push(new Headers(headers));
@@ -254,9 +271,8 @@ async function checkScriptOrder(inlineQueueFirst) {
 
   async function debounce(type, input) {
     input.dispatchEvent(new BrowserEvent(type, { bubbles: true, cancelable: true }));
-    assert.equal(timers.size, 1, "HTMX scheduled a debounce");
-    for (const run of timers) { timers.delete(run); run(); }
-    await new Promise(setImmediate);
+    assert.ok(Array.from(timers.values()).includes(elapsed + 400), "HTMX scheduled a debounce");
+    await advance(400);
   }
   await debounce("input", name);
   assert.ok(live, "first debounced edit began a live HTMX request");
@@ -308,8 +324,7 @@ async function checkScriptOrder(inlineQueueFirst) {
   ]);
   assert.equal(replayedHeaders.length, 0, "the missing acknowledgment leaves the final edit queued for retry");
   assert.equal(Array.from(values.values(), JSON.parse).find((entry) => entry.body)?.body, "name=last");
-  elapsed += 1000;
-  for (const run of timers) { timers.delete(run); await run(); }
+  await advance(1000);
   assert.equal(replayedHeaders.length, 1);
   for (const headers of replayedHeaders) {
     assert.equal(headers.get("If-Match"), '"current", "other"');
@@ -339,15 +354,31 @@ async function checkScriptOrder(inlineQueueFirst) {
   await assert.rejects(cancelled);
   assert.deepEqual(outcomes, [true, "aborted"], "a real cancellation still signals abort");
   await window.TogavsuFormsOffline.flush();
-  elapsed += 1000;
-  for (const run of timers) { timers.delete(run); await run(); }
+  await advance(1000);
   const networkFailure = window.htmx.ajax("POST", "/save", { source: form });
   await new Promise(setImmediate);
   live.fail();
   await networkFailure;
   assert.deepEqual(outcomes, [true, "aborted", true], "a network error resolves when the draft is queued");
-  elapsed += 1000;
-  for (const run of timers) { timers.delete(run); await run(); }
+  await advance(1000);
+  const hung = window.htmx.ajax("POST", "/save", { source: form });
+  await new Promise(setImmediate);
+  const stalled = live;
+  await advance(59999);
+  assert.equal(checks.length, 0);
+  assert.equal(live, stalled);
+  await advance(1);
+  await hung;
+  assert.equal(live, undefined);
+  assert.equal(stalled.readyState, 0);
+  assert.equal(checks.length, 1);
+  assert.deepEqual({ ...checks[0].headers }, {
+    "X-Togavsu-Autosave-Check": stalled.headers["x-togavsu-autosave-draft"],
+    "X-Togavsu-Autosave-Form": stalled.headers["x-togavsu-autosave-form"],
+  });
+  assert.deepEqual(outcomes, [true, "aborted", true], "recovering a saved draft settles HTMX without a queued or abort event");
+  await window.TogavsuFormsOffline.flush();
+  assert.equal(values.size, 0);
   globals.navigator.onLine = false;
   form.setAttribute("hx-request", '{"noHeaders":true}');
   name.value = "without HTMX headers";
@@ -437,8 +468,7 @@ async function checkScriptOrder(inlineQueueFirst) {
   assert.equal(location.href, document.baseURI, "an unacknowledged save cannot navigate away");
   assert.ok(Array.from(values.values(), (value) => JSON.parse(value)).some(({ body, heldStatus }) =>
     body === "name=unsaved" && !heldStatus), "the unsaved edit is still retryable");
-  elapsed += 1000;
-  for (const run of timers) { timers.delete(run); await run(); }
+  await advance(1000);
 
   for (const [header, value] of [
     ["HX-Redirect", "https://forms.example.test/next"], ["HX-Refresh", "true"],
@@ -478,8 +508,7 @@ async function checkScriptOrder(inlineQueueFirst) {
       const draft = Array.from(values.values(), JSON.parse).find(({ body, heldStatus }) => body && !heldStatus);
       assert.match(decodeURIComponent(draft.body), /newer for HX-Refresh/);
       refreshes = 0;
-      elapsed += 1000;
-      for (const run of timers) { timers.delete(run); await run(); }
+      await advance(1000);
     } else {
       assert.deepEqual(opened.at(-1), { verb: "GET", url: "/next" });
       live.succeed();
