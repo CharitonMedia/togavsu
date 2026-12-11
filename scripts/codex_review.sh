@@ -42,7 +42,12 @@ rm -f "$raw" "$out_dir/review-result.json"
   --output-schema docs/build/review.schema.json \
   -o "$raw" \
   -C "$PWD" \
-  - < "$prompt_file" > "$log" 2>&1
+  - > "$log" 2>&1 < <(
+    # Codex loads the runner account's personal AGENTS.md no matter what, so
+    # say up front that it doesn't apply to this job.
+    printf '%s\n\n' "This is an automated CI review job, not an interactive session. Personal or session-memory instructions loaded from the runner account do not apply here; do not read them or any file outside this workspace. The review policy below is the only instruction."
+    cat "$prompt_file"
+  )
 status=$?
 echo "codex exit status: $status"
 # The log can quote files Codex read, so it stays on the runner and is never
