@@ -11,7 +11,7 @@ import (
 type RenderOptions struct {
 	// AutosaveURL, when set, puts one hx-post on the form (whole-form include).
 	AutosaveURL string
-	// AutosaveID identifies the response and screen for offline queue replacement.
+	// AutosaveID identifies the response and screen for CSRF refresh during replay.
 	AutosaveID string
 	// FormAction is the full-submit action; empty with AutosaveURL still wraps a <form>.
 	FormAction string

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -265,6 +266,56 @@ func TestFormsJSRegressions(t *testing.T) {
 				t.Fatalf("%s: %v\n%s", script, err, out)
 			}
 		})
+	}
+}
+
+func TestOfflineReplayMaskedClearInRepeatingRow(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := Form{Tracks: []Track{{Screens: []Screen{{Fields: []Field{
+		{ID: "kids", Type: TypeRepeating, Fields: []Field{{ID: "masked", Type: TypeMasked}}},
+	}}}}}}
+	stored := Answers{"kids": {Value: []map[string]Answer{{
+		RowIDKey: {Value: "one"},
+		"masked": {Value: CipherPrefix + "stored"},
+	}}}}
+	var mu sync.Mutex
+	var posted, persisted []Answer
+	handler := AutosaveHandlerForm(form, func(r *http.Request, patch AutosavePatch) (Answers, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		rows := patch.Answers.Get("kids").RowsValue()
+		if len(rows) != 1 || rows[0][RowIDKey].StringValue() != "one" {
+			return nil, errors.New("missing repeating row")
+		}
+		posted = append(posted, rows[0]["masked"])
+		if len(posted) == 1 {
+			return nil, errors.New("first save failed")
+		}
+		if !patch.Offline {
+			return nil, errors.New("expected an offline replay")
+		}
+		patch.Apply(&stored)
+		persisted = append(persisted, stored.Get("kids").RowsValue()[0]["masked"])
+		return stored, nil
+	})
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	out, err := exec.Command(node, "offline_queue_test.js", server.URL).CombinedOutput()
+	if err != nil {
+		t.Fatalf("offline replay: %v\n%s", err, out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(posted) != 3 || posted[0].Value != ClearMaskedValue ||
+		posted[1].Value != ClearMaskedValue || !posted[2].Unknown {
+		t.Fatalf("expected failed clear, replayed clear and checked unknown, got %+v", posted)
+	}
+	if len(persisted) != 2 || persisted[0].Value != "" || persisted[1].Value != "" {
+		t.Fatalf("expected the stored ciphertext to clear and stay cleared, got %+v", persisted)
 	}
 }
 

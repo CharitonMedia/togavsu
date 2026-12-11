@@ -633,31 +633,31 @@ How the pieces behave:
   The handlers also accept `data-autosave="1"` or `data-autosave-id` on
   URL-encoded HTMX post forms. Multipart uploads use their regular submission.
   `AutosaveHandlerForm` answers CORS for `Origin: null`.
-- A newer urlencoded autosave replaces an older queued copy when both have the
-  same URL and response and screen identity, and the newer body covers the same
-  fields. Set `AutosaveID` to a stable value for the response and screen. The
-  renderer writes it as `data-autosave-id`. Custom forms can use that attribute
-  or identify the response with `data-response-id` or a posted `response_id`.
-  With a response ID, `data-form-id` or the DOM `id` can identify the screen.
-  A DOM `id` by itself leaves saves separate. JSON patches also stay separate.
-- Live HTMX saves and replay share a send order for each URL, response and
-  screen. A later save can pass a failed save for that form when it replaces
-  every pending edit. If it succeeds, it clears the earlier save from the queue.
-  An unresolved request holds its place for that form while other forms keep
-  saving. Legacy drafts without a form identity retry independently.
-- Unchecking “I don't know” without posting a masked value keeps the stored
-  value, so it leaves an earlier masked clear pending. Posting a replacement,
-  `ClearMaskedValue`, or a checked “I don't know” replaces the earlier clear.
-- Web Locks and IndexedDB coordinate live saves and replay across tabs. If both
-  are unavailable, saves still go into separate `localStorage` entries. Sends
-  for the same form stay in order within a tab and can overlap across tabs.
-  Online request bodies stay in memory while the request is pending. A body is
-  written to `localStorage` when the save fails, has to wait for an earlier
-  failed edit, or is made offline. If storage rejects a queued save, the
-  current tab keeps the body in memory. If shared storage becomes
-  unreadable or keeps an older copy that the queue cannot retire, pending edits
-  can resume once storage is usable. Legacy saves can replay even when storage
-  has no room to add entry IDs.
+- Each storage key has one queue. Saves go out one at a time across tabs,
+  oldest first, including legacy drafts and JSON patches. A live HTMX save
+  sends immediately when the queue is empty and no save is in flight. Its body
+  stays in memory while it sends. Failed, offline, and waiting saves are queued
+  in `localStorage`. A pending request holds up sending for that key while the
+  page can still capture new drafts. Each entry leaves the queue after its
+  success or a permanent rejection. An earlier masked clear still runs before
+  a later edit, including a checked “I don't know” in a repeating row.
+- Replay uses the current token from the matching form, or the current
+  `TOGAVSU_PUBLIC_CSRF` token when available, with the draft's token as a fallback.
+  Set `AutosaveID` to a stable response and screen value to match the form on
+  replay. The renderer writes it as `data-autosave-id`. Custom forms can use that
+  attribute or a response ID from `data-response-id` or a posted `response_id`,
+  with `data-form-id` or the DOM `id` to identify the screen.
+- Network failures, server errors, and HTTP 408, 425, and 429 keep the draft at
+  the front for retry. Other 4xx responses move it to the held-drafts list and
+  fire `htmx:responseError` on the matching form when present. Read held drafts
+  with `await TogavsuFormsOffline.heldDrafts()`. They keep their original data and
+  the HTTP status as `heldStatus`.
+- Web Locks coordinate the replay turn across tabs, with IndexedDB available
+  as a fallback. When both are unavailable, each tab still sends one at a time
+  and different tabs can overlap. If storage rejects a queued save, the tab
+  keeps it in memory. If storage prevents the queue from reading or removing
+  an older draft, sending resumes when storage recovers. Legacy saves can
+  replay even when storage has no room to add entry IDs.
 - Set `window.TOGAVSU_FORMS_QUEUE_KEY` before loading `OfflineQueueJS` to scope the
   queue by module or response. For example, use `intake:response:<response-id>` on
   every page that queues or replays saves for that response. The default is
