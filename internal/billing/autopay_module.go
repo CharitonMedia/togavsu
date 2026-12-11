@@ -555,7 +555,9 @@ func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (boo
 		if err != nil {
 			return err
 		}
-		if ap.Status != AutopayActive || scheduleCallState(ap) != call.State {
+		// An autopay whose payer is no longer a client party on the matter schedules
+		// nothing, as if it were off (matterAutopay).
+		if ap.Status != AutopayActive || scheduleCallState(ap) != call.State || !s.autopayPayerStands(ap) {
 			off = true
 			return nil
 		}
@@ -593,7 +595,7 @@ func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (boo
 	}
 	switch {
 	case off:
-		logPlan("autopay: invoice %s: autopay %s was turned off or changed before its schedule call was saved; the processor is asked for nothing", call.InvoiceID, call.AutopayID)
+		logPlan("autopay: invoice %s: autopay %s was turned off or changed, or its payer is no longer a client on the matter, before its schedule call was saved; the processor is asked for nothing", call.InvoiceID, call.AutopayID)
 	case changed:
 		logPlan("autopay: invoice %s: the invoice changed before its schedule call was saved; the processor is asked for nothing, and the next sync compares it again", call.InvoiceID)
 	case !claimed:

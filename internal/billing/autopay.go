@@ -1108,8 +1108,9 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 	}
 	in.Charge = c.ID
 	var pay Payment
-	recorded := false
+	recorded, lost := false, false
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		recorded, lost = false, false
 		if in.Mark != nil {
 			if err := in.Mark(t); err != nil {
 				return err
@@ -1139,13 +1140,20 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		before := *row
 		row.Status, row.TransactionID, row.PaymentID, row.AttentionCode, row.UpdatedAt = AutopayChargePaid, in.TransactionID, pay.ID, "", now
 		// The application to the invoice runs after this commits; apply_pending keeps it
-		// due until the transaction that applies it clears it (finishApplications).
-		row.ApplyPending = s.setting(t.ctx, "payments.autopay_apply_to_invoice") == "true"
+		// due until the transaction that applies it clears it (finishApplications). Money
+		// collected for a payer who is no longer a client on the matter was deposited set
+		// aside (autopayDeposit) and is applied to nothing; staff decide.
+		lost = !s.autopayPayerStands(ap)
+		row.ApplyPending = !lost && s.setting(t.ctx, "payments.autopay_apply_to_invoice") == "true"
 		if err := s.updateCharge(t.ctx, *row); err != nil {
 			return err
 		}
 		recorded = true
-		return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), "Autopay "+string(ap.ID)+" charge paid and deposited to trust")
+		note := "Autopay " + string(ap.ID) + " charge paid and deposited to trust"
+		if lost {
+			note += ", set aside because its payer is no longer a client on the matter"
+		}
+		return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), note)
 	})
 	if errors.Is(err, errEventRepeat) {
 		return nil
@@ -1171,10 +1179,30 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 	if !recorded {
 		return nil
 	}
+	if lost {
+		s.payerLostAttention(ctx, ap, c, pay)
+		return nil
+	}
 	if err := s.finishApplication(ctx, c.ID); err != nil && in.Mark == nil {
 		return err
 	}
 	return nil
+}
+
+// payerLostAttention logs an autopay charge whose money was collected after its payer
+// stopped being a client party on the matter, and tells the matter's responsible attorney
+// and admins inside the wall once the recording commits. The deposit is in trust in the
+// payer's name, applied to no invoice; staff decide whether the firm keeps or refunds it.
+func (s *Service) payerLostAttention(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, pay Payment) {
+	ctx = context.WithoutCancel(ctx)
+	name := s.autopayProcessorName(ctx, c.Processor)
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-ASIDE", name+" collected autopay charge "+string(c.ID)+" with transaction "+pay.ReferenceNumber+
+		", but the autopay's payer is no longer a client on this matter. Togavsu recorded it as a trust deposit in the payer's name, applied it to no invoice, and set it aside for staff to check.", "", "")
+	text := name + " collected " + dollars(pay.AmountCents) + " for an autopay charge after the person who turned on autopay stopped being a client on this matter. " +
+		"Togavsu recorded the money once as a trust deposit on the matter in their name, but didn't apply it to the invoice. " +
+		"Check the charge with the payment processor and decide whether the firm keeps the money or refunds it." +
+		"\nPayment id: " + string(pay.ID) + "\nTransaction id: " + pay.ReferenceNumber
+	s.sendMatterAttention(ctx, c.MatterID, ap.ContactID, "Check an autopay payment from someone no longer a client", text, "/billing/autopay/"+string(ap.ID))
 }
 
 // flagReusedPayment flags a LawPay charge transaction_conflict when LawPay reports it paid
@@ -1361,7 +1389,18 @@ func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Paym
 	}
 	now := s.now()
 	pay.Source, pay.FeeType, pay.ProcessedAt = in.Source, "trust_deposit", &now
-	if err := s.insertPayment(t, &pay); err != nil {
+	// The processor already took the money. A payer who is no longer a client party on the
+	// matter (moved to another role such as witness after the charge was scheduled) still
+	// gets the deposit in their name, set aside (txn.aside): trust takes it while they are
+	// still a party, and it is applied to nothing, so collected money never stays outside
+	// the ledger.
+	prior := t.aside
+	if !s.autopayPayerStands(ap) {
+		t.aside = pay.ID
+	}
+	err = s.insertPayment(t, &pay)
+	t.aside = prior
+	if err != nil {
 		return Payment{}, err
 	}
 	if in.TransactionID != "" {
