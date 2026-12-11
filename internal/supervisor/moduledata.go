@@ -431,6 +431,12 @@ const helperRestart = "togavsu.helper.restart"
 // helpers on the same engine alone.
 const helperVolume = "togavsu.helper.volume"
 
+// helperState labels an import's restart marker with the name of the state folder
+// that import made in the volume. Recovery settles only the folders these labels
+// name: the volume is the module's to write, so nothing in it is taken as proof
+// that a folder holds the supervisor's restore state.
+const helperState = "togavsu.helper.state"
+
 func (d *DockerRuntime) FreezeModules(ctx context.Context, modules []string) (func(), error) {
 	var paused []string
 	type restart struct{ module, marker, id string }
@@ -704,6 +710,7 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keepDown bool) er
 	type intent struct {
 		restart, held  []string
 		restartMarkers []string
+		states         []string
 		heldMarkers    []ContainerInfo
 	}
 	intents := map[string]*intent{}
@@ -735,13 +742,16 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keepDown bool) er
 		}
 		in.restartMarkers = append(in.restartMarkers, h.ID)
 		in.restart = append(in.restart, splitIDs(h.Labels[helperRestart])...)
+		if st := h.Labels[helperState]; st != "" {
+			in.states = append(in.states, st)
+		}
 	}
 	for _, module := range modules {
 		in := intents[module]
 		if len(in.restartMarkers) > 0 {
 			// A write a dead supervisor left half done goes back to the files from
 			// before; a module whose volume can't be settled stays stopped.
-			if err := d.runVolumeStep(ctx, module, d.ModuleVolumeName(module), "settle", ""); err != nil {
+			if err := d.settleStates(ctx, module, in.states); err != nil {
 				errs = append(errs, fmt.Errorf("settle module %s files: %w", module, err))
 				slog.Error("module left stopped: its files couldn't be settled", "module", module, "err", err)
 				continue
@@ -916,27 +926,29 @@ func (d *DockerRuntime) ExportModuleVolume(ctx context.Context, v ModuleVolume, 
 // partway leaves the module's files as they were.
 //
 //   - settle puts back the files of a swap a supervisor that died partway left
-//     half done and removes any stage.
-//   - prepare settles, then makes the state folder and an empty stage in it.
+//     half done and removes the state folder.
+//   - prepare makes the state folder and an empty stage in it.
 //   - swap moves the current files aside, marks that they are all aside, moves
 //     the staged copy in, and removes what it moved aside. A move that fails puts
 //     the current files back.
 //   - discard removes the stage, and the state folder once nothing is aside.
 //
 // All restore state lives in one folder at the volume's top, named
-// .togavsu-restore- and a random part for each import, and holding the file sig
-// with moduleStateSig, so a module file of a similar name is never taken for it:
-// settle works only on folders carrying the signature, and swap leaves aside
-// everything but its own folder. In it, new is the stage, old holds the current
-// files moved aside, done is old once the swap committed, and the marker in
-// tells settle and a failed swap which half the swap reached, holding the
-// folder's owner and mode from before. Without in, the files outside the state
-// folder are current files that weren't moved yet, so putting back only moves the
-// aside ones back. With it, every file outside the state folder came from the
-// stage and is removed first; in goes before the aside files move back, so a
-// putting back cut short by a crash never removes a current file on its next try.
-// A copy of restore state that a backup caught is dropped from the stage, not
-// moved in.
+// .togavsu-restore- and a random part for each import. The supervisor records
+// that name on the import's restart marker (helperState) before the folder
+// exists, and every step works only on the folder it is given, so a module file
+// of a similar name is never taken for restore state. The folder also holds the
+// file sig with moduleStateSig, and a step leaves a folder without it, or one
+// that is a link, alone. Swap leaves aside everything but its own folder. In it,
+// new is the stage, old holds the current files moved aside, done is old once
+// the swap committed, and the marker in tells settle and a failed swap which half
+// the swap reached, holding the folder's owner and mode from before. Without in,
+// the files outside the state folder are current files that weren't moved yet, so
+// putting back only moves the aside ones back. With it, every file outside the
+// state folder came from the stage and is removed first; in goes before the
+// aside files move back, so a putting back cut short by a crash never removes a
+// current file on its next try. A copy of restore state that a backup caught is
+// dropped from the stage, not moved in.
 const moduleSwapScript = `set -u
 cd ` + ModuleDataMount + ` || exit 1
 sig=` + moduleStateSig + `
@@ -963,21 +975,15 @@ undo() {
   done
   rmdir -- "$st/old"
 }
-settle() {
-  for st in .togavsu-restore-*; do
-    ours "$st" || continue
-    rm -rf -- "$st/done" || return 1
-    if [ -d "$st/old" ]; then undo || return 1; fi
-    drop "$st" || return 1
-  done
-}
 st=${2:-}
-case "$st" in .togavsu-restore-[0-9a-f]*) ;; "") [ "$1" = settle ] || exit 2 ;; *) exit 2 ;; esac
+case "$st" in .togavsu-restore-[0-9a-f]*) ;; *) exit 2 ;; esac
 case "$1" in
 settle)
-  settle ;;
+  ours "$st" || exit 0
+  rm -rf -- "$st/done" || exit 1
+  if [ -d "$st/old" ]; then undo || exit 1; fi
+  drop "$st" ;;
 prepare)
-  ( settle ) || exit 1
   mkdir -m 700 -- "$st" || exit 1
   { printf '%s\n' "$sig" > "$st/sig" && mkdir -m 700 -- "$st/new"; } || { rm -rf -- "$st"; exit 1; } ;;
 swap)
@@ -1008,9 +1014,12 @@ esac
 // moduleStateSig is the content of a restore state folder's sig file.
 const moduleStateSig = "togavsu-module-restore-state-1"
 
+// moduleStateBytes is how many random bytes name a state folder.
+const moduleStateBytes = 16
+
 // newModuleState names a state folder for one import.
 func newModuleState() (string, error) {
-	b := make([]byte, 16)
+	b := make([]byte, moduleStateBytes)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
@@ -1037,6 +1046,50 @@ func (d *DockerRuntime) runVolumeStep(ctx context.Context, module, vol, step, st
 	return d.runHelper(ctx, helper)
 }
 
+// settleStates puts back the files of each import, by the state folder its marker
+// names, that a supervisor which died partway left half done.
+func (d *DockerRuntime) settleStates(ctx context.Context, module string, states []string) error {
+	for _, st := range states {
+		if !validModuleState(st) {
+			continue
+		}
+		if err := d.runVolumeStep(ctx, module, d.ModuleVolumeName(module), "settle", st); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validModuleState reports a state folder name newModuleState makes.
+func validModuleState(st string) bool {
+	const prefix = ".togavsu-restore-"
+	rest, ok := strings.CutPrefix(st, prefix)
+	if !ok || len(rest) != hex.EncodedLen(moduleStateBytes) {
+		return false
+	}
+	_, err := hex.DecodeString(rest)
+	return err == nil
+}
+
+// recordedStates is the state folder of each import into module whose restart
+// marker is still there: a supervisor stopped partway through it.
+func (d *DockerRuntime) recordedStates(ctx context.Context, module string) ([]string, error) {
+	helpers, err := d.listByLabel(ctx, "togavsu.helper.module="+module, "")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, h := range helpers {
+		if h.Labels["togavsu.role"] != "module-data-helper" || h.Labels[helperVolume] != d.ModuleVolumeName(module) {
+			continue
+		}
+		if _, restart := h.Labels[helperRestart]; restart && h.Labels[helperState] != "" {
+			out = append(out, h.Labels[helperState])
+		}
+	}
+	return out, nil
+}
+
 // ImportModuleVolume writes the backup's copy into a stage inside the volume and
 // swaps it in only once it is whole, so a write that fails partway (a full disk,
 // an engine error) leaves the module's files as they were. A running module is
@@ -1057,12 +1110,20 @@ func (d *DockerRuntime) ImportModuleVolume(ctx context.Context, module string, r
 	// The helper exists before any module stops and names the ones it will stop,
 	// so a supervisor that dies mid-write starts them again (RecoverModuleData)
 	// once recovery has run the prepare step, which puts back a half-done swap.
+	// An earlier import a supervisor left half done is put back first.
+	earlier, err := d.recordedStates(ctx, module)
+	if err != nil {
+		return err
+	}
+	if err := d.settleStates(ctx, module, earlier); err != nil {
+		return fmt.Errorf("settle module %s files: %w", module, err)
+	}
 	st, err := newModuleState()
 	if err != nil {
 		return err
 	}
 	helper, err := d.moduleDataHelper(ctx, module, vol, false, volumeScript("prepare", st),
-		map[string]string{helperRestart: strings.Join(running, ",")})
+		map[string]string{helperRestart: strings.Join(running, ","), helperState: st})
 	if err != nil {
 		return err
 	}

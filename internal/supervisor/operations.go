@@ -291,6 +291,16 @@ func (o *Operations) Update(ctx context.Context, force bool) (UpdateResult, erro
 	return o.Updater.Apply(opCtx, force)
 }
 
+// shareModules holds the module lifecycle lock shared while a backup is deleted or
+// pruned, so a backup an uninstall's delete relies on stays until that uninstall's
+// lease ends.
+func (o *Operations) shareModules() func() {
+	if md := o.moduleData(); md != nil {
+		return md.ShareModules()
+	}
+	return func() {}
+}
+
 func (o *Operations) DeleteBackup(ctx context.Context, id string) error {
 	if o == nil || o.Store == nil {
 		return ErrNotFound
@@ -298,6 +308,7 @@ func (o *Operations) DeleteBackup(ctx context.Context, id string) error {
 	if o.shutting.Load() {
 		return ErrShuttingDown
 	}
+	defer o.shareModules()()
 	release, ok := o.Gate.Acquire(ctx)
 	if !ok {
 		return ErrBusy
@@ -321,6 +332,7 @@ func (o *Operations) Prune(ctx context.Context, local time.Duration) error {
 	if o.shutting.Load() {
 		return ErrShuttingDown
 	}
+	defer o.shareModules()()
 	release, ok := o.Gate.Acquire(ctx)
 	if !ok {
 		return ErrBusy

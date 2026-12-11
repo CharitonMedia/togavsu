@@ -43,6 +43,29 @@ type Runtime interface {
 	BaseURL(module string) string
 }
 
+// Leaser holds the supervisor's module lifecycle lock for a run of steps. The
+// supervisor client implements it: while the lease holds, no backup or restore
+// starts, so a backup never catches a module halfway through a change (the new
+// schema with the old container, say). The returned context carries the lease;
+// lifecycle calls made with it go ahead under the lease. release ends it. Lease
+// answers ErrSupervisorBusy while a backup or restore runs.
+type Leaser interface {
+	Lease(ctx context.Context) (leased context.Context, release func(), err error)
+}
+
+type leaseKey struct{}
+
+// WithLease marks ctx as holding the supervisor lease id.
+func WithLease(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, leaseKey{}, id)
+}
+
+// LeaseID is the supervisor lease ctx holds, or "".
+func LeaseID(ctx context.Context) string {
+	id, _ := ctx.Value(leaseKey{}).(string)
+	return id
+}
+
 // DataRemover deletes a module's data volume. The supervisor client implements it;
 // Uninstall with data=delete calls it with the backup that holds that data, and
 // the supervisor keeps a volume that backup has no copy of.
@@ -148,6 +171,9 @@ func (s *Supervisor) call(ctx context.Context, method, path string, body, out an
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+s.Secret)
+	if id := LeaseID(ctx); id != "" {
+		req.Header.Set(leaseHeader, id)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -179,6 +205,58 @@ func (s *Supervisor) call(ctx context.Context, method, path string, body, out an
 		return json.NewDecoder(resp.Body).Decode(out)
 	}
 	return nil
+}
+
+// leaseHeader carries the supervisor lease a lifecycle call runs under.
+const leaseHeader = "X-Togavsu-Lease"
+
+// Lease takes the supervisor's module lifecycle lock (POST /v1/modules/lease).
+// The supervisor holds it while the request stays open, so it lets go when
+// release closes the request or when the core goes away.
+func (s *Supervisor) Lease(ctx context.Context) (context.Context, func(), error) {
+	hold, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	req, err := http.NewRequestWithContext(hold, http.MethodPost, strings.TrimRight(s.URL, "/")+"/v1/modules/lease", nil)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.Secret)
+	// The lease lasts as long as the steps it covers; a client time limit would end
+	// it partway.
+	c := *s.client()
+	c.Timeout = time.Duration(zero)
+	resp, err := c.Do(req)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	fail := func(err error) (context.Context, func(), error) {
+		resp.Body.Close()
+		cancel()
+		return nil, nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, limits().ProxyBodyBytes))
+		err := fmt.Errorf("modules: supervisor lease: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+		var code struct {
+			Error string `json:"error"`
+		}
+		if resp.StatusCode == http.StatusConflict && json.Unmarshal(msg, &code) == nil && code.Error == "operation_in_progress" {
+			err = fmt.Errorf("%w: %w", ErrSupervisorBusy, err)
+		}
+		return fail(err)
+	}
+	var got struct {
+		Lease string `json:"lease"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || got.Lease == "" {
+		return fail(fmt.Errorf("modules: supervisor lease: no lease in the answer: %v", err))
+	}
+	release := func() {
+		cancel()
+		resp.Body.Close()
+	}
+	return WithLease(ctx, got.Lease), release, nil
 }
 
 // Deploy hands the supervisor the image, digest and secrets (PUT /v1/modules/{name}

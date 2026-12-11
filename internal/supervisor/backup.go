@@ -158,6 +158,16 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return BackupMeta{}, err
 	}
+	// The module lifecycle lock comes before the scratch lock: a module change
+	// holding the lifecycle lock (an uninstall reading back the backup its delete
+	// relies on) may need the scratch lock, so a backup never holds the scratch
+	// lock while it waits for that change to finish.
+	unshare := func() {}
+	if s.ModuleData != nil {
+		unshare = s.ModuleData.ShareModules()
+	}
+	thaw := unshare
+	defer func() { thaw() }()
 	unlock, err := s.lockScratch()
 	if err != nil {
 		return BackupMeta{}, err
@@ -188,11 +198,7 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	var vols []ModuleVolume
 	var versions map[string]string
 	var held []string
-	thaw := func() {}
-	defer func() { thaw() }()
 	if s.ModuleData != nil {
-		unshare := s.ModuleData.ShareModules()
-		thaw = unshare
 		vols, err = s.ModuleData.ListModuleVolumes(ctx)
 		if err != nil {
 			return BackupMeta{}, fmt.Errorf("module data: %w", err)

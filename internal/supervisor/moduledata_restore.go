@@ -539,10 +539,29 @@ func (o *Operations) backupCoversModuleData(ctx context.Context, md ModuleData, 
 	if meta.Source != "" || meta.Deleting {
 		return fmt.Errorf("%w: backup %s isn't a usable backup from this installation", ErrNoModuleCopy, backup)
 	}
+	listed := false
 	for _, m := range meta.ModuleData {
-		if m == module {
+		listed = listed || m == module
+	}
+	if !listed {
+		return ErrNoModuleCopy
+	}
+	// The record alone isn't enough: the archive itself has to open, pass its
+	// checks and hold a copy of the module's files a restore can put back.
+	err = o.Store.Restore(ctx, backup, "", func(_ context.Context, p RestorePayload) error {
+		for _, e := range p.ModuleData {
+			if e.Module != module {
+				continue
+			}
+			if e.Unusable != "" {
+				return fmt.Errorf("%w: backup %s holds a copy of module %s's files a restore can't use: %s", ErrNoModuleCopy, backup, module, e.Unusable)
+			}
 			return nil
 		}
+		return fmt.Errorf("%w: backup %s's archive holds no copy of module %s's files", ErrNoModuleCopy, backup, module)
+	})
+	if err != nil && !errors.Is(err, ErrNoModuleCopy) {
+		return fmt.Errorf("%w: backup %s can't be read back: %v", ErrNoModuleCopy, backup, err)
 	}
-	return ErrNoModuleCopy
+	return err
 }

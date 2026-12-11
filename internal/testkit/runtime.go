@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"time"
 
@@ -45,6 +46,10 @@ type Runtime struct {
 	// the supervisor does while a backup or restore holds the modules. Set it only
 	// while no module call is running.
 	DeployBusy int
+	// LeaseBusy and StopBusy are how many coming Lease and Stop calls answer
+	// modules.ErrSupervisorBusy. Set them only while no module call is running.
+	LeaseBusy int
+	StopBusy  int
 
 	coreURL func() string
 	dsn     string
@@ -56,7 +61,12 @@ type Runtime struct {
 	requests    map[string][]*http.Request
 	stopped     []string
 	dataRemoved []string
-	dbs         []*sql.DB
+	leases      int
+	held        string
+	// underLease is each lifecycle call, as "step module", made while a lease was
+	// held, marked "!" when the call didn't carry it.
+	underLease []string
+	dbs        []*sql.DB
 }
 
 // NewRuntime is a runtime for the core at coreURL() on the database at dsn (the URL the
@@ -92,13 +102,14 @@ func (f *Runtime) OpenDB(role, password string) (*sql.DB, error) {
 }
 
 // Deploy implements modules.Runtime.
-func (f *Runtime) Deploy(_ context.Context, d modules.Deployment) error {
+func (f *Runtime) Deploy(ctx context.Context, d modules.Deployment) error {
 	f.mu.Lock()
 	if f.DeployBusy > zero {
 		f.DeployBusy--
 		f.mu.Unlock()
 		return modules.ErrSupervisorBusy
 	}
+	f.noteLease(ctx, "deploy", d.Module)
 	build, ok := f.handlers[d.Module]
 	if !ok {
 		build = f.Default
@@ -133,10 +144,68 @@ func (f *Runtime) Deploy(_ context.Context, d modules.Deployment) error {
 	return nil
 }
 
-// Stop implements modules.Runtime.
-func (f *Runtime) Stop(_ context.Context, module string) error {
+// Lease implements modules.Leaser: one lease at a time, as the supervisor's lock.
+func (f *Runtime) Lease(ctx context.Context) (context.Context, func(), error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.LeaseBusy > zero {
+		f.LeaseBusy--
+		return nil, nil, modules.ErrSupervisorBusy
+	}
+	if f.held != "" {
+		return nil, nil, modules.ErrSupervisorBusy
+	}
+	f.leases++
+	id := "lease-" + strconv.Itoa(f.leases)
+	f.held = id
+	var once sync.Once
+	return modules.WithLease(ctx, id), func() {
+		once.Do(func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.held == id {
+				f.held = ""
+			}
+		})
+	}, nil
+}
+
+// noteLease records a lifecycle call made while a lease is held. Callers hold mu.
+func (f *Runtime) noteLease(ctx context.Context, step, module string) {
+	if f.held == "" {
+		return
+	}
+	mark := ""
+	if modules.LeaseID(ctx) != f.held {
+		mark = "!"
+	}
+	f.underLease = append(f.underLease, mark+step+" "+module)
+}
+
+// Leases is how many leases were taken so far.
+func (f *Runtime) Leases() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.leases
+}
+
+// UnderLease is each lifecycle call made while a lease was held, as "step module",
+// starting with "!" when the call didn't carry the lease.
+func (f *Runtime) UnderLease() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.underLease...)
+}
+
+// Stop implements modules.Runtime.
+func (f *Runtime) Stop(ctx context.Context, module string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.StopBusy > zero {
+		f.StopBusy--
+		return modules.ErrSupervisorBusy
+	}
+	f.noteLease(ctx, "stop", module)
 	if f.StopFail != nil {
 		return f.StopFail
 	}
@@ -153,9 +222,10 @@ func (f *Runtime) Remove(ctx context.Context, module string) error { return f.St
 
 // RemoveData implements modules.DataRemover: it records the module whose data
 // volume an uninstall deleted.
-func (f *Runtime) RemoveData(_ context.Context, module, _ string) error {
+func (f *Runtime) RemoveData(ctx context.Context, module, _ string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.noteLease(ctx, "remove-data", module)
 	if f.RemoveDataFail != nil {
 		return f.RemoveDataFail
 	}

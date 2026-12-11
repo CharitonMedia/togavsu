@@ -1103,22 +1103,56 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 // schema with nobody to start the new one.
 func (s *Service) deployWhenFree(ctx context.Context, dep Deployment) error {
 	ctx = context.WithoutCancel(ctx)
+	return whenFree(dep.Module, "start", func() error { return s.d.Runtime.Deploy(ctx, dep) })
+}
+
+// whenFree runs step, waiting while a backup or restore holds the modules
+// (ErrSupervisorBusy) and running it again once it lets go.
+func whenFree(module, what string, step func() error) error {
 	pause, err := time.ParseDuration(strconv.Itoa(int(limits().BusyRetryMillis)) + "ms")
 	if err != nil {
 		return err
 	}
 	logged := false
 	for {
-		err := s.d.Runtime.Deploy(ctx, dep)
+		err := step()
 		if !errors.Is(err, ErrSupervisorBusy) {
 			return err
 		}
 		if !logged {
-			log.Printf("modules: %s waits to start until the running backup or restore ends", dep.Module)
+			log.Printf("modules: %s waits to %s until the running backup or restore ends", module, what)
 			logged = true
 		}
 		time.Sleep(pause)
 	}
+}
+
+// leaseWhenFree takes the supervisor lease for a module change, waiting while a
+// backup or restore runs. Steps run with the returned context go ahead under it,
+// and no backup starts until release, so none catches the change halfway. A
+// runtime without leases has nothing to hold.
+func (s *Service) leaseWhenFree(ctx context.Context, module string) (context.Context, func(), error) {
+	l, ok := s.d.Runtime.(Leaser)
+	if !ok {
+		return ctx, func() {}, nil
+	}
+	var leased context.Context
+	var release func()
+	err := whenFree(module, "change", func() error {
+		var err error
+		leased, release, err = l.Lease(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return leased, release, nil
+}
+
+// stopWhenFree stops the module's container, waiting while a backup or restore
+// holds the modules, so a stop is never skipped because one was running.
+func (s *Service) stopWhenFree(ctx context.Context, module string) error {
+	return whenFree(module, "stop", func() error { return s.d.Runtime.Stop(ctx, module) })
 }
 
 func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deployment, error) {
@@ -1171,11 +1205,11 @@ func (s *Service) bringDown(ctx context.Context, module string, remove bool) []s
 		}
 	}
 	if s.d.Runtime != nil {
-		if err := s.d.Runtime.Stop(ctx, module); err != nil {
+		if err := s.stopWhenFree(ctx, module); err != nil {
 			errs = append(errs, "container: "+err.Error())
 		}
 		if remove {
-			if err := s.d.Runtime.Remove(ctx, module); err != nil {
+			if err := whenFree(module, "remove", func() error { return s.d.Runtime.Remove(ctx, module) }); err != nil {
 				errs = append(errs, "container: "+err.Error())
 			}
 		}
@@ -1267,6 +1301,14 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	} else if d != "" {
 		return View{}, domain.Conflict("module " + id + " replaces " + d + "; switch " + d + " back to the core first")
 	}
+	// The disable and the stop happen under one lease, so a backup never catches
+	// the module disabled with its container still running, and the stop never
+	// waits behind a backup that would start the container again after it.
+	ctx, release, err := s.leaseWhenFree(ctx, id)
+	if err != nil {
+		return View{}, err
+	}
+	defer release()
 	if r.TokenID != "" {
 		if err := s.d.Tokens.RevokeModuleToken(ctx, p, r.TokenID); err != nil && !isNotFound(err) {
 			return View{}, err
@@ -1301,6 +1343,11 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 		if err := s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) }); err != nil {
 			return View{}, err
 		}
+	}
+	if containerFailed(errs) {
+		// Disabled reports a stopped module; one whose container may still run and
+		// write its files isn't, so the admin hears it and can disable it again.
+		return View{}, domain.Conflict("module " + id + " is disabled, but its container couldn't be confirmed stopped, so it may still be running. Disable it again")
 	}
 	return s.Get(ctx, p, id)
 }
@@ -1441,6 +1488,14 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 	if err != nil {
 		return UpdateResult{}, err
 	}
+	// The migration, the version switch and the new container happen under one
+	// lease, so a backup never catches the new schema and version beside the old
+	// container's files.
+	ctx, release, err := s.leaseWhenFree(ctx, r.ID)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	defer release()
 	_, err = s.schemas.Migrate(ctx, r.ID, r.DBRole, ms)
 	if !r.Enabled && r.DataQuietSince > int64(zero) {
 		// Migrations change a locked schema too; an earlier backup no longer holds it.
@@ -1696,7 +1751,7 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, error) {
 	// have left it running. A module with no container is already stopped.
 	stopped := false
 	if s.d.Runtime != nil {
-		if err = s.d.Runtime.Stop(ctx, r.ID); err != nil {
+		if err = s.stopWhenFree(ctx, r.ID); err != nil {
 			err = fmt.Errorf("stop the module: %w", err)
 		}
 		stopped = err == nil && r.Enabled
@@ -1799,7 +1854,7 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			}
 			// The backup holds the module's data only if nothing writes it after.
 			if err == nil && s.d.Runtime != nil {
-				if serr := s.d.Runtime.Stop(ctx, id); serr != nil {
+				if serr := s.stopWhenFree(ctx, id); serr != nil {
 					err = fmt.Errorf("the module's container couldn't be confirmed stopped: %w", serr)
 				}
 			}
@@ -1816,6 +1871,14 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			backup = b.ID
 		}
 	}
+	// From here to the end, removing the container, the files and the schema happen
+	// under one lease: no backup or restore starts partway, and the backup the
+	// delete relies on can't be deleted or pruned until the delete is done.
+	ctx, release, err := s.leaseWhenFree(ctx, id)
+	if err != nil {
+		return View{}, err
+	}
+	defer release()
 	old := r.Status
 	r.Status = StatusUninstalling
 	// The checked backup is saved before anything is deleted, so a retry after a

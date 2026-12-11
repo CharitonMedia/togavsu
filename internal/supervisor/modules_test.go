@@ -34,6 +34,8 @@ type fakeEngine struct {
 	// failStep makes a module data helper running this step of the swap script
 	// exit 1; steps records each step a helper ran.
 	failStep string
+	// onCreate, when set, sees each new container's labels.
+	onCreate func(labels map[string]string)
 	steps    []string
 	next     int
 	volumes  map[string]map[string]string
@@ -103,6 +105,9 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		networks := map[string]any{}
 		if nc, ok := body["NetworkingConfig"].(map[string]any); ok {
 			networks, _ = nc["EndpointsConfig"].(map[string]any)
+		}
+		if e.onCreate != nil {
+			e.onCreate(labels)
 		}
 		e.containers[id] = &fakeContainer{id: id, name: name, body: body, labels: labels, files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: networks}
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": id})
@@ -258,7 +263,11 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.state = "exited"
 			if ep, ok := c.body["Entrypoint"].([]any); ok && len(ep) == 6 {
 				step, _ := ep[4].(string)
-				e.steps = append(e.steps, step)
+				if st, _ := ep[5].(string); step == "settle" {
+					e.steps = append(e.steps, step+":"+st)
+				} else {
+					e.steps = append(e.steps, step)
+				}
 				if step == e.failStep {
 					_, _ = w.Write([]byte(`{"StatusCode":1}`))
 					return
@@ -325,18 +334,22 @@ func moduleAPIStore(t *testing.T, engine *fakeEngine) (*httptest.Server, *bytes.
 	return srv, &logs, store.Dir
 }
 
-// moduleBackup is the id of a backup record in the store at dir that holds copies
-// of modules' files.
-func moduleBackup(t *testing.T, dir, id string, modules ...string) string {
+// moduleBackup makes a real backup archive in the store at dir holding a copy of
+// each named module's files, and returns its id.
+func moduleBackup(t *testing.T, dir string, modules ...string) string {
 	t.Helper()
-	raw, err := json.Marshal(BackupMeta{ID: id, ModuleData: modules})
+	vols := map[string][]byte{}
+	for _, m := range modules {
+		vols[m] = dataTar(t, map[string]string{moduleDataRoot + "/notes.txt": m + " notes"})
+	}
+	s := testStore(t)
+	s.Dir = dir
+	s.ModuleData = &dataRuntime{vols: vols}
+	meta, err := s.Create(context.Background(), reasonManual)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, id+".json"), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return id
+	return meta.ID
 }
 
 func clockDeployment(token string) string {
@@ -583,8 +596,13 @@ func TestModuleDataFolderIsAVolumeThatOutlivesTheContainer(t *testing.T) {
 	if res, body := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock/data", ""); res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("delete data without a backup %d %s", res.StatusCode, body)
 	}
-	other := moduleBackup(t, storeDir, "20261211T010203Z-0123456789abcdef", "docs")
-	for _, id := range []string{"20261211T010203Z-fedcba9876543210", other} {
+	other := moduleBackup(t, storeDir, "docs")
+	// A record that lists the module is not enough: its archive must be there.
+	gone := moduleBackup(t, storeDir, "matter-clock")
+	if err := os.Remove(filepath.Join(storeDir, gone+".tgbk")); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"20261211T010203Z-fedcba9876543210", other, gone} {
 		if res, body := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock/data?backup="+id, ""); res.StatusCode != http.StatusConflict || !strings.Contains(string(body), "backup_lacks_module_data") {
 			t.Fatalf("delete data against backup %s: %d %s", id, res.StatusCode, body)
 		}
@@ -592,7 +610,7 @@ func TestModuleDataFolderIsAVolumeThatOutlivesTheContainer(t *testing.T) {
 	if len(engine.volumes) != 1 {
 		t.Fatal("the volume went against a backup without its files")
 	}
-	good := moduleBackup(t, storeDir, "20261211T020304Z-0123456789abcdef", "matter-clock")
+	good := moduleBackup(t, storeDir, "matter-clock")
 	for i := 0; i < 2; i++ {
 		if res, body := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock/data?backup="+good, ""); res.StatusCode != http.StatusNoContent {
 			t.Fatalf("delete data %d %s", res.StatusCode, body)
@@ -686,7 +704,12 @@ func TestRecoverModuleDataUndoesAnInterruptedCopy(t *testing.T) {
 		"other_mod_intake_data":         {"togavsu.role": "module-data", "togavsu.module": "intake"},
 	}
 	engine.containers["h1"] = &fakeContainer{id: "h1", labels: map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": "matter-clock",
-		helperVolume: "togavsu_mod_matter-clock_data", helperRestart: "m1"},
+		helperVolume: "togavsu_mod_matter-clock_data", helperRestart: "m1", helperState: testState},
+		files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: map[string]any{}}
+	// A marker naming something other than a state folder the supervisor makes
+	// settles nothing.
+	engine.containers["h2"] = &fakeContainer{id: "h2", labels: map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": "matter-clock",
+		helperVolume: "togavsu_mod_matter-clock_data", helperRestart: "", helperState: ".togavsu-restore-../../etc"},
 		files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: map[string]any{}}
 	engine.containers["m2"] = &fakeContainer{id: "m2", labels: map[string]string{"togavsu.module": "intake"},
 		files: map[string]*tar.Header{}, data: map[string]string{}, state: "paused", networks: map[string]any{"togavsu_modules": map[string]any{}}}
@@ -704,8 +727,8 @@ func TestRecoverModuleDataUndoesAnInterruptedCopy(t *testing.T) {
 	if err := rt.RecoverModuleData(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(engine.steps, ","); got != "settle" {
-		t.Fatalf("steps %s; the volume a restore was writing is settled first", got)
+	if got := strings.Join(engine.steps, ","); got != "settle:"+testState {
+		t.Fatalf("steps %s; the state folder the marker records is settled first, and only it", got)
 	}
 	if c.state != "running" || engine.containers["m2"].state != "running" {
 		t.Fatalf("stopped %s, paused %s", c.state, engine.containers["m2"].state)
@@ -799,6 +822,29 @@ func TestModuleImportStagesTheCopyBeforeTheSwap(t *testing.T) {
 	}
 }
 
+// An import first puts back an earlier import a dead supervisor left half done, by
+// the state folder that import's marker records, and records its own on its marker.
+func TestModuleImportSettlesAnEarlierImportFirst(t *testing.T) {
+	rt, engine, _ := moduleEngine(t)
+	engine.containers["h1"] = restartMarker("h1", "matter-clock", "")
+	var state string
+	engine.onCreate = func(labels map[string]string) {
+		if _, ok := labels[helperRestart]; ok && labels[helperState] != testState {
+			state = labels[helperState]
+		}
+	}
+	if err := rt.ImportModuleVolume(context.Background(), "matter-clock", bytes.NewReader(dataTar(t, map[string]string{"togavsu-data/a": "a"}))); err != nil {
+		t.Fatal(err)
+	}
+	if !validModuleState(state) {
+		t.Fatalf("the import's marker records state %q", state)
+	}
+	want := "settle:" + testState + ",prepare,put:" + ModuleDataMount + "/" + state + "/new,swap"
+	if got := strings.Join(engine.steps, ","); got != want {
+		t.Fatalf("steps %s, want %s", got, want)
+	}
+}
+
 // A hold's release leaves the modules it is told to keep down stopped behind a held
 // marker: the next supervisor start doesn't run them. A later hold that only
 // resumes leaves them stopped, a later hold that decides nothing yet leaves them
@@ -868,9 +914,12 @@ func helpersOf(engine *fakeEngine) []*fakeContainer {
 	return out
 }
 
+// testState is a state folder name as newModuleState makes them.
+const testState = ".togavsu-restore-00112233445566778899aabbccddeeff"
+
 func restartMarker(id, module, ids string) *fakeContainer {
 	return &fakeContainer{id: id, labels: map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": module,
-		helperVolume: "togavsu_mod_" + module + "_data", helperRestart: ids},
+		helperVolume: "togavsu_mod_" + module + "_data", helperRestart: ids, helperState: testState},
 		files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: map[string]any{}}
 }
 

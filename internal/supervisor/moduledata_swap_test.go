@@ -252,3 +252,24 @@ func TestModuleSwapScriptDropsCaughtRestoreState(t *testing.T) {
 	}
 	checkLeftovers(t, vol)
 }
+
+// A folder the module made that looks like restore state, signature and all, is
+// the module's: settle acts only on the state folder the supervisor recorded, so
+// the module's files stay as they are.
+func TestModuleSwapScriptSettleLeavesAModuleMadeStateFolderAlone(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	vol := filepath.Join(t.TempDir(), "vol")
+	files := map[string]string{"a.txt": "current a",
+		".togavsu-restore-feedfeedfeedfeedfeedfeedfeedfeed/sig":       moduleStateSig + "\n",
+		".togavsu-restore-feedfeedfeedfeedfeedfeedfeedfeed/in":        "0:0 700\n",
+		".togavsu-restore-feedfeedfeedfeedfeedfeedfeedfeed/old/b.txt": "module file"}
+	writeTree(t, vol, files)
+	if err := runSwapStep(vol, "", "settle"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTree(t, vol); !sameTree(got, files) {
+		t.Fatalf("files %s", treeNames(got))
+	}
+}

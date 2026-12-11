@@ -221,10 +221,11 @@ func TestPGUninstallNeedsTheModuleFiles(t *testing.T) {
 		return e.do("POST", "/api/v1/modules/matter-clock/uninstall", body, e.as("admin")...)
 	}
 
-	// A disable whose stop failed leaves the module able to write its files.
+	// A disable whose stop failed leaves the module able to write its files, and
+	// says so instead of reporting a clean disable.
 	e.rt.StopFail = errors.New("synthetic: the container didn't stop")
-	if r := e.do("POST", "/api/v1/modules/matter-clock/disable", nil, e.as("admin")...); r.code != http.StatusOK {
-		t.Fatalf("disable: %d %s", r.code, r.body)
+	if r := e.do("POST", "/api/v1/modules/matter-clock/disable", nil, e.as("admin")...); r.code != http.StatusConflict || !strings.Contains(r.body, "confirmed stopped") {
+		t.Fatalf("disable with a failed stop: %d %s", r.code, r.body)
 	}
 	time.Sleep(2 * time.Millisecond)
 	e.backups.ModuleData = []string{"matter-clock"}
