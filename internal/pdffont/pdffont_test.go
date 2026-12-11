@@ -24,6 +24,9 @@ func TestFontsCoverScripts(t *testing.T) {
 		{'王', false, "NotoSansSC-Regular", false},
 		{'王', true, "NotoSansSC-Regular", true},
 		{'の', false, "NotoSansSC-Regular", false},
+		{'\U00020BB7', false, "NotoSansJP-Regular", false}, // 𠮷, as in the surname 𠮷田
+		{'\U00020BB7', true, "NotoSansJP-Regular", true},
+		{'田', false, "NotoSansSC-Regular", false},
 		{'김', false, "NotoSansKR-Regular", false},
 		{'김', true, "NotoSansKR-Regular", true},
 	} {

@@ -136,6 +136,38 @@ func TestInvoicePDFPrintsNamesOutsideLatin1(t *testing.T) {
 	}
 }
 
+// A Japanese name with a kanji Noto Sans SC lacks, 𠮷 in the surname 𠮷田, prints from the
+// Noto Sans JP supplement and reads back as entered, not as ?田, in the firm name (bold), the
+// Bill To name and the matter name.
+func TestInvoicePDFPrintsJapaneseKanjiOutsideSC(t *testing.T) {
+	f := newFx(t)
+	const yoshida = "\U00020BB7田" // 𠮷田
+	matterName := yoshida + " 太郎"
+	m, _ := f.matter(matterName, "hourly", 0, 0)
+	f.logTime(f.attorney, m.ID, "2026-11-17", 5, nil)
+	inv := f.sent(m.ID)
+	firm := yoshida + "法律事務所"
+	restore := overrideSettings(f.svc, settingOverride{"firm.name": firm})
+	defer restore()
+	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkXref(t, pdf)
+	text := strings.Join(pdfUnicodeText(t, pdf), " ")
+	for _, want := range []string{firm, "Cora Client " + matterName, matterName} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("pdf lacks %q in:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "?") {
+		t.Fatalf("a character printed as ?:\n%s", text)
+	}
+	if !bytes.Contains(pdf, []byte("+NotoSansJP-Regular")) {
+		t.Fatal("pdf does not embed the Noto Sans JP supplement")
+	}
+}
+
 // An invoice that only uses Latin-1 embeds no font and prints exactly as before.
 func TestInvoicePDFLatin1EmbedsNoFont(t *testing.T) {
 	f := newFx(t)

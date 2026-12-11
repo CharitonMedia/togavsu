@@ -52,6 +52,7 @@ var (
 	sansRegular = load("NotoSans-Regular.ttf.gz", "NotoSans-Regular", false)
 	sansBold    = load("NotoSans-Bold.ttf.gz", "NotoSans-Bold", true)
 	chinese     = load("NotoSansSC-Regular.ttf.gz", "NotoSansSC-Regular", false)
+	japanese    = load("NotoSansJP-Supplement.ttf.gz", "NotoSansJP-Regular", false)
 	hangul      = load("NotoSansKR-Hangul.ttf.gz", "NotoSansKR-Regular", false)
 )
 
@@ -63,8 +64,8 @@ type face struct {
 }
 
 var (
-	regularFaces = []face{{sansRegular, false}, {chinese, false}, {hangul, false}}
-	boldFaces    = []face{{sansBold, false}, {chinese, true}, {hangul, true}}
+	regularFaces = []face{{sansRegular, false}, {chinese, false}, {japanese, false}, {hangul, false}}
+	boldFaces    = []face{{sansBold, false}, {chinese, true}, {japanese, true}, {hangul, true}}
 )
 
 // Standard reports whether r prints in the standard Helvetica fonts, which cover Latin-1.
@@ -72,8 +73,9 @@ func Standard(r rune) bool { return r <= unicode.MaxLatin1 }
 
 // Lookup is the embedded font and glyph that draw r, in the first font of the fallback order
 // that has it: Noto Sans (Latin Extended, Greek, Cyrillic), then Noto Sans SC (Chinese and
-// Japanese), then Noto Sans KR (Hangul). ok is false when none has r. A later font is only
-// loaded when an earlier one lacks the character.
+// Japanese), then the Noto Sans JP supplement (Japanese kanji Noto Sans SC lacks, such as the
+// 𠮷 of the surname 𠮷田), then Noto Sans KR (Hangul). ok is false when none has r. A later
+// font is only loaded when an earlier one lacks the character.
 func Lookup(r rune, bold bool) (f *Font, g uint16, fakeBold, ok bool) {
 	faces := regularFaces
 	if bold {
