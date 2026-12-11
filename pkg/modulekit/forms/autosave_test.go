@@ -233,7 +233,7 @@ func TestAutosaveHandlerOpaqueCORS(t *testing.T) {
 	req := httptest.NewRequest(http.MethodOptions, "/autosave", nil)
 	req.Header.Set("Origin", "null")
 	req.Header.Set("Access-Control-Request-Method", "POST")
-	req.Header.Set("Access-Control-Request-Headers", "x-csrf-token,hx-request")
+	req.Header.Set("Access-Control-Request-Headers", "x-csrf-token,hx-request,if-match,if-unmodified-since")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
@@ -242,8 +242,11 @@ func TestAutosaveHandlerOpaqueCORS(t *testing.T) {
 	if rec.Header().Get("Access-Control-Allow-Origin") != "null" {
 		t.Fatalf("ACAO = %q", rec.Header().Get("Access-Control-Allow-Origin"))
 	}
-	if !strings.Contains(strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers")), "x-csrf-token") {
-		t.Fatalf("Allow-Headers = %q", rec.Header().Get("Access-Control-Allow-Headers"))
+	headers := strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers"))
+	for _, name := range []string{"x-csrf-token", "hx-request", "if-match", "if-unmodified-since"} {
+		if !strings.Contains(headers, name) {
+			t.Errorf("Allow-Headers = %q, missing %q", headers, name)
+		}
 	}
 }
 

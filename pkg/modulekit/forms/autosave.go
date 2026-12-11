@@ -36,12 +36,15 @@ const OfflineQueueJS = `(function(){
   if (window.TogavsuFormsOffline) return;
   var LOCK_PREFIX = "togavsu-forms:" + KEY + ":";
   var ENTRY_PREFIX = "togavsu-forms:entry:" + JSON.stringify(KEY) + ":";
-  var POSITION_KEY = LOCK_PREFIX + "position";
+  var DONE_PREFIX = "togavsu-forms:done:" + JSON.stringify(KEY) + ":";
   // Sandboxed pages without storage keep drafts in this tab.
   var mem = new Map();
   var markers = new Set();
   var storageFailures = new Map();
   var pendingPositions = [];
+  // Later edits from this tab can only be published after this set's head.
+  var unpublished = new Set();
+  var liveOnly;
   var watchedOwners = new Set();
   var resetSync = new WeakMap();
   var owner;
@@ -49,15 +52,22 @@ const OfflineQueueJS = `(function(){
   var warnedLegacy;
   var shared = true;
   try { localStorage.getItem(KEY); }
-  catch (e) { shared = false; }
+  catch (e) { if (e.name === "SecurityError" || e.message === "SecurityError") shared = false; }
   var sequence = 0;
   var lastAt = 0;
   var finished;
+  var active;
   var databases = {};
   var writing = Promise.resolve();
   var sending = Promise.resolve();
   var flushing;
   var flushAgain = false;
+  var getHTMXHeaders;
+  if (window.htmx && window.htmx.defineExtension) {
+    window.htmx.defineExtension("togavsu-forms-autosave", {
+      init:function(api){ getHTMXHeaders = api.getHeaders; }
+    });
+  }
   function queueId(){
     return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + "-" + sequence++;
   }
@@ -77,21 +87,46 @@ const OfflineQueueJS = `(function(){
       }
     } catch (e) { /* The old queue is unreadable. */ }
   }
-  function load(){
-    var entries = new Map(mem);
+  function entryKeys(){
+    var keys = [];
     if (shared) {
-      discardLegacy();
-      for (var i=0;i<localStorage.length;i++){
+      for (var i=0;i<localStorage.length;i++) {
         var key = localStorage.key(i);
-        if (!key || !key.startsWith(ENTRY_PREFIX)) continue;
-        var id = key.slice(ENTRY_PREFIX.length);
-        if (entries.has(id)) continue;
-        var item = readEntry(key);
-        if (item && item.id === id && Number.isFinite(item.at)) entries.set(id, item);
+        if (key) keys.push(key);
       }
     }
+    return keys;
+  }
+  function draftId(id){
+    // A storage placeholder may add an owner prefix to the same draft.
+    return id.slice(id.lastIndexOf(":") + 1);
+  }
+  function order(id){
+    // Earlier per-entry drafts have no numeric prefix and sort first.
+    return Number(draftId(id).split(".")[0]) || 0;
+  }
+  function load(){
+    var entries = new Map(mem);
+    var keys = entryKeys();
+    var present = new Set(keys);
+    for (var key of keys) {
+      if (key.startsWith(DONE_PREFIX)) {
+        var entryKey = ENTRY_PREFIX + key.slice(DONE_PREFIX.length);
+        try {
+          if (present.has(entryKey)) removeShared(entryKey);
+          localStorage.removeItem(key);
+        } catch (e) { /* Leave the completion visible until cleanup works. */ }
+      }
+    }
+    for (var key of keys) {
+      if (!key.startsWith(ENTRY_PREFIX)) continue;
+      var id = key.slice(ENTRY_PREFIX.length);
+      if (entries.has(id) || present.has(DONE_PREFIX + id)) continue;
+      var item = readEntry(key);
+      if (item && item.id === id && Number.isFinite(item.at)) entries.set(id, item);
+    }
     return Array.from(entries.values()).sort(function(a,b){
-      return a.at - b.at || a.id.localeCompare(b.id);
+      return order(a.id) - order(b.id) || a.at - b.at || a.id.localeCompare(b.id);
     });
   }
   function readEntry(key){
@@ -126,38 +161,57 @@ const OfflineQueueJS = `(function(){
         stored = true;
       } catch (e) { /* Keep the rejected body in this tab. */ }
     }
-    if (!stored && (!mem.has(item.id) || markers.has(item.id))) removeShared(key);
+    if (!stored && (!mem.has(item.id) || markers.has(item.id))) {
+      try { removeShared(key); }
+      catch (e) {
+        try { localStorage.setItem(DONE_PREFIX + item.id, "1"); }
+        catch (e) { return; }
+      }
+    }
     forgetMarker(item.id);
+    unpublished.delete(item);
     if (status && !stored) mem.set(item.id, held);
     else mem.delete(item.id);
     clearStorageFailure(item);
     var notify = finished.notify;
+    var release = finished.release;
     finished = null;
+    release();
     if (status && notify) Promise.resolve().then(function(){ notifyFailure(form, status); });
+  }
+  async function placePending(){
+    if (shared) discardLegacy();
+    finishEntry();
+    for (var entry of unpublished) {
+      if (entry === liveOnly) break;
+      await storeEntry(entry, storageFailures.get(entry));
+      if (unpublished.has(entry)) break;
+    }
+    while (pendingPositions.length) {
+      var pending = pendingPositions[0];
+      try { position(pending.entry); }
+      catch (e) {
+        showStorageFailure(pending.entry, pending.form);
+        return;
+      }
+      await storeEntry(pending.entry, pending.form);
+      pendingPositions.shift();
+    }
   }
   async function readQueue(){
     try {
-      // A failed cleanup must be retried before sending anything newer.
-      finishEntry();
-      var q = load().filter(function(item){ return !item.heldStatus; });
-      while (pendingPositions.length) {
-        var pending = pendingPositions[0];
-        position(pending.entry, q);
-        await storeEntry(pending.entry, pending.form);
-        q.push(pending.entry);
-        pendingPositions.shift();
-      }
-      return q;
+      await placePending();
+      if (pendingPositions.length) return null;
+      return load().filter(function(item){ return !item.heldStatus; });
     } catch (e) { return null; }
   }
-  function position(entry, q){
-    var tail = q.length ? q[q.length-1].at : 0;
-    try {
-      if (shared) tail = Math.max(tail, Number(localStorage.getItem(POSITION_KEY)) || 0);
-    } catch (e) {}
-    entry.at = lastAt = Math.max(entry.at, Math.floor(Math.max(lastAt, tail)) + 1);
-    try { if (shared) localStorage.setItem(POSITION_KEY, String(lastAt)); }
-    catch (e) {}
+  function position(entry){
+    var tail = lastAt;
+    for (var key of entryKeys()) {
+      if (key.startsWith(ENTRY_PREFIX)) tail = Math.max(tail, order(key.slice(ENTRY_PREFIX.length)));
+    }
+    entry.at = lastAt = Math.max(entry.at, tail + 1);
+    entry.id = lastAt + "." + entry.id;
   }
   function openLockDB(name){
     if (!shared || !window.indexedDB) return Promise.resolve(null);
@@ -311,17 +365,24 @@ const OfflineQueueJS = `(function(){
     }
   }
   async function storeEntry(entry, form){
-    if (shared) {
+    var first = unpublished.values().next().value;
+    if (shared && (!first || first === entry)) {
       try {
         localStorage.setItem(ENTRY_PREFIX + entry.id, JSON.stringify(entry));
         mem.delete(entry.id);
         forgetMarker(entry.id);
+        unpublished.delete(entry);
         clearStorageFailure(entry);
         return;
       } catch (e) { /* Share just the position if there is room. */ }
+      await reserve(entry);
     }
-    await reserve(entry);
-    if (shared && !markers.has(entry.id)) {
+    if (markers.has(entry.id)) {
+      unpublished.delete(entry);
+      clearStorageFailure(entry);
+    } else {
+      mem.set(entry.id, entry);
+      if (shared) unpublished.add(entry);
       showStorageFailure(entry, form);
     }
   }
@@ -352,6 +413,25 @@ const OfflineQueueJS = `(function(){
   function csrfToken(form){
     var el = (form && form.querySelector ? form : document).querySelector("input[name=csrf]");
     return el && el.value ? el.value : (window.TOGAVSU_PUBLIC_CSRF || "");
+  }
+  function replayToken(form){
+    if (getHTMXHeaders) {
+      try {
+        var fresh = header(getHTMXHeaders(form, form), "x-csrf-token");
+        if (fresh) return fresh;
+      } catch (e) { /* Fall back if the page's header expression fails. */ }
+      return csrfToken(form);
+    }
+    for (var node = form; node && node.getAttribute; node = node.parentElement) {
+      var declaration = (node.getAttribute("hx-headers") || node.getAttribute("data-hx-headers") || "").trim();
+      if (!declaration) continue;
+      if (declaration === "unset") break;
+      try {
+        var token = header(JSON.parse(declaration), "x-csrf-token");
+        if (token) return token;
+      } catch (e) { /* A non-JSON declaration can still supply the saved header. */ }
+    }
+    return csrfToken(form);
   }
   function header(headers, key){
     var name = Object.keys(headers || {}).find(function(name){
@@ -416,17 +496,28 @@ const OfflineQueueJS = `(function(){
   }
   function enqueue(url, body, headers, formId){
     var entry = makeEntry(url, body, headers, formId);
-    return withQueue(async function(){
-      var q = await readQueue();
-      if (!q) {
-        pendingPositions.push({entry:entry});
-        return;
-      }
-      position(entry, q);
-      await storeEntry(entry);
-    });
+    return withQueue(function(){ return queueEntry(entry); });
   }
-  async function post(item, form, params){
+  function queueEntry(entry, form){
+    pendingPositions.push({entry:entry, form:form});
+    return placePending();
+  }
+  function replayHeaders(headers){
+    var saved = Object.create(null);
+    for (var name of Object.keys(headers || {})) {
+      if (headers[name] == null || /^(proxy-|sec-)/i.test(name) ||
+          /^(accept-charset|accept-encoding|access-control-request-headers|access-control-request-method|connection|content-length|cookie2?|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|user-agent|via)$/i.test(name)) continue;
+      var value = String(headers[name]);
+      if (/[\u0000\r\n\u0100-\uFFFF]/.test(value)) {
+        // HTMX uses the same escape when XHR cannot set the raw header value.
+        value = encodeURIComponent(value);
+        saved[name + "-URI-AutoEncoded"] = "true";
+      }
+      saved[name] = value;
+    }
+    return saved;
+  }
+  async function post(item, form, params, signal){
     if (typeof item.url !== "string" || !item.url || typeof item.body !== "string") return 400;
     if (document.baseURI) {
       try {
@@ -434,19 +525,21 @@ const OfflineQueueJS = `(function(){
         if (!/^https?:$/.test(url.protocol) || url.username || url.password) return 400;
       } catch (e) { return 400; }
     }
+    var hdrs;
+    try { hdrs = replayHeaders(item.headers); }
+    catch (e) { return 400; }
     try {
-      var hdrs = Object.assign({}, item.headers||{});
       if (!Object.keys(hdrs).some(function(name){ return name.toLowerCase() === "content-type"; })) {
         hdrs["Content-Type"] = "application/x-www-form-urlencoded";
       }
       if (!Object.keys(hdrs).some(function(name){ return name.toLowerCase() === "x-togavsu-forms-offline"; })) {
         hdrs["X-Togavsu-Forms-Offline"] = "1";
       }
-      var csrf = form ? csrfToken(form) : "";
+      var csrf = form ? replayToken(form) : "";
       var body = item.body;
       if (csrf) {
         Object.keys(hdrs).forEach(function(name){
-          if (name.toLowerCase() === "x-csrf-token") delete hdrs[name];
+          if (/^x-csrf-token(-uri-autoencoded)?$/i.test(name)) delete hdrs[name];
         });
         hdrs["X-CSRF-Token"] = csrf;
         if (params && params.getAll("csrf").some(function(value){ return value !== csrf; })) {
@@ -454,10 +547,13 @@ const OfflineQueueJS = `(function(){
           body = params.toString();
         }
       }
+      try { new Headers(hdrs); }
+      catch (e) { return 400; }
       var res = await fetch(item.url, {
         method: "POST",
         headers: hdrs,
         body: body,
+        signal: signal,
         credentials: "include"
       });
       if (res.body) await res.arrayBuffer();
@@ -477,13 +573,14 @@ const OfflineQueueJS = `(function(){
   }
   function showStorageFailure(entry, form){
     if (storageFailures.has(entry)) return;
-    storageFailures.set(entry, form);
-    if (form && form.appendChild && !form.querySelector("[data-autosave-storage-error]")) {
+    var target = form || document.body;
+    storageFailures.set(entry, target);
+    if (target && target.appendChild && !target.querySelector("[data-autosave-storage-error]")) {
       var notice = document.createElement("p");
       notice.setAttribute("data-autosave-storage-error", "");
       notice.setAttribute("role", "alert");
       notice.textContent = "Save failed. Leave this page open to preserve your changes.";
-      form.appendChild(notice);
+      target.appendChild(notice);
     }
     Promise.resolve().then(function(){ notifyFailure(form, 507); });
   }
@@ -496,35 +593,41 @@ const OfflineQueueJS = `(function(){
     var notice = form.querySelector("[data-autosave-storage-error]");
     if (notice) notice.remove();
   }
-  async function replay(through, live, transmit, liveForm){
+  async function replay(batch, live, transmit, liveForm){
     waitingFor = null;
     while (navigator.onLine) {
       var head = await withQueue(async function(){
         var q = await readQueue();
         var item = q && q[0];
-        if (isMarker(item) && item.at <= through) {
+        if (isMarker(item) && batch.has(draftId(item.id))) {
           // Subscribe before releasing the queue lock so removal can wake us.
           waitingFor = item.id;
           watchOwner(item);
         }
         return item;
       });
-      if (!head || head.at > through || isMarker(head)) return;
-      var useXHR = head === live;
+      if (!navigator.onLine || !head || !batch.has(draftId(head.id)) || isMarker(head)) return;
+      var useXHR = live && head.id === live.id;
       var params = isWholeForm(head) ? new URLSearchParams(head.body) : null;
       var form = useXHR ? liveForm : findForm(head, params);
-      var status = useXHR ? await transmit() : await post(head, form, params);
+      var controller = new AbortController();
+      active = controller;
+      var status;
+      try {
+        status = useXHR ? await transmit(controller.signal) : await post(head, form, params, controller.signal);
+      } finally { active = null; }
       if (status !== 204 && !rejected(status)) return;
-      var updated = await withQueue(function(){
-        finished = {item:head, status:status === 204 ? 0 : status, form:form, notify:!useXHR};
-        try { finishEntry(); return true; }
-        catch (e) { return false; }
+      var completed = new Promise(function(release){
+        finished = {item:head, status:status === 204 ? 0 : status, form:form, notify:!useXHR, release:release};
       });
-      if (!updated) return;
+      // Keep the send turn until other tabs can see the terminal result.
+      await withQueue(finishEntry);
+      await completed;
     }
   }
   function flush(){
-    if (!navigator.onLine) return Promise.resolve();
+    var cleanup = finished ? withQueue(finishEntry) : Promise.resolve();
+    if (!navigator.onLine) return cleanup;
     if (flushing) {
       flushAgain = true;
       return flushing;
@@ -537,8 +640,8 @@ const OfflineQueueJS = `(function(){
           await withQueue(async function(){
             var q = await readQueue();
             if (!q || !q.length) return;
-            var through = q[q.length-1].at;
-            turn = scheduleReplay(function(){ return replay(through); });
+            var batch = new Set(q.map(function(item){ return draftId(item.id); }));
+            turn = scheduleReplay(function(){ return replay(batch); });
           });
           await turn;
         } while (flushAgain && navigator.onLine);
@@ -550,24 +653,26 @@ const OfflineQueueJS = `(function(){
     var turn;
     await withQueue(async function(){
       var q = await readQueue();
-      if (!q) {
-        pendingPositions.push({entry:entry, form:form});
-        return;
-      }
-      position(entry, q);
-      if (navigator.onLine && !q.length) {
+      if (q && !q.length && navigator.onLine) {
+        try { position(entry); }
+        catch (e) { return queueEntry(entry, form); }
         // Publish the position while keeping the live body out of storage.
         await reserve(entry);
+        if (shared && !markers.has(entry.id)) {
+          liveOnly = entry;
+          unpublished.add(entry);
+        }
         turn = scheduleReplay(async function(){
-          try { await replay(entry.at, entry, transmit, form); }
+          try { await replay(new Set([draftId(entry.id)]), entry, transmit, form); }
           finally {
             await withQueue(async function(){
-              if (mem.get(entry.id) === entry && (!finished || finished.item !== entry)) await storeEntry(entry, form);
+              if (liveOnly === entry) liveOnly = null;
+              if (mem.get(entry.id) === entry) await storeEntry(entry, form);
             });
           }
         });
       } else {
-        await storeEntry(entry, form);
+        await queueEntry(entry, form);
       }
     });
     if (!turn && navigator.onLine) flush();
@@ -585,10 +690,15 @@ const OfflineQueueJS = `(function(){
     return (enctype || "").toLowerCase() !== "multipart/form-data" &&
       (elt.getAttribute("enctype") || "").toLowerCase() !== "multipart/form-data";
   }
+  function matchesAutosave(request, path){
+    var form = request && request.elt;
+    return request && String(request.verb).toLowerCase() === "post" && supportsAutosave(form) &&
+      typeof path === "string" && saveURL(path) === saveURL(form.getAttribute("hx-post"));
+  }
   document.addEventListener("htmx:confirm", function(e){
     var request = e.detail;
     var form = request && request.elt;
-    if (e.defaultPrevented || !request || request.verb !== "post" || !supportsAutosave(form)) return;
+    if (e.defaultPrevented || !matchesAutosave(request, request && request.path)) return;
     // HTMX fires confirm after the debounce and before consulting hx-sync.
     // Give each trigger a request slot so HTMX encodes its current body now.
     if (resetSync.has(form)) resetSync.get(form)();
@@ -616,7 +726,7 @@ const OfflineQueueJS = `(function(){
     if (!request) return;
     var elt = request.elt;
     if (resetSync.has(elt)) resetSync.get(elt)();
-    if (!supportsAutosave(elt) ||
+    if (!matchesAutosave(request, request.path) ||
         contentType(request.headers).split(";")[0].trim() !== "application/x-www-form-urlencoded") return;
     var url = elt.getAttribute("hx-post");
     var params = request.parameters;
@@ -656,23 +766,24 @@ const OfflineQueueJS = `(function(){
   document.addEventListener("htmx:beforeSend", function(e){
     var detail = e.detail;
     var request = detail && detail.requestConfig;
-    if (!request || !request._togavsuURL) return;
+    var path = detail && detail.pathInfo ? detail.pathInfo.finalRequestPath : request && request.path;
+    if (!request || !request._togavsuURL || !matchesAutosave(request, path)) return;
     var xhr = detail.xhr;
     var send = xhr.send.bind(xhr);
     xhr.send = function(body){
-      var hdrs = {"Content-Type":contentType(request.headers),"X-Togavsu-Forms-Offline":"1"};
-      var url = request.path || request._togavsuURL;
-      var csrf = header(request.headers, "x-csrf-token");
-      if (csrf) hdrs["X-CSRF-Token"] = csrf;
-      var entry = makeEntry(url, body, hdrs, request._togavsuFormId);
+      var entry = makeEntry(path, body, replayHeaders(request.headers), request._togavsuFormId);
       if (typeof body !== "string" || !isWholeForm(entry)) return send(body);
       var started = false;
-      function transmit(){
+      function transmit(signal){
         return new Promise(function(resolve){
           if (xhr.readyState !== 1) { resolve(0); return; }
           started = true;
           xhr.addEventListener("loadend", function(){
             resolve(xhr.status >= 200 && xhr.status < 300 ? 204 : xhr.status);
+          }, {once:true});
+          signal.addEventListener("abort", function(){
+            xhr.abort();
+            resolve(0);
           }, {once:true});
           try { send(body); }
           catch (err) { started = false; resolve(0); }
@@ -689,9 +800,10 @@ const OfflineQueueJS = `(function(){
     };
   });
   window.addEventListener("storage", function(e){
-    if (e.key === null || e.key === ENTRY_PREFIX + waitingFor ||
-        (markers.size && e.key.startsWith(ENTRY_PREFIX))) flush();
+    if (finished || e.key === null || e.key === ENTRY_PREFIX + waitingFor ||
+        e.key === DONE_PREFIX + waitingFor || (markers.size && e.key.startsWith(ENTRY_PREFIX))) flush();
   });
+  window.addEventListener("offline", function(){ if (active) active.abort(); });
   window.addEventListener("online", flush);
   window.TogavsuFormsOffline = {enqueue:enqueue, flush:flush, heldDrafts:heldDrafts, key:KEY, csrfToken:csrfToken};
   function onLoad(){
@@ -931,7 +1043,7 @@ func applyFormsOpaqueCORS(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Access-Control-Allow-Origin", "null")
 	w.Header().Set("Access-Control-Allow-Credentials", "true")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, X-Togavsu-Forms-Offline")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-Match, If-Unmodified-Since, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, HX-Boosted, HX-History-Restore-Request, X-Togavsu-Forms-Offline")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, OPTIONS")
 	w.Header().Add("Vary", "Origin")
 }

@@ -134,15 +134,18 @@ async function main() {
   document.body.appendChild(form);
 
   const sent = [];
+  const opened = [];
+  const requests = [];
   let live;
   class XMLHttpRequest extends EventTarget {
     headers = {};
     upload = new EventTarget();
-    open() { this.readyState = 1; }
+    open(verb, url) { this.readyState = 1; opened.push({ verb, url }); }
     setRequestHeader(key, value) { this.headers[key.toLowerCase()] = value; }
     getResponseHeader() { return null; }
     overrideMimeType() {}
     send(body) {
+      requests.push({ ...opened.at(-1), body });
       sent.push({ body, csrf: this.headers["x-csrf-token"] });
       assert.equal(live, undefined);
       live = this;
@@ -170,13 +173,20 @@ async function main() {
   };
   const timers = new Set();
   window.setTimeout = (fn) => { timers.add(fn); return fn; };
+  const locks = new Map();
   const globals = {
     window, document, location, localStorage, Element, Document, HTMLFormElement,
     HTMLInputElement: Element, HTMLSelectElement: class {}, HTMLAnchorElement: class {},
     DocumentFragment: class {}, ShadowRoot: class {}, File: class {},
     XPathEvaluator: class { createExpression() { return { evaluate: () => ({ iterateNext: () => null }) }; } },
-    navigator: { onLine: true }, XMLHttpRequest, FormData, URL, URLSearchParams,
-    Event: BrowserEvent, CustomEvent: BrowserEvent,
+    navigator: { onLine: true, locks: {
+      request(name, work) {
+        const next = (locks.get(name) || Promise.resolve()).then(work);
+        locks.set(name, next.catch(() => {}));
+        return next;
+      },
+    } }, XMLHttpRequest, FormData, URL, URLSearchParams,
+    Event: BrowserEvent, CustomEvent: BrowserEvent, AbortController, Headers,
     clearTimeout: (fn) => timers.delete(fn),
     fetch: async (url, { body, headers }) => {
       assert.equal(live, undefined, "replay waits for the live HTMX request");
@@ -229,11 +239,24 @@ async function main() {
   const alert = form.querySelector("[data-autosave-storage-error]");
   assert.match(alert.textContent, /^Save failed\./);
   assert.equal(alert.getAttribute("role"), "alert");
+  form.setAttribute("data-new-csrf", "new-header");
+  form.setAttribute("hx-headers", 'js:{"X-CSRF-Token":this.getAttribute("data-new-csrf")}');
   globals.navigator.onLine = true;
   rejectStorage = false;
   await window.TogavsuFormsOffline.flush();
-  assert.deepEqual(sent.at(-1), { body: "name=quota%20edit", csrf: "header-only" });
+  assert.deepEqual(sent.at(-1), { body: "name=quota%20edit", csrf: "new-header" });
   assert.equal(form.querySelector("[data-autosave-storage-error]"), null);
+
+  globals.navigator.onLine = false;
+  for (const [verb, url] of [["PATCH", "/other"], ["PATCH", "/save"], ["POST", "/other"]]) {
+    const unrelated = window.htmx.ajax(verb, url, { source: form });
+    assert.ok(live, "a non-autosave request goes straight to XHR");
+    assert.deepEqual(requests.at(-1), { verb, url, body: "name=quota%20edit&masked=" });
+    assert.equal(form.getAttribute("hx-sync"), null);
+    live.succeed();
+    await unrelated;
+  }
+  assert.equal(values.size, 0, "requests with another verb or URL never enter the autosave queue");
 }
 
 let completed = false;

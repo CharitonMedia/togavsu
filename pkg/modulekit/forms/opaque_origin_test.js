@@ -79,6 +79,8 @@ async function main() {
     navigator,
     console,
     localStorage,
+    AbortController,
+    Headers,
     fetch: fetchFn,
   });
   const api = windowObj.TogavsuFormsOffline;

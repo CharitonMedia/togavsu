@@ -631,8 +631,9 @@ How the pieces behave:
   `false`. For custom forms, a URL-encoded form with `hx-post` and
   `hx-include="this"` also gets autosave, including CSRF and control filtering.
   The handlers also accept `data-autosave="1"` or `data-autosave-id` on
-  URL-encoded HTMX post forms. Multipart uploads use their regular submission.
-  `AutosaveHandlerForm` answers CORS for `Origin: null`.
+  URL-encoded HTMX post forms. Autosave handles only POST requests to the form's
+  `hx-post` URL. Other HTMX requests, including multipart uploads, use their
+  regular submission. `AutosaveHandlerForm` answers CORS for `Origin: null`.
 - Each storage key has one queue. Saves go out one at a time across tabs,
   oldest first. Each debounced edit captures its form body even while a request
   is pending. A live HTMX save sends when the queue is empty and keeps its body
@@ -640,15 +641,21 @@ How the pieces behave:
   `localStorage`. This includes each JSON patch and each masked clear, including
   a checked “I don't know” in a repeating row. Loading the queue drops drafts
   stored in the old format before this change and logs how many it dropped.
-- Replay keeps the saved CSRF token, including one sent only through
-  `hx-headers`. It can use the current form token or `TOGAVSU_PUBLIC_CSRF` when
-  exactly one form matches the save URL, response and screen. Set
+- Replay keeps request headers such as `If-Match`, `If-Unmodified-Since`,
+  `X-CSRF-Token` and `HX-Request`. The browser supplies headers such as
+  `Cookie` and `Origin` for the new request. The destination's CORS policy
+  applies to cross-origin requests.
+- When exactly one form matches the save URL, response and screen, replay uses
+  the first available CSRF token from the form's `hx-headers`, its hidden
+  `csrf` field, `TOGAVSU_PUBLIC_CSRF`, and the saved request. Set
   `AutosaveID` to a stable response and screen value. The renderer writes it as
   `data-autosave-id`. Custom forms can use that attribute or identify the response
   through `data-response-id` or a posted `response_id` and the screen through
   `data-form-id` or the DOM `id`.
 - Network failures, server errors, and HTTP 408, 425, and 429 keep the draft at
-  the front for retry. Other 4xx responses move it to the held-drafts list and
+  the front for retry. When the browser goes offline, it aborts the active save
+  and replays that draft first when it comes back online. Other 4xx responses
+  move the draft to the held-drafts list and
   fire `htmx:responseError` on the matching form when present. Read held drafts
   with `await TogavsuFormsOffline.heldDrafts()`. They keep their original data and
   the HTTP status as `heldStatus`. `AutosaveHandlerForm` returns 400 for an
@@ -656,14 +663,18 @@ How the pieces behave:
   `forms.ErrAutosaveRejected` for a permanent rejection with status 422.
 - Web Locks coordinate the replay turn across tabs, with IndexedDB available
   as a fallback. When both are unavailable, each tab still sends one at a time
-  and different tabs can overlap. If storage is too full for a draft, the tab
-  keeps its body in memory. With Web Locks or IndexedDB, it shares a small
-  placeholder that later saves wait behind and other tabs can clear when the
-  tab closes. If the tab cannot share a placeholder, later saves from that tab
-  still wait. The form shows a save failure and gets `htmx:responseError` with
-  status 507. A draft held in memory is available while its tab stays open. If
-  storage prevents the queue from reading or removing an older draft, sending
-  resumes when storage recovers and the queue runs again.
+  and different tabs can overlap. A draft can reserve a position even when
+  storage values are unreadable. If storage cannot hold the body, the tab keeps
+  it in memory and tries to share a small placeholder that later saves wait
+  behind. Other tabs can clear that placeholder when the tab closes. A draft
+  with neither a stored body nor a shared placeholder shows a save failure and
+  fires `htmx:responseError` with status 507, including on opaque-origin pages.
+  Later edits from the same tab wait before being published, and memory drafts
+  stay available while the tab is open.
+- After a successful save, the queue keeps the send turn until it can remove
+  the draft or mark the draft as complete in shared storage. If storage prevents
+  both writes, the tab holds the turn and retries cleanup when the queue runs
+  again. Other tabs skip completed drafts even if the old body is still stored.
 - Set `window.TOGAVSU_FORMS_QUEUE_KEY` before loading `OfflineQueueJS` to scope the
   queue by module or response. For example, use `intake:response:<response-id>` on
   every page that queues or replays saves for that response. The default is
