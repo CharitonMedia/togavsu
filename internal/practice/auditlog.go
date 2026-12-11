@@ -17,7 +17,7 @@ var matterScoped = map[string]bool{
 
 // SetAuditMatter connects the audit log to another service's matter-bound records: check
 // names the matter of an audit row's entity, and scoped is false for an entity it does not
-// know. Billing uses it for invoice autopay and its charges.
+// know. Billing uses it for invoice autopay, its charges and processor initializations.
 func (s *Service) SetAuditMatter(check func(ctx context.Context, entity string, id domain.ID) (matter domain.ID, scoped bool)) {
 	s.recordMatter = check
 }

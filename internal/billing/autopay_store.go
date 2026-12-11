@@ -90,12 +90,20 @@ func (s *Service) SetAutopayStore(pool *sql.DB) { s.autopayDB = pool }
 
 func (s *Service) apConn(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.autopayDB) }
 
-// AutopayAuditMatter is the matter of an autopay or autopay charge named in an audit row,
-// so the audit log can keep that matter's wall. scoped is false for any other entity. A
-// record that can't be read gives no matter, and the audit log then drops the row.
+// AutopayAuditMatter is the matter of an autopay, an autopay charge or a processor
+// initialization named in an audit row, so the audit log can keep that matter's wall. An
+// initialization's rows carry its matter, contact, amount and autopay flag. scoped is
+// false for any other entity. A record that can't be read gives no matter, and the audit
+// log then drops the row.
 func (s *Service) AutopayAuditMatter(ctx context.Context, entity string, id domain.ID) (matter domain.ID, scoped bool) {
 	var table string
 	switch entity {
+	case kindProcessorInit:
+		var row ProcessorInit
+		if err := s.d.Store.Get(ctx, kindProcessorInit, string(id), &row); err != nil {
+			return "", true
+		}
+		return row.MatterID, true
 	case AutopayRecord:
 		table = "invoice_autopay"
 	case AutopayChargeRecord:

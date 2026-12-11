@@ -1028,7 +1028,8 @@ func attentionMails(c *coretest.Core, addr string, skip int) []string {
 // TestAutopayModuleTransactionOnceAcrossMatters: a processor transaction is deposited
 // once across every matter. The same transaction reported for charges on two matters,
 // with one of them set aside, posts one trust deposit; the second report records nothing,
-// is flagged transaction_conflict on its charge, and staff are told both matters. That
+// is flagged transaction_conflict on its charge, and staff are told of its own matter and
+// only that the transaction is on another. That
 // holds whichever matter's report comes first and whether the set-aside one comes first.
 func TestAutopayModuleTransactionOnceAcrossMatters(t *testing.T) {
 	c, pp := planModuleFixture(t)
@@ -1082,8 +1083,8 @@ func TestAutopayModuleTransactionOnceAcrossMatters(t *testing.T) {
 		t.Fatalf("set-aside event rows for matter B's charge: %d", n)
 	}
 	got := attentionMails(c, c.Attorney.Email, mails)
-	if len(got) != 1 || !strings.Contains(got[0], numberOf(matterA)) || !strings.Contains(got[0], numberOf(matterB)) {
-		t.Fatalf("staff email for the conflict names both matters: %q", got)
+	if len(got) != 1 || strings.Contains(got[0], "Estate of Harlow") || !strings.Contains(got[0], "Matter: "+numberOf(matterB)) || !strings.Contains(got[0], "another matter") {
+		t.Fatalf("staff email for the conflict names its own matter only: %q", got)
 	}
 	mails = len(c.Mail.To(c.Attorney.Email))
 
@@ -1109,8 +1110,8 @@ func TestAutopayModuleTransactionOnceAcrossMatters(t *testing.T) {
 	if inv := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoices/"+invA2, nil); inv.JSON["balance_due_cents"].(float64) != float64(balanceA2) {
 		t.Fatalf("a conflicting transaction was applied: %s", inv.Body)
 	}
-	if got := attentionMails(c, c.Attorney.Email, mails); len(got) < 2 || !strings.Contains(got[len(got)-1], numberOf(matterA)) || !strings.Contains(got[len(got)-1], numberOf(matterB)) {
-		t.Fatalf("staff email for the second conflict names both matters: %q", got)
+	if got := attentionMails(c, c.Attorney.Email, mails); len(got) < 2 || !strings.Contains(got[len(got)-1], "Matter: "+numberOf(matterA)) || strings.Contains(got[len(got)-1], "Estate of Synthetic Second") {
+		t.Fatalf("staff email for the second conflict names its own matter only: %q", got)
 	}
 	if n := c.Count(`SELECT count(*) FROM core.invoice_autopay_deposits WHERE transaction_id IN ('synthetic-cross-tx-1', 'synthetic-cross-tx-2')`); n != 2 {
 		t.Fatalf("deposit rows: %d", n)
@@ -1163,6 +1164,66 @@ func TestAutopayModuleTransactionOnceAcrossCharges(t *testing.T) {
 	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopay+"/charges/"+second["id"].(string)+"/checked", nil)
 	if ch := chargeOf(t, c, autopay, held2.ID); ch["status"] != "cancelled" || ch["attention_code"] != "" && ch["attention_code"] != nil {
 		t.Fatalf("the second charge after Mark as checked: %v", ch)
+	}
+}
+
+// TestAutopayModuleConflictNamesNoOtherMatter: when the module reports a transaction
+// already deposited on another matter, the charge's audit rows, the payment error log
+// and the staff email say only that it is on another matter. None of them carries the
+// other matter's id, number or name, since a reader of this matter may be outside that
+// matter's wall.
+func TestAutopayModuleConflictNamesNoOtherMatter(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	matterA := c.Open
+	matterB := c.Admin.Must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{"name": "Estate of Synthetic Second", "practice_area_id": c.PracticeArea,
+		"billing_type": "hourly", "responsible_attorney_user_id": c.Attorney.ID}).JSON["id"].(string)
+	c.Admin.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": matterB, "contact_id": c.ClientContact, "role": "client", "primary": true})
+	a := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/matters/"+matterA, nil).JSON
+	lastHeld := func() coretest.ScheduledInvoice {
+		held := pp.ScheduledInvoices()
+		return held[len(held)-1]
+	}
+	autopayA := moduleAutopay(t, c, pp, "synthetic-module-charge-a")
+	invA, _ := sendModuleInvoice(t, c, 10)
+	heldA := lastHeld()
+	c.Open = matterB
+	autopayB := moduleAutopay(t, c, pp, "synthetic-module-charge-b")
+	invB, _ := sendModuleInvoice(t, c, 6)
+	heldB := lastHeld()
+	c.Open = matterA
+	c.DeliverMail()
+	mails := len(c.Mail.To(c.Attorney.Email))
+
+	autopayPush(t, pp, http.StatusNoContent, true, autopayA, invA, heldA.ID, heldA.ScheduledFor, "synthetic-cross-tx-3", heldA.AmountCents)
+	autopayPush(t, pp, http.StatusNoContent, true, autopayB, invB, heldB.ID, heldB.ScheduledFor, "synthetic-cross-tx-3", heldB.AmountCents)
+	chargeB := chargeOf(t, c, autopayB, heldB.ID)
+	if chargeB["attention_code"] != "transaction_conflict" {
+		t.Fatalf("matter B's charge: %v", chargeB)
+	}
+	// Matter numbers also appear inside invoice numbers, so the number is looked for as the
+	// set-aside notice wrote it before.
+	secrets := []string{matterA, "matter " + a["number"].(string), a["name"].(string)}
+	for _, secret := range secrets {
+		if n := c.Count(`SELECT count(*) FROM core.audit_log WHERE entity_id = $1 AND strpos(reason || old_value || new_value, $2) > 0`, chargeB["id"], secret); n != 0 {
+			t.Fatalf("matter B's charge audit names the other matter (%s) in %d rows", secret, n)
+		}
+		if n := c.Count(`SELECT count(*) FROM core.billing_records WHERE kind = 'payment_error_log' AND strpos(body, $1) > 0 AND strpos(body, $2) > 0`, matterB, secret); n != 0 {
+			t.Fatalf("matter B's payment error log names the other matter (%s) in %d rows", secret, n)
+		}
+		if strings.Contains(chargeB["attention"].(string), secret) {
+			t.Fatalf("matter B's attention text names the other matter: %v", chargeB)
+		}
+		for _, m := range attentionMails(c, c.Attorney.Email, mails) {
+			if strings.Contains(m, secret) {
+				t.Fatalf("staff email names the other matter (%s): %q", secret, m)
+			}
+		}
+	}
+	if n := c.Count(`SELECT count(*) FROM core.audit_log WHERE entity = 'invoice_autopay_charge' AND entity_id = $1 AND reason LIKE '%another matter%'`, chargeB["id"]); n != 1 {
+		t.Fatalf("conflict audit rows on matter B's charge: %d", n)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.billing_records WHERE kind = 'payment_error_log' AND strpos(body, $1) > 0 AND body LIKE '%another matter%'`, matterB); n == 0 {
+		t.Fatal("no set-aside log row on matter B")
 	}
 }
 

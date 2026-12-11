@@ -509,6 +509,61 @@ func TestAutopayAuditKeepsTheWall(t *testing.T) {
 	}
 }
 
+// TestProcessorInitAuditKeepsTheWall: a processor initialization's audit rows carry its
+// matter, contact, amount and autopay flag. The audit API and the MCP audit tool show them
+// to an admin on the matter's wall and hide them from an admin outside it.
+func TestProcessorInitAuditKeepsTheWall(t *testing.T) {
+	x := newExt(t)
+	f := x.fin
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.core_trust_account", map[string]any{"value": f.account})
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Handle("pay-proc", &recordingProcessor{})
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extProcessorManifest))); problem != "" {
+		t.Fatalf("install pay-proc: %s", problem)
+	}
+	x.approveOnTab("pay-proc")
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "pay-proc"})
+	matter, contact := f.matter("Sample v. Placeholder", apClientEmail, nil)
+	c := pmsClient(t, f, contact, apClientEmail)
+	init := c.must(http.StatusCreated, "POST", "/api/v1/payments/processor-initializations", map[string]any{"processor_module_id": "pay-proc", "contact_id": contact,
+		"matter_id": matter, "amount_cents": 12345, "destination": "trust", "trust_account_id": f.account})
+	initID := str(t, init.json, "id")
+	if f.count(`SELECT count(*) FROM core.audit_log WHERE entity = 'processor_initialization' AND entity_id = $1`, initID) == 0 {
+		t.Fatalf("no audit row for %s", initID)
+	}
+	ctx := context.Background()
+	reads := func() map[string]string {
+		out := map[string]string{
+			"init API":  f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=processor_initialization&entity_id="+initID, nil).body,
+			"whole API": f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body,
+		}
+		call := mcpCall(f.admin, "listAuditLog", map[string]any{})
+		if strings.Contains(call.body, `"isError":true`) {
+			t.Fatalf("MCP audit log: %s", call.body)
+		}
+		out["MCP"] = call.body
+		return out
+	}
+
+	if err := f.app.Practice.SetWall(ctx, domain.SystemPrincipal(), domain.ID(matter), []domain.ID{domain.ID(f.adminID), domain.ID(f.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	for where, body := range reads() {
+		if !strings.Contains(body, initID) {
+			t.Fatalf("admin on the wall misses the initialization's audit rows at %s: %.600s", where, body)
+		}
+	}
+
+	if err := f.app.Practice.SetWall(ctx, domain.SystemPrincipal(), domain.ID(matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	for where, body := range reads() {
+		if strings.Contains(body, initID) {
+			t.Fatalf("admin outside the wall reads the initialization's audit rows at %s: %.600s", where, body)
+		}
+	}
+}
+
 // autopayFormFields returns what a browser sends for the form posting to action.
 func autopayFormFields(t *testing.T, page, action string) url.Values {
 	t.Helper()

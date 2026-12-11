@@ -820,13 +820,13 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 	var dc *depositConflict
 	if errors.As(err, &dc) {
 		// The transaction is already deposited on another matter; nothing was recorded.
-		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionConflict, other: dc.Matter})
+		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionConflict})
 	}
 	var cc *chargeConflict
 	if errors.As(err, &cc) {
 		// Another charge on the matter already holds the transaction; nothing more was
 		// recorded.
-		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionConflict, other: c.MatterID, charge: cc.Charge})
+		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionConflict, charge: cc.Charge})
 	}
 	if errors.Is(err, errChargeNotOwn) {
 		// The charge changed after it was read; nothing was recorded.
@@ -929,10 +929,9 @@ type aside struct {
 	code string
 	// mismatch is the expected and reported amount and due date, for attentionMismatch.
 	mismatch string
-	// other is the matter the transaction is already deposited on, for attentionConflict.
-	other domain.ID
 	// charge is the other autopay charge on this matter that already holds the
-	// transaction, for attentionConflict; other is then this matter.
+	// transaction, for attentionConflict. When it is empty the transaction is deposited
+	// on another matter.
 	charge domain.ID
 }
 
@@ -992,7 +991,9 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 		case attentionMismatch:
 			note = "The payment module reported charge " + c.ScheduledID + " " + what + " with values that don't match its schedule; it was set aside. " + why.mismatch
 		case attentionConflict:
-			note = "The payment module reported charge " + c.ScheduledID + " paid with transaction " + transaction + ", already deposited on matter " + string(why.other) + "; nothing was recorded and it was set aside"
+			// The other matter may be behind a wall this charge's readers are outside, so
+			// the audit row, the log and the email never name it.
+			note = "The payment module reported charge " + c.ScheduledID + " paid with transaction " + transaction + ", already recorded on another matter; nothing was recorded and it was set aside"
 			if !why.charge.IsZero() {
 				note = "The payment module reported charge " + c.ScheduledID + " paid with transaction " + transaction + ", already recorded on autopay charge " + string(why.charge) + "; nothing more was recorded and it was set aside"
 			}
@@ -1003,7 +1004,7 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 	if errors.As(err, &dc) && why.code != attentionConflict {
 		// The transaction is already deposited on another matter: nothing was recorded, and
 		// the event is set aside as a conflict instead.
-		return s.setAsideCharge(ctx, module, event, eventID, c, adopt, call, in, aside{code: attentionConflict, other: dc.Matter})
+		return s.setAsideCharge(ctx, module, event, eventID, c, adopt, call, in, aside{code: attentionConflict})
 	}
 	if errors.Is(err, errEventRepeat) {
 		return nil
@@ -1044,11 +1045,10 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 				". A transaction is recorded once, so Togavsu recorded nothing more for it and didn't apply anything to invoice " + inv.Number + ". The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked on the autopay page."
 			break
 		}
-		other := s.otherMatterName(ctx, why.other)
-		logText = name + " reported charge " + c.ScheduledID + " for invoice " + inv.Number + " paid with transaction " + tx + ", which Togavsu already recorded as a trust deposit on " + other +
-			". Nothing was recorded for it here, and it was set aside for staff to check."
-		text = name + " reported the autopay charge for invoice " + inv.Number + " paid with a transaction that Togavsu already recorded as a trust deposit on " + other +
-			". A transaction is deposited once, so Togavsu recorded nothing for it on this matter and didn't apply anything to the invoice. The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked on the autopay page."
+		logText = name + " reported charge " + c.ScheduledID + " for invoice " + inv.Number + " paid with transaction " + tx + ", which Togavsu already recorded as a trust deposit on another matter." +
+			" Nothing was recorded for it here, and it was set aside for staff to check."
+		text = name + " reported the autopay charge for invoice " + inv.Number + " paid with a transaction that Togavsu already recorded as a trust deposit on another matter." +
+			" A transaction is deposited once, so Togavsu recorded nothing for it on this matter and didn't apply anything to the invoice. The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked on the autopay page."
 	default:
 		logText = name + " reported charge " + c.ScheduledID + " for invoice " + inv.Number + " " + what + " (transaction " + tx +
 			"), but Togavsu doesn't hold it as scheduled for autopay " + string(ap.ID) + ". It was set aside for staff to check."
@@ -1063,19 +1063,6 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 	s.logPaymentError(ctx, ap.MatterID, "PAY-AUTOPAY-ASIDE", logText, "", "")
 	s.sendAutopayAttention(ctx, ap, title, text+"\nScheduled charge id: "+c.ScheduledID+"\nTransaction id: "+tx)
 	return nil
-}
-
-// otherMatterName names a matter in a set-aside notice about another matter: its number and
-// name, or only that it is walled, since the notice goes to people on the first matter.
-func (s *Service) otherMatterName(ctx context.Context, matter domain.ID) string {
-	if v, err := s.d.Walls.View(ctx, domain.Principal{}, matter); err != nil || v.Walled {
-		return "another matter, which is walled, so this notice doesn't name it"
-	}
-	m, err := s.d.Practice.Matter(ctx, matter)
-	if err != nil {
-		return "another matter"
-	}
-	return "matter " + m.Number + ", " + m.Name
 }
 
 // autopayPaymentByReference is the module's payment on matter with that transaction id, if
