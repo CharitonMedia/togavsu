@@ -312,7 +312,13 @@ func (s *Service) chargeAttention(ctx context.Context, c AutopayCharge) string {
 		}
 		text := "The payment module reported this charge paid with a transaction that Togavsu already recorded, as a trust deposit on another matter, for another autopay charge, or as another payment that isn't this charge's completed trust deposit, so Togavsu didn't mark the charge paid and recorded nothing more for it here. The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked."
 		if scheduleMayRun(c) {
-			text += " That transaction doesn't show this schedule ran, so Togavsu then asks the payment module to cancel the old schedule and finishes the check only once the module confirms it won't run."
+			text += " That transaction doesn't show this schedule ran, so Togavsu then asks the payment module to cancel the old schedule and finishes the check only once the module confirms it won't run." +
+				" If an earlier report from the module set money aside for this charge as a trust deposit on the matter, the check marks the charge paid and autopay never charges this invoice again; apply the deposit by hand."
+		}
+		if c.Status == AutopayChargePaid {
+			// A confirmed cancel marks a conflict paid when an earlier event set money aside
+			// for it (cancelledFlagged).
+			text += " The charge is marked paid, so autopay never charges this invoice again; apply any money set aside for it by hand."
 		}
 		return text
 	}
@@ -764,8 +770,9 @@ func (s *Service) cancelOnModuleCharge(ctx context.Context, c AutopayCharge, rea
 			why := reason
 			if scheduleMayRun(*row) {
 				// A flagged charge keeps its flag, so the invoice stays held until staff mark
-				// it checked (syncInvoice), and a mismatch whose money was set aside is marked
-				// paid, as its check would mark it, so autopay never charges that money again.
+				// it checked (syncInvoice), and a charge for which any event set money aside is
+				// marked paid, as its check would mark it, so autopay never charges that money
+				// again.
 				if why, err = s.cancelledFlagged(t, row, reason); err != nil {
 					return err
 				}
@@ -1282,6 +1289,10 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 			}
 		}
 		before := *row
+		// The flag names the latest set-aside occurrence, which is what staff check next. An
+		// earlier flag stays in the charge's audit rows and its email, and the deposit an
+		// earlier event recorded stays on that event's row, which the check and a confirmed
+		// cancel read whatever the flag now is (paidAside).
 		row.AttentionCode, row.UpdatedAt = why.code, s.now()
 		if err := s.updateCharge(t.ctx, *row); err != nil {
 			return err
@@ -1691,11 +1702,12 @@ func errCheckedOutcome() error {
 // A scheduled occurrence_mismatch or transaction_conflict charge is finished only once its
 // module confirms that the old schedule won't run (cancelCheckedSchedule); until then the
 // check is refused and the flag stays, so the charge still holds its invoice and a stop
-// still cancels it. A mismatch is then marked paid when the module reported money for it
-// that was set aside as a trust deposit (paidAside), so autopay never schedules that
-// invoice again and staff apply the deposit by hand, and cancelled otherwise, so the
-// invoice may be scheduled anew. A conflict recorded no money here, so it is marked
-// cancelled. An already_charged answer with no money recorded for the charge refuses the
+// still cancels it. Either flag is then marked paid when any event the module reported for
+// the charge set money aside as a trust deposit on its matter (paidAside), so autopay never
+// schedules that invoice again and staff apply the deposit by hand, and cancelled
+// otherwise, so the invoice may be scheduled anew. The flag names only the latest such
+// event, so a conflict can follow a mismatch whose money was set aside; a conflict's own
+// event records no money. An already_charged answer with no money recorded for the charge refuses the
 // check (409) until the module's occurrence event records it. A mismatch or conflict whose
 // module already confirmed a cancel sent by a stop or a sync (cancelledFlagged) is already
 // marked paid or cancelled; the check sends no second cancel and only clears its flag,
@@ -1762,13 +1774,14 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 				// sent.
 				return domain.Conflict("This autopay charge changed while it was being checked. Try again.")
 			}
-			// A conflict's set-aside paid event recorded no money (setAsideCharge), so only a
-			// mismatch can have money set aside for the charge.
-			aside := false
-			if row.AttentionCode == attentionMismatch {
-				if aside, err = s.paidAside(t.ctx, row.ID); err != nil {
-					return err
-				}
+			// The flag names only the latest set-aside occurrence: a later one replaces it
+			// (setAsideCharge), as a transaction another charge holds turns an
+			// occurrence_mismatch whose money was set aside into a transaction_conflict. So
+			// the deposits the charge's events recorded decide (paidAside), whatever the
+			// flag now says.
+			aside, err := s.paidAside(t.ctx, row.ID)
+			if err != nil {
+				return err
 			}
 			name := s.autopayProcessorName(t.ctx, row.Processor)
 			switch {
@@ -1778,8 +1791,8 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 				// invoice again (syncInvoice), so that money is never charged a second time;
 				// staff apply the deposit to the invoice by hand.
 				row.Status = AutopayChargePaid
-				why = "Staff checked a charge whose reported amount or date didn't match its schedule. " + name + " confirmed the old schedule won't run (" + settled +
-					"), and the money it reported stays set aside as a trust deposit on the matter, so the charge is marked paid and autopay schedules nothing more for the invoice"
+				why = "Staff checked a charge the payment module reported in a way that didn't count as its scheduled payment. " + name + " confirmed the old schedule won't run (" + settled +
+					"), and the money it reported for this charge stays set aside as a trust deposit on the matter, so the charge is marked paid and autopay schedules nothing more for the invoice"
 			case settled == "already_charged":
 				// The module says the schedule ran, but the only report Togavsu holds is a
 				// failure, so its money isn't recorded yet. The flag stays until it is.
@@ -1787,7 +1800,8 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 					name + " reports it. Check the charge with " + name + ", then mark it as checked again.", Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
 			case row.AttentionCode == attentionConflict:
 				// The conflicting transaction is recorded elsewhere, so it can't show this
-				// schedule ran; the module's answer to the cancel is what ends it.
+				// schedule ran, and no earlier event set money aside for the charge; the
+				// module's answer to the cancel is what ends it.
 				row.Status = AutopayChargeCancelled
 				why = "Staff checked a charge the payment module reported paid with a transaction Togavsu already recorded elsewhere. " + name + " confirmed the old schedule won't run (" + settled +
 					"), so the charge is marked cancelled, nothing is recorded for that transaction here, and the invoice may be scheduled again"
@@ -1878,20 +1892,20 @@ func scheduleMayRun(c AutopayCharge) bool {
 // cancelledFlagged marks, in t, a scheduled occurrence_mismatch or transaction_conflict
 // charge whose module confirmed a cancel sent outside a staff check: by a stop, or a
 // sync or the minute tick sending that cancel again. The schedule won't run, but staff
-// haven't checked what the module reported, so the charge keeps its flag. A mismatch whose
-// money was set aside as a trust deposit (paidAside) is marked paid, as the check marks
-// it, so autopay never schedules the invoice again and that money is never charged a
-// second time. Any other flagged charge is marked cancelled, and its flag holds the
+// haven't checked what the module reported, so the charge keeps its flag. A charge for
+// which any earlier event set money aside as a trust deposit (paidAside), whichever flag
+// it carries now, is marked paid, as the check marks it, so autopay never schedules the
+// invoice again and that money is never charged a second time. Any other flagged charge
+// is marked cancelled, and its flag holds the
 // invoice from a new schedule until staff mark it checked (syncInvoice), which then only
 // clears the flag. It returns the audit reason.
 func (s *Service) cancelledFlagged(t *txn, row *AutopayCharge, reason string) (string, error) {
 	name := s.autopayProcessorName(t.ctx, row.Processor)
-	aside := false
-	if row.AttentionCode == attentionMismatch {
-		var err error
-		if aside, err = s.paidAside(t.ctx, row.ID); err != nil {
-			return "", err
-		}
+	// The deposits the charge's events recorded decide, whatever the flag now says: a later
+	// occurrence may have replaced the flag of the one that set the money aside.
+	aside, err := s.paidAside(t.ctx, row.ID)
+	if err != nil {
+		return "", err
 	}
 	if aside {
 		row.Status = AutopayChargePaid
@@ -1910,7 +1924,9 @@ func (s *Service) cancelledFlagged(t *txn, row *AutopayCharge, reason string) (s
 // its payment is a completed trust deposit. A set-aside event that recorded nothing here,
 // such as a transaction_conflict whose transaction is recorded on another matter or for
 // another charge, never counts, even after a later occurrence flags the charge
-// occurrence_mismatch.
+// occurrence_mismatch. A deposit an earlier event recorded still counts after a later
+// event replaced the charge's flag, so the check and a confirmed cancel ask this for every
+// flagged charge, not only one flagged occurrence_mismatch.
 func (s *Service) paidAside(ctx context.Context, charge domain.ID) (bool, error) {
 	rows, err := s.apConn(ctx).QueryContext(ctx, `SELECT d.payment_id, c.matter_id FROM invoice_autopay_module_events e
 JOIN invoice_autopay_charges c ON c.id = e.charge_id
