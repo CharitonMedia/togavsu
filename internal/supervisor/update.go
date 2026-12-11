@@ -45,6 +45,13 @@ type MigrationReverter interface {
 	Revert(ctx context.Context, image, name string, versions []int) error
 }
 
+// revertRunner is a MigrationReverter that reports its one-shot's container ID
+// before the undo starts. Docker saves that container's log under its ID, so
+// Recover reads a removed undo's report by the journaled ID.
+type revertRunner interface {
+	RunRevert(ctx context.Context, image, name string, versions []int, created func(id string) error) error
+}
+
 // ContainerInfo is one container the supervisor started or found.
 type ContainerInfo struct {
 	ID      string
@@ -215,15 +222,20 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		u.notify(ctx, "Update refused: download failed", "The new core image passed its signature check, but Togavsu couldn't download it. The current version is still running.")
 		return UpdateResult{Status: "refused", Reason: "pull", From: current.Image, To: release.Image}, err
 	}
-	var backupID string
-	if u.Backup != nil {
-		meta, err := u.Backup(ctx, reasonPreUpdate)
-		if err != nil {
-			u.notify(ctx, "Update refused: pre-update backup failed", "Togavsu backs up the database before every update. That backup failed, so the update didn't start. The current version is still running.")
-			return UpdateResult{Status: "refused", Reason: "backup", From: current.Image, To: release.Image}, err
-		}
-		backupID = meta.ID
+	// Nothing changes before the pre-update backup exists, so a failure after it
+	// can always be rolled back to it.
+	if u.Backup == nil {
+		return UpdateResult{Status: "refused", Reason: "backup", From: current.Image, To: release.Image}, ErrBackupUnconfigured
 	}
+	meta, err := u.Backup(ctx, reasonPreUpdate)
+	if err != nil || meta.ID == "" {
+		if err == nil {
+			err = ErrBackupUnconfigured
+		}
+		u.notify(ctx, "Update refused: pre-update backup failed", "Togavsu backs up the database before every update. That backup failed, so the update didn't start. The current version is still running.")
+		return UpdateResult{Status: "refused", Reason: "backup", From: current.Image, To: release.Image}, err
+	}
+	backupID := meta.ID
 	ran := false
 	if u.Migrator == nil {
 		u.abort(ctx, backupID, backupID, ran, nil, nil, "migrator", release.Image)
@@ -495,14 +507,18 @@ func (u *Updater) abort(ctx context.Context, opID, backupID string, migrated boo
 			body += " The update's database changes are still in place. Togavsu undoes them once that container is gone, and emails you what it did."
 		}
 		u.notify(cleanCtx, "Update needs attention: stopped core container not removed", body)
-	} else if migrated && u.candidateStarted(opID) {
-		// The new core started, so it may have changed data before it stopped
-		// (startCandidate), and undoing its database changes could delete that. The
-		// admin decides.
-		out = u.leaveForAdmin(ctx, backupID, image)
-		u.dropHold(opID)
 	} else if migrated {
-		out = u.rollback(context.WithoutCancel(ctx), opID, backupID, image, reason, applied)
+		state := recoveryState{Open: true, Snapshot: backupID != "", CoreStarted: u.candidateStarted(opID), Stopped: true}
+		switch recoveryDecision(state) {
+		case recoverLeaveForAdmin:
+			// The new core started, so it may have changed data before it stopped
+			// (startCandidate), and undoing its database changes could delete that.
+			// The admin decides.
+			out = u.leaveForAdmin(ctx, backupID, image)
+		default:
+			// recoverRollback, or recoverNoSnapshot, which rollback handles too.
+			out = u.rollback(context.WithoutCancel(ctx), opID, backupID, image, reason, applied)
+		}
 		u.dropHold(opID)
 	}
 	u.record("update", map[string]string{
@@ -670,28 +686,12 @@ func (u *Updater) rollback(ctx context.Context, opID, backupID, image, reason st
 }
 
 // restoreForRollback restores the pre-update backup for a rollback whose undo
-// couldn't put the database back. It journals that the restore began, so a
-// supervisor that stops partway doesn't start a second one.
+// couldn't put the database back. recoveryDecision has already read the restore
+// journal, so this backup wasn't restored for the update before.
 func (u *Updater) restoreForRollback(ctx context.Context, opID, backupID, cause, why string) rollbackOutcome {
 	if u.Restore == nil || backupID == "" {
 		u.notify(ctx, "Update stopped: database changes not undone", cause+" "+why+" and has no pre-update backup, so those changes are still in the database. The current version is still running. To go back, restore the last backup from before the update in Backups. Togavsu is down while it loads, and changes made since that backup are lost.")
 		return rollbackOutcome{Mode: "preserved_writes"}
-	}
-	if u.RestoreBegun != nil {
-		// The restore journal is written apart from the update journal, so a restore
-		// this update began while its update journal was failing is still found here.
-		status, found, err := u.RestoreBegun(backupID)
-		switch {
-		case err != nil:
-			u.notify(ctx, "Update rollback failed", cause+" "+why+". Togavsu couldn't check whether it had already restored pre-update backup "+backupID+" ("+Scrub(err.Error())+"), so it didn't start that restore. Backups shows whether it ran; if it didn't, restore backup "+backupID+", taken just before the update, in Backups before staff go back to work.")
-			return rollbackOutcome{Mode: "failed", Err: err}
-		case found && status == "completed":
-			u.notify(ctx, "Update undone: pre-update backup restored", cause+" "+why+", so it restored backup "+backupID+", taken just before the update, and started the current version again. Anything staff saved after that backup is gone from the database. The safety backup Togavsu took just before the restore still has it.")
-			return rollbackOutcome{Restored: true, Mode: "backup_restored"}
-		case found:
-			u.notify(ctx, "Update needs attention: restoring the backup was interrupted", cause+" "+why+". Togavsu already began restoring backup "+backupID+" for this update, and that restore ended "+Scrub(status)+". It doesn't start it again. Backups shows what happened; if the database wasn't restored, restore backup "+backupID+", taken just before the update, in Backups before staff go back to work.")
-			return rollbackOutcome{Mode: "interrupted"}
-		}
 	}
 	_ = u.note(opID, func(rec *updateIntent) { rec.RestoreStarted = true })
 	if err := u.Restore(ctx, backupID); err != nil {
@@ -727,7 +727,13 @@ func (u *Updater) revert(ctx context.Context, opID, image string, applied []int)
 	}); err != nil {
 		return fmt.Errorf("%w: %v", ErrUpdateJournal, err)
 	}
-	err = u.Reverter.Revert(ctx, image, name, applied)
+	if runner, ok := u.Reverter.(revertRunner); ok {
+		err = runner.RunRevert(ctx, image, name, applied, func(id string) error {
+			return u.note(opID, func(rec *updateIntent) { rec.RevertID = id })
+		})
+	} else {
+		err = u.Reverter.Revert(ctx, image, name, applied)
+	}
 	// When the one-shot container may still be there, its name stays in the journal
 	// so Recover removes it. The undo itself is settled here and emailed by rollback.
 	left := errors.Is(err, ErrMigrationUnknown) || errors.Is(err, ErrRevertCleanup)
@@ -737,6 +743,7 @@ func (u *Updater) revert(ctx context.Context, opID, image string, applied []int)
 			rec.RevertSettled = true
 		} else {
 			rec.RevertName = ""
+			rec.RevertID = ""
 		}
 		rec.RevertUndone = undone
 		if prev == "failed" || prev == "completed" {
@@ -1318,84 +1325,172 @@ func (u *Updater) Recover(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// recoveryStep is what Recover does with an update whose rollback is still held.
+// recoveryStep is what Togavsu does with an update whose database rollback is
+// still open: the rows of the table in togavsu-core-prd.md section 6.
 type recoveryStep int
 
 const (
-	// recoverNothing: no rollback is held.
+	// recoverNothing: no rollback is open.
 	recoverNothing recoveryStep = iota
-	// recoverRestoreInterrupted: a restore of the pre-update backup began and isn't
-	// started again; the admin is emailed.
-	recoverRestoreInterrupted
-	// recoverLeaveForAdmin: the new core may have started, so the changes stay and
-	// the admin is emailed which backup to restore.
+	// recoverNoSnapshot: there is no pre-update backup. An update never changes the
+	// database before that backup exists, so only an older journal gets here; the
+	// admin is emailed.
+	recoverNoSnapshot
+	// recoverLeaveForAdmin: the new core has started, so it may have saved data on
+	// the new schema. The changes stay and the admin is emailed which backup to
+	// restore: that is the admin's call.
 	recoverLeaveForAdmin
-	// recoverUndone: the undo committed, so the database is already put back and
-	// nothing is restored. The admin is emailed, again if the supervisor that ran
-	// the undo stopped after its email and before it cleared the hold.
+	// recoverRestored: the restore journal shows the pre-update backup restored for
+	// this update. It isn't restored again; the admin is emailed.
+	recoverRestored
+	// recoverRestoreUnfinished: the restore journal shows a restore of that backup
+	// still under way after restore recovery ran. A second one isn't started; the
+	// admin is emailed.
+	recoverRestoreUnfinished
+	// recoverUndone: the undo's report says it committed, so the database is
+	// already rolled back and no backup is restored. The admin is emailed.
 	recoverUndone
-	// recoverRestore: the undo began and didn't commit, or its outcome can't be
-	// read, so the pre-update backup is restored.
+	// recoverRestore: the undo began and didn't report a commit (it failed, was cut
+	// off, or its report can't be read), or a restore that began didn't finish, so
+	// the pre-update backup is restored.
 	recoverRestore
-	// recoverRollback: the rollback never began, so it runs now: the undo, or the
-	// backup when the undo can't put the database back.
+	// recoverRollback: the update stopped and the undo never began, so it runs now:
+	// the undo, or the pre-update backup when the undo can't put the database back.
 	recoverRollback
 )
 
-// recoveryDecision is the one place Recover decides what a held rollback needs. It
-// reads only the journal, so reconcileUpdate first journals what any undo's report
-// says (revert_undone) before the undo's container is removed. cut says the
-// supervisor stopped while that undo ran. An undo whose report shows it committed
-// left nothing half done, so it is never followed by a restore.
-func recoveryDecision(rec updateIntent, cut bool) recoveryStep {
-	started := rec.RollbackMayHaveServed || rec.CandidateStarted
-	switch {
-	case !rec.RollbackPending:
-		return recoverNothing
-	case rec.RestoreStarted:
-		return recoverRestoreInterrupted
-	case started && (rec.Status == "failed" || rec.RollbackStarted):
-		return recoverLeaveForAdmin
-	case rec.RollbackStarted && rec.RevertUndone:
-		return recoverUndone
-	case rec.RollbackStarted:
-		return recoverRestore
-	case rec.Status == "failed":
-		return recoverRollback
-	default:
-		return recoverNothing
+// restoreState is what the restore journal, written apart from the update
+// journal, says about a restore of the update's pre-update backup.
+type restoreState int
+
+const (
+	restoreNone restoreState = iota
+	restoreCompleted
+	restoreFailed
+	restoreUnfinished
+)
+
+// recoveryState is everything the rollback decision reads.
+type recoveryState struct {
+	// Open: a database rollback is still open for this update.
+	Open bool
+	// Snapshot: the pre-update backup exists.
+	Snapshot bool
+	// CoreStarted: the new core may have started (candidate_started, or it may
+	// have served).
+	CoreStarted bool
+	// UndoBegun: migrate-down was journaled as begun.
+	UndoBegun bool
+	// UndoDone: migrate-down's report says its undo committed.
+	UndoDone bool
+	// Stopped: the update has ended failed, so a rollback that never began runs.
+	Stopped bool
+	// Restore: what the restore journal says about the pre-update backup.
+	Restore restoreState
+}
+
+func recoveryStateOf(rec updateIntent, restore restoreState) recoveryState {
+	return recoveryState{
+		Open:        rec.RollbackPending,
+		Snapshot:    rec.BackupID != "",
+		CoreStarted: rec.CandidateStarted || rec.RollbackMayHaveServed,
+		UndoBegun:   rec.RollbackStarted,
+		UndoDone:    rec.RevertUndone,
+		Stopped:     rec.Status == "failed",
+		Restore:     restore,
 	}
 }
 
-// finishPendingRollback runs the database rollback that abort held back because
-// the new core wasn't confirmed gone, or that a supervisor stopped partway, as
-// recoveryDecision says. When the new core never started, nothing has written to
-// the update's database changes but the old core, so the database is put back: the
-// undo, or the pre-update backup restored when the undo can't run, failed, or was
-// cut short (cut) without a report that it committed. A restore that was already
-// under way isn't started again; the admin is emailed. Once the new core may have
-// started or served, the changes stay and the admin is emailed which backup to
-// restore: that is the admin's call.
+// recoveryDecision is the one place Togavsu decides how a failed update's database
+// is put back, for the update path and for every recovery after a restart. Each
+// case is a row of the table in togavsu-core-prd.md section 6: no snapshot, the
+// new core started, or the new core never started. Before the new core starts
+// nothing is left partial: a committed undo keeps the rolled-back database, and
+// anything else restores the snapshot.
+func recoveryDecision(s recoveryState) recoveryStep {
+	switch {
+	case !s.Open:
+		return recoverNothing
+	case !s.Stopped && !s.UndoBegun && s.Restore == restoreNone:
+		// The update hasn't ended (it may yet finish on the new core), and no
+		// rollback began.
+		return recoverNothing
+	case !s.Snapshot:
+		return recoverNoSnapshot
+	case s.CoreStarted:
+		return recoverLeaveForAdmin
+	case s.Restore == restoreCompleted:
+		return recoverRestored
+	case s.Restore == restoreUnfinished:
+		return recoverRestoreUnfinished
+	case s.UndoDone:
+		return recoverUndone
+	case s.UndoBegun || s.Restore == restoreFailed:
+		return recoverRestore
+	default:
+		return recoverRollback
+	}
+}
+
+// restoreStateOf reads the restore journal for a restore of backupID that an update
+// rollback began.
+func (u *Updater) restoreStateOf(backupID string) (restoreState, error) {
+	if u.RestoreBegun == nil || backupID == "" {
+		return restoreNone, nil
+	}
+	status, found, err := u.RestoreBegun(backupID)
+	switch {
+	case err != nil:
+		return restoreNone, err
+	case !found:
+		return restoreNone, nil
+	case status == "completed":
+		return restoreCompleted, nil
+	case status == "failed":
+		return restoreFailed, nil
+	default:
+		return restoreUnfinished, nil
+	}
+}
+
+// finishPendingRollback settles an update whose database rollback is still open
+// after a restart, or that abort held back until the new core was confirmed gone,
+// as recoveryDecision says. cut says the supervisor stopped while the undo ran; it
+// only changes the wording of the email.
 func (u *Updater) finishPendingRollback(ctx context.Context, opID string, cut bool) error {
 	rec, ok, err := u.Journal.Latest(opID)
 	if err != nil || !ok || !rec.RollbackPending {
 		return err
 	}
+	restore, err := u.restoreStateOf(rec.BackupID)
+	if err != nil {
+		// Without the restore journal Togavsu can't tell whether this backup was
+		// already restored, so it decides nothing and tries again on the next start.
+		return fmt.Errorf("read the restore journal: %w", err)
+	}
 	out := rollbackOutcome{Mode: "none"}
 	cause := "Togavsu stopped the update to " + rec.RollbackImage + " because " + stopCause(rec.RollbackReason) + "."
 	recorded := true
-	switch recoveryDecision(rec, cut) {
-	case recoverRestoreInterrupted:
-		u.notify(ctx, "Update needs attention: restoring the backup was interrupted", "Togavsu stopped while it was restoring backup "+rec.BackupID+" after a failed update to "+rec.RollbackImage+". It doesn't start that restore again. Backups shows whether it finished; if it didn't, restore backup "+rec.BackupID+", taken just before the update, in Backups before staff go back to work.")
-		out = rollbackOutcome{Mode: "interrupted"}
+	switch recoveryDecision(recoveryStateOf(rec, restore)) {
+	case recoverNoSnapshot:
+		out = u.restoreForRollback(context.WithoutCancel(ctx), opID, "", cause, "It couldn't confirm that the update's database changes were undone")
 	case recoverLeaveForAdmin:
 		out = u.leaveForAdmin(ctx, rec.BackupID, rec.RollbackImage)
+	case recoverRestored:
+		u.notify(ctx, "Update undone: pre-update backup restored", cause+" It restored backup "+rec.BackupID+", taken just before the update, and started the current version again. Anything staff saved after that backup is gone from the database. The safety backup Togavsu took just before the restore still has it.")
+		out = rollbackOutcome{Restored: true, Mode: "backup_restored"}
+	case recoverRestoreUnfinished:
+		u.notify(ctx, "Update needs attention: restoring the backup was interrupted", cause+" Togavsu began restoring backup "+rec.BackupID+" for this update, and that restore hasn't finished. It doesn't start it again. Backups shows what happened; if the database wasn't restored, restore backup "+rec.BackupID+", taken just before the update, in Backups before staff go back to work.")
+		out = rollbackOutcome{Mode: "interrupted"}
 	case recoverUndone:
 		u.notify(ctx, "Update undone: database changes reversed", cause+" It undid the update's database changes. Every record staff saved is still there, including anything saved during the update. The current version kept running the whole time, so nothing else needs doing.")
 		out = rollbackOutcome{Mode: "migrations_reversed"}
 	case recoverRestore:
 		why := "It couldn't tell whether undoing the update's database changes finished, because the supervisor stopped while that undo ran"
-		if !cut {
+		switch {
+		case restore == restoreFailed:
+			why = "It couldn't undo the update's database changes in place, and an earlier restore of the pre-update backup didn't finish"
+		case !cut:
 			why = "It couldn't confirm that undoing the update's database changes finished"
 		}
 		out = u.restoreForRollback(context.WithoutCancel(ctx), opID, rec.BackupID, cause, why)
@@ -1503,7 +1598,7 @@ func readOrGiveUp(logs string, err error, failures *int) (string, error) {
 	return "", nil
 }
 
-func (u *Updater) stoppedOneShotLog(id string) (string, error) {
+func (u *Updater) stoppedOneShotLog(id, savedID string) (string, error) {
 	stop, cancel := context.WithTimeout(context.Background(), updateCleanupTimeout)
 	serr := u.Runtime.Stop(stop, id)
 	cancel()
@@ -1534,9 +1629,9 @@ func (u *Updater) stoppedOneShotLog(id string) (string, error) {
 			return "", fmt.Errorf("%w: %v", errReportUnreadable, err)
 		}
 	}
-	if gone {
+	if gone && savedID != "" {
 		if r, ok := u.Runtime.(savedLogReader); ok {
-			logs, _ = r.SavedLog(id, logLabelMigrate)
+			logs, _ = r.SavedLog(savedID, logLabelMigrate)
 		}
 	}
 	return logs, nil
@@ -1550,7 +1645,7 @@ func (u *Updater) stoppedOneShotLog(id string) (string, error) {
 // stopped container whose log still can't be read after unreadableReportTries
 // recoveries counts as an unknown outcome, so the pre-update backup is restored.
 func (u *Updater) journalMigrateReport(ctx context.Context, item *updateIntent, id string, told bool) error {
-	raw, rerr := u.stoppedOneShotLog(id)
+	raw, rerr := u.stoppedOneShotLog(id, id)
 	logs, err := readOrGiveUp(raw, rerr, &item.ReportReadFailures)
 	if err != nil {
 		return err
@@ -1578,7 +1673,13 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 		// finishPendingRollback restores the pre-update backup unless the report shows
 		// the undo committed.
 		if !item.RevertSettled && !item.RevertUndone {
-			raw, rerr := u.stoppedOneShotLog(item.RevertName)
+			// Docker saves a removed undo's log under its container ID, so only the
+			// journaled ID finds it; a name would match other one-shots' logs.
+			id := item.RevertID
+			if id == "" {
+				id = item.RevertName
+			}
+			raw, rerr := u.stoppedOneShotLog(id, item.RevertID)
 			logs, err := readOrGiveUp(raw, rerr, &item.RevertReadFailures)
 			if err != nil {
 				item.Status = "running"
@@ -1594,12 +1695,17 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 				item = read
 			}
 		}
-		if err := confirmAbsent(item.RevertName, logLabelMigrate, u.Runtime); err != nil {
+		gone := item.RevertID
+		if gone == "" {
+			gone = item.RevertName
+		}
+		if err := confirmAbsent(gone, logLabelMigrate, u.Runtime); err != nil {
 			item.Status = "running"
 			_ = u.Journal.Put(item)
 			return err
 		}
 		item.RevertName = ""
+		item.RevertID = ""
 		item.RevertSettled = false
 		if err := u.Journal.Put(item); err != nil {
 			return err

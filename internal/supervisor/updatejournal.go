@@ -38,6 +38,10 @@ type updateIntent struct {
 	// RevertUndone means the undo committed, so a supervisor that stops before the
 	// hold is cleared has nothing left to put back.
 	RevertUndone bool `json:"revert_undone,omitempty"`
+	// RevertID is the undo one-shot's container ID, journaled before it starts.
+	// Docker saves a removed container's log under its ID, so Recover reads the
+	// undo's report by it.
+	RevertID string `json:"revert_id,omitempty"`
 	// RestoreStarted means the rollback began restoring the pre-update backup. A
 	// supervisor that stops after that doesn't start a second restore; it emails the
 	// admin.

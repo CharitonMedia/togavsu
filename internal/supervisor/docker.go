@@ -935,6 +935,13 @@ func appliedVersions(logs string) []int {
 // one of them has no down section and nothing changed (ErrMigrationNotReversible).
 // The container's output is saved to the log folder like a migration's.
 func (m DockerMigrator) Revert(ctx context.Context, image, name string, versions []int) error {
+	return m.RunRevert(ctx, image, name, versions, nil)
+}
+
+// RunRevert is Revert, calling created with the container's ID once it exists and
+// before it starts, so the caller can journal the ID its saved log is kept under.
+// A failed created removes the container unstarted: nothing changed.
+func (m DockerMigrator) RunRevert(ctx context.Context, image, name string, versions []int, created func(id string) error) error {
 	if m.Docker == nil || m.Docker.Client == nil {
 		return ErrMigratorUnconfigured
 	}
@@ -957,6 +964,12 @@ func (m DockerMigrator) Revert(ctx context.Context, image, name string, versions
 	if err != nil {
 		_, cerr := m.finishMigrationContainer(name)
 		return errors.Join(fmt.Errorf("%w: %v", ErrRevertFailed, err), left(cerr))
+	}
+	if created != nil {
+		if err := created(id); err != nil {
+			_, cerr := m.finishMigrationContainer(id)
+			return errors.Join(fmt.Errorf("%w: journal the undo container: %v", ErrRevertFailed, err), left(cerr))
+		}
 	}
 	if err := m.Docker.Start(ctx, id); err != nil && m.Docker.neverStarted(ctx, id) {
 		_, cerr := m.finishMigrationContainer(id)

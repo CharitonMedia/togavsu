@@ -19,6 +19,7 @@ var (
 	ErrBusy                     = errors.New("another supervisor operation is running")
 	ErrReleaseIndexUnconfigured = errors.New("release index is not configured")
 	ErrMigratorUnconfigured     = errors.New("migrator is not configured")
+	ErrBackupUnconfigured       = errors.New("pre-update backup is not configured")
 	ErrNoCore                   = errors.New("no core container is running")
 	ErrUnsafePath               = errors.New("archive path is unsafe")
 	ErrBadRequest               = errors.New("bad request")
