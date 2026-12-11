@@ -3762,7 +3762,9 @@
         "6",
         "11"
       ],
-      "acceptance_ids": [],
+      "acceptance_ids": [
+        "AC-016"
+      ],
       "required_checks": [
         "Core tests",
         "Supervisor tests",
