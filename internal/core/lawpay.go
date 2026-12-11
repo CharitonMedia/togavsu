@@ -202,17 +202,23 @@ func (a *App) paymentClientErrorJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	// Only the matter and a code: a message, address or other text from the browser is
-	// refused, and the user agent is never read, so a report can't carry a typed number
-	// or a Hosted Fields token into the log (PLN-13).
+	// Only the matter and a code are kept. Older pay pages and portal modules also send
+	// error_message and page_url; they are still accepted so those reports aren't lost,
+	// but their values are discarded unread and never stored or logged. Any other field
+	// is refused, and the user agent is never read, so a report can't carry a typed
+	// number or a Hosted Fields token into the log (PLN-13).
 	var in struct {
 		MatterID  domain.ID `json:"matter_id"`
 		ErrorCode string    `json:"error_code"`
+		// Legacy fields: decoded only so a strict decode accepts them, then dropped.
+		LegacyMessage *string `json:"error_message"`
+		LegacyPage    *string `json:"page_url"`
 	}
 	if err = decodeStrict(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
+	in.LegacyMessage, in.LegacyPage = nil, nil
 	if err = a.Billing.LogPaymentClientError(r.Context(), p, in.MatterID, in.ErrorCode); err != nil {
 		writeErr(w, err)
 		return

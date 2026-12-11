@@ -180,11 +180,14 @@ const payHostedFields = `(function () {
  async function moduleSubmit(){var body={processor_module_id:moduleInit.processor,contact_id:moduleInit.contact_id,matter_id:form.getAttribute('data-matter'),amount_cents:Math.round(Number(value('pay-amount'))*100),destination:'trust',trust_account_id:moduleInit.trust_account_id};
   if(form.getAttribute('data-replenishment'))body.replenishment_request_id=form.getAttribute('data-replenishment');
   if(autopayText&&document.getElementById('autopay-on').checked){body.autopay=true;body.autopay_cap_cents=Math.round(Number(value('autopay-cap'))*100);body.autopay_authorization_text=autopayText;}
-  // payment.plans.v1: with the autopay box ticked, the card is entered only on the module's
-  // page (start_autopay_payment), so the browser goes to authorization_url at once. Until
-  // the client gets there nothing can be charged, so a refusal leaves the form usable.
+  // payment.plans.v1: with the autopay box ticked and a module that provides
+  // start_autopay_payment, the card is entered only on the module's page, so the browser
+  // goes to authorization_url at once. Until the client gets there nothing can be charged,
+  // so a refusal leaves the form usable. A module with only the five base operations
+  // answers no address: it takes the payment through its grant, as any module payment.
   if(body.autopay){var started=await post('/api/v1/payments/processor-initializations',body,window.crypto.randomUUID()),page=started.authorization_url;
    ready=false;attemptLocked=true;
+   if(page===undefined){out.textContent='The payment module has your payment. It finishes the charge, and the payment and your autopay show in your portal once it goes through.';return;}
    if(typeof page!=='string'||page.indexOf('https://')!==0){out.textContent='The payment module\'s page didn\'t open, so nothing was charged. Please contact the firm.';return;}
    out.textContent='Opening the payment module\'s page.';window.location.href=page;return;}
   attemptLocked=true;await post('/api/v1/payments/processor-initializations',body,window.crypto.randomUUID());ready=false;

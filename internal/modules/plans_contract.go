@@ -24,13 +24,13 @@ const PaymentPlansContract = "payment.plans.v1"
 var PaymentPlansOperations = []string{"create_plan", "update_method", "cancel_plan", "schedule_invoice", "cancel_scheduled"}
 
 // AutopayCheckoutOperation opens the provider's page for the payment an autopay starts
-// from. It is optional: a provider with the five operations keeps its plans, its
-// scheduled charges and its event intake without it, and only the pay page's autopay box
-// needs it (AutopayCheckoutReady).
+// from. It is optional: a provider with the five operations gets plans and new autopay
+// without it, and takes an autopay's first payment through its processor authorization
+// grant (AutopayCheckoutReady).
 const AutopayCheckoutOperation = "start_autopay_payment"
 
 // AutopayCheckoutReady reports whether a provider with its payment.plans.v1 setup also
-// provides start_autopay_payment, so a client can start an autopay on its page.
+// provides start_autopay_payment, so the core opens its page for an autopay's first payment.
 func AutopayCheckoutReady(in *Installed) bool {
 	if !PaymentPlansReady(in) {
 		return false
