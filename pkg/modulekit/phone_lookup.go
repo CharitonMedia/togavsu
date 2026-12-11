@@ -9,9 +9,7 @@ import (
 // PhoneLookupContact is one contact in a GET /api/v1/contacts/lookup-phone answer
 // (CORE-43): the contact's id and name, the matching phone's id, and the open and
 // on-hold matters the caller may read. A walled matter the caller is outside of is left
-// out, so a module's own token can get a contact with no matter. HasHiddenMatters is true
-// when the contact is a party on a matter the caller can't read; then don't file a text
-// on the only matter listed without a person checking.
+// out, so a module's own token can get a contact with no matter.
 type PhoneLookupContact = practice.PhoneMatch
 
 // PhoneLookupMatter is one matter on a PhoneLookupContact, by its number and name.

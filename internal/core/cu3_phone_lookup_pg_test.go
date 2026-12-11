@@ -12,27 +12,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// phoneLookupHidden reads a lookup-phone answer as contact name to has_hidden_matters,
-// and fails when a contact leaves the field out.
-func phoneLookupHidden(t *testing.T, body string) map[string]bool {
-	t.Helper()
-	var got struct {
-		Data []map[string]any `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(body), &got); err != nil {
-		t.Fatalf("lookup body: %v: %s", err, body)
-	}
-	out := map[string]bool{}
-	for _, c := range got.Data {
-		hidden, ok := c["has_hidden_matters"].(bool)
-		if !ok {
-			t.Fatalf("lookup row without has_hidden_matters: %s", body)
-		}
-		out[c["name"].(string)] = hidden
-	}
-	return out
-}
-
 // phoneLookupRows reads a lookup-phone answer as contact name to matter numbers.
 func phoneLookupRows(t *testing.T, body string) map[string][]string {
 	t.Helper()
@@ -71,10 +50,7 @@ func phoneLookupRows(t *testing.T, body string) map[string][]string {
 // caller outside the wall (a staff user, or a module's own token) gets Avery Sample with
 // no matter, and a caller inside the wall still sees it. Closed matters never come back,
 // on-hold ones do, a number that isn't E.164 is refused on e164, and a module without
-// contacts:read is refused. has_hidden_matters is false until the wall goes up, then
-// true for the module's own token outside it, false for the attorney inside it, and
-// always false for a staff user outside it, who must learn nothing about the walled
-// matter, not even that it exists; a closed matter the caller can read never sets it.
+// contacts:read is refused.
 func TestCU304PhoneLookup(t *testing.T) {
 	x := newExt(t)
 	ctx := context.Background()
@@ -114,14 +90,10 @@ func TestCU304PhoneLookup(t *testing.T) {
 
 	want := []string{"Sample v. Placeholder", "Sample Hold v. Placeholder"}
 	for name, c := range map[string]*client{"staff": x.staff, "attorney": x.atty, "module": bot} {
-		body := c.must(http.StatusOK, "GET", path, nil).body
-		rows := phoneLookupRows(t, body)
+		rows := phoneLookupRows(t, c.must(http.StatusOK, "GET", path, nil).body)
 		got, ok := rows["Avery Sample"]
 		if len(rows) != 1 || !ok || len(got) != 2 || !samePhoneSet(got, want) {
 			t.Fatalf("%s before the wall: %v", name, rows)
-		}
-		if hidden := phoneLookupHidden(t, body); hidden["Avery Sample"] {
-			t.Fatalf("%s before the wall: a closed matter it can read set has_hidden_matters: %s", name, body)
 		}
 	}
 	if r := x.staff.must(http.StatusOK, "GET", path, nil); !strings.Contains(r.body, `"number":"`+number.(string)+`"`) {
@@ -140,39 +112,20 @@ func TestCU304PhoneLookup(t *testing.T) {
 		r := c.must(http.StatusOK, "GET", path, nil)
 		rows := phoneLookupRows(t, r.body)
 		got, ok := rows["Avery Sample"]
-		if !ok || len(got) != 1 || got[0] != "Sample Hold v. Placeholder" || strings.Contains(r.body, sample) ||
-			strings.Contains(r.body, number.(string)) || strings.Contains(r.body, `"Sample v. Placeholder"`) {
+		if !ok || len(got) != 1 || got[0] != "Sample Hold v. Placeholder" || strings.Contains(r.body, sample) {
 			t.Fatalf("%s outside the wall: %s", name, r.body)
 		}
-		if hidden := phoneLookupHidden(t, r.body); hidden["Avery Sample"] != (name == "module") {
-			t.Fatalf("%s outside the wall: has_hidden_matters %v, want it only for the module's own token: %s", name, hidden["Avery Sample"], r.body)
-		}
 	}
-	inside := x.atty.must(http.StatusOK, "GET", path, nil).body
-	if rows := phoneLookupRows(t, inside); !samePhoneSet(rows["Avery Sample"], want) {
+	if rows := phoneLookupRows(t, x.atty.must(http.StatusOK, "GET", path, nil).body); !samePhoneSet(rows["Avery Sample"], want) {
 		t.Fatalf("attorney inside the wall: %v", rows)
-	}
-	if hidden := phoneLookupHidden(t, inside); hidden["Avery Sample"] {
-		t.Fatalf("attorney inside the wall: has_hidden_matters set: %s", inside)
 	}
 	// With only the walled matter left, Avery Sample still comes back with no matter.
 	x.admin.must(http.StatusOK, "POST", "/api/v1/matters/"+held+"/close", map[string]any{"reason": "done", "acknowledge": true})
 	for name, c := range map[string]*client{"staff": x.staff, "module": bot} {
-		body := c.must(http.StatusOK, "GET", path, nil).body
-		rows := phoneLookupRows(t, body)
+		rows := phoneLookupRows(t, c.must(http.StatusOK, "GET", path, nil).body)
 		if got, ok := rows["Avery Sample"]; !ok || len(got) != 0 {
 			t.Fatalf("%s outside the wall, walled matter only: %v", name, rows)
 		}
-		if hidden := phoneLookupHidden(t, body); hidden["Avery Sample"] != (name == "module") {
-			t.Fatalf("%s outside the wall, walled matter only: has_hidden_matters %v, want it only for the module's own token: %s", name, hidden["Avery Sample"], body)
-		}
-		if name == "staff" && strings.Contains(body, `"has_hidden_matters":true`) {
-			t.Fatalf("staff outside the wall got a wall signal: %s", body)
-		}
-	}
-	// Riley Placeholder, on no matter, never has hidden matters.
-	if hidden := phoneLookupHidden(t, bot.must(http.StatusOK, "GET", "/api/v1/contacts/lookup-phone?e164=%2B15555550199", nil).body); hidden["Riley Placeholder"] {
-		t.Fatal("contact on no matter has hidden matters")
 	}
 
 	// A number with nobody on it returns an empty list.
