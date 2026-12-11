@@ -42,6 +42,7 @@ type countdownSupervisor struct {
 	stall    chan struct{} // GET /v1/restores waits on it before answering
 	reqIDs   []string
 	archive  []byte // GET /v1/backups/{heldBackup}/archive; nil answers 404
+	damaged  bool   // the archive route answers 422 invalid_backup, as a stored file off its checksum does
 }
 
 func (f *countdownSupervisor) handler() http.Handler {
@@ -61,8 +62,12 @@ func (f *countdownSupervisor) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /v1/backups/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		archive := f.archive
+		archive, damaged := f.archive, f.damaged
 		f.mu.Unlock()
+		if damaged {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_backup", "message": "backup checksum mismatch"})
+			return
+		}
 		if r.PathValue("id") != heldBackup || archive == nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found", "message": "no backup"})
 			return
@@ -1644,10 +1649,18 @@ func TestRestoreCountdownChecksAStoredBackupFirst(t *testing.T) {
 			t.Fatalf("%s archive: %d %s", name, r.code, r.body)
 		}
 	}
+	// The supervisor refuses to hand over a stored file that fails its checksum.
+	f.sup.mu.Lock()
+	f.sup.damaged = true
+	f.sup.mu.Unlock()
+	if r := f.admin.do("POST", "/api/v1/restores", set); r.code != http.StatusBadRequest || r.json["field"] != "backup_id" {
+		t.Fatalf("archive the supervisor calls damaged: %d %s", r.code, r.body)
+	}
 	if f.count() != 0 {
 		t.Fatal("a backup that can't be restored was scheduled")
 	}
 	f.sup.mu.Lock()
+	f.sup.damaged = false
 	f.sup.archive = testArchive(t, heldBackup, f.passOK, testDumpSum)
 	f.sup.mu.Unlock()
 	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", set)

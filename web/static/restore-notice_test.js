@@ -59,6 +59,10 @@ function load(opts) {
     createTextNode(t) { return new Text(t); },
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
     getElementById(id) { return this.body.id === id ? this.body : this.body.find((e) => e.id === id); },
+    querySelectorAll(sel) {
+      if (sel !== "iframe.module-frame") throw new Error("unexpected selector " + sel);
+      return this.body.all().filter((e) => e.tagName === "IFRAME" && e.className === "module-frame");
+    },
   };
   doc.body = new Element(doc, "body");
   doc.documentElement = new Element(doc, "html");
@@ -139,8 +143,19 @@ function load(opts) {
     }
     t.now = end;
   }
+  // A module frame: what the page posts to it, and a way to post from it.
+  function addFrame() {
+    const f = main.appendChild(new Element(doc, "iframe"));
+    f.className = "module-frame";
+    const got = [];
+    f.contentWindow = { postMessage(m, origin) { got.push({ m, origin }); } };
+    f.got = got;
+    f.ask = (data) => { for (const fn of winListeners.message || []) fn({ type: "message", data, source: f.contentWindow }); };
+    return f;
+  }
+  const fromStranger = (data) => { const got = []; for (const fn of winListeners.message || []) fn({ type: "message", data, source: { postMessage(m) { got.push(m); } } }); return got; };
   Object.assign(page, {
-    doc, box, storage, t, flush, advance,
+    doc, box, storage, t, flush, advance, addFrame, fromStranger,
     overlay: () => doc.getElementById("restore-overlay"),
     lines: () => (box ? box.getElementsByTagName("p").map((p) => p.textContent) : []),
   });
@@ -771,6 +786,46 @@ test("htmx forms and forms for another window skip the check", async () => {
   }
   await p.flush();
   assert.strictEqual(p.requests.length, n, "no extra notice reads");
+});
+
+test("module frames hear the notice without the reason and can ask before a save", async () => {
+  let start = 600000;
+  const p = load({ respond: (now, url) => scheduledServer(start)(now, url) });
+  const f = p.addFrame();
+  await p.flush();
+  const told = f.got[f.got.length - 1];
+  assert.strictEqual(told.origin, "*");
+  assert.deepStrictEqual(Object.keys(told.m).sort(), ["seconds_left", "starts_at", "state", "type"]);
+  assert.strictEqual(told.m.type, "togavsu:restore.notice");
+  assert.strictEqual(told.m.state, "scheduled");
+  assert.strictEqual(told.m.starts_at, startsAt);
+  assert.strictEqual(told.m.seconds_left, 600);
+  assert.ok(!JSON.stringify(f.got).includes("import"), "the reason never reaches a module");
+  // With time left, a save may go.
+  f.ask({ type: "togavsu:restore.preflight", request_id: "r1" });
+  await p.flush();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(f.got[f.got.length - 1].m)), { type: "togavsu:restore.ready", request_id: "r1", ok: true });
+  // Once the restore runs, the frame is told and its save is held.
+  start = 0;
+  f.ask({ type: "togavsu:restore.preflight", request_id: { not: "a string" } });
+  await p.flush();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(f.got[f.got.length - 1].m)), { type: "togavsu:restore.ready", request_id: null, ok: false });
+  assert.ok(f.got.some((g) => g.m.type === "togavsu:restore.notice" && g.m.state === "running"));
+  // A window that isn't one of this page's module frames gets nothing.
+  assert.deepStrictEqual(p.fromStranger({ type: "togavsu:restore.preflight", request_id: "x" }), []);
+});
+
+test("module frames hear that Togavsu stopped answering", async () => {
+  let up = true;
+  const p = load({ respond: () => (up ? { status: 200, body: { state: "none" } } : { status: 502, body: "html" }) });
+  const f = p.addFrame();
+  await p.flush();
+  assert.strictEqual(f.got[f.got.length - 1].m.state, "none");
+  up = false;
+  f.ask({ type: "togavsu:restore.preflight", request_id: "r2" });
+  await p.flush();
+  assert.ok(f.got.some((g) => g.m.state === "unavailable"));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(f.got[f.got.length - 1].m)), { type: "togavsu:restore.ready", request_id: "r2", ok: false });
 });
 
 (async () => {

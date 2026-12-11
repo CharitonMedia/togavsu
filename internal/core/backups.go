@@ -1141,8 +1141,12 @@ func (b *backups) checkStored(ctx context.Context, id string) error {
 	res, err := b.send(ctx, http.MethodGet, "/v1/backups/"+id+"/archive", "", nil)
 	if err != nil {
 		var se *supError
-		if errors.As(err, &se) && se.Status == http.StatusNotFound {
+		switch {
+		case errors.As(err, &se) && se.Status == http.StatusNotFound:
 			return domain.Invalid("backup_id", "this backup's file is missing; choose another backup")
+		case errors.As(err, &se) && se.Status == http.StatusUnprocessableEntity:
+			// The supervisor found the stored file doesn't match its checksum.
+			return domain.Invalid("backup_id", "this backup is damaged or won't open with this installation's passphrase; choose another backup")
 		}
 		return err
 	}

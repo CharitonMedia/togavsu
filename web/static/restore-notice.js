@@ -108,6 +108,22 @@
     }
     box.removeAttribute("hidden");
   }
+  // Module pages run in sandboxed frames this script can't reach into. They hear the
+  // notice through the module bridge and may ask before a save, so a module's form can
+  // hold its save the way this page holds its own. The admin's reason stays here.
+  function frames() {
+    var nodes = document.querySelectorAll ? document.querySelectorAll("iframe.module-frame") : [];
+    var out = [];
+    for (var i = 0; i < nodes.length; i++) if (nodes[i].contentWindow) out.push(nodes[i].contentWindow);
+    return out;
+  }
+  function tellFrames(state, n) {
+    var msg = { type: "togavsu:restore.notice", state: state, starts_at: (n && n.starts_at) || null,
+      seconds_left: state === "scheduled" ? Math.max(0, secondsLeft()) : null };
+    var ws = frames();
+    for (var i = 0; i < ws.length; i++) { try { ws[i].postMessage(msg, "*"); } catch (e) { /* a closed frame */ } }
+  }
+
   function closedFor(id) {
     try { return window.localStorage.getItem(CLOSED_KEY) === id; } catch (e) { return false; }
   }
@@ -146,6 +162,7 @@
     } else {
       clearBanner();
     }
+    if (state !== "running") tellFrames(state || "none", n);
   }
 
   // The full-page box. The page under it stays as it was, so nothing typed is lost.
@@ -188,6 +205,7 @@
   function showRunning() {
     blocking = true;
     hold(true);
+    tellFrames("running", null);
     if (overlay && overlayMode === "running" && !outage) return;
     if (!overlay) {
       lastFocus = document.activeElement || null;
@@ -204,6 +222,7 @@
   function showOutage() {
     blocking = true;
     hold(true);
+    tellFrames("unavailable", null);
     if (overlay && overlayMode === "running") return;
     if (!overlay) {
       lastFocus = document.activeElement || null;
@@ -496,6 +515,18 @@
   }
   // Capture phase, so the block runs before any other submit handler.
   document.addEventListener("submit", submitted, true);
+  // A module frame asks before it saves; it gets ok false while a save would be lost.
+  if (window.addEventListener) window.addEventListener("message", function (ev) {
+    var d = ev && ev.data;
+    if (!d || typeof d !== "object" || d.type !== "togavsu:restore.preflight") return;
+    var src = ev.source, ws = frames(), known = false;
+    for (var i = 0; i < ws.length; i++) if (ws[i] === src) known = true;
+    if (!known) return;
+    var id = typeof d.request_id === "string" ? d.request_id.slice(0, 100) : null;
+    preflight().then(function (ok) {
+      try { src.postMessage({ type: "togavsu:restore.ready", request_id: id, ok: !!ok }, "*"); } catch (e) { /* the frame went away */ }
+    });
+  }, false);
   document.addEventListener("htmx:beforeRequest", blocked);
   document.addEventListener("keydown", function (e) {
     if (!overlay) return;

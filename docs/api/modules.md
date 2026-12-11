@@ -124,7 +124,7 @@ Public inbound webhooks land only at `POST /hooks/{module_id}/{hook_id}`. The co
 
 ## Frames
 
-Staff and client frames listen for `togavsu:editor.open`, `togavsu:navigate`, and `togavsu:context.refresh`. Neither kind of module iframe gets `allow-same-origin`.
+Staff and client frames listen for `togavsu:editor.open`, `togavsu:navigate`, `togavsu:context.refresh`, and `togavsu:restore.preflight`. Neither kind of module iframe gets `allow-same-origin`.
 
 Context refresh calls `…/context-token` on the frame's path and keeps the query string, including `matter_id`:
 
@@ -150,6 +150,19 @@ The target must be a declared staff tab (`home` or `matter`) of an enabled modul
 - A `matter` tab also gets `matter_id` without declaring it, after the core checks the viewer can read that matter. Missing, malformed, or unreadable matter context is refused.
 
 Navigation grants no record access; context tokens and matter walls still apply on the target. Same-module and core-page navigation keep their allowlist.
+
+### Restore notice
+
+Before a restore, the page around a module frame posts `{type: "togavsu:restore.notice", state, starts_at, seconds_left}` into the frame each time it reads the notice. `state` is `none`, `scheduled`, `running`, `called_off`, `finished`, or `unavailable` (Togavsu stopped answering). `seconds_left` is set only while `scheduled`. The admin's reason never reaches a module.
+
+A save in a frame can't be held by the page around it: a native form post that reaches Togavsu as it stops gets the maintenance page in place of the form. Ask first, and save only on `ok: true`:
+
+```javascript
+parent.postMessage({type: "togavsu:restore.preflight", request_id: "save-1"}, "*");
+// answer: {type: "togavsu:restore.ready", request_id: "save-1", ok: true}
+```
+
+On `ok: false` keep the form as it is; the page around the frame shows the restore box and lifts it when Togavsu is back. `request_id` is echoed when it is a string of up to 100 characters.
 
 ### Frame form CSRF
 

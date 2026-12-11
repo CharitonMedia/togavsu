@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -1467,6 +1468,10 @@ func (s *Store) Open(id string) (io.ReadCloser, BackupMeta, error) {
 		return nil, BackupMeta{}, err
 	}
 	sum, err := hashFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// The record is here but its archive is gone: there is no backup to give.
+		return nil, BackupMeta{}, ErrNotFound
+	}
 	if err != nil {
 		return nil, BackupMeta{}, err
 	}

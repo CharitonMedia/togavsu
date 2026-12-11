@@ -3,9 +3,15 @@ package supervisor
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -100,5 +106,51 @@ func TestCheckArchiveMatchesTheRestoreChecks(t *testing.T) {
 				t.Fatalf("a restore says %v but the check says %v", restoreErr, got)
 			}
 		})
+	}
+}
+
+// The archive download tells a damaged file (422) from a missing one (404), so the
+// core can name the backup that can't be restored before it warns anyone.
+func TestArchiveDownloadNamesADamagedOrMissingFile(t *testing.T) {
+	store := testStore(t)
+	ops := &Operations{Store: store, Gate: &Gate{}, Ledger: OpenLedger(filepath.Join(store.Dir, "ledger.jsonl")),
+		Passphrase: func() (string, error) { return "synthetic-passphrase", nil }}
+	srv := httptest.NewServer(NewMux("local-token", ops, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	defer srv.Close()
+	get := func(id string) int {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/backups/"+id+"/archive", nil)
+		req.Header.Set("Authorization", "Bearer local-token")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	meta, err := store.Create(context.Background(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := get(meta.ID); code != http.StatusOK {
+		t.Fatalf("a good archive: %d", code)
+	}
+	path := filepath.Join(store.Dir, meta.ID+".tgbk")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[len(raw)/2] ^= 0xff
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := get(meta.ID); code != http.StatusUnprocessableEntity {
+		t.Fatalf("a damaged archive: %d", code)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if code := get(meta.ID); code != http.StatusNotFound {
+		t.Fatalf("a missing archive with its record: %d", code)
 	}
 }
