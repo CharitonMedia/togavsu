@@ -11,12 +11,19 @@
 -- intent. An occurrence event counts toward a charge only while the core holds that
 -- charge as scheduled (or failed, for the processor's own retry); any other is set aside:
 -- its money is recorded once as a trust deposit, the event row says set_aside and the
--- charge gets attention set_aside for staff. Rows made before this migration ran on
+-- charge gets attention set_aside for staff. A schedule call whose outcome is unknown (LawPay
+-- gave no clear answer before the date, or a module's call was abandoned unanswered) leaves
+-- a cancelled charge row with attention schedule_unknown, which holds the invoice from any
+-- new schedule until staff mark it checked. Rows made before this migration ran on
 -- built-in LawPay. No column holds a card number, bank account number, token or key.
 ALTER TABLE invoice_autopay ADD COLUMN processor TEXT NOT NULL DEFAULT 'lawpay' CHECK (processor <> '');
 ALTER TABLE invoice_autopay_charges ADD COLUMN processor TEXT NOT NULL DEFAULT 'lawpay' CHECK (processor <> '');
 ALTER TABLE invoice_autopay_charges ADD COLUMN attention TEXT NOT NULL DEFAULT ''
-  CHECK (attention IN ('', 'cancel_not_found', 'cancel_unknown', 'set_aside'));
+  CHECK (attention IN ('', 'cancel_not_found', 'cancel_unknown', 'set_aside', 'schedule_unknown'));
+-- A paid charge waiting to be applied to its invoice (payments.autopay_apply_to_invoice):
+-- set in the transaction that records the deposit and cleared in the one that applies it,
+-- so an application a crash or an error stopped is finished on the next read.
+ALTER TABLE invoice_autopay_charges ADD COLUMN apply_pending BOOLEAN NOT NULL DEFAULT false;
 
 -- A scheduled charge id and a transaction id are each the processor's own, so they are
 -- unique for each processor.
@@ -61,6 +68,7 @@ CREATE UNIQUE INDEX invoice_autopay_charges_transaction ON invoice_autopay_charg
 CREATE UNIQUE INDEX invoice_autopay_charges_scheduled ON invoice_autopay_charges (scheduled_id);
 DROP INDEX invoice_autopay_charges_processor_transaction;
 DROP INDEX invoice_autopay_charges_processor_scheduled;
+ALTER TABLE invoice_autopay_charges DROP COLUMN apply_pending;
 ALTER TABLE invoice_autopay_charges DROP COLUMN attention;
 ALTER TABLE invoice_autopay_charges DROP COLUMN processor;
 ALTER TABLE invoice_autopay DROP COLUMN processor;

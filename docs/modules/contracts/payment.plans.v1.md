@@ -133,7 +133,9 @@ core, the core calls again only with the same `request_id`.
   provider holds at most one scheduled charge per `invoice_id`. Charging nothing at the time of the call,
   schedule_invoice has no unknown outcome: when the processor can't be reached or its answer is unclear, the
   provider answers `unavailable`, and a retry with the same `request_id` finds the schedule an earlier try made
-  instead of making a second one. The shared `not_found` means the provider made no charge with `source_charge_id`,
+  instead of making a second one. When the core stops sending a call that got no answer (its autopay was
+replaced), it schedules nothing more for that invoice until staff check the provider, since the provider may hold
+the charge the call asked for. The shared `not_found` means the provider made no charge with `source_charge_id`,
   or made it on another matter; nothing is scheduled. Errors add:
   - `source_unusable`: the source charge's payment method can't be charged again (for example, the processor
     removed it or the charge was refunded). Nothing is scheduled; the client must pay again with the autopay box
@@ -228,7 +230,9 @@ The provider sends an occurrence event only once the processor reports the charg
 reports a charge whose fate it doesn't know as failed. The consumer records money only once per
 `transaction_id`. When every installment of a plan is paid, the consumer marks the plan completed; the provider
 sends no separate event. A cancelled scheduled charge sends no event; the answer to cancel_scheduled is its
-record.
+record. An `autopay` occurrence must name a `scheduled_id` the core recorded from a schedule_invoice answer, or
+one a schedule_invoice call the core sent made; any other is refused and records nothing (`not_found`, or
+`forbidden` for an autopay recorded with another module).
 
 ## Payment methods
 

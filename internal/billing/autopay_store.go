@@ -80,6 +80,8 @@ type AutopayCharge struct {
 	FailureReason string       `json:"failure_reason,omitempty"`
 	CreatedAt     time.Time    `json:"created_at"`
 	UpdatedAt     time.Time    `json:"updated_at"`
+	// ApplyPending: the charge is paid and still to be applied to its invoice.
+	ApplyPending bool `json:"-"`
 }
 
 // SetAutopayStore turns invoice autopay on with the core database that holds its tables.
@@ -92,7 +94,7 @@ const autopayColumns = `id, matter_id, contact_id, client_user_id, source_charge
  authorization_text, authorized_at, authorized_ip, status, stopped_at, stopped_by, created_at, updated_at, processor`
 
 const chargeColumns = `id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, to_char(scheduled_for, 'YYYY-MM-DD'),
- status, lawpay_transaction_id, payment_id, failure_reason, created_at, updated_at, processor, attention`
+ status, lawpay_transaction_id, payment_id, failure_reason, created_at, updated_at, processor, attention, apply_pending`
 
 type autopayScanner interface{ Scan(dest ...any) error }
 
@@ -113,7 +115,7 @@ func scanAutopay(r autopayScanner) (InvoiceAutopay, error) {
 func scanCharge(r autopayScanner) (AutopayCharge, error) {
 	var c AutopayCharge
 	err := r.Scan(&c.ID, &c.AutopayID, &c.InvoiceID, &c.MatterID, &c.ScheduledID, &c.AmountCents, &c.ScheduledFor,
-		&c.Status, &c.TransactionID, &c.PaymentID, &c.FailureReason, &c.CreatedAt, &c.UpdatedAt, &c.Processor, &c.AttentionCode)
+		&c.Status, &c.TransactionID, &c.PaymentID, &c.FailureReason, &c.CreatedAt, &c.UpdatedAt, &c.Processor, &c.AttentionCode, &c.ApplyPending)
 	c.CreatedAt, c.UpdatedAt = c.CreatedAt.UTC(), c.UpdatedAt.UTC()
 	return c, err
 }
@@ -210,16 +212,16 @@ func (s *Service) updateAutopay(ctx context.Context, a InvoiceAutopay) error {
 
 func (s *Service) insertCharge(ctx context.Context, c AutopayCharge) error {
 	_, err := s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id,
- amount_cents, scheduled_for, status, lawpay_transaction_id, payment_id, failure_reason, created_at, updated_at, processor, attention)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+ amount_cents, scheduled_for, status, lawpay_transaction_id, payment_id, failure_reason, created_at, updated_at, processor, attention, apply_pending)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 		c.ID, c.AutopayID, c.InvoiceID, c.MatterID, c.ScheduledID, int64(c.AmountCents), c.ScheduledFor, c.Status,
-		c.TransactionID, c.PaymentID, c.FailureReason, c.CreatedAt, c.UpdatedAt, processorOf(c.Processor), c.AttentionCode)
+		c.TransactionID, c.PaymentID, c.FailureReason, c.CreatedAt, c.UpdatedAt, processorOf(c.Processor), c.AttentionCode, c.ApplyPending)
 	return err
 }
 
 func (s *Service) updateCharge(ctx context.Context, c AutopayCharge) error {
 	_, err := s.apConn(ctx).ExecContext(ctx, `UPDATE invoice_autopay_charges SET status = $2, lawpay_transaction_id = $3, payment_id = $4,
- failure_reason = $5, updated_at = $6, attention = $7 WHERE id = $1`, c.ID, c.Status, c.TransactionID, c.PaymentID, c.FailureReason, c.UpdatedAt, c.AttentionCode)
+ failure_reason = $5, updated_at = $6, attention = $7, apply_pending = $8 WHERE id = $1`, c.ID, c.Status, c.TransactionID, c.PaymentID, c.FailureReason, c.UpdatedAt, c.AttentionCode, c.ApplyPending)
 	return err
 }
 

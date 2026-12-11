@@ -470,8 +470,9 @@ func callsWith(pp *coretest.PlanProcessor, op, request string) int {
 // TestAutopayModuleCallsFollowTheirState (PLN-11, PLN-12): a module call that got no
 // answer keeps its request_id only while the state it was made for holds. A
 // schedule_invoice for an autopay that was replaced (turned off and on again from a new
-// payment) is never sent again; the new autopay schedules the invoice with a new
-// request_id, and a charge the module made from the old call is set aside when it runs:
+// payment) is never sent again. The module may hold the charge it asked for, so the
+// invoice gets no new schedule until staff mark that schedule checked; then the new
+// autopay schedules the invoice with a new request_id. A charge the module made from the old call is set aside when it runs:
 // its money is recorded once as a trust deposit, not applied to the invoice, and the
 // charge is flagged for staff. A cancel_scheduled is sent again with its request_id while
 // its charge is still scheduled, and never once the charge has run.
@@ -499,6 +500,20 @@ func TestAutopayModuleCallsFollowTheirState(t *testing.T) {
 	}
 	if c.Count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE request_id = $1 AND status = 'abandoned'`, old) != 1 {
 		t.Fatal("the replaced autopay's call wasn't abandoned")
+	}
+	// The module may hold the charge that call asked for, so the invoice gets no new
+	// schedule until staff check the module and mark the old schedule checked.
+	unknown := chargeOf(t, c, first, "unknown:"+old)
+	if unknown["attention_code"] != "schedule_unknown" || unknown["invoice_id"] != invoice || unknown["status"] != "cancelled" || len(pp.ScheduledInvoices()) != 0 {
+		t.Fatalf("the abandoned schedule: %v %+v", unknown, pp.ScheduledInvoices())
+	}
+	c.PollAutopay()
+	if len(pp.ScheduledInvoices()) != 0 || autopayCharge(t, c, second, invoice) != nil {
+		t.Fatalf("the invoice was scheduled again while the old schedule's outcome was unknown: %+v", pp.ScheduledInvoices())
+	}
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+first+"/charges/"+unknown["id"].(string)+"/checked", nil)
+	if got := chargeOf(t, c, first, "unknown:"+old); got["attention_code"] != nil {
+		t.Fatalf("the old schedule after the check: %v", got)
 	}
 	held := pp.ScheduledInvoices()
 	if len(held) != 1 || held[0].AutopayID != second || held[0].InvoiceID != invoice || held[0].AmountCents != balance || held[0].SourceChargeID != "synthetic-module-charge-7" {
@@ -634,12 +649,12 @@ func autopayPush(t *testing.T, pp *coretest.PlanProcessor, want int, paid bool, 
 // event counts toward an autopay charge only while the core holds that charge as
 // scheduled for the autopay the event names. A charge from an ended schedule (one the
 // core cancelled when the invoice changed or the client turned autopay off), a second
-// transaction on a paid charge, and a foreign scheduled id the core never recorded for
-// the autopay are each set aside: money is recorded once as a trust deposit on the
+// transaction on a paid charge are each set aside: money is recorded once as a trust deposit on the
 // matter and never applied to the invoice, the charge keeps its status and is flagged,
 // and staff inside the wall get one email and one notice per push, sent after the
 // recording commits. Mark as checked clears the flag and nothing else. An invoice off the
-// autopay's matter, and a push naming the autopay from another module, record nothing.
+// autopay's matter, a push naming the autopay from another module, and a scheduled id the
+// core never recorded and no saved call made, record nothing.
 func TestAutopayModuleSetsAsideChargesItDoesntHold(t *testing.T) {
 	c, pp := planModuleFixture(t)
 	c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/payments.autopay_apply_to_invoice", map[string]any{"value": "true"})
@@ -745,22 +760,19 @@ func TestAutopayModuleSetsAsideChargesItDoesntHold(t *testing.T) {
 		t.Fatal("a set-aside failure was recorded as the autopay's failure")
 	}
 
-	// Foreign: a scheduled id the core never recorded for this autopay.
-	autopayPush(t, pp, http.StatusNoContent, true, autopay, next, "synthetic-foreign", stopped.ScheduledFor, "synthetic-foreign-tx", 2500)
-	autopayPush(t, pp, http.StatusNoContent, true, autopay, next, "synthetic-foreign", stopped.ScheduledFor, "synthetic-foreign-tx", 2500)
-	if ch = chargeOf(t, c, autopay, "synthetic-foreign"); ch["status"] != "cancelled" || ch["attention_code"] != "set_aside" || ch["invoice_id"] != next {
-		t.Fatalf("foreign charge: %v", ch)
-	}
-	if c.Count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE scheduled_id = 'synthetic-foreign'`) != 1 ||
-		c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'synthetic-foreign-tx' AND destination = 'trust' AND status = 'completed'`) != 1 {
-		t.Fatal("the foreign charge or its money was recorded more than once")
+	// Foreign: a scheduled id the core never recorded for this autopay and no saved call
+	// made. The event is refused and nothing is recorded from it alone.
+	autopayPush(t, pp, http.StatusNotFound, true, autopay, next, "synthetic-foreign", stopped.ScheduledFor, "synthetic-foreign-tx", 2500)
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE scheduled_id = 'synthetic-foreign'`) != 0 ||
+		c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'synthetic-foreign-tx'`) != 0 {
+		t.Fatal("a foreign charge or its money was recorded")
 	}
 	if inv := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoices/"+next, nil); inv.JSON["balance_due_cents"].(float64) != float64(stopped.AmountCents) {
 		t.Fatalf("a foreign charge was applied: %s", inv.Body)
 	}
 	// An invoice that isn't on the autopay's matter, and a push from another module that
 	// names this autopay, record nothing.
-	autopayPush(t, pp, http.StatusBadRequest, true, autopay, "synthetic-no-invoice", "synthetic-foreign-2", stopped.ScheduledFor, "synthetic-foreign-2-tx", 2500)
+	autopayPush(t, pp, http.StatusNotFound, true, autopay, "synthetic-no-invoice", "synthetic-foreign-2", stopped.ScheduledFor, "synthetic-foreign-2-tx", 2500)
 	other := installPlanProcessor(t, c, "synthetic-plans-two")
 	autopayPush(t, other, http.StatusForbidden, true, autopay, next, "synthetic-foreign-3", stopped.ScheduledFor, "synthetic-foreign-3-tx", 2500)
 	if c.Count(`SELECT count(*) FROM core.payments WHERE reference_number IN ('synthetic-foreign-2-tx', 'synthetic-foreign-3-tx')`) != 0 ||
@@ -775,7 +787,7 @@ func TestAutopayModuleSetsAsideChargesItDoesntHold(t *testing.T) {
 		t.Fatal("the admin got no notice before the wall")
 	}
 	c.Wall(c.Open, c.Attorney, c.Client)
-	autopayPush(t, pp, http.StatusNoContent, true, autopay, next, "synthetic-foreign-4", stopped.ScheduledFor, "synthetic-foreign-4-tx", 2500)
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, invoice, current.ID, current.ScheduledFor, "synthetic-third-tx", current.AmountCents)
 	if autopayNotices(c, autopay, c.Admin.ID) != admin || autopayNotices(c, autopay, c.Attorney.ID) != attorney+1 {
 		t.Fatal("a set-aside notice crossed the wall")
 	}

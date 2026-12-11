@@ -325,7 +325,13 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 		if err != nil {
 			return err
 		}
-		if len(done) > 0 || s.setting(ctx, "payments.autopay_enabled") != "true" || !s.autopayProcessorReady(ctx, ap.Processor) {
+		// Nor does it schedule while a schedule whose outcome is unknown stands: the processor
+		// may hold that charge, so a second one could charge the invoice twice.
+		unknown, err := s.queryCharges(ctx, `WHERE invoice_id = $1 AND attention = $2`, id, attentionScheduleUnknown)
+		if err != nil {
+			return err
+		}
+		if len(done) > 0 || len(unknown) > 0 || s.setting(ctx, "payments.autopay_enabled") != "true" || !s.autopayProcessorReady(ctx, ap.Processor) {
 			ap = nil
 		}
 	}
@@ -398,7 +404,8 @@ func lawPayRefused(err error) (*adapters.LawPayError, bool) {
 // its autopay holds and the invoice is open, the client and responsible attorney get the
 // failed-charge email. A call still unclear when its date comes can't be asked again
 // (LawPay takes no schedule that starts today or earlier), so it is answered as
-// outcome_unknown and the responsible attorney is asked to check LawPay. It reports
+// outcome_unknown, a schedule_unknown charge holds the invoice from any new schedule until
+// staff mark it checked, and the responsible attorney is asked to check LawPay. It reports
 // whether the call ended with no charge for an autopay that no longer holds.
 func (s *Service) finishLawPaySchedule(ctx context.Context, call autopayCall) (bool, error) {
 	ctx = audit.Detach(ctx)
@@ -413,6 +420,9 @@ func (s *Service) finishLawPaySchedule(ctx context.Context, call autopayCall) (b
 	holds := scheduleCallState(ap) == call.State
 	if call.ScheduledFor <= s.today(ctx) {
 		if err := s.answerCall(ctx, call.RequestID, outcomeUnknown); err != nil {
+			return false, err
+		}
+		if err := s.holdUnknownSchedule(ctx, call); err != nil {
 			return false, err
 		}
 		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" asked LawPay to schedule "+dollars(call.AmountCents)+" for invoice "+inv.Number+
@@ -565,6 +575,9 @@ func (s *Service) PollAutopayIfDue(ctx context.Context) error {
 	if rerr := s.retryModuleCalls(ctx); err == nil {
 		err = rerr
 	}
+	if aerr := s.finishApplications(ctx); err == nil {
+		err = aerr
+	}
 	return err
 }
 
@@ -578,6 +591,9 @@ func (s *Service) PollAutopay(ctx context.Context) error {
 	if rerr := s.retryModuleCalls(ctx); err == nil {
 		err = rerr
 	}
+	if aerr := s.finishApplications(ctx); err == nil {
+		err = aerr
+	}
 	return err
 }
 
@@ -590,7 +606,10 @@ func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	s.autopayMu.Lock()
 	defer s.autopayMu.Unlock()
-	rows, err := s.queryCharges(ctx, `WHERE status = 'scheduled' AND processor = $1 ORDER BY scheduled_for, id`, BuiltinLawPay)
+	// A failed charge is read too for lawPayRetryDays after its date: LawPay may retry it on
+	// its own and collect, and that money must still be recorded once.
+	rows, err := s.queryCharges(ctx, `WHERE processor = $1 AND (status = 'scheduled' OR status = 'failed' AND scheduled_for >= $2::date)
+ ORDER BY scheduled_for, id`, BuiltinLawPay, addDays(s.today(ctx), -lawPayRetryDays))
 	if err != nil {
 		return err
 	}
@@ -631,6 +650,10 @@ func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool
 	return firstErr
 }
 
+// lawPayRetryDays is how long after its date a failed LawPay charge is still read, in case
+// LawPay's own retry of the occurrence collects it.
+const lawPayRetryDays = 30
+
 // autopayNudge reads the scheduled charges a LawPay webhook names. The webhook itself
 // changes nothing: only the LawPay API's answer is recorded.
 func (s *Service) autopayNudge(ctx context.Context, raw []byte) {
@@ -651,7 +674,21 @@ func (s *Service) recordAutopayPaid(ctx context.Context, c AutopayCharge, o adap
 	if amount <= noCents {
 		amount = c.AmountCents
 	}
-	return s.recordChargePaid(ctx, c, paidCharge{TransactionID: o.TransactionID, AmountCents: amount, TrustID: st.trustID, Source: BuiltinLawPay, Method: "card"})
+	// The deposit goes to the trust account the autopay's source charge was paid into, not
+	// whichever one the LawPay settings name now, so a settings change between enrollment
+	// and settlement never credits another ledger.
+	ap, err := s.autopayRow(ctx, c.AutopayID, false)
+	if err != nil {
+		return err
+	}
+	trust, method := s.autopaySourceTrust(ctx, ap)
+	if trust.IsZero() {
+		trust = st.trustID
+	}
+	if method == "" {
+		method = "card"
+	}
+	return s.recordChargePaid(ctx, c, paidCharge{TransactionID: o.TransactionID, AmountCents: amount, TrustID: trust, Source: BuiltinLawPay, Method: method})
 }
 
 // paidCharge is one charge a processor reports paid.
@@ -666,7 +703,9 @@ type paidCharge struct {
 	// is set the charge is recorded paid from scheduled or failed (the processor's own
 	// retry), a repeat of its own transaction records nothing, and any other status
 	// answers errChargeNotOwn so the event is set aside (setAsideCharge). A failure to
-	// record sends no email because the module pushes the event again.
+	// record sends no email because the module pushes the event again. Without Mark (a
+	// LawPay read) a scheduled or failed charge is recorded paid: LawPay may collect a
+	// failed occurrence on its own retry.
 	Mark func(t *txn) error
 }
 
@@ -697,7 +736,7 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		if in.Mark != nil && (row.Status == AutopayChargeCancelled || row.Status == AutopayChargePaid && row.TransactionID != in.TransactionID) {
 			return errChargeNotOwn
 		}
-		if row.Status == AutopayChargePaid || in.Mark == nil && row.Status != AutopayChargeScheduled {
+		if row.Status == AutopayChargePaid || in.Mark == nil && row.Status != AutopayChargeScheduled && row.Status != AutopayChargeFailed {
 			return nil
 		}
 		pay, err = s.autopayDeposit(t, ap, in)
@@ -707,6 +746,9 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		now := s.now()
 		before := *row
 		row.Status, row.TransactionID, row.PaymentID, row.AttentionCode, row.UpdatedAt = AutopayChargePaid, in.TransactionID, pay.ID, "", now
+		// The application to the invoice runs after this commits; apply_pending keeps it
+		// due until the transaction that applies it clears it (finishApplications).
+		row.ApplyPending = s.setting(t.ctx, "payments.autopay_apply_to_invoice") == "true"
 		if err := s.updateCharge(t.ctx, *row); err != nil {
 			return err
 		}
@@ -722,20 +764,74 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 	if err != nil {
 		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-POST", "Autopay charge "+string(c.ID)+" was paid by "+s.autopayProcessorName(ctx, c.Processor)+" transaction "+in.TransactionID+" but could not be recorded: "+err.Error(), "", "")
 		if in.Mark == nil {
-			s.sendMissedChargeEmail(ctx, ap.ContactID, ap.MatterID, in.AmountCents, DestTrust, in.TransactionID)
+			s.autopayMissedEmail(ctx, ap, in.AmountCents, in.TransactionID)
 		}
 		return err
 	}
-	if !recorded || s.setting(ctx, "payments.autopay_apply_to_invoice") != "true" {
+	if !recorded {
 		return nil
 	}
-	if err := s.applyAutopay(ctx, ap, c, pay, in.TrustID); err != nil {
-		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-APPLY", "Autopay charge "+string(c.ID)+" was deposited to trust but not applied to its invoice: "+err.Error(), "", "")
-		if in.Mark == nil {
-			return err
-		}
+	if err := s.finishApplication(ctx, c.ID); err != nil && in.Mark == nil {
+		return err
 	}
 	return nil
+}
+
+// finishApplications applies every paid charge still waiting to be applied to its
+// invoice: one whose application a crash or an error stopped after its deposit was
+// recorded. The polls run it, so the application of PLN-12 always finishes, once.
+func (s *Service) finishApplications(ctx context.Context) error {
+	rows, err := s.queryCharges(ctx, `WHERE status = 'paid' AND apply_pending ORDER BY updated_at, id`)
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, c := range rows {
+		if err := s.finishApplication(ctx, c.ID); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// finishApplication applies a paid charge's deposit to its invoice, in one transaction
+// with clearing apply_pending, so the deposit is applied once. An invoice that is no
+// longer open, or a refusal the next try would get again, clears it without applying,
+// and the refusal is logged for the firm.
+func (s *Service) finishApplication(ctx context.Context, id domain.ID) error {
+	c, err := s.chargeRow(ctx, id, false)
+	if err != nil || c == nil || !c.ApplyPending || c.Status != AutopayChargePaid {
+		return err
+	}
+	ap, err := s.autopayRow(ctx, c.AutopayID, false)
+	if err != nil {
+		return err
+	}
+	pay, err := s.payment(ctx, c.PaymentID)
+	if err != nil {
+		return err
+	}
+	err = s.applyAutopay(ctx, ap, *c, pay, pay.TrustAccountID)
+	if err == nil {
+		return nil
+	}
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-APPLY", "Autopay charge "+string(c.ID)+" was deposited to trust but not applied to its invoice: "+err.Error(), "", "")
+	var de *domain.APIError
+	if errors.As(err, &de) && (de.Code == domain.CodeConflict || de.Code == domain.CodeValidation) {
+		return s.clearApplyPending(ctx, nil, c.ID)
+	}
+	return err
+}
+
+// clearApplyPending marks a charge's application done, in t when it is set.
+func (s *Service) clearApplyPending(ctx context.Context, t *txn, id domain.ID) error {
+	q := s.apConn(ctx)
+	if t != nil {
+		q = s.apConn(t.ctx)
+		ctx = t.ctx
+	}
+	_, err := q.ExecContext(ctx, `UPDATE invoice_autopay_charges SET apply_pending = false WHERE id = $1`, id)
+	return err
 }
 
 // autopayDeposit records a charge's money as a completed trust deposit on the autopay's
@@ -754,6 +850,9 @@ func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Paym
 	return pay, nil
 }
 
+// errAlreadyApplied rolls back an application another read already made.
+var errAlreadyApplied = errors.New("billing: the autopay deposit was already applied")
+
 // applyAutopay moves the deposit from trust to the invoice it was scheduled for, as a
 // system trust-to-invoice application audited with the autopay id.
 func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, pay Payment, trustID domain.ID) error {
@@ -762,14 +861,25 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 		return err
 	}
 	if !inv.Open() {
-		return nil
+		return s.clearApplyPending(ctx, nil, c.ID)
 	}
 	amount := min(pay.AmountCents, inv.BalanceDueCents)
 	_, _, err = s.applyTrust(ctx, domain.SystemPrincipal(), inv.ID, ap.ContactID, trustID, amount,
 		"Applied to invoice "+inv.Number+" by autopay "+string(ap.ID), func(t *txn, applied Payment) error {
+			row, err := s.chargeRow(t.ctx, c.ID, true)
+			if err != nil {
+				return err
+			}
+			if row == nil || !row.ApplyPending {
+				// Another read applied it first.
+				return errAlreadyApplied
+			}
 			t.audit(AutopayChargeRecord, c.ID, "applied_payment_id", "", string(applied.ID), "Autopay "+string(ap.ID)+" applied its trust deposit to invoice "+inv.Number)
-			return nil
+			return s.clearApplyPending(ctx, t, c.ID)
 		})
+	if errors.Is(err, errAlreadyApplied) {
+		return nil
+	}
 	return err
 }
 
@@ -1055,6 +1165,21 @@ func (s *Service) autopayContactEmail(ctx context.Context, contact domain.ID) st
 	return pick
 }
 
+// autopayMissedEmail sends the missed-charge email for a LawPay autopay charge Togavsu
+// couldn't record. On a walled matter only an admin or responsible attorney on the wall
+// gets the client, matter, amount and transaction; everyone else gets walledMissedText.
+func (s *Service) autopayMissedEmail(ctx context.Context, ap InvoiceAutopay, amount domain.Cents, transaction string) {
+	walled := true
+	if v, err := s.d.Walls.View(ctx, domain.Principal{}, ap.MatterID); err == nil {
+		walled = v.Walled
+	}
+	// inside("") is the extra addresses, which are no one's on the wall.
+	inside := func(user domain.ID) bool { return !walled || !user.IsZero() && s.autopayWallOK(ctx, user, ap.MatterID) }
+	if err := s.missedChargeEmailTo(ctx, ap.ContactID, ap.MatterID, "", amount, DestTrust, transaction, inside); err != nil {
+		log.Printf("LawPay missed-charge email for transaction %s failed: %v", transaction, err)
+	}
+}
+
 // autopayWallOK reports whether user may be told about matter in an autopay email. On a
 // walled matter only people on the wall may; an error counts as outside it.
 func (s *Service) autopayWallOK(ctx context.Context, user, matter domain.ID) bool {
@@ -1161,7 +1286,7 @@ func (s *Service) scheduleUnknownEmail(ctx context.Context, ap InvoiceAutopay, i
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), "Check LawPay for the autopay of invoice "+inv.Number, fmt.Sprintf(
-		"Togavsu asked LawPay to schedule the autopay charge of %s for invoice %s on %s %s, set for %s, but couldn't get a clear answer before that date. LawPay may run that charge without Togavsu recording it, and Togavsu won't ask again. Check the scheduled charges in LawPay, and record any payment it made by hand.",
+		"Togavsu asked LawPay to schedule the autopay charge of %s for invoice %s on %s %s, set for %s, but couldn't get a clear answer before that date. LawPay may run that charge without Togavsu recording it, and Togavsu won't ask again. The invoice gets no new autopay charge until you check. Check the scheduled charges in LawPay, record any payment it made by hand, then mark the charge as checked in Togavsu under Money > Payments > Invoice autopay.",
 		dollars(call.AmountCents), inv.Number, m.Number, m.Name, call.ScheduledFor))
 }
 

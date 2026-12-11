@@ -986,3 +986,174 @@ func TestAutopayLawPayCancelRetried(t *testing.T) {
 		t.Fatal("a refused cancel wasn't marked for staff")
 	}
 }
+
+// TestAutopayLawPayScheduleUnknownHoldsTheInvoice: a schedule call whose answer stayed
+// unclear until its date is answered outcome_unknown. LawPay may hold that charge, so the
+// invoice gets no new schedule, not from the timed read and not when the invoice changes,
+// until staff mark the unknown schedule checked; then it is scheduled again, once.
+func TestAutopayLawPayScheduleUnknownHoldsTheInvoice(t *testing.T) {
+	r := newAutopayRig(t)
+	r.g.Script("lost", "network")
+	inv, _ := r.invoice(t, r.matter, 25, 300_00)
+	if len(r.g.RecurringIDs()) != 1 || r.lawPayCalls(inv, "waiting") != 1 {
+		t.Fatalf("after a lost answer: LawPay holds %d, waiting calls %d", len(r.g.RecurringIDs()), r.lawPayCalls(inv, "waiting"))
+	}
+	// The call's date comes while its answer is still unclear.
+	if _, err := r.f.app.Pool.Exec(`UPDATE core.invoice_autopay_module_calls SET scheduled_for = '2020-01-01' WHERE invoice_id=$1 AND status='waiting'`, inv); err != nil {
+		t.Fatal(err)
+	}
+	r.poll(t)
+	sent := r.g.RecurringCalls["ScheduleFromCharge"]
+	var unknown string
+	if err := r.f.app.Pool.QueryRow(`SELECT id FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND attention='schedule_unknown' AND status='cancelled'`, inv).Scan(&unknown); err != nil {
+		t.Fatalf("no schedule_unknown charge: %v", err)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id=$1 AND outcome='outcome_unknown'`, inv) != 1 {
+		t.Fatal("the call wasn't answered outcome_unknown")
+	}
+	var number string
+	if err := r.f.app.Pool.QueryRow(`SELECT number FROM core.invoices WHERE id=$1`, inv).Scan(&number); err != nil {
+		t.Fatal(err)
+	}
+	if !mailWith(r.f.smtp.to(attyEmail), "Check LawPay for the autopay of invoice "+number) {
+		t.Fatal("the attorney wasn't asked to check LawPay")
+	}
+	r.poll(t)
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	if r.g.RecurringCalls["ScheduleFromCharge"] != sent || len(r.g.RecurringIDs()) != 1 ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled'`, inv) != 0 {
+		t.Fatalf("the invoice was scheduled again while LawPay may hold its charge: %v", r.g.RecurringCalls)
+	}
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+r.autopayID+"/charges/"+unknown+"/checked", nil)
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND attention=''`, unknown) != 1 ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled' AND amount_cents=74900`, inv) != 1 ||
+		len(r.g.RecurringIDs()) != 2 {
+		t.Fatalf("after the check: LawPay holds %d", len(r.g.RecurringIDs()))
+	}
+}
+
+// TestAutopayLawPayRetryAfterAFailureIsRecorded: a charge LawPay reports failed may be
+// collected by LawPay's own later attempt. The timed read keeps reading it, records the
+// money once as a trust deposit, and marks the charge paid.
+func TestAutopayLawPayRetryAfterAFailureIsRecorded(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	charge, sid, _, _ := r.charge(t, inv)
+	r.g.OccurrenceOutcomes(sid, fake.Decline)
+	r.reach(t, due)
+	r.poll(t)
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='failed'`, charge) != 1 {
+		t.Fatal("charge not failed")
+	}
+	occ, err := r.g.ListOccurrences(context.Background(), sid)
+	if err != nil || len(occ) != 1 {
+		t.Fatalf("occurrences: %+v %v", occ, err)
+	}
+	if !r.g.SettleOccurrence(occ[0].ID, fake.Paid) {
+		t.Fatal("LawPay's retry didn't run")
+	}
+	r.poll(t)
+	r.poll(t)
+	var tx string
+	if err := r.f.app.Pool.QueryRow(`SELECT lawpay_transaction_id FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid' AND payment_id <> ''`, charge).Scan(&tx); err != nil {
+		t.Fatalf("the retried charge wasn't recorded: %v", err)
+	}
+	if r.f.count(`SELECT count(*) FROM core.payments WHERE reference_number=$1 AND source='lawpay' AND status='completed' AND destination='trust' AND amount_cents=75000`, tx) != 1 {
+		t.Fatal("the retried charge's money wasn't recorded once")
+	}
+}
+
+// TestAutopayDepositGoesToTheSourceTrustAccount: the firm changes the Togavsu trust
+// account in the LawPay settings between enrollment and the charge. The deposit still goes
+// to the trust account the client's source payment went to.
+func TestAutopayDepositGoesToTheSourceTrustAccount(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	charge, _, _, _ := r.charge(t, inv)
+	other := str(t, r.f.admin.must(http.StatusCreated, "POST", "/api/v1/trust-accounts", map[string]any{"bank": "Synthetic Bank", "name": "Second IOLTA", "iolta": true, "last_four": "5353"}).json, "id")
+	r.f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.core_trust_account", map[string]any{"value": other})
+	r.reach(t, due)
+	r.poll(t)
+	var payment string
+	if err := r.f.app.Pool.QueryRow(`SELECT payment_id FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid'`, charge).Scan(&payment); err != nil {
+		t.Fatal(err)
+	}
+	if r.f.count(`SELECT count(*) FROM core.trust_ledger WHERE id=(SELECT trust_entry_id FROM core.payments WHERE id=$1) AND trust_account_id=$2`, payment, r.f.account) != 1 {
+		t.Fatal("the deposit didn't go to the source payment's trust account")
+	}
+}
+
+// TestAutopayApplicationFinishesAfterACrash: a paid charge whose deposit was recorded but
+// whose application to the invoice never ran (apply_pending still set) is applied by the
+// next timed read, once; a second flag on an applied charge applies nothing more.
+func TestAutopayApplicationFinishesAfterACrash(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	charge, _, _, _ := r.charge(t, inv)
+	r.reach(t, due)
+	r.poll(t) // the setting is off, so the deposit isn't applied
+	if _, err := r.f.app.Pool.Exec(`UPDATE core.invoice_autopay_charges SET apply_pending = true WHERE id=$1 AND status='paid'`, charge); err != nil {
+		t.Fatal(err)
+	}
+	balance := func() int64 {
+		var b int64
+		if err := r.f.app.Pool.QueryRow(`SELECT balance_due_cents FROM core.invoices WHERE id=$1`, inv).Scan(&b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if balance() != 75000 {
+		t.Fatal("applied before the read")
+	}
+	r.poll(t)
+	sys := string(domain.SystemUserID)
+	applied := `SELECT count(*) FROM core.audit_log WHERE entity='invoice_autopay_charge' AND entity_id=$1 AND field='applied_payment_id' AND actor_id=$2`
+	if balance() != 0 || r.f.count(applied, charge, sys) != 1 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND apply_pending`, charge) != 0 {
+		t.Fatalf("after the read: balance %d", balance())
+	}
+	if _, err := r.f.app.Pool.Exec(`UPDATE core.invoice_autopay_charges SET apply_pending = true WHERE id=$1`, charge); err != nil {
+		t.Fatal(err)
+	}
+	r.poll(t)
+	if r.f.count(applied, charge, sys) != 1 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND apply_pending`, charge) != 0 {
+		t.Fatal("an applied charge was applied again")
+	}
+}
+
+// TestAutopayMissedChargeEmailKeepsTheWall: a LawPay autopay charge that can't be
+// recorded emails the missed-charge alert. On a walled matter the attorney on the wall
+// gets the details; the admin outside the wall and the extra address get only the
+// walled note.
+func TestAutopayMissedChargeEmailKeepsTheWall(t *testing.T) {
+	r := newAutopayRig(t)
+	f := r.f
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.missed_charge_email_extra", map[string]any{"value": "books@outside.example"})
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	charge, _, _, _ := r.charge(t, inv)
+	if err := f.app.Practice.SetWall(context.Background(), domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	// The source payment's trust account is closed, so the deposit can't be recorded.
+	other := str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/trust-accounts", map[string]any{"bank": "Synthetic Bank", "name": "Second IOLTA", "iolta": true, "last_four": "5353"}).json, "id")
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.core_trust_account", map[string]any{"value": other})
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/trust-accounts/"+f.account, map[string]any{"active": false})
+	r.reach(t, due)
+	_ = f.app.Billing.PollAutopay(context.Background())
+	if f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid'`, charge) != 0 {
+		t.Fatal("the charge was recorded")
+	}
+	if !mailWith(f.smtp.to(attyEmail), "LawPay charge could not be recorded") {
+		t.Fatal("the attorney on the wall got no missed-charge email")
+	}
+	for _, to := range []string{adminEmail, "books@outside.example"} {
+		got := f.smtp.to(to)
+		if !mailWith(got, "The matter is walled, so this email doesn't name it") {
+			t.Fatalf("%s got no walled note", to)
+		}
+		for _, leak := range []string{"Placeholder", "could not be recorded", "Sample"} {
+			if mailWith(got, leak) {
+				t.Fatalf("%s outside the wall was told %q", to, leak)
+			}
+		}
+	}
+}

@@ -18,11 +18,22 @@ func (s *Service) sendMissedChargeEmail(ctx context.Context, contact, matter dom
 	}
 }
 
+// walledMissedText is the missed-charge email for a recipient outside a walled matter's
+// wall: no matter, client, amount or transaction.
+const walledMissedText = "LawPay approved a charge at %s that Togavsu could not record. The matter is walled, so this email doesn't name it. Ask someone on the matter's wall to compare the LawPay console with Togavsu before anything is recorded by hand."
+
 func (s *Service) missedChargeEmail(ctx context.Context, contact, matter domain.ID, amount domain.Cents, account, transaction string) error {
 	return s.missedChargeEmailReference(ctx, contact, matter, "", amount, account, transaction)
 }
 
 func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matter domain.ID, reference string, amount domain.Cents, account, transaction string) error {
+	return s.missedChargeEmailTo(ctx, contact, matter, reference, amount, account, transaction, nil)
+}
+
+// missedChargeEmailTo sends the missed-charge email. With inside set, an admin or
+// responsible attorney gets the details only when inside(user) says so, and the extra
+// addresses only when inside("") does; the rest get walledMissedText instead, which names no matter, client or transaction.
+func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domain.ID, reference string, amount domain.Cents, account, transaction string, inside func(domain.ID) bool) error {
 	if s.d.Mail == nil || s.lawpay.Users == nil {
 		return domain.Conflict("system mail or recipients unavailable")
 	}
@@ -46,27 +57,39 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 	if err != nil {
 		return err
 	}
-	var to []string
+	var to, outside []string
 	seen := map[string]bool{}
-	add := func(addr string) {
+	add := func(addr string, in bool) {
 		addr = strings.TrimSpace(addr)
 		key := strings.ToLower(addr)
 		if addr != "" && !seen[key] {
 			seen[key] = true
-			to = append(to, addr)
+			if in {
+				to = append(to, addr)
+			} else {
+				outside = append(outside, addr)
+			}
 		}
 	}
 	for _, u := range users {
 		roles, _ := domain.ParseRoles(u.Roles)
 		if (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) || u.ID == m.ResponsibleAttorneyID {
-			add(u.Email)
+			add(u.Email, inside == nil || inside(u.ID))
 		}
 	}
 	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
-		add(addr)
+		add(addr, inside == nil || inside(""))
+	}
+	if len(to)+len(outside) == 0 {
+		return domain.Conflict("missed-charge recipients unavailable")
+	}
+	if len(outside) > 0 {
+		if err := s.d.Mail.Send(ctx, Message{To: outside, Subject: "A LawPay charge needs attention", Text: fmt.Sprintf(walledMissedText, s.setting(ctx, "firm.name"))}); err != nil {
+			return err
+		}
 	}
 	if len(to) == 0 {
-		return domain.Conflict("missed-charge recipients unavailable")
+		return nil
 	}
 	subject, description := "LawPay charge could not be recorded", "LawPay approved this charge, but Togavsu or a module could not record it, and nothing retries it. Before you record anything by hand, compare the transaction in the LawPay console with this client's payments in Togavsu, so the money isn't entered twice."
 	if strings.Contains(account, "No-Go refund") {
