@@ -1,0 +1,250 @@
+#!/usr/bin/env node
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const source = fs.readFileSync(path.join(__dirname, "autosave.go"), "utf8");
+const queue = source.split("const OfflineQueueJS = `")[1].split("`\n\n// RepeatingJS")[0];
+const htmx = fs.readFileSync(path.join(__dirname, "../../../web/static/thirdparty/htmx-2.0.11.min.js"), "utf8");
+
+// HTMX supplies the debounce, request admission, form serialization and headers.
+// The test DOM only supplies the browser primitives used by this fixture.
+class BrowserEvent {
+  constructor(type, init = {}) { Object.assign(this, { type }, init); }
+  preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+}
+
+class EventTarget {
+  listeners = new Map();
+  addEventListener(type, listener, { once } = {}) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Map());
+    this.listeners.get(type).set(listener, once);
+  }
+  removeEventListener(type, listener) { this.listeners.get(type)?.delete(listener); }
+  dispatchEvent(event) {
+    event.target ??= this;
+    const listeners = this.listeners.get(event.type);
+    for (const [listener, once] of listeners ?? []) {
+      if (once) listeners.delete(listener);
+      listener.call(this, event);
+    }
+    this["on" + event.type]?.(event);
+    if (event.bubbles) this.parentNode?.dispatchEvent(event);
+    return !event.defaultPrevented;
+  }
+}
+
+class Element extends EventTarget {
+  childNodes = [];
+  classList = { add() {}, remove() {} };
+  attrs = new Map();
+  constructor(tag, attrs = {}) {
+    super();
+    this.tagName = tag.toUpperCase();
+    for (const [name, value] of Object.entries(attrs)) this.setAttribute(name, value);
+  }
+  get parentElement() { return this.parentNode instanceof Element ? this.parentNode : null; }
+  get attributes() { return Array.from(this.attrs, ([name, value]) => ({ name, value })); }
+  get id() { return this.getAttribute("id") || ""; }
+  set id(value) { this.setAttribute("id", value); }
+  get name() { return this.getAttribute("name") || ""; }
+  get type() { return this.getAttribute("type"); }
+  getAttribute(name) { return this.attrs.get(name) ?? null; }
+  hasAttribute(name) { return this.attrs.has(name); }
+  setAttribute(name, value) { this.attrs.set(name, value); }
+  removeAttribute(name) { this.attrs.delete(name); }
+  appendChild(child) { child.parentNode = this; this.childNodes.push(child); }
+  remove() {
+    const siblings = this.parentNode.childNodes;
+    siblings.splice(siblings.indexOf(this), 1);
+    this.parentNode = null;
+  }
+  getRootNode() { return this.parentNode?.getRootNode() ?? this; }
+  isSameNode(other) { return this === other; }
+  matches(selectors) {
+    return selectors.split(",").some((selector) => {
+      selector = selector.trim();
+      if (selector.startsWith("#")) return this.id === selector.slice(1);
+      const match = /^([a-z]*)?(?:\[([\w-]+)(?:=['"]?([\w-]+)['"]?)?\])?$/.exec(selector);
+      if (!match) return false;
+      const [, tag, attr, value] = match;
+      return (!tag || this.tagName === tag.toUpperCase()) &&
+        (!attr || this.hasAttribute(attr) && (value === undefined || this.getAttribute(attr) === value));
+    });
+  }
+  closest(selectors) { return this.matches(selectors) ? this : this.parentElement?.closest(selectors) ?? null; }
+  querySelectorAll(selectors) {
+    return this.childNodes.flatMap((node) => [
+      ...(node.matches(selectors) ? [node] : []), ...node.querySelectorAll(selectors),
+    ]);
+  }
+  querySelector(selectors) { return this.querySelectorAll(selectors)[0] ?? null; }
+}
+
+class Document extends EventTarget {
+  createElement(tag) { return new Element(tag); }
+  getRootNode() { return this; }
+}
+class HTMLFormElement extends Element {
+  get elements() { return this.querySelectorAll("input"); }
+}
+class FormData {
+  values = new Map();
+  constructor(form) {
+    for (const control of form?.elements ?? []) this.append(control.name, control.value);
+  }
+  append(key, value) {
+    if (!this.values.has(key)) this.values.set(key, []);
+    this.values.get(key).push(value);
+  }
+  has(key) { return this.values.has(key); }
+  getAll(key) { return this.values.get(key) ?? []; }
+  delete(key) { this.values.delete(key); }
+  keys() { return this.values.keys(); }
+  forEach(callback) {
+    for (const [key, values] of this.values) for (const value of values) callback(value, key);
+  }
+}
+
+async function main() {
+  const window = new EventTarget();
+  const document = Object.assign(new Document(), {
+    baseURI: "https://forms.example.test/page", readyState: "loading",
+    body: new Element("body"),
+    querySelectorAll(selectors) {
+      return this.body.querySelectorAll(selectors);
+    },
+  });
+  document.body.parentNode = document;
+  const location = new URL(document.baseURI);
+  const form = new HTMLFormElement("form", {
+    "data-autosave": "1",
+    "data-autosave-id": "response-a:screen-1",
+    "hx-post": "/save",
+    "hx-trigger": "change delay:400ms, input delay:400ms",
+    "hx-include": "this",
+    "hx-swap": "none",
+    "hx-headers": '{"x-CsRf-ToKeN":"header-only"}',
+  });
+  const name = Object.assign(new Element("input", { name: "name" }), { value: "first" });
+  const masked = Object.assign(new Element("input", { name: "masked", "data-autosave-masked": "1" }), { value: "" });
+  form.appendChild(name);
+  form.appendChild(masked);
+  document.body.appendChild(form);
+
+  const sent = [];
+  let live;
+  class XMLHttpRequest extends EventTarget {
+    headers = {};
+    upload = new EventTarget();
+    open() { this.readyState = 1; }
+    setRequestHeader(key, value) { this.headers[key.toLowerCase()] = value; }
+    getResponseHeader() { return null; }
+    overrideMimeType() {}
+    send(body) {
+      sent.push({ body, csrf: this.headers["x-csrf-token"] });
+      assert.equal(live, undefined);
+      live = this;
+    }
+    abort() { this.readyState = 0; }
+    succeed() {
+      live = undefined;
+      this.readyState = 4;
+      this.status = 204;
+      this.dispatchEvent(new BrowserEvent("load"));
+      this.dispatchEvent(new BrowserEvent("loadend"));
+    }
+  }
+  const values = new Map();
+  let rejectStorage = false;
+  const localStorage = {
+    get length() { return values.size; },
+    key(index) { return Array.from(values.keys())[index]; },
+    getItem(key) { return values.get(key) ?? null; },
+    setItem(key, value) {
+      if (rejectStorage) throw new Error("QuotaExceededError");
+      values.set(key, value);
+    },
+    removeItem(key) { values.delete(key); },
+  };
+  const timers = new Set();
+  window.setTimeout = (fn) => { timers.add(fn); return fn; };
+  const globals = {
+    window, document, location, localStorage, Element, Document, HTMLFormElement,
+    HTMLInputElement: Element, HTMLSelectElement: class {}, HTMLAnchorElement: class {},
+    DocumentFragment: class {}, ShadowRoot: class {}, File: class {},
+    XPathEvaluator: class { createExpression() { return { evaluate: () => ({ iterateNext: () => null }) }; } },
+    navigator: { onLine: true }, XMLHttpRequest, FormData, URL, URLSearchParams,
+    Event: BrowserEvent, CustomEvent: BrowserEvent,
+    clearTimeout: (fn) => timers.delete(fn),
+    fetch: async (url, { body, headers }) => {
+      assert.equal(live, undefined, "replay waits for the live HTMX request");
+      sent.push({ body, csrf: headers["X-CSRF-Token"] });
+      return { ok: true };
+    },
+    console: { ...console, error(message) {
+      if (!/^htmx:(afterRequest|sendAbort),/.test(message)) console.error(message);
+    } },
+  };
+  vm.createContext(globals);
+  vm.runInContext(htmx, globals);
+  window.htmx = globals.htmx;
+  vm.runInContext(queue, globals);
+  window.htmx.process(form);
+
+  async function debounce(type, input) {
+    input.dispatchEvent(new BrowserEvent(type, { bubbles: true, cancelable: true }));
+    assert.equal(timers.size, 1, "HTMX scheduled a debounce");
+    for (const run of timers) { timers.delete(run); run(); }
+    await new Promise(setImmediate);
+  }
+  await debounce("input", name);
+  assert.ok(live, "first debounced edit began a live HTMX request");
+  masked.value = "__clear__";
+  await debounce("change", masked);
+  masked.value = "";
+  name.value = "last";
+  await debounce("input", name);
+
+  assert.deepEqual(sent, [{ body: "name=first", csrf: "header-only" }]);
+  const drafts = Array.from(values.entries())
+    .filter(([key]) => key.startsWith("togavsu-forms:entry:"))
+    .map(([, value]) => JSON.parse(value))
+    .filter((entry) => entry.body);
+  assert.deepEqual(drafts.map(({ body }) => body), ["name=first&masked=__clear__", "name=last"]);
+  assert.equal(form.getAttribute("hx-sync"), null);
+  live.succeed();
+  await window.TogavsuFormsOffline.flush();
+  assert.deepEqual(sent, [
+    { body: "name=first", csrf: "header-only" },
+    { body: "name=first&masked=__clear__", csrf: "header-only" },
+    { body: "name=last", csrf: "header-only" },
+  ]);
+
+  globals.navigator.onLine = false;
+  rejectStorage = true;
+  name.value = "quota edit";
+  await debounce("input", name);
+  const alert = form.querySelector("[data-autosave-storage-error]");
+  assert.match(alert.textContent, /^Save failed\./);
+  assert.equal(alert.getAttribute("role"), "alert");
+  globals.navigator.onLine = true;
+  rejectStorage = false;
+  await window.TogavsuFormsOffline.flush();
+  assert.deepEqual(sent.at(-1), { body: "name=quota%20edit", csrf: "header-only" });
+  assert.equal(form.querySelector("[data-autosave-storage-error]"), null);
+}
+
+let completed = false;
+process.on("beforeExit", () => {
+  if (!completed) {
+    console.error("Bundled HTMX autosave check did not finish");
+    process.exitCode = 1;
+  }
+});
+main().then(() => { completed = true; }).catch((error) => {
+  completed = true;
+  console.error(error);
+  process.exitCode = 1;
+});

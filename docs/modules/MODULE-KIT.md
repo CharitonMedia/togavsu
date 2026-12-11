@@ -634,30 +634,36 @@ How the pieces behave:
   URL-encoded HTMX post forms. Multipart uploads use their regular submission.
   `AutosaveHandlerForm` answers CORS for `Origin: null`.
 - Each storage key has one queue. Saves go out one at a time across tabs,
-  oldest first, including legacy drafts and JSON patches. A live HTMX save
-  sends immediately when the queue is empty and no save is in flight. Its body
-  stays in memory while it sends. Failed, offline, and waiting saves are queued
-  in `localStorage`. A pending request holds up sending for that key while the
-  page can still capture new drafts. Each entry leaves the queue after its
-  success or a permanent rejection. An earlier masked clear still runs before
-  a later edit, including a checked “I don't know” in a repeating row.
-- Replay uses the current token from the matching form, or the current
-  `TOGAVSU_PUBLIC_CSRF` token when available, with the draft's token as a fallback.
-  Set `AutosaveID` to a stable response and screen value to match the form on
-  replay. The renderer writes it as `data-autosave-id`. Custom forms can use that
-  attribute or a response ID from `data-response-id` or a posted `response_id`,
-  with `data-form-id` or the DOM `id` to identify the screen.
+  oldest first. Each debounced edit captures its form body even while a request
+  is pending. A live HTMX save sends when the queue is empty and keeps its body
+  in memory while it sends. Failed, offline, and waiting saves are queued in
+  `localStorage`. This includes each JSON patch and each masked clear, including
+  a checked “I don't know” in a repeating row. Loading the queue drops drafts
+  stored in the old format before this change and logs how many it dropped.
+- Replay keeps the saved CSRF token, including one sent only through
+  `hx-headers`. It can use the current form token or `TOGAVSU_PUBLIC_CSRF` when
+  exactly one form matches the save URL, response and screen. Set
+  `AutosaveID` to a stable response and screen value. The renderer writes it as
+  `data-autosave-id`. Custom forms can use that attribute or identify the response
+  through `data-response-id` or a posted `response_id` and the screen through
+  `data-form-id` or the DOM `id`.
 - Network failures, server errors, and HTTP 408, 425, and 429 keep the draft at
   the front for retry. Other 4xx responses move it to the held-drafts list and
   fire `htmx:responseError` on the matching form when present. Read held drafts
   with `await TogavsuFormsOffline.heldDrafts()`. They keep their original data and
-  the HTTP status as `heldStatus`.
+  the HTTP status as `heldStatus`. `AutosaveHandlerForm` returns 400 for an
+  invalid body and 503 for a save callback error. Return or wrap
+  `forms.ErrAutosaveRejected` for a permanent rejection with status 422.
 - Web Locks coordinate the replay turn across tabs, with IndexedDB available
   as a fallback. When both are unavailable, each tab still sends one at a time
-  and different tabs can overlap. If storage rejects a queued save, the tab
-  keeps it in memory. If storage prevents the queue from reading or removing
-  an older draft, sending resumes when storage recovers. Legacy saves can
-  replay even when storage has no room to add entry IDs.
+  and different tabs can overlap. If storage is too full for a draft, the tab
+  keeps its body in memory. With Web Locks or IndexedDB, it shares a small
+  placeholder that later saves wait behind and other tabs can clear when the
+  tab closes. If the tab cannot share a placeholder, later saves from that tab
+  still wait. The form shows a save failure and gets `htmx:responseError` with
+  status 507. A draft held in memory is available while its tab stays open. If
+  storage prevents the queue from reading or removing an older draft, sending
+  resumes when storage recovers and the queue runs again.
 - Set `window.TOGAVSU_FORMS_QUEUE_KEY` before loading `OfflineQueueJS` to scope the
   queue by module or response. For example, use `intake:response:<response-id>` on
   every page that queues or replays saves for that response. The default is

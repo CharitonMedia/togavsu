@@ -32,9 +32,33 @@ function storageWithIndexedDB() {
   const storage = sharedStorage();
   delete storage.locks;
   const databases = new Map();
+  const owners = new Map();
+  storage.closeOwners = () => {
+    for (const owner of owners.values()) owner.close();
+  };
   storage.indexedDB = {
+    deleteDatabase(name) {
+      assert.ok(name.includes(":owner:"));
+      const req = {};
+      const closed = owners.get(name)?.closed ?? Promise.resolve();
+      closed.then(() => setImmediate(() => req.onsuccess?.()));
+      return req;
+    },
     open(name) {
       const request = {};
+      if (name.includes(":owner:")) {
+        const closed = deferred();
+        request.result = {
+          closed: closed.promise,
+          close() {
+            owners.delete(name);
+            closed.resolve();
+          },
+        };
+        owners.set(name, request.result);
+        setImmediate(() => request.onsuccess());
+        return request;
+      }
       setImmediate(() => {
         const stores = new Map();
         if (!databases.has(name)) {
@@ -80,18 +104,33 @@ function storageWithIndexedDB() {
 
 function browser(opaque, storage = sharedStorage()) {
   const listeners = {};
+  const notifyStorage = (key) => {
+    for (const listener of storage.tabs || []) {
+      if (listener !== listeners) setImmediate(() => listener.storage({ key }));
+    }
+  };
   const localStorage = {
     get length() { return storage.values.size; },
     key(index) { return Array.from(storage.values.keys())[index] ?? null; },
     getItem(key) { if (opaque) throw new Error("SecurityError"); storage.read?.(key); return storage.values.get(key) ?? null; },
-    setItem(key, value) { if (opaque) throw new Error("SecurityError"); storage.write?.(key, value); storage.values.set(key, value); },
-    removeItem(key) { storage.remove?.(key); storage.values.delete(key); },
+    setItem(key, value) {
+      if (opaque) throw new Error("SecurityError");
+      storage.write?.(key, value);
+      if (storage.values.get(key) === value) return;
+      storage.values.set(key, value);
+      notifyStorage(key);
+    },
+    removeItem(key) {
+      storage.remove?.(key);
+      if (storage.values.delete(key)) notifyStorage(key);
+    },
   };
   const on = (type, fn) => { listeners[type] = fn; };
   const events = [];
+  const warnings = [];
   const forms = [];
   const window = {
-    addEventListener: on, indexedDB: storage.indexedDB,
+    addEventListener: on, indexedDB: storage.indexedDB, TOGAVSU_PUBLIC_CSRF: storage.pageToken,
     htmx: { trigger: (elt, type, detail) => events.push({ elt, type, detail }) },
   };
   const document = {
@@ -105,7 +144,7 @@ function browser(opaque, storage = sharedStorage()) {
   const liveCalls = [];
   let fetchImpl = async () => ({ ok: true });
   const navigator = { onLine: true, locks: storage.locks };
-  vm.runInNewContext(js, { window, document, localStorage, navigator, URL, URLSearchParams, Event,
+  vm.runInNewContext(js, { window, document, console: { warn: (message) => warnings.push(message) }, localStorage, navigator, URL, URLSearchParams, Event,
     Date: { now: storage.now || Date.now },
     fetch(url, options) {
       calls.push(options.body);
@@ -113,8 +152,9 @@ function browser(opaque, storage = sharedStorage()) {
     },
   });
   const api = window.TogavsuFormsOffline;
+  storage.tabs?.push(listeners);
   return {
-    api, storage, listeners, calls, liveCalls, navigator, events,
+    api, storage, listeners, calls, liveCalls, navigator, events, warnings,
     form(attrs, controls = {}) {
       return {
         tagName: "FORM",
@@ -128,9 +168,9 @@ function browser(opaque, storage = sharedStorage()) {
       forms.push(elt);
       return elt;
     },
-    configureRequest(attrs, parameters, controls) {
+    configureRequest(attrs, parameters, controls, headers = {}) {
       const elt = this.form(attrs, controls);
-      const requestConfig = { elt, parameters, headers: {} };
+      const requestConfig = { elt, parameters, headers };
       listeners["htmx:configRequest"]({ detail: requestConfig });
       return requestConfig;
     },
@@ -161,13 +201,14 @@ function browser(opaque, storage = sharedStorage()) {
       finally { navigator.onLine = true; }
     },
     fetch(fn) { fetchImpl = fn; },
-    queue() {
-      const items = JSON.parse(storage.values.get(api.key) || "[]");
+    records() {
+      const items = [];
       for (const [key, value] of storage.values) {
         if (key.startsWith(`togavsu-forms:entry:${JSON.stringify(api.key)}:`) && value !== "null") items.push(JSON.parse(value));
       }
-      return items.filter(({ heldStatus }) => !heldStatus).sort((a, b) => a.at - b.at);
+      return items.sort((a, b) => a.at - b.at);
     },
+    queue() { return this.records().filter(({ body, heldStatus }) => body !== undefined && !heldStatus); },
     seed(items) { storage.values.set(api.key, JSON.stringify(items)); },
   };
 }
@@ -554,22 +595,26 @@ async function liveJoinsFailedReplay() {
   assert.deepEqual(earlier.queue(), []);
 }
 
-async function rejectedLegacyDoesNotBlockLiveSave() {
-  const b = browser(false);
-  const legacy = { url: "/save", body: "response_id=old&csrf=expired", at: 1 };
-  const invalid = { url: "https://[", body: "name=Invalid", at: 2 };
-  b.seed([legacy, invalid]);
-  b.fetch(async () => ({ ok: false, status: 403 }));
-  await b.api.flush();
+async function dropsOldFormatBeforeSaving() {
+  const storage = sharedStorage();
+  const b = browser(false, storage);
+  b.seed([{ url: "/save", body: "name=Old", at: 1 }]);
+  // The old array used the last available space.
+  storage.write = () => {
+    if (storage.values.has(b.api.key)) throw new Error("QuotaExceededError");
+  };
+  b.navigator.onLine = false;
+  await b.listeners.DOMContentLoaded();
+  assert.equal(storage.values.has(b.api.key), false);
+  assert.deepEqual(b.warnings, ["Dropped 1 old-format autosave drafts."]);
+  b.navigator.onLine = true;
   const form = { "hx-post": "/save", "data-autosave": "1" };
-  await b.sendRequest(b.configureRequest(form, { response_id: "new", name: "Avery" }));
-  assert.deepEqual(b.liveCalls, ["response_id=new&name=Avery&csrf=csrf"]);
-  assert.deepEqual(b.calls, [legacy.body]);
-  assert.deepEqual(b.queue(), []);
-  const held = await browser(false, b.storage).api.heldDrafts();
-  assert.deepEqual(Array.from(held, ({ body, heldStatus }) => [body, heldStatus]), [
-    [legacy.body, 403], [invalid.body, 400],
-  ]);
+  await b.sendRequest(b.configureRequest(form, { name: "Avery" }));
+  await b.api.flush();
+  assert.deepEqual(b.liveCalls, ["name=Avery&csrf=csrf"]);
+  assert.deepEqual(b.calls, []);
+  assert.deepEqual(b.warnings, ["Dropped 1 old-format autosave drafts."]);
+  assert.equal((await b.api.heldDrafts()).length, 0);
 }
 
 async function staleCSRFAndHeldDrafts(opaque) {
@@ -603,6 +648,196 @@ async function staleCSRFAndHeldDrafts(opaque) {
   assert.equal(b.calls.length, 2, "held drafts do not retry");
   if (!opaque) assert.deepEqual(reopened.calls, []);
   assert.deepEqual(reopened.queue(), []);
+}
+
+async function onlyMatchingFormRefreshesToken() {
+  for (const [draftID, shown, expected] of [
+    [undefined, [{ "data-response-id": "b" }], "saved"],
+    [["a", "screen-1"], [{ "data-response-id": "a", "data-form-id": "screen-2" }], "saved"],
+    ["a:screen-1", [{ "data-autosave-id": "b:screen-1" }], "saved"],
+    ["a:screen-1", [{ "data-autosave-id": "a:screen-1" }, { "data-autosave-id": "a:screen-1" }], "saved"],
+    [["a", "screen-1"], [{ "data-response-id": "a", "data-form-id": "screen-1" }], "shown-token"],
+  ]) {
+    const storage = sharedStorage();
+    storage.pageToken = "page-token";
+    const b = browser(false, storage);
+    for (const attrs of shown) {
+      b.showForm({ "hx-post": "/save", "data-autosave": "1", ...attrs }, {
+        "input[name=csrf]": { value: "shown-token" },
+      });
+    }
+    await b.api.enqueue("/save", "response_id=a&csrf=saved", { "X-CSRF-Token": "saved" }, draftID);
+    const tokens = [];
+    b.fetch(async (url, { body, headers }) => {
+      tokens.push([new URLSearchParams(body).get("csrf"), headers["X-CSRF-Token"]]);
+      return { ok: true };
+    });
+    await b.api.flush();
+    assert.deepEqual(tokens, [[expected, expected]]);
+  }
+}
+
+async function recoveredIndexedDBStillWaitsForLiveSend() {
+  const storage = storageWithIndexedDB();
+  const open = storage.indexedDB.open;
+  let opens = 0;
+  storage.indexedDB.open = (name) => {
+    if (!name.endsWith(":replay") || opens++ > 0) return open(name);
+    const req = {};
+    setImmediate(() => req.onblocked());
+    return req;
+  };
+  const b = browser(false, storage);
+  const form = { "hx-post": "/save", "data-autosave": "1" };
+  const started = deferred();
+  const gate = deferred();
+  const old = b.sendRequest(b.configureRequest(form, { name: "Old" }), () => {
+    started.resolve();
+    return gate.promise;
+  });
+  await started.promise;
+  await b.sendRequest(b.configureRequest(form, { name: "New" }));
+  const replay = b.api.flush();
+  await new Promise(setImmediate);
+  try {
+    assert.deepEqual(b.calls, [], "recovering the shared lock must not bypass the tab's live request");
+  } finally { gate.resolve(204); }
+  await Promise.all([old, replay]);
+  assert.equal(opens, 2, "replay uses the recovered IndexedDB lock");
+  assert.deepEqual(b.liveCalls, ["name=Old&csrf=csrf"]);
+  assert.deepEqual(b.calls, ["name=New&csrf=csrf"]);
+}
+
+function limitStorage(storage, limit) {
+  storage.write = (key, value) => {
+    const used = Array.from(storage.values, ([name, text]) => name === key ? 0 : name.length + text.length);
+    if (used.reduce((a, b) => a + b, 0) + key.length + value.length > limit) {
+      throw new Error("QuotaExceededError");
+    }
+  };
+}
+
+async function quotaKeepsOrderAcrossTabs(storage, reject) {
+  const first = browser(false, storage);
+  const second = browser(false, storage);
+  storage.tabs = [first.listeners, second.listeners];
+  limitStorage(storage, 640);
+  const big = "masked=" + "x".repeat(3000);
+  const small = "name=New";
+  const started = deferred();
+  const later = deferred();
+  const seen = [];
+  first.navigator.onLine = false;
+  await first.api.enqueue("/save", big);
+  await second.api.enqueue("/save", small);
+  const [marker, draft] = second.records();
+  assert.deepEqual(Object.keys(marker).sort(), ["at", "id"]);
+  assert.equal(draft.body, small);
+  second.fetch(async (url, { body }) => {
+    seen.push(body);
+    later.resolve();
+    return { ok: true };
+  });
+  await second.api.flush();
+  assert.deepEqual(seen, [], "a tab cannot send past a quota placeholder");
+
+  const gate = deferred();
+  first.fetch(async (url, { body }) => {
+    seen.push(body);
+    started.resolve();
+    await gate.promise;
+    first.navigator.onLine = false;
+    return reject ? { ok: false, status: 422 } : { ok: true };
+  });
+  first.navigator.onLine = true;
+  const replay = first.listeners.online();
+  await started.promise;
+  assert.deepEqual(seen, [big]);
+  gate.resolve();
+  await replay;
+  await later.promise;
+  await second.api.flush();
+  assert.deepEqual(seen, [big, small], "the later tab resumes after the placeholder clears");
+  assert.deepEqual(second.records(), []);
+  assert.equal((await first.api.heldDrafts()).length, reject ? 1 : 0);
+}
+
+async function quotaWithoutPlaceholderSignalsFailureAndWaits() {
+  const b = browser(false);
+  const form = { "hx-post": "/save", "data-autosave": "1" };
+  limitStorage(b.storage, 0);
+  await b.failedAutosave(form, { name: "Old" });
+  assert.deepEqual(b.records(), []);
+  assert.deepEqual(b.events.map(({ elt, type, detail }) => [elt.getAttribute("hx-post"), type, detail.xhr.status]), [
+    ["/save", "htmx:responseError", 507],
+  ]);
+  limitStorage(b.storage, 640);
+  b.fetch(async () => ({ ok: false, status: 503 }));
+  await b.sendRequest(b.configureRequest(form, { name: "New" }));
+  await b.api.flush();
+  assert.ok(b.calls.length > 0);
+  assert.ok(b.calls.every((body) => body === "name=Old&csrf=csrf"));
+  assert.deepEqual(b.liveCalls, []);
+  b.fetch(async () => ({ ok: true }));
+  await b.api.flush();
+  assert.deepEqual(b.calls.slice(-2), ["name=Old&csrf=csrf", "name=New&csrf=csrf"]);
+  assert.deepEqual(b.records(), []);
+}
+
+async function closedQuotaOwnerDoesNotBlockQueue() {
+  const storage = storageWithIndexedDB();
+  limitStorage(storage, 640);
+  const closed = browser(false, storage);
+  const b = browser(false, storage);
+  await closed.api.enqueue("/save", "masked=" + "x".repeat(3000));
+  await b.api.enqueue("/save", "field=New");
+  await b.api.flush();
+  assert.deepEqual(b.calls, []);
+  const sent = deferred();
+  b.fetch(async () => {
+    sent.resolve();
+    return { ok: true };
+  });
+  storage.closeOwners();
+  await sent.promise;
+  await b.api.flush();
+  assert.deepEqual(b.calls, ["field=New"]);
+  assert.deepEqual(b.records(), []);
+}
+
+async function quotaWithoutSharedLocksDoesNotStrandOtherTabs() {
+  const storage = { values: new Map() };
+  limitStorage(storage, 640);
+  const closed = browser(false, storage);
+  await closed.api.enqueue("/save", "masked=" + "x".repeat(3000));
+  assert.deepEqual(closed.records(), [], "a placeholder needs a way for another tab to release it");
+  assert.equal(closed.events[0].detail.xhr.status, 507);
+  const next = browser(false, storage);
+  await next.api.enqueue("/save", "field=New");
+  await next.api.flush();
+  assert.deepEqual(next.calls, ["field=New"]);
+}
+
+async function liveRejectionIsHeldWithoutRetry() {
+  const b = browser(false);
+  const form = { "hx-post": "/save", "data-autosave": "1" };
+  await b.sendRequest(b.configureRequest(form, { name: "Invalid" }), async () => 422);
+  await b.sendRequest(b.configureRequest(form, { name: "Valid" }));
+  await b.api.flush();
+  assert.deepEqual(b.liveCalls, ["name=Invalid&csrf=csrf", "name=Valid&csrf=csrf"]);
+  assert.deepEqual(b.calls, []);
+  const held = await browser(false, b.storage).api.heldDrafts();
+  assert.deepEqual(Array.from(held, ({ body, heldStatus }) => [body, heldStatus]), [["name=Invalid&csrf=csrf", 422]]);
+}
+
+async function invalidReplayDoesNotBlockNextDraft() {
+  const b = browser(false);
+  await b.api.enqueue("https://[", "field=Invalid");
+  await b.api.enqueue("/save", "field=Valid");
+  await b.api.flush();
+  assert.deepEqual(b.calls, ["field=Valid"]);
+  const held = await b.api.heldDrafts();
+  assert.deepEqual(Array.from(held, ({ body, heldStatus }) => [body, heldStatus]), [["field=Invalid", 400]]);
 }
 
 async function stalledReplayLetsOtherFormsQueue(storage, opaque = false) {
@@ -794,25 +1029,6 @@ async function maskedUnknownClearStaysPending() {
   }
 }
 
-async function legacyReplaysAtQuota() {
-  const storage = sharedStorage();
-  const b = browser(false, storage);
-  const entry = { url: "/save", body: "field=legacy", at: 1 };
-  b.seed([entry, entry, { ...entry, body: "field=last" }]);
-  let quotaErrors = 0;
-  storage.write = (key, value) => {
-    if (value.length > (storage.values.get(key) || "").length) {
-      quotaErrors++;
-      throw new Error("QuotaExceededError");
-    }
-  };
-  await b.api.flush();
-  assert.ok(quotaErrors > 0);
-  assert.deepEqual(b.calls, ["field=legacy", "field=legacy", "field=last"]);
-  assert.deepEqual(b.queue(), []);
-  await browser(false, storage).api.flush();
-}
-
 async function recoversAfterStorageFailure() {
   const storage = sharedStorage();
   storage.now = () => 1000;
@@ -877,21 +1093,31 @@ async function maskedRepeatingRowThroughHandler(url) {
   const form = { "hx-post": url, "data-autosave-id": "response-a" };
   const row = { __present: ["kids", "kids[0].masked"], "kids[0].__row": "one" };
   const post = (url, options) => fetch(url, { method: "POST", ...options });
-  b.fetch(post);
+  const replayStatuses = [];
+  b.fetch(async (url, options) => {
+    const res = await post(url, options);
+    replayStatuses.push(res.status);
+    return res;
+  });
   const clear = b.configureRequest(form, { ...row, "kids[0].masked": "__clear__" });
   await b.sendRequest(clear, async (body) => {
     const res = await post(url, { headers: { "Content-Type": "application/x-www-form-urlencoded" }, body });
-    assert.equal(res.status, 400);
+    assert.equal(res.status, 503);
     return res.status;
   });
+  await b.api.flush();
+  assert.deepEqual(replayStatuses, [503]);
   assert.deepEqual(b.queue().map(({ body }) => body), b.liveCalls);
+  assert.equal((await b.api.heldDrafts()).length, 0);
   const unknown = b.configureRequest(form, { ...row, "kids[0].masked.__unknown": ["0", "1"] });
   await b.sendRequest(unknown);
   await b.api.flush();
   assert.equal(b.liveCalls.length, 1, "the newer edit joined the queue");
-  assert.equal(b.calls.length, 2);
+  assert.deepEqual(replayStatuses, [503, 204, 204]);
+  assert.equal(b.calls.length, 3);
+  assert.equal(b.calls[1], b.calls[0]);
   assert.equal(new URLSearchParams(b.calls[0]).get("kids[0].masked"), "__clear__");
-  assert.equal(new URLSearchParams(b.calls[1]).getAll("kids[0].masked.__unknown").at(-1), "1");
+  assert.equal(new URLSearchParams(b.calls[2]).getAll("kids[0].masked.__unknown").at(-1), "1");
   assert.deepEqual(b.queue(), []);
   assert.equal((await b.api.heldDrafts()).length, 0);
 }
@@ -906,12 +1132,17 @@ async function main() {
   const fallback = { ...both, locks: { request: async () => { throw new Error("Web Locks unavailable"); } } };
   const review = await Promise.allSettled([
     retriesUncoveredFields(), sharedFormTemplate(), failedLockBackend(), liveJoinsFailedReplay(),
-    rejectedLegacyDoesNotBlockLiveSave(), liveBodyStaysInMemory(), customAutosaveMarkup(),
+    dropsOldFormatBeforeSaving(), liveBodyStaysInMemory(), customAutosaveMarkup(),
+    onlyMatchingFormRefreshesToken(), recoveredIndexedDBStillWaitsForLiveSend(),
+    liveRejectionIsHeldWithoutRetry(), invalidReplayDoesNotBlockNextDraft(),
+    quotaKeepsOrderAcrossTabs(sharedStorage(), false), quotaKeepsOrderAcrossTabs(storageWithIndexedDB(), true),
+    quotaWithoutPlaceholderSignalsFailureAndWaits(), closedQuotaOwnerDoesNotBlockQueue(),
+    quotaWithoutSharedLocksDoesNotStrandOtherTabs(),
     staleCSRFAndHeldDrafts(false), staleCSRFAndHeldDrafts(true),
     identifiedAndUnidentifiedReplayInOrder(false), identifiedAndUnidentifiedReplayInOrder(true),
     stalledReplayLetsOtherFormsQueue(sharedStorage()), stalledReplayLetsOtherFormsQueue(storageWithIndexedDB()),
     stalledReplayLetsOtherFormsQueue(sharedStorage(), true),
-    maskedUnknownClearStaysPending(), legacyReplaysAtQuota(), recoversAfterStorageFailure(), repeatingRowRemovalReplaysInOrder(),
+    maskedUnknownClearStaysPending(), recoversAfterStorageFailure(), repeatingRowRemovalReplaysInOrder(),
     liveAndReplayShareOrder(sharedStorage(), false), liveAndReplayShareOrder(sharedStorage(), true),
     liveAndReplayShareOrder(storageWithIndexedDB(), false), liveAndReplayShareOrder(storageWithIndexedDB(), true),
     liveAndReplayShareOrder(both, false, fallback),
@@ -922,37 +1153,7 @@ async function main() {
   await checks(true);
   await overlappingTabs(sharedStorage());
   await overlappingTabs(storageWithIndexedDB());
-  // Existing localStorage entries without IDs are upgraded before awaiting.
-  const legacy = browser(false);
-  legacy.seed([{ url: "/save", body: "field=legacy", headers: {}, at: 1 }]);
-  const gate = deferred();
-  const started = deferred();
-  legacy.fetch(() => { started.resolve(); return gate.promise; });
-  const pending = legacy.api.flush();
-  await started.promise;
-  assert.ok(legacy.queue()[0].id);
-  await legacy.api.enqueue("/save", "field=new");
-  gate.resolve({ ok: true });
-  await pending;
-  assert.deepEqual(legacy.queue().map((item) => item.body), ["field=new"]);
-  // Migration preserves each save regardless of form identity.
-  const dupes = browser(false);
-  dupes.seed([
-    { url: "/save", body: "response_id=a&field=first", at: 1 },
-    { url: "/save", body: "response_id=b&field=second", at: 2 },
-    { url: "/save", body: "field=old", formId: ["response-c", "screen"], at: 3 },
-    { url: "/other", body: "field=other", formId: ["response-c", "screen"], at: 4 },
-    { url: "/save", body: "field=last", formId: ["response-c", "screen"], at: 5 },
-    { url: "/save", body: "response_id=d&field=first", formId: ["", "screen"], at: 6 },
-    { url: "/save", body: "response_id=e&field=second", formId: ["", "screen"], at: 7 },
-  ]);
-  await dupes.api.flush();
-  assert.deepEqual(dupes.calls, [
-    "response_id=a&field=first", "response_id=b&field=second", "field=old", "field=other", "field=last",
-    "response_id=d&field=first", "response_id=e&field=second",
-  ]);
-  // JSON bodies can be partial patches, so each one stays queued and replays in order,
-  // in new queues and in legacy ones.
+  // JSON bodies can be partial patches, so each stays queued and replays in order.
   const json = { "Content-Type": "application/json" };
   const partial = browser(false);
   await partial.api.enqueue("/save", '{"field":"name","value":"Avery"}', json, "response-a");
@@ -975,14 +1176,6 @@ async function main() {
   await jsonRetry.api.flush();
   assert.deepEqual(jsonRetry.calls, [olderPatch, olderPatch, newerPatch]);
   assert.deepEqual(jsonRetry.queue(), []);
-  const legacyJSON = browser(false);
-  legacyJSON.seed([
-    { url: "/save", body: "p1", headers: json, at: 1 },
-    { url: "/save", body: "p2", headers: json, at: 1 },
-    { url: "/save", body: "p3", headers: json, at: 1 },
-  ]);
-  await legacyJSON.api.flush();
-  assert.deepEqual(legacyJSON.calls, ["p1", "p2", "p3"], "legacy entries keep array order within a timestamp");
   console.log("offline_queue_test.js: ok (shared replay and opaque-origin fallback)");
 }
 let completed = false;

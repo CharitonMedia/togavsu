@@ -1,8 +1,10 @@
 package forms
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -58,13 +60,26 @@ func TestAutosaveHandler(t *testing.T) {
 		t.Fatalf("echo = %#v", got)
 	}
 
-	hFail := AutosaveHandler(func(*http.Request, AutosavePatch) (Answers, error) {
-		return nil, errors.New("nope")
-	})
-	rec = httptest.NewRecorder()
-	hFail.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"field":"x","value":"1"}`)))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("fail code = %d", rec.Code)
+	for _, test := range []struct {
+		body string
+		err  error
+		want int
+	}{
+		{`{`, nil, http.StatusBadRequest},
+		{body, context.DeadlineExceeded, http.StatusServiceUnavailable},
+		{body, fmt.Errorf("invalid response: %w", ErrAutosaveRejected), http.StatusUnprocessableEntity},
+	} {
+		hFail := AutosaveHandler(func(*http.Request, AutosavePatch) (Answers, error) {
+			if test.err == nil {
+				t.Fatal("invalid body reached save callback")
+			}
+			return nil, test.err
+		})
+		rec = httptest.NewRecorder()
+		hFail.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(test.body)))
+		if rec.Code != test.want {
+			t.Fatalf("save error %v: status = %d, want %d", test.err, rec.Code, test.want)
+		}
 	}
 }
 
@@ -259,7 +274,7 @@ func TestFormsJSRegressions(t *testing.T) {
 	if !ok {
 		t.Fatal("no caller")
 	}
-	for _, script := range []string{"offline_queue_test.js", "repeating_reindex_test.js"} {
+	for _, script := range []string{"offline_queue_test.js", "autosave_htmx_test.js", "repeating_reindex_test.js"} {
 		t.Run(script, func(t *testing.T) {
 			out, err := exec.Command(node, filepath.Join(filepath.Dir(file), script)).CombinedOutput()
 			if err != nil {
@@ -272,7 +287,7 @@ func TestFormsJSRegressions(t *testing.T) {
 func TestOfflineReplayMaskedClearInRepeatingRow(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Fatal(err)
+		t.Skip("node not available for offline replay integration check")
 	}
 	form := Form{Tracks: []Track{{Screens: []Screen{{Fields: []Field{
 		{ID: "kids", Type: TypeRepeating, Fields: []Field{{ID: "masked", Type: TypeMasked}}},
@@ -291,8 +306,8 @@ func TestOfflineReplayMaskedClearInRepeatingRow(t *testing.T) {
 			return nil, errors.New("missing repeating row")
 		}
 		posted = append(posted, rows[0]["masked"])
-		if len(posted) == 1 {
-			return nil, errors.New("first save failed")
+		if len(posted) <= 2 {
+			return nil, context.DeadlineExceeded
 		}
 		if !patch.Offline {
 			return nil, errors.New("expected an offline replay")
@@ -310,9 +325,9 @@ func TestOfflineReplayMaskedClearInRepeatingRow(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(posted) != 3 || posted[0].Value != ClearMaskedValue ||
-		posted[1].Value != ClearMaskedValue || !posted[2].Unknown {
-		t.Fatalf("expected failed clear, replayed clear and checked unknown, got %+v", posted)
+	if len(posted) != 4 || posted[0].Value != ClearMaskedValue ||
+		posted[1].Value != ClearMaskedValue || posted[2].Value != ClearMaskedValue || !posted[3].Unknown {
+		t.Fatalf("expected two failed clears, replayed clear and checked unknown, got %+v", posted)
 	}
 	if len(persisted) != 2 || persisted[0].Value != "" || persisted[1].Value != "" {
 		t.Fatalf("expected the stored ciphertext to clear and stay cleared, got %+v", persisted)

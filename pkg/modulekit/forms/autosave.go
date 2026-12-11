@@ -2,6 +2,7 @@ package forms
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -36,17 +37,21 @@ const OfflineQueueJS = `(function(){
   var LOCK_PREFIX = "togavsu-forms:" + KEY + ":";
   var ENTRY_PREFIX = "togavsu-forms:entry:" + JSON.stringify(KEY) + ":";
   var POSITION_KEY = LOCK_PREFIX + "position";
-  var LIVE_KEY = LOCK_PREFIX + "live";
-  var LEGACY = Symbol();
-  var LEGACY_ORDER = Symbol();
   // Sandboxed pages without storage keep drafts in this tab.
   var mem = new Map();
+  var markers = new Set();
+  var storageFailures = new Map();
+  var pendingPositions = [];
+  var watchedOwners = new Set();
+  var resetSync = new WeakMap();
+  var owner;
+  var waitingFor;
+  var warnedLegacy;
   var shared = true;
   try { localStorage.getItem(KEY); }
   catch (e) { shared = false; }
   var sequence = 0;
   var lastAt = 0;
-  var liveAt = 0;
   var finished;
   var databases = {};
   var writing = Promise.resolve();
@@ -56,45 +61,56 @@ const OfflineQueueJS = `(function(){
   function queueId(){
     return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + "-" + sequence++;
   }
-  function legacyEntries(){
-    if (!shared) return [];
-    var raw = localStorage.getItem(KEY);
+  function discardLegacy(){
+    var raw;
+    try { raw = localStorage.getItem(KEY); }
+    catch (e) { return; }
+    if (raw === null) return;
+    try { localStorage.removeItem(KEY); }
+    catch (e) { /* Try again when storage is available. */ }
+    if (warnedLegacy) return;
     try {
-      var entries = JSON.parse(raw || "[]");
-      if (!Array.isArray(entries)) return [];
-      return entries.filter(function(item){ return item && typeof item === "object"; }).map(function(item, index){
-        var original = Object.assign({}, item);
-        delete original.id;
-        item[LEGACY] = JSON.stringify(original);
-        item[LEGACY_ORDER] = index - entries.length;
-        return item;
-      });
-    } catch (e) { return []; }
+      var entries = JSON.parse(raw);
+      if (Array.isArray(entries) && entries.length) {
+        warnedLegacy = true;
+        console.warn("Dropped " + entries.length + " old-format autosave drafts.");
+      }
+    } catch (e) { /* The old queue is unreadable. */ }
   }
   function load(){
-    var q = legacyEntries().concat(Array.from(mem.values()));
+    var entries = new Map(mem);
     if (shared) {
+      discardLegacy();
       for (var i=0;i<localStorage.length;i++){
         var key = localStorage.key(i);
         if (!key || !key.startsWith(ENTRY_PREFIX)) continue;
-        var raw = localStorage.getItem(key);
-        try {
-          var item = JSON.parse(raw);
-          if (item && item.id) q.push(item);
-        } catch (e) { /* Continue past an invalid entry. */ }
+        var id = key.slice(ENTRY_PREFIX.length);
+        if (entries.has(id)) continue;
+        var item = readEntry(key);
+        if (item && item.id === id && Number.isFinite(item.at)) entries.set(id, item);
       }
     }
-    return q.sort(function(a,b){
-      return (a.at || 0) - (b.at || 0) || (a[LEGACY_ORDER] || 0) - (b[LEGACY_ORDER] || 0) ||
-        (a.order || 0) - (b.order || 0) || String(a.id || "").localeCompare(String(b.id || ""));
+    return Array.from(entries.values()).sort(function(a,b){
+      return a.at - b.at || a.id.localeCompare(b.id);
     });
   }
-  function storeEntry(entry){
-    if (shared) {
-      try { localStorage.setItem(ENTRY_PREFIX + entry.id, JSON.stringify(entry)); return; }
-      catch (e) { /* Keep this save in the tab if the write fails. */ }
+  function readEntry(key){
+    var raw = localStorage.getItem(key);
+    try { return JSON.parse(raw); }
+    catch (e) { return null; }
+  }
+  function isMarker(item){
+    return item && Object.keys(item).length === 2 && /^(web|db)-[^:]+:[^:]+$/.test(item.id);
+  }
+  function forgetMarker(id){
+    if (markers.delete(id) && !markers.size) {
+      owner.close();
+      owner = null;
     }
-    mem.set(entry.id, entry);
+  }
+  function removeShared(key){
+    try { localStorage.removeItem(key); }
+    catch (e) { localStorage.setItem(key, "null"); }
   }
   function finishEntry(){
     if (!finished) return;
@@ -102,55 +118,40 @@ const OfflineQueueJS = `(function(){
     var status = finished.status;
     var form = finished.form;
     var held = status && Object.assign({}, item, {heldStatus:status});
-    if (mem.has(item.id)) {
-      if (status) mem.set(item.id, held);
-      else mem.delete(item.id);
-    } else if (item[LEGACY]) {
-      var entries = legacyEntries();
-      var i = entries.findIndex(function(old){
-        return !old.heldStatus && (item.id ? old.id === item.id : old[LEGACY] === item[LEGACY]);
-      });
-      if (i >= 0) {
-        if (status) entries[i] = held;
-        else entries.splice(i, 1);
-        localStorage.setItem(KEY, JSON.stringify(entries));
-      }
-    } else {
-      var key = ENTRY_PREFIX + item.id;
-      if (status) {
-        var current = localStorage.getItem(key);
-        if (current && current !== "null") localStorage.setItem(key, JSON.stringify(held));
-      }
-      else {
-        try { localStorage.removeItem(key); }
-        catch (e) { localStorage.setItem(key, "null"); }
-      }
+    var key = ENTRY_PREFIX + item.id;
+    var stored = false;
+    if (status && shared) {
+      try {
+        localStorage.setItem(key, JSON.stringify(held));
+        stored = true;
+      } catch (e) { /* Keep the rejected body in this tab. */ }
     }
+    if (!stored && (!mem.has(item.id) || markers.has(item.id))) removeShared(key);
+    forgetMarker(item.id);
+    if (status && !stored) mem.set(item.id, held);
+    else mem.delete(item.id);
+    clearStorageFailure(item);
+    var notify = finished.notify;
     finished = null;
-    if (status) Promise.resolve().then(function(){ notifyFailure(form, status); });
+    if (status && notify) Promise.resolve().then(function(){ notifyFailure(form, status); });
   }
-  function readQueue(migrate){
+  async function readQueue(){
     try {
       // A failed cleanup must be retried before sending anything newer.
       finishEntry();
-      if (migrate && shared) {
-        var legacy = legacyEntries();
-        var unstamped = legacy.filter(function(item){ return !item.id && !item.heldStatus; });
-        if (unstamped.length) {
-          unstamped.forEach(function(item){
-            item.id = queueId();
-            item.heldStatus = null;
-          });
-          try { localStorage.setItem(KEY, JSON.stringify(legacy)); }
-          catch (e) { /* At quota, match old entries by their original contents. */ }
-        }
+      var q = load().filter(function(item){ return !item.heldStatus; });
+      while (pendingPositions.length) {
+        var pending = pendingPositions[0];
+        position(pending.entry, q);
+        await storeEntry(pending.entry, pending.form);
+        q.push(pending.entry);
+        pendingPositions.shift();
       }
-      return load().filter(function(item){ return !item.heldStatus; });
+      return q;
     } catch (e) { return null; }
   }
   function position(entry, q){
-    // Reserve a position even for a live body, in case it fails after another tab queues a save.
-    var tail = q && q.length ? q[q.length-1].at || 0 : 0;
+    var tail = q.length ? q[q.length-1].at : 0;
     try {
       if (shared) tail = Math.max(tail, Number(localStorage.getItem(POSITION_KEY)) || 0);
     } catch (e) {}
@@ -233,36 +234,133 @@ const OfflineQueueJS = `(function(){
     });
   }
   function withQueue(work){
-    return withWebLock("queue", async function(){
-      var db = await openLockDB("locks");
-      return withFallback(db, "queue", function(){
-        var next = writing.then(work);
-        writing = next.catch(function(){});
-        return next;
+    var next = writing.then(function(){
+      return withWebLock("queue", async function(){
+        var db = await openLockDB("locks");
+        return withFallback(db, "queue", work);
       });
     });
+    writing = next.catch(function(){});
+    return next;
   }
-  function scheduleReplay(db, work){
-    // Request turns in the same order in which the short queue lock admits them.
-    // The fallback uses a separate database so its long transaction cannot hold up captures.
-    var lock = function(){ return withWebLock("replay", work); };
-    if (db) return withFallback(db, "replay", lock);
-    if (shared && navigator.locks) return withWebLock("replay", inTab);
-    return inTab();
-    function inTab(){
-      var next = sending.then(work);
-      sending = next.catch(function(){});
-      return next;
+  function scheduleReplay(work){
+    var next = sending.then(async function(){
+      var db = await openLockDB("replay");
+      return withFallback(db, "replay", function(){ return withWebLock("replay", work); });
+    });
+    sending = next.catch(function(){});
+    return next;
+  }
+  // A reservation with a body in memory lives as long as its owner. A waiting
+  // tab watches for ownership to end without holding either queue lock.
+  function ownerName(id){ return LOCK_PREFIX + "owner:" + id; }
+  async function startOwner(){
+    var id = queueId();
+    if (navigator.locks) {
+      var webOwner = await new Promise(function(resolve){
+        var name = "web-" + id;
+        var request = navigator.locks.request(ownerName(name), function(){
+          return new Promise(function(release){ resolve({id:name, close:release}); });
+        });
+        request.catch(function(){ resolve(null); });
+      }).catch(function(){ return null; });
+      if (webOwner) return webOwner;
     }
+    if (window.indexedDB && window.indexedDB.deleteDatabase) {
+      // A waiting delete completes when this connection closes, including
+      // when the tab disappears. The database holds no draft data.
+      var dbOwner = await new Promise(function(resolve){
+        var name = "db-" + id;
+        var dbName = ownerName(name);
+        var request = window.indexedDB.open(dbName, 1);
+        var blocked = false;
+        request.onsuccess = function(){
+          if (blocked) { request.result.close(); return; }
+          resolve({id:name, close:function(){
+            request.result.close();
+            try { window.indexedDB.deleteDatabase(dbName); }
+            catch (e) {}
+          }});
+        };
+        request.onblocked = function(){ blocked = true; resolve(null); };
+        request.onerror = function(){ resolve(null); };
+      }).catch(function(){ return null; });
+      if (dbOwner) return dbOwner;
+    }
+    return null;
+  }
+  async function reserve(entry){
+    mem.set(entry.id, entry);
+    if (shared && !markers.has(entry.id)) {
+      if (!owner) owner = await startOwner();
+      // Without an ownership signal, a crashed tab would strand this position.
+      if (!owner) return;
+      var id = owner.id + ":" + entry.id;
+      try {
+        localStorage.setItem(ENTRY_PREFIX + id, JSON.stringify({id:id, at:entry.at}));
+        mem.delete(entry.id);
+        entry.id = id;
+        mem.set(id, entry);
+        markers.add(id);
+      } catch (e) {
+        if (!markers.size) {
+          owner.close();
+          owner = null;
+        }
+      }
+    }
+  }
+  async function storeEntry(entry, form){
+    if (shared) {
+      try {
+        localStorage.setItem(ENTRY_PREFIX + entry.id, JSON.stringify(entry));
+        mem.delete(entry.id);
+        forgetMarker(entry.id);
+        clearStorageFailure(entry);
+        return;
+      } catch (e) { /* Share just the position if there is room. */ }
+    }
+    await reserve(entry);
+    if (shared && !markers.has(entry.id)) {
+      showStorageFailure(entry, form);
+    }
+  }
+  function watchOwner(item){
+    var id = item.id.split(":")[0];
+    if (watchedOwners.has(id)) return;
+    var name = ownerName(id);
+    var released;
+    if (id.startsWith("web-") && navigator.locks) {
+      released = Promise.resolve().then(function(){ return navigator.locks.request(name, function(){}); });
+    } else if (id.startsWith("db-") && window.indexedDB && window.indexedDB.deleteDatabase) {
+      released = new Promise(function(resolve, reject){
+        var request = window.indexedDB.deleteDatabase(name);
+        request.onsuccess = resolve;
+        request.onerror = reject;
+      });
+    }
+    if (!released) return;
+    watchedOwners.add(id);
+    released.then(function(){
+      return withQueue(function(){
+        for (var entry of load()) {
+          if (isMarker(entry) && entry.id.startsWith(id + ":")) removeShared(ENTRY_PREFIX + entry.id);
+        }
+      });
+    }).then(flush).catch(function(){}).finally(function(){ watchedOwners.delete(id); });
   }
   function csrfToken(form){
     var el = (form && form.querySelector ? form : document).querySelector("input[name=csrf]");
     return el && el.value ? el.value : (window.TOGAVSU_PUBLIC_CSRF || "");
   }
+  function header(headers, key){
+    var name = Object.keys(headers || {}).find(function(name){
+      return headers[name] != null && name.toLowerCase() === key;
+    });
+    return name ? String(headers[name]) : "";
+  }
   function contentType(headers){
-    headers = headers || {};
-    var key = Object.keys(headers).find(function(name){ return name.toLowerCase() === "content-type"; });
-    return key ? String(headers[key]).toLowerCase() : "application/x-www-form-urlencoded";
+    return header(headers, "content-type").toLowerCase() || "application/x-www-form-urlencoded";
   }
   function isAutosave(elt){
     return elt && elt.tagName === "FORM" && elt.getAttribute("hx-post") &&
@@ -270,14 +368,14 @@ const OfflineQueueJS = `(function(){
        (elt.getAttribute("hx-include") || "").trim() === "this");
   }
   function formIdentity(elt, posted){
-    var id = elt.getAttribute("data-autosave-id");
-    if (id) return id;
     if (Array.isArray(posted)) {
       if (new Set(posted).size !== 1) return "";
       posted = posted[0];
     }
     var response = elt.getAttribute("data-response-id");
     if (posted && response && posted !== response) return "";
+    var id = elt.getAttribute("data-autosave-id");
+    if (id) return id;
     response = response || posted;
     var form = elt.getAttribute("data-form-id") || elt.getAttribute("id") || "";
     return typeof response === "string" && response ? [response, form] : "";
@@ -301,14 +399,12 @@ const OfflineQueueJS = `(function(){
     var id = item.formId;
     var posted = params ? params.getAll("response_id") : [];
     if (posted.length && new Set(posted).size !== 1) return null;
+    if (!(typeof id === "string" && id) && !(Array.isArray(id) && id[0] && id[1])) return null;
     matches = matches.filter(function(form){
       var input = form.querySelector("input[name=response_id]");
       var response = form.getAttribute("data-response-id") || (input && input.value);
       if (posted[0] && response && posted[0] !== response) return false;
-      if (typeof id === "string" && id || Array.isArray(id) && id[0]) {
-        return JSON.stringify(id) === JSON.stringify(formIdentity(form, input && input.value));
-      }
-      return true;
+      return JSON.stringify(id) === JSON.stringify(formIdentity(form, input && input.value));
     });
     return matches.length === 1 ? matches[0] : null;
   }
@@ -320,9 +416,14 @@ const OfflineQueueJS = `(function(){
   }
   function enqueue(url, body, headers, formId){
     var entry = makeEntry(url, body, headers, formId);
-    return withQueue(function(){
-      position(entry, readQueue());
-      storeEntry(entry);
+    return withQueue(async function(){
+      var q = await readQueue();
+      if (!q) {
+        pendingPositions.push({entry:entry});
+        return;
+      }
+      position(entry, q);
+      await storeEntry(entry);
     });
   }
   async function post(item, form, params){
@@ -341,7 +442,7 @@ const OfflineQueueJS = `(function(){
       if (!Object.keys(hdrs).some(function(name){ return name.toLowerCase() === "x-togavsu-forms-offline"; })) {
         hdrs["X-Togavsu-Forms-Offline"] = "1";
       }
-      var csrf = form ? csrfToken(form) : (window.TOGAVSU_PUBLIC_CSRF || "");
+      var csrf = form ? csrfToken(form) : "";
       var body = item.body;
       if (csrf) {
         Object.keys(hdrs).forEach(function(name){
@@ -374,33 +475,48 @@ const OfflineQueueJS = `(function(){
     if (window.htmx && window.htmx.trigger) window.htmx.trigger(target, "htmx:responseError", detail);
     else target.dispatchEvent(new CustomEvent("htmx:responseError", {bubbles:true, detail:detail}));
   }
-  function readLive(){
-    return shared ? Number(localStorage.getItem(LIVE_KEY)) || 0 : liveAt;
+  function showStorageFailure(entry, form){
+    if (storageFailures.has(entry)) return;
+    storageFailures.set(entry, form);
+    if (form && form.appendChild && !form.querySelector("[data-autosave-storage-error]")) {
+      var notice = document.createElement("p");
+      notice.setAttribute("data-autosave-storage-error", "");
+      notice.setAttribute("role", "alert");
+      notice.textContent = "Save failed. Leave this page open to preserve your changes.";
+      form.appendChild(notice);
+    }
+    Promise.resolve().then(function(){ notifyFailure(form, 507); });
   }
-  function setLive(at){
-    if (shared) {
-      if (at) localStorage.setItem(LIVE_KEY, String(at));
-      else localStorage.removeItem(LIVE_KEY);
-    } else liveAt = at;
+  function clearStorageFailure(entry){
+    var form = storageFailures.get(entry);
+    if (!storageFailures.delete(entry) || !form) return;
+    for (var pending of storageFailures.values()) {
+      if (pending === form) return;
+    }
+    var notice = form.querySelector("[data-autosave-storage-error]");
+    if (notice) notice.remove();
   }
-  async function replay(through){
-    // A reservation older than this turn has either completed or lost its tab.
-    await withQueue(function(){
-      try { if (readLive() && readLive() <= through) setLive(0); }
-      catch (e) {}
-    });
+  async function replay(through, live, transmit, liveForm){
+    waitingFor = null;
     while (navigator.onLine) {
-      var head = await withQueue(function(){
-        var q = readQueue(true);
-        return q && q[0];
+      var head = await withQueue(async function(){
+        var q = await readQueue();
+        var item = q && q[0];
+        if (isMarker(item) && item.at <= through) {
+          // Subscribe before releasing the queue lock so removal can wake us.
+          waitingFor = item.id;
+          watchOwner(item);
+        }
+        return item;
       });
-      if (!head || (head.at || 0) > through) return;
+      if (!head || head.at > through || isMarker(head)) return;
+      var useXHR = head === live;
       var params = isWholeForm(head) ? new URLSearchParams(head.body) : null;
-      var form = findForm(head, params);
-      var status = await post(head, form, params);
+      var form = useXHR ? liveForm : findForm(head, params);
+      var status = useXHR ? await transmit() : await post(head, form, params);
       if (status !== 204 && !rejected(status)) return;
       var updated = await withQueue(function(){
-        finished = {item:head, status:status === 204 ? 0 : status, form:form};
+        finished = {item:head, status:status === 204 ? 0 : status, form:form, notify:!useXHR};
         try { finishEntry(); return true; }
         catch (e) { return false; }
       });
@@ -419,11 +535,10 @@ const OfflineQueueJS = `(function(){
           flushAgain = false;
           var turn;
           await withQueue(async function(){
-            var q = readQueue();
+            var q = await readQueue();
             if (!q || !q.length) return;
-            var db = await openLockDB("replay");
-            var through = q[q.length-1].at || 0;
-            turn = scheduleReplay(db, function(){ return replay(through); });
+            var through = q[q.length-1].at;
+            turn = scheduleReplay(function(){ return replay(through); });
           });
           await turn;
         } while (flushAgain && navigator.onLine);
@@ -431,30 +546,31 @@ const OfflineQueueJS = `(function(){
     })();
     return flushing;
   }
-  async function deliver(entry, transmit){
+  async function deliver(entry, transmit, form){
     var turn;
-    var queued = false;
     await withQueue(async function(){
-      var q = readQueue();
+      var q = await readQueue();
+      if (!q) {
+        pendingPositions.push({entry:entry, form:form});
+        return;
+      }
       position(entry, q);
-      try {
-        if (navigator.onLine && q && !q.length && !readLive()) {
-          var db = await openLockDB("replay");
-          setLive(entry.at);
-          turn = scheduleReplay(db, async function(){
-            var saved = navigator.onLine && await transmit();
-            await withQueue(function(){
-              if (!saved) storeEntry(entry);
-              try { setLive(0); } catch (e) {}
+      if (navigator.onLine && !q.length) {
+        // Publish the position while keeping the live body out of storage.
+        await reserve(entry);
+        turn = scheduleReplay(async function(){
+          try { await replay(entry.at, entry, transmit, form); }
+          finally {
+            await withQueue(async function(){
+              if (mem.get(entry.id) === entry && (!finished || finished.item !== entry)) await storeEntry(entry, form);
             });
-          });
-          return;
-        }
-      } catch (e) {}
-      storeEntry(entry);
-      queued = !!q;
+          }
+        });
+      } else {
+        await storeEntry(entry, form);
+      }
     });
-    if (queued && navigator.onLine) flush();
+    if (!turn && navigator.onLine) flush();
     await turn;
   }
   function heldDrafts(){
@@ -462,16 +578,46 @@ const OfflineQueueJS = `(function(){
       return load().filter(function(item){ return !!item.heldStatus; });
     });
   }
+  function supportsAutosave(elt){
+    if (!isAutosave(elt)) return false;
+    var encoding = elt.closest ? elt.closest("[hx-encoding], [data-hx-encoding]") : elt;
+    var enctype = encoding && (encoding.getAttribute("hx-encoding") || encoding.getAttribute("data-hx-encoding"));
+    return (enctype || "").toLowerCase() !== "multipart/form-data" &&
+      (elt.getAttribute("enctype") || "").toLowerCase() !== "multipart/form-data";
+  }
+  document.addEventListener("htmx:confirm", function(e){
+    var request = e.detail;
+    var form = request && request.elt;
+    if (e.defaultPrevented || !request || request.verb !== "post" || !supportsAutosave(form)) return;
+    // HTMX fires confirm after the debounce and before consulting hx-sync.
+    // Give each trigger a request slot so HTMX encodes its current body now.
+    if (resetSync.has(form)) resetSync.get(form)();
+    var slot = document.createElement("span");
+    slot.hidden = true;
+    slot.id = "togavsu-autosave-" + queueId();
+    var previous = form.getAttribute("hx-sync");
+    var selector = "find #" + slot.id;
+    form.appendChild(slot);
+    form.setAttribute("hx-sync", selector);
+    function restore(){
+      if (resetSync.get(form) !== restore) return;
+      resetSync.delete(form);
+      if (form.getAttribute("hx-sync") === selector) {
+        if (previous === null) form.removeAttribute("hx-sync");
+        else form.setAttribute("hx-sync", previous);
+      }
+      slot.remove();
+    }
+    resetSync.set(form, restore);
+    Promise.resolve().then(restore);
+  });
   document.addEventListener("htmx:configRequest", function(e){
     var request = e.detail;
     if (!request) return;
     var elt = request.elt;
-    if (!isAutosave(elt)) return;
-    var encoding = elt.closest ? elt.closest("[hx-encoding], [data-hx-encoding]") : elt;
-    var enctype = encoding && (encoding.getAttribute("hx-encoding") || encoding.getAttribute("data-hx-encoding"));
-    if ((enctype || "").toLowerCase() === "multipart/form-data" ||
-        (elt.getAttribute("enctype") || "").toLowerCase() === "multipart/form-data" ||
-        contentType(request.headers).split(";")[0].trim() === "multipart/form-data") return;
+    if (resetSync.has(elt)) resetSync.get(elt)();
+    if (!supportsAutosave(elt) ||
+        contentType(request.headers).split(";")[0].trim() !== "application/x-www-form-urlencoded") return;
     var url = elt.getAttribute("hx-post");
     var params = request.parameters;
     var headers = request.headers;
@@ -500,10 +646,9 @@ const OfflineQueueJS = `(function(){
     try {
       var csrf = typeof params.csrf === "string" && params.csrf || csrfToken(elt);
       if (csrf) {
-        if (headers && typeof headers === "object") headers["X-CSRF-Token"] = csrf;
+        if (!header(headers, "x-csrf-token")) headers["X-CSRF-Token"] = csrf;
         if (!params.csrf) params.csrf = csrf;
       }
-      request._togavsuCSRF = csrf;
       request._togavsuURL = url;
       request._togavsuFormId = formIdentity(elt, params.response_id);
     } catch (err) {}
@@ -517,22 +662,23 @@ const OfflineQueueJS = `(function(){
     xhr.send = function(body){
       var hdrs = {"Content-Type":contentType(request.headers),"X-Togavsu-Forms-Offline":"1"};
       var url = request.path || request._togavsuURL;
+      var csrf = header(request.headers, "x-csrf-token");
+      if (csrf) hdrs["X-CSRF-Token"] = csrf;
       var entry = makeEntry(url, body, hdrs, request._togavsuFormId);
       if (typeof body !== "string" || !isWholeForm(entry)) return send(body);
-      if (request._togavsuCSRF) hdrs["X-CSRF-Token"] = request._togavsuCSRF;
       var started = false;
       function transmit(){
         return new Promise(function(resolve){
-          if (xhr.readyState !== 1) { resolve(false); return; }
+          if (xhr.readyState !== 1) { resolve(0); return; }
           started = true;
           xhr.addEventListener("loadend", function(){
-            resolve(xhr.status >= 200 && xhr.status < 300);
+            resolve(xhr.status >= 200 && xhr.status < 300 ? 204 : xhr.status);
           }, {once:true});
           try { send(body); }
-          catch (err) { started = false; resolve(false); }
+          catch (err) { started = false; resolve(0); }
         });
       }
-      return deliver(entry, transmit).finally(function(){
+      return deliver(entry, transmit, request.elt).finally(function(){
         // Unsent XHRs do not emit abort. Let HTMX finish its request while the
         // body remains queued.
         if (!started) {
@@ -542,9 +688,18 @@ const OfflineQueueJS = `(function(){
       });
     };
   });
+  window.addEventListener("storage", function(e){
+    if (e.key === null || e.key === ENTRY_PREFIX + waitingFor ||
+        (markers.size && e.key.startsWith(ENTRY_PREFIX))) flush();
+  });
   window.addEventListener("online", flush);
-  document.addEventListener("DOMContentLoaded", flush);
   window.TogavsuFormsOffline = {enqueue:enqueue, flush:flush, heldDrafts:heldDrafts, key:KEY, csrfToken:csrfToken};
+  function onLoad(){
+    if (shared && !navigator.onLine) return withQueue(discardLegacy);
+    return flush();
+  }
+  if (document.readyState === "complete" || document.readyState === "interactive") onLoad();
+  else document.addEventListener("DOMContentLoaded", onLoad);
 })();`
 
 // RepeatingJS wires Add/Remove for TypeRepeating groups rendered by RenderScreen.
@@ -647,7 +802,7 @@ type AutosavePatch struct {
 	Unknown *bool `json:"unknown,omitempty"`
 	// Offline is set by OfflineQueueJS when replaying a queued save.
 	Offline bool `json:"offline,omitempty"`
-	// Raw is retained for older offline queue payloads; preferred path uses Answers.
+	// Raw is an optional JSON client field. Prefer Answers.
 	Raw any `json:"raw,omitempty"`
 
 	// form, when set by AutosaveHandlerForm, drives ParseFormAnswers and masked preserve.
@@ -720,6 +875,10 @@ func DecodeAutosave(r io.Reader, maxBytes int64) (AutosavePatch, error) {
 // The module owns storage; this only shapes the HTTP dance.
 type AutosaveFunc func(r *http.Request, patch AutosavePatch) (Answers, error)
 
+// ErrAutosaveRejected marks a save that cannot succeed on retry. Wrap it to
+// return HTTP 422 from AutosaveHandler or AutosaveHandlerForm.
+var ErrAutosaveRejected = errors.New("autosave rejected")
+
 // AutosaveHandler returns an http.Handler that decodes the whole-form autosave shape
 // (JSON or application/x-www-form-urlencoded), calls save, and answers 204 (or 200 with
 // the merged answers when ?echo=1). Origin: null gets CORS so HTMX from sandboxed /p/
@@ -750,7 +909,11 @@ func AutosaveHandlerForm(form Form, save AutosaveFunc) http.Handler {
 		patch.form = form
 		answers, err := save(r, patch)
 		if err != nil {
-			http.Error(w, "save failed", http.StatusBadRequest)
+			status := http.StatusServiceUnavailable
+			if errors.Is(err, ErrAutosaveRejected) {
+				status = http.StatusUnprocessableEntity
+			}
+			http.Error(w, "save failed", status)
 			return
 		}
 		if strings.Contains(r.URL.RawQuery, "echo=1") {
