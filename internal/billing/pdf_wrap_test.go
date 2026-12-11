@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -125,7 +126,9 @@ func checkContinuedHeader(t *testing.T, pdf []byte, firm, suffix string) int {
 func TestInvoicePDFHeaderKeepsSpacing(t *testing.T) {
 	f := newFx(t)
 	m, _ := f.matter("Spacing", "hourly", 0, 0)
-	f.logTime(f.attorney, m.ID, "2026-06-01", 5, nil)
+	for range 45 {
+		f.logTime(f.attorney, m.ID, "2026-06-01", 5, nil)
+	}
 	inv := f.sent(m.ID)
 	firm, address := "Smith  &  Jones", "12  Main St."
 	restore := overrideSettings(f.svc, settingOverride{"firm.name": firm, "firm.address": address})
@@ -136,6 +139,21 @@ func TestInvoicePDFHeaderKeepsSpacing(t *testing.T) {
 	}
 	if got := pdfStrings(pdf); !inOrder(got, firm, address) {
 		t.Fatalf("header spacing changed:\n%s", strings.Join(got, "\n"))
+	}
+	// The continued-page header keeps the name exactly as entered when it fits.
+	L, _ := loadLayout()
+	want := firm + " · Invoice " + inv.Number + " (continued)"
+	var pages int
+	for _, p := range pdfPlacedText(t, pdf) {
+		if p.x == L.Margin && p.y == L.Top-L.SmallSize {
+			pages++
+			if p.text != want {
+				t.Fatalf("continued-page header reads %q, want %q", p.text, want)
+			}
+		}
+	}
+	if pages == 0 {
+		t.Fatal("no continued page; the invoice should run past one page")
 	}
 }
 
@@ -458,16 +476,90 @@ func TestInvoicePDFBillToCarriesOnToNextPage(t *testing.T) {
 			t.Errorf("client %q missing", n)
 		}
 	}
+	// Clients come in no fixed order, so look for any client's address after the first
+	// continued-page header.
 	cont, last := -1, -1
 	for i, s := range pdfStrings(pdf) {
 		if strings.HasSuffix(s, " · Invoice "+inv.Number+" (continued)") && cont < 0 {
 			cont = i
 		}
-		if s == "111 Long Street" {
+		if strings.HasSuffix(s, " Long Street") {
 			last = i
 		}
 	}
 	if cont < 0 || last < cont {
-		t.Fatal("the last client's address isn't on a continued page")
+		t.Fatal("no client's address is on a continued page")
+	}
+}
+
+// Every block below the header makes room the same way, so oversized CJK text in each of
+// them (client names, the matter name, line items, the client message) carries onto
+// continued pages and nothing but the footer is drawn below the body.
+func TestInvoicePDFEveryBlockCarriesOn(t *testing.T) {
+	f := newFx(t)
+	han := func(n int) string { return strings.Repeat("国际商业诉讼法律事务所", n) }
+	matterName := han(140)
+	m, _ := f.matter(matterName, "hourly", 0, 0)
+	var clients []string
+	for i := range 6 {
+		given := fmt.Sprintf("%s%d", han(8), i)
+		c, err := f.ps.CreateContact(f.ctx, f.staff, practice.ContactInput{Kind: "person", GivenName: given, FamilyName: "李"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		clients = append(clients, given)
+		if _, err := f.ps.AddParty(f.ctx, f.staff, m.ID, practice.PartyInput{ContactID: c.ID, Role: "client"}); err != nil {
+			t.Fatal(err)
+		}
+		a := domain.ContactAddress{Line1: han(4), City: "Kirksville", Region: "MO", PostalCode: "63501", Primary: true}
+		a.ID, a.ContactID = f.id(), c.ID
+		if err := f.pm.InsertAddress(f.ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	desc, day, five := han(60), "2026-06-01", 5
+	for range 4 {
+		if _, err := f.svc.CreateTime(f.ctx, f.attorney, TimeInput{MatterID: &m.ID, WorkedOn: &day, Increments: &five,
+			Description: &desc, ActivityTypeID: &f.activity}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inv := f.sent(m.ID)
+	message := han(150)
+	if _, err := f.svc.UpdateInvoice(f.ctx, f.staff, inv.ID, InvoicePatch{ClientMessage: &message}); err != nil {
+		t.Fatal(err)
+	}
+	restore := overrideSettings(f.svc, settingOverride{"firm.name": han(30), "firm.address": han(30)})
+	defer restore()
+	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkXref(t, pdf)
+	L, _ := loadLayout()
+	// Read the body in order, leaving out each page's footer and continued-page header and
+	// every character that isn't Han or a digit (table headers, "(continued)" headings), so a
+	// block that carries onto the next page still reads as one unbroken run.
+	var all strings.Builder
+	for _, p := range pdfPlacedText(t, pdf) {
+		if p.y != L.FooterY && p.y < L.BodyBottom {
+			t.Errorf("%.20q at y=%.1f is below the body (it ends at %.1f)", p.text, p.y, L.BodyBottom)
+		}
+		if p.y == L.FooterY || (p.x == L.Margin && p.y == L.Top-L.SmallSize) {
+			continue
+		}
+		for _, r := range p.text {
+			if unicode.Is(unicode.Han, r) || unicode.IsDigit(r) {
+				all.WriteRune(r)
+			}
+		}
+	}
+	for _, want := range append([]string{matterName, desc, message}, clients...) {
+		if !strings.Contains(all.String(), want) {
+			t.Errorf("%d-rune text starting %.20q is missing or out of order", len([]rune(want)), want)
+		}
+	}
+	if pages := checkContinuedHeader(t, pdf, han(30), " · Invoice "+inv.Number+" (continued)"); pages < 3 {
+		t.Fatalf("%d continued pages; the oversized blocks should need more", pages)
 	}
 }

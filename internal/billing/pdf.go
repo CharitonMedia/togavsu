@@ -174,68 +174,99 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, runningHeader(firm, " · Invoice "+inv.Number+" (continued)", L.SmallSize, L.Right-L.Margin))
 		y -= L.Section
 	}
+	// room is how every block below the header makes space: when the needed points below y
+	// would pass the body bottom, it starts a continued page and runs cont there (a table
+	// repeats its column header), and reports that it did. A block calls it before each
+	// line, or before a group it keeps together; with no need given, y itself must be on the
+	// body.
+	room := func(cont func(), need ...float64) bool {
+		var h float64
+		for _, n := range need {
+			h += n
+		}
+		if y-h >= L.BodyBottom {
+			return false
+		}
+		newPage()
+		if cont != nil {
+			cont()
+		}
+		return true
+	}
+	// keep is the room a group of lines of height h asks for: the whole group when it fits
+	// on a fresh page, so it moves there in one piece, and one line otherwise.
+	keep := func(h, line float64) float64 {
+		if h <= L.Top-L.BodyBottom-L.Section*3 {
+			return h
+		}
+		return line
+	}
 
-	// Bill to, left; matter, right. A long client list carries on to the next page; the
-	// matter block stays on the first.
-	by, my := y, y
-	first := page
+	// Bill to, left; matter, right. The two columns go down row by row through room, so a
+	// long client list or matter name carries on to the next page in step.
+	type cell struct {
+		f    pdfFont
+		size float64
+		c    rgb
+		text string
+		drop float64
+	}
+	var left, right []cell
+	groups := map[int]int{} // first row of each client: its row count
 	clients := s.clientParties(inv.MatterID)
 	today := s.today(ctx)
 	if len(clients) > 0 {
-		page.text(L.Margin, by, fontBold, L.SmallSize, mutedColor, "BILL TO")
-		by -= L.Line + 1
+		left = append(left, cell{fontBold, L.SmallSize, mutedColor, "BILL TO", L.Line + 1})
 		width := L.MatterX - L.Margin - L.Gap
-		type billLine struct {
-			bold bool
-			text string
-		}
 		for _, c := range clients {
 			contact, err := s.d.Practice.Contact(ctx, c)
 			if err != nil {
 				continue
 			}
-			var lines []billLine
+			start := len(left)
 			for _, part := range wrapText(contact.FullName, fontBold, L.BodySize, width) {
-				lines = append(lines, billLine{true, part})
+				left = append(left, cell{fontBold, L.BodySize, inkColor, part, L.Line})
 			}
 			for _, line := range mailingLines(s.d.Practice.Addresses(c), today) {
 				for _, part := range wrapText(line, fontRegular, L.BodySize, width) {
-					lines = append(lines, billLine{false, part})
+					left = append(left, cell{fontRegular, L.BodySize, inkColor, part, L.Line})
 				}
 			}
-			// A client that would reach the footer starts on a new page, so a name and its
-			// address stay together; one too long for a whole page breaks where it must.
-			height := float64(len(lines)) * L.Line
-			if by-height < L.BodyBottom && height <= L.Top-L.BodyBottom-L.Section*3 {
-				newPage()
-				by = y
-			}
-			for _, line := range lines {
-				if by < L.BodyBottom {
-					newPage()
-					by = y
-				}
-				f := fontRegular
-				if line.bold {
-					f = fontBold
-				}
-				page.text(L.Margin, by, f, L.BodySize, inkColor, line.text)
-				by -= L.Line
-			}
+			groups[start] = len(left) - start
 		}
 	}
-	first.text(L.MatterX, my, fontBold, L.SmallSize, mutedColor, "MATTER")
-	my -= L.Line + 1
-	first.text(L.MatterX, my, fontBold, L.BodySize, inkColor, inv.MatterNum)
-	my -= L.Line
+	right = append(right, cell{fontBold, L.SmallSize, mutedColor, "MATTER", L.Line + 1}, cell{fontBold, L.BodySize, inkColor, inv.MatterNum, L.Line})
 	for _, part := range wrapText(inv.MatterName, fontRegular, L.BodySize, L.Right-L.MatterX) {
-		first.text(L.MatterX, my, fontRegular, L.BodySize, inkColor, part)
-		my -= L.Line
+		right = append(right, cell{fontRegular, L.BodySize, inkColor, part, L.Line})
 	}
-	if page == first {
-		by = min(by, my)
+	// Place the rows first, then draw each column top to bottom, so the page reads Bill To
+	// and then Matter, as it always has.
+	type spot struct {
+		p *pdfPage
+		y float64
 	}
-	y = by - L.Section + 4
+	spots := make([]spot, max(len(left), len(right)))
+	for i := range spots {
+		// A client's name and address stay together when they fit on one page.
+		room(nil, keep(float64(groups[i])*L.Line, L.Line))
+		spots[i] = spot{page, y}
+		var drop float64
+		for _, cells := range [][]cell{left, right} {
+			if i < len(cells) {
+				drop = max(drop, cells[i].drop)
+			}
+		}
+		y -= drop
+	}
+	for _, col := range []struct {
+		x     float64
+		cells []cell
+	}{{L.Margin, left}, {L.MatterX, right}} {
+		for i, c := range col.cells {
+			spots[i].p.text(col.x, spots[i].y, c.f, c.size, c.c, c.text)
+		}
+	}
+	y -= L.Section - 4
 
 	// Line table. A new page repeats the column header and the section heading.
 	totalX := L.Right - L.Inset
@@ -254,12 +285,10 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		page.rule(L.Margin, y, L.Right, 0.75, accentColor)
 		y -= L.Line + 1
 	}
+	room(nil, L.Line*4+L.Gap+4+L.Section)
 	header()
 	for _, sec := range pdfSections(inv) {
-		if y-(L.Line*3+L.Section) < L.BodyBottom {
-			newPage()
-			header()
-		}
+		room(header, L.Line*3+L.Section)
 		heading(sec.title)
 		ruled := false
 		for _, row := range sec.rows {
@@ -273,31 +302,22 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 			// and continues on the next page line by line.
 			height := float64(len(lines))*L.Line + float64(len(metaLines))*L.SmallLine + L.RowGap
 			continued := func() {
-				newPage()
 				header()
 				heading(sec.title + " (continued)")
 			}
-			if y-height < L.BodyBottom && height <= L.Top-L.BodyBottom-L.Section*3 {
-				continued()
-			} else if y-L.Line < L.BodyBottom {
-				continued()
-			} else if ruled {
+			if !room(continued, keep(height, L.Line)) && ruled {
 				page.rule(itemX, y+L.Line-2, L.Right-L.Inset, 0.4, ruleColor)
 			}
 			page.textRight(L.UnitX, y, fontRegular, L.BodySize, inkColor, row.unit)
 			page.textRight(L.RateX, y, fontRegular, L.BodySize, inkColor, row.rate)
 			page.textRight(totalX, y, fontRegular, L.BodySize, inkColor, row.total)
 			for _, part := range lines {
-				if y-L.Line < L.BodyBottom {
-					continued()
-				}
+				room(continued, L.Line)
 				page.text(itemX, y, fontRegular, L.BodySize, inkColor, part)
 				y -= L.Line
 			}
 			for _, part := range metaLines {
-				if y-L.SmallLine < L.BodyBottom {
-					continued()
-				}
+				room(continued, L.SmallLine)
 				page.text(itemX, y-1, fontRegular, L.SmallSize, mutedColor, part)
 				y -= L.SmallLine
 			}
@@ -326,9 +346,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	if !isZero(int64(inv.WriteOffCents)) {
 		totals = append(totals, total{"Written off", dollars(inv.WriteOffCents), false})
 	}
-	if y-float64(len(totals)+2)*L.Line < L.BodyBottom {
-		newPage()
-	}
+	room(nil, float64(len(totals)+2)*L.Line)
 	y += L.Gap
 	for _, row := range totals {
 		f := fontRegular
@@ -348,9 +366,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 
 	if inv.ClientMessage != "" {
 		for _, part := range wrapText(inv.ClientMessage, fontRegular, L.BodySize, L.Right-L.Margin) {
-			if y < L.BodyBottom {
-				newPage()
-			}
+			room(nil)
 			page.text(L.Margin, y, fontRegular, L.BodySize, inkColor, part)
 			y -= L.Line
 		}
@@ -527,6 +543,10 @@ func capLines(lines []string, most int, f pdfFont, size, width float64) []string
 // and suffix, with the name cut short when the whole line won't fit, so the line never
 // wraps and the body below keeps its room.
 func runningHeader(firm, suffix string, size, width float64) string {
+	// A one-line name that fits prints exactly as entered, as it always has.
+	if one := firm + suffix; !strings.Contains(firm, "\n") && textWidth(one, fontRegular, size) <= width {
+		return one
+	}
 	firm = strings.Join(strings.Fields(firm), " ")
 	name := elide(firm, fontRegular, size, width-textWidth(suffix, fontRegular, size))
 	return elide(strings.TrimSpace(name+suffix), fontRegular, size, width)
