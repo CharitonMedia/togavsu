@@ -170,6 +170,13 @@ const payHostedFields = `(function () {
  async function moduleSubmit(){var body={processor_module_id:moduleInit.processor,contact_id:moduleInit.contact_id,matter_id:form.getAttribute('data-matter'),amount_cents:Math.round(Number(value('pay-amount'))*100),destination:'trust',trust_account_id:moduleInit.trust_account_id};
   if(form.getAttribute('data-replenishment'))body.replenishment_request_id=form.getAttribute('data-replenishment');
   if(autopayText&&document.getElementById('autopay-on').checked){body.autopay=true;body.autopay_cap_cents=Math.round(Number(value('autopay-cap'))*100);body.autopay_authorization_text=autopayText;}
+  // payment.plans.v1: with the autopay box ticked, the card is entered only on the module's
+  // page (start_autopay_payment), so the browser goes to authorization_url at once. Until
+  // the client gets there nothing can be charged, so a refusal leaves the form usable.
+  if(body.autopay){var started=await post('/api/v1/payments/processor-initializations',body,window.crypto.randomUUID()),page=started.authorization_url;
+   ready=false;attemptLocked=true;
+   if(typeof page!=='string'||page.indexOf('https://')!==0){out.textContent='The payment module\'s page didn\'t open, so nothing was charged. Please contact the firm.';return;}
+   out.textContent='Opening the payment module\'s page.';window.location.href=page;return;}
   attemptLocked=true;await post('/api/v1/payments/processor-initializations',body,window.crypto.randomUUID());ready=false;
   out.textContent='The payment module has your payment. It finishes the charge, and the payment shows in your portal once it goes through.';}
  function post(path,body,key){var headers={'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value};if(key)headers['Idempotency-Key']=key;return fetch(path,{method:'POST',headers:headers,body:JSON.stringify(body)}).then(async function(res){var data=await res.json();if(!res.ok){var error=new Error(data.error||data.message||'Payment failed');error.code=data.code;error.details=data.details;throw error;}return data;});}

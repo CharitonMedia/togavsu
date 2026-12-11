@@ -1,0 +1,127 @@
+package billing
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// The first payment of an autopay on a processor module (batch 3 PRD 5.7 and 5.8,
+// payment.plans.v1). The client ticks the autopay box on the pay page; the core stores the
+// processor initialization, queues its grant to the module and then calls
+// start_autopay_payment, which opens the module's own page for this one trust deposit. The
+// browser is sent to that page's address at once. The payer enters the card or bank
+// account only there; the module charges it and records the payment under its grant with
+// its charge id as reference_number, and autopayFromProcessor then turns autopay on with
+// that charge as the source. The address is never stored, logged or audited.
+
+// opStartAutopay is the payment.plans.v1 operation that opens the module's page.
+const opStartAutopay = "start_autopay_payment"
+
+// ProcessorCheckout is the core's start_autopay_payment call for one processor
+// initialization, as stored on it: its request_id, what came of it and the module's
+// session id. It never holds the module page's address.
+type ProcessorCheckout struct {
+	RequestID string `json:"request_id"`
+	// Status is waiting until the call is sent, then answered, refused or no_answer.
+	Status    string `json:"status"`
+	SessionID string `json:"session_id,omitempty"`
+}
+
+// What came of a start_autopay_payment call.
+const (
+	checkoutWaiting  = "waiting"
+	checkoutAnswered = "answered"
+	checkoutRefused  = "refused"
+	checkoutNoAnswer = "no_answer"
+)
+
+// processorDenied is a processor initialization's status once its grant can't be used.
+const processorDenied = "denied"
+
+// autopayReturnURL is the core page the module sends the client's browser back to.
+func (s *Service) autopayReturnURL(ctx context.Context) (string, error) {
+	link := ""
+	if s.plans.PayReturnURL != nil {
+		link = s.plans.PayReturnURL(ctx)
+	}
+	if !strings.HasPrefix(link, "https://") {
+		return "", domain.Conflict("Togavsu needs the firm's web address to send the client to the payment module and back. An admin can set it up first. No charge was made.")
+	}
+	return link, nil
+}
+
+// checkoutError is the plain answer when the module's page couldn't be opened.
+func checkoutError(name, code string) error {
+	if code == "" {
+		return &PaymentError{Message: name + " didn't answer, so its payment page couldn't open. Nothing was charged. Try again in a few minutes.", Code: "module_unavailable", HTTPStatus: http.StatusBadGateway}
+	}
+	return &PaymentError{Message: name + " couldn't open its payment page (" + code + "). Nothing was charged. Please contact the firm.", Code: "module_refused", HTTPStatus: http.StatusBadGateway}
+}
+
+// startAutopayCheckout calls start_autopay_payment for row on its module and returns row
+// with the module page's address in AuthorizationURL, for the browser alone. When the
+// module can't be reached, gives no answer the core can read, or refuses, the
+// initialization is denied, so its grant can never record a payment the client didn't
+// start, and the client gets a plain error with no address.
+func (s *Service) startAutopayCheckout(ctx context.Context, p domain.Principal, row ProcessorInit, back string) (ProcessorInit, error) {
+	// The call's record and its audit row stay even when a caller's transaction rolls back.
+	ctx = audit.Detach(context.WithoutCancel(ctx))
+	name := s.autopayProcessorName(ctx, row.ProcessorModuleID)
+	input := map[string]any{"initialization_id": row.ID, "payment_id": row.PaymentID, "matter_id": row.MatterID, "contact_id": row.ContactID,
+		"amount_cents": int64(row.AmountCents), "destination": row.Destination, "trust_account_id": row.TrustAccountID, "return_url": back}
+	call := autopayCall{RequestID: row.Checkout.RequestID, Module: row.ProcessorModuleID, Operation: opStartAutopay}
+	raw, code, _, err := s.sendAutopayCall(ctx, call, input, func(raw json.RawMessage) bool {
+		_, bad := readSession(name, raw)
+		return bad == nil
+	})
+	switch {
+	case err != nil:
+		// No answer the core could read, or the module lost its setup since the check.
+		if derr := s.denyCheckout(ctx, p, row, checkoutNoAnswer); derr != nil {
+			return ProcessorInit{}, derr
+		}
+		return ProcessorInit{}, checkoutError(name, "")
+	case code != "":
+		logPlan("autopay checkout %s: %s refused start_autopay_payment: %s", row.ID, name, code)
+		if derr := s.denyCheckout(ctx, p, row, checkoutRefused); derr != nil {
+			return ProcessorInit{}, derr
+		}
+		return ProcessorInit{}, checkoutError(name, code)
+	}
+	session, err := readSession(name, raw)
+	if err != nil {
+		return ProcessorInit{}, err
+	}
+	before := row
+	row.Checkout = &ProcessorCheckout{RequestID: before.Checkout.RequestID, Status: checkoutAnswered, SessionID: session.SessionID}
+	if err := s.write(ctx, p, func(t *txn) error {
+		if err := t.put(kindProcessorInit, row.ID, row); err != nil {
+			return err
+		}
+		t.audit("processor_initialization", row.ID, "checkout", checkoutWaiting, checkoutAnswered, opStartAutopay)
+		return nil
+	}); err != nil {
+		return ProcessorInit{}, err
+	}
+	row.AuthorizationURL = session.AuthorizationURL
+	return row, nil
+}
+
+// denyCheckout denies an initialization whose module page never opened for the client.
+func (s *Service) denyCheckout(ctx context.Context, p domain.Principal, row ProcessorInit, outcome string) error {
+	before := row.Status
+	row.Revoked, row.Status = true, processorDenied
+	row.Checkout = &ProcessorCheckout{RequestID: row.Checkout.RequestID, Status: outcome}
+	return s.write(ctx, p, func(t *txn) error {
+		if err := t.put(kindProcessorInit, row.ID, row); err != nil {
+			return err
+		}
+		t.audit("processor_initialization", row.ID, "status", before, processorDenied, opStartAutopay+" "+outcome)
+		return nil
+	})
+}

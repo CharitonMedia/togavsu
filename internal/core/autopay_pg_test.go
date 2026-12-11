@@ -698,7 +698,7 @@ type recordingProcessor struct {
 
 func (p *recordingProcessor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	op := r.Header.Get("X-Togavsu-Contract-Operation")
-	for _, name := range []string{"schedule_invoice", "cancel_scheduled"} {
+	for _, name := range []string{"schedule_invoice", "cancel_scheduled", "start_autopay_payment"} {
 		if op == name || strings.Contains(r.URL.Path, name) {
 			p.mu.Lock()
 			p.hit = append(p.hit, r.Method+" "+r.URL.Path+" "+op)

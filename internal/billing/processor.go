@@ -114,6 +114,12 @@ type ProcessorInit struct {
 	AuthorizedBy           domain.ID    `json:"authorized_by"`
 	// Autopay is set when the client ticked the autopay box for this payment.
 	Autopay *ProcessorAutopay `json:"autopay_request,omitempty"`
+	// Checkout is the core's start_autopay_payment call for this payment, stored before
+	// it is sent (payment.plans.v1). It never holds the module page's address.
+	Checkout *ProcessorCheckout `json:"checkout,omitempty"`
+	// AuthorizationURL is the module's own page from start_autopay_payment's answer. It is
+	// only in the answer to the client's browser and is never stored, logged or audited.
+	AuthorizationURL string `json:"-"`
 }
 
 // processorFields are the payment fields a processor sets on its granted calls.
@@ -281,6 +287,14 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 	if err := s.checkAutopayInput(ctx, p, ask, in.ProcessorModuleID, in.MatterID, in.ContactID); err != nil {
 		return ProcessorInit{}, err
 	}
+	payBack := ""
+	if ask.On {
+		back, err := s.autopayReturnURL(ctx)
+		if err != nil {
+			return ProcessorInit{}, err
+		}
+		payBack = back
+	}
 	if !in.ReplenishmentRequestID.IsZero() {
 		if in.Destination != DestTrust {
 			return ProcessorInit{}, domain.Invalid("replenishment_request_id", "links only to a trust payment")
@@ -348,6 +362,11 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 	}
 	if ask.On {
 		row.Autopay = &ProcessorAutopay{ClientUserID: p.UserID, CapCents: *ask.CapCents, AuthorizationText: ask.Text, AuthorizedIP: ask.IP}
+		request, err := s.d.NewID()
+		if err != nil {
+			return ProcessorInit{}, err
+		}
+		row.Checkout = &ProcessorCheckout{RequestID: string(request), Status: checkoutWaiting}
 	}
 	credential := grantPrefix + string(row.ID) + "." + base64.RawURLEncoding.EncodeToString(secret)
 	capped := in.Destination == DestOperating && !in.InvoiceID.IsZero()
@@ -379,6 +398,11 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 	})
 	if err != nil {
 		return ProcessorInit{}, err
+	}
+	if row.Checkout != nil {
+		// With the autopay box ticked, the client enters the card on the module's own page
+		// (payment.plans.v1 start_autopay_payment); the browser is sent there at once.
+		return s.startAutopayCheckout(ctx, p, row, payBack)
 	}
 	return row, nil
 }

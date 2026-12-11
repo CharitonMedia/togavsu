@@ -7,7 +7,7 @@ import (
 )
 
 // TestPLN58ProviderSetup: a processor module runs plans only while it meets
-// payment.plans.v1's setup: enabled, payment_processor declared, all five operations
+// payment.plans.v1's setup: enabled, payment_processor declared, all six operations
 // provided and contracts:provide and payments:write approved.
 func TestPLN58ProviderSetup(t *testing.T) {
 	ops := func(names ...string) []modules.ContractOperation {
@@ -33,10 +33,13 @@ func TestPLN58ProviderSetup(t *testing.T) {
 		"no payments:write":    func(in *modules.Installed) { delete(in.Approved, "payments:write") },
 		"no cancel_plan":       func(in *modules.Installed) { in.Manifest.Provides[0].Operations = ops("create_plan", "update_method") },
 		"no schedule_invoice": func(in *modules.Installed) {
-			in.Manifest.Provides[0].Operations = ops("create_plan", "update_method", "cancel_plan", "cancel_scheduled")
+			in.Manifest.Provides[0].Operations = ops("create_plan", "update_method", "cancel_plan", "cancel_scheduled", "start_autopay_payment")
 		},
 		"no cancel_scheduled": func(in *modules.Installed) {
-			in.Manifest.Provides[0].Operations = ops("create_plan", "update_method", "cancel_plan", "schedule_invoice")
+			in.Manifest.Provides[0].Operations = ops("create_plan", "update_method", "cancel_plan", "schedule_invoice", "start_autopay_payment")
+		},
+		"no start_autopay_payment": func(in *modules.Installed) {
+			in.Manifest.Provides[0].Operations = ops("create_plan", "update_method", "cancel_plan", "schedule_invoice", "cancel_scheduled")
 		},
 		"other contract": func(in *modules.Installed) { in.Manifest.Provides[0].Contract = "payment.plans.v2" },
 	}

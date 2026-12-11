@@ -301,9 +301,12 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 		writeErr(w, err)
 		return
 	}
-	// A preview must never persist even an idempotency response row.
+	// A preview must never persist even an idempotency response row, and neither may an
+	// answer carrying a payment module's authorization_url (payment.plans.v1), which is
+	// never stored. A repeat of such a call runs again.
 	preview, _ := body.(map[string]any)
-	if preview["preview"] != true && code < http.StatusBadRequest {
+	_, moduleURL := preview["authorization_url"]
+	if preview["preview"] != true && !moduleURL && code < http.StatusBadRequest {
 		_ = h.Svc.d.Store.Put(context.WithoutCancel(r.Context()), kindIdem, id, idemRecord{Fingerprint: fp, Status: code, Body: enc})
 	}
 	w.Header().Set("Content-Type", "application/json")

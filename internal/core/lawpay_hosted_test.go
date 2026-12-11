@@ -126,21 +126,27 @@ func TestCheckpoint7HostedFieldsRequiresConfirmedPayment(t *testing.T) {
 }
 
 // TestPayPageHandsAutopayToTheModule: with a processor module that offers autopay, the
-// client's pay page loads no LawPay fields, keeps the amount and the autopay box, and
-// sends the deposit with the box, limit and words to the processor initialization.
+// client's pay page loads no LawPay fields, keeps the amount and the autopay box, sends
+// the deposit with the box, limit and words to the processor initialization and then
+// sends the browser to the module's own page (payment.plans.v1 start_autopay_payment) at
+// once. When the module's page doesn't open, the page stays, says nothing was charged and
+// goes nowhere.
 func TestPayPageHandsAutopayToTheModule(t *testing.T) {
 	const harness = `const vm=require('node:vm'),assert=require('node:assert/strict');
-(async()=>{const elements={},requests=[];let loaded=0;
+(async()=>{for(const scenario of ['opened','refused','no-address']){const elements={},requests=[];let loaded=0;
  function element(id){const label={hidden:false};return elements[id]={id,value:'',checked:false,hidden:false,required:true,disabled:false,textContent:'',handlers:{},label,closest(){return label;},addEventListener(n,f){this.handlers[n]=f;}};}
  const form=element('pay-form');form.elements={csrf:{value:'csrf'}};form.getAttribute=k=>({'data-staff':'false','data-matter':'matter','data-return':'/success'})[k]||'';
  for(const id of ['pay-error','pay-submit','pay-amount','billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year','card-number','card-cvv','pay-by','autopay','autopay-on','autopay-cap','autopay-terms'])element(id);
  elements['pay-submit'].disabled=true;elements['autopay'].hidden=true;
  const document={getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild(){loaded++;}}};
  const window={crypto:require('node:crypto').webcrypto,location:{href:'/original'}};
- async function fetch(path,request){requests.push({path,body:request&&request.body?JSON.parse(request.body):null});let data={};
+ async function fetch(path,request){requests.push({path,body:request&&request.body?JSON.parse(request.body):null});let data={},ok=true;
   if(path.endsWith('/init'))data={processor:'plans-module',contact_id:'contact',trust_account_id:'trust',amount_cents:0,autopay:{offered:true,authorization_text:'Synthetic terms',default_cap_cents:500000}};
-  else if(path==='/api/v1/payments/processor-initializations')data={id:'init',autopay:true};
-  return{ok:true,async json(){return data;}};
+  else if(path==='/api/v1/payments/processor-initializations'){
+   if(scenario==='opened')data={id:'init',autopay:true,authorization_url:'https://plans.synthetic-processor.test/authorize/one'};
+   else if(scenario==='no-address')data={id:'init',autopay:true};
+   else{ok=false;data={code:'module_refused',message:'The module couldn\'t open its payment page. Nothing was charged.'};}}
+  return{ok,async json(){return data;}};
  }
  vm.runInNewContext(process.argv[1],{window,document,fetch});await new Promise(setImmediate);
  assert.equal(loaded,0);assert.equal(elements['autopay'].hidden,false);assert.equal(elements['autopay-terms'].textContent,'Synthetic terms');
@@ -148,11 +154,15 @@ func TestPayPageHandsAutopayToTheModule(t *testing.T) {
  assert.equal(elements['pay-submit'].disabled,false);
  elements['pay-amount'].value='100.00';elements['autopay-on'].checked=true;
  await form.handlers.submit({preventDefault(){}});
- const sent=requests.find(r=>r.path==='/api/v1/payments/processor-initializations');
- assert.deepEqual(sent.body,{processor_module_id:'plans-module',contact_id:'contact',matter_id:'matter',amount_cents:10000,destination:'trust',trust_account_id:'trust',autopay:true,autopay_cap_cents:500000,autopay_authorization_text:'Synthetic terms'});
+ const sent=requests.filter(r=>r.path==='/api/v1/payments/processor-initializations');
+ assert.equal(sent.length,1,scenario);
+ assert.deepEqual(sent[0].body,{processor_module_id:'plans-module',contact_id:'contact',matter_id:'matter',amount_cents:10000,destination:'trust',trust_account_id:'trust',autopay:true,autopay_cap_cents:500000,autopay_authorization_text:'Synthetic terms'});
  assert.ok(!requests.some(r=>r.path==='/api/v1/portal/pay'||r.path==='/api/v1/payments/hosted-fields'));
- assert.match(elements['pay-error'].textContent,/payment module has your payment/);assert.equal(elements['pay-submit'].disabled,true);assert.equal(window.location.href,'/original');
-})().catch(e=>{console.error(e);process.exitCode=1;});`
+ if(scenario==='opened'){assert.equal(window.location.href,'https://plans.synthetic-processor.test/authorize/one');assert.equal(elements['pay-submit'].disabled,true);continue;}
+ assert.equal(window.location.href,'/original',scenario);assert.match(elements['pay-error'].textContent,/[Nn]othing was charged/,scenario);
+ if(scenario==='refused'){assert.equal(elements['pay-submit'].disabled,false,'a refusal leaves the form usable');assert.ok(requests.some(r=>r.path==='/api/v1/portal/pay/client-error'));}
+ else assert.equal(elements['pay-submit'].disabled,true);
+}})().catch(e=>{console.error(e);process.exitCode=1;});`
 	if out, err := exec.Command("node", "-e", harness, payHostedFields).CombinedOutput(); err != nil {
 		t.Fatalf("module autopay on the pay page: %v\n%s", err, out)
 	}

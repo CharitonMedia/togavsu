@@ -70,6 +70,9 @@ func (a *App) openPlans() {
 			}
 			return domain.PortalURL(a.portalHost(), domain.PortalPlanPath(plan))
 		},
+		PayReturnURL: func(context.Context) string {
+			return domain.PortalURL(a.portalHost(), "/portal")
+		},
 		PortalLink: func(_ context.Context, plan domain.ID, method bool) string {
 			path := domain.PortalPlanPath(plan)
 			if method {

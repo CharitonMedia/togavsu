@@ -18,13 +18,14 @@ import (
 const PaymentPlansContract = "payment.plans.v1"
 
 // PlanProcessorManifest is the manifest tail a payment.plans.v1 provider declares: the
-// payment_processor destinations and all five operations, each at /plans/<operation>.
+// payment_processor destinations and all six operations, each at /plans/<operation>.
 const PlanProcessorManifest = "payment_processor:\n  destinations:\n    - trust\n    - operating\nprovides:\n  - contract: payment.plans.v1\n    operations:\n" +
 	"      - name: create_plan\n        path: /plans/create_plan\n" +
 	"      - name: update_method\n        path: /plans/update_method\n" +
 	"      - name: cancel_plan\n        path: /plans/cancel_plan\n" +
 	"      - name: schedule_invoice\n        path: /plans/schedule_invoice\n" +
-	"      - name: cancel_scheduled\n        path: /plans/cancel_scheduled\n"
+	"      - name: cancel_scheduled\n        path: /plans/cancel_scheduled\n" +
+	"      - name: start_autopay_payment\n        path: /plans/start_autopay_payment\n"
 
 // PlanCall is one verified call the core made to the plan processor.
 type PlanCall struct {
@@ -32,7 +33,9 @@ type PlanCall struct {
 	Input                        map[string]any
 }
 
-// PlanSession is one authorization session create_plan or update_method opened.
+// PlanSession is one authorization session create_plan, update_method or
+// start_autopay_payment opened. For start_autopay_payment, PlanID is the core's processor
+// initialization id.
 type PlanSession struct {
 	ID, PlanID, Operation, URL, ReturnURL string
 	Open                                  bool
@@ -177,7 +180,7 @@ func (p *PlanProcessor) Cancelled(plan string) bool {
 	return fp != nil && fp.cancelled
 }
 
-// Handler serves the five operations for the deployed module m.
+// Handler serves the six operations for the deployed module m.
 func (p *PlanProcessor) Handler(m Module) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sender, body, err := ReadDelivery(m, r)
@@ -223,6 +226,9 @@ func (p *PlanProcessor) Handler(m Module) http.Handler {
 		plan, _ := env.Input["plan_id"].(string)
 		if plan == "" {
 			plan, _ = env.Input["autopay_id"].(string)
+		}
+		if plan == "" {
+			plan, _ = env.Input["initialization_id"].(string)
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -321,6 +327,17 @@ func (p *PlanProcessor) serve(op, plan string, in map[string]any) (map[string]an
 		return map[string]any{"plan_id": plan, "recurring_id": recurring, "status": "cancelled"}, ""
 	case "schedule_invoice":
 		return p.scheduleInvoice(in)
+	case "start_autopay_payment":
+		// The first payment of an autopay: a session on the module's own page for the
+		// trust deposit the core's processor initialization binds.
+		str := func(k string) string { v, _ := in[k].(string); return v }
+		amount, _ := in["amount_cents"].(float64)
+		back := str("return_url")
+		if plan == "" || str("payment_id") == "" || str("matter_id") == "" || str("contact_id") == "" || str("trust_account_id") == "" ||
+			str("destination") != "trust" || amount < float64(one) || len(back) < len("https://") || back[:len("https://")] != "https://" {
+			return nil, "invalid_input"
+		}
+		return p.open(plan, op, in), ""
 	case "cancel_scheduled":
 		id, _ := in["scheduled_id"].(string)
 		for _, si := range p.scheduled {
@@ -374,20 +391,42 @@ func (p *PlanProcessor) ScheduledInvoices() []ScheduledInvoice {
 	return out
 }
 
+// Grant is the processor grant the core delivered for payment, after delivering the
+// core's queued events; "" when none came.
+func (p *PlanProcessor) Grant(payment string) string {
+	p.core.T.Helper()
+	p.core.DeliverEvents()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.grants[payment]
+}
+
 // Pay records the payment init (a processor-initializations answer) binds, as the module
 // does once the payer's card is charged on its own page: it delivers the core's events,
 // takes the grant, and calls createPayment with the module's token, the grant, status
 // completed and charge as the reference_number. The module can then schedule invoices
-// from charge.
+// from charge. With the autopay box ticked, the payer enters the card only on the page
+// start_autopay_payment opened for init, so that session must be open; Pay ends it.
 func (p *PlanProcessor) Pay(init Resp, charge string) Resp {
 	p.core.T.Helper()
-	p.core.DeliverEvents()
 	payment, _ := init.JSON["payment_id"].(string)
-	p.mu.Lock()
-	grant := p.grants[payment]
-	p.mu.Unlock()
+	grant := p.Grant(payment)
 	if grant == "" {
 		p.core.T.Fatalf("coretest: no processor grant delivered for payment %s", payment)
+	}
+	if init.JSON["autopay"] == true {
+		id, _ := init.JSON["id"].(string)
+		p.mu.Lock()
+		found := false
+		for i := range p.sessions {
+			if s := &p.sessions[i]; s.PlanID == id && s.Operation == "start_autopay_payment" && s.Open {
+				s.Open, found = false, true
+			}
+		}
+		p.mu.Unlock()
+		if !found {
+			p.core.T.Fatalf("coretest: no open start_autopay_payment session for initialization %s", id)
+		}
 	}
 	body := map[string]any{"contact_id": init.JSON["contact_id"], "matter_id": init.JSON["matter_id"], "amount_cents": init.JSON["amount_cents"],
 		"destination": init.JSON["destination"], "method": "card", "status": "completed", "reference_number": charge}

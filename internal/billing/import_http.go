@@ -232,6 +232,12 @@ func (h *Handler) initiateProcessor(w http.ResponseWriter, r *http.Request, p do
 			}
 		}
 		row, err := h.Svc.InitiateProcessorPayment(r.Context(), p, in)
-		return http.StatusCreated, ProcessorInitView(row), err
+		view := ProcessorInitView(row)
+		if row.AuthorizationURL != "" {
+			// payment.plans.v1: the module's page for this payment, for the browser alone.
+			// h.write never keeps an answer that carries it.
+			view["authorization_url"] = row.AuthorizationURL
+		}
+		return http.StatusCreated, view, err
 	})
 }

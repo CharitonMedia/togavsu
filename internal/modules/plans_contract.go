@@ -20,8 +20,9 @@ import (
 // consumer: it calls the provider itself and records the provider's events itself.
 const PaymentPlansContract = "payment.plans.v1"
 
-// PaymentPlansOperations are the five operations a provider declares to have its setup.
-var PaymentPlansOperations = []string{"create_plan", "update_method", "cancel_plan", "schedule_invoice", "cancel_scheduled"}
+// PaymentPlansOperations are the six operations a provider declares to have its setup.
+// start_autopay_payment opens the provider's page for the payment an autopay starts from.
+var PaymentPlansOperations = []string{"create_plan", "update_method", "cancel_plan", "schedule_invoice", "cancel_scheduled", "start_autopay_payment"}
 
 // PaymentPlansReady reports whether an installed module has its setup for
 // payment.plans.v1: enabled, payment_processor declared, every operation provided, and
