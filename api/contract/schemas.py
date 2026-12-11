@@ -2608,6 +2608,14 @@ SCHEMAS = _register(
             ["format"],
             "Makes a new file in the requested format, linked to its source.",
         ),
+        "PleadingCreate": _obj(
+            {
+                "type": _enum(["motion", "notice", "answer", "petition"]),
+                "title": {"type": "string", "minLength": 1},
+            },
+            ["type", "title"],
+            "New pleading on a matter: the kind of pleading and its title.",
+        ),
         "DocTenderJob": _meta(
             {
                 "file_version_id": _uuid(),
