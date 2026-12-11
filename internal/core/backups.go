@@ -1104,7 +1104,7 @@ func (b *backups) restoreRequest(r *http.Request) (restoreRequest, error) {
 // With neither, the error names what the admin must do. Scheduling and starting both
 // use it, so the countdown names the backup the supervisor restores.
 func (b *backups) uploadIdentity(ctx context.Context, token string) (id string, held bool, err error) {
-	sum, err := fileSHA(filepath.Join(b.uploads, token+".tgbk"))
+	sum, err := fileSHA(ctx, filepath.Join(b.uploads, token+".tgbk"))
 	if err != nil {
 		return "", false, err
 	}
@@ -1356,7 +1356,7 @@ func (b *backups) restoreUpload(ctx context.Context, token string) (supRestore, 
 		err := b.call(ctx, http.MethodPost, "/v1/restores", "application/json", jsonBody(map[string]string{"backup_id": id}), &rec)
 		return rec, err
 	}
-	sum, err := fileSHA(path)
+	sum, err := fileSHA(ctx, path)
 	if err != nil {
 		return supRestore{}, err
 	}
@@ -1392,17 +1392,31 @@ func (b *backups) restoreUpload(ctx context.Context, token string) (supRestore, 
 	return rec, err
 }
 
-func fileSHA(path string) (string, error) {
+func fileSHA(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	// Reading a large archive stops between chunks once ctx ends, as at shutdown.
+	if _, err := io.Copy(h, ctxReader{ctx, f}); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// ctxReader stops a read once ctx ends.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 var restoreID = regexp.MustCompile(`^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$`)

@@ -30,9 +30,10 @@ type countdownSupervisor struct {
 	refuse   bool     // POST /v1/restores answers 409
 	listErr  bool     // GET /v1/restores answers 500
 	list     []map[string]any
-	listed   int  // GET /v1/restores calls
-	lose     bool // POST /v1/restores takes the restore and lists it, then answers 502
-	noList   bool // GET /v1/restores (the whole list) answers 500
+	listed   int           // GET /v1/restores calls
+	lose     bool          // POST /v1/restores takes the restore and lists it, then answers 502
+	noList   bool          // GET /v1/restores (the whole list) answers 500
+	stall    chan struct{} // GET /v1/restores waits on it before answering
 	reqIDs   []string
 }
 
@@ -95,7 +96,17 @@ func (f *countdownSupervisor) handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "backup_id": heldBackup, "status": "running", "started": "2026-11-12T09:02:00Z"})
 	})
-	mux.HandleFunc("GET /v1/restores", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /v1/restores", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		stall := f.stall
+		f.mu.Unlock()
+		if stall != nil {
+			select {
+			case <-stall:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.listed++
@@ -1143,6 +1154,22 @@ func TestRestoreCountdownStartsUnderItsKeysRequestID(t *testing.T) {
 	}
 	if n := f.notice(t, f.staff); n["state"] != "running" {
 		t.Fatalf("an unsure start shows %v", n)
+	}
+	// A supervisor that stalls on the lookup doesn't hold the notice, which every save
+	// waits on: the start stays unsure and shows as running.
+	stall := make(chan struct{})
+	f.sup.mu.Lock()
+	f.sup.stall = stall
+	f.sup.mu.Unlock()
+	began := time.Now()
+	n := f.notice(t, f.staff)
+	waited := time.Since(began)
+	f.sup.mu.Lock()
+	f.sup.stall = nil
+	f.sup.mu.Unlock()
+	close(stall)
+	if n["state"] != "running" || waited > 20*time.Second {
+		t.Fatalf("a stalled lookup gave %v after %s", n, waited)
 	}
 	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}); r.code != http.StatusConflict {
 		t.Fatalf("a countdown set while the start is unsure: %d %s", r.code, r.body)

@@ -669,6 +669,11 @@ test("a save that gets no answer at all keeps the page", async () => {
   await p.flush();
   assert.deepStrictEqual(p.doc.written, []);
   assert.ok(p.overlay(), "the box is up");
+  assert.ok(/may have saved/.test(p.overlay().textContent), "the box says the save may have gone through");
+  assert.ok(!/Try again/.test(p.overlay().textContent), "the box doesn't ask for the save again");
+  // When Togavsu answers again, the box stays and says to check first.
+  await p.advance(10000);
+  assert.ok(p.overlay() && /check before you send it again/.test(p.overlay().textContent), "the box says to check before sending again");
 });
 
 test("a save Togavsu answers with a page shows that page", async () => {

@@ -21,6 +21,7 @@
   var overlay = null, overlayMode = "", blockedLine = null, blocking = false, lastFocus = null;
   var outage = false;       // the box is up because Togavsu stopped answering, with no restore known
   var replaced = false;     // a save's answer took this page's place; this shell stops
+  var lost = false;         // a save went out and no answer came back, so it may have saved
 
   function pad(n) { return (n < 10 ? "0" : "") + n; }
   function countdown(s) {
@@ -218,7 +219,30 @@
   function showBack() {
     if (!overlay) return;
     overlayMode = "back";
+    if (lost) {
+      lost = false;
+      backButtons(fillOverlay("Togavsu is back", "Togavsu stopped answering before it said whether your last save went through. Copy anything you typed, then reload the page and check before you send it again."));
+      return;
+    }
     backButtons(fillOverlay("Togavsu is back", "Copy anything you typed that didn't save, then reload the page. You may need to sign in again."));
+  }
+  // A save went out and no answer came back. Togavsu may have saved it, so the box
+  // says to check before sending it again rather than to try again.
+  function lostAnswer() {
+    lost = true;
+    blocking = true;
+    hold(true);
+    if (!overlay) {
+      lastFocus = document.activeElement || null;
+      buildOverlay();
+    }
+    overlayMode = "running";
+    outage = true;
+    var card = fillOverlay("Togavsu may have saved this", "Togavsu stopped answering before it said whether this saved. Keep this page open. Anything you typed stays on it.",
+      "Check whether this saved before you send it again.");
+    card.focus();
+    stopSave();
+    schedule(DOWN_EVERY);
   }
   // Togavsu wants a new sign-in, as after a restore whose database no longer has this
   // session. The save didn't happen, and the page keeps what was typed.
@@ -421,7 +445,7 @@
         var pre = document.getElementById("restore-answer");
         if (pre) pre.textContent = t;
       });
-    }, function () { return notSaved(); }).then(done, done);
+    }, function () { return lostAnswer(); }).then(done, done);
   }
   // The window's submit listener runs after every other one, so a handler that stops
   // the submit still can.
@@ -535,6 +559,7 @@
         var live = n && (n.state === "scheduled" || n.state === "running");
         // Togavsu answers again after an outage with no restore: the page under the
         // box is as it was, so the box just goes.
+        if (overlay && overlayMode === "running" && lost && !(n && n.state === "running")) showBack();
         if (overlay && overlayMode === "running" && outage && (!n || n.state === "none" || n.state === "called_off")) closeOverlay();
         if (overlay && overlayMode === "running" && !live) showBack();
         // A failed poll during the countdown opened the box early. When the core

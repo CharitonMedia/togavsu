@@ -199,6 +199,11 @@ func (s *restoreSched) confirm(ctx context.Context) {
 	if !ask {
 		return
 	}
+	// The notice waits on this read, and saves wait on the notice: bound it as track
+	// and newest bound theirs, so a stalled supervisor can't hold a save. A read that
+	// runs out leaves the start unsure and asks again next time.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	rec, found, err := s.b.restoreByRequest(ctx, p.reqID)
 	if err != nil {
 		return
