@@ -24,15 +24,18 @@ var moneyRecordTypes = map[string]bool{
 // feed show payment and payment plan entries only to a caller whose payment read allows
 // them. A module token with events:read and no payments:read, with no staff viewer, sees
 // the matter's other entries and no money entries on an unwalled matter; the same module
-// with payments:read sees the plan entries its plan read allows. Through a staff viewer,
-// the feed hides plan events from the module without payments:read. Staff sessions see
-// every entry, as before.
+// with payments:read and no viewer still sees none, since a viewerless module reads a
+// payment or trust entry only with books:read and a plan only through a viewer; one with
+// payments:read, trust:read and books:read sees payment and trust entries and no plans.
+// Through a staff viewer, the feed hides plan events from the module without
+// payments:read. Staff sessions see every entry, as before.
 func TestTimelineAndFeedHideMoneyWithoutPaymentsRead(t *testing.T) {
 	g := fake.NewLawPay()
 	x := newExt(t, func(c *Config) { c.LawPayGateway = func(string, string) adapters.LawPay { return g } })
 	ctx := context.Background()
 	x.trustKey("Timeline money key", x.priv.Public().(ed25519.PublicKey))
-	for id, extra := range map[string]string{"peek": "", "peekpay": "  - scope: payments:read\n"} {
+	for id, extra := range map[string]string{"peek": "", "peekpay": "  - scope: payments:read\n",
+		"peekbooks": "  - scope: payments:read\n  - scope: trust:read\n  - scope: books:read\n"} {
 		x.rt.Handle(id, &processorInbox{})
 		if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(watcherManifest(id, extra)))); problem != "" {
 			t.Fatalf("install %s: %s", id, problem)
@@ -68,7 +71,7 @@ func TestTimelineAndFeedHideMoneyWithoutPaymentsRead(t *testing.T) {
 		b.bearer = x.rt.Last(module).Secrets["togavsu_api_token"]
 		return b
 	}
-	peek, peekpay := bot("peek"), bot("peekpay")
+	peek, peekpay, peekbooks := bot("peek"), bot("peekpay"), bot("peekbooks")
 	// count tallies a listing's money entries, its plan entries and its other entries.
 	// Trust ledger entries count as money: they carry the installment's amount.
 	count := func(rows []map[string]any) (money, plans, other int) {
@@ -115,17 +118,30 @@ func TestTimelineAndFeedHideMoneyWithoutPaymentsRead(t *testing.T) {
 		noAmount(t, rows)
 	})
 	t.Run("module with payments:read and no viewer", func(t *testing.T) {
-		// Plan reads need a delegated viewer (getPaymentPlan), and trust entries need
-		// trust:read, so the module's own token sees neither.
+		// With no delegated viewer, a module reads a payment or trust entry only with
+		// books:read as well (getPayment, getTrustEntry), and a plan only through a viewer
+		// (getPaymentPlan), so this token sees no money entries at all.
 		rows := timeline(peekpay)
-		money, plans, other := count(rows)
-		if plans != 0 || money == 0 || other == 0 {
-			t.Fatalf("plan entries %d (want 0), money %d, other %d", plans, money, other)
+		money, _, other := count(rows)
+		if money != 0 || other == 0 {
+			t.Fatalf("money entries %d (want 0) to a viewerless module without books:read, other %d", money, other)
 		}
+		noAmount(t, rows)
+	})
+	t.Run("module with payments, trust and books read and no viewer", func(t *testing.T) {
+		rows := timeline(peekbooks)
+		money, plans, other := count(rows)
+		payments, trustRows := 0, 0
 		for _, row := range rows {
-			if rt, _ := row["record_type"].(string); strings.HasPrefix(rt, "trust") {
-				t.Fatalf("timeline showed a %s entry to a module without trust:read", rt)
+			switch rt, _ := row["record_type"].(string); {
+			case rt == "payment":
+				payments++
+			case strings.HasPrefix(rt, "trust"):
+				trustRows++
 			}
+		}
+		if plans != 0 || payments == 0 || trustRows == 0 || other == 0 {
+			t.Fatalf("plan entries %d (want 0), payments %d, trust %d, money %d, other %d", plans, payments, trustRows, money, other)
 		}
 	})
 	t.Run("staff session", func(t *testing.T) {

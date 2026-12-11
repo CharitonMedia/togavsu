@@ -196,15 +196,40 @@ func (s *Service) SetPaymentReadable(check func(context.Context, domain.Principa
 	s.paymentReadable = check
 }
 
-// paymentEventAllows hides a money event (payment, refund, processor start, payment plan
-// or plan installment) unless billing's live read lets p read its record. With no
-// billing wired, money events stay hidden. A trust ledger event needs trust:read from a
-// bearer, as the trust ledger routes do.
+// paymentEventAllows hides a money event unless p could read its record directly. A
+// payment, refund, processor start, payment plan or plan installment needs billing's live
+// read (with no billing wired, those stay hidden). From a bearer, each money record also
+// needs its route's read scope: invoices:read, expenses:read, payments:read or trust:read.
+// A module's own token with no delegated viewer reads invoices, expenses, payments and
+// trust entries only as the books reader, so it also needs books:read (CORE-02), as
+// getPayment and getTrustEntry require.
 func (s *Service) paymentEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
-	if row.TrustEvent() && !bearerHolds(p, "trust:read") {
+	scope, books := moneyRecordScope(row)
+	if scope != "" && !bearerHolds(p, scope) {
+		return false
+	}
+	if books && p.ModuleID != "" && p.UserID.IsZero() && !bearerHolds(p, "books:read") {
 		return false
 	}
 	return !row.PaymentEvent() || s.paymentReadable != nil && s.paymentReadable(ctx, p, row)
+}
+
+// moneyRecordScope is the read scope a bearer needs for a money event's record, and
+// whether a module's own token reads that record only as the books reader.
+func moneyRecordScope(row domain.Event) (scope string, books bool) {
+	switch {
+	case row.TrustEvent():
+		return "trust:read", true
+	case row.RecordType == "invoice":
+		return "invoices:read", true
+	case row.RecordType == "expense":
+		return "expenses:read", true
+	case row.RecordType == "payment_plan" || row.RecordType == "payment_plan_occurrence":
+		return "payments:read", false
+	case row.PaymentEvent():
+		return "payments:read", true
+	}
+	return "", false
 }
 
 // bearerHolds is false for a principal with bearer grants that lack scope. Sessions
