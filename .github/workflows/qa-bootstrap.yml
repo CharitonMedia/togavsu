@@ -26,7 +26,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Keep this job's temp files in the runner's temp folder
-        if: runner.environment == 'self-hosted'
+        if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Detect QA scaffold
         id: scaffold
@@ -54,6 +54,6 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src togavsu-qa:local sh -c \
             'tesseract --list-langs | grep -x eng && test -d /usr/share/fonts/truetype/dejavu && sh scripts/ci/test-qa.sh'
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
+        if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
