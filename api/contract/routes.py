@@ -1316,9 +1316,11 @@ def _practice(api: Contract) -> None:
             "matter_id is q, case aside: what the matter pickers search as you type. Walls and roles apply as for "
             "listMatter. With pickable=true, closed, archived and conflict no-go matters are left out, as forms "
             "that create or assign leave them out. A matter whose number or matter_id is the whole of q comes "
-            "first; the other hits come open first, then newest opened. Hits stop at api.max_page_size; more is "
-            "true when matches were left out. An empty q returns the first matters in that order. A client gets "
-            "no lookup."
+            "first. The other hits come in the matter pickers' list order: every status but closed first, with "
+            "prospect, open and on_hold ranked together, then closed; within each group, newest opened_on first. "
+            "So a newer prospect or on_hold matter comes ahead of an older open one. Hits stop at "
+            "api.max_page_size; more is true when matches were left out. An empty q returns the first matters "
+            "in that order. A client gets no lookup."
         ),
         tag="Matters",
         features=["matters"],

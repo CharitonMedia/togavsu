@@ -5,7 +5,9 @@
 // kept, a full list's matter id box becomes a select with the same name, a failed
 // lookup puts that matter id box back, and neither a reply for text the user has since
 // changed nor a failed lookup leaves a match that Enter can pick, and an Enter waiting
-// for a lookup never replaces a matter the user has since picked by hand.
+// for a lookup never replaces a matter the user has since picked by hand. Two pickers
+// that share a list id (the Log time form and the Quick create popout) each use only
+// their list.
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -150,6 +152,27 @@ selE.appendChild(opt("m-e1", "2026-0201 · Card one"));
 selE.appendChild(opt("m-e2", "2026-0202 · Card two"));
 let changesE = 0;
 selE.addEventListener("change", () => { changesE++; });
+
+// The inline Log time form: a full list whose lookup fails, so its matter id box and
+// its list come back. The Quick create popout opened later draws the same ids.
+function idPicker(lookup, value, text) {
+  const w = new El("span");
+  w.className = "matter-pick";
+  w.setAttribute("data-matter-lookup", lookup);
+  const input = w.appendChild(new El("input"));
+  input.setAttribute("id", "log-matter");
+  input.setAttribute("name", "matter_id");
+  input.setAttribute("list", "log-matter-choices");
+  const list = w.appendChild(new El("datalist"));
+  list.setAttribute("id", "log-matter-choices");
+  list.appendChild(opt(value, text));
+  const n = w.appendChild(new El("span"));
+  n.className = "muted";
+  return { wrap: w, input, list };
+}
+const formF = body.appendChild(new El("form"));
+const pickF = idPicker("/broken/lookup", "m-f1", "2026-0301 · Inline");
+formF.appendChild(pickF.wrap);
 
 const asked = [];
 const timers = [];
@@ -311,6 +334,34 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
   // A new Enter after that is a new choice, and picks the first match as always.
   key(boxE, "Enter");
   if (selE.value !== "m-two" || changesE !== 3) fail("Enter after a pick by hand didn't pick the first match: " + selE.value);
+
+  // The inline form's failed lookup puts its list back. The popout then opens with the
+  // same list id: each picker must use only its list, and leave the other's in place.
+  const boxF = pickF.wrap.querySelectorAll("input").find((e) => e.className === "matter-pick-q");
+  boxF.value = "down";
+  boxF.dispatchEvent({ type: "input" });
+  timers[timers.length - 1]();
+  await flush(); await flush();
+  if (pickF.list.parentNode !== pickF.wrap || pickF.wrap.querySelector("input[list]") !== pickF.input) fail("the inline form's failed lookup didn't bring back its list");
+  const pop = body.appendChild(new El("div"));
+  const formG = pop.appendChild(new El("form"));
+  const pickG = idPicker("/api/v1/matters/lookup?pickable=true", "m-g1", "2026-0401 · Popout");
+  formG.appendChild(pickG.wrap);
+  ctx.TogavsuMatterPick.scan(pop);
+  const selG = pickG.wrap.querySelector("select");
+  if (!selG) fail("the popout picker wasn't enhanced");
+  const optsG = selG.options.map((o) => o.value).join("|");
+  if (optsG !== "|m-g1") fail("the popout picker took another picker's list: " + optsG);
+  if (pickF.list.parentNode !== pickF.wrap || pickF.list.options.length !== 1 || pickF.list.options[0].value !== "m-f1") fail("opening the popout took the inline form's list");
+  if (pickG.list.parentNode) fail("the popout kept its list beside its select");
+  // A failed lookup in the popout puts its list back in the popout, not in the inline form.
+  const boxG = pickG.wrap.querySelectorAll("input").find((e) => e.className === "matter-pick-q");
+  boxG.value = "down";
+  boxG.dispatchEvent({ type: "input" });
+  timers[timers.length - 1]();
+  await flush(); await flush();
+  if (pickG.list.parentNode !== pickG.wrap || pickG.wrap.querySelector("input[list]") !== pickG.input) fail("the popout's failed lookup didn't bring back its list");
+  if (pickF.wrap.querySelectorAll("datalist").length !== 1 || pickG.wrap.querySelectorAll("datalist").length !== 1) fail("a list moved between the pickers");
 
   const boxes = body.querySelectorAll("input").length;
   ctx.TogavsuMatterPick.scan(doc);

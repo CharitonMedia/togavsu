@@ -2,6 +2,7 @@ package core
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -69,5 +70,57 @@ func TestMatterLookupOnCore(t *testing.T) {
 	result, ok := r.json["result"].(map[string]any)
 	if !ok || result["isError"] == true || !strings.Contains(mcpText(result), old) || strings.Contains(mcpText(result), walled) {
 		t.Fatalf("lookupMatters tool: %s", r.body)
+	}
+}
+
+// The lookup's order at the cap, as the published contract states it: an exact number
+// first, then the pickers' list order, where prospect, open and on_hold rank together
+// ahead of closed and each group runs newest opened first. A newer prospect or on_hold
+// matter takes the last place ahead of an older open one; the older one is still found
+// by its number. The contract's description must say the same.
+func TestMatterLookupOrderAtCapOnCore(t *testing.T) {
+	f := newFin(t)
+	open, _ := f.matter("Brightwater open estate", "", map[string]any{"opened_on": "2024-01-10"})
+	prospect, _ := f.matter("Brightwater prospect", "", map[string]any{"opened_on": "2026-03-01", "status": "prospect"})
+	onHold, _ := f.matter("Brightwater on hold", "", map[string]any{"opened_on": "2025-06-01", "status": "on_hold"})
+	closed, _ := f.matter("Brightwater closed", "", map[string]any{"opened_on": "2026-05-01"})
+	f.admin.must(http.StatusOK, "POST", "/api/v1/matters/"+closed+"/close", map[string]any{"reason": "done", "acknowledge": true})
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.max_page_size", map[string]any{"value": 3})
+
+	ids := func(path string) ([]string, bool) {
+		t.Helper()
+		r := f.staff.must(http.StatusOK, "GET", path, nil)
+		rows, _ := r.json["data"].([]any)
+		var out []string
+		for _, row := range rows {
+			m, _ := row.(map[string]any)
+			s, _ := m["matter_id"].(string)
+			out = append(out, s)
+		}
+		more, _ := r.json["more"].(bool)
+		return out, more
+	}
+	want := func(path string, wantMore bool, order ...string) {
+		t.Helper()
+		got, more := ids(path)
+		if strings.Join(got, ",") != strings.Join(order, ",") || more != wantMore {
+			t.Fatalf("%s: got %v more=%v, want %v more=%v", path, got, more, order, wantMore)
+		}
+	}
+	// Four matches and a cap of three: the closed matter is the one left out.
+	want("/api/v1/matters/lookup?q=brightwater", true, prospect, onHold, open)
+	want("/api/v1/matters/lookup?q=brightwater&pickable=true", false, prospect, onHold, open)
+	// A cap of two: the newer prospect and on_hold matters take both places.
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.max_page_size", map[string]any{"value": 2})
+	want("/api/v1/matters/lookup?q=brightwater&pickable=true", true, prospect, onHold)
+	number := str(t, f.staff.must(http.StatusOK, "GET", "/api/v1/matters/"+open, nil).json, "number")
+	if got, _ := ids("/api/v1/matters/lookup?q=" + url.QueryEscape(number) + "&pickable=true"); len(got) == 0 || got[0] != open {
+		t.Fatalf("the open matter's number %s found %v first", number, got)
+	}
+
+	spec := f.staff.must(http.StatusOK, "GET", "/api/v1/openapi.json", nil).body
+	if !strings.Contains(spec, "prospect, open and on_hold ranked together, then closed") ||
+		!strings.Contains(spec, "a newer prospect or on_hold matter comes ahead of an older open one") {
+		t.Fatal("the lookupMatters contract doesn't state the order the service gives")
 	}
 }

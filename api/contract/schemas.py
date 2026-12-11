@@ -559,7 +559,7 @@ SCHEMAS = _register(
                 "more": {"type": "boolean", "description": "True when more matters match than api.max_page_size lets through."},
             },
             ["data", "more"],
-            "Matching matters in matter list order: open first, then newest opened.",
+            "Matching matters: an exact number or matter_id match first, then matter list order, where every status but closed comes before closed and each group runs newest opened first.",
         ),
         "PhoneLookupResult": _obj(
             {"data": {"type": "array", "items": _ref("PhoneLookupContact")}},

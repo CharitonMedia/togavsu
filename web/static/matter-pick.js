@@ -22,12 +22,29 @@
   // holding the list and any id already typed. restore(value) puts the id box, its list
   // and its note back with value in the box, for when search stops working: the list
   // stops at the cap, and only the id box takes a matter past it.
+  // ownList finds the id box's list inside its picker, or else inside its form. Two
+  // pickers on one page can share a list id (the Log time page and the Quick create
+  // popout both draw log-matter-choices), so a lookup by id across the whole page could
+  // take the other picker's list.
+  function ownList(wrap, input) {
+    var id = input.getAttribute("list");
+    var roots = [wrap, input.form || null];
+    for (var r = 0; r < roots.length; r++) {
+      if (!roots[r]) { continue; }
+      var lists = roots[r].querySelectorAll("datalist");
+      for (var i = 0; i < lists.length; i++) {
+        if (lists[i].id === id) { return lists[i]; }
+      }
+    }
+    return null;
+  }
+
   function asSelect(wrap) {
     var sel = wrap.querySelector("select");
     if (sel) { return { sel: sel, restore: null }; }
     var input = wrap.querySelector("input[list]");
     if (!input) { return null; }
-    var list = document.getElementById(input.getAttribute("list"));
+    var list = ownList(wrap, input);
     sel = document.createElement("select");
     ["id", "name", "form"].forEach(function (a) {
       if (input.hasAttribute(a)) { sel.setAttribute(a, input.getAttribute(a)); }
