@@ -7,9 +7,11 @@ permissions:
   contents: read
 # Same-repo pushes and pull requests run on the LawLab runners; pull requests from forks stay on GitHub's runners.
 concurrency:
-  # A newer push to the same pull request replaces this run. Pushes to main, batch2 and tags get a group per run, so none waits on or cancels another.
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A newer push to the same pull request replaces this run. Only a first attempt joins the
+  # pull request's group, so a retry of an older run can't cancel the current head's checks.
+  # Retries, and pushes to main, batch2 and tags, get a group per run and attempt, so none waits on or cancels another.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 jobs:
   settings:
     name: Core settings checks
