@@ -188,7 +188,7 @@ func (a *App) portalPayJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	in.ClientIP = modules.ClientIP(r)
 	a.idempotentCharge(w, r, p, "chargePortalPay", raw, func(w http.ResponseWriter) {
-		v, err := a.Billing.PortalPay(r.Context(), p, in, r.UserAgent())
+		v, err := a.Billing.PortalPay(r.Context(), p, in)
 		if err != nil {
 			writePaymentError(w, err)
 			return

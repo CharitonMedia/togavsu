@@ -186,7 +186,7 @@ func (s *Service) autopayFromProcessor(ctx context.Context, grant ProcessorInit,
 		return
 	}
 	fail := func(why string) {
-		s.logPaymentError(ctx, grant.MatterID, "PAY-AUTOPAY-SAVE", "Autopay could not be saved after "+s.autopayProcessorName(ctx, grant.ProcessorModuleID)+" charge "+pay.ReferenceNumber+": "+why, "", "")
+		s.logPaymentError(ctx, grant.MatterID, "PAY-AUTOPAY-SAVE", "Autopay could not be saved after "+s.autopayProcessorName(ctx, grant.ProcessorModuleID)+" charge "+pay.ReferenceNumber+": "+why)
 	}
 	if !s.autopayOfferFor(ctx, grant.ProcessorModuleID).Offered {
 		fail("autopay is no longer offered with this payment module")
@@ -730,7 +730,7 @@ func (s *Service) finishScheduleCall(ctx context.Context, call autopayCall) (boo
 		default:
 			msg += strings.TrimSuffix(firstNonEmpty(message, "it refused the request ("+code+")"), ".") + "."
 		}
-		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": "+msg, "", "")
+		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": "+msg)
 		return false, &PaymentError{Message: msg, Code: "module_refused", HTTPStatus: http.StatusBadGateway}
 	}
 	return false, s.recordScheduledCall(ctx, call, ap, inv, result.ScheduledID)
@@ -818,12 +818,12 @@ func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap 
 	switch {
 	case err != nil:
 		// The call stays waiting, so the next try gets the same scheduled charge back.
-		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" scheduled "+name+" charge "+scheduledID+" for invoice "+inv.Number+" but could not record it yet: "+err.Error(), "", "")
+		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" scheduled "+name+" charge "+scheduledID+" for invoice "+inv.Number+" but could not record it yet: "+err.Error())
 	case late:
 		logPlan("autopay %s: invoice %s: %s answered the schedule call after its outcome was marked unknown; charge %s is recorded and the hold on the invoice is lifted", ap.ID, inv.ID, name, scheduledID)
 	case checked:
 		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": "+name+" answered the schedule of invoice "+inv.Number+" with scheduled charge "+scheduledID+
-			" after staff had already checked that schedule. Togavsu recorded nothing more for it. Check charge "+scheduledID+" with "+name+".", "", "")
+			" after staff had already checked that schedule. Togavsu recorded nothing more for it. Check charge "+scheduledID+" with "+name+".")
 	}
 	return err
 }
@@ -933,14 +933,14 @@ func (s *Service) cancelOnModuleCharge(ctx context.Context, c AutopayCharge, rea
 		}
 		c.AttentionCode = mark
 		msg := s.chargeAttention(ctx, c)
-		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+": "+msg, "", "")
+		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+": "+msg)
 		return &PaymentError{Message: msg, Code: "autopay_cancel_failed", HTTPStatus: http.StatusBadGateway}
 	}
 	if err := s.answerCall(ctx, call.RequestID, code); err != nil {
 		return err
 	}
 	err = planCallError(name, code, message)
-	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" could not be cancelled: "+err.Error(), "", "")
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" could not be cancelled: "+err.Error())
 	return err
 }
 
@@ -999,7 +999,7 @@ func (s *Service) stopModuleRetries(ctx context.Context, c AutopayCharge, reason
 	}
 	name := s.autopayProcessorName(ctx, c.Processor)
 	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" failed, "+name+" may still retry it, and "+name+
-		" didn't confirm a cancel of those retries ("+reason+"): "+said, "", "")
+		" didn't confirm a cancel of those retries ("+reason+"): "+said)
 	return s.retriesUnconfirmed(ctx, name, c)
 }
 
@@ -1553,7 +1553,7 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 		}
 		text += "Check the charge with the payment module, then mark it as checked on the autopay page."
 	}
-	s.logPaymentError(ctx, ap.MatterID, "PAY-AUTOPAY-ASIDE", logText, "", "")
+	s.logPaymentError(ctx, ap.MatterID, "PAY-AUTOPAY-ASIDE", logText)
 	s.sendAutopayAttention(ctx, ap, title, text+"\nScheduled charge id: "+c.ScheduledID+"\nTransaction id: "+tx)
 	return nil
 }
@@ -2252,7 +2252,7 @@ func (s *Service) cancelCheckedSchedule(ctx context.Context, c AutopayCharge) (s
 	}
 	name := s.autopayProcessorName(ctx, c.Processor)
 	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+": staff marked it checked, but "+name+
-		" didn't confirm that its old schedule won't run, so it stays flagged: "+said, "", "")
+		" didn't confirm that its old schedule won't run, so it stays flagged: "+said)
 	return "", &PaymentError{Message: name + " didn't confirm that the old schedule of this autopay charge won't run, so the charge stays flagged and autopay schedules nothing new for this invoice. Try again in a few minutes. If this keeps happening, check the charge with " +
 		name + ".", Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
 }

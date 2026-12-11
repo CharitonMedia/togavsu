@@ -555,7 +555,7 @@ func (s *Service) setAside(t *txn, plan PaymentPlan, ev asideEvent) (afterCommit
 		tx = "none"
 	}
 	return func(ctx context.Context) {
-		s.logPaymentError(ctx, plan.MatterID, ev.code, fmt.Sprintf("Plan %s: %s", plan.ID, ev.logLine), "", "")
+		s.logPaymentError(ctx, plan.MatterID, ev.code, fmt.Sprintf("Plan %s: %s", plan.ID, ev.logLine))
 		s.sendModuleAttention(ctx, plan, ev.title+" on "+s.planMatterNumber(ctx, plan), ev.text+"\nTransaction id: "+tx)
 	}, true, nil
 }
@@ -901,7 +901,7 @@ func (s *Service) recordFinished(t *txn, plan PaymentPlan, in planFinished) (aft
 		}
 		plan.AttentionCode = attentionAuthorization
 		return func(ctx context.Context) {
-			s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-UNKNOWN", fmt.Sprintf("Plan %s: the payment module couldn't say whether the plan was set up: %s", plan.ID, optString(in.Reason)), "", "")
+			s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-UNKNOWN", fmt.Sprintf("Plan %s: the payment module couldn't say whether the plan was set up: %s", plan.ID, optString(in.Reason)))
 			s.sendModuleAttention(ctx, plan, "Check a payment plan with the payment module on "+s.planMatterNumber(ctx, plan),
 				"The payment module couldn't say whether this payment plan was set up. Togavsu keeps it offered and records any installment the module reports. Check the plan with the payment module, then mark it as checked on the plan page so the client can try again.")
 		}, false, nil
@@ -926,7 +926,7 @@ func (s *Service) recordFinished(t *txn, plan PaymentPlan, in planFinished) (aft
 		}
 		t.audit(RecordPlan, plan.ID, "payment_method", "", "change not confirmed by the payment module", "")
 		return func(ctx context.Context) {
-			s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-METHOD-UNKNOWN", fmt.Sprintf("Plan %s card change not confirmed by the payment module: %s", plan.ID, optString(in.Reason)), "", "")
+			s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-METHOD-UNKNOWN", fmt.Sprintf("Plan %s card change not confirmed by the payment module: %s", plan.ID, optString(in.Reason)))
 			s.sendModuleAttention(ctx, plan, "Check a plan's card change with the payment module on "+s.planMatterNumber(ctx, plan),
 				"The payment module couldn't say whether the client's new card or bank account was saved. The plan stays as it was in Togavsu and still counts the old one. Check with the payment module, then mark the plan as checked so the client can try again.")
 		}, false, nil

@@ -419,7 +419,7 @@ func TestAutopayPLN14APIAndMCP(t *testing.T) {
 	amount := domain.Cents(100)
 	for _, p := range []domain.Principal{viaModule, viaToken} {
 		_, err := f.app.Billing.PortalPay(ctx, p, billing.PayInput{TokenID: fake.CardToken, SessionToken: session, AmountCents: &amount,
-			Autopay: true, AutopayCapCents: &capCents, AutopayAuthorizationText: text}, "synthetic")
+			Autopay: true, AutopayCapCents: &capCents, AutopayAuthorizationText: text})
 		if err == nil || !strings.Contains(err.Error(), "Only the client can turn on autopay") {
 			t.Fatalf("module or token authorized autopay: %v", err)
 		}
@@ -876,6 +876,25 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 			if g.ChargeCalls != 0 {
 				t.Fatal("the tampered pay request charged")
 			}
+			// A charge LawPay declines and one whose outcome LawPay leaves unconfirmed, each
+			// sent while the browser's user agent and referrer carry the typed numbers. Both
+			// are logged to the payment error log, and neither entry keeps a browser header.
+			for _, gw := range []struct {
+				name, script string
+				want         int
+			}{{"declined", "decline", http.StatusUnprocessableEntity}, {"unconfirmed", "network", http.StatusInternalServerError}} {
+				gwInit := see("response pay/init "+gw.name, c.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": matter}))
+				gwBody := maps.Clone(body)
+				gwBody["session_token"] = str(t, gwInit.json, "session_token")
+				g.Script(gw.script)
+				if res := see("response pay "+gw.name, c.do("POST", "/api/v1/portal/pay", gwBody, append([]string{"Idempotency-Key", "pln13-pay-" + gw.name}, browser...)...)); res.code != gw.want {
+					t.Fatalf("%s pay %d %s", gw.name, res.code, res.body)
+				}
+			}
+			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'matter_id'=$1
+				AND body::jsonb->>'error_code' LIKE 'PAY-LP-%'`, matter); n != 2 {
+				t.Fatalf("the declined and unconfirmed charges logged %d payment errors; want 2", n)
+			}
 			// A deposit whose autopay can't be saved: the charge goes through, the autopay
 			// write is refused, and the failure is logged. The browser's user agent and
 			// referrer carry the typed numbers; the stored diagnostic keeps none of them.
@@ -890,10 +909,6 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 			}
 			if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'matter_id'=$1 AND body::jsonb->>'error_code'='PAY-AUTOPAY-SAVE'`, matter) != 1 {
 				t.Fatal("the refused autopay write was not logged as PAY-AUTOPAY-SAVE")
-			}
-			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'error_code'='PAY-AUTOPAY-SAVE'
-				AND coalesce(body::jsonb->>'user_agent', '') <> ''`); n != 0 {
-				t.Errorf("%d autopay save failures hold the browser's user agent", n)
 			}
 			res := see("response pay", c.do("POST", "/api/v1/portal/pay", body, "Idempotency-Key", "pln13-pay"))
 			if res.code != http.StatusOK {
@@ -991,6 +1006,13 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND (body::jsonb ? 'error_message' OR body::jsonb ? 'user_agent' OR body::jsonb ? 'page_url')
 				AND body::jsonb ? 'page'`); n != 0 {
 				t.Errorf("%d client error reports hold browser text fields", n)
+			}
+			// No payment error log entry, the server's or a browser's report, keeps a browser
+			// header: the declined charge, the unconfirmed one and the refused autopay save
+			// included.
+			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND (body::jsonb ? 'user_agent' OR body::jsonb ? 'page_url'
+				OR body::jsonb ? 'referer' OR body::jsonb ? 'referrer')`); n != 0 {
+				t.Errorf("%d payment error log entries hold a browser header field", n)
 			}
 		})
 	}

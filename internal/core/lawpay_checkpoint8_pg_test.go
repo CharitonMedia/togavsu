@@ -81,7 +81,7 @@ func TestCheckpoint8ApprovedChargeSurvivesCancellation(t *testing.T) {
 				var err error
 				if path == "portal" {
 					amount := domain.Cents(100)
-					result, err = f.app.Billing.PortalPay(ctx, cp, billing.PayInput{TokenID: fake.CardToken, SessionToken: token, AmountCents: &amount}, "synthetic")
+					result, err = f.app.Billing.PortalPay(ctx, cp, billing.PayInput{TokenID: fake.CardToken, SessionToken: token, AmountCents: &amount})
 				} else {
 					var tx adapters.Transaction
 					tx, err = f.app.Billing.CreateOperatingCharge(ctx, p, fake.CardToken, "standard_consultation")
