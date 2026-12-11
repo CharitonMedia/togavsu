@@ -58,6 +58,9 @@ func serve() error {
 	if err := ops.Recover(context.Background()); err != nil {
 		return err
 	}
+	if err := ops.Carryover.Recover(context.Background()); err != nil {
+		log.Warn("carry-over recovery", "error", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	errc := make(chan error, 1)
@@ -213,6 +216,20 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 			return supervisor.ApplyProductRestore(ctx, "psql", cfg.AdminDatabaseURL, cfg.DatabaseURL, cfg.FieldKey, payload)
 		},
 		Measure: supervisor.MeasureCommand("psql", cfg.AdminDatabaseURL),
+	}
+	// Carry-over needs the admin role on the core database. Without it a restore still
+	// runs; the work saved after the backup stays in the safety backup.
+	if carryURL, err := supervisor.CarryDatabaseURL(cfg.AdminDatabaseURL, cfg.DatabaseURL); err != nil {
+		slog.Warn("carry-over is off: work saved after a restored backup won't be listed", "error", err)
+	} else {
+		ops.Carryover = &supervisor.Carryover{
+			Store:   &supervisor.CarryStore{Dir: supervisor.CarryDir(cfg.BackupDir), Passphrase: cfg.ReloadPassphrase},
+			Backups: store,
+			DB:      supervisor.PsqlCarry{Bin: "psql", URL: carryURL},
+			Runtime: docker,
+			Outbox:  outbox,
+			Gate:    ops.Gate,
+		}
 	}
 	return ops, live, nil
 }

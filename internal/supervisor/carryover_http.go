@@ -1,0 +1,149 @@
+package supervisor
+
+import (
+	"errors"
+	"net/http"
+)
+
+// Carry-over routes. The core calls them for the Backups tab; see
+// docs/platform/interfaces.md for the wire format.
+
+func (h *handlers) carryover() (*Carryover, bool) {
+	if h.ops == nil || h.ops.Carryover == nil || h.ops.Carryover.Store == nil {
+		return nil, false
+	}
+	return h.ops.Carryover, true
+}
+
+// writeCarryErr answers a CarryRefusal with 422 and the items it names, and any other
+// error the way every route does.
+func writeCarryErr(w http.ResponseWriter, err error) {
+	var refusal *CarryRefusal
+	if errors.As(err, &refusal) {
+		body := map[string]any{"error": "carryover_not_ready", "message": refusal.Message}
+		if len(refusal.Items) > 0 {
+			body["items"] = refusal.Items
+		}
+		writeJSON(w, http.StatusUnprocessableEntity, body)
+		return
+	}
+	writeErr(w, err)
+}
+
+func (h *handlers) listCarryovers(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.carryover()
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"carryovers": []CarrySummary{}})
+		return
+	}
+	list, err := c.List(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"carryovers": list})
+}
+
+func (h *handlers) getCarryover(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.carryover()
+	if !ok {
+		writeErr(w, ErrNotFound)
+		return
+	}
+	d, err := c.Detail(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (h *handlers) postCarryBringBack(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.carryover()
+	if !ok {
+		writeErr(w, ErrNotFound)
+		return
+	}
+	var body struct {
+		Items []string `json:"items"`
+		All   bool     `json:"all"`
+		Force bool     `json:"force"`
+		By    string   `json:"by"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	id := r.PathValue("id")
+	if _, err := c.Store.Meta(id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if h.ops.shutting.Load() {
+		writeErr(w, ErrShuttingDown)
+		return
+	}
+	// A restore that is still open may be keeping the core stopped on purpose; a
+	// bring-back would start it.
+	if err := h.ops.blockUnresolved(); err != nil {
+		writeErr(w, err)
+		return
+	}
+	job, err := c.BringBack(r.Context(), id, body.Items, body.All, body.Force, body.By)
+	if err != nil {
+		writeCarryErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, job)
+}
+
+func (h *handlers) getCarryJob(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.carryover()
+	if !ok {
+		writeErr(w, ErrNotFound)
+		return
+	}
+	job, err := c.Job(r.PathValue("id"), r.PathValue("job_id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
+func (h *handlers) postCarryLeaveOut(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.carryover()
+	if !ok {
+		writeErr(w, ErrNotFound)
+		return
+	}
+	var body struct {
+		Items []string `json:"items"`
+		All   bool     `json:"all"`
+		Undo  bool     `json:"undo"`
+		By    string   `json:"by"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	d, err := c.LeaveOut(r.Context(), r.PathValue("id"), body.Items, body.All, body.Undo, body.By)
+	if err != nil {
+		writeCarryErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (h *handlers) deleteCarryover(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.carryover()
+	if !ok {
+		writeErr(w, ErrNotFound)
+		return
+	}
+	if err := c.Delete(r.Context(), r.PathValue("id")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

@@ -151,8 +151,11 @@ type Operations struct {
 	Now             func() time.Time
 	RestoreTimeout  time.Duration
 	RecoveryTimeout time.Duration
-	jobs            map[string]RestoreRecord
-	jobsMu          sync.Mutex
+	// Carryover, when set, lists the work staff saved after the backup each time a
+	// restore commits, before the core starts again (carryOver).
+	Carryover *Carryover
+	jobs      map[string]RestoreRecord
+	jobsMu    sync.Mutex
 	// held lists restores whose terminal record is not published yet; the
 	// value is that record once it exists.
 	held map[string]*RestoreRecord
@@ -329,6 +332,7 @@ func (o *Operations) Prune(ctx context.Context, local time.Duration) error {
 func (o *Operations) BeginShutdown() {
 	if o != nil {
 		o.shutting.Store(true)
+		o.Carryover.BeginShutdown()
 	}
 }
 
@@ -344,7 +348,7 @@ func (o *Operations) Wait(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
-		return nil
+		return o.Carryover.Wait(ctx)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -763,9 +767,13 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 			})
 			return herr
 		})
-		var spooled func(*journalRecord)
-		if payload.FileBytes != "" {
-			spooled = func(cur *journalRecord) {
+		spooled := func(cur *journalRecord) {
+			// A rollback restore puts staff's data back over a restore users were
+			// held out of, so it has no work to carry over.
+			if !strings.HasPrefix(rec.Source, "rollback:") {
+				cur.SafetyID = safety.ID
+			}
+			if payload.FileBytes != "" {
 				cur.Files = filesPending
 				cur.FilesSafety = safety.ID
 			}
@@ -811,6 +819,7 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 }
 
 func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, persistErr error) (RestoreRecord, error) {
+	o.carryOver(rec, stopped)
 	if startErr := o.restoreWriters(rec, stopped); startErr != nil {
 		if o.Outbox != nil {
 			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: core not healthy", "The backup's data was restored, but the core didn't come back healthy. The restore stays open. Togavsu tries again the next time the supervisor starts. Cause: "+Scrub(startErr.Error()))
@@ -833,6 +842,57 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 			"The backup doesn't carry the field encryption key that sealed the secrets listed below, so Togavsu can't open them here. Enter each listed setting again on its Administrative tab. For each module under Module secrets, open that module and enter its keys again or reconnect its account. Storage backend connection settings and SSNs or EINs go in through the API only: PATCH /api/v1/storage-backends/{id} for a backend and PATCH /api/v1/contacts/{id} for a contact. The list counts SSNs and EINs but doesn't say which contacts held them.\n\nWhat Togavsu couldn't open:\n"+strings.Join(saved.Reenter, "\n"))
 	}
 	return saved, nil
+}
+
+// carryOver lists the work staff saved after the backup once a restore has committed,
+// before its writers start again, so nobody writes into the restored database first.
+// It runs once per restore: the journal's SafetyID says the listing is still owed and is
+// cleared once it ran or was given up. It never fails or holds the restore; a problem
+// is mailed to the admin, and the work stays in the safety backup.
+//
+// stopped is the restore's list of the cores it stopped, so they are known to be
+// still stopped. A recovery (stopped empty) inspects the cores the journal says the
+// restore stopped: when one is running already, staff may have written into the
+// restored database, so the set is not collected and the admin is told where the work is.
+func (o *Operations) carryOver(rec RestoreRecord, stopped []ContainerInfo) {
+	if o.Carryover == nil || o.Journal == nil {
+		return
+	}
+	item, ok := o.journalItem(rec.ID)
+	if !ok || item.SafetyID == "" {
+		return
+	}
+	safety := item.SafetyID
+	if len(stopped) == 0 && o.writersStarted(item) {
+		o.Carryover.notify("Restore finished: work saved after the backup wasn't listed",
+			"Restore finished, but the core started again before Togavsu could list the work saved after the backup, so it wasn't listed. That work is in safety backup "+safety+".")
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), o.restoreTimeout())
+		o.Carryover.collectForRestore(ctx, rec, safety)
+		cancel()
+	}
+	item.SafetyID = ""
+	_ = o.Journal.Put(item)
+}
+
+// writersStarted reports whether a core the restore stopped is running, or can't be
+// seen, which is treated the same.
+func (o *Operations) writersStarted(item journalRecord) bool {
+	if o.Runtime == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), o.recoveryTimeout())
+	defer cancel()
+	for _, c := range item.Containers {
+		if !c.StopIntended || !writerShouldReturn(c.Prior) {
+			continue
+		}
+		info, err := o.Runtime.Inspect(ctx, c.ID)
+		if err != nil || unobservedState(info) || info.Running || info.State == "running" {
+			return true
+		}
+	}
+	return false
 }
 
 // importFiles writes a committed restore's file export through the running core.
@@ -886,6 +946,7 @@ func (o *Operations) importFiles(rec RestoreRecord) (RestoreRecord, bool, error)
 func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, err error) (RestoreRecord, error) {
 	rec.Error = "cleanup_pending"
 	rec.Cleanup = "pending"
+	o.carryOver(rec, stopped)
 	if startErr := o.restoreWriters(rec, stopped); startErr != nil {
 		return o.keepPending(rec, phaseApplied, writerRecoveryReason(startErr), startErr)
 	}
@@ -1610,6 +1671,7 @@ func (o *Operations) recoverOne(ctx context.Context, item journalRecord) error {
 		return nil
 	}
 	if item.Phase == phaseApplied || rec.Cleanup == "pending" || rec.Error == "cleanup_pending" {
+		o.carryOver(rec, nil)
 		if err := o.restoreWriters(rec, nil); err != nil {
 			_, perr := o.keepPending(rec, phaseApplied, writerRecoveryReason(err), err)
 			return errors.Join(err, perr)
@@ -1744,6 +1806,7 @@ func (o *Operations) recoverCommitted(item journalRecord) error {
 		}
 		return nil
 	}
+	o.carryOver(rec, nil)
 	if err := o.restoreWriters(rec, nil); err != nil {
 		_, perr := o.keepPending(rec, phaseApplied, writerRecoveryReason(err), err)
 		return errors.Join(err, perr)
@@ -2042,6 +2105,7 @@ func (o *Operations) persist(rec RestoreRecord, phase string, mutate func(*journ
 			cur.Database = prev.Database
 			cur.Files = prev.Files
 			cur.FilesSafety = prev.FilesSafety
+			cur.SafetyID = prev.SafetyID
 		}
 	}
 	cur.Record = rec

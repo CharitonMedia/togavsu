@@ -1,0 +1,700 @@
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"io"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeCarryDB is a live database in memory. rows holds each item's live row by item key,
+// in the item's RestoredColumns order when it has them, else SavedColumns, as Rows
+// returns it.
+type fakeCarryDB struct {
+	mu       sync.Mutex
+	order    *[]string
+	schema   map[string]CarryLiveTable
+	live     CarryData
+	rows     map[string][]string
+	applyErr error
+	rowsErr  error
+	readErr  error
+	applied  [][]CarryItem
+}
+
+func (f *fakeCarryDB) step(s string) {
+	if f.order != nil {
+		*f.order = append(*f.order, s)
+	}
+}
+
+func (f *fakeCarryDB) Schema(context.Context) (map[string]CarryLiveTable, error) {
+	return f.schema, nil
+}
+
+func (f *fakeCarryDB) Read(_ context.Context, tables []string) (CarryData, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.step("carry-read")
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
+	out := CarryData{}
+	for _, n := range tables {
+		if t, ok := f.live[n]; ok {
+			out[n] = t
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeCarryDB) Rows(_ context.Context, items []CarryItem) (map[string][]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.rowsErr != nil {
+		return nil, f.rowsErr
+	}
+	out := map[string][]string{}
+	for _, it := range items {
+		if r, ok := f.rows[it.Key]; ok {
+			out[it.Key] = r
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeCarryDB) Apply(_ context.Context, items []CarryItem) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.step("apply")
+	if f.applyErr != nil {
+		return f.applyErr
+	}
+	f.applied = append(f.applied, items)
+	for _, it := range items {
+		if it.Op == CarryDeleted {
+			delete(f.rows, it.Key)
+			continue
+		}
+		cols, _ := carryRowOf(it)
+		at := carryIndex(it.SavedColumns)
+		row := make([]string, len(cols))
+		for i, c := range cols {
+			if j, ok := at[c]; ok {
+				row[i] = it.Saved[j]
+			} else {
+				row[i] = CarryNull
+			}
+		}
+		f.rows[it.Key] = row
+	}
+	return nil
+}
+
+const carryTestSet = "carry-20261211T010203Z-00000000000000aa"
+
+var carryPR = []string{"kind", "id", "body", "matter_id"}
+
+// carryFixture is a set that holds one item of every status.
+func carryFixture() (CarrySet, *fakeCarryDB) {
+	pr := func(key, op, id string, saved, restored []string) CarryItem {
+		it := CarryItem{Key: key, Table: "core.practice_records", Kind: "time", RecordID: id, MatterID: "m1", Op: op, KeyColumns: []string{"kind", "id"}}
+		if saved != nil {
+			it.SavedColumns, it.Saved = carryPR, saved
+		}
+		if restored != nil {
+			it.RestoredColumns, it.Restored = carryPR, restored
+		}
+		if op == CarryChanged {
+			it.Fields = []string{"body"}
+		}
+		return it
+	}
+	audit := func(key, entity string) CarryItem {
+		return CarryItem{Key: key, Table: "core.audit_log", RecordID: key, Op: CarryAdded, History: true, KeyColumns: []string{"id"},
+			SavedColumns: []string{"id", "entity_id", "action"}, Saved: []string{key, entity, "update"}}
+	}
+	set := CarrySet{ID: carryTestSet, RestoreID: "restore-20261211T010203Z-00000000000000aa",
+		BackupID: "20261201T000000Z-0000000000000001", SafetyID: "20261211T010200Z-0000000000000002",
+		CreatedAt: time.Date(2026, 12, 11, 1, 2, 3, 0, time.UTC),
+		Items: []CarryItem{
+			pr("pending", CarryAdded, "r1", []string{"time", "r1", "{}", "m1"}, nil),
+			pr("same", CarryChanged, "r2", []string{"time", "r2", "new", "m1"}, []string{"time", "r2", "old", "m1"}),
+			pr("changed", CarryChanged, "r3", []string{"time", "r3", "new", "m1"}, []string{"time", "r3", "old", "m1"}),
+			pr("taken", CarryAdded, "r4", []string{"time", "r4", "{}", "m1"}, nil),
+			pr("gone", CarryDeleted, "r5", nil, []string{"time", "r5", "old", "m1"}),
+			{Key: "notable", Table: "core.new_things", RecordID: "n1", Op: CarryAdded, SavedColumns: []string{"id"}, Saved: []string{"n1"}},
+			{Key: "nocol", Table: "core.time_entries", RecordID: "t1", Op: CarryAdded, KeyColumns: []string{"id"},
+				SavedColumns: []string{"id", "minutes", "billable"}, Saved: []string{"t1", "30", "t"}},
+			{Key: "nullcol", Table: "core.time_entries", RecordID: "t2", Op: CarryAdded, KeyColumns: []string{"id"},
+				SavedColumns: []string{"id", "minutes", "billable"}, Saved: []string{"t2", "30", CarryNull}},
+			{Key: "sealed", Table: "core.trust_ledger", RecordID: "l1", Op: CarryChanged, KeyColumns: []string{"id"},
+				SavedColumns: []string{"id", "amount"}, Saved: []string{"l1", "5"}, RestoredColumns: []string{"id", "amount"}, Restored: []string{"l1", "4"}},
+			pr("done", CarryAdded, "r6", []string{"time", "r6", "{}", "m1"}, nil),
+			pr("skip", CarryAdded, "r7", []string{"time", "r7", "{}", "m1"}, nil),
+			audit("h1", "r1"),
+			audit("h2", "r1"),
+			audit("h3", "r7"),
+		},
+	}
+	db := &fakeCarryDB{
+		schema: map[string]CarryLiveTable{
+			"core.practice_records": {Columns: carryPR, Key: []string{"kind", "id"}},
+			"core.time_entries":     {Columns: []string{"id", "minutes"}, Key: []string{"id"}},
+			"core.trust_ledger":     {Columns: []string{"id", "amount"}, Key: []string{"id"}, AppendOnly: true},
+			"core.audit_log":        {Columns: []string{"id", "entity_id", "action"}, Key: []string{"id"}, AppendOnly: true},
+		},
+		rows: map[string][]string{
+			"same":    {"time", "r2", "old", "m1"},
+			"changed": {"time", "r3", "edited", "m1"},
+			"taken":   {"time", "r4", "{}", "m1"},
+			"gone":    {"time", "r5", "old", "m1"},
+		},
+	}
+	return set, db
+}
+
+func testCarryover(t *testing.T) (*Carryover, *fakeCarryDB, *scriptRuntime, *[]string) {
+	t.Helper()
+	set, db := carryFixture()
+	var order []string
+	db.order = &order
+	rt := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "core-1"}}}
+	c := &Carryover{
+		Store:   testCarryStore(t),
+		DB:      db,
+		Runtime: rt,
+		Outbox:  OpenOutbox(filepath.Join(t.TempDir(), "outbox.jsonl")),
+		Gate:    &Gate{},
+		Now:     func() time.Time { return time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC) },
+	}
+	if err := c.Store.Save(set); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.Mark(set.ID, []string{"done"}, CarryMark{State: CarryApplied, Job: "job-x"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.Mark(set.ID, []string{"skip"}, CarryMark{State: CarryLeftOut, By: "u1"}); err != nil {
+		t.Fatal(err)
+	}
+	return c, db, rt, &order
+}
+
+func carryStatuses(d CarryDetail) map[string]CarryItemView {
+	out := map[string]CarryItemView{}
+	for _, it := range d.Items {
+		out[it.Key] = it
+	}
+	return out
+}
+
+func TestCarryDetailStatuses(t *testing.T) {
+	c, _, _, _ := testCarryover(t)
+	d, err := c.Detail(t.Context(), carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"pending": CarryPending, "same": CarryPending, "changed": CarryConflict, "taken": CarryConflict,
+		"gone": CarryPending, "notable": CarryWaiting, "nocol": CarryWaiting, "nullcol": CarryPending,
+		"sealed": CarryRefused, "done": CarryApplied, "skip": CarryLeftOut,
+	}
+	got := carryStatuses(d)
+	if len(got) != len(want) {
+		t.Fatalf("items %d, want %d (history rows are not listed)", len(got), len(want))
+	}
+	for k, st := range want {
+		if got[k].Status != st {
+			t.Errorf("%s: %s (%s), want %s", k, got[k].Status, got[k].Reason, st)
+		}
+	}
+	if !strings.Contains(got["nocol"].Reason, "billable") || strings.Contains(got["nocol"].Reason, "minutes") {
+		t.Errorf("nocol reason %q", got["nocol"].Reason)
+	}
+	if !strings.Contains(got["notable"].Reason, "core.new_things") {
+		t.Errorf("notable reason %q", got["notable"].Reason)
+	}
+	if !strings.Contains(got["changed"].Reason, "changed after the restore") {
+		t.Errorf("changed reason %q", got["changed"].Reason)
+	}
+	if got["pending"].HistoryCount != 2 || got["skip"].HistoryCount != 1 || got["same"].HistoryCount != 0 {
+		t.Errorf("history counts %d %d %d", got["pending"].HistoryCount, got["skip"].HistoryCount, got["same"].HistoryCount)
+	}
+	if got["done"].Mark == nil || got["done"].Mark.Job != "job-x" || got["skip"].Mark == nil || got["skip"].Mark.By != "u1" {
+		t.Errorf("marks %+v %+v", got["done"].Mark, got["skip"].Mark)
+	}
+	if got["pending"].MatterID != "m1" || got["pending"].Kind != "time" || got["same"].Fields[0] != "body" {
+		t.Errorf("%+v", got["pending"])
+	}
+	wantCounts := CarryCounts{Pending: 4, Applied: 1, Waiting: 2, Conflict: 2, LeftOut: 1, Refused: 1}
+	if d.Counts != wantCounts || d.History != 3 {
+		t.Fatalf("counts %+v history %d", d.Counts, d.History)
+	}
+	list, err := c.List(t.Context())
+	if err != nil || len(list) != 1 {
+		t.Fatalf("%+v %v", list, err)
+	}
+	if list[0].Counts != (CarryCounts{Pending: 9, Applied: 1, LeftOut: 1}) || list[0].History != 3 {
+		t.Fatalf("list counts %+v", list[0].Counts)
+	}
+}
+
+func TestCarryBringBackRefusesAndForces(t *testing.T) {
+	c, _, _, _ := testCarryover(t)
+	ctx := t.Context()
+	for _, key := range []string{"notable", "sealed", "done", "changed"} {
+		_, err := c.BringBack(ctx, carryTestSet, []string{key}, false, false, "u1")
+		var refusal *CarryRefusal
+		if !errors.As(err, &refusal) || len(refusal.Items) != 1 || refusal.Items[0] != key {
+			t.Fatalf("%s: %v", key, err)
+		}
+	}
+	if _, err := c.BringBack(ctx, carryTestSet, []string{"h1"}, false, false, "u1"); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("history key: %v", err)
+	}
+	if _, err := c.BringBack(ctx, carryTestSet, []string{"nope"}, false, false, "u1"); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("unknown key: %v", err)
+	}
+	if _, err := c.BringBack(ctx, "carry-20261211T010203Z-00000000000000ff", nil, true, false, "u1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing set: %v", err)
+	}
+	job, err := c.BringBack(ctx, carryTestSet, []string{"changed"}, false, true, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Job(carryTestSet, job.ID)
+	if err != nil || got.Status != "completed" || got.Applied != 1 || !got.Force {
+		t.Fatalf("%+v %v", got, err)
+	}
+	d, err := c.Detail(ctx, carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := carryStatuses(d)["changed"]; st.Status != CarryApplied || st.Mark.Job != job.ID || st.Mark.By != "u1" {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestCarryBringBackAllJob(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
+	ctx := t.Context()
+	job, err := c.BringBack(ctx, carryTestSet, nil, true, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "running" || !ValidCarryJobID(job.ID) {
+		t.Fatalf("%+v", job)
+	}
+	if err := c.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Job(carryTestSet, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// pending, same, gone and nullcol, with the two history rows of r1. h3 belongs to a
+	// record that was left out, but all brings every history row still to write.
+	want := []string{"pending", "same", "gone", "nullcol", "h1", "h2", "h3"}
+	if got.Status != "completed" || got.Applied != len(want) || strings.Join(got.Items, ",") != strings.Join(want, ",") {
+		t.Fatalf("%+v", got)
+	}
+	if len(got.Stopped) != 1 || got.Stopped[0] != "core-1" || got.Error != "" {
+		t.Fatalf("%+v", got)
+	}
+	seq := strings.Join(*order, " ")
+	if !strings.Contains(seq, "stop:core-1") || strings.Index(seq, "stop:core-1") > strings.Index(seq, "apply") || strings.Index(seq, "apply") > strings.Index(seq, "restart:core-1") {
+		t.Fatalf("order %v", *order)
+	}
+	if rt.states["core-1"] != "running" || len(db.applied) != 1 {
+		t.Fatalf("%v %d", rt.states, len(db.applied))
+	}
+	st, _ := c.Store.State(carryTestSet)
+	for _, k := range want {
+		if st.Marks[k].State != CarryApplied || st.Marks[k].Job != job.ID {
+			t.Fatalf("%s %+v", k, st.Marks[k])
+		}
+	}
+	if st.Marks["skip"].State != CarryLeftOut {
+		t.Fatalf("left-out item brought back: %+v", st.Marks["skip"])
+	}
+	if _, err := c.BringBack(ctx, carryTestSet, nil, true, false, "u1"); err == nil {
+		t.Fatal("a second bring-back of all found more to write")
+	}
+}
+
+func TestCarryBringBackApplyFailureRestartsCores(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
+	db.applyErr = errors.New("psql: insert failed on core.practice_records")
+	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, false, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "failed" || got.Applied != 0 || !strings.Contains(got.Error, "Nothing was written") {
+		t.Fatalf("%+v", got)
+	}
+	if !containsStep(*order, "restart:core-1") || rt.states["core-1"] != "running" {
+		t.Fatalf("core not restarted: %v", *order)
+	}
+	st, _ := c.Store.State(carryTestSet)
+	for k, m := range st.Marks {
+		if m.State == CarryApplied && k != "done" {
+			t.Fatalf("%s marked applied after a failed apply", k)
+		}
+	}
+	notices, _ := c.Outbox.List()
+	if len(notices) != 1 || notices[0].Subject != "Bringing back saved work failed" {
+		t.Fatalf("%+v", notices)
+	}
+	if _, release := c.Gate.Try(); !release {
+		t.Fatal("gate still held")
+	}
+}
+
+func TestCarryBringBackBusyGate(t *testing.T) {
+	c, _, _, order := testCarryover(t)
+	release, ok := c.Gate.Try()
+	if !ok {
+		t.Fatal("gate")
+	}
+	defer release()
+	if _, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, false, false, "u1"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("%v", err)
+	}
+	if len(*order) != 0 {
+		t.Fatalf("busy bring-back touched something: %v", *order)
+	}
+}
+
+func TestCarryLeaveOutAndUndo(t *testing.T) {
+	c, _, _, _ := testCarryover(t)
+	ctx := t.Context()
+	d, err := c.LeaveOut(ctx, carryTestSet, []string{"pending", "changed"}, false, false, "u2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := carryStatuses(d)
+	if got["pending"].Status != CarryLeftOut || got["changed"].Status != CarryLeftOut || got["pending"].Mark.By != "u2" {
+		t.Fatalf("%+v", got)
+	}
+	_, err = c.LeaveOut(ctx, carryTestSet, []string{"done"}, false, false, "u2")
+	var refusal *CarryRefusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("left out an applied item: %v", err)
+	}
+	// A left-out item can still be named and brought back.
+	if _, err := c.BringBack(ctx, carryTestSet, []string{"pending"}, false, false, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d, err = c.LeaveOut(ctx, carryTestSet, nil, true, true, "u2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = carryStatuses(d)
+	if got["pending"].Status != CarryApplied || got["changed"].Status != CarryConflict || got["skip"].Status != CarryPending {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestCarryRecoverRunningJob(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		written bool
+		status  string
+		subject string
+	}{
+		{"committed", true, "completed", "Saved work was brought back"},
+		{"not committed", false, "interrupted", "Bringing back saved work was interrupted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, db, rt, order := testCarryover(t)
+			rt.states = map[string]string{"core-1": "exited"}
+			job := CarryJob{ID: "job-20261211T020000Z-0000000000000001", SetID: carryTestSet, Status: "running",
+				Items: []string{"pending", "gone", "h1"}, Stopped: []string{"core-1"}, By: "u1"}
+			if err := c.Store.PutJob(carryTestSet, job); err != nil {
+				t.Fatal(err)
+			}
+			if tc.written {
+				db.rows["pending"] = []string{"time", "r1", "{}", "m1"}
+				db.rows["h1"] = []string{"h1", "r1", "update"}
+				delete(db.rows, "gone")
+			}
+			if err := c.Recover(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !containsStep(*order, "restart:core-1") {
+				t.Fatalf("stopped core not started: %v", *order)
+			}
+			got, _ := c.Job(carryTestSet, job.ID)
+			if got.Status != tc.status || got.Finished.IsZero() {
+				t.Fatalf("%+v", got)
+			}
+			st, _ := c.Store.State(carryTestSet)
+			if applied := st.Marks["pending"].State == CarryApplied; applied != tc.written {
+				t.Fatalf("pending marked applied %v", applied)
+			}
+			notices, _ := c.Outbox.List()
+			if len(notices) != 1 || notices[0].Subject != tc.subject {
+				t.Fatalf("%+v", notices)
+			}
+		})
+	}
+}
+
+func TestCarryCollectSavesOnlyWhenThereIsWork(t *testing.T) {
+	store := testStore(t)
+	meta, err := store.Create(t.Context(), reasonSafety)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, db := carryFixture()
+	db.live = CarryData{"core.practice_records": {Name: "core.practice_records"}}
+	var keptTables []string
+	c := &Carryover{
+		Store:   &CarryStore{Dir: CarryDir(store.Dir), Passphrase: func() (string, error) { return store.Passphrase, nil }},
+		Backups: store, DB: db, Gate: &Gate{},
+		Parse: func(r io.Reader, keep func(string) bool) (CarryData, error) {
+			raw, _ := io.ReadAll(r)
+			if !strings.Contains(string(raw), "core.synthetic_items") {
+				t.Errorf("parsed %q, not the safety backup's dump", raw)
+			}
+			for _, name := range []string{"core.practice_records", "core.sessions", "mod_x.sessions"} {
+				if keep(name) {
+					keptTables = append(keptTables, name)
+				}
+			}
+			return CarryData{"core.practice_records": {Name: "core.practice_records"}, "core.sessions": {Name: "core.sessions"}}, nil
+		},
+	}
+	var diffed []string
+	c.Diff = func(saved, restored CarryData) []CarryItem {
+		for name := range saved {
+			diffed = append(diffed, name)
+		}
+		if _, ok := restored["core.practice_records"]; !ok {
+			t.Error("live data not passed to diff")
+		}
+		return set.Items
+	}
+	rec := RestoreRecord{ID: "restore-20261211T010203Z-00000000000000aa", BackupID: "20261201T000000Z-0000000000000001"}
+	got, err := c.Collect(t.Context(), rec, meta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != carryTestSet || got.SafetyID != meta.ID || len(got.Items) != len(set.Items) {
+		t.Fatalf("%+v", got)
+	}
+	if strings.Join(keptTables, ",") != "core.practice_records,mod_x.sessions" || strings.Join(diffed, ",") != "core.practice_records" {
+		t.Fatalf("kept %v diffed %v", keptTables, diffed)
+	}
+	if _, _, err := c.Store.Load(carryTestSet); err != nil {
+		t.Fatal(err)
+	}
+	c.Diff = func(CarryData, CarryData) []CarryItem { return nil }
+	rec.ID = "restore-20261211T010203Z-00000000000000bb"
+	if got, err := c.Collect(t.Context(), rec, meta.ID); err != nil || len(got.Items) != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, _, err := c.Store.Load(CarrySetID(rec.ID)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty set saved: %v", err)
+	}
+}
+
+// carryRestoreHarness is an Operations that restores through ApplyDump with a carry-over
+// whose Parse and Diff return the fixture.
+func carryRestoreHarness(t *testing.T, withCarry bool) (*Operations, *Carryover, *scriptRuntime, *[]string, *int) {
+	t.Helper()
+	store := testStore(t)
+	dir := t.TempDir()
+	var order []string
+	rt := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "core-1"}}}
+	outbox := OpenOutbox(filepath.Join(dir, "outbox.jsonl"))
+	gate := &Gate{}
+	parsed := 0
+	set, db := carryFixture()
+	db.order = &order
+	carry := &Carryover{
+		Store:   &CarryStore{Dir: CarryDir(store.Dir), Passphrase: func() (string, error) { return store.Passphrase, nil }},
+		Backups: store, DB: db, Runtime: rt, Outbox: outbox, Gate: gate,
+		Parse: func(io.Reader, func(string) bool) (CarryData, error) {
+			parsed++
+			return CarryData{"core.practice_records": {Name: "core.practice_records"}}, nil
+		},
+		Diff: func(CarryData, CarryData) []CarryItem { return set.Items },
+	}
+	ops := &Operations{
+		Store: store, Gate: gate, Now: store.Now, Runtime: rt, Outbox: outbox,
+		Journal: OpenJournal(filepath.Join(dir, "restore-journal.jsonl")),
+		Ledger:  OpenLedger(filepath.Join(dir, "ledger.jsonl")),
+		Passphrase: func() (string, error) {
+			return store.Passphrase, nil
+		},
+		ApplyDump: func(context.Context, io.Reader) error {
+			order = append(order, "apply-dump")
+			return nil
+		},
+	}
+	if withCarry {
+		ops.Carryover = carry
+	}
+	return ops, carry, rt, &order, &parsed
+}
+
+func stepIndex(order []string, step string) int {
+	for i, s := range order {
+		if s == step {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestRestoreCollectsCarryoverBeforeWritersStart(t *testing.T) {
+	ops, carry, _, order, _ := carryRestoreHarness(t, true)
+	meta, err := ops.Store.Create(t.Context(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := ops.Restore(t.Context(), meta.ID)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("%+v %v", rec, err)
+	}
+	stop, read, start := stepIndex(*order, "stop:core-1"), stepIndex(*order, "carry-read"), stepIndex(*order, "restart:core-1")
+	if stop < 0 || read < stop || start < read || read < stepIndex(*order, "apply-dump") {
+		t.Fatalf("carry-over must run after the swap and before the core starts: %v", *order)
+	}
+	set, _, err := carry.Store.Load(CarrySetID(rec.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set.RestoreID != rec.ID || set.BackupID != meta.ID || set.SafetyID == "" || set.SafetyID == meta.ID {
+		t.Fatalf("%+v", set)
+	}
+	if _, err := ops.Store.lookup(set.SafetyID); err != nil {
+		t.Fatalf("set names a safety backup that isn't there: %v", err)
+	}
+	notices, _ := ops.Outbox.List()
+	var found bool
+	for _, n := range notices {
+		if n.Subject == "Work saved after the backup is waiting on the Backups tab" {
+			found = true
+			if !strings.Contains(n.Body, "new records") || !strings.Contains(n.Body, set.SafetyID) {
+				t.Fatalf("%q", n.Body)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no notice: %+v", notices)
+	}
+	item, ok, err := ops.Journal.Latest(rec.ID)
+	if err != nil || !ok || item.SafetyID != "" {
+		t.Fatalf("journal still owes the carry-over: %+v %v", item, err)
+	}
+}
+
+func TestRestoreCarryoverFailureStillCompletes(t *testing.T) {
+	ops, carry, _, order, _ := carryRestoreHarness(t, true)
+	carry.Parse = func(io.Reader, func(string) bool) (CarryData, error) {
+		return nil, errors.New("dump line 12: unexpected end of COPY data")
+	}
+	meta, err := ops.Store.Create(t.Context(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := ops.Restore(t.Context(), meta.ID)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("%+v %v", rec, err)
+	}
+	if !containsStep(*order, "restart:core-1") {
+		t.Fatalf("%v", *order)
+	}
+	item, _, _ := ops.Journal.Latest(rec.ID)
+	notices, _ := ops.Outbox.List()
+	if len(notices) != 1 || !strings.Contains(notices[0].Body, "couldn't list the work saved after the backup") || !strings.Contains(notices[0].Body, "unexpected end of COPY data") {
+		t.Fatalf("%+v", notices)
+	}
+	if list, _ := carry.Store.List(); len(list) != 0 || item.SafetyID != "" {
+		t.Fatalf("%+v %+v", list, item)
+	}
+}
+
+func TestRecoveredRestoreCollectsOnlyWhileCoresAreStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		state   string
+		collect bool
+	}{
+		{"core still stopped", "exited", true},
+		{"core already started", "running", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops, carry, rt, order, parsed := carryRestoreHarness(t, false)
+			rt.health = errors.New("core is not healthy")
+			meta, err := ops.Store.Create(t.Context(), reasonManual)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec, err := ops.Restore(t.Context(), meta.ID)
+			if err == nil || rec.Status != "running" {
+				t.Fatalf("%+v %v", rec, err)
+			}
+			item, _, _ := ops.Journal.Latest(rec.ID)
+			if item.SafetyID == "" || item.Phase != phaseApplied {
+				t.Fatalf("%+v", item)
+			}
+			rt.health = nil
+			rt.states["core-1"] = tc.state
+			*order = nil
+			next := &Operations{Store: ops.Store, Gate: carry.Gate, Runtime: rt, Journal: ops.Journal, Ledger: ops.Ledger, Outbox: ops.Outbox, Now: ops.Now, Carryover: carry}
+			if err := next.Recover(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			got, ok, err := next.LookupRestore(rec.ID)
+			if err != nil || !ok || got.Status != "completed" {
+				t.Fatalf("%+v %v", got, err)
+			}
+			_, _, lerr := carry.Store.Load(CarrySetID(rec.ID))
+			notices, _ := ops.Outbox.List()
+			last := notices[len(notices)-1]
+			if tc.collect {
+				if *parsed != 1 || lerr != nil || stepIndex(*order, "carry-read") > stepIndex(*order, "restart:core-1") {
+					t.Fatalf("parsed %d %v %v", *parsed, lerr, *order)
+				}
+				if last.Subject != "Work saved after the backup is waiting on the Backups tab" {
+					t.Fatalf("%+v", last)
+				}
+			} else {
+				if *parsed != 0 || !errors.Is(lerr, ErrNotFound) {
+					t.Fatalf("collected after the core started: %d %v", *parsed, lerr)
+				}
+				if !strings.Contains(last.Body, "core started again") || !strings.Contains(last.Body, item.SafetyID) {
+					t.Fatalf("%+v", last)
+				}
+			}
+			item, _, _ = ops.Journal.Latest(rec.ID)
+			if item.SafetyID != "" {
+				t.Fatalf("%+v", item)
+			}
+			// A second recovery has nothing left to do.
+			if err := next.Recover(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if again, _ := ops.Outbox.List(); len(again) != len(notices) {
+				t.Fatalf("second recovery mailed again: %+v", again[len(notices):])
+			}
+		})
+	}
+}

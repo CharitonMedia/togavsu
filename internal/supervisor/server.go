@@ -43,6 +43,12 @@ func NewMux(token string, ops *Operations, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /v1/restores/hold", h.restoreHold)
 	mux.HandleFunc("GET /v1/restores/{id}", h.getRestore)
 	mux.HandleFunc("POST /v1/test-restores", h.postTestRestore)
+	mux.HandleFunc("GET /v1/carryovers", h.listCarryovers)
+	mux.HandleFunc("GET /v1/carryovers/{id}", h.getCarryover)
+	mux.HandleFunc("POST /v1/carryovers/{id}/bring-back", h.postCarryBringBack)
+	mux.HandleFunc("GET /v1/carryovers/{id}/jobs/{job_id}", h.getCarryJob)
+	mux.HandleFunc("POST /v1/carryovers/{id}/leave-out", h.postCarryLeaveOut)
+	mux.HandleFunc("DELETE /v1/carryovers/{id}", h.deleteCarryover)
 	return logging(log, authenticate(token, mux))
 }
 
