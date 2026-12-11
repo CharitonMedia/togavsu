@@ -1,6 +1,7 @@
 package billing
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -207,7 +208,7 @@ func (h *Handler) initiateProcessor(w http.ResponseWriter, r *http.Request, p do
 		AutopayCapCents          *domain.Cents `json:"autopay_cap_cents"`
 		AutopayAuthorizationText string        `json:"autopay_authorization_text"`
 	}
-	h.write(w, r, p, &body, func() (int, any, error) {
+	h.writeClaimed(w, r, p, &body, func(ctx context.Context) (int, any, error) {
 		if body.AmountCents == nil {
 			return 0, nil, domain.Invalid("amount_cents", "is required")
 		}
@@ -231,7 +232,7 @@ func (h *Handler) initiateProcessor(w http.ResponseWriter, r *http.Request, p do
 				return 0, nil, err
 			}
 		}
-		row, err := h.Svc.InitiateProcessorPayment(r.Context(), p, in)
+		row, err := h.Svc.InitiateProcessorPayment(ctx, p, in)
 		view := ProcessorInitView(row)
 		if row.AuthorizationURL != "" {
 			// payment.plans.v1: the module's page for this payment, for the browser alone.

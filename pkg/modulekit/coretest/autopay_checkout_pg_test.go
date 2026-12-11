@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -238,5 +239,103 @@ func TestAutopayModuleCheckoutPendingGrant(t *testing.T) {
 	}
 	if c.Count(`SELECT count(*) FROM core.payments WHERE id = $1`, in["payment_id"]) != 0 {
 		t.Fatal("a payment was recorded under a checkout the core never finished")
+	}
+}
+
+// TestAutopayModuleCheckoutReplayWall: an Idempotency-Key replay checks the caller again
+// before the module's page opens. A client walled out of the matter after the first
+// submission gets the same answer a new submission for that matter gets, and the module
+// is not asked for a page.
+func TestAutopayModuleCheckoutReplayWall(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	body := autopayCheckoutBody(t, c)
+	first := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", "synthetic-wall-key")
+	if first.Code != http.StatusCreated || first.JSON["authorization_url"] == nil {
+		t.Fatalf("first submission: %d %s", first.Code, first.Body)
+	}
+	calls := len(scheduleCalls(pp, "start_autopay_payment"))
+
+	c.Wall(c.Open, c.Attorney)
+	fresh := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body)
+	if fresh.Code != http.StatusNotFound {
+		t.Fatalf("a new submission for the walled matter: %d %s", fresh.Code, fresh.Body)
+	}
+	replay := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", "synthetic-wall-key")
+	if replay.Code != fresh.Code || replay.JSON["code"] != fresh.JSON["code"] || replay.JSON["authorization_url"] != nil {
+		t.Fatalf("replay after the wall: %d %s, want %d %s", replay.Code, replay.Body, fresh.Code, fresh.Body)
+	}
+	if n := len(scheduleCalls(pp, "start_autopay_payment")); n != calls {
+		t.Fatalf("start_autopay_payment calls after the walled replay: %d, want %d", n, calls)
+	}
+	if !pp.LastSession(first.JSON["id"].(string)).Open {
+		t.Fatal("the walled replay ended the first page")
+	}
+}
+
+// TestAutopayModuleCheckoutConcurrentKey: first submissions with one Idempotency-Key sent
+// at the same moment make one initialization, one grant and one call to the module. The
+// others get a conflict while that call still waits; once it is answered, a replay
+// returns the same initialization.
+func TestAutopayModuleCheckoutConcurrentKey(t *testing.T) {
+	const racers = 4
+	c, pp := planModuleFixture(t)
+	body := autopayCheckoutBody(t, c)
+	before := c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'processor_initialization'`)
+	finished := make(chan struct{}, racers)
+	// The first call to reach the module waits until every other submission has answered.
+	pp.BeforeNextCheckoutAnswer(func(map[string]any) {
+		for range racers - 1 {
+			<-finished
+		}
+	})
+	start := make(chan struct{})
+	answers := make([]coretest.Resp, racers)
+	var wg sync.WaitGroup
+	for i := range racers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			answers[i] = c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", "synthetic-race-key")
+			finished <- struct{}{}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	created, conflicts := 0, 0
+	var init string
+	for _, r := range answers {
+		switch r.Code {
+		case http.StatusCreated:
+			created++
+			init, _ = r.JSON["id"].(string)
+		case http.StatusConflict:
+			conflicts++
+			if r.JSON["authorization_url"] != nil {
+				t.Fatalf("a conflict carried a page: %s", r.Body)
+			}
+		default:
+			t.Fatalf("concurrent submission: %d %s", r.Code, r.Body)
+		}
+	}
+	if n := c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'processor_initialization'`); n != before+1 {
+		t.Fatalf("initializations from %d concurrent submissions with one key: %d, want 1", racers, n-before)
+	}
+	if n := len(scheduleCalls(pp, "start_autopay_payment")); n != 1 || created != 1 || conflicts != racers-1 {
+		t.Fatalf("start_autopay_payment calls %d, created %d, conflicts %d", n, created, conflicts)
+	}
+	grants := 0
+	for _, call := range scheduleCalls(pp, "start_autopay_payment") {
+		if pp.Grant(call.Input["payment_id"].(string)) != "" {
+			grants++
+		}
+	}
+	if grants != 1 {
+		t.Fatalf("grants: %d", grants)
+	}
+	again := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", "synthetic-race-key")
+	if again.Code != http.StatusCreated || again.JSON["id"] != init || again.JSON["authorization_url"] != pp.LastSession(init).URL {
+		t.Fatalf("replay once the first page opened: %d %s", again.Code, again.Body)
 	}
 }

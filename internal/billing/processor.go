@@ -193,19 +193,8 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 	}
 	scopes := []string{"payments:write"}
 	if client {
-		if err := s.gate.Allow(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead,
-			MatterID: in.MatterID, SharedWithClient: true}); err != nil {
+		if err := s.clientPaymentAccess(ctx, p, in.MatterID, in.ContactID); err != nil {
 			return ProcessorInit{}, err
-		}
-		user, err := s.d.Practice.User(ctx, p.UserID)
-		if err != nil || user.ContactID.IsZero() {
-			return ProcessorInit{}, domain.Forbidden("a client payment needs a linked contact")
-		}
-		if in.ContactID != user.ContactID {
-			return ProcessorInit{}, domain.NotFound("contact")
-		}
-		if !s.isParty(in.MatterID, in.ContactID) {
-			return ProcessorInit{}, domain.NotFound("matter")
 		}
 		switch in.Destination {
 		case DestOperating:
@@ -386,6 +375,11 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 		if err := t.put(kindProcessorInit, row.ID, row); err != nil {
 			return err
 		}
+		// An Idempotency-Key binds to this initialization in this transaction, before any
+		// checkout opens, so a concurrent first submission with the same key makes none.
+		if err := t.claimIdempotency(row); err != nil {
+			return err
+		}
 		if err := t.created("processor_initialization", row.ID, ProcessorInitView(row), "authorized "+row.ProcessorModuleID); err != nil {
 			return err
 		}
@@ -405,6 +399,28 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 		return s.startAutopayCheckout(ctx, p, row, payBack)
 	}
 	return row, nil
+}
+
+// clientPaymentAccess is the access a client's own processor payment needs: matter is
+// shared with the client and inside any wall around it, the client's user is linked to
+// contact, and contact is a party on matter. An Idempotency-Key replay of an autopay
+// submission checks it again for the caller making the replay (ReopenAutopayCheckout).
+func (s *Service) clientPaymentAccess(ctx context.Context, p domain.Principal, matter, contact domain.ID) error {
+	if err := s.gate.Allow(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead,
+		MatterID: matter, SharedWithClient: true}); err != nil {
+		return err
+	}
+	user, err := s.d.Practice.User(ctx, p.UserID)
+	if err != nil || user.ContactID.IsZero() {
+		return domain.Forbidden("a client payment needs a linked contact")
+	}
+	if contact != user.ContactID {
+		return domain.NotFound("contact")
+	}
+	if !s.isParty(matter, contact) {
+		return domain.NotFound("matter")
+	}
+	return nil
 }
 
 // processorGrant resolves a grant a processor module presents. The module token must be the
