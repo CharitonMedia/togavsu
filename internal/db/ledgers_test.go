@@ -242,12 +242,12 @@ func TestApplySealedAfterDependentReferences(t *testing.T) {
 	assertAppCannotMutateLedgers(t, ctx, appDB, appRole)
 }
 
-// TestSealLedgersConcurrentAcrossDatabases: the ledger owner and the writer roles are
+// TestPostgresSealLedgersConcurrentAcrossDatabases: the ledger owner and the writer roles are
 // shared by every database on the server, so cores migrating separate databases on one
 // cluster seal at the same moment. Each round starts the owner with a wrong attribute,
 // so every seal finds it to fix, then runs the real seal on every database at once. All
 // must succeed and leave the append-only grants in place.
-func TestSealLedgersConcurrentAcrossDatabases(t *testing.T) {
+func TestPostgresSealLedgersConcurrentAcrossDatabases(t *testing.T) {
 	type sealed struct {
 		ctx     context.Context
 		admin   *sql.DB

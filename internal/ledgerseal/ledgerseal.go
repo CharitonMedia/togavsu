@@ -27,6 +27,13 @@ var writerOrder = []string{"audit_log", "ai_call_log"}
 // app SELECT and INSERT without grant option plus REFERENCES on id. It is safe to run
 // again. app must already be a valid role name; it is quoted here.
 func Script(app string) string {
+	return script(Owner, Writers, app)
+}
+
+// script is Script with the owner and writer role names given, so a test can run it
+// against roles no other database on the server shares.
+func script(owner string, writers map[string]string, app string) string {
+	Owner, Writers := owner, writers
 	a := QuoteIdent(app)
 	var b strings.Builder
 	b.WriteString(`DO $seal$ BEGIN
