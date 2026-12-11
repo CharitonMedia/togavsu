@@ -29,7 +29,9 @@ func TestPostgresScriptConcurrentFromFreshRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	// Cleanups run last-registered first, so registering the pool close here keeps the pool
+	// open until the fixture cleanup below has dropped every database and role.
+	t.Cleanup(func() { admin.Close() })
 	tag := make([]byte, 4)
 	if _, err := rand.Read(tag); err != nil {
 		t.Fatal(err)
@@ -47,12 +49,18 @@ func TestPostgresScriptConcurrentFromFreshRoles(t *testing.T) {
 				db.Close()
 			}
 			if names[i] != "" {
-				_, _ = admin.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, names[i])
-				_, _ = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+names[i])
+				if _, err := admin.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, names[i]); err != nil {
+					t.Errorf("end sessions on %s: %v", names[i], err)
+				}
+				if _, err := admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+names[i]); err != nil {
+					t.Errorf("drop database %s: %v", names[i], err)
+				}
 			}
 		}
 		for _, r := range []string{owner, writers["audit_log"], writers["ai_call_log"], app} {
-			_, _ = admin.ExecContext(ctx, "DROP ROLE IF EXISTS "+r)
+			if _, err := admin.ExecContext(ctx, "DROP ROLE IF EXISTS "+r); err != nil {
+				t.Errorf("drop role %s: %v", r, err)
+			}
 		}
 	})
 	if _, err := admin.ExecContext(ctx, "CREATE ROLE "+app+" NOLOGIN"); err != nil {
