@@ -3,7 +3,7 @@
   "stage": "1b",
   "purpose": "Source index and contract checks. The simulator and its tests are retained. Generated documents are no longer byte-identical to the baseline after the named corrections.",
   "baseline_artifacts": {
-    "api/openapi/v1/openapi.json": "e129ce70855d56e09428acbf107a3c5cd62c9e794917a5c37118d037130fab3d",
+    "api/openapi/v1/openapi.json": "e2aad30720be7394306142b786649c0414d620fc595c175d63a924989e3d8195",
     "api/openapi/marketplace/openapi.json": "d5a6b6855048a88944827473bf431ec22c5ff98275d446a6af715f72e581eefb",
     "api/openapi/v1/mcp-tools.json": "4581fcdcb373bf6d4e17dbd1676a618089604c77836d4840b8d85f5b85363fc6",
     "docs/api/coverage.md": "a7a9f8a630722b302c13338135e0e36ffab008b1acfced995de4ac3aaad94bfa"
@@ -79,7 +79,7 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "74fce9950fbc528a49e25bdf6ed2196f19e947b4c73d695e134520e0b941aeec",
+    "api/openapi/v1/openapi.json": "e129ce70855d56e09428acbf107a3c5cd62c9e794917a5c37118d037130fab3d",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
     "api/openapi/v1/mcp-tools.json": "19a542ba13553acf3c8e0c4fc1d4f3b41def6fd7501cadf8067281053a8cbc18",
     "docs/api/coverage.md": "4d4792bd5fe3a3db813e38acd5a620b55f80b12b1028fc2bde6314cfcd4d3630"
