@@ -1803,6 +1803,12 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 			if id == "" {
 				id = item.NextName
 			}
+			if err := u.clearUnstartedCandidate(ctx, &item, id); err != nil {
+				item.Status = "running"
+				item.Cleanup = "replacement"
+				_ = u.Journal.Put(item)
+				return err
+			}
 			if err := confirmAbsent(id, logLabelCore, u.Runtime); err != nil {
 				item.Cleanup = "replacement"
 				_ = u.Journal.Put(item)
@@ -1827,6 +1833,29 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 	item.Cleanup = ""
 	item.Finished = u.now().UTC()
 	return u.Journal.Put(item)
+}
+
+// clearUnstartedCandidate reads Docker's state for the new core before recovery
+// removes it. The supervisor journals that the new core is starting just before
+// it asks Docker to start it, so a stop between the two leaves the core in
+// Docker's created state: it never ran and changed nothing, and the started mark
+// is cleared in the journal before the container goes. Any other state, or a
+// failed read, leaves the mark, because the core may have run.
+func (u *Updater) clearUnstartedCandidate(ctx context.Context, item *updateIntent, id string) error {
+	if !item.CandidateStarted || id == "" || u.Runtime == nil {
+		return nil
+	}
+	found, err := u.Runtime.Inspect(ctx, id)
+	if err != nil || found.State != "created" {
+		return nil
+	}
+	cleared := *item
+	cleared.CandidateStarted = false
+	if err := u.Journal.Put(cleared); err != nil {
+		return journalErr(err)
+	}
+	*item = cleared
+	return nil
 }
 
 // logSaver is the Runtime that can save a container's logs before removing it.

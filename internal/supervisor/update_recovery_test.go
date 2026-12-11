@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -493,4 +494,80 @@ func TestRunRevertReportsItsContainerID(t *testing.T) {
 			t.Fatalf("err %v, started %v", err, started)
 		}
 	})
+}
+
+// The supervisor journals that the new core is starting, then stops before Docker
+// gets the start request. The journal is copied at that moment and a fresh
+// supervisor starts from it. Docker still shows the new core created, so it never
+// ran and changed nothing: recovery clears the started mark before it removes the
+// core, and the update's migrations are undone (row 2 of the table). When Docker
+// shows that the core did run, the changes stay for the admin (row 3).
+func TestStopBetweenTheStartIntentAndTheStartRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state string
+		undo  bool
+		mail  string
+	}{
+		{name: "Docker never got the start", state: "created", undo: true, mail: "Update undone: database changes reversed"},
+		{name: "the new core ran", state: "exited", mail: "Update stopped: database changes left for you"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var first []string
+			up, rt := rollbackUpdater(t, &first, errors.New("unhealthy"), &scriptReverter{order: &first})
+			var snap []byte
+			var next ContainerInfo
+			rt.beforeStart = func(id string) {
+				if snap != nil || !strings.HasPrefix(id, "new-") {
+					return
+				}
+				raw, err := os.ReadFile(up.Journal.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				snap = raw
+				for _, c := range rt.started {
+					if c.ID == id {
+						next = c
+					}
+				}
+			}
+			_, _ = up.Apply(context.Background(), true)
+			if snap == nil {
+				t.Fatalf("the new core was never started: %v", first)
+			}
+
+			var order []string
+			again, rt2 := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order})
+			if err := os.WriteFile(again.Journal.path, snap, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			pending, err := again.Journal.Incomplete()
+			if err != nil || len(pending) != 1 {
+				t.Fatalf("pending %+v %v", pending, err)
+			}
+			if rec := pending[0]; !rec.CandidateStarted || !rec.RollbackPending || rec.NextID != next.ID || rec.BackupID == "" {
+				t.Fatalf("journal at the stop %+v", rec)
+			}
+			next.State, next.Running = tc.state, false
+			rt2.started = []ContainerInfo{next}
+			if err := again.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if stepIndex(order, "remove:"+next.ID) < 0 {
+				t.Fatalf("the new core was not removed: %v", order)
+			}
+			if reverted := stepIndex(order, "revert:"); (reverted >= 0) != tc.undo || (tc.undo && reverted < stepIndex(order, "remove:"+next.ID)) || containsStep(order, "restore") {
+				t.Fatalf("order %v", order)
+			}
+			got, _, _ := again.Journal.Latest(pending[0].ID)
+			if got.RollbackPending || !got.terminal() || got.CandidateStarted == tc.undo {
+				t.Fatalf("journal %+v", got)
+			}
+			notes := mailed(t, again)
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], tc.mail) {
+				t.Fatalf("notes %q", notes)
+			}
+		})
+	}
 }

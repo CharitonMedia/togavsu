@@ -29,6 +29,8 @@ type scriptRuntime struct {
 	cancelStops  bool
 	onList       func()
 	afterStart   func()
+	// beforeStart runs when Start is called, before the start goes to Docker.
+	beforeStart  func(id string)
 	trackStarted bool
 	started      []ContainerInfo
 	removed      map[string]bool
@@ -145,6 +147,9 @@ func (r *scriptRuntime) StartCore(ctx context.Context, image, name string) (Cont
 func (r *scriptRuntime) Start(ctx context.Context, id string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if r.beforeStart != nil {
+		r.beforeStart(id)
 	}
 	r.add("restart:" + id)
 	if r.states == nil {
