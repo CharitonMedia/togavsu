@@ -1873,7 +1873,9 @@ func (s *Service) depositLeft(t *txn, id domain.ID) (domain.Cents, error) {
 
 // recordChargeFailed marks a scheduled charge failed, once, with reason for staff. The
 // invoice stays open; the client and the responsible attorney get an email, and nothing
-// tries the charge again. mark is a module event's dedupe row, written in the same
+// in Togavsu tries the charge again. The invoice's work is saved in the same transaction
+// (queueRetryCheck), so the next sync cancels the processor's own retries of the charge if
+// the invoice no longer owes it. mark is a module event's dedupe row, written in the same
 // transaction.
 func (s *Service) recordChargeFailed(ctx context.Context, c AutopayCharge, reason string, mark func(t *txn) error) error {
 	ap, err := s.autopayRow(ctx, c.AutopayID, false)
@@ -1905,6 +1907,9 @@ func (s *Service) recordChargeFailed(ctx context.Context, c AutopayCharge, reaso
 		if err := t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), "Autopay "+string(ap.ID)+" charge failed"); err != nil {
 			return err
 		}
+		if err := s.queueRetryCheck(t, row.InvoiceID); err != nil {
+			return err
+		}
 		changed = true
 		return t.event(EventAutopayFailed, AutopayChargeRecord, row.ID, row.MatterID, "Autopay charge of "+dollars(row.AmountCents)+" failed", false)
 	})
@@ -1920,6 +1925,25 @@ func (s *Service) recordChargeFailed(ctx context.Context, c AutopayCharge, reaso
 	}
 	s.failedEmail(ctx, ap, inv, c)
 	return nil
+}
+
+// queueRetryCheck saves the invoice's invoice_autopay_sync row in t, the transaction that
+// marks one of its charges failed. The processor may retry a failed charge by itself and
+// collect the whole amount, and the invoice may no longer owe it: it was paid or credited
+// while the charge waited, and the cancel of that charge was never confirmed (it was
+// marked cancel_unknown or cancel_not_found for staff, or the charge's date had come), so
+// the sync that started that cancel already finished and deleted its row. Without a row,
+// nothing would compare the invoice with the failed charge until another billing write.
+// With it, the next sync (the minute tick's) runs cancelRetriesNotWanted, which cancels
+// those retries when the invoice no longer owes the charge or its autopay was replaced or
+// turned off, and changes nothing when the invoice still owes it. A row already there
+// gets a new version, so a sync that read it before this commit keeps it. The row is
+// never marked sent, so it schedules nothing new.
+func (s *Service) queueRetryCheck(t *txn, invoice domain.ID) error {
+	_, err := s.apConn(t.ctx).ExecContext(t.ctx, `INSERT INTO invoice_autopay_sync (invoice_id, sent, seq, created_at, updated_at) VALUES ($1, false, 1, $2, $2)
+ON CONFLICT (invoice_id) DO UPDATE SET seq = invoice_autopay_sync.seq + 1, version = nextval('invoice_autopay_sync_version'), updated_at = EXCLUDED.updated_at`,
+		string(invoice), s.now())
+	return err
 }
 
 // autopayAccess checks one read or write of an autopay. A client sees only their own
