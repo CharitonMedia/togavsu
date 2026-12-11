@@ -97,6 +97,7 @@ func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(con
 	}
 	decided := map[string]bool{}
 	return func(_ context.Context, outcome map[string]HoldOutcome, rest HoldOutcome) error {
+		fresh := false
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		if r.keptStopped == nil {
@@ -114,6 +115,7 @@ func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(con
 				continue
 			}
 			decided[m] = true
+			fresh = true
 			switch out {
 			case HoldKeep:
 				r.keptStopped[m] = true
@@ -126,7 +128,9 @@ func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(con
 			if r.scriptRuntime != nil {
 				r.add("release")
 			}
-			return r.failRelease
+			if fresh {
+				return r.failRelease
+			}
 		}
 		return nil
 	}, nil
@@ -317,8 +321,13 @@ func TestRestorePutsModuleDataBackWithTheDatabase(t *testing.T) {
 	if strings.Join(rec.ModuleData, "|") != strings.Join(want, "|") {
 		t.Fatalf("module data lines %q", rec.ModuleData)
 	}
-	if !rt.keptStopped["intake"] || rt.keptStopped["docs"] {
-		t.Fatalf("kept stopped %v", rt.keptStopped)
+	// Both stay stopped until an admin starts them, and the record names them.
+	if !rt.keptStopped["intake"] || !rt.keptStopped["docs"] || len(rt.settled) != 0 || strings.Join(rec.ModulesStopped, ",") != "docs,intake" {
+		t.Fatalf("kept stopped %v settled %v record %v", rt.keptStopped, rt.settled, rec.ModulesStopped)
+	}
+	notes, _ := ops.Outbox.List()
+	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" || !strings.Contains(notes[len(notes)-1].Body, "These modules stay stopped until you start them: docs, intake.") {
+		t.Fatalf("notices %+v", notes)
 	}
 	// Both modules stop before the safety backup copies them.
 	events := strings.Join(rt.events, ",")
@@ -356,7 +365,8 @@ func TestRestoreKeepsAModuleOfAnotherVersionStopped(t *testing.T) {
 	}
 }
 
-// An archive from before module data was backed up restores exactly as it did.
+// An archive from before module data was backed up leaves the module files as they
+// are, and keeps the modules stopped like every restore does.
 func TestRestoreOfAnOlderArchiveLeavesModuleDataAlone(t *testing.T) {
 	now := dataTar(t, map[string]string{"togavsu-data/a.txt": "current"})
 	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": now}, false)
@@ -367,8 +377,8 @@ func TestRestoreOfAnOlderArchiveLeavesModuleDataAlone(t *testing.T) {
 	if len(rt.importLog) != 0 || !bytes.Equal(rt.vols["docs"], now) {
 		t.Fatalf("an archive without module data wrote module data: %v", rt.importLog)
 	}
-	if len(rec.ModuleData) != 0 {
-		t.Fatalf("lines %q for an archive without module data", rec.ModuleData)
+	if strings.Join(rec.ModuleData, "|") != "docs: kept as it was; the backup has no files for it" || !rt.keptStopped["docs"] || strings.Join(rec.ModulesStopped, ",") != "docs" {
+		t.Fatalf("lines %q kept %v for an archive without module data", rec.ModuleData, rt.keptStopped)
 	}
 }
 
@@ -388,8 +398,8 @@ func TestRestoreReportsAModuleWhoseFilesDidNotGoBack(t *testing.T) {
 	if !strings.Contains(lines, "docs: not put back, and stopped: volume busy") || !strings.Contains(lines, "intake: put back from the backup") {
 		t.Fatalf("lines %q", rec.ModuleData)
 	}
-	if !rt.keptStopped["docs"] || rt.keptStopped["intake"] {
-		t.Fatalf("left down %v; want docs only", rt.keptStopped)
+	if !rt.keptStopped["docs"] || !rt.keptStopped["intake"] {
+		t.Fatalf("left down %v; want both", rt.keptStopped)
 	}
 	notes, _ := ops.Outbox.List()
 	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" || !strings.Contains(notes[len(notes)-1].Body, "taken just before this restore") {
@@ -479,8 +489,8 @@ func TestRestoreNamesAModuleWhoseCopyCantGoBack(t *testing.T) {
 			if s := strings.Join(*order, ","); !strings.Contains(s, "hold:docs") || strings.Index(s, "hold:docs") > strings.Index(s, "dump") {
 				t.Fatalf("module not held through the swap: %v", s)
 			}
-			if !rt.keptStopped["docs"] || rt.keptStopped["intake"] {
-				t.Fatalf("left down %v; want docs only", rt.keptStopped)
+			if !rt.keptStopped["docs"] || !rt.keptStopped["intake"] {
+				t.Fatalf("left down %v; want both", rt.keptStopped)
 			}
 			notes, _ := ops.Outbox.List()
 			if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" {
@@ -614,8 +624,8 @@ func TestRestoreWithAnUnhealthyCoreStillPutsModuleFilesBack(t *testing.T) {
 		t.Fatal("docs module files are not the backup's")
 	}
 	got := strings.Join(*order, ",")
-	if !strings.Contains(got, "module-data:docs") || strings.Contains(got, "release") {
-		t.Fatalf("module not written, or started before the restore finished: %s", got)
+	if !strings.Contains(got, "module-data:docs") || !rt.keptStopped["docs"] || len(rt.settled) != 0 {
+		t.Fatalf("module not written, or not kept stopped: %s", got)
 	}
 	if item, ok := ops.journalItem(rec.ID); !ok || item.ModuleData != "" || strings.Join(item.Record.ModuleData, "|") != "docs: put back from the backup" {
 		t.Fatalf("journal %+v", item)
@@ -667,14 +677,14 @@ func TestRestoreHoldsTheCoreUntilModuleFilesAreBack(t *testing.T) {
 	}
 }
 
-func TestRestoreReportsModulesThatDidNotStartAgain(t *testing.T) {
+func TestRestoreReportsModulesNotMarkedStopped(t *testing.T) {
 	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
-	rt.failRelease = errors.New("start module docs: no such image")
+	rt.failRelease = errors.New("mark module docs stopped: no such image")
 	rec, err := ops.Restore(context.Background(), id)
 	if err != nil || rec.Status != "completed" {
 		t.Fatalf("restore %+v %v", rec, err)
 	}
-	if !strings.Contains(strings.Join(rec.ModuleData, "\n"), "not started again after the restore: start module docs") {
+	if strings.Count(strings.Join(rec.ModuleData, "\n"), "not marked stopped after the restore, though they stay stopped: mark module docs") != 1 {
 		t.Fatalf("lines %q", rec.ModuleData)
 	}
 	notes, _ := ops.Outbox.List()
@@ -783,8 +793,8 @@ func TestOpenRestoreAfterACommittedSwapPutsModuleFilesBack(t *testing.T) {
 	if !bytes.Equal(rt.vols["docs"], backup) {
 		t.Fatal("docs module files are not the backup's")
 	}
-	if s := strings.Join(*order, ","); !strings.Contains(s, "hold:docs,module-data:docs") || strings.Contains(s, "release") {
-		t.Fatalf("order %s", s)
+	if s := strings.Join(*order, ","); !strings.Contains(s, "hold:docs,module-data:docs") || !rt.keptStopped["docs"] {
+		t.Fatalf("order %s kept %v", s, rt.keptStopped)
 	}
 	if strings.Join(got.ModuleData, "|") != "docs: put back from the backup" || got.Status != "running" {
 		t.Fatalf("record %+v", got)
@@ -898,66 +908,73 @@ func TestRestoreKeepsAModuleHeldAtBackupStopped(t *testing.T) {
 	}
 }
 
-// A module an earlier restore left stopped starts once a later restore puts back
-// files that match, and its stopped mark is cleared.
-func TestRestoreClearsAnEarlierHoldOnModulesItPutsBack(t *testing.T) {
+// A module an earlier restore left stopped stays stopped after a later restore puts
+// its files back, like every module a restore stops, until an admin starts it.
+func TestRestoreKeepsAnEarlierHoldOnModulesItPutsBack(t *testing.T) {
 	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
 	rt.held = map[string]bool{"docs": true}
 	rec, err := ops.Restore(context.Background(), id)
 	if err != nil || rec.Status != "completed" {
 		t.Fatalf("restore %+v %v", rec, err)
 	}
-	if !rt.settled["docs"] || rt.keptStopped["docs"] || len(rec.ModulesStopped) != 0 {
+	if rt.settled["docs"] || !rt.keptStopped["docs"] || strings.Join(rec.ModulesStopped, ",") != "docs" {
 		t.Fatalf("kept %v settled %v record %+v", rt.keptStopped, rt.settled, rec)
+	}
+	notes, _ := ops.Outbox.List()
+	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore finished: start these modules" || !strings.Contains(notes[len(notes)-1].Body, "These modules stay stopped until you start them: docs.") || !strings.Contains(notes[len(notes)-1].Body, "docs: put back from the backup") {
+		t.Fatalf("notices %+v", notes)
 	}
 }
 
-// The modules a restore left waiting for its file import start with their own
-// outcome, except those a rollback names, which stay stopped; a rollback that
-// failed leaves them all stopped.
-func TestModulesAfterFilesFollowTheRollback(t *testing.T) {
+// The hold a restore leaves waiting for its file import keeps every module stopped
+// when it ends, and ends once.
+func TestModulesAfterFilesStayStopped(t *testing.T) {
 	type call struct {
 		outcome map[string]HoldOutcome
 		rest    HoldOutcome
 	}
-	for _, tc := range []struct {
-		name     string
-		keep     map[string]bool
-		keepAll  bool
-		wantDocs HoldOutcome
-		wantRest HoldOutcome
-	}{
-		{"files in", nil, false, HoldSettled, HoldResume},
-		{"rollback kept docs", map[string]bool{"docs": true}, false, HoldKeep, HoldResume},
-		{"rollback failed", nil, true, HoldKeep, HoldKeep},
-	} {
-		ops := &Operations{}
-		var got []call
-		unshared := 0
-		k := keptModuleData{
-			release: func(_ context.Context, outcome map[string]HoldOutcome, rest HoldOutcome) error {
-				got = append(got, call{outcome, rest})
-				return nil
-			},
-			unshare: func() { unshared++ },
+	ops := &Operations{}
+	var got []call
+	unshared := 0
+	k := keptModuleData{
+		release: func(_ context.Context, outcome map[string]HoldOutcome, rest HoldOutcome) error {
+			got = append(got, call{outcome, rest})
+			return nil
+		},
+		unshare: func() { unshared++ },
+	}
+	ops.waitForFiles("r1", k)
+	ops.releaseModulesAfterFiles(RestoreRecord{ID: "r1"})
+	if len(got) != 1 || unshared != 1 || len(got[0].outcome) != 0 || got[0].rest != HoldKeep {
+		t.Fatalf("calls %v unshared %d", got, unshared)
+	}
+	// A second call, as from a deferred leave, decides nothing more.
+	ops.releaseModulesAfterFiles(RestoreRecord{ID: "r1"})
+	ops.leaveModulesWaiting("r1")
+	if len(got) != 1 || unshared != 1 {
+		t.Fatalf("decided twice")
+	}
+}
+
+// The next start keeps a module stopped when the restore named on its marker put
+// the backup's database in place or isn't settled, and starts it when that restore
+// ended without its swap.
+func TestRestoreTouchedModulesFollowsTheJournal(t *testing.T) {
+	ops := &Operations{Journal: OpenJournal(filepath.Join(t.TempDir(), "journal.jsonl"))}
+	put := func(id, status string, db *databaseIntent) {
+		t.Helper()
+		if err := ops.Journal.Put(journalRecord{Record: RestoreRecord{ID: id, Status: status}, Phase: phaseRunning, Database: db}); err != nil {
+			t.Fatal(err)
 		}
-		ops.waitForFiles("r1", k, map[string]HoldOutcome{"docs": HoldSettled})
-		ops.startModulesAfterFiles(RestoreRecord{ID: "r1"}, tc.keep, tc.keepAll)
-		if len(got) != 1 || unshared != 1 {
-			t.Fatalf("%s: calls %v unshared %d", tc.name, got, unshared)
-		}
-		docs, ok := got[0].outcome["docs"]
-		if !ok {
-			docs = got[0].rest
-		}
-		if docs != tc.wantDocs || got[0].rest != tc.wantRest {
-			t.Fatalf("%s: %+v", tc.name, got[0])
-		}
-		// A second call, as from a deferred leave, decides nothing more.
-		ops.startModulesAfterFiles(RestoreRecord{ID: "r1"}, nil, false)
-		ops.leaveModulesWaiting("r1")
-		if len(got) != 1 || unshared != 1 {
-			t.Fatalf("%s: decided twice", tc.name)
+	}
+	put("committed", "completed", &databaseIntent{SwapCommitted: true})
+	put("rolled-back-files", "failed", &databaseIntent{SwapCommitted: true})
+	put("before-swap", "failed", &databaseIntent{SwapIntended: true})
+	put("swap-undone", "failed", &databaseIntent{SwapRolledBack: true})
+	put("open", "running", &databaseIntent{SwapIntended: true})
+	for id, want := range map[string]bool{"committed": true, "rolled-back-files": true, "before-swap": false, "swap-undone": false, "open": true, "unknown": true} {
+		if got := ops.restoreTouchedModules(id); got != want {
+			t.Fatalf("%s: %v, want %v", id, got, want)
 		}
 	}
 }

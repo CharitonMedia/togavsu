@@ -48,19 +48,20 @@ func (k keptModuleData) finish(ctx context.Context, outcome map[string]HoldOutco
 	return k.release(ctx, outcome, rest)
 }
 
-// modulesAfterFiles is a restore's hold once its module files are written: the
-// modules it keeps stopped are decided, and the rest wait for the restore's file
-// import, so no module writes rows that a rollback to the safety backup would drop.
+// modulesAfterFiles is a restore's hold once its module files are written: every
+// module it stopped is marked to stay stopped, and the hold lasts until the
+// restore's file import is done, so no admin start runs a module that would write
+// rows a rollback to the safety backup would drop.
 type modulesAfterFiles struct {
-	k       keptModuleData
-	outcome map[string]HoldOutcome
+	k keptModuleData
 }
 
-// startModulesAfterFiles decides the modules the restore rec left waiting. keep
-// names modules to leave stopped instead, such as those a rollback's module data
-// didn't put back; keepAll leaves them all stopped. A module that doesn't start is
-// named in the returned record's module lines and in the admin's notice.
-func (o *Operations) startModulesAfterFiles(rec RestoreRecord, keep map[string]bool, keepAll bool) RestoreRecord {
+// releaseModulesAfterFiles ends the hold of the restore rec once its file import
+// is done. Every module the restore stopped stays stopped until an admin starts it,
+// so none runs against the restored rows before someone has looked at it; the
+// restore's notice names them. Holding until now keeps installs, starts and stops
+// out while a file write could still roll the database back.
+func (o *Operations) releaseModulesAfterFiles(rec RestoreRecord) RestoreRecord {
 	o.jobsMu.Lock()
 	p, ok := o.moduleWaiting[rec.ID]
 	delete(o.moduleWaiting, rec.ID)
@@ -68,42 +69,31 @@ func (o *Operations) startModulesAfterFiles(rec RestoreRecord, keep map[string]b
 	if !ok {
 		return rec
 	}
-	outcome := map[string]HoldOutcome{}
-	for m, out := range p.outcome {
-		outcome[m] = out
-	}
-	rest := HoldResume
-	if keepAll {
-		rest = HoldKeep
-		outcome = map[string]HoldOutcome{}
-	}
-	for m := range keep {
-		outcome[m] = HoldKeep
-	}
-	err := p.k.finish(context.Background(), outcome, rest)
+	err := p.k.finish(context.Background(), nil, HoldKeep)
 	if err == nil {
 		return rec
 	}
-	slog.Error("restore: modules not started again", "restore", rec.ID, "err", err)
-	rec.ModuleData = append(append([]string(nil), rec.ModuleData...), "not started again after the restore: "+Scrub(err.Error()))
+	slog.Error("restore: modules not marked stopped", "restore", rec.ID, "err", err)
+	rec.ModuleData = append(append([]string(nil), rec.ModuleData...), "not marked stopped after the restore, though they stay stopped: "+Scrub(err.Error()))
 	rec.ModuleDataFailed = true
 	o.noteModuleData(rec, p.k.safety, true)
 	return rec
 }
 
 // waitForFiles keeps the restore's hold until its file import is done.
-func (o *Operations) waitForFiles(id string, k keptModuleData, outcome map[string]HoldOutcome) {
+func (o *Operations) waitForFiles(id string, k keptModuleData) {
 	o.jobsMu.Lock()
 	defer o.jobsMu.Unlock()
 	if o.moduleWaiting == nil {
 		o.moduleWaiting = map[string]modulesAfterFiles{}
 	}
-	o.moduleWaiting[id] = modulesAfterFiles{k: k, outcome: outcome}
+	o.moduleWaiting[id] = modulesAfterFiles{k: k}
 }
 
-// leaveModulesWaiting ends the restore's share of the lifecycle lock and leaves
-// the modules it left waiting stopped with their restart markers; the supervisor's
-// next recovery starts them once it knows which database is live.
+// leaveModulesWaiting ends the restore's share of the lifecycle lock. The modules
+// it stopped are already marked to stay stopped (importModuleData); a module whose
+// mark didn't save keeps its restart marker, which names this restore, so the
+// supervisor's next start keeps it stopped too.
 func (o *Operations) leaveModulesWaiting(id string) {
 	o.jobsMu.Lock()
 	p, ok := o.moduleWaiting[id]
@@ -149,7 +139,7 @@ func (o *Operations) holdModules(ctx context.Context, id string) error {
 		unshare()
 		return fmt.Errorf("module data: %w", err)
 	}
-	release, err := md.HoldModules(ctx, modules)
+	release, err := md.HoldModules(WithHoldOwner(ctx, id), modules)
 	if err != nil {
 		unshare()
 		return fmt.Errorf("module data: %w", err)
@@ -331,26 +321,31 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 		// the modules the restore stopped stay stopped until a restore puts their
 		// files back or the admin starts them.
 		o.leaveModulesDown()
+		if md != nil {
+			if held, err := md.HeldModules(context.Background()); err == nil {
+				for m := range held {
+					rec.ModulesStopped = append(rec.ModulesStopped, m)
+				}
+				sort.Strings(rec.ModulesStopped)
+			}
+		}
 		o.noteModuleData(rec, item.ModuleDataSafety, true)
 		return rec
 	}
 	defer kept.cleanup()
 	ctx, cancel := context.WithTimeout(context.Background(), o.restoreTimeout())
 	defer cancel()
-	// An archive from an older supervisor says nothing about modules; their files
-	// and their containers stay as they were.
-	if !kept.listed && len(kept.entries) == 0 {
-		o.waitForFiles(rec.ID, kept, nil)
-		return rec
-	}
+	// An archive from an older supervisor says nothing about modules: their files
+	// stay as they were, and the modules stay stopped like every module a restore
+	// stopped.
 	var lines []string
 	failed := false
 	inBackup := map[string]bool{}
-	// A module whose files didn't go back, or whose installed version isn't the one
-	// the backup's files and rows came from, stays stopped, so it doesn't run
-	// against the restored rows with files or code that don't match them.
+	// Every module the restore stopped stays stopped until an admin starts it. A
+	// module whose files didn't go back, or whose installed version isn't the one
+	// the backup's files and rows came from, also gets the reason on its line, since
+	// starting it as it is would run it against rows its files or code don't match.
 	down := map[string]bool{}
-	settled := map[string]bool{}
 	for _, e := range kept.entries {
 		inBackup[e.Module] = true
 		if e.Unusable != "" {
@@ -386,9 +381,6 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 			lines = append(lines, e.Module+": put back from the backup, and stopped: it was stopped when this backup was taken because its files and records didn't match. Restore a backup from before then, or start it once its files are right.")
 			slog.Warn("restore: module stopped; it was held when the backup was taken", "restore", rec.ID, "module", e.Module)
 		default:
-			// Files, rows and version all come from the backup: a module an earlier
-			// restore left stopped can run again.
-			settled[e.Module] = true
 			lines = append(lines, e.Module+": put back from the backup")
 		}
 	}
@@ -421,24 +413,21 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 		lines = append(lines, m+": kept as it was; the backup has no files for it")
 		slog.Info("restore: module data kept; not in the backup", "restore", rec.ID, "module", m)
 	}
-	// The modules that stay down are marked now; the rest start once the restore's
-	// files are in (startModulesAfterFiles), or after a rollback settles.
-	keep := map[string]HoldOutcome{}
-	for m := range down {
-		keep[m] = HoldKeep
+	// Every module with a container stays stopped; the hold marks them all now and
+	// lasts until the restore's files are in (releaseModulesAfterFiles).
+	for m, version := range kept.installed {
+		if version != "" {
+			down[m] = true
+		}
 	}
 	if kept.release != nil {
-		if err := kept.release(context.WithoutCancel(ctx), keep, HoldLeave); err != nil {
+		if err := kept.release(context.WithoutCancel(ctx), nil, HoldKeep); err != nil {
 			failed = true
-			lines = append(lines, "not marked stopped after the restore: "+Scrub(err.Error()))
+			lines = append(lines, "not marked stopped after the restore, though they stay stopped: "+Scrub(err.Error()))
 			slog.Error("restore: modules not marked stopped", "restore", rec.ID, "err", err)
 		}
 	}
-	later := map[string]HoldOutcome{}
-	for m := range settled {
-		later[m] = HoldSettled
-	}
-	o.waitForFiles(rec.ID, kept, later)
+	o.waitForFiles(rec.ID, kept)
 	rec.ModuleData = lines
 	rec.ModulesStopped = rec.ModulesStopped[:0]
 	for m := range down {
@@ -469,16 +458,29 @@ func importOne(ctx context.Context, md ModuleData, e RestoredModuleData) error {
 	return md.ImportModuleVolume(ctx, e.Module, f)
 }
 
-// noteModuleData emails the admin when a module's files weren't put back.
+// noteModuleData emails the admins the modules the restore left stopped, with each
+// module's line, and how to start them. failed marks a restore whose module files
+// didn't all go back as asked.
 func (o *Operations) noteModuleData(rec RestoreRecord, safety string, failed bool) {
-	if !failed || o.Outbox == nil {
+	if o.Outbox == nil || (!failed && len(rec.ModulesStopped) == 0) {
 		return
 	}
-	body := "The backup's database was restored. Some modules need attention:\n\n" + strings.Join(rec.ModuleData, "\n")
+	subject := "Restore finished: start these modules"
+	body := "The backup's database was restored."
+	if failed {
+		subject = "Restore needs attention: module files"
+		body += " Some modules need attention."
+	}
+	if len(rec.ModulesStopped) > 0 {
+		body += "\n\nThese modules stay stopped until you start them: " + strings.Join(rec.ModulesStopped, ", ") + ". Check each line below first. To start one, open Administrative > Modules, disable it, then enable it."
+	}
+	if len(rec.ModuleData) > 0 {
+		body += "\n\n" + strings.Join(rec.ModuleData, "\n")
+	}
 	if safety != "" {
 		body += "\n\nBackup " + safety + ", taken just before this restore, holds the module files that were there before."
 	}
-	_ = o.Outbox.Notify(context.Background(), "Restore needs attention: module files", body)
+	_ = o.Outbox.Notify(context.Background(), subject, body)
 }
 
 // leaveModulesDown turns the restart markers of the modules a restore stopped into
@@ -489,7 +491,7 @@ func (o *Operations) leaveModulesDown() {
 	if !ok {
 		return
 	}
-	if err := r.RecoverModuleData(context.Background(), true); err != nil {
+	if err := r.RecoverModuleData(context.Background(), nil); err != nil {
 		slog.Error("restore: modules not marked stopped", "err", err)
 	}
 }
@@ -497,26 +499,46 @@ func (o *Operations) leaveModulesDown() {
 // moduleRecovery is the runtime's cleanup of what a stopped module data copy
 // left behind (DockerRuntime.RecoverModuleData).
 type moduleRecovery interface {
-	RecoverModuleData(ctx context.Context, keepDown bool) error
+	RecoverModuleData(ctx context.Context, keep func(restore string) bool) error
 }
 
 // recoverModules settles what a stopped module data copy left behind once the
-// restore journal is recovered. A restore still unresolved keeps the modules it
-// stopped stopped, since which database is live isn't settled.
+// restore journal is recovered. A module a restore stopped stays stopped when that
+// restore put the backup's database in place or isn't settled yet, and starts again
+// when it didn't take effect. A stop that names no restore stays while any restore
+// is unsettled.
 func (o *Operations) recoverModules(ctx context.Context) {
 	r, ok := o.Runtime.(moduleRecovery)
 	if !ok {
 		return
 	}
-	keepDown := o.blockUnresolved() != nil
+	unsettled := o.blockUnresolved() != nil
+	keep := func(restore string) bool {
+		if restore == "" {
+			return unsettled
+		}
+		return o.restoreTouchedModules(restore)
+	}
 	if md := o.moduleData(); md != nil {
 		if held, err := takeLocks(modulesShared(md)); err == nil {
 			defer held.release()
 		}
 	}
-	if err := r.RecoverModuleData(ctx, keepDown); err != nil {
+	if err := r.RecoverModuleData(ctx, keep); err != nil {
 		slog.Error("module data recovery", "err", err)
 	}
+}
+
+// restoreTouchedModules reports whether the restore id may have put the backup's
+// database in place over the modules it stopped: its swap committed, or the
+// journal can't say it ended without one.
+func (o *Operations) restoreTouchedModules(id string) bool {
+	item, ok := o.journalItem(id)
+	if !ok || !item.terminal() {
+		return true
+	}
+	db := item.Database
+	return db != nil && db.SwapCommitted && !db.SwapRolledBack
 }
 
 // backupCoversModuleData confirms that backup holds a copy of module's data volume

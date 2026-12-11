@@ -426,6 +426,23 @@ func (d *DockerRuntime) ListModuleVolumes(ctx context.Context) ([]ModuleVolume, 
 // so a supervisor that dies mid-write starts them again at its next start.
 const helperRestart = "togavsu.helper.restart"
 
+// helperRestore labels a restore hold's restart marker with that restore's id, so
+// the supervisor's next start keeps the module stopped when that restore put the
+// backup's database in place, and starts it when the restore didn't take effect.
+const helperRestore = "togavsu.helper.restore"
+
+type holdOwnerKey struct{}
+
+// WithHoldOwner names the restore whose HoldModules runs under ctx.
+func WithHoldOwner(ctx context.Context, restore string) context.Context {
+	return context.WithValue(ctx, holdOwnerKey{}, restore)
+}
+
+func holdOwner(ctx context.Context) string {
+	id, _ := ctx.Value(holdOwnerKey{}).(string)
+	return id
+}
+
 // helperVolume labels a module data helper with the volume it mounts. The volume
 // name carries this installation's prefix, so recovery leaves another stack's
 // helpers on the same engine alone.
@@ -550,7 +567,11 @@ func (d *DockerRuntime) HoldModules(ctx context.Context, modules []string) (func
 				if len(h.stopped) > 0 {
 					ids := append(append([]string(nil), h.prior...), h.stopped...)
 					if _, err := d.markHeld(ctx, h.module, ids); err != nil {
+						// The module is still decided: nothing later in this hold starts
+						// it, and its restart marker names the restore, so the
+						// supervisor's next start keeps it stopped too.
 						errs = append(errs, fmt.Errorf("mark module %s stopped: %w", h.module, err))
+						h.decided = true
 						continue
 					}
 					for _, id := range h.held {
@@ -620,7 +641,11 @@ func (d *DockerRuntime) HoldModules(ctx context.Context, modules []string) (func
 		}
 		// The marker names the containers this hold stops, so a supervisor that
 		// dies before the release starts them again (RecoverModuleData).
-		marker, err := d.moduleDataHelper(ctx, module, vol, true, nil, map[string]string{helperRestart: strings.Join(running, ",")})
+		labels := map[string]string{helperRestart: strings.Join(running, ",")}
+		if owner := holdOwner(ctx); owner != "" {
+			labels[helperRestore] = owner
+		}
+		marker, err := d.moduleDataHelper(ctx, module, vol, true, nil, labels)
 		if err != nil {
 			return fail(err)
 		}
@@ -695,13 +720,14 @@ func contains(list []string, s string) bool {
 // this installation. It runs after the restore journal is recovered, so it knows
 // whether the database the modules would run against is settled. For each volume
 // a restore was writing, it first puts back the files of a swap left half done.
-// Then it starts the module containers a restore had stopped, unless keepDown says
-// the restore left module files that don't match the database; then they stay
-// stopped behind a held marker, as they do when a start fails or a volume can't be
+// Then it starts the module containers a restore had stopped, unless keep says so
+// for the restore that stopped them (the restore named on the marker, or "" for a
+// marker that names none; a nil keep keeps them all); then they stay stopped behind
+// a held marker until the admin starts them, as they do when a volume can't be
 // settled. It removes the other helpers and unpauses any paused container of a
 // module with a data volume. Nothing else pauses one. Helpers and containers of
 // another stack on the same engine are left alone.
-func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keepDown bool) error {
+func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keep func(restore string) bool) error {
 	var errs []error
 	helpers, err := d.listByLabel(ctx, "togavsu.role=module-data-helper", "")
 	if err != nil {
@@ -710,6 +736,7 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keepDown bool) er
 	type intent struct {
 		restart, held  []string
 		restartMarkers []string
+		owners         []string
 		states         []string
 		heldMarkers    []ContainerInfo
 	}
@@ -741,6 +768,7 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keepDown bool) er
 			continue
 		}
 		in.restartMarkers = append(in.restartMarkers, h.ID)
+		in.owners = append(in.owners, h.Labels[helperRestore])
 		in.restart = append(in.restart, splitIDs(h.Labels[helperRestart])...)
 		if st := h.Labels[helperState]; st != "" {
 			in.states = append(in.states, st)
@@ -756,12 +784,16 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keepDown bool) er
 				slog.Error("module left stopped: its files couldn't be settled", "module", module, "err", err)
 				continue
 			}
+			keepDown := false
+			for _, owner := range in.owners {
+				keepDown = keepDown || keep == nil || keep(owner)
+			}
 			if keepDown {
 				if _, err := d.markHeld(ctx, module, in.restart); err != nil {
 					errs = append(errs, fmt.Errorf("mark module %s stopped: %w", module, err))
 					continue
 				}
-				slog.Warn("module left stopped: the restore that stopped it didn't put its files back", "module", module)
+				slog.Warn("module left stopped until an admin starts it: the restore that stopped it put the backup's database in place, or isn't settled", "module", module)
 			} else {
 				started := true
 				for _, id := range in.restart {

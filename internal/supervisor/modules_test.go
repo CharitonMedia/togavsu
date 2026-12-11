@@ -36,9 +36,11 @@ type fakeEngine struct {
 	failStep string
 	// onCreate, when set, sees each new container's labels.
 	onCreate func(labels map[string]string)
-	steps    []string
-	next     int
-	volumes  map[string]map[string]string
+	// failCreate, when set, refuses a new container whose labels it reports.
+	failCreate func(labels map[string]string) bool
+	steps      []string
+	next       int
+	volumes    map[string]map[string]string
 }
 
 type fakeContainer struct {
@@ -105,6 +107,10 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		networks := map[string]any{}
 		if nc, ok := body["NetworkingConfig"].(map[string]any); ok {
 			networks, _ = nc["EndpointsConfig"].(map[string]any)
+		}
+		if e.failCreate != nil && e.failCreate(labels) {
+			http.Error(w, "create refused", http.StatusInternalServerError)
+			return
 		}
 		if e.onCreate != nil {
 			e.onCreate(labels)
@@ -740,7 +746,7 @@ func TestRecoverModuleDataUndoesAnInterruptedCopy(t *testing.T) {
 		files: map[string]*tar.Header{}, data: map[string]string{}, state: "exited", networks: map[string]any{"other_modules": map[string]any{}}}
 	engine.containers["op"] = &fakeContainer{id: "op", labels: map[string]string{"togavsu.module": "intake"},
 		files: map[string]*tar.Header{}, data: map[string]string{}, state: "paused", networks: map[string]any{"other_modules": map[string]any{}}}
-	if err := rt.RecoverModuleData(context.Background(), false); err != nil {
+	if err := rt.RecoverModuleData(context.Background(), keepNone); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(engine.steps, ","); got != "settle:"+testState {
@@ -884,7 +890,7 @@ func TestHoldModulesKeepsTheNamedModulesStopped(t *testing.T) {
 	if h, err := rt.HeldModules(context.Background()); err != nil || !h["matter-clock"] {
 		t.Fatalf("held modules %v %v", h, err)
 	}
-	if err := rt.RecoverModuleData(context.Background(), false); err != nil {
+	if err := rt.RecoverModuleData(context.Background(), keepNone); err != nil {
 		t.Fatal(err)
 	}
 	if c.state == "running" || len(helpersOf(engine)) != 1 {
@@ -920,6 +926,57 @@ func TestHoldModulesKeepsTheNamedModulesStopped(t *testing.T) {
 	}
 }
 
+// A module whose held marker won't save stays stopped: nothing later in the hold
+// starts it, and its restart marker names the restore, so the next start keeps it
+// stopped when that restore put the backup's database in place.
+func TestHoldModulesKeepsAModuleStoppedWhenItsMarkWontSave(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	release, err := rt.HoldModules(WithHoldOwner(context.Background(), "r1"), []string{"matter-clock"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.failCreate = func(labels map[string]string) bool { return labels[helperHeld] != "" }
+	if err := release(context.Background(), nil, HoldKeep); err == nil {
+		t.Fatal("a mark that didn't save wasn't reported")
+	}
+	if err := release(context.Background(), nil, HoldResume); err != nil {
+		t.Fatal(err)
+	}
+	if c.state == "running" {
+		t.Fatal("a later release started a module the restore kept stopped")
+	}
+	left := helpersOf(engine)
+	if len(left) != 1 || left[0].labels[helperRestart] != "m1" || left[0].labels[helperRestore] != "r1" {
+		t.Fatalf("markers %+v", left)
+	}
+	engine.failCreate = nil
+	if err := rt.RecoverModuleData(context.Background(), func(restore string) bool { return restore == "r1" }); err != nil {
+		t.Fatal(err)
+	}
+	if c.state == "running" {
+		t.Fatal("the next start ran a module the restore kept stopped")
+	}
+	left = helpersOf(engine)
+	if len(left) != 1 || left[0].labels[helperHeld] != "m1" {
+		t.Fatalf("markers %+v", left)
+	}
+}
+
+// A module stopped by a restore that didn't take effect starts at the next start.
+func TestRecoverModuleDataStartsAModuleARestoreLeftUntouched(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	c.state = "exited"
+	m := restartMarker("h1", "matter-clock", "m1")
+	m.labels[helperRestore] = "r2"
+	engine.containers["h1"] = m
+	if err := rt.RecoverModuleData(context.Background(), func(restore string) bool { return restore == "r1" }); err != nil {
+		t.Fatal(err)
+	}
+	if c.state != "running" || len(helpersOf(engine)) != 0 {
+		t.Fatalf("module %s, markers %+v", c.state, helpersOf(engine))
+	}
+}
+
 func helpersOf(engine *fakeEngine) []*fakeContainer {
 	var out []*fakeContainer
 	for _, h := range engine.containers {
@@ -945,7 +1002,7 @@ func TestRecoverModuleDataKeepsModulesDownWhileTheRestoreIsUnsettled(t *testing.
 	rt, engine, c := moduleEngine(t)
 	c.state = "exited"
 	engine.containers["h1"] = restartMarker("h1", "matter-clock", "m1")
-	if err := rt.RecoverModuleData(context.Background(), true); err != nil {
+	if err := rt.RecoverModuleData(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if c.state == "running" {
@@ -964,7 +1021,7 @@ func TestRecoverModuleDataKeepsAModuleStoppedWhenItsFilesCantBeSettled(t *testin
 	c.state = "exited"
 	engine.failStep = "settle"
 	engine.containers["h1"] = restartMarker("h1", "matter-clock", "m1")
-	if err := rt.RecoverModuleData(context.Background(), false); err == nil {
+	if err := rt.RecoverModuleData(context.Background(), keepNone); err == nil {
 		t.Fatal("unsettled files not reported")
 	}
 	if c.state == "running" {
@@ -981,7 +1038,7 @@ func TestRecoverModuleDataKeepsTheRestartIntentWhenAStartFails(t *testing.T) {
 	c.state = "exited"
 	c.failStart = true
 	engine.containers["h1"] = restartMarker("h1", "matter-clock", "m1")
-	if err := rt.RecoverModuleData(context.Background(), false); err == nil {
+	if err := rt.RecoverModuleData(context.Background(), keepNone); err == nil {
 		t.Fatal("failed start not reported")
 	}
 	if _, ok := engine.containers["h1"]; !ok {
@@ -1021,7 +1078,7 @@ func TestRecoverModuleDataStartsAModuleABackupStopped(t *testing.T) {
 	if _, err := rt.FreezeModules(context.Background(), []string{"matter-clock"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.RecoverModuleData(context.Background(), false); err != nil {
+	if err := rt.RecoverModuleData(context.Background(), keepNone); err != nil {
 		t.Fatal(err)
 	}
 	if c.state != "running" || len(helpersOf(engine)) != 0 {
@@ -1142,3 +1199,6 @@ func TestModuleRoutesAreBusyDuringABackup(t *testing.T) {
 		t.Fatalf("delete after the backup %d %s", res.StatusCode, raw)
 	}
 }
+
+// keepNone starts every module a restore stopped (RecoverModuleData).
+func keepNone(string) bool { return false }

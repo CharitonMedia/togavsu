@@ -404,9 +404,9 @@ most 200 characters, and outside the system folders (`/proc`, `/sys`, `/dev`, `/
 
 During a backup the supervisor pauses the container, takes the database snapshot the
 dump reads from, copies the folder, and lets the container run again before the dump
-starts. A restore stops it before its safety backup, writes the folder after the
-database swap, and starts it again only once the restore's firm files are back too, so
-your files and your rows always come from the same moment.
+starts. A restore stops it before its safety backup and writes the folder after the
+database swap, so your files and your rows always come from the same moment. Your
+module then stays stopped until an admin starts it.
 
 Keep links inside the folder. A link that points outside it, or a file written through a
 link, is left out of the backup. A restore keeps your module stopped when the installed

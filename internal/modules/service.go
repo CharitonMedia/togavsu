@@ -2166,32 +2166,61 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 
 // reclaimSchemas gives the login of each module, installed or with its data kept,
 // back its schema and grants. A restore loads the database as the core's login with no owners or grants, so
-// without this a module would come back unable to read its tables. The core does it
-// before it reports healthy, and the supervisor starts modules only after that.
+// without this a module would come back unable to read its tables. It also sets each
+// login to what the module's record says (matchLogin). The core does it before it
+// reports healthy; a module a restore stopped stays stopped until an admin starts it.
 func (s *Service) reclaimSchemas(ctx context.Context) error {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id FROM core.modules ORDER BY id`)
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+modCols+` FROM core.modules ORDER BY id`)
 	if err != nil {
 		return err
 	}
-	var ids []string
+	var mods []modRow
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		r, err := scanMod(rows)
+		if err != nil {
 			rows.Close()
 			return err
 		}
-		ids = append(ids, id)
+		mods = append(mods, r)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if err := s.schemas.Reclaim(ctx, id); err != nil {
+	for _, r := range mods {
+		if err := s.schemas.Reclaim(ctx, r.ID); err != nil {
+			return err
+		}
+		if err := s.matchLogin(ctx, r); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// matchLogin sets the module's login to what its record says. Logins live outside
+// the database a restore replaces, so after a restore they can disagree with the
+// restored records: an enabled module's login signs in with the password its record
+// holds, and any other module's login can't sign in at all.
+func (s *Service) matchLogin(ctx context.Context, r modRow) error {
+	exists, err := s.schemas.RoleExists(ctx, r.ID)
+	if err != nil || !exists {
+		return err
+	}
+	if !r.Enabled || r.Status != StatusInstalled {
+		return s.schemas.Lock(ctx, r.ID)
+	}
+	if r.DBPassword == "" {
+		return nil
+	}
+	password, err := s.open(r.DBPassword)
+	if err != nil {
+		// A restore without the key that sealed it: the admin enters the module's
+		// keys again (Reenter), and the login stays as it is until then.
+		log.Printf("modules: %s: login left as it is: its password can't be opened: %v", r.ID, err)
+		return nil
+	}
+	return s.schemas.Login(ctx, r.ID, password)
 }
 
 // Start re-registers every enabled module's widgets and sidebar entries when the core

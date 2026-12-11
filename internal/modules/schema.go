@@ -210,7 +210,7 @@ func (s *Schemas) giveObjects(ctx context.Context, module, schema, role string) 
 
 // Reclaim gives an installed module's login back its schema and grants, without a new
 // password, when the login exists and the schema is there. The core runs it for every
-// installed module at start, before the supervisor starts any module after a restore.
+// installed module at start, before an admin starts a module a restore stopped.
 func (s *Schemas) Reclaim(ctx context.Context, module string) error {
 	role, err := s.RoleName(ctx, module)
 	if err != nil {
@@ -225,6 +225,28 @@ func (s *Schemas) Reclaim(ctx context.Context, module string) error {
 		return nil
 	}
 	return s.grant(ctx, module, role)
+}
+
+// RoleExists reports whether the module's login is present.
+func (s *Schemas) RoleExists(ctx context.Context, module string) (bool, error) {
+	role, err := s.RoleName(ctx, module)
+	if err != nil {
+		return false, err
+	}
+	var ok bool
+	err = s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, role).Scan(&ok)
+	return ok, err
+}
+
+// Login turns the module's login on with password, the one the module's record holds,
+// so a module record that a restore brought back signs in with what it hands the module.
+func (s *Schemas) Login(ctx context.Context, module, password string) error {
+	role, err := s.RoleName(ctx, module)
+	if err != nil {
+		return err
+	}
+	_, err = s.DB.ExecContext(ctx, `ALTER ROLE `+quoteIdent(role)+` LOGIN PASSWORD `+quoteLit(password))
+	return err
 }
 
 // SchemaExists reports whether the module's schema is present (kept data).

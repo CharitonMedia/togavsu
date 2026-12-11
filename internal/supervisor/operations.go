@@ -892,7 +892,7 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 	if done {
 		return rec, ferr
 	}
-	rec = o.startModulesAfterFiles(rec, nil, false)
+	rec = o.releaseModulesAfterFiles(rec)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Finished = o.now().UTC()
@@ -977,7 +977,7 @@ func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, e
 	if done {
 		return rec, ferr
 	}
-	rec = o.startModulesAfterFiles(rec, nil, false)
+	rec = o.releaseModulesAfterFiles(rec)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Finished = o.now().UTC()
@@ -1731,7 +1731,7 @@ func (o *Operations) recoverOne(ctx context.Context, item journalRecord) error {
 			return nil
 		}
 		rec = o.importModuleData(rec)
-		rec = o.startModulesAfterFiles(rec, nil, false)
+		rec = o.releaseModulesAfterFiles(rec)
 		rec.Status = "completed"
 		rec.Recovery = ""
 		rec.Finished = o.now().UTC()
@@ -1841,7 +1841,7 @@ func (o *Operations) recoverCommitted(item journalRecord) error {
 		return nil
 	}
 	rec = o.importModuleData(rec)
-	rec = o.startModulesAfterFiles(rec, nil, false)
+	rec = o.releaseModulesAfterFiles(rec)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Cleanup = ""
@@ -2335,15 +2335,9 @@ func (o *Operations) rollBackFiles(rec RestoreRecord, safetyID string, ferr erro
 		return saved, errors.Join(ferr, err)
 	}
 	done, rerr := o.executeRestore(rb)
-	// The modules this restore left waiting go with the rollback's outcome: those
-	// whose safety copy didn't go back stay stopped, and if the rollback failed,
-	// all of them do, since their files may not match the database that is live.
-	rolledBack := rerr == nil && done.Status == "completed"
-	keep := map[string]bool{}
-	for _, m := range done.ModulesStopped {
-		keep[m] = true
-	}
-	o.startModulesAfterFiles(rec, keep, !rolledBack)
+	// The modules this restore stopped stay stopped whatever the rollback did; the
+	// rollback's notice names them.
+	o.releaseModulesAfterFiles(rec)
 	if rerr != nil || done.Status != "completed" {
 		notify("Restore needs attention: files not restored", "The database was restored and the core is running. The stored files were not restored, and putting the previous database back failed (restore "+opID+"). Cause: ")
 		return saved, errors.Join(ferr, rerr)

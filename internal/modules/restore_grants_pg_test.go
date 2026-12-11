@@ -120,3 +120,45 @@ func TestPGUninstallKeepsFilesOnASupervisorFromBeforeModuleData(t *testing.T) {
 		t.Fatal("the module's rows went while its files were kept")
 	}
 }
+
+// Logins live outside the database a restore replaces, so after a restore one can
+// disagree with the module's record. The core sets each login to the record at
+// start: a module the restored record has enabled signs in with the password that
+// record holds, and one it has disabled can't sign in at all.
+func TestPGModuleLoginFollowsTheRestoredRecord(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	dep := e.rt.Last("matter-clock")
+	role := dep.Secrets["togavsu_db_role"]
+	password := dep.Secrets["togavsu_db_password"]
+	canLogin := func() bool {
+		return e.count(`SELECT COUNT(*) FROM pg_roles WHERE rolname = $1 AND rolcanlogin`, role) == 1
+	}
+	// An enabled backup restored over a disabled copy: the login is off and has a
+	// password from after the backup.
+	q := `"` + role + `"`
+	if _, err := e.app.Pool.ExecContext(e.ctx, `ALTER ROLE `+q+` NOLOGIN PASSWORD 'set after the backup'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Start(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !canLogin() {
+		t.Fatal("the login of a module the record has enabled can't sign in")
+	}
+	mdb := e.moduleDB(role, password)
+	var one int
+	if err := mdb.QueryRowContext(e.ctx, `SELECT 1`).Scan(&one); err != nil {
+		t.Fatalf("the module can't sign in with the password its record holds: %v", err)
+	}
+	// A disabled backup restored over an enabled copy: the login is still on.
+	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET enabled = 0, status = $1 WHERE id = 'matter-clock'`, modules.StatusDisabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Start(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if canLogin() {
+		t.Fatal("the login of a module the record has disabled can still sign in")
+	}
+}
