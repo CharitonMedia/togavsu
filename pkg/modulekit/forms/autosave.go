@@ -35,6 +35,12 @@ const OfflineQueueJS = `(function(){
   // Opaque-origin CSP sandboxes (no allow-same-origin) throw on localStorage; keep a
   // same-tab memory fallback so enqueue/flush still work on /p/ and /m/ pages.
   var mem = [];
+  var sequence = 0;
+  var flushing = null;
+  var flushAgain = false;
+  function queueId(){
+    return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + "-" + sequence++;
+  }
   function load(){
     try { return JSON.parse(localStorage.getItem(KEY)||"[]"); }
     catch (e) { return mem.slice(); }
@@ -49,17 +55,33 @@ const OfflineQueueJS = `(function(){
     return el && el.value ? el.value : (window.TOGAVSU_PUBLIC_CSRF || "");
   }
   function enqueue(url, body, headers){
-    var q = load();
-    q.push({url:url, body:body, headers:headers||{}, at:Date.now()});
+    // Each autosave contains the whole form, so keep only the latest copy per URL.
+    var q = load().filter(function(item){ return item.url !== url; });
+    q.push({id:queueId(), url:url, body:body, headers:headers||{}, at:Date.now()});
     save(q);
   }
-  async function flush(){
+  async function replay(){
     if (!navigator.onLine) return;
     var q = load();
     if (!q.length) return;
-    var keep = [];
+    // Give old entries IDs before awaiting fetch and keep the last copy per URL.
+    var migrated = false;
+    var seen = new Set();
+    var newest = [];
+    for (var j=q.length-1;j>=0;j--){
+      var entry = q[j];
+      if (seen.has(entry.url)) { migrated = true; continue; }
+      seen.add(entry.url);
+      if (!entry.id) { entry.id = queueId(); migrated = true; }
+      newest.push(entry);
+    }
+    q = newest.reverse();
+    if (migrated) save(q);
+    var sent = new Set();
     for (var i=0;i<q.length;i++){
       var item = q[i];
+      // An earlier request may have been pending when this copy was replaced.
+      if (!load().some(function(x){ return x.id === item.id; })) continue;
       try {
         var hdrs = Object.assign({}, item.headers||{});
         if (!hdrs["Content-Type"] && !hdrs["content-type"]) {
@@ -75,10 +97,23 @@ const OfflineQueueJS = `(function(){
           body: item.body,
           credentials: "include"
         });
-        if (!res.ok) keep.push(item);
-      } catch (e) { keep.push(item); }
+        if (res.ok) sent.add(item.id);
+      } catch (e) { /* Failed replays stay queued until a newer copy replaces them. */ }
     }
-    save(keep);
+    // Reload the queue so edits added while fetch was pending stay queued.
+    save(load().filter(function(item){ return !sent.has(item.id); }));
+  }
+  function flush(){
+    if (flushing) { flushAgain = true; return flushing; }
+    flushing = (async function(){
+      try {
+        do {
+          flushAgain = false;
+          await replay();
+        } while (flushAgain);
+      } finally { flushing = null; }
+    })();
+    return flushing;
   }
   document.addEventListener("htmx:configRequest", function(e){
     var elt = e.detail && e.detail.elt;

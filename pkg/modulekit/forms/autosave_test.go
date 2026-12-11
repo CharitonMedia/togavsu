@@ -258,7 +258,7 @@ func TestFormsJSRegressions(t *testing.T) {
 	if !ok {
 		t.Fatal("no caller")
 	}
-	for _, script := range []string{"repeating_reindex_test.js"} {
+	for _, script := range []string{"offline_queue_test.js", "repeating_reindex_test.js"} {
 		t.Run(script, func(t *testing.T) {
 			out, err := exec.Command(node, filepath.Join(filepath.Dir(file), script)).CombinedOutput()
 			if err != nil {
