@@ -14,8 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
+	"github.com/CharitonMedia/togavsu/internal/lawpay/fake"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
@@ -328,4 +331,107 @@ func cu3MailText(t *testing.T, raw string) string {
 		return string(b)
 	}
 	return walk(msg.Header, msg.Body)
+}
+
+// TestCU302AutopayEventsResolveTheCharge is CU3-02 (CORE-41) for the autopay events the
+// core emits itself: a charge LawPay schedules from a real autopay, and the same charge
+// failing, each reach a module with payments:read carrying the charge's record id, its
+// autopay, its invoice and its amount, read from invoice_autopay_charges. The same events
+// on a walled matter, which the module is outside, reach it not at all.
+func TestCU302AutopayEventsResolveTheCharge(t *testing.T) {
+	g := fake.NewLawPay()
+	x := newExt(t, func(c *Config) { c.LawPayGateway = func(string, string) adapters.LawPay { return g } })
+	f := x.fin
+	ctx := context.Background()
+	for k, v := range map[string]string{"lawpay.webhook_token": "synthetic-hook", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public",
+		"lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": f.account} {
+		f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
+	}
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	watcher := &processorInbox{}
+	x.rt.Handle("reminders", watcher)
+	manifest := strings.ReplaceAll(strings.Replace(cu3WatcherManifest, "%s", "reminders", 2), "%s", "  - scope: payments:read\n")
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {
+		t.Fatalf("install: %s", problem)
+	}
+	x.approveOnTab("reminders")
+
+	open, openContact := f.matter("Sample v. Placeholder", apClientEmail, nil)
+	walled, walledContact := f.matter("Walled v. Placeholder", "walled.sample@client.example", nil)
+	ro := &autopayRig{f: f, g: g, matter: open, contact: openContact, client: pmsClient(t, f, openContact, apClientEmail)}
+	ro.autopayID, ro.sourceTx = ro.pay(t, ro.client, open, apCapCents)
+	rw := &autopayRig{f: f, g: g, matter: walled, contact: walledContact, client: pmsClient(t, f, walledContact, "walled.sample@client.example")}
+	rw.autopayID, rw.sourceTx = rw.pay(t, rw.client, walled, apCapCents)
+	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(f.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+
+	openInvoice, due := ro.invoice(t, open, 25, 300_00)
+	walledInvoice, walledDue := rw.invoice(t, walled, 20, 300_00)
+	openCharge, openSID, _, openCents := ro.charge(t, openInvoice)
+	walledCharge, walledSID, _, _ := rw.charge(t, walledInvoice)
+	if openCents != 75000 {
+		t.Fatalf("open charge amount %d", openCents)
+	}
+	g.OccurrenceOutcomes(openSID, fake.Decline)
+	g.OccurrenceOutcomes(walledSID, fake.Decline)
+	ro.reach(t, max(due, walledDue))
+	ro.poll(t)
+	for _, charge := range []string{openCharge, walledCharge} {
+		if f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='failed'`, charge) != 1 {
+			t.Fatalf("charge %s did not fail", charge)
+		}
+	}
+
+	if _, err := x.app.Modules.Pump(ctx); err != nil {
+		t.Fatal(err)
+	}
+	autopayActions := []string{modules.PaymentsAutopayScheduled, modules.PaymentsAutopayFailed}
+	for _, action := range autopayActions {
+		if n := f.count(`SELECT COUNT(*) FROM core.module_deliveries WHERE module_id = 'reminders' AND action = $1 AND payload LIKE $2`, action, "%"+open+"%"); n != 1 {
+			t.Errorf("%s about the open matter queued %d times; want 1", action, n)
+		}
+	}
+	if n := f.count(`SELECT COUNT(*) FROM core.module_deliveries WHERE module_id = 'reminders' AND (payload LIKE $1 OR payload LIKE $2 OR payload LIKE $3)`,
+		"%"+walled+"%", "%"+walledCharge+"%", "%"+walledInvoice+"%"); n != 0 {
+		t.Errorf("%d events about the walled matter were queued to a module outside the wall", n)
+	}
+
+	if _, err := x.app.Modules.Deliver(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]map[string]any{}
+	watcher.mu.Lock()
+	for _, body := range watcher.bodies {
+		action, _ := body["action"].(string)
+		if action != modules.PaymentsAutopayScheduled && action != modules.PaymentsAutopayFailed {
+			continue
+		}
+		if body["matter_id"] == walled || body["record_id"] == walledCharge || body["invoice_id"] == walledInvoice || body["autopay_id"] == rw.autopayID {
+			t.Errorf("%s about the walled matter reached a module outside the wall: %v", action, body)
+			continue
+		}
+		if got[action] != nil {
+			t.Errorf("%s delivered twice", action)
+		}
+		got[action] = body
+	}
+	watcher.mu.Unlock()
+	for _, action := range autopayActions {
+		body := got[action]
+		if body == nil {
+			t.Errorf("%s was not delivered", action)
+			continue
+		}
+		if body["record_type"] != billing.AutopayChargeRecord || body["record_id"] != openCharge || body["matter_id"] != open ||
+			body["autopay_id"] != ro.autopayID || body["invoice_id"] != openInvoice {
+			t.Errorf("%s names the wrong records: %v", action, body)
+		}
+		if cents, ok := body["amount_cents"].(float64); !ok || int64(cents) != openCents {
+			t.Errorf("%s amount_cents %v; want the charge's %d", action, body["amount_cents"], openCents)
+		}
+		if _, ok := body["payment_id"]; ok {
+			t.Errorf("%s names a payment for a charge nothing paid: %v", action, body)
+		}
+	}
 }
