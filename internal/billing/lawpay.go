@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -513,7 +513,59 @@ func (s *Service) logPaymentError(ctx context.Context, matter domain.ID, code, m
 		log.Printf("payment_error_log insert failed: %v", err)
 	}
 }
-func (s *Service) LogPaymentClientError(ctx context.Context, p domain.Principal, matter domain.ID, code, message, ua, page string) error {
+
+// PaymentClientErrorCodes are the only codes a payment page reports, as core's pay
+// pages send them (internal/core/lawpay_pages.go): PAY-101 the Hosted Fields script did
+// not load, PAY-104 Hosted Fields could not set up its card or bank fields, PAY-105 a
+// submitted payment failed and PAY-INIT the page could not start. Any other code is
+// stored as PaymentClientErrorOther.
+var PaymentClientErrorCodes = []string{"PAY-101", "PAY-104", "PAY-105", "PAY-INIT"}
+
+// PaymentClientErrorOther is stored for a reported code outside PaymentClientErrorCodes.
+const PaymentClientErrorOther = "other"
+
+// PaymentClientErrorLog is a browser's payment error report. It holds a known code and
+// what the server knows about the report (who sent it and when, in CreatedBy and
+// CreatedAt, the page and the matter) and no text from the browser, so a Hosted Fields
+// error that quotes a typed number or a token can't store it (PLN-13). It shares the
+// payment_error_log kind with the server's own payment errors.
+type PaymentClientErrorLog struct {
+	domain.Meta
+	MatterID  domain.ID `json:"matter_id,omitempty"`
+	ErrorCode string    `json:"error_code"`
+	Page      string    `json:"page"`
+	ModuleID  string    `json:"module_id,omitempty"`
+}
+
+// paymentClientErrorCode returns code when it is a known pay page code, and
+// PaymentClientErrorOther for anything else.
+func paymentClientErrorCode(code string) string {
+	if slices.Contains(PaymentClientErrorCodes, code) {
+		return code
+	}
+	return PaymentClientErrorOther
+}
+
+// paymentClientErrorPage is the page the server knows the report came from: core's
+// client pay page or staff payment page for a signed-in browser, the module for a
+// module call, and the API for any other caller.
+func paymentClientErrorPage(p domain.Principal) string {
+	switch {
+	case p.ModuleID != "":
+		return "module"
+	case !browserSession(p):
+		return "api"
+	case ClientOnly(p):
+		return "/portal/pay"
+	default:
+		return "/billing/take-payment"
+	}
+}
+
+// LogPaymentClientError stores a browser's payment error report: the code, when it is one
+// of PaymentClientErrorCodes (otherwise "other"), and server-derived context. It takes no
+// message, address or user agent from the browser.
+func (s *Service) LogPaymentClientError(ctx context.Context, p domain.Principal, matter domain.ID, code string) error {
 	if p.UserID.IsZero() {
 		return domain.Forbidden("payment identity required")
 	}
@@ -536,21 +588,17 @@ func (s *Service) LogPaymentClientError(ctx context.Context, p domain.Principal,
 			return err
 		}
 	}
-	if code == "" {
-		code = "PAY-UNKNOWN"
+	// Logging is best effort, as in the PMS, and never replaces the payment error.
+	meta, err := s.meta(p)
+	if err != nil {
+		log.Printf("payment_error_log: %v", err)
+		return nil
 	}
-	s.logPaymentError(ctx, matter, code, maskTypedNumbers(message), ua, maskTypedNumbers(page))
+	row := PaymentClientErrorLog{Meta: meta, MatterID: matter, ErrorCode: paymentClientErrorCode(code), Page: paymentClientErrorPage(p), ModuleID: p.ModuleID}
+	if err = s.d.Store.Put(ctx, "payment_error_log", string(row.ID), row); err != nil {
+		log.Printf("payment_error_log insert failed: %v", err)
+	}
 	return nil
-}
-
-// typedNumber is a run of nine or more digits, with at most one space or hyphen between
-// two of them: the shape of a card, bank account or routing number a client types.
-var typedNumber = regexp.MustCompile(`\d(?:[ -]?\d){8,}`)
-
-// maskTypedNumbers removes such runs from text a browser reports, so a Hosted Fields
-// error that quotes what the client typed never stores the number (PLN-13).
-func maskTypedNumbers(s string) string {
-	return typedNumber.ReplaceAllString(s, "[number removed]")
 }
 
 type LawPayWebhookLog struct {

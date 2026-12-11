@@ -830,10 +830,33 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 			}
 			pln13Scan(t, map[string]string{"response /api/v1/payments/hosted-fields": hosted.body}, pln13SecretKey, pln13HookToken)
 
-			// The browser reports a Hosted Fields error that quotes what was typed.
-			see("response client-error", c.must(http.StatusNoContent, "POST", "/api/v1/portal/pay/client-error", map[string]any{"matter_id": matter, "error_code": "PAY-104",
-				"error_message": "Invalid card " + pln13CardNumber + " or bank account " + pln13BankAccount + " routing " + pln13RoutingNumber,
-				"page_url":      f.srv.URL + "/portal/pay?matter_id=" + matter + "&account=" + pln13BankAccount}))
+			// The browser reports a Hosted Fields error. A tampered or older page puts the typed
+			// numbers and both Hosted Fields tokens in every field it could send: the code, a
+			// message, the page address, the user agent, the referrer and fields the report
+			// doesn't have. Only a known code (or "other"), the page the server knows and the
+			// matter are stored.
+			typed := "Invalid card " + pln13CardNumber + " or bank account " + pln13BankAccount + " routing " + pln13RoutingNumber +
+				" tokens " + fake.CardToken + " " + fake.BankToken
+			browser := []string{"User-Agent", "Synthetic browser " + typed, "Referer", f.srv.URL + "/portal/pay?matter_id=" + matter + "&account=" + pln13BankAccount + "&token=" + fake.CardToken}
+			report := func(name string, want int, body map[string]any) {
+				t.Helper()
+				res := see("response client-error "+name, c.do("POST", "/api/v1/portal/pay/client-error", body, browser...))
+				if want != 0 && res.code != want {
+					t.Fatalf("client-error %s: %d %s", name, res.code, res.body)
+				}
+			}
+			report("known code", http.StatusNoContent, map[string]any{"matter_id": matter, "error_code": "PAY-104"})
+			others := []string{pln13CardNumber, pln13BankAccount, pln13RoutingNumber, fake.CardToken, fake.BankToken, "PAY-104 " + typed}
+			for i, code := range others {
+				report(fmt.Sprintf("code %d", i), http.StatusNoContent, map[string]any{"matter_id": matter, "error_code": code})
+			}
+			// Older pages sent a message and the page address; they are refused now, so the
+			// status isn't checked, only that nothing they carry is stored.
+			report("message and address", 0, map[string]any{"matter_id": matter, "error_code": "PAY-104", "error_message": typed,
+				"page_url": f.srv.URL + "/portal/pay?matter_id=" + matter + "&account=" + pln13BankAccount + "&token=" + fake.BankToken})
+			report("extra fields", 0, map[string]any{"matter_id": matter, "error_code": "PAY-104", "detail": typed, "user_agent": typed,
+				"card_number": pln13CardNumber, "bank_account_number": pln13BankAccount, "routing_number": pln13RoutingNumber,
+				"token_id": fake.CardToken, "bank_token": fake.BankToken})
 
 			init := see("response pay/init", c.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": matter}))
 			offer, _ := init.json["autopay"].(map[string]any)
@@ -938,8 +961,17 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 			}
 			pln13Scan(t, seen, pln13CardNumber, pln13BankAccount, pln13RoutingNumber, fake.CardToken, fake.BankToken,
 				pln13SecretKey, pln13PublicKey, pln13HookToken)
-			if !strings.Contains(seen["table core.billing_records"], "Invalid card [number removed] or bank account [number removed] routing [number removed]") {
-				t.Error("the client error report was not logged with its numbers removed")
+			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'matter_id'=$1 AND body::jsonb->>'page'='/portal/pay'
+				AND body::jsonb->>'error_code'='other'`, matter); n != len(others) {
+				t.Errorf("client error reports stored as other: %d; want %d", n, len(others))
+			}
+			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'page'='/portal/pay'
+				AND body::jsonb->>'error_code'='PAY-104'`); n != 1 {
+				t.Errorf("client error reports stored as PAY-104: %d; want 1", n)
+			}
+			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND (body::jsonb ? 'error_message' OR body::jsonb ? 'user_agent' OR body::jsonb ? 'page_url')
+				AND body::jsonb ? 'page'`); n != 0 {
+				t.Errorf("%d client error reports hold browser text fields", n)
 			}
 		})
 	}
