@@ -208,18 +208,41 @@ func TestMigrationErrorAfterCommitIsUndone(t *testing.T) {
 	}
 }
 
-// Caddy refusing the new core after the migrations committed also undoes them.
+// Caddy refusing the new core after the migrations committed also undoes them:
+// the new core never took a request, so nobody saved work in its changes.
 func TestPreviousCoreStillServingUndoesMigrations(t *testing.T) {
 	var order []string
 	rev := &scriptReverter{order: &order}
 	up, _ := rollbackUpdater(t, &order, nil, rev)
-	up.Proxy = errProxy{errors.New("caddy refused the new upstream")}
+	up.Proxy = errProxy{fmt.Errorf("%w: caddy refused the new upstream", ErrSwitchNotApplied)}
 	got, err := up.Apply(context.Background(), true)
 	if err == nil || got.Reason != "proxy" || got.Rollback != "migrations_reversed" {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if removed, reverted := stepIndex(order, "remove:new-"), stepIndex(order, "revert:"); removed < 0 || reverted < removed {
 		t.Fatalf("order %v", order)
+	}
+}
+
+// When the switch may have reached Caddy, the new core may have taken requests
+// before the previous one was found serving. Staff may have saved work in the
+// update's changes, so Togavsu neither undoes them nor restores the backup: it
+// emails the admin which backup to restore, and going back is the admin's call.
+func TestPreviousCoreServingAfterPossibleTrafficLeavesChanges(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, _ := rollbackUpdater(t, &order, nil, rev)
+	up.Proxy = errProxy{errors.New("caddy load timed out")}
+	got, err := up.Apply(context.Background(), true)
+	if err == nil || got.Reason != "proxy" || got.Rollback != "preserved_writes" || got.Restored {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if containsStep(order, "revert:") || containsStep(order, "restore") {
+		t.Fatalf("order %v", order)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database changes left for you") || !strings.Contains(notes[0], "restore backup "+got.BackupID) || !strings.Contains(notes[0], "Going back is your call") {
+		t.Fatalf("notes %q", notes)
 	}
 }
 
@@ -530,9 +553,10 @@ func TestRollbackWaitsForTheNewCoreToBeGone(t *testing.T) {
 }
 
 // Caddy's route couldn't be confirmed after the switch, so the new core stays up and
-// the committed migrations stay too. Recover finds the previous core serving, removes
-// the new one and only then undoes them.
-func TestUnreconciledProxyUndoesOnceThePreviousCoreServes(t *testing.T) {
+// the committed migrations stay too. Recover finds the previous core serving and
+// removes the new one. The new core may have taken requests, so the changes stay
+// and the admin is emailed which backup to restore.
+func TestUnreconciledProxyLeavesChangesOnceThePreviousCoreServes(t *testing.T) {
 	var order []string
 	rev := &scriptReverter{order: &order}
 	up, _ := rollbackUpdater(t, &order, nil, rev)
@@ -545,23 +569,25 @@ func TestUnreconciledProxyUndoesOnceThePreviousCoreServes(t *testing.T) {
 	if err != nil || !ok || !rec.RollbackPending || rec.RollbackReason != "proxy" || !slices.Equal(rec.RollbackApplied, []int{3000, 3001}) {
 		t.Fatalf("journal %+v %v %v", rec, ok, err)
 	}
+	if !rec.RollbackMayHaveServed {
+		t.Fatalf("journal %+v", rec)
+	}
 	notes := mailed(t, up)
-	if len(notes) != 1 || !strings.Contains(notes[0], "undoes the update's database changes") {
+	if len(notes) != 1 || !strings.Contains(notes[0], "won't undo its database changes on its own") {
 		t.Fatalf("notes %q", notes)
 	}
 	if err := up.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	removed, reverted := stepIndex(order, "remove:new-"), stepIndex(order, "revert:")
-	if removed < 0 || reverted < removed || !slices.Equal(rev.versions, []int{3000, 3001}) {
-		t.Fatalf("order %v reverted %v", order, rev.versions)
+	if stepIndex(order, "remove:new-") < 0 || containsStep(order, "revert:") || containsStep(order, "restore") {
+		t.Fatalf("order %v", order)
 	}
 	after, _, _ := up.Journal.Latest(got.BackupID)
-	if after.RollbackPending || !after.terminal() || after.Status != "failed" {
+	if after.RollbackPending || after.RollbackMayHaveServed || !after.terminal() || after.Status != "failed" {
 		t.Fatalf("journal %+v", after)
 	}
 	notes = mailed(t, up)
-	if len(notes) != 2 || !strings.HasPrefix(notes[1], "Update undone: database changes reversed") {
+	if len(notes) != 2 || !strings.HasPrefix(notes[1], "Update stopped: database changes left for you") || !strings.Contains(notes[1], "restore backup "+got.BackupID) {
 		t.Fatalf("notes %q", notes)
 	}
 }

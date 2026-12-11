@@ -31,19 +31,24 @@ type updateIntent struct {
 	// undo container is named). A supervisor that stops after that point emails the
 	// admin instead of running it again, since a second run could fail on versions
 	// already undone.
-	RollbackStarted bool      `json:"rollback_started,omitempty"`
-	RollbackApplied []int     `json:"rollback_applied,omitempty"`
-	RollbackReason  string    `json:"rollback_reason,omitempty"`
-	RollbackImage   string    `json:"rollback_image,omitempty"`
-	CurrentID       string    `json:"current_id,omitempty"`
-	CurrentName     string    `json:"current_name,omitempty"`
-	NextName        string    `json:"next_name,omitempty"`
-	NextID          string    `json:"next_id,omitempty"`
-	SwitchTo        string    `json:"switch_to,omitempty"`
-	Cleanup         string    `json:"cleanup,omitempty"`
-	BackupID        string    `json:"backup_id,omitempty"`
-	Started         time.Time `json:"started"`
-	Finished        time.Time `json:"finished,omitempty"`
+	RollbackStarted bool `json:"rollback_started,omitempty"`
+	// RollbackMayHaveServed means the new core may have answered requests before
+	// the update stopped, so staff may have saved work in its database changes.
+	// Recover then leaves those changes in place and emails the admin, because
+	// undoing them would delete that work, and that is the admin's call.
+	RollbackMayHaveServed bool      `json:"rollback_may_have_served,omitempty"`
+	RollbackApplied       []int     `json:"rollback_applied,omitempty"`
+	RollbackReason        string    `json:"rollback_reason,omitempty"`
+	RollbackImage         string    `json:"rollback_image,omitempty"`
+	CurrentID             string    `json:"current_id,omitempty"`
+	CurrentName           string    `json:"current_name,omitempty"`
+	NextName              string    `json:"next_name,omitempty"`
+	NextID                string    `json:"next_id,omitempty"`
+	SwitchTo              string    `json:"switch_to,omitempty"`
+	Cleanup               string    `json:"cleanup,omitempty"`
+	BackupID              string    `json:"backup_id,omitempty"`
+	Started               time.Time `json:"started"`
+	Finished              time.Time `json:"finished,omitempty"`
 }
 
 func (r updateIntent) terminal() bool {

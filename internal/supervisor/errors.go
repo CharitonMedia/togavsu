@@ -38,9 +38,12 @@ var (
 	ErrRevertCleanup = errors.New("migrate-down container not removed")
 	// ErrRevertFailed means migrate-down didn't start or exited with an error, so
 	// nothing was undone.
-	ErrRevertFailed        = errors.New("migrate-down failed")
-	ErrRestoreCleanup      = errors.New("restored database is live and the previous database was not dropped")
-	ErrProxyUnreconciled   = errors.New("caddy kept the new upstream and it could not be rolled back")
+	ErrRevertFailed      = errors.New("migrate-down failed")
+	ErrRestoreCleanup    = errors.New("restored database is live and the previous database was not dropped")
+	ErrProxyUnreconciled = errors.New("caddy kept the new upstream and it could not be rolled back")
+	// ErrSwitchNotApplied means Caddy never took the new upstream: the switch was
+	// refused before or by /load, so the new core answered no requests.
+	ErrSwitchNotApplied    = errors.New("caddy did not take the new upstream")
 	ErrCleanupUnreconciled = errors.New("aborted update container was not stopped and removed")
 	ErrMigrationUnknown    = errors.New("migration outcome is unknown")
 	ErrProxyUnknown        = errors.New("caddy upstream is not one managed container")

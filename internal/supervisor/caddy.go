@@ -20,6 +20,9 @@ var caddyAdminTimeout = 30 * time.Second
 
 var errLoadRejected = errors.New("caddy rejected the load")
 
+// errNotSent marks a switch that failed before its /load request went out.
+var errNotSent = errors.New("caddy load not sent")
+
 // CaddyProxy switches the public upstream and records it so a Caddy restart
 // keeps the same core.
 type CaddyProxy struct {
@@ -32,7 +35,7 @@ type CaddyProxy struct {
 
 func (c *CaddyProxy) Switch(ctx context.Context, upstream string) error {
 	if err := validUpstream(upstream); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrSwitchNotApplied, err)
 	}
 	prev, _ := os.ReadFile(c.UpstreamFile)
 	prevUpstream := strings.TrimSpace(string(prev))
@@ -41,9 +44,10 @@ func (c *CaddyProxy) Switch(ctx context.Context, upstream string) error {
 	}
 	err := c.post(ctx, upstream)
 	if err != nil {
-		if errors.Is(err, errLoadRejected) {
+		if errors.Is(err, errLoadRejected) || errors.Is(err, errNotSent) {
+			// Caddy refused the load, or it was never sent: the new core took no requests.
 			c.restoreFile(prev)
-			return err
+			return fmt.Errorf("%w: %w", ErrSwitchNotApplied, err)
 		}
 		return c.reconcile(ctx, upstream, prevUpstream, prev, err)
 	}
@@ -82,23 +86,25 @@ func (c *CaddyProxy) post(ctx context.Context, upstream string) error {
 	// here, including when reconciliation switches back to the previous core.
 	cfg, err := c.activeConfig(ctx)
 	if err != nil {
+		// A stalled or failing admin API is left to reconcile, which treats the
+		// route as uncertain.
 		return err
 	}
 	var targets []map[string]any
 	collectProxyUpstreams(cfg, &targets)
 	if len(targets) != 1 || targets[0] == nil {
-		return ErrProxyUnknown
+		return fmt.Errorf("%w: %w", errNotSent, ErrProxyUnknown)
 	}
 	targets[0]["dial"] = upstream
 	body, err := json.Marshal(cfg)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errNotSent, err)
 	}
 	ctx, cancel := boundDocker(ctx, caddyAdminTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.AdminURL, "/")+"/load", bytes.NewReader(body))
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errNotSent, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	client := c.client()

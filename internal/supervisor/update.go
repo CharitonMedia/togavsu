@@ -244,7 +244,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		if ran {
 			// The migrations committed. Recover undoes them once the container is
 			// confirmed gone and the update is marked failed.
-			u.holdRollbackFor(opID, backupID, ran, applied, release.Image, "migration")
+			u.holdRollbackFor(opID, backupID, ran, applied, release.Image, "migration", false)
 			body += " The update's database changes went in. Togavsu undoes them once that container is gone, and emails you what it did."
 		} else if !st.Known {
 			// The outcome is unknown, so the changes may have gone in. Togavsu can't
@@ -343,10 +343,10 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			rec.NextID = next.ID
 			rec.NextName = next.Name
 		})
-		u.holdRollback(opID, backupID, ran, applied, release.Image)
+		u.holdRollback(opID, backupID, ran, applied, release.Image, true)
 		body := "Togavsu couldn't confirm where Caddy, its web server, sends requests. Caddy may still send them to the new core, so that container was left running. Togavsu checks again the next time the supervisor starts and before the next update."
 		if ran {
-			body += " If the current version turns out to be the one serving, Togavsu then undoes the update's database changes and emails you what it did."
+			body += " Staff may have saved work through the new version, so Togavsu won't undo its database changes on its own. If the current version turns out to be the one serving, Togavsu emails you which backup to restore, and going back is your call."
 		}
 		u.notify(ctx, "Update needs attention: web server may still use the new core", body)
 		return UpdateResult{Status: "refused", Reason: "proxy", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran, Rollback: "proxy_unreconciled"}, switchErr
@@ -354,16 +354,32 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 	routed, routeErr := u.finishSwitch(ctx, opID, current, next, upstream, switchErr)
 	if routeErr != nil {
 		result := UpdateResult{Status: "refused", Reason: "proxy", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran, Rollback: routed}
+		served := mayHaveServed(switchErr)
 		if routed == "previous_serving" && ran {
-			// Caddy still sends requests to the previous core and the new one is gone,
-			// so the new version's database changes are undone like any other stop.
+			// Caddy still sends requests to the previous core and the new one is gone.
+			// When Caddy never took the new core, nobody could have saved work through
+			// it, so its database changes are undone like any other stop. Otherwise
+			// they stay and the admin decides.
+			if served {
+				rolled := u.leaveForAdmin(ctx, backupID, release.Image)
+				u.record("update", map[string]string{
+					"status":   "refused",
+					"reason":   "proxy",
+					"image":    release.Image,
+					"backup":   backupID,
+					"restored": "false",
+					"rollback": rolled.Mode,
+				})
+				return mergeRollback(result, rolled, routeErr)
+			}
 			rolled := u.abort(ctx, opID, backupID, ran, applied, nil, "proxy", release.Image)
 			return mergeRollback(result, rolled, routeErr)
 		}
 		// Where requests go, or whether the new core is gone, isn't settled yet.
 		// Recover settles it: if the previous core turns out to be serving, it undoes
-		// the database changes then; if the new one is, they stay.
-		u.holdRollback(opID, backupID, ran, applied, release.Image)
+		// the database changes then, unless the new core may have served; if the new
+		// one is serving, they stay.
+		u.holdRollback(opID, backupID, ran, applied, release.Image, served)
 		return result, routeErr
 	}
 	result := UpdateResult{Status: "applied", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran}
@@ -433,11 +449,12 @@ func (u *Updater) abort(ctx context.Context, opID, backupID string, migrated boo
 // holdRollback journals the database rollback for an update whose migrations
 // committed but whose outcome Recover settles later. finishPendingRollback runs
 // it when that update ends failed and drops it when the new core ends up serving.
-func (u *Updater) holdRollback(opID, backupID string, migrated bool, applied []int, image string) {
-	u.holdRollbackFor(opID, backupID, migrated, applied, image, "proxy")
+// served says the new core may have answered requests before the update stopped.
+func (u *Updater) holdRollback(opID, backupID string, migrated bool, applied []int, image string, served bool) {
+	u.holdRollbackFor(opID, backupID, migrated, applied, image, "proxy", served)
 }
 
-func (u *Updater) holdRollbackFor(opID, backupID string, migrated bool, applied []int, image, reason string) {
+func (u *Updater) holdRollbackFor(opID, backupID string, migrated bool, applied []int, image, reason string, served bool) {
 	if !migrated {
 		return
 	}
@@ -446,8 +463,33 @@ func (u *Updater) holdRollbackFor(opID, backupID string, migrated bool, applied 
 		rec.RollbackApplied = append([]int(nil), applied...)
 		rec.RollbackReason = reason
 		rec.RollbackImage = image
+		rec.RollbackMayHaveServed = served
 		rec.BackupID = backupID
 	})
+}
+
+// mayHaveServed reports whether the new core could have answered requests after
+// Proxy.Switch: only a switch Caddy never took rules that out.
+func mayHaveServed(switchErr error) bool {
+	return !errors.Is(switchErr, ErrSwitchNotApplied)
+}
+
+// leaveForAdmin handles a stopped update whose new core may have answered
+// requests. Staff may have saved work in the update's database changes, and
+// undoing them, or restoring the pre-update backup, would delete it. Togavsu
+// never makes that call by itself: it leaves the changes in place and emails the
+// admin which backup to restore if they decide to go back.
+func (u *Updater) leaveForAdmin(ctx context.Context, backupID, image string) rollbackOutcome {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateCleanupTimeout)
+	defer cancel()
+	body := "Togavsu stopped the update to " + image + ", and the current version is running again. The new version may have taken requests before it stopped, so staff may have saved work in the update's database changes. Togavsu left those changes in place rather than delete that work. Going back is your call."
+	if backupID != "" {
+		body += " To go back, restore backup " + backupID + ", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them."
+	} else {
+		body += " To go back, restore the last backup from before the update in Backups. Togavsu is down while it loads, and changes made since that backup are lost."
+	}
+	u.notify(ctx, "Update stopped: database changes left for you", body)
+	return rollbackOutcome{Mode: "preserved_writes"}
 }
 
 // stopCause says in plain words why an update stopped, for the email to the admin.
@@ -1086,6 +1128,16 @@ func (u *Updater) finishPendingRollback(ctx context.Context, opID string, told b
 			"restored": "false",
 			"rollback": "interrupted",
 		})
+	case rec.Status == "failed" && rec.RollbackMayHaveServed:
+		out = u.leaveForAdmin(ctx, rec.BackupID, rec.RollbackImage)
+		u.record("update", map[string]string{
+			"status":   "rolled_back",
+			"reason":   rec.RollbackReason,
+			"image":    rec.RollbackImage,
+			"backup":   rec.BackupID,
+			"restored": "false",
+			"rollback": out.Mode,
+		})
 	case rec.Status == "failed":
 		out = u.rollback(context.WithoutCancel(ctx), opID, rec.BackupID, rec.RollbackImage, rec.RollbackReason, rec.RollbackApplied, false)
 		u.record("update", map[string]string{
@@ -1100,6 +1152,7 @@ func (u *Updater) finishPendingRollback(ctx context.Context, opID string, told b
 	if err := u.note(opID, func(rec *updateIntent) {
 		rec.RollbackPending = false
 		rec.RollbackStarted = false
+		rec.RollbackMayHaveServed = false
 		rec.RollbackApplied = nil
 	}); err != nil {
 		return err
