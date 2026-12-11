@@ -90,8 +90,8 @@ func TestCU302ModuleEvents(t *testing.T) {
 	// Invoices fall due a week out, inside the 14-day due-soon window.
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/billing.payment_terms_days", map[string]any{"value": 7})
 
-	open, openPayer := x.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
-	walled, walledPayer := x.matter("Walled v. Placeholder", "walled.sample@client.example", nil)
+	open, _ := x.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
+	walled, _ := x.matter("Walled v. Placeholder", "walled.sample@client.example", nil)
 	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
 		t.Fatal(err)
 	}
@@ -99,16 +99,10 @@ func TestCU302ModuleEvents(t *testing.T) {
 	cu3SentInvoice(x, walled)
 	cu3CalendarRound(x, open)
 	cu3CalendarRound(x, walled)
-	// Plan events follow the plan's live payment read, so each names a real plan row.
-	for matter, payer := range map[string]string{open: openPayer, walled: walledPayer} {
-		plan, _ := domain.NewID()
-		if _, err := x.app.Pool.ExecContext(ctx, `INSERT INTO core.payment_plans (id, matter_id, payer_contact_id, created_by, total_cents,
-installment_cents, installment_count, interval, first_on, destination, status, created_at, updated_at)
-VALUES ($1, $2, $3, $4, 30000, 10000, 3, 'month', CURRENT_DATE, 'trust', 'active', now(), now())`, string(plan), matter, payer, x.attyID); err != nil {
-			t.Fatal(err)
-		}
+	for _, matter := range []string{open, walled} {
 		for _, action := range modules.PaymentsEvents {
 			id, _ := domain.NewID()
+			plan, _ := domain.NewID()
 			if err := db.PublishEvent(ctx, x.app.Pool, domain.Event{Meta: domain.Meta{ID: id, CreatedAt: time.Now(), UpdatedAt: time.Now()},
 				ActorKind: "system", Action: action, RecordType: "payment_plan", RecordID: plan, MatterID: domain.ID(matter), Summary: "Synthetic plan event"}); err != nil {
 				t.Fatal(err)

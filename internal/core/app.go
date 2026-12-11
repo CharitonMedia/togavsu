@@ -392,10 +392,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.Trust, app.Billing = fin.Trust, fin.Billing
 	// The billing and trust screens draw practice's matter pickers.
 	fin.bill.Matters, fin.trustPages.Matters = app.Practice, app.Practice
-	// Timeline, Activities and events API entries follow the read of their record's own
-	// page (timeline_reads.go). CORE-41 webhook deliveries keep their own check
-	// (paymentReadableForModule).
-	app.Practice.SetRecordReadable(app.entryRecordReadable)
+	app.Practice.SetPaymentReadable(app.moneyEventReadable)
 	// CORE-05: absolute links and delivery through the system mail router.
 	app.Trust.FirmDomain = cfg.Domain
 	app.Billing.PortalLink = app.invoicePortalLink

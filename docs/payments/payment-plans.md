@@ -80,8 +80,6 @@ Staff cancel a running plan from its page, and the payer can cancel from the por
 
 Plans post the CORE-41 events `payments.plan_offered`, `payments.plan_activated`, `payments.plan_occurrence_paid`, `payments.plan_occurrence_failed`, `payments.plan_completed` and `payments.plan_cancelled`. Each carries the plan id and, for an installment, the occurrence id, payment id and amount in cents. Changing, withdrawing and a new card or bank account are recorded in the audit log as `payment_plan.updated`, `payment_plan.withdrawn` and `payment_plan.method_changed`.
 
-Plan and installment rows on the matter timeline and the Activities feed name amounts, so each follows its own page's read: a plan row `getPaymentPlan` (`GET /api/v1/payment-plans/{plan_id}`), an installment row `listPaymentPlanOccurrences`, with walls applied and `payments:read` for a token, which must carry a delegated viewer. The trust deposit a paid installment posts follows `getTrustEntry`, and the installment's payment `getPayment`; a module token with no delegated viewer reads those only with `trust:read` or `payments:read` and `books:read`. A reader who can't open the page sees the timeline row as "Billing activity", with no amount or id, and the Activities feed leaves it out. A subscribed module with `payments:read` still gets the CORE-41 events.
-
 ## API and MCP
 
 | Endpoint | MCP tool | Scope |
@@ -103,11 +101,11 @@ Walls and roles are checked in the billing service. An agent or module token can
 
 ## Walls
 
-A plan on a walled matter is seen only by people on the wall, on every page, API call, MCP tool and module call. Its emails and links follow the same rule:
+A plan on a walled matter is seen only by people on the wall and by admins, on every page, API call, MCP tool and module call. Its emails and links follow the same rule:
 
 - The payer has to be able to open the plan. On a walled matter that means an active client portal user for the payer's contact who is on the wall. Otherwise offering or changing the plan is refused, so no email or link names the matter.
 - If the wall changes later so the payer is outside it, the payer's emails carry no portal link.
-- Staff emails and notices about the plan go only to the attorney and admins on the wall. The extra missed-charge addresses are on no wall, so for a walled matter they get the email without the client or matter.
+- Staff emails and notices about the plan go only to the attorney if the wall names them, and to the admins, whom no wall keeps out. The extra missed-charge addresses are on no wall, so for a walled matter they get the email without the client or matter.
 - `GET /api/v1/portal/links?kind=plan` (CORE-42) applies the same checks: the caller must read the plan, walls applied, and the payer must be able to open it.
 
 ## Another processor (5.8)

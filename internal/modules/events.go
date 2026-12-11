@@ -834,11 +834,7 @@ func (s *Service) sendable(ctx context.Context, module, sender, payload string) 
 	if err != nil {
 		return nil, false, err
 	}
-	ev, err := s.deliveryEvent(ctx, p.ID, module, payload)
-	if err != nil {
-		return nil, false, err
-	}
-	ok, err := s.moduleMayRead(ctx, in, ev)
+	ok, err := s.moduleMayRead(ctx, in, deliveryEvent(p.ID, module, payload))
 	if err != nil || !ok {
 		return nil, err == nil, err
 	}
@@ -920,7 +916,8 @@ type DeliveryQuery struct {
 
 // Deliveries lists deliveries newest first (admin), one page at a time, and returns the
 // next page's cursor ("" on the last page). A delivery history follows the underlying
-// record: a row about a matter the admin is walled from is left out, and so is a core
+// record: a row about a matter the admin can't read is left out (no wall keeps an
+// admin out, so this is a missing matter), and so is a core
 // event the module may not read now (moduleMayRead). Rows are read from the database a
 // page at a time and filtered until the page is full, as the core's event feed does;
 // matter and module lookups are made once per request.
@@ -968,10 +965,7 @@ ORDER BY created_at DESC, id DESC LIMIT $4`, q.Module, at, id, q.Limit+one)
 		}
 		for _, d := range batch {
 			at, id = d.created, d.ID
-			ev, err := s.deliveryEvent(ctx, d.EventID, d.Module, d.payload)
-			if err != nil {
-				return nil, "", err
-			}
+			ev := deliveryEvent(d.EventID, d.Module, d.payload)
 			if !ev.MatterID.IsZero() {
 				ok, seen := readable[ev.MatterID]
 				if !seen {
@@ -1026,29 +1020,16 @@ func coreBroadcast(sender, action string) bool {
 
 // deliveryEvent reads back the event a queued payload names. A file_upload event is
 // queued only to the module that opened the upload, so the row's module is its owner.
-// The payload names the receiving module, not the one the event came from, so a
-// payment_plan_occurrence event reads its processor module from its core.events row:
-// the installment id is that processor's, and the payment read matches it by both.
-func (s *Service) deliveryEvent(ctx context.Context, eventID, module, payload string) (domain.Event, error) {
+func deliveryEvent(eventID, module, payload string) domain.Event {
 	var p EventPayload
 	_ = json.Unmarshal([]byte(payload), &p)
 	ev := domain.Event{Meta: domain.Meta{ID: domain.ID(eventID)}, Action: p.Action, RecordType: p.RecordType,
 		RecordID: domain.ID(p.RecordID), MatterID: domain.ID(p.MatterID)}
-	switch ev.RecordType {
-	case "file_upload":
+	if ev.RecordType == "file_upload" {
 		ev.ModuleID = module
-	case occurrenceRecord:
-		err := s.q(ctx).QueryRowContext(ctx, `SELECT module_id FROM core.events WHERE id = $1`, eventID).Scan(&ev.ModuleID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return ev, err
-		}
 	}
-	return ev, nil
+	return ev
 }
-
-// occurrenceRecord is the record type of a payments.plan_occurrence_* event (billing's
-// RecordPlanOccurrence).
-const occurrenceRecord = "payment_plan_occurrence"
 
 // Run pumps and delivers until ctx ends, every interval. The core starts it beside its
 // other background jobs.

@@ -2,6 +2,7 @@ package practice
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -61,16 +62,7 @@ func (s *Service) Timeline(ctx context.Context, p domain.Principal, matter domai
 		if clientView && !row.ClientVisible {
 			continue
 		}
-		if !s.fileEventAllows(ctx, p, row) {
-			continue
-		}
-		// A money or books entry shows in full only to a reader who could open its record's
-		// page. Others see that it happened, with no amount or id; a client sees nothing.
-		if guarded, readable := s.recordAccess(ctx, p, row); guarded && !readable {
-			if clientView {
-				continue
-			}
-			out = append(out, withheld(s.timelineRow(ctx, row)))
+		if !s.fileEventAllows(ctx, p, row) || !s.moneyEventAllows(ctx, p, row) {
 			continue
 		}
 		out = append(out, s.timelineRow(ctx, row))
@@ -196,41 +188,27 @@ func (s *Service) timelineRow(ctx context.Context, row domain.Event) TimelineEnt
 	}
 }
 
-// SetRecordReadable connects the timeline, the Activities feed and the events API to the
-// core's record pages. For each event, check reports whether it names a money or books
-// record (guarded) and whether p could open that record's own page (readable).
-func (s *Service) SetRecordReadable(check func(context.Context, domain.Principal, domain.Event) (guarded, readable bool)) {
-	s.recordReadable = check
+// SetPaymentReadable connects timeline and feed visibility to the financial event policy.
+func (s *Service) SetPaymentReadable(check func(context.Context, domain.Principal, domain.Event) bool) {
+	s.paymentReadable = check
 }
 
-// recordAccess reports whether row names a money or books record, and whether p could
-// open that record's own page. With no core wired, payment events stay unreadable.
-func (s *Service) recordAccess(ctx context.Context, p domain.Principal, row domain.Event) (guarded, readable bool) {
-	if s.recordReadable == nil {
-		return row.PaymentEvent(), !row.PaymentEvent()
+// moneyEventAllows applies the shared payment and trust scope floor to event reads.
+// Keep module webhook classification separate: CORE-41's approved notice subscriptions
+// do not authorize arbitrary reads of financial history.
+func (s *Service) moneyEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
+	if !row.PaymentEvent() && row.RecordType != "payment_plan" && row.RecordType != "payment_plan_occurrence" && row.RecordType != "trust" && !strings.HasPrefix(row.RecordType, "trust_") && !strings.HasPrefix(row.Action, "trust.") {
+		return true
 	}
-	return s.recordReadable(ctx, p, row)
-}
-
-// paymentEventAllows hides a money or books event unless p could open its record's page.
-func (s *Service) paymentEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
-	_, readable := s.recordAccess(ctx, p, row)
-	return readable
-}
-
-// withheldSummary is what a timeline shows for a money or books entry its reader can't
-// open: that something happened, with no amount, name or record id.
-const withheldSummary = "Billing activity"
-
-// withheld strips a timeline entry down to its time and actor.
-func withheld(row TimelineEntry) TimelineEntry {
-	row.Action, row.Summary, row.RecordType, row.RecordID = "", withheldSummary, "", ""
-	return row
+	if s.paymentReadable == nil {
+		return false
+	}
+	return s.paymentReadable(ctx, p, row)
 }
 
 // feedAllows hides unreadable payments, walled matters, contacts and attorney-only files.
 func (s *Service) feedAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
-	if !s.paymentEventAllows(ctx, p, row) {
+	if !s.moneyEventAllows(ctx, p, row) {
 		return false
 	}
 	if !s.fileEventAllows(ctx, p, row) {

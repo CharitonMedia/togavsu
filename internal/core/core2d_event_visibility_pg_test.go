@@ -112,17 +112,58 @@ func TestCoreUpdate2DFileEventVisibility(t *testing.T) {
 			if who.only {
 				hiddenCount = 0
 			}
-			// A module's own token without trust:read and books:read can't open the trust
-			// account page, so the feed leaves out the setup's trust account events too.
+			// The service principal has no trust grant, so the setup's account events
+			// are also absent from its activity counts. Count the actual fixture event
+			// in the unrestricted reference feed, and assert that it is absent.
 			if who.name == "service" {
-				hiddenCount += x.count(`SELECT COUNT(*) FROM core.events WHERE action LIKE 'trust\_account.%'`)
+				accountEvents := 0
+				for _, group := range fullActivity.Groups {
+					for _, row := range group.Rows {
+						if row.Action == "trust_account.created" && row.RecordID == domain.ID(x.account) {
+							accountEvents++
+						}
+					}
+				}
+				if accountEvents != 1 {
+					t.Fatalf("expected one trust account setup event, got %d", accountEvents)
+				}
+				hiddenCount += accountEvents
+				keyVisible := false
+				for _, group := range activity.Groups {
+					for _, row := range group.Rows {
+						if row.Action == "trust_account.created" || row.RecordID == domain.ID(x.account) {
+							t.Fatal("service feed exposed the trust account setup event")
+						}
+						if row.Action == "signing_key.added" && row.RecordType == "trusted_signing_key" {
+							keyVisible = true
+						}
+					}
+				}
+				if !keyVisible {
+					t.Fatal("unrelated signing-key event was hidden by the trust filter")
+				}
 			}
 			// Only the uploader sees file_upload.created for their own uploads.
 			if who.name != "attorney" {
 				hiddenCount += ownUploads
 			}
 			if activity.All != fullActivity.All-hiddenCount || activity.Staff != fullActivity.Staff-hiddenCount {
-				t.Fatalf("hidden file events leaked into tab counts: %+v", activity)
+				for _, group := range fullActivity.Groups {
+					for _, row := range group.Rows {
+						found := false
+						for _, actual := range activity.Groups {
+							for _, got := range actual.Rows {
+								if got.ID == row.ID {
+									found = true
+								}
+							}
+						}
+						if !found {
+							t.Logf("omitted %s (%s)", row.Action, row.RecordType)
+						}
+					}
+				}
+				t.Fatalf("activity counts: all=%d staff=%d; expected all=%d staff=%d (baseline all=%d staff=%d, hidden=%d)", activity.All, activity.Staff, fullActivity.All-hiddenCount, fullActivity.Staff-hiddenCount, fullActivity.All, fullActivity.Staff, hiddenCount)
 			}
 			b, err = json.Marshal(activity)
 			if err != nil {
@@ -182,6 +223,14 @@ func TestCoreUpdate2DFileEventVisibility(t *testing.T) {
 		cursor, _ = page.json["page"].(map[string]any)["next_cursor"].(string)
 		if cursor == "" {
 			break
+		}
+		decoded, err := parseEventCursor(cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		returned := items(t, page)
+		if len(returned) != 1 || string(decoded.ID) != returned[0]["id"] {
+			t.Fatalf("cursor names a hidden event: %s, page: %s", decoded.ID, page.body)
 		}
 	}
 	assertVisibility(t, visible.String(), false)

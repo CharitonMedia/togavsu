@@ -160,6 +160,14 @@ func TestTimelineAndFeedHideMoneyWithoutPaymentsRead(t *testing.T) {
 			t.Fatalf("staff plan entries %d of %d, money %d, other %d", plans, planEvents, money, other)
 		}
 	})
+	t.Run("public step cannot read financial history", func(t *testing.T) {
+		p := domain.Principal{Source: domain.SourceModule, ModuleID: "peekpay", Roles: []domain.Role{domain.RoleStaff}, Scopes: []string{"events:read", "payments:read", "trust:read", "books:read"}, PublicWorkflowID: "synthetic-public-step"}
+		for _, kind := range []string{"payment", "payment_plan", "payment_plan_occurrence", "trust_entry"} {
+			if x.app.moneyEventReadable(ctx, p, domain.Event{RecordType: kind, MatterID: domain.ID(matter)}) {
+				t.Errorf("public step read %s", kind)
+			}
+		}
+	})
 	t.Run("activity feed", func(t *testing.T) {
 		staff := x.principal(x.staff)
 		feed := func(module string, b *client) []map[string]any {

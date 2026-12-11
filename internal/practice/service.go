@@ -29,10 +29,10 @@ type Service struct {
 	// ponytail: ceiling: when New is called without a key, each process generates its own AES-256-GCM key. A restart cannot open identifiers sealed by the previous key, and redactContact then returns an empty value. Upgrade path: identity calls NewWithKey with the installer Docker secret. Trigger: a persistent Store is constructed.
 	key []byte
 	// moduleOn is the module runtime's installed-and-enabled check (SetModuleCheck).
-	moduleOn       func(ctx context.Context, module string) (bool, error)
-	recordReadable func(context.Context, domain.Principal, domain.Event) (bool, bool)
-	fileSearch     func(context.Context, domain.Principal, string, int) ([]SearchHit, error)
-	mailFiling     func(ctx context.Context, p domain.Principal, matter domain.ID) error
+	moduleOn        func(ctx context.Context, module string) (bool, error)
+	paymentReadable func(context.Context, domain.Principal, domain.Event) bool
+	fileSearch      func(context.Context, domain.Principal, string, int) ([]SearchHit, error)
+	mailFiling      func(ctx context.Context, p domain.Principal, matter domain.ID) error
 	// runningPlans names the matter's active or past due payment plans (SetPlanWarnings).
 	runningPlans func(ctx context.Context, matter domain.ID) ([]string, error)
 }
@@ -199,6 +199,7 @@ func (s *Service) viewWall(ctx context.Context, p domain.Principal, matterID dom
 		return view, nil
 	}
 	view.Walled = true
+	view.Allows = domain.PassesWalls(p) // an admin is never walled out
 	for _, wall := range walls {
 		if wall.UserID == p.UserID {
 			view.Allows = true
@@ -254,7 +255,8 @@ func (b *batchWalls) View(_ context.Context, p domain.Principal, matterID domain
 	if p.UserID != b.user {
 		return domain.WallView{}, errBatchPrincipal // fail closed: the rows are p's alone
 	}
-	return domain.WallView{Walled: b.walled[matterID], Allows: b.allows[matterID], ClientMatter: b.client[matterID]}, nil
+	walled := b.walled[matterID]
+	return domain.WallView{Walled: walled, Allows: b.allows[matterID] || (walled && domain.PassesWalls(p)), ClientMatter: b.client[matterID]}, nil
 }
 
 // batchWallsFor reads what viewWall and clientMatter read for p, for every matter at

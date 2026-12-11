@@ -70,10 +70,7 @@ func TestCU302KitEvents(t *testing.T) {
 	c.Install(signed)
 	c.ApproveAll("reminder-fixture")
 
-	// Plan events follow the plan's live payment read, so they name a real plan. The
-	// walled matter's copies name the same plan and stay behind that matter's wall.
-	c.EnablePaymentPlans()
-	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 30000, 0, 3, "month", time.Now().UTC().AddDate(0, 0, 10).Format(time.DateOnly)).ID
+	plan := "01900000-0000-7000-8000-000000000001"
 	for _, matter := range []string{c.Open, c.Walled} {
 		for _, action := range modulekit.PaymentsEvents() {
 			c.EmitPaymentsEvent(action, "payment_plan", plan, matter)
