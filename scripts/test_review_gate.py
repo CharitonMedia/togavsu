@@ -127,6 +127,8 @@ class ReviewContextTests(unittest.TestCase):
         shutil.rmtree(self.cwd / "candidate", ignore_errors=True)
         if not (self.cwd / "scripts").exists():
             (self.cwd / "scripts").symlink_to(ROOT / "scripts")
+            (self.cwd / "docs" / "build").mkdir(parents=True)
+            (self.cwd / "docs" / "build" / "tasks.json").symlink_to(ROOT / "docs" / "build" / "tasks.json")
         repo = self.cwd / "candidate"
         git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout.strip()
         repo.mkdir()
@@ -166,6 +168,12 @@ class ReviewContextTests(unittest.TestCase):
         self.assertNotEqual(self.gate("unassigned", ".github/workflows/product-ci.yml"), 0)
         self.assertNotEqual(self.gate("platform", ".github/workflows/codex-checkpoint.yml"), 0)
         self.assertNotEqual(self.gate("platform", ".github/workflows/module-checkpoint.yml"), 0)
+
+    def test_a_task_may_change_a_protected_file_it_owns_but_not_the_gate(self):
+        self.assertEqual(self.gate("alpha-first-run", ".github/workflows/setup-checks.yml"), 0)
+        self.assertNotEqual(self.gate("platform", ".github/workflows/setup-checks.yml"), 0)
+        self.assertNotEqual(self.gate("alpha-first-run", ".github/workflows/codex-checkpoint.yml"), 0)
+        self.assertNotEqual(self.gate("alpha-first-run", "scripts/build_controller.py"), 0)
 
     def test_runner_guard_and_merge_check_need_the_control_task(self):
         self.assertNotEqual(self.gate("unassigned", "docs/build/runner-guard/job-started.sh"), 0)

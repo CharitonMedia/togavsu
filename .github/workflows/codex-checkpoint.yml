@@ -69,7 +69,13 @@ jobs:
           out=subprocess.run(["git","-C","candidate","diff","-z","--name-only","--no-renames",
                               os.environ["BASE_SHA"]+"..."+os.environ["HEAD_SHA"]],check=True,capture_output=True).stdout
           changed=[f.decode("utf-8","surrogateescape") for f in out.split(b"\0") if f]
-          hit=sorted(f for f in changed if f in PROTECTED or f==".gitmodules" or f.startswith(prefixes))
+          # A labeled task may also change a protected file that trusted tasks.json names in its
+          # owned_paths (alpha-first-run owns setup-checks.yml), but never the review gate itself.
+          gate={".github/workflows/codex-checkpoint.yml",".github/workflows/module-checkpoint.yml",
+                ".github/workflows/lane-agent.yml","AGENTS.md"}|{f for f in PROTECTED if f.startswith(("scripts/","docs/build/"))}
+          tasks=json.loads(pathlib.Path("docs/build/tasks.json").read_text())["tasks"]
+          owned={p for t in tasks if t["id"]==context["task_id"] for p in t.get("owned_paths",[])}-gate
+          hit=sorted(f for f in changed if (f in PROTECTED and f not in owned) or f==".gitmodules" or f.startswith(prefixes))
           if hit and context["task_id"]!="control":
               raise SystemExit("These files change only with the togavsu-task:control label: "+", ".join(hit))
           PY

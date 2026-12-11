@@ -2157,6 +2157,20 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("completed", self.record)
         self.assertIn("fresh matching", self.record["waiting"])
 
+    def test_title_edit_during_final_refresh_prevents_merge(self):
+        original, gets = self.remote.gh, []
+        def gh(path, **kwargs):
+            value = original(path, **kwargs)
+            if path == "pulls/7":
+                gets.append(path)
+                if len(gets) == 2:
+                    value["title"] = "Changed after initial validation"
+            return value
+        self.remote.gh = gh
+        self.process()
+        self.assertNotIn("completed", self.record)
+        self.assertIn("fresh matching", self.record["waiting"])
+
     def test_task_label_edit_during_final_refresh_prevents_merge(self):
         original, gets = self.remote.gh, []
         def gh(path, **kwargs):

@@ -293,7 +293,7 @@ def validate_review(report, context, pr, main, expected_task=None):
         raise ValueError("Review and context must be JSON objects")
     if expected_task is not None and (report.get("task_id") != expected_task or context.get("task_id") != expected_task):
         raise ValueError("Independent review does not cover the expected assignment")
-    if context.get("body") != pr.get("body"):
+    if context.get("body") != pr.get("body") or (context.get("title") or "") != (pr.get("title") or ""):
         raise ReviewSuperseded("PR evidence changed after the reviewed event")
     if expected_task is not None and [label["name"] for label in pr.get("labels", [])
             if label["name"].startswith("togavsu-task:")] != ["togavsu-task:" + expected_task]:
