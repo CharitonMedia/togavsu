@@ -924,6 +924,70 @@ func TestDocumentsLawCraftEditor(t *testing.T) {
 		t.Fatalf("staff New Pleading on a walled matter: %d", r.code)
 	}
 
+	// The same New Pleading over the API (createPleading), as a bot calls it: 201 with
+	// the file, once per Idempotency-Key, the form's messages, walls, roles and scope.
+	api := "/api/v1/matters/" + matter + "/pleadings"
+	answer := map[string]any{"type": "answer", "title": "Answer to Motion"}
+	first := d.staff.do("POST", api, answer, "Idempotency-Key", "pleading-1")
+	if first.code != http.StatusCreated || first.json["matter_id"] != matter || first.json["name"] != "Answer to Motion.docx" || first.json["extension"] != "docx" {
+		t.Fatalf("createPleading: %d %s", first.code, first.body)
+	}
+	apiID := str(t, first.json, "id")
+	_, ab := d.download(d.staff, apiID, str(t, first.json, "current_version_id"))
+	if err := editor.CheckDOCX(ab); err != nil {
+		t.Fatal(err)
+	}
+	if txt := docText(t, cliPath, "docx", ab); !strings.Contains(txt, "Answer to Motion") || !strings.Contains(txt, "Case No. 26AR-DR00123") || !strings.Contains(txt, "JOHN ROE") {
+		t.Fatalf("the API pleading's caption:\n%s", txt)
+	}
+	if again := d.staff.do("POST", api, answer, "Idempotency-Key", "pleading-1"); again.code != http.StatusCreated || again.json["id"] != apiID {
+		t.Fatalf("a repeated Idempotency-Key made another file: %d %s", again.code, again.body)
+	}
+	if n := d.count(`SELECT COUNT(*) FROM files WHERE matter_id = $1 AND name LIKE 'Answer to Motion%'`, matter); n != 1 {
+		t.Fatalf("%d Answer to Motion files after a replay, want 1", n)
+	}
+	if r := d.staff.do("POST", api, map[string]any{"type": "answer", "title": "Another Answer"}, "Idempotency-Key", "pleading-1"); r.code != http.StatusConflict || !strings.Contains(r.body, "idempotency_conflict") {
+		t.Fatalf("a reused key with another body: %d %s", r.code, r.body)
+	}
+	for name, c := range map[string]struct {
+		do   func(method, path string, body any, hdr ...string) resp
+		path string
+		body map[string]any
+		code int
+		want string
+	}{
+		"no title":      {d.staff.do, api, map[string]any{"type": "motion", "title": ""}, http.StatusBadRequest, "title is required"},
+		"unknown type":  {d.staff.do, api, map[string]any{"type": "brief", "title": "Brief"}, http.StatusBadRequest, "type is motion, notice, answer, or petition"},
+		"walled matter": {d.staff.do, "/api/v1/matters/" + walled + "/pleadings", map[string]any{"type": "motion", "title": "Motion"}, http.StatusNotFound, "not_found"},
+		"accountant":    {d.acct.do, api, map[string]any{"type": "motion", "title": "Motion"}, http.StatusForbidden, "forbidden"},
+	} {
+		if r := c.do("POST", c.path, c.body); r.code != c.code || !strings.Contains(r.body, c.want) {
+			t.Errorf("createPleading %s: %d %s", name, r.code, r.body)
+		}
+	}
+	// A token needs editor:run, the scope runEditor and convertFile use.
+	if r := d.token(map[string]any{"name": "pleading files only", "owner_user_id": d.staffID, "scopes": []string{"files:read", "files:write"}}).do("POST", api, map[string]any{"type": "notice", "title": "Notice of Hearing"}); r.code != http.StatusForbidden {
+		t.Fatalf("createPleading without editor:run: %d %s", r.code, r.body)
+	}
+	bot := d.token(map[string]any{"name": "pleading bot", "owner_user_id": d.staffID, "scopes": []string{"editor:run"}})
+	if r := bot.do("POST", api, map[string]any{"type": "notice", "title": "Notice of Hearing"}); r.code != http.StatusCreated || r.json["name"] != "Notice of Hearing.docx" {
+		t.Fatalf("createPleading with a token: %d %s", r.code, r.body)
+	}
+	// The same operation as an /mcp tool.
+	tool := toolName(t, "POST", "/api/v1/matters/{matter_id}/pleadings")
+	if tool != "createPleading" {
+		t.Fatalf("the tool is %q", tool)
+	}
+	mc := mcpCall(bot, tool, map[string]any{"path": map[string]any{"matter_id": matter}, "idempotency_key": "pleading-mcp",
+		"body": map[string]any{"type": "petition", "title": "Petition for Modification"}})
+	if strings.Contains(mc.body, `"isError":true`) || !strings.Contains(mc.body, "Petition for Modification.docx") {
+		t.Fatalf("createPleading over /mcp: %s", mc.body)
+	}
+	mw := mcpCall(d.staff, tool, map[string]any{"path": map[string]any{"matter_id": walled}, "body": map[string]any{"type": "motion", "title": "Motion"}})
+	if !strings.Contains(mw.body, `"isError":true`) || !strings.Contains(mw.body, "not_found") {
+		t.Fatalf("createPleading over /mcp on a walled matter: %s", mw.body)
+	}
+
 	// --- AC-042: runs and conversions ---
 	letter := mk(
 		editor.Command{ID: "text.insert", Parameters: map[string]any{"text": "Dear "}},

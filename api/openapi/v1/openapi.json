@@ -52184,6 +52184,160 @@
         }
       }
     },
+    "/api/v1/matters/{matter_id}/pleadings": {
+      "post": {
+        "operationId": "createPleading",
+        "summary": "Start a new pleading",
+        "description": "Does what New pleading on a matter does. It writes a new DOCX from LawCraft's New Pleading skeleton and saves it in the matter's Pleadings folder, or at the top of the matter's files when there is no such folder. The caption comes from the matter: its court, county, case number, client parties, and opposing parties. The firm block comes from the firm profile and the matter's lead attorney. type is motion, notice, answer, or petition, and title is required. A missing client party, opposing party, county, case number (a petition may go without one), or firm profile detail returns validation with the step to fix it. A caller outside the matter's wall, or a matter that doesn't exist, gets not_found. The new file's first version emits file.version_created after the commit. The same Idempotency-Key and body return the first file again and make no second one.",
+        "tags": [
+          "Editor"
+        ],
+        "parameters": [
+          {
+            "name": "matter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter matter_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/File"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "editor-runs"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "editor:run"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "version_publication": {
+            "paths": [
+              "pleading"
+            ],
+            "event": "file.version_created",
+            "cardinality": "one_per_published_version",
+            "emit_after": "commit",
+            "on_failure": "no_event_no_grant",
+            "staged_bytes_emit": false
+          },
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none",
+          "admin_bypasses_wall": false,
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [
+          "file.version_created"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "createPleading",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PleadingCreate"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/court-profiles": {
       "get": {
         "operationId": "listCourtProfile",
@@ -92592,6 +92746,30 @@
           "format"
         ],
         "description": "Makes a new file in the requested format, linked to its source."
+      },
+      "PleadingCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "motion",
+              "notice",
+              "answer",
+              "petition"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "type",
+          "title"
+        ],
+        "description": "New pleading on a matter: the kind of pleading and its title."
       },
       "DocTenderJob": {
         "type": "object",
