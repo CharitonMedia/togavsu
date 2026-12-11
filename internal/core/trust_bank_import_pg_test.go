@@ -115,17 +115,24 @@ func TestTrustBankImportBrowserForm(t *testing.T) {
 	if saved.Code != http.StatusNoContent || !strings.HasPrefix(kept, action+"?"+saveAnswerParam+"=") {
 		t.Fatalf("script import: %d %v %s", saved.Code, saved.Header(), saved.Body.String())
 	}
-	for i := 0; i < 2; i++ {
-		if g := serve("GET", kept, nil, "", session); g.Code != http.StatusOK || !strings.Contains(g.Body.String(), "Pick which column holds each value") {
-			t.Fatalf("kept mapping step, load %d: %d %s", i, g.Code, g.Body.String())
-		}
-	}
 	other := f.admin.kit().Session()
 	if g := serve("GET", kept, nil, "", other); g.Code != http.StatusSeeOther || strings.Contains(g.Body.String(), "Pick which column") {
 		t.Fatalf("another session: %d %s", g.Code, g.Body.String())
 	}
 	if g := serve("GET", kept, nil, "", ""); g.Code != http.StatusSeeOther {
 		t.Fatalf("signed out: %d %s", g.Code, g.Body.String())
+	}
+	if g := serve("GET", kept, nil, "", session); g.Code != http.StatusOK || !strings.Contains(g.Body.String(), "Pick which column holds each value") {
+		t.Fatalf("kept mapping step: %d %s", g.Code, g.Body.String())
+	}
+	// Shown once: a reload leaves the page it was, and reads nothing again.
+	if g := serve("GET", kept, nil, "", session); g.Code != http.StatusSeeOther || strings.Contains(g.Body.String(), "Pick which column") {
+		t.Fatalf("reload: %d %s", g.Code, g.Body.String())
+	}
+	sb, sct = body(form.Fields, form.Fields.Get("csrf"), "jan.csv", []byte(bankImportCSV))
+	unloaded := serve("POST", action, sb, sct, session).Header().Get(saveLocation)
+	if unloaded == "" {
+		t.Fatal("second script import was not kept")
 	}
 
 	// Over the limit: a plain error back on the Bank statements list.
@@ -182,9 +189,9 @@ func TestTrustBankImportBrowserForm(t *testing.T) {
 	if imports() != 0 {
 		t.Fatal("an oversized API import was stored")
 	}
-	// Once the session has ended, its kept page is gone too.
+	// Once the session has ended, a page it never loaded is gone too.
 	f.staff.must(http.StatusNoContent, "POST", "/api/v1/auth/logout", map[string]any{})
-	if g := serve("GET", kept, nil, "", session); g.Code != http.StatusSeeOther || strings.Contains(g.Body.String(), "Pick which column") {
+	if g := serve("GET", unloaded, nil, "", session); g.Code != http.StatusSeeOther || strings.Contains(g.Body.String(), "Pick which column") {
 		t.Fatalf("after the session ended: %d %s", g.Code, g.Body.String())
 	}
 }

@@ -32,20 +32,24 @@ import (
 // mapping, is held here too: the page is kept for the signed-in session and the
 // answer is 204 with saveLocation set to the form's address plus saveAnswerParam.
 // The browser then goes there as a real page load, so the answer gets its own
-// history entry, Back returns to the form, and a reload shows the answer again
-// while it is kept. Server errors, the restore hold's answer and pages over
+// history entry and Back returns to the form.
+//
+// The page is shown once, on that load, which comes moments after the save made
+// it: it is the save's answer, delivered, and nothing re-reads it later. A reload
+// or a later visit to the address goes back to the page the form was on, where
+// the form checks access as it always does. Server errors, the restore hold's answer and pages over
 // saveAnswerMax pass through as before, and the page shows them in place.
 //
-// A kept page is shown again only to the same signed-in session, still signed in,
-// for the same user with the same roles: owner checks that on every load, so a
-// session that has ended or a user whose roles changed gets the address without it.
+// Even that one load needs the same session, still signed in, for the same user
+// with the same roles: owner checks it.
 const (
 	saveHeader      = "Togavsu-Save"
 	saveLocation    = "Togavsu-Location"
 	saveAnswerParam = "togavsu_answer"
 	saveAnswerMax   = 8 << 20
-	saveAnswerTTL   = time.Hour
-	saveAnswerBytes = 64 << 20 // all kept answers together
+	saveAnswerTTL   = 2 * time.Minute // from the save's answer to the browser's load
+	saveAnswerBack  = time.Hour       // how long a shown answer's address leads back
+	saveAnswerBytes = 64 << 20        // all kept answers together
 )
 
 // answerOwner names who a request is signed in as: the user, the session and its
@@ -59,6 +63,8 @@ type savedAnswer struct {
 	header  http.Header
 	body    []byte
 	expires time.Time
+	back    string // the form's page, for a reload once it has been shown
+	shown   bool
 }
 
 // saveAnswers keeps held pages in memory. A restart forgets them; the address
@@ -111,14 +117,36 @@ func (a *saveAnswers) put(ans *savedAnswer) (string, error) {
 	return tok, nil
 }
 
-func (a *saveAnswers) get(tok string, session [32]byte) (*savedAnswer, bool) {
+// take hands over a kept page once. After that the token only leads back to the
+// form's page, for the same session, for saveAnswerBack.
+func (a *saveAnswers) take(tok string, session [32]byte) (ans *savedAnswer, back string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	ans, ok := a.byTok[tok]
-	if !ok || !ans.expires.After(a.now()) || subtle.ConstantTimeCompare(ans.session[:], session[:]) != 1 {
-		return nil, false
+	k, ok := a.byTok[tok]
+	if !ok || !k.expires.After(a.now()) || subtle.ConstantTimeCompare(k.session[:], session[:]) != 1 {
+		return nil, ""
 	}
-	return ans, true
+	if k.shown {
+		return nil, k.back
+	}
+	shown := *k
+	a.bytes -= len(k.body)
+	k.body, k.header, k.shown = nil, nil, true
+	k.expires = a.now().Add(saveAnswerBack)
+	return &shown, ""
+}
+
+// sameSiteBack is the page a save's form was on, from its Referer, as a path on
+// this site, or "" when that is not known.
+func sameSiteBack(r *http.Request) string {
+	ref, err := url.Parse(r.Referer())
+	if err != nil || ref.Host != r.Host || (ref.Scheme != "https" && ref.Scheme != "http") || !strings.HasPrefix(ref.Path, "/") || strings.HasPrefix(ref.Path, "//") {
+		return ""
+	}
+	q := ref.Query()
+	q.Del(saveAnswerParam)
+	u := url.URL{Path: ref.Path, RawQuery: q.Encode()}
+	return u.RequestURI()
 }
 
 func saveNavigation(owner answerOwner, next http.Handler) http.Handler {
@@ -149,7 +177,13 @@ func saveNavigationWith(answers *saveAnswers, owner answerOwner, next http.Handl
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Query().Has(saveAnswerParam) {
 			if sess, ok := ownerKey(owner, r); ok {
-				if ans, ok := answers.get(r.URL.Query().Get(saveAnswerParam), sess); ok {
+				ans, back := answers.take(r.URL.Query().Get(saveAnswerParam), sess)
+				if back != "" {
+					w.Header().Set("Cache-Control", "no-store")
+					http.Redirect(w, r, back, http.StatusSeeOther)
+					return
+				}
+				if ans != nil {
 					h := w.Header()
 					for k, v := range ans.header {
 						h[k] = append([]string(nil), v...)
@@ -160,8 +194,7 @@ func saveNavigationWith(answers *saveAnswers, owner answerOwner, next http.Handl
 					return
 				}
 			}
-			// Kept no longer, or another session's: the address without the
-			// answer, as a reload of a native submit's address would be.
+			// Not kept, or another session's: the address without the answer.
 			q := r.URL.Query()
 			q.Del(saveAnswerParam)
 			u := *r.URL
@@ -281,7 +314,7 @@ func (s *saveWriter) finish() {
 		s.release()
 		return
 	}
-	tok, err := s.answers.put(&savedAnswer{session: sess, status: s.status, header: s.header, body: append([]byte(nil), s.buf.Bytes()...)})
+	tok, err := s.answers.put(&savedAnswer{session: sess, status: s.status, header: s.header, body: append([]byte(nil), s.buf.Bytes()...), back: sameSiteBack(s.req)})
 	if err != nil {
 		s.release()
 		return

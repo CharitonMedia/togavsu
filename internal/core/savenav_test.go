@@ -48,13 +48,14 @@ func TestSaveNavigationHandsBackTheRedirect(t *testing.T) {
 	}
 }
 
-// A save answered with a page of its own is kept for the session and reached by a
-// real page load, so Back returns to the form and a reload shows the answer again.
+// A save answered with a page of its own is kept for the session and handed over
+// once, on a real page load, so the answer gets its own history entry and Back
+// returns to the form. A reload goes back to the form's page.
 func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 	answers := newSaveAnswers()
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	answers.now = func() time.Time { return now }
-	var page = func(w http.ResponseWriter, r *http.Request) {
+	page := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "script-src 'nonce-abc'")
 		http.SetCookie(w, &http.Cookie{Name: "togavsu_csrf", Value: "fresh"})
@@ -75,20 +76,27 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 	}
 	h := saveNavigationWith(answers, owner, http.HandlerFunc(page))
 	session := &http.Cookie{Name: identity.SessionCookie("").Name, Value: "sess-1"}
-	post := httptest.NewRequest(http.MethodPost, "/trust/bank/acct-1/import?from=list", strings.NewReader("x"))
-	post.Header.Set(saveHeader, "1")
-	post.AddCookie(session)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, post)
-	loc := w.Header().Get(saveLocation)
-	if w.Code != http.StatusNoContent || w.Body.Len() != 0 || !strings.HasPrefix(loc, "/trust/bank/acct-1/import?") || !strings.Contains(loc, "from=list") || !strings.Contains(loc, saveAnswerParam+"=") {
-		t.Fatalf("save: %d %v %q", w.Code, w.Header(), w.Body.String())
+	save := func(c *http.Cookie, referer string) string {
+		t.Helper()
+		post := httptest.NewRequest(http.MethodPost, "https://firm.example/trust/bank/acct-1/import?from=list", strings.NewReader("x"))
+		post.Header.Set(saveHeader, "1")
+		if referer != "" {
+			post.Header.Set("Referer", referer)
+		}
+		post.AddCookie(c)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, post)
+		loc := w.Header().Get(saveLocation)
+		if w.Code != http.StatusNoContent || w.Body.Len() != 0 || !strings.HasPrefix(loc, "/trust/bank/acct-1/import?") || !strings.Contains(loc, "from=list") || !strings.Contains(loc, saveAnswerParam+"=") {
+			t.Fatalf("save: %d %v %q", w.Code, w.Header(), w.Body.String())
+		}
+		if w.Header().Get("Set-Cookie") == "" || w.Header().Get("Content-Security-Policy") != "" {
+			t.Fatalf("cookies go with the 204, the page's headers with the page: %v", w.Header())
+		}
+		return loc
 	}
-	if w.Header().Get("Set-Cookie") == "" || w.Header().Get("Content-Security-Policy") != "" {
-		t.Fatalf("cookies go with the 204, the page's headers with the page: %v", w.Header())
-	}
-	get := func(c *http.Cookie) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodGet, loc, nil)
+	get := func(loc string, c *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "https://firm.example"+loc, nil)
 		if c != nil {
 			r.AddCookie(c)
 		}
@@ -96,35 +104,55 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w
 	}
-	for i := 0; i < 2; i++ { // the load, then a reload
-		g := get(session)
-		if g.Code != http.StatusOK || g.Body.String() != "<p>Map the columns</p>" || g.Header().Get("Content-Security-Policy") != "script-src 'nonce-abc'" || g.Header().Get("Cache-Control") != "no-store" || g.Header().Get("Set-Cookie") != "" {
-			t.Fatalf("load %d: %d %v %q", i, g.Code, g.Header(), g.Body.String())
-		}
+	shown := func(g *httptest.ResponseRecorder) bool {
+		return g.Code == http.StatusOK && g.Body.String() == "<p>Map the columns</p>" && g.Header().Get("Content-Security-Policy") == "script-src 'nonce-abc'" && g.Header().Get("Cache-Control") == "no-store" && g.Header().Get("Set-Cookie") == ""
 	}
-	// Another session, no session, or once it has expired: the address without it.
+	backTo := func(g *httptest.ResponseRecorder, want string) bool {
+		return g.Code == http.StatusSeeOther && g.Header().Get("Location") == want && !strings.Contains(g.Body.String(), "Map")
+	}
+	const form, bare = "/trust/bank?tab=1", "/trust/bank/acct-1/import?from=list"
+
+	// The load shows it once; a reload goes back to the form's page.
+	loc := save(session, "https://firm.example"+form+"&"+saveAnswerParam+"=old")
+	if g := get(loc, session); !shown(g) {
+		t.Fatalf("load: %d %v %q", g.Code, g.Header(), g.Body.String())
+	}
+	if g := get(loc, session); !backTo(g, form) {
+		t.Fatalf("reload: %d %v %q", g.Code, g.Header(), g.Body.String())
+	}
+	if answers.bytes != 0 {
+		t.Fatalf("a shown page is still kept: %d bytes", answers.bytes)
+	}
+
+	// Another session, or none, never gets it, and doesn't use it up.
+	loc = save(session, "https://elsewhere.example/phish")
 	for name, c := range map[string]*http.Cookie{"other": {Name: session.Name, Value: "sess-2"}, "none": nil} {
-		g := get(c)
-		if g.Code != http.StatusSeeOther || g.Header().Get("Location") != "/trust/bank/acct-1/import?from=list" || strings.Contains(g.Body.String(), "Map") {
+		if g := get(loc, c); !backTo(g, bare) {
 			t.Fatalf("%s: %d %v %q", name, g.Code, g.Header(), g.Body.String())
 		}
 	}
-	// The same user with other roles, then with the session ended.
+	// The same user with other roles, or with the session ended, doesn't either.
 	who["sess-1"] = "user-1|s1|admin|false"
-	if g := get(session); g.Code != http.StatusSeeOther {
+	if g := get(loc, session); !backTo(g, bare) {
 		t.Fatalf("roles changed: %d %q", g.Code, g.Body.String())
 	}
-	who["sess-1"] = "user-1|s1|staff|false"
-	if g := get(session); g.Code != http.StatusOK {
-		t.Fatalf("roles back: %d %q", g.Code, g.Body.String())
-	}
 	delete(who, "sess-1")
-	if g := get(session); g.Code != http.StatusSeeOther {
+	if g := get(loc, session); !backTo(g, bare) {
 		t.Fatalf("session ended: %d %q", g.Code, g.Body.String())
 	}
 	who["sess-1"] = "user-1|s1|staff|false"
+	if g := get(loc, session); !shown(g) {
+		t.Fatalf("its own session: %d %q", g.Code, g.Body.String())
+	}
+	// A Referer from another site is not a way back.
+	if g := get(loc, session); !backTo(g, bare) {
+		t.Fatalf("reload with no way back: %d %v", g.Code, g.Header())
+	}
+
+	// Not loaded in time: gone.
+	loc = save(session, "")
 	now = now.Add(saveAnswerTTL + time.Second)
-	if g := get(session); g.Code != http.StatusSeeOther {
+	if g := get(loc, session); !backTo(g, bare) {
 		t.Fatalf("expired: %d %q", g.Code, g.Body.String())
 	}
 
@@ -133,10 +161,10 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 		delete(who, "sess-1")
 		page(w, r)
 	}))
-	post = httptest.NewRequest(http.MethodPost, "/me/password", strings.NewReader("x"))
+	post := httptest.NewRequest(http.MethodPost, "/me/password", strings.NewReader("x"))
 	post.Header.Set(saveHeader, "1")
 	post.AddCookie(session)
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	gone.ServeHTTP(w, post)
 	if w.Code != http.StatusOK || w.Body.String() != "<p>Map the columns</p>" || w.Header().Get(saveLocation) != "" {
 		t.Fatalf("ended by the save: %d %v %q", w.Code, w.Header(), w.Body.String())
@@ -200,10 +228,10 @@ func TestSaveAnswersStayWithinTheirTotal(t *testing.T) {
 	if a.bytes > saveAnswerBytes {
 		t.Fatalf("kept %d bytes", a.bytes)
 	}
-	if _, ok := a.get(toks[0], sess); ok {
+	if ans, _ := a.take(toks[0], sess); ans != nil {
 		t.Fatal("the oldest is still kept")
 	}
-	if _, ok := a.get(toks[len(toks)-1], sess); !ok {
+	if ans, _ := a.take(toks[len(toks)-1], sess); ans == nil {
 		t.Fatal("the newest is gone")
 	}
 }

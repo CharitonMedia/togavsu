@@ -5,7 +5,8 @@
 //   node restore-outage.mjs plan.json
 //
 // A third case uploads a bank statement whose answer is the column mapping page: it
-// must open as its own page, so Back returns to the upload and a reload keeps it.
+// must open as its own page, so Back returns to the upload, and going to its address
+// again leads back to the upload.
 //
 // plan.json comes from TestRestoreOutageInBrowser: {base, cookies, phone, phone2,
 // admin_cookies, account, csv}. base
@@ -112,12 +113,14 @@ try {
   const answered = ap.url();
   check(answered.startsWith(plan.base + "/trust/bank/" + plan.account + "/import?") && answered.includes("togavsu_answer="), "the mapping step opens at its own address (" + answered + ")");
   check(await mapping(), "the mapping step shows");
-  await ap.reload({ waitUntil: "networkidle0", timeout: 30000 });
-  check(ap.url() === answered && (await mapping()), "a reload shows the mapping step again");
   await ap.goBack({ waitUntil: "networkidle0", timeout: 30000 });
   check(ap.url() === bank && (await ap.$(upload)) !== null, "Back returns to the upload form (" + ap.url() + ")");
   await ap.goForward({ waitUntil: "networkidle0", timeout: 30000 });
-  check(ap.url() === answered && (await mapping()), "Forward shows the mapping step again");
+  // Chrome may keep the shown page in memory for Forward; otherwise the address leads
+  // back to the upload. Either way it is never a page that can't load.
+  const kept = ap.url() === answered && (await mapping());
+  const led = ap.url() === bank && (await ap.$(upload)) !== null;
+  check(kept || led, "Forward shows the kept page or leads back to the upload form (" + ap.url() + ")");
   await actx.close();
 } catch (e) {
   check(false, "step failed: " + e.message);
