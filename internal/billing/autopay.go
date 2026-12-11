@@ -161,13 +161,34 @@ type autopaySource struct {
 	PaymentID domain.ID
 }
 
-// turnOnAutopay stores the authorization with the charge it was given on. An earlier
-// autopay for the same client and matter stops, and its scheduled charges move to the new
-// source. It runs after the payment is recorded; a failure here leaves the payment as it
-// is and comes back as a note. client is the client user who ticked the box.
+// turnOnAutopay stores the authorization with the charge it was given on, in a
+// transaction of its own (enrollAutopayIn). A portal or processor payment saves its
+// autopay in the transaction that records the payment (enrollWithPayment), so a crash
+// after that commit can't keep the payment and lose the client's consent; turnOnAutopay
+// is the second try when that save failed and the payment committed without it. A
+// failure here leaves the payment as it is and comes back as a note. client is the
+// client user who ticked the box.
 func (s *Service) turnOnAutopay(ctx context.Context, client domain.ID, in autopayAsk, contact, matter domain.ID, src autopaySource) (domain.ID, error) {
 	actor := domain.SystemPrincipal()
 	actor.UserID = client
+	var id domain.ID
+	err := s.write(context.WithValue(ctx, autopayKey{}, true), actor, func(t *txn) error {
+		var err error
+		id, err = s.enrollAutopayIn(t, client, in, contact, matter, src)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// enrollAutopayIn saves, in t, the autopay client asked for with src: the cap, the words
+// they agreed to, when and from where. An earlier autopay for the same client and matter
+// stops, and the work of moving its scheduled charges to the new source commits with it;
+// write runs that work after the commit (t.autopayMatters) and the minute tick finishes
+// what a crash leaves.
+func (s *Service) enrollAutopayIn(t *txn, client domain.ID, in autopayAsk, contact, matter domain.ID, src autopaySource) (domain.ID, error) {
 	now := s.now()
 	id, err := s.d.NewID()
 	if err != nil {
@@ -176,43 +197,80 @@ func (s *Service) turnOnAutopay(ctx context.Context, client domain.ID, in autopa
 	row := InvoiceAutopay{ID: id, MatterID: matter, ContactID: contact, ClientUserID: client, SourceChargeID: src.ChargeID,
 		SourcePaymentID: src.PaymentID, Processor: processorOf(src.Processor), CapCents: *in.CapCents, AuthorizationText: in.Text,
 		AuthorizedAt: now, AuthorizedIP: in.IP, Status: AutopayActive, CreatedAt: now, UpdatedAt: now}
-	replaced := false
-	err = s.write(context.WithValue(ctx, autopayKey{}, true), actor, func(t *txn) error {
-		olds, err := s.queryAutopay(t.ctx, `WHERE matter_id = $1 AND contact_id = $2 AND status = 'active' FOR UPDATE`, matter, contact)
-		if err != nil {
-			return err
-		}
-		for _, old := range olds {
-			before := old
-			old.Status, old.StoppedAt, old.StoppedBy, old.UpdatedAt = AutopayStopped, &now, client, now
-			if err := s.updateAutopay(t.ctx, old); err != nil {
-				return err
-			}
-			if err := t.diff(AutopayRecord, old.ID, autopayAudit(before), autopayAudit(old), "Replaced by autopay "+string(id)); err != nil {
-				return err
-			}
-			replaced = true
-		}
-		if err := s.insertAutopay(t.ctx, row); err != nil {
-			return err
-		}
-		if replaced {
-			// The work of moving the matter's scheduled charges commits with the new
-			// source, so a crash after this commit can't leave a charge on the old one.
-			if err := s.queueMatterSync(t.ctx, matter); err != nil {
-				return err
-			}
-		}
-		return t.created(AutopayRecord, id, autopayAudit(row), "Client turned on invoice autopay with "+s.autopayProcessorName(ctx, row.Processor)+" charge "+src.ChargeID)
-	})
+	olds, err := s.queryAutopay(t.ctx, `WHERE matter_id = $1 AND contact_id = $2 AND status = 'active' FOR UPDATE`, matter, contact)
 	if err != nil {
 		return "", err
 	}
-	if replaced && !autopaySyncStopped.Load() {
-		s.syncMatter(ctx, matter)
+	for _, old := range olds {
+		before := old
+		old.Status, old.StoppedAt, old.StoppedBy, old.UpdatedAt = AutopayStopped, &now, client, now
+		if err := s.updateAutopay(t.ctx, old); err != nil {
+			return "", err
+		}
+		if err := t.diff(AutopayRecord, old.ID, autopayAudit(before), autopayAudit(old), "Replaced by autopay "+string(id)); err != nil {
+			return "", err
+		}
 	}
-	return id, nil
+	if err := s.insertAutopay(t.ctx, row); err != nil {
+		return "", err
+	}
+	if len(olds) > 0 {
+		// The work of moving the matter's scheduled charges commits with the new
+		// source, so a crash after this commit can't leave a charge on the old one.
+		if err := s.queueMatterSync(t.ctx, matter); err != nil {
+			return "", err
+		}
+		t.autopayMatters = append(t.autopayMatters, matter)
+	}
+	return id, t.created(AutopayRecord, id, autopayAudit(row), "Client turned on invoice autopay with "+s.autopayProcessorName(t.ctx, row.Processor)+" charge "+src.ChargeID)
 }
+
+// enrollWithPayment is enrollAutopayIn inside the transaction that records the payment
+// src names, under a savepoint: the autopay and the consent it holds commit with the
+// payment, never after it. When the autopay can't be saved, failed says why and only the
+// savepoint rolls back, with the audit rows and work enrollAutopayIn queued, so the
+// payment still commits and its caller tries once more on its own (turnOnAutopay). fatal
+// is an error that leaves t unusable; the whole write must then fail.
+func (s *Service) enrollWithPayment(t *txn, client domain.ID, in autopayAsk, contact, matter domain.ID, src autopaySource) (id domain.ID, failed, fatal error) {
+	changes, events, matters := len(t.changes), len(t.events), len(t.autopayMatters)
+	undo := func() {
+		t.changes, t.events, t.autopayMatters = t.changes[:changes], t.events[:events], t.autopayMatters[:matters]
+	}
+	tx := audit.Tx(t.ctx, s.autopayDB)
+	if tx == nil {
+		// No database transaction to join (a store without one): save it as turnOnAutopay
+		// would, right here.
+		if id, failed = s.enrollAutopayIn(t, client, in, contact, matter, src); failed != nil {
+			undo()
+			return "", failed, nil
+		}
+		return id, nil, nil
+	}
+	if _, err := tx.ExecContext(t.ctx, `SAVEPOINT autopay_enroll`); err != nil {
+		return "", nil, err
+	}
+	if id, failed = s.enrollAutopayIn(t, client, in, contact, matter, src); failed != nil {
+		undo()
+		if _, err := tx.ExecContext(t.ctx, `ROLLBACK TO SAVEPOINT autopay_enroll`); err != nil {
+			return "", nil, err
+		}
+		id = ""
+	}
+	if _, err := tx.ExecContext(t.ctx, `RELEASE SAVEPOINT autopay_enroll`); err != nil {
+		return "", nil, err
+	}
+	return id, failed, nil
+}
+
+// paymentStopped makes a portal or processor payment return right after the transaction
+// that records it commits, before anything after that commit runs, as a crash there would.
+// Tests set it with StopAfterPaymentForTest.
+var paymentStopped atomic.Bool
+
+// StopAfterPaymentForTest stops (or lets go on again) a portal LawPay payment and a
+// processor module's payment callback right after the payment's transaction commits, so a
+// test can show what that commit holds when the process dies there.
+func StopAfterPaymentForTest(stop bool) { paymentStopped.Store(stop) }
 
 // autopayAudit is the audit view of an autopay: everything but the display names.
 func autopayAudit(a InvoiceAutopay) InvoiceAutopay {

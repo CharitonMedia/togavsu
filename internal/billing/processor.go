@@ -571,6 +571,7 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	}
 	row.ID = grant.PaymentID
 	row.ReplenishmentRequestID = grant.ReplenishmentRequestID
+	enroll := row.Status == PayCompleted && !gone && s.processorAutopayAllowed(ctx, grant)
 	aside, reused := false, false
 	var out Payment
 	err = s.write(ctx, dp, func(t *txn) error {
@@ -619,6 +620,9 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 			aside = true
 			return s.setAsideCheckoutIn(t, grant.ID)
 		}
+		if enroll {
+			return s.autopayFromProcessorIn(t, grant, out)
+		}
 		return nil
 	})
 	var gc *grantDepositConflict
@@ -638,6 +642,9 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	}
 	if aside {
 		s.checkoutAsideAttention(ctx, grant, out)
+		return out, nil
+	}
+	if paymentStopped.Load() {
 		return out, nil
 	}
 	s.autopayFromProcessor(ctx, grant, out)
@@ -787,6 +794,7 @@ func (s *Service) UpdateProcessorPaymentStatus(ctx context.Context, p domain.Pri
 	// A payment recorded before its client lost standing may still move; one completed after
 	// is kept where the module sent it, applied to nothing and set aside, in the same
 	// transaction.
+	enroll := status == PayCompleted && !gone && s.processorAutopayAllowed(ctx, grant)
 	aside := false
 	var out Payment
 	err = s.write(ctx, dp, func(t *txn) error {
@@ -810,6 +818,9 @@ func (s *Service) UpdateProcessorPaymentStatus(ctx context.Context, p domain.Pri
 			aside = true
 			return s.setAsideCheckoutIn(t, grant.ID)
 		}
+		if enroll && changed {
+			return s.autopayFromProcessorIn(t, grant, out)
+		}
 		return nil
 	})
 	if err != nil {
@@ -817,6 +828,9 @@ func (s *Service) UpdateProcessorPaymentStatus(ctx context.Context, p domain.Pri
 	}
 	if aside {
 		s.checkoutAsideAttention(ctx, grant, out)
+		return out, nil
+	}
+	if paymentStopped.Load() {
 		return out, nil
 	}
 	s.autopayFromProcessor(ctx, grant, out)

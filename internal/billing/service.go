@@ -471,6 +471,9 @@ type txn struct {
 	// client who started it lost access to the matter (setAsideCheckoutIn): complete keeps
 	// its money where the processor sent it and applies it to nothing.
 	aside domain.ID
+	// autopayMatters are the matters whose active autopay t replaced (enrollAutopayIn):
+	// after the commit, write moves their scheduled charges to the new source.
+	autopayMatters []domain.ID
 }
 
 // write serializes billing writes, runs fn in one store transaction, appends the audit rows
@@ -491,6 +494,13 @@ func (s *Service) write(ctx context.Context, p domain.Principal, fn func(t *txn)
 	}
 	// Invoice autopay follows each sent invoice and each balance change (PRD 5.7).
 	s.afterCommit(ctx, t)
+	// A new autopay source moves the matter's scheduled charges; the work committed with
+	// it, so the minute tick finishes it when a crash comes first.
+	for _, matter := range t.autopayMatters {
+		if !autopaySyncStopped.Load() {
+			s.syncMatter(ctx, matter)
+		}
+	}
 	return nil
 }
 
