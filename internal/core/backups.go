@@ -1226,8 +1226,15 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// A keyed restore checks its archive before it waits its turn among keyed writes,
+	// so a keyed call-off never waits behind a slow archive check.
+	var pre *sourceCheck
+	if r.Header.Get("Idempotency-Key") != "" && b.sched.vacant() == nil {
+		pre = b.precheck(r, raw)
+	}
 	status, out, err := b.keys.do(r.Context(), b, p, "createRestore", r.Header.Get("Idempotency-Key"), raw, func(req string) (int, any, error) {
-		return b.makeRestore(r, p, req)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		return b.makeRestore(r, p, req, pre)
 	}, func(req string) (int, any, bool, error) {
 		// The earlier run's answer was lost: its process stopped, maybe because the
 		// restore it started restarted it, or the supervisor's reply never came. Only
@@ -1247,6 +1254,52 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, out)
 }
 
+// sourceCheck is a keyed restore's archive check, made before it waits its turn.
+type sourceCheck struct {
+	src  restoreSource
+	held bool
+	err  error
+}
+
+// of tells whether c checked the archive req restores.
+func (c *sourceCheck) of(req restoreRequest) bool {
+	return c.src == req.src && c.held == req.held
+}
+
+// precheck reads raw as createRestore's body and checks the archive a countdown
+// would use. nil means nothing was checked: the body is refused later, or the
+// restore starts at once and the supervisor checks it.
+func (b *backups) precheck(r *http.Request, raw []byte) *sourceCheck {
+	r2 := r.Clone(r.Context())
+	r2.Body = io.NopCloser(bytes.NewReader(raw))
+	req, err := b.restoreRequest(r2)
+	if err != nil || req.warning == 0 {
+		return nil
+	}
+	return &sourceCheck{src: req.src, held: req.held, err: b.checkSource(r.Context(), req)}
+}
+
+// checkSource checks that the archive req restores passes the supervisor's restore
+// checks now, so users are never warned about a restore that can't run.
+func (b *backups) checkSource(ctx context.Context, req restoreRequest) error {
+	if req.src.backup != "" {
+		if err := b.heldBackup(ctx, req.src.backup); err != nil {
+			return err
+		}
+		if err := b.checkStored(ctx, req.src.backup); err != nil {
+			return err
+		}
+	}
+	if req.src.upload != "" && req.held {
+		// The upload has a stored backup's bytes: that backup's check is its check.
+		return b.checkStored(ctx, req.src.madeOf)
+	}
+	if req.src.upload != "" {
+		return b.checkUpload(ctx, req.src.upload, req.src.madeOf)
+	}
+	return nil
+}
+
 // restoreFail writes a restore write's error: a field the body got wrong, or fail's.
 func restoreFail(w http.ResponseWriter, err error) {
 	var fe fieldError
@@ -1260,7 +1313,7 @@ func restoreFail(w http.ResponseWriter, err error) {
 // makeRestore is createRestore's one run: it sets the restore waiting or starts it.
 // reqID is the request id the supervisor gets with the restore, so a retry can ask
 // what it did.
-func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string) (int, any, error) {
+func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string, pre *sourceCheck) (int, any, error) {
 	// A restore that can't take the slot is refused before the body's slow checks,
 	// like hashing or decrypting an upload, hold up a call-off behind it.
 	b.sched.settle(r.Context())
@@ -1286,23 +1339,12 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string)
 		// The archive the restore will use must pass the supervisor's restore checks
 		// now, so users are never warned about a restore that can't run. The
 		// supervisor checks it again when the countdown ends.
-		if req.src.backup != "" {
-			if err := b.heldBackup(r.Context(), req.src.backup); err != nil {
-				return 0, nil, err
+		if pre != nil && pre.of(req) {
+			if pre.err != nil {
+				return 0, nil, pre.err
 			}
-			if err := b.checkStored(r.Context(), req.src.backup); err != nil {
-				return 0, nil, err
-			}
-		}
-		if req.src.upload != "" && req.held {
-			// The upload has a stored backup's bytes: that backup's check is its check.
-			if err := b.checkStored(r.Context(), req.src.madeOf); err != nil {
-				return 0, nil, err
-			}
-		} else if req.src.upload != "" {
-			if err := b.checkUpload(r.Context(), req.src.upload, req.src.madeOf); err != nil {
-				return 0, nil, err
-			}
+		} else if err := b.checkSource(r.Context(), req); err != nil {
+			return 0, nil, err
 		}
 		// The slot is held, not shown or armed, until the audit row commits: a
 		// restore the audit log can't record never waits and never starts.

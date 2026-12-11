@@ -293,7 +293,7 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 	}
 	// The body holds the backup passphrase, so the file keeps a keyed digest: without
 	// this installation's key, a copy of the file can't be used to test passphrases.
-	mac := hmac.New(sha256.New, restoreKeysMACKey(b.app.setupKey))
+	mac := hmac.New(sha256.New, restoreKeysMACKey(b.app.installKey))
 	mac.Write(body)
 	hash := hex.EncodeToString(mac.Sum(nil))
 	id := idempotencyActor(p) + "\x00" + op + "\x00" + key

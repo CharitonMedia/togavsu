@@ -111,11 +111,13 @@ type Config struct {
 type App struct {
 	setupLog io.Writer
 	setupKey []byte
-	Pool     *sql.DB
-	Audit    *audit.Service
-	Settings *settings.Registry
-	Identity *identity.Service
-	Users    interface {
+	// installKey is the installation's key, before an adopted field key replaces it.
+	installKey []byte
+	Pool       *sql.DB
+	Audit      *audit.Service
+	Settings   *settings.Registry
+	Identity   *identity.Service
+	Users      interface {
 		Get(context.Context, domain.ID) (domain.User, error)
 	}
 	Practice *practice.Service
@@ -299,6 +301,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	// A firm restored from another computer keeps its own field key, sealed in the
 	// database with this installation's key. Every seal below uses that key.
+	// The installation's own key outlives a database restored from elsewhere, so
+	// what must survive a restore is sealed with it.
+	installKey := append([]byte(nil), cfg.Key...)
 	key, err := fieldkey.Resolve(ctx, pool, cfg.Key)
 	if err != nil {
 		return fail(fmt.Errorf("core: field key: %w", err))
@@ -345,7 +350,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(fmt.Errorf("core: practice load: %w", err))
 	}
-	app := &App{setupKey: append([]byte(nil), cfg.Key...), now: now, domainName: cfg.Domain,
+	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}

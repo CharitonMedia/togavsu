@@ -48,6 +48,10 @@ type countdownSupervisor struct {
 	askedBy     []string // Togavsu-Restore-By and Togavsu-Restore-Scheduled-At of each POST, joined by "|"
 	archive     []byte   // GET /v1/backups/{heldBackup}/archive; nil answers 404
 	damaged     bool     // the archive route answers 422 invalid_backup, as a stored file off its checksum does
+	// archiveStall, when set, holds the archive route until it is closed; archiveAsked
+	// is told each time the route starts.
+	archiveStall chan struct{}
+	archiveAsked chan struct{}
 }
 
 func (f *countdownSupervisor) handler() http.Handler {
@@ -67,8 +71,14 @@ func (f *countdownSupervisor) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /v1/backups/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		archive, damaged := f.archive, f.damaged
+		archive, damaged, stall, asked := f.archive, f.damaged, f.archiveStall, f.archiveAsked
 		f.mu.Unlock()
+		if asked != nil {
+			asked <- struct{}{}
+		}
+		if stall != nil {
+			<-stall
+		}
 		if damaged {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_backup", "message": "backup checksum mismatch"})
 			return
@@ -937,6 +947,45 @@ func TestRestoreKeysOutlastARestart(t *testing.T) {
 	}
 }
 
+// A keyed call-off doesn't wait while a keyed restore's archive is still being
+// checked: the check runs before the restore takes its turn among keyed writes.
+func TestKeyedCallOffSkipsASlowArchiveCheck(t *testing.T) {
+	f := newCountdownFixture(t)
+	stall, asked := make(chan struct{}), make(chan struct{}, 4)
+	f.sup.mu.Lock()
+	f.sup.archiveStall, f.sup.archiveAsked = stall, asked
+	f.sup.mu.Unlock()
+	set := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Slow"}
+	done := make(chan resp, 1)
+	go func() { done <- f.admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "slow-1") }()
+	select {
+	case <-asked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the restore never checked its archive")
+	}
+	off := make(chan resp, 1)
+	go func() { off <- f.admin.do("DELETE", "/api/v1/restores/scheduled", nil, "Idempotency-Key", "off-slow") }()
+	select {
+	case r := <-off:
+		if r.code != http.StatusNotFound {
+			t.Fatalf("call-off with nothing set: %d %s", r.code, r.body)
+		}
+	case <-time.After(5 * time.Second):
+		close(stall)
+		t.Fatal("a keyed call-off waited behind an archive check")
+	}
+	f.sup.mu.Lock()
+	f.sup.archiveStall, f.sup.archiveAsked = nil, nil
+	f.sup.mu.Unlock()
+	close(stall)
+	if r := <-done; r.code != http.StatusAccepted {
+		t.Fatalf("schedule after its check: %d %s", r.code, r.body)
+	}
+	if f.count() != 1 {
+		t.Fatalf("armed %d countdowns", f.count())
+	}
+}
+
 // A retried restore write with the same Idempotency-Key gets its first answer and does
 // nothing again: a retried schedule arms no second countdown, and a retried call-off
 // never calls off a restore set after it. The same key with another body is refused.
@@ -954,6 +1003,13 @@ func TestRestoreWritesReplayTheirIdempotencyKey(t *testing.T) {
 	}
 	if f.count() != 1 {
 		t.Fatalf("a replay armed %d countdowns", f.count())
+	}
+	// A restore that adopts another computer's field key changes the key core seals
+	// with; a replay still matches its first answer, since its digest uses the
+	// installation's own key.
+	f.app.setupKey = []byte("an adopted field key, 32 bytes!!")
+	if r := admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "set-1"); r.code != http.StatusAccepted || r.body != first.body {
+		t.Fatalf("replay after a field key change: %d %s", r.code, r.body)
 	}
 	if got := auditOrder(t, admin, heldBackup); strings.Join(got, ",") != "scheduled" {
 		t.Fatalf("a replay wrote audit %v", got)
