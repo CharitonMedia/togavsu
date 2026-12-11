@@ -109,6 +109,9 @@ func (s *Service) installAILog(ctx context.Context) error {
 		  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + aiWriterRole + `') THEN
 		    CREATE ROLE ` + aiWriterRole + ` NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
 		  END IF;
+		-- The role is shared by every database on the server, so a second start or test
+		-- package can create it between the check and the CREATE; it exists either way.
+		EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 		END $body$`,
 		`GRANT ` + aiWriterRole + ` TO CURRENT_USER`,
 	}
