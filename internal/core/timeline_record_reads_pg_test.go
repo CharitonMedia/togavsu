@@ -63,6 +63,11 @@ func TestTimelineEntriesFollowTheirRecordPage(t *testing.T) {
 	x.admin.must(http.StatusCreated, "POST", "/api/v1/trust-replenishment-requests", map[string]any{
 		"matter_id": matter, "client_id": contact, "amount_requested_cents": 400_00, "message": "Please fund the retainer",
 	})
+	// A second invoice stays sent and unread, for the client's timeline read below.
+	x.timeEntry(matter, 3, 200_00)
+	unread := str(t, items(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": matter}))[0], "id")
+	x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+unread+"/approve", nil)
+	x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+unread+"/send", map[string]any{"deliver": "file"})
 	c := pmsClient(t, x.fin, contact, "timeline.records@client.example")
 	authorized(t, x.fin, c, matter, map[string]any{"interval": "week", "installment_count": 2, "total_cents": 60000})
 	g.AdvanceDays(2)
@@ -121,13 +126,16 @@ func TestTimelineEntriesFollowTheirRecordPage(t *testing.T) {
 		headers []string
 		sees    func(rt string) bool
 	}
+	// A timer's page opens only for the timer's owner, the attorney here.
+	notTimer := func(rt string) bool { return rt != "timer" }
 	readers := []reading{
-		{"staff session", x.staff, nil, func(string) bool { return true }},
+		{"staff session", x.staff, nil, notTimer},
+		{"attorney session, the timer's owner", x.atty, nil, func(string) bool { return true }},
 		{"module with no money scope", bot("peek"), nil, func(string) bool { return false }},
 		{"module with every read scope and no viewer", bot("peekall"), nil, func(rt string) bool { return !viewerOnly[rt] }},
 		// A fee agreement's page needs only matters:read, which every module here holds.
 		{"module with no money scope through a staff viewer", bot("peek"), viewer("peek"), func(rt string) bool { return rt == "fee_agreement" }},
-		{"module with every read scope through a staff viewer", bot("peekall"), viewer("peekall"), func(string) bool { return true }},
+		{"module with every read scope through a staff viewer", bot("peekall"), viewer("peekall"), notTimer},
 	}
 	staffRows := -1
 	for _, rd := range readers {
@@ -166,6 +174,17 @@ func TestTimelineEntriesFollowTheirRecordPage(t *testing.T) {
 		if staffRows >= 0 && len(listed) != staffRows {
 			t.Fatalf("%s: %d entries, staff %d", rd.name, len(listed), staffRows)
 		}
+	}
+	// The client's timeline lists the sent invoice without opening it: the invoice stays
+	// sent, with no viewed event.
+	if r := c.do("GET", "/api/v1/matters/"+matter+"/timeline", nil); r.code != http.StatusOK || !strings.Contains(r.body, unread) {
+		t.Fatalf("client timeline %d: %s", r.code, r.body)
+	}
+	if got := str(t, x.atty.must(http.StatusOK, "GET", "/api/v1/invoices/"+unread, nil).json, "status"); got != "sent" {
+		t.Fatalf("client timeline read marked the invoice %s", got)
+	}
+	if n := x.count(`SELECT COUNT(*) FROM core.events WHERE record_id=$1 AND action='invoice.viewed'`, unread); n != 0 {
+		t.Fatalf("client timeline read wrote %d invoice.viewed events", n)
 	}
 	// Amounts: the refund, expense and fee agreement amounts appear nowhere for the
 	// module with events:read only.

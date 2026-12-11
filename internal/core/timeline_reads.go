@@ -12,11 +12,15 @@ import (
 
 // recordPage is the page that reads a timeline entry's record: the contract operation
 // whose scopes, roles and module delegation apply, the access resource for the wall
-// check when the record is gone, and the service read that page makes.
+// check when the record is gone, the service read that page makes, and where the
+// record is stored, so a deleted record can be told from one its reader can't open.
 type recordPage struct {
 	op       string
 	resource domain.Resource
 	read     func(ctx context.Context, p domain.Principal, ev domain.Event) error
+	// stored names the record's store: "billing" or "trust:{kind}". Empty means the
+	// record has no deleted case, so a failed read always withholds the entry.
+	stored string
 }
 
 // recordPageFor names the page for every money and books entry the matter timeline,
@@ -30,61 +34,62 @@ func (a *App) recordPageFor(ev domain.Event) (recordPage, bool) {
 		return recordPage{"getPayment", domain.ResPayment, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
 			_, err := b.Payment(ctx, p, ev.RecordID)
 			return err
-		}}, true
+		}, "billing"}, true
 	case "payment_refund":
 		return recordPage{"listPaymentRefunds", domain.ResPayment, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
+			// The refunds page reads the refund's payment; check that payment directly.
 			payment, err := b.RefundPaymentID(ctx, ev.RecordID)
 			if err != nil {
 				return err
 			}
-			_, err = b.ListPaymentRefunds(ctx, p, payment)
+			_, err = b.Payment(ctx, p, payment)
 			return err
-		}}, true
+		}, "billing"}, true
 	case "processor_initialization":
 		// A processor start may come before its payment exists; it reads as the payment.
-		return recordPage{"getPayment", domain.ResPayment, a.paymentEventRead}, true
+		return recordPage{"getPayment", domain.ResPayment, a.paymentEventRead, ""}, true
 	case "payment_plan":
 		return recordPage{"getPaymentPlan", domain.ResPayment, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
 			_, err := b.GetPlan(ctx, p, ev.RecordID)
 			return err
-		}}, true
+		}, "billing"}, true
 	case "payment_plan_occurrence":
-		return recordPage{"listPaymentPlanOccurrences", domain.ResPayment, a.paymentEventRead}, true
+		return recordPage{"listPaymentPlanOccurrences", domain.ResPayment, a.paymentEventRead, ""}, true
 	case "invoice":
 		return recordPage{"getInvoice", domain.ResInvoice, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
-			_, err := b.Invoice(ctx, p, ev.RecordID)
-			return err
-		}}, true
+			// The invoice page's read without the client view marking Invoice does.
+			return b.InvoicePortalCheck(ctx, p, ev.RecordID)
+		}, "billing"}, true
 	case "expense":
 		return recordPage{"getExpense", domain.ResExpense, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
 			_, err := b.Expense(ctx, p, ev.RecordID)
 			return err
-		}}, true
+		}, "billing"}, true
 	case "time_entry":
 		return recordPage{"getTimeEntry", domain.ResTime, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
 			_, err := b.TimeEntry(ctx, p, ev.RecordID)
 			return err
-		}}, true
+		}, "billing"}, true
 	case "timer":
 		return recordPage{"getTimer", domain.ResTime, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
 			_, err := b.Timer(ctx, p, ev.RecordID)
 			return err
-		}}, true
+		}, "billing"}, true
 	case "fee_agreement":
 		return recordPage{"getFeeAgreement", domain.ResMatter, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
 			_, err := b.FeeAgreement(ctx, p, ev.RecordID)
 			return err
-		}}, true
+		}, "billing"}, true
 	case "trust_entry":
 		return recordPage{"getTrustEntry", domain.ResTrust, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
 			_, err := t.Entry(ctx, p, ev.RecordID)
 			return err
-		}}, true
+		}, "trust:entry"}, true
 	case "trust_replenishment":
 		return recordPage{"getTrustReplenishment", domain.ResTrust, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
 			_, err := t.Replenishment(ctx, p, ev.RecordID)
 			return err
-		}}, true
+		}, "trust:replenishment"}, true
 	}
 	if !ev.TrustEvent() {
 		return recordPage{}, false
@@ -94,21 +99,26 @@ func (a *App) recordPageFor(ev domain.Event) (recordPage, bool) {
 		return recordPage{"getTrustFlag", domain.ResTrust, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
 			_, err := t.Flag(ctx, p, ev.RecordID)
 			return err
-		}}, true
+		}, "trust:flag"}, true
 	case strings.HasPrefix(ev.Action, "trust_account."):
 		return recordPage{"getTrustAccount", domain.ResTrust, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
 			_, err := t.Account(ctx, p, ev.RecordID)
 			return err
-		}}, true
+		}, "trust:account"}, true
 	case strings.HasPrefix(ev.Action, "trust.reconcil"):
 		return recordPage{"getTrustReconciliation", domain.ResTrust, func(ctx context.Context, p domain.Principal, ev domain.Event) error {
 			_, err := t.Reconciliation(ctx, p, ev.RecordID)
 			return err
-		}}, true
+		}, "trust:reconciliation"}, true
 	case ev.Action == "trust.matched" || ev.Action == "trust.unmatched":
-		return recordPage{op: "getTrustMatch", resource: domain.ResTrust}, true
+		// A match event has no matter; it follows its account's reconciliation read.
+		return recordPage{op: "getTrustMatch", resource: domain.ResTrust, read: func(ctx context.Context, p domain.Principal, ev domain.Event) error {
+			return t.MatchEventReadable(ctx, p, ev.RecordID)
+		}}, true
 	case ev.Action == "trust.statement_imported":
-		return recordPage{op: "listUnmatchedTrustEntries", resource: domain.ResTrust}, true
+		return recordPage{op: "listUnmatchedTrustEntries", resource: domain.ResTrust, read: func(ctx context.Context, p domain.Principal, ev domain.Event) error {
+			return t.ImportEventReadable(ctx, p, ev.RecordID)
+		}}, true
 	default:
 		// Any other trust event reads as the matter's trust ledger.
 		return recordPage{op: "listTrustEntry", resource: domain.ResTrust}, true
@@ -155,12 +165,28 @@ func (a *App) entryRecordReadable(ctx context.Context, p domain.Principal, ev do
 	if !errors.As(err, &api) || api.Code != domain.CodeNotFound || ev.MatterID.IsZero() {
 		return true, false
 	}
-	// Denied and missing both read as not found. Only a record that is gone for everyone
+	// Denied and missing both read as not found. Only a record its store no longer holds
 	// falls back to the matter-level decision.
-	if page.read(ctx, domain.SystemPrincipal(), ev) == nil {
+	if gone, err := a.recordGone(ctx, page.stored, ev); err != nil || !gone {
 		return true, false
 	}
 	return true, a.recordGate().Allow(ctx, reader, domain.ResourceRef{Resource: page.resource, Action: domain.ActionRead, MatterID: ev.MatterID}) == nil
+}
+
+// recordGone reports whether the record ev names is no longer stored, read from its store
+// with no reader, so an owner check or a wall can't pass for a deletion.
+func (a *App) recordGone(ctx context.Context, stored string, ev domain.Event) (bool, error) {
+	var exists bool
+	var err error
+	switch {
+	case stored == "billing":
+		exists, err = a.Billing.RecordExists(ctx, ev.RecordType, ev.RecordID)
+	case strings.HasPrefix(stored, "trust:"):
+		exists, err = a.Trust.RecordExists(ctx, strings.TrimPrefix(stored, "trust:"), ev.RecordID)
+	default:
+		return false, nil
+	}
+	return !exists, err
 }
 
 // pageReader is the principal op's page would run as for p, or false when the page
