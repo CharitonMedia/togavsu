@@ -5485,9 +5485,11 @@ def _admin(api: Contract) -> None:
     api.spec["paths"]["/api/v1/restores"]["post"]["description"] = (
         "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: "
         "backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin "
-        "downloaded. A body with neither source is validation_failed."
+        "downloaded. A body with neither source is validation_failed. operation_in_progress while a bring-back "
+        "from carry-over is still being checked or still has module logins turned off or a core down, since the "
+        "restore would replace the database that holds its commit record; Togavsu keeps checking, and nothing starts."
     )
-    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed"]
+    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed", "operation_in_progress"]
     # Backup and restore ids are the supervisor's names, not UUIDs.
     for path, item in api.spec["paths"].items():
         for name, pattern in (("backup_id", "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"), ("restore_id", "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$")):
@@ -5549,7 +5551,12 @@ def _admin(api: Contract) -> None:
         "/api/v1/updates",
         operation_id="startUpdate",
         summary="Update now",
-        description="An admin starts an update now. Scheduled runs stay inside the update window. A failed signature, migration, or health check aborts and keeps the running version.",
+        description=(
+            "An admin starts an update now. Scheduled runs stay inside the update window. A failed signature, migration, "
+            "or health check aborts and keeps the running version. operation_in_progress while a bring-back from "
+            "carry-over is still being checked or still has module logins turned off or a core down; Togavsu keeps "
+            "checking, and nothing starts."
+        ),
         tag="Updates",
         features=["updates"],
         roles=ADMIN,
@@ -5558,6 +5565,7 @@ def _admin(api: Contract) -> None:
         response="UpdateRecord",
         success="202",
         events=["update.started"],
+        error_codes=["operation_in_progress"],
     )
 
 
@@ -5593,7 +5601,8 @@ def _carryovers(api: Contract) -> None:
     )
     paths["/api/v1/carryovers/{carryover_id}"]["delete"]["description"] = (
         "Removes the list. Only this call removes one. The records stay in the safety backup until local "
-        "retention removes that backup. operation_in_progress while a bring-back runs. forbidden while the list holds "
+        "retention removes that backup. operation_in_progress while a bring-back runs, and while a finished one still "
+        "has module logins turned off, a core down, or an outcome Togavsu hasn't read yet. forbidden while the list holds "
         "work on a matter walled from the caller that is neither brought back nor left out. A list Togavsu can't open "
         "(unreadable on listCarryover) stays until it opens again, because its walls can't be checked."
     )

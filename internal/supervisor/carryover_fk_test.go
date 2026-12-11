@@ -124,17 +124,18 @@ func TestCarryDiffMatterCycleEnds(t *testing.T) {
 	if it, ok := got["m.a/a2"]; !ok || it.MatterID != "" {
 		t.Fatalf("cycle = %+v", it)
 	}
-	// A matter at the end of a chain longer than the cap is not reached.
+	// A matter at the end of a long chain is reached: the walk has no depth limit.
+	const n = 12
 	long := CarryData{}
-	for i := 0; i < carryGraphDepth+2; i++ {
+	for i := 0; i < n; i++ {
 		name := "m.t" + string(rune('a'+i))
 		tb := carryTable(name, []string{"id"}, []string{"id", "up"}, "x\tx")
 		tb.ForeignKeys = []CarryForeignKey{fk("up", "m.t"+string(rune('a'+i+1)))}
 		long[name] = tb
 	}
-	long["m.t"+string(rune('a'+carryGraphDepth+2))] = carryTable("m.t"+string(rune('a'+carryGraphDepth+2)), []string{"id"}, []string{"id", "matter_id"}, "x\tm9")
-	if it := carryByRecord(CarryDiff(long, CarryData{}))["m.ta/x"]; it.MatterID != "" {
-		t.Fatalf("followed past the cap: %+v", it)
+	long["m.t"+string(rune('a'+n))] = carryTable("m.t"+string(rune('a'+n)), []string{"id"}, []string{"id", "matter_id"}, "x\tm9")
+	if it := carryByRecord(CarryDiff(long, CarryData{}))["m.ta/x"]; it.MatterID != "m9" {
+		t.Fatalf("long chain not followed to its end: %+v", it)
 	}
 }
 

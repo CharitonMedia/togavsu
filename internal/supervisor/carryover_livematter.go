@@ -77,10 +77,12 @@ type carryLiveStart struct {
 
 // carryLiveMatters returns, for each start row, the matters its parents reach in the
 // live database now, with no repeats. It follows the links carryMatterGraph follows (the
-// live foreign keys and carryLinks), the same number of steps, with one Lookup for the
-// foreign keys and then one per step for every start at once. A parent that names a
-// matter itself ends that path; a link straight to a matters table names the matter.
-// tables gives the live columns, for ordering a table's foreign keys as the dump side does.
+// live foreign keys and carryLinks), to any depth, with one Lookup for the foreign keys
+// and then one per step for every start at once. A parent that names a matter itself
+// adds that matter and is followed on, since a row on a matter the admin may see can
+// point at a file on a walled one; each start visits a parent once, so a cycle ends. A
+// link straight to a matters table names the matter. tables gives the live columns, for
+// ordering a table's foreign keys as the dump side does.
 func carryLiveMatters(ctx context.Context, db CarryDB, tables map[string]CarryLiveTable, starts []carryLiveStart) ([][]string, error) {
 	out := make([][]string, len(starts))
 	if len(starts) == 0 {
@@ -123,7 +125,7 @@ func carryLiveMatters(ctx context.Context, db CarryDB, tables map[string]CarryLi
 		seen[i] = map[string]bool{}
 		frontier[i] = node{i, s.table, s.cols, s.row}
 	}
-	for depth := 0; depth < carryGraphDepth && len(frontier) > 0; depth++ {
+	for len(frontier) > 0 {
 		var asks []ask
 		var want []CarryLookup
 		at := map[[2]string]int{}
@@ -181,8 +183,9 @@ func carryLiveMatters(ctx context.Context, db CarryDB, tables map[string]CarryLi
 			pval := carryRowVal(f.Columns, prow)
 			if m := carryRowMatter(a.link.parent, pval, pval("id")); m != "" {
 				add(a.start, m)
-				continue
 			}
+			// A parent that names a matter is followed on as well: it can point at a
+			// file staff moved to a walled matter.
 			next = append(next, node{a.start, a.link.parent, f.Columns, prow})
 		}
 		frontier = next

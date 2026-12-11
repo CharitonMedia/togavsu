@@ -459,14 +459,7 @@ func (b *backups) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	walled := b.carryWalled(r.Context(), p, d)
-	open := false
-	for _, it := range d.Items {
-		if walled[it.Key] && it.Status != "applied" && it.Status != "left_out" {
-			open = true
-		}
-	}
-	if open {
+	if carryWalledOpen(d, b.carryWalled(r.Context(), p, d)) {
 		// The keys of work p may not see stay out of the answer.
 		carryWalledProblem(w, "Some of this work is on matters walled from you. An admin on those walls brings it back or leaves it out before the list can be deleted.", []string{})
 		return
@@ -480,6 +473,26 @@ func (b *backups) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// carryWalledOpen reports whether d still holds work walled from the caller that isn't
+// brought back or left out: an item, or a history or mirror row checked by the matters
+// it is on. A list of history rows alone, such as the audit row and event of a download
+// on a walled matter, shows the caller nothing, so its rows are checked too. Such work
+// keeps the list from being deleted by an admin outside the wall.
+func carryWalledOpen(d supCarryDetail, walled map[string]bool) bool {
+	done := func(status string) bool { return status == "applied" || status == "left_out" }
+	for _, it := range d.Items {
+		if walled[it.Key] && !done(it.Status) {
+			return true
+		}
+	}
+	for _, h := range d.HistoryRows {
+		if walled[h.Key] && !done(h.Status) {
+			return true
+		}
+	}
+	return false
 }
 
 // shownCarry is the list as p may see it. Items on matters walled from p (by the wall

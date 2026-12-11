@@ -1112,9 +1112,6 @@ var carryKindLinks = map[string][][4]string{
 	},
 }
 
-// carryGraphDepth caps how many parents carryMatterGraph follows from one row.
-const carryGraphDepth = 6
-
 // carryLink is one single-column link from a child column to a parent table's column.
 // A link with whenCol set holds only for a row whose whenCol reads when.
 type carryLink struct {
@@ -1198,8 +1195,13 @@ func (r *carryMatterGraph) parent(side int, table, col, v string) ([]string, []s
 }
 
 // matters returns the matters a row reaches through its parents, first found first, with
-// no repeats. A parent that names a matter itself ends that path; a parent in a matters
-// table is its own matter, so a link straight to a matter needs no row.
+// no repeats. A parent that names a matter itself adds that matter, and its parents are
+// followed too, to any depth: a row can name a matter the admin may see and point at a
+// file on a walled one. Such a parent is followed once the rows that name no matter
+// have been, so the matters found first, which MatterID and MatterFrom show, are those
+// the nearest rows lead to. A parent in a matters table is its own matter, so a link
+// straight to a matter needs no row. seen keeps each parent to one visit, so a cycle
+// ends.
 func (r *carryMatterGraph) matters(side int, table string, cols, row []string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -1211,16 +1213,18 @@ func (r *carryMatterGraph) matters(side int, table string, cols, row []string) [
 		}
 		out = append(out, m)
 	}
-	var walk func(table string, cols, row []string, depth int)
-	walk = func(table string, cols, row []string, depth int) {
-		if depth >= carryGraphDepth {
-			return
-		}
+	type node struct {
+		table     string
+		cols, row []string
+	}
+	var later []node
+	var walk func(table string, cols, row []string)
+	walk = func(table string, cols, row []string) {
 		val := carryRowVal(cols, row)
 		idx := carryIndex(cols)
 		for _, l := range r.linksOf(table) {
 			i, ok := idx[l.col]
-			if !ok || row[i] == CarryNull || row[i] == "" || !l.holds(val) {
+			if !ok || i >= len(row) || row[i] == CarryNull || row[i] == "" || !l.holds(val) {
 				continue
 			}
 			if strings.HasSuffix(l.parent, ".matters") && l.parentCol == "id" {
@@ -1239,12 +1243,18 @@ func (r *carryMatterGraph) matters(side int, table string, cols, row []string) [
 			pval := carryRowVal(pcols, prow)
 			if m := carryRowMatter(l.parent, pval, pval("id")); m != "" {
 				add(m)
+				later = append(later, node{l.parent, pcols, prow})
 				continue
 			}
-			walk(l.parent, pcols, prow, depth+1)
+			walk(l.parent, pcols, prow)
 		}
 	}
-	walk(table, cols, row, 0)
+	walk(table, cols, row)
+	for len(later) > 0 {
+		n := later[0]
+		later = later[1:]
+		walk(n.table, n.cols, n.row)
+	}
 	return out
 }
 

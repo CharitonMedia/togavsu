@@ -243,6 +243,8 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 			Outbox:   outbox,
 			Gate:     ops.Gate,
 		}
+		// A bring-back waits for a restore or an update its journal still holds open.
+		ops.Carryover.Unresolved = ops.Unresolved
 	}
 	return ops, live, nil
 }

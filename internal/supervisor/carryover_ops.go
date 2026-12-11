@@ -37,9 +37,15 @@ type Carryover struct {
 	Objects CarryObjects
 	Outbox  *Outbox
 	// Gate is the supervisor's operation gate. A bring-back holds it from the moment
-	// the core stops until the core is healthy again.
+	// the core stops until the core is healthy again. A restore or an update holds the
+	// same gate while it runs, so a bring-back never starts during one.
 	Gate *Gate
-	Now  func() time.Time
+	// Unresolved, when set, reports a restore or an update that a supervisor restart
+	// left open in its journal (Operations.Unresolved). Such an operation no longer
+	// holds the gate, so a bring-back reads it after taking the gate and doesn't start
+	// until recovery closes it.
+	Unresolved func() error
+	Now        func() time.Time
 	// Parse and Diff default to ParseDump and CarryDiff. Tests replace them.
 	Parse func(r io.Reader, keep func(table string) bool) (CarryData, error)
 	Diff  func(saved, restored CarryData) []CarryItem
@@ -887,6 +893,12 @@ func (c *Carryover) BringBackGuarded(ctx context.Context, id string, keys, skip 
 	if !ok {
 		return CarryJob{}, ErrBusy
 	}
+	if c.Unresolved != nil {
+		if err := c.Unresolved(); err != nil {
+			release()
+			return CarryJob{}, err
+		}
+	}
 	if err := c.settle(ctx, id); err != nil {
 		release()
 		return CarryJob{}, err
@@ -1697,6 +1709,12 @@ func (c *Carryover) Recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return c.recoverEntries(ctx, entries)
+}
+
+// recoverEntries finishes the cut off jobs of entries (recoverJob) and tries again the
+// duties every other job left open (tendJob), once each. The caller holds the gate.
+func (c *Carryover) recoverEntries(ctx context.Context, entries []CarryEntry) error {
 	var errs []error
 	for _, e := range entries {
 		for _, job := range e.State.Jobs {
@@ -1715,6 +1733,100 @@ func (c *Carryover) Recover(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// carryBusyError is ErrBusy with a message the admin can read. The API answers it
+// with 409 operation_in_progress and this message.
+type carryBusyError struct{ msg string }
+
+func (e *carryBusyError) Error() string { return e.msg }
+func (e *carryBusyError) Unwrap() error { return ErrBusy }
+
+// carryOpenWhat says in plain words what a job still owes: logins still off, a core
+// still down, or an outcome still being checked. A cut off job is still being checked.
+func carryOpenWhat(job CarryJob) string {
+	var parts []string
+	if len(job.LockedRoles) > 0 {
+		parts = append(parts, "the database logins of the modules are still turned off")
+	}
+	if job.Restart {
+		parts = append(parts, "a core it stopped hasn't come back healthy yet")
+	}
+	if job.Status == "running" {
+		parts = append(parts, "Togavsu is still checking whether its records went in")
+	}
+	switch len(parts) {
+	case 0:
+		return "it isn't finished yet"
+	case 1:
+		return parts[0]
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
+}
+
+// carryDeleteRefusal refuses to delete a list while a job of it still owes a duty
+// (carryJobOpen). The job's state file is what the scheduled retry and the next start
+// read to turn the logins back on, start the cores and settle the outcome, so the list
+// stays until each is done. Nil when no job of st is open.
+func carryDeleteRefusal(id string, st CarryState) error {
+	for _, job := range st.Jobs {
+		if carryJobOpen(job) {
+			return &carryBusyError{msg: "Carry-over " + id + " can't be deleted yet: a bring-back from it isn't finished, because " + carryOpenWhat(job) + ". Togavsu keeps working on it on its schedule. Delete the list once that is done."}
+		}
+	}
+	return nil
+}
+
+// BeforeSwap is called before an operation that can replace or rewrite the live
+// database, or replace the cores: a restore or an update (what names it, as "restore"
+// or "update"). It refuses while a bring-back still owes a duty: logins still off, a
+// core still down, or an outcome not yet read (carryJobOpen), or a job a supervisor
+// restart cut off. An outcome is read from the commit record in the live database, so
+// a database put in place before that read would answer for the wrong write. It first
+// tries each open duty once (recoverEntries), so a job that can finish now doesn't
+// hold the operation back. A list it can't read refuses too, since an open job might be
+// on it. The caller holds the gate. A nil Carryover refuses nothing.
+func (c *Carryover) BeforeSwap(ctx context.Context, what string) error {
+	if c == nil || c.Store == nil {
+		return nil
+	}
+	entries, err := c.Store.List()
+	if err != nil {
+		return fmt.Errorf("read the carry-over lists before the %s: %w", what, err)
+	}
+	if !carryAnyOpen(entries) {
+		return nil
+	}
+	// Errors from this pass are on the jobs and in the admin notices; what counts here
+	// is whether a job is still open once it ends.
+	_ = c.recoverEntries(ctx, entries)
+	if entries, err = c.Store.List(); err != nil {
+		return fmt.Errorf("read the carry-over lists before the %s: %w", what, err)
+	}
+	for _, e := range entries {
+		for _, job := range e.State.Jobs {
+			if job.Status == "running" || carryJobOpen(job) {
+				article := "A "
+				if strings.HasPrefix(what, "u") {
+					article = "An "
+				}
+				return &carryBusyError{msg: article + what + " can't start yet: a bring-back from carry-over " + e.Meta.ID + " is still being checked, because " + carryOpenWhat(job) + ". Togavsu keeps checking it on its schedule. Start the " + what + " again once that is done."}
+			}
+		}
+	}
+	return nil
+}
+
+// carryAnyOpen reports whether any job of entries is running or still owes a duty.
+func carryAnyOpen(entries []CarryEntry) bool {
+	for _, e := range entries {
+		for _, job := range e.State.Jobs {
+			if job.Status == "running" || carryJobOpen(job) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // carryJobOpen reports a job that left a duty open which tendJob takes on: logins still
@@ -1944,7 +2056,10 @@ func (c *Carryover) Job(id, jobID string) (CarryJob, error) {
 	return c.Store.Job(id, jobID)
 }
 
-// Delete removes a set at the admin's request. A set with a bring-back running stays.
+// Delete removes a set at the admin's request. A set with a bring-back running stays,
+// and so does a set with a job that still owes a duty (carryDeleteRefusal): logins
+// still off, a core still down, or an outcome not yet read. Delete only refuses then;
+// the scheduled retry does the duty, and the admin deletes the list after that.
 func (c *Carryover) Delete(ctx context.Context, id string) error {
 	if _, err := c.Store.Meta(id); err != nil {
 		return err
@@ -1963,6 +2078,9 @@ func (c *Carryover) Delete(ctx context.Context, id string) error {
 	}
 	if carryRunning(st, nil) {
 		return ErrBusy
+	}
+	if err := carryDeleteRefusal(id, st); err != nil {
+		return err
 	}
 	return c.Store.Delete(id)
 }

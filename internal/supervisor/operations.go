@@ -263,6 +263,12 @@ func (o *Operations) Update(ctx context.Context, force bool) (UpdateResult, erro
 	if o.Updater == nil {
 		return UpdateResult{}, ErrReleaseIndexUnconfigured
 	}
+	// An update migrates the live database, can put its pre-update backup back
+	// (Rollback) and replaces the core, so it waits for a bring-back whose
+	// outcome or cores are still owed (Carryover.BeforeSwap).
+	if err := o.Carryover.BeforeSwap(ctx, "update"); err != nil {
+		return UpdateResult{}, err
+	}
 	if _, err := o.snapshotPass(); err != nil && !errors.Is(err, ErrPassphraseRequired) {
 		return UpdateResult{}, err
 	}
@@ -585,6 +591,14 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 		return RestoreRecord{}, nil, ErrShuttingDown
 	}
 	if err := o.admit(ctx); err != nil {
+		release()
+		return RestoreRecord{}, nil, err
+	}
+	// A restore replaces the live database. A bring-back's outcome is read from
+	// its commit record in that database, so the restore waits until every
+	// bring-back is settled and has its logins and cores back
+	// (Carryover.BeforeSwap). The refusal publishes no restore id.
+	if err := o.Carryover.BeforeSwap(ctx, "restore"); err != nil {
 		release()
 		return RestoreRecord{}, nil, err
 	}
@@ -1915,6 +1929,13 @@ func (o *Operations) dropRolledBackFresh(item journalRecord) {
 	ctx, cancel := context.WithTimeout(context.Background(), o.recoveryTimeout())
 	defer cancel()
 	_ = dropper.DropVerified(ctx, db.OpID, db.Fresh, db.FreshOID)
+}
+
+// Unresolved reports a restore or an update that its journal still holds
+// open (ErrRecoveryRequired). It reads the journals only and takes no gate.
+// A bring-back calls it after it takes the gate (Carryover.Unresolved).
+func (o *Operations) Unresolved() error {
+	return o.blockUnresolved()
 }
 
 func (o *Operations) blockUnresolved() error {

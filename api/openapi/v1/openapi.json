@@ -69084,7 +69084,7 @@
       "post": {
         "operationId": "createRestore",
         "summary": "Create a restore",
-        "description": "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed.",
+        "description": "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed. operation_in_progress while a bring-back from carry-over is still being checked or still has module logins turned off or a core down, since the restore would replace the database that holds its commit record; Togavsu keeps checking, and nothing starts.",
         "tags": [
           "Backups"
         ],
@@ -69196,7 +69196,8 @@
           }
         },
         "x-togavsu-error-codes": [
-          "validation_failed"
+          "validation_failed",
+          "operation_in_progress"
         ]
       }
     },
@@ -69647,7 +69648,7 @@
       "delete": {
         "operationId": "deleteCarryover",
         "summary": "Delete a carry-over list",
-        "description": "Removes the list. Only this call removes one. The records stay in the safety backup until local retention removes that backup. operation_in_progress while a bring-back runs. forbidden while the list holds work on a matter walled from the caller that is neither brought back nor left out. A list Togavsu can't open (unreadable on listCarryover) stays until it opens again, because its walls can't be checked.",
+        "description": "Removes the list. Only this call removes one. The records stay in the safety backup until local retention removes that backup. operation_in_progress while a bring-back runs, and while a finished one still has module logins turned off, a core down, or an outcome Togavsu hasn't read yet. forbidden while the list holds work on a matter walled from the caller that is neither brought back nor left out. A list Togavsu can't open (unreadable on listCarryover) stays until it opens again, because its walls can't be checked.",
         "tags": [
           "Backups"
         ],
@@ -70242,7 +70243,7 @@
       "post": {
         "operationId": "startUpdate",
         "summary": "Update now",
-        "description": "An admin starts an update now. Scheduled runs stay inside the update window. A failed signature, migration, or health check aborts and keeps the running version.",
+        "description": "An admin starts an update now. Scheduled runs stay inside the update window. A failed signature, migration, or health check aborts and keeps the running version. operation_in_progress while a bring-back from carry-over is still being checked or still has module logins turned off or a core down; Togavsu keeps checking, and nothing starts.",
         "tags": [
           "Updates"
         ],
@@ -70342,6 +70343,9 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-togavsu-error-codes": [
+          "operation_in_progress"
         ],
         "requestBody": {
           "required": true,
