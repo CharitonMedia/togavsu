@@ -54,6 +54,7 @@ const (
 	AdminPanelBackups        = "backup-list"
 	AdminPanelDestinations   = "backup-destinations"
 	AdminPanelRestore        = "backup-restore"
+	AdminPanelCarryover      = "backup-carryover"
 	AdminPanelUpdates        = "update-history"
 )
 
@@ -103,6 +104,7 @@ func AdminLayout() Page {
 			panel(AdminPanelBackups, "Backups", AdminTabBackups),
 			panel(AdminPanelDestinations, "Backup destinations", AdminTabBackups),
 			panel(AdminPanelRestore, "Restore a backup", AdminTabBackups),
+			panel(AdminPanelCarryover, "Work saved after a restore", AdminTabBackups),
 			panel(AdminPanelUpdates, "Update history", AdminTabUpdates),
 		},
 	}

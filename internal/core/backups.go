@@ -149,6 +149,8 @@ type supError struct {
 	Status  int
 	Code    string `json:"error"`
 	Message string `json:"message"`
+	// Items are the carry-over keys a 422 carryover_not_ready names.
+	Items []string `json:"items,omitempty"`
 }
 
 func (e *supError) Error() string {
