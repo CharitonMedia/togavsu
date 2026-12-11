@@ -458,7 +458,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2240: "b3-pln-autopay", 2241: "b3-pln-autopay", 2242: "b3-pln-autopay", 2243: "b3-pln-autopay", 2244: "b3-pln-autopay", 2245: "b3-pln-autopay", 2246: "b3-pln-autopay", 2247: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2240: "b3-pln-autopay", 2241: "b3-pln-autopay", 2242: "b3-pln-autopay", 2243: "b3-pln-autopay", 2244: "b3-pln-autopay", 2245: "b3-pln-autopay", 2246: "b3-pln-autopay", 2247: "b3-pln-autopay", 2249: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -469,7 +469,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 16 {
+	if len(want) != 0 || len(ms) != 17 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -477,10 +477,10 @@ func TestRangesAndEmbedded(t *testing.T) {
 	}
 }
 
-// The autopay block (2240-2247) ships in internal/db/migrations, so a program or package
+// The autopay block (2240-2249) ships in internal/db/migrations, so a program or package
 // test that applies db.Embedded() alone, with no billing tables, gets every autopay table,
-// the attention codes 2243 adds, the one-autopay-per-source-payment index 2246 adds and the
-// event's deposit column 2247 adds.
+// the attention codes 2243 adds, the one-autopay-per-source-payment index 2246 adds, the
+// event's deposit column 2247 adds and the charge's autopay_changed column 2249 adds.
 func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
 	ctx := context.Background()
 	pool := openCoreDB(t)
@@ -518,6 +518,11 @@ func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
 	if _, err := pool.ExecContext(ctx, `INSERT INTO invoice_autopay_module_events (module_id, event_id, event, charge_id, set_aside, received_at, deposit_transaction_id)
 		VALUES ('mod', 'ev', 'plan.occurrence_paid', 'ch', true, now(), 'tx')`); err != nil {
 		t.Fatal(err)
+	}
+	// 2249: a charge recorded after its autopay changed is marked; every other keeps false.
+	var changed bool
+	if err := pool.QueryRowContext(ctx, `SELECT autopay_changed FROM invoice_autopay_charges WHERE id = 'ch'`).Scan(&changed); err != nil || changed {
+		t.Fatal(changed, err)
 	}
 	var version int64
 	if err := pool.QueryRowContext(ctx, `INSERT INTO invoice_autopay_sync (invoice_id, created_at, updated_at) VALUES ('inv', now(), now()) RETURNING version`).Scan(&version); err != nil || version < 1 {
@@ -864,7 +869,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2240, 2241, 2242, 2243, 2244, 2245, 2246, 2247, 2280, 2290, 2291, 2300}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2240, 2241, 2242, 2243, 2244, 2245, 2246, 2247, 2249, 2280, 2290, 2291, 2300}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {
