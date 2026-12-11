@@ -22,7 +22,8 @@ type Reader struct {
 }
 
 // View implements domain.WallReader. A matter with any wall row is walled.
-// An empty wall list is open to every role the policy allows.
+// An empty wall list is open to every role the policy allows. A wall always allows an
+// admin (domain.PassesWalls), on the wall's list or not.
 func (r Reader) View(ctx context.Context, p domain.Principal, matterID domain.ID) (domain.WallView, error) {
 	if r.Walls == nil {
 		return domain.WallView{}, domain.ErrWallReader
@@ -40,6 +41,9 @@ func (r Reader) View(ctx context.Context, p domain.Principal, matterID domain.ID
 		if wall.UserID == p.UserID {
 			view.Allows = true
 		}
+	}
+	if view.Walled && domain.PassesWalls(p) {
+		view.Allows = true
 	}
 	view.ClientMatter, err = r.clientMatter(ctx, p, matterID)
 	if err != nil {

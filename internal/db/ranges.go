@@ -45,13 +45,14 @@ func MigrationRanges() []MigrationRange {
 		{Task: "intake-portal-invite", Min: 2150, Max: 2199},
 		{Task: "b3-cu3", Min: 2200, Max: 2219},
 		{Task: "b3-pln-plans", Min: 2220, Max: 2239},
-		{Task: "b3-pln-autopay", Min: 2240, Max: 2259},
+		{Task: "b3-pln-autopay", Min: 2360, Max: 2379},
 		{Task: "b3-cal-core", Min: 2260, Max: 2279},
 		{Task: "b3-trc-ledger", Min: 2280, Max: 2289},
 		{Task: "b3-trc-match", Min: 2290, Max: 2299},
 		{Task: "b3-trc-signoff", Min: 2300, Max: 2309},
 		{Task: "b3-integration", Min: 2310, Max: 2319},
 		{Task: "b3-file-records", Min: 2320, Max: 2329},
+		{Task: "smtp-security-upgrade", Min: 2350, Max: 2359},
 	}
 }
 

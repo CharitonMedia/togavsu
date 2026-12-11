@@ -1,6 +1,6 @@
 -- +goose Up
--- b3-pln-autopay range 2240-2259 (batch 3 PRD 5.8). Expand-only.
--- Fills invoice_autopay_transaction_payments (2251) for the processor transactions a
+-- b3-pln-autopay range 2360-2379 (batch 3 PRD 5.8). Expand-only.
+-- Fills invoice_autopay_transaction_payments (2371) for the processor transactions a
 -- database already recorded before that table existed, so a transaction recorded then
 -- (a plan's installment, a payment under a processor grant, an autopay deposit, a portal
 -- payment) is still one payment after the upgrade: a later report of it finds its row and
@@ -35,5 +35,5 @@ ON CONFLICT (processor, transaction_id) DO NOTHING;
 
 -- +goose Down
 -- The rows filled here are kept: they are the same claims the running core makes, and
--- 2251's Down drops the whole table.
+-- 2371's Down drops the whole table.
 SELECT 1;

@@ -234,3 +234,11 @@ const (
 	ModuleIMAPPort           = 143
 	ModuleIMAPSPort          = 993
 )
+
+// Values of mail.smtp_security, how system mail is encrypted. MailSecurityAuto picks
+// implicit TLS on ModuleSMTPSPort (465) and STARTTLS on any other port.
+const (
+	MailSecurityAuto        = "auto"
+	MailSecuritySTARTTLS    = "starttls"
+	MailSecurityImplicitTLS = "implicit_tls"
+)

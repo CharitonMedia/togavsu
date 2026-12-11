@@ -37,10 +37,11 @@ type ProcessorCheckout struct {
 
 // What came of a start_autopay_payment call.
 const (
-	checkoutWaiting  = "waiting"
-	checkoutAnswered = "answered"
-	checkoutRefused  = "refused"
-	checkoutNoAnswer = "no_answer"
+	checkoutWaiting   = "waiting"
+	checkoutAnswered  = "answered"
+	checkoutReopening = "reopening"
+	checkoutRefused   = "refused"
+	checkoutNoAnswer  = "no_answer"
 )
 
 // processorDenied is a processor initialization's status once its grant can't be used.
@@ -51,7 +52,7 @@ const processorDenied = "denied"
 // and the core sent the browser to its page. A grant whose call is still waiting (or whose
 // core stopped before it could deny it) records nothing.
 func checkoutOpened(row ProcessorInit) bool {
-	return row.Checkout == nil || row.Checkout.Status == checkoutAnswered
+	return row.Checkout == nil || row.Checkout.Status == checkoutAnswered || row.Checkout.Status == checkoutReopening
 }
 
 // lockProcessorInit locks initialization id's row in t, in Postgres, until t ends.
@@ -120,6 +121,9 @@ func (s *Service) startAutopayCheckout(ctx context.Context, p domain.Principal, 
 		_, bad := readSession(name, raw)
 		return bad == nil
 	})
+	if row.Checkout.Status == checkoutReopening {
+		return s.finishReopen(ctx, p, row, name, raw, code, err)
+	}
 	switch {
 	case err != nil:
 		// No answer the core could read, or the module lost its setup since the check.
@@ -226,8 +230,8 @@ func (s *Service) checkoutPaymentIn(t *txn, id domain.ID) (bool, error) {
 // initialization's row lock, the lock CreateProcessorPayment and
 // UpdateProcessorPaymentStatus take before they record or move the payment. A callback
 // that commits first is seen here and the replay opens nothing. One that comes after waits
-// for the lock, then finds the checkout waiting again and records nothing until the module
-// answers the new call (lockedCheckoutOpen).
+// for the lock, then may record the payment under the earlier grant while replacement
+// is in progress. A replacement response is never sent to the browser after that payment.
 func (s *Service) ReopenAutopayCheckout(ctx context.Context, p domain.Principal, id domain.ID) (ProcessorInit, error) {
 	var row ProcessorInit
 	if err := s.d.Store.Get(ctx, kindProcessorInit, string(id), &row); err != nil || row.Checkout == nil || row.AuthorizedBy != p.UserID {
@@ -264,24 +268,82 @@ func (s *Service) ReopenAutopayCheckout(ctx context.Context, p domain.Principal,
 		if open && cur.Checkout.Status == checkoutWaiting {
 			return errCheckoutInFlight()
 		}
+		if open && cur.Checkout.Status == checkoutReopening {
+			return domain.Conflict("A replacement payment page is being opened. The earlier payment may still be processed. Check your portal before trying again.")
+		}
 		if !open || cur.Checkout.Status != checkoutAnswered {
 			return errCheckoutClosed()
 		}
 		if backErr != nil {
 			return backErr
 		}
-		// The grant records nothing while the new call waits (checkoutOpened).
-		cur.Checkout = &ProcessorCheckout{RequestID: string(request), Status: checkoutWaiting}
+		// The earlier page may still collect until the module confirms replacement.
+		cur.Checkout = &ProcessorCheckout{RequestID: string(request), Status: checkoutReopening, SessionID: cur.Checkout.SessionID}
 		if err := t.put(kindProcessorInit, cur.ID, cur); err != nil {
 			return err
 		}
-		t.audit("processor_initialization", cur.ID, "checkout", checkoutAnswered, checkoutWaiting, opStartAutopay+" again")
+		t.audit("processor_initialization", cur.ID, "checkout", checkoutAnswered, checkoutReopening, opStartAutopay+" again")
 		row = cur
 		return nil
 	}); err != nil {
 		return ProcessorInit{}, err
 	}
 	return s.startAutopayCheckout(ctx, p, row, back)
+}
+
+// finishReopen leaves the earlier grant usable for an already-started payment, even
+// if opening the replacement failed. Never overwrite a payment callback's row.
+func (s *Service) finishReopen(ctx context.Context, p domain.Principal, row ProcessorInit, name string, raw json.RawMessage, code string, callErr error) (ProcessorInit, error) {
+	var session struct{ SessionID, AuthorizationURL string }
+	if callErr == nil && code == "" {
+		opened, err := readSession(name, raw)
+		if err != nil {
+			callErr = err
+		} else {
+			session.SessionID, session.AuthorizationURL = opened.SessionID, opened.AuthorizationURL
+		}
+	}
+	var paid bool
+	if err := s.write(ctx, p, func(t *txn) error {
+		if err := s.lockProcessorInit(t, row.ID); err != nil {
+			return err
+		}
+		var cur ProcessorInit
+		if err := s.d.Store.Get(t.ctx, kindProcessorInit, string(row.ID), &cur); err != nil {
+			return err
+		}
+		if cur.Checkout == nil || cur.Checkout.Status != checkoutReopening || cur.Checkout.RequestID != row.Checkout.RequestID {
+			return domain.Conflict("Payment page changed. Check your portal before paying again.")
+		}
+		var err error
+		paid, err = s.checkoutPaymentIn(t, cur.PaymentID)
+		if err != nil {
+			return err
+		}
+		cur.Checkout.Status = checkoutAnswered
+		if callErr == nil && code == "" {
+			cur.Checkout.SessionID = session.SessionID
+		}
+		if err := t.put(kindProcessorInit, cur.ID, cur); err != nil {
+			return err
+		}
+		t.audit("processor_initialization", cur.ID, "checkout", checkoutReopening, checkoutAnswered, opStartAutopay+" again")
+		row = cur
+		return nil
+	}); err != nil {
+		return ProcessorInit{}, err
+	}
+	if paid {
+		return ProcessorInit{}, errCheckoutPaid()
+	}
+	if callErr != nil || code != "" {
+		return ProcessorInit{}, &PaymentError{Message: name + " could not confirm the replacement payment page. The earlier payment may still be processed. Check your portal or contact the firm before paying again.", Code: "module_unavailable", HTTPStatus: http.StatusBadGateway}
+	}
+	if row.Revoked || row.Status != "authorized" || !s.now().Before(row.ExpiresAt) {
+		return ProcessorInit{}, domain.Conflict("The payment page is no longer authorized. Check your portal before paying again.")
+	}
+	row.AuthorizationURL = session.AuthorizationURL
+	return row, nil
 }
 
 // denyCheckout denies an initialization whose module page never opened for the client.

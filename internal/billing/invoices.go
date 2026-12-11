@@ -944,7 +944,9 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 			if mail, ok := s.d.Mail.(interface{ Configured(context.Context) error }); ok {
 				if err := mail.Configured(t.ctx); err != nil {
 					var api *domain.APIError
-					if errors.As(err, &api) && api.Code == domain.CodeConflict {
+					// A saved blank Mail encryption setting keeps its message, which names
+					// the setting to pick.
+					if errors.As(err, &api) && api.Code == domain.CodeConflict && api.Field != "mail.smtp_security" {
 						return domain.MailNotConfigured()
 					}
 					return err

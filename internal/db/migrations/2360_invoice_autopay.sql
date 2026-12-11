@@ -1,5 +1,5 @@
 -- +goose Up
--- b3-pln-autopay range 2240-2259 (batch 3 PRD 5.7 and 5.9). Expand-only.
+-- b3-pln-autopay range 2360-2379 (batch 3 PRD 5.7 and 5.9). Expand-only.
 -- Invoice autopay: the client's authorization, kept with the id of the LawPay charge
 -- it was given on, and each scheduled charge made from it. LawPay keeps the card or
 -- bank token. No column holds a card number, bank account number, token or LawPay key.

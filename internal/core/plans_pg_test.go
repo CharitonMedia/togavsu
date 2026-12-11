@@ -1049,18 +1049,19 @@ func TestPLNWalledPlanLinks(t *testing.T) {
 	}
 	wall(domain.ID(f.attyID))
 
-	// Outside the wall: staff and the admin get no plan link, of either kind.
-	for _, who := range []*client{f.staff, f.admin} {
-		for _, kind := range []string{"plan", "payment_method"} {
-			if r := who.do("GET", "/api/v1/portal/links?kind="+kind+"&id="+id, nil); r.code != 404 || strings.Contains(r.body, "/portal/plans/") {
-				t.Fatalf("link outside the wall %s %d %s", kind, r.code, r.body)
-			}
+	// Outside the wall: staff get no plan link, of either kind.
+	for _, kind := range []string{"plan", "payment_method"} {
+		if r := f.staff.do("GET", "/api/v1/portal/links?kind="+kind+"&id="+id, nil); r.code != 404 || strings.Contains(r.body, "/portal/plans/") {
+			t.Fatalf("link outside the wall %s %d %s", kind, r.code, r.body)
 		}
 	}
-	// Inside the wall, the link is refused while the payer is outside it, and the plan
-	// can't be changed or offered again, so no email names the matter.
-	if r := f.atty.do("GET", "/api/v1/portal/links?kind=plan&id="+id, nil); r.code != 409 || strings.Contains(r.body, "/portal/plans/") {
-		t.Fatalf("link with the payer outside the wall %d %s", r.code, r.body)
+	// Inside the wall, and for an admin, whom no wall keeps out, the link is refused
+	// while the payer is outside it, and the plan can't be changed or offered again, so
+	// no email names the matter.
+	for _, who := range []*client{f.atty, f.admin} {
+		if r := who.do("GET", "/api/v1/portal/links?kind=plan&id="+id, nil); r.code != 409 || strings.Contains(r.body, "/portal/plans/") {
+			t.Fatalf("link with the payer outside the wall %d %s", r.code, r.body)
+		}
 	}
 	changed := map[string]any{"total_cents": 70000}
 	for k, v := range body {
@@ -1099,8 +1100,8 @@ func TestPLNWalledPlanLinks(t *testing.T) {
 	}
 	cl.must(200, "GET", "/portal/plans/"+id2, nil)
 
-	// Setup fails: the attorney on the wall gets the full email; the admin outside the wall
-	// gets none; the extra address gets one that names no client or matter.
+	// Setup fails: the attorney on the wall and the admin, whom no wall keeps out, get the
+	// full email; the extra address gets one that names no client or matter.
 	g.Script("no_recurring_id")
 	cl.must(200, "POST", "/api/v1/payment-plans/"+id2+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
 	if got := f.staff.do("GET", "/api/v1/payment-plans/"+id2, nil); got.code != 404 {
@@ -1110,8 +1111,8 @@ func TestPLNWalledPlanLinks(t *testing.T) {
 	if len(atty) == 0 || !strings.Contains(mailText(t, atty[len(atty)-1]), "Sample v. Placeholder") {
 		t.Fatal("attorney on the wall got no setup email")
 	}
-	if len(f.smtp.to(adminEmail)) != adminMail {
-		t.Fatal("the admin outside the wall was emailed")
+	if admin := f.smtp.to(adminEmail); len(admin) != adminMail+1 || !strings.Contains(mailText(t, admin[len(admin)-1]), "Sample v. Placeholder") {
+		t.Fatalf("admin got %d setup emails, want one naming the matter", len(admin)-adminMail)
 	}
 	extra := f.smtp.to("extra@example.test")
 	if len(extra) != 1 {
@@ -1121,7 +1122,7 @@ func TestPLNWalledPlanLinks(t *testing.T) {
 		t.Fatalf("extra address email names the matter: %s", text)
 	}
 
-	// A failed installment: notices and staff email stay inside the wall.
+	// A failed installment: notices and staff email reach the wall and the admin only.
 	id3 := str(t, f.atty.must(201, "POST", "/api/v1/payment-plans", body).json, "id")
 	cl.must(200, "POST", "/api/v1/payment-plans/"+id3+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
 	rec := str(t, f.atty.must(200, "GET", "/api/v1/payment-plans/"+id3, nil).json, "recurring_id")
@@ -1134,11 +1135,12 @@ func TestPLNWalledPlanLinks(t *testing.T) {
 		t.Fatal("plan not past due")
 	}
 	if f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, f.attyID) != 1 ||
-		f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, f.adminID) != 0 {
+		f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, f.adminID) != 1 ||
+		f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, str(t, f.staff.must(200, "GET", "/api/v1/me", nil).json, "id")) != 0 {
 		t.Fatal("failure notices crossed the wall")
 	}
-	if len(f.smtp.to(adminEmail)) != adminMail {
-		t.Fatal("the admin outside the wall got a failure email")
+	if n := len(f.smtp.to(adminEmail)) - adminMail; n != 2 {
+		t.Fatalf("admin got %d emails, want the setup email and the failure email", n)
 	}
 	client := f.smtp.to("avery@example.test")
 	if !strings.Contains(mailText(t, client[len(client)-1]), "/portal/plans/"+id3+"/method") {

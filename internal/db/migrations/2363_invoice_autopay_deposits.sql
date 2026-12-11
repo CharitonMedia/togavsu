@@ -1,5 +1,5 @@
 -- +goose Up
--- b3-pln-autopay range 2240-2259 (batch 3 PRD 5.7 and 5.8).
+-- b3-pln-autopay range 2360-2379 (batch 3 PRD 5.7 and 5.8).
 -- One autopay trust deposit per processor transaction, across every matter. Each deposit an
 -- autopay records (a held charge paid, or an occurrence set aside) saves its processor and
 -- transaction id here in the same transaction as the payment, so the primary key holds even
@@ -8,7 +8,7 @@
 -- the charge gets attention transaction_conflict for staff. An occurrence whose amount or
 -- due date doesn't match the stored schedule doesn't count as that scheduled payment: its
 -- money is recorded once as a set-aside deposit and the charge gets attention
--- occurrence_mismatch. The table starts empty: 2240-2245 ship together, so no database
+-- occurrence_mismatch. The table starts empty: 2360-2365 ship together, so no database
 -- holds an autopay deposit from before this migration, and nothing here reads a table
 -- outside the autopay block. No column holds a card number, bank account number, token
 -- or key.

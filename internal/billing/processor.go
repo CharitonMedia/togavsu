@@ -749,7 +749,7 @@ func (e *transactionTaken) Error() string {
 // *transactionTaken, and the caller records nothing and rolls back.
 //
 // A database from before the claim table can hold a payment for the transaction with no
-// claim row: migration 2253 fills the rows it can find, and this check covers any it
+// claim row: migration 2373 fills the rows it can find, and this check covers any it
 // missed. When the transaction has no row yet, the claim takes the transaction's lock
 // (lockProcessorTransaction) and reads the payments the processor already recorded with
 // the transaction as their reference (autopayPaymentsByReference). One that isn't payment

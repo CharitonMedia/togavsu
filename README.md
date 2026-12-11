@@ -2,6 +2,10 @@
 
 Togavsu is source-available practice management software for solo and small law firms. Your firm runs its own copy with Docker, and the data stays in your own Postgres database. The website is [togavsu.com](https://togavsu.com).
 
+![Attorney Home screen in the Togavsu public demo, at a sample law firm with made-up clients](docs/images/attorney-home.webp)
+
+The [public demo](https://togavsu.com/demo) resets at the top of every hour.
+
 A file that lands in an open Togavsu matter gets a name like `jones-2026-0117-engagement-letter-2026-11-03.docx` and is filed in the folder for its category, with a Markdown copy beside it for search.
 
 Togavsu is the from-scratch successor to the practice software Patrick Nolan built for his own law firm in Kirksville, Missouri. Chariton Media owns it. A firm pays nothing to run it on its own clients' matters.

@@ -342,7 +342,9 @@
         "update-load",
         "supervisor-suite"
       ],
-      "gaps": []
+      "gaps": [
+        "rollback: no release check yet covers AC-016 F2 (new core started, changes stay, admin emailed), F3 (failed migration undone in place) or F4 (backup restored when the undo can't run); the release-module-api assignment adds them"
+      ]
     },
     "AC-017": {
       "checks": [

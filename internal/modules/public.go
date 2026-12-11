@@ -2,14 +2,17 @@ package modules
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,55 +26,60 @@ const (
 	publicPageMaxBytesKey = "modules.public_page_max_bytes"
 )
 
-// publicRate limits /p/{id}/ by IP (CORE-32).
+// publicRate limits /p/{id}/ by IP for installed modules (CORE-32).
 // ponytail: ceiling: counters live in this process. Upgrade path: shared Postgres hits.
 // Trigger: more than one core process serves public pages.
 type publicRate struct {
 	mu   sync.Mutex
-	hits map[string][]time.Time
+	hits map[string][]*publicHit
 }
+
+type publicHit struct{ at time.Time }
 
 func (s *Service) publicHits() *publicRate {
 	s.publicOnce.Do(func() {
-		s.public = &publicRate{hits: map[string][]time.Time{}}
+		s.public = &publicRate{hits: map[string][]*publicHit{}}
 	})
 	return s.public
 }
 
-func (r *publicRate) allow(key string, limit int, now time.Time, window time.Duration) (retryAfter time.Duration, ok bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var kept []time.Time
-	for _, at := range r.hits[key] {
-		if now.Sub(at) < window {
-			kept = append(kept, at)
-		}
+func (s *Service) admitPublic(ctx context.Context, key string) (time.Duration, error) {
+	// The settings registry supplies the current limit. Keep the existing hits
+	// when an admin changes it so the new limit applies to the same window.
+	limit, err := s.intSetting(ctx, publicPageRateKey)
+	if err != nil {
+		return 0, err
 	}
-	if len(kept) >= limit {
-		r.hits[key] = kept
-		wait := window - now.Sub(kept[0])
-		if wait < time.Second {
-			wait = time.Second
-		}
-		return wait, false
-	}
-	r.hits[key] = append(kept, now)
-	r.evict(now, window)
-	return 0, true
+	return s.publicHits().allow(key, limit, s.now()), nil
 }
 
-// evict drops keys whose hits all fall outside window (caller holds mu).
+func (r *publicRate) allow(key string, limit int, now time.Time) time.Duration {
+	const window = time.Minute
+	if limit <= 0 {
+		limit = domain.PublicPageRatePerMin
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hits := slices.DeleteFunc(r.hits[key], func(hit *publicHit) bool {
+		return now.Sub(hit.at) >= window
+	})
+	r.hits[key] = hits
+	// Every upstream request consumes a slot, regardless of caller-supplied headers.
+	if len(hits) >= limit {
+		return max(time.Second, window-now.Sub(hits[0].at))
+	}
+	r.hits[key] = append(hits, &publicHit{at: now})
+	r.evict(now, window)
+	return 0
+}
+
+// evict drops keys whose hits all fall outside the rate window (caller holds mu).
 func (r *publicRate) evict(now time.Time, window time.Duration) {
 	if len(r.hits) < 64 {
 		return
 	}
-	for k, times := range r.hits {
-		var kept []time.Time
-		for _, at := range times {
-			if now.Sub(at) < window {
-				kept = append(kept, at)
-			}
-		}
+	for k, hits := range r.hits {
+		kept := slices.DeleteFunc(hits, func(hit *publicHit) bool { return now.Sub(hit.at) >= window })
 		if len(kept) == 0 {
 			delete(r.hits, k)
 		} else {
@@ -160,53 +168,68 @@ func submittedPublicCSRF(r *http.Request, body []byte) string {
 
 // publicPage proxies /p/{module_id}/... with no sign-in (CORE-32).
 func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
+	fail := func(err error) {
+		applyOpaqueOriginCORS(w.Header(), r)
+		writeErr(w, err)
+	}
 	moduleID := r.PathValue("module_id")
-	in, err := h.Svc.Installed(r.Context(), moduleID)
-	if err != nil || !in.Enabled || h.Svc.d.Runtime == nil {
-		writeErr(w, domain.NotFound("module"))
+	// A header preflight neither identifies a draft nor reaches the module.
+	// Charge the request it permits, including ordinary HTMX saves.
+	if r.Header.Get("Access-Control-Request-Method") != "" && r.Header.Get("Access-Control-Request-Headers") != "" && answerOpaqueOriginCORS(w, r) {
 		return
 	}
-	if !in.Approved["public_pages:serve"] {
-		writeErr(w, &domain.APIError{Code: "scope_denied", Message: "module lacks the public_pages:serve scope"})
+	installed, err := h.Svc.hasInstalledID(r.Context(), moduleID)
+	if err != nil {
+		fail(proxyModuleLookupError(err))
 		return
 	}
-	prefix := "/p/" + moduleID
-	rel := strings.TrimPrefix(r.URL.Path, prefix)
+	rel := strings.TrimPrefix(r.URL.Path, "/p/"+moduleID)
 	if rel == "" {
 		rel = "/"
 	}
-	if !strings.HasPrefix(rel, "/") {
-		rel = "/" + rel
+	// Unknown IDs share one bucket across all addresses, including draft requests.
+	var key string
+	if installed {
+		key = clientIP(r) + "/" + moduleID
+	}
+	wait, err := h.Svc.admitPublic(r.Context(), key)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
+		fail(domain.RateLimited())
+		return
+	}
+	if answerOpaqueOriginCORS(w, r) {
+		return
+	}
+	if !installed {
+		fail(domain.NotFound("module"))
+		return
+	}
+	in, err := h.Svc.Installed(r.Context(), moduleID)
+	if err != nil {
+		fail(proxyModuleLookupError(err))
+		return
+	}
+	if !in.Enabled || h.Svc.d.Runtime == nil {
+		fail(domain.NotFound("module"))
+		return
+	}
+	if !in.Approved["public_pages:serve"] {
+		fail(&domain.APIError{Code: "scope_denied", Message: "module lacks the public_pages:serve scope"})
+		return
 	}
 	if !in.Manifest.PublicPagePath(rel) {
-		writeErr(w, domain.NotFound("page"))
-		return
-	}
-
-	// Rate before body read and before OPTIONS preflight (CORE-32 abuse protection).
-	rate, err := h.Svc.intSetting(r.Context(), publicPageRateKey)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if rate <= 0 {
-		rate = domain.PublicPageRatePerMin
-	}
-	ip := clientIP(r)
-	if wait, ok := h.Svc.publicHits().allow(ip+"/"+moduleID, rate, h.Svc.now(), time.Minute); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
-		writeErr(w, domain.RateLimited())
-		return
-	}
-
-	// Opaque-origin HTMX/fetch preflight (CSP sandbox without allow-same-origin).
-	if answerOpaqueOriginCORS(w, r) {
+		fail(domain.NotFound("page"))
 		return
 	}
 
 	maxBytes, err := h.Svc.intSetting(r.Context(), publicPageMaxBytesKey)
 	if err != nil {
-		writeErr(w, err)
+		fail(err)
 		return
 	}
 	if maxBytes <= 0 {
@@ -217,23 +240,24 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
+			applyOpaqueOriginCORS(w.Header(), r)
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			_, _ = w.Write([]byte(`{"code":"payload_too_large","message":"request body exceeds modules.public_page_max_bytes"}`))
 			return
 		}
-		writeErr(w, domain.Invalid("body", "could not read the request body"))
+		fail(domain.Invalid("body", "could not read the request body"))
 		return
 	}
 
 	row, err := h.Svc.row(r.Context(), moduleID)
 	if err != nil {
-		writeErr(w, err)
+		fail(err)
 		return
 	}
 	secret, err := h.Svc.open(row.WebhookSecret)
 	if err != nil {
-		writeErr(w, err)
+		fail(err)
 		return
 	}
 	sec := []byte(secret)
@@ -250,7 +274,7 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		if csrfTok == "" || CheckSignedPublicCSRF(sec, moduleID, csrfTok, csrfTok, h.Svc.now()) != nil {
 			tok, err := IssueSignedPublicCSRF(sec, moduleID, 0, h.Svc.now())
 			if err != nil {
-				writeErr(w, err)
+				fail(err)
 				return
 			}
 			csrfTok = tok
@@ -262,7 +286,7 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 	default:
 		submitted := submittedPublicCSRF(r, body)
 		if err := CheckSignedPublicCSRF(sec, moduleID, csrfTok, submitted, h.Svc.now()); err != nil {
-			writeErr(w, err)
+			fail(err)
 			return
 		}
 	}
@@ -284,7 +308,7 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if err != nil {
-		writeErr(w, err)
+		fail(err)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: workflowCookie, Value: step, Path: "/p/" + moduleID,
@@ -292,7 +316,7 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 
 	target, err := url.Parse(h.Svc.d.Runtime.BaseURL(moduleID))
 	if err != nil {
-		writeErr(w, domain.NotFound("module"))
+		fail(domain.NotFound("module"))
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
@@ -322,6 +346,11 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 			resp.Header.Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox")
 			applyOpaqueOriginCORS(resp.Header, r)
 			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			log.Printf("modules: public proxy to %s: %v", moduleID, err)
+			applyOpaqueOriginCORS(w.Header(), r)
+			w.WriteHeader(http.StatusBadGateway)
 		},
 	}
 	proxy.ServeHTTP(w, r)

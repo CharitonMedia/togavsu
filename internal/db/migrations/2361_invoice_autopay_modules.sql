@@ -1,5 +1,5 @@
 -- +goose Up
--- b3-pln-autopay range 2240-2259 (batch 3 PRD 5.8, payment.plans.v1). Expand-only.
+-- b3-pln-autopay range 2360-2379 (batch 3 PRD 5.8, payment.plans.v1). Expand-only.
 -- Invoice autopay through a processor module: the processor recorded on each autopay and
 -- each scheduled charge, what a scheduled charge needs staff to check, the core's calls to
 -- the module (kept so a retry sends the same request_id) and the autopay events the module

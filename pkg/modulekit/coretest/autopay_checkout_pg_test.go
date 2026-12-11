@@ -521,3 +521,56 @@ func TestAutopayModuleCheckoutReplayRacesPayment(t *testing.T) {
 		})
 	}
 }
+
+// A previously opened payment can complete while a replacement page is being opened.
+func TestAutopayModuleCheckoutPaymentDuringReplacement(t *testing.T) {
+	for _, status := range []string{"pending", "completed"} {
+		t.Run(status, func(t *testing.T) {
+			c, pp := planModuleFixture(t)
+			body := autopayCheckoutBody(t, c)
+			key := "synthetic-replacement-" + status
+			first := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", key)
+			if first.Code != http.StatusCreated {
+				t.Fatal(first.Code, first.Body)
+			}
+			var during coretest.Resp
+			pp.BeforeNextCheckoutAnswer(func(map[string]any) {
+				during = checkoutPayment(c, pp, first, status, "synthetic-replacement-charge-"+status)
+			})
+			replay := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", key)
+			if during.Code != http.StatusCreated {
+				t.Fatalf("callback during replacement: %d %s", during.Code, during.Body)
+			}
+			if replay.Code != http.StatusConflict || replay.JSON["authorization_url"] != nil {
+				t.Fatalf("replay after payment: %d %s", replay.Code, replay.Body)
+			}
+			if status == "pending" {
+				done := c.ModuleClient("synthetic-plans").Do(http.MethodPost, "/api/v1/payments/"+first.JSON["payment_id"].(string)+"/status", map[string]any{"status": "completed"}, modules.TaskAuthorizationHeader, pp.Grant(first.JSON["payment_id"].(string)))
+				if done.Code != http.StatusOK {
+					t.Fatal(done.Code, done.Body)
+				}
+			}
+			if c.Count(`SELECT count(*) FROM core.payments WHERE id = $1 AND status = 'completed'`, first.JSON["payment_id"]) != 1 {
+				t.Fatal("payment was lost")
+			}
+		})
+	}
+}
+
+func TestAutopayModuleCheckoutRefusedReplacementKeepsGrant(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	body := autopayCheckoutBody(t, c)
+	key := "synthetic-refused-replacement"
+	first := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", key)
+	if first.Code != http.StatusCreated {
+		t.Fatal(first.Code, first.Body)
+	}
+	pp.FailNext("start_autopay_payment", "invalid_input")
+	again := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", key)
+	if again.Code != http.StatusBadGateway || strings.Contains(again.Body, "Nothing was charged") || again.JSON["authorization_url"] != nil {
+		t.Fatal(again.Code, again.Body)
+	}
+	if r := checkoutPayment(c, pp, first, "completed", "synthetic-previous-page-charge"); r.Code != http.StatusCreated {
+		t.Fatal(r.Code, r.Body)
+	}
+}

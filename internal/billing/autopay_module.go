@@ -1579,7 +1579,7 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 		// answer leaves.
 		if heldPaid || endedPaid || changedPaid {
 			if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `INSERT INTO invoice_autopay_sync (invoice_id, sent, seq, created_at, updated_at)
-SELECT $1, false, 1, $3, $3 WHERE EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND id <> $2 AND status = 'scheduled')
+SELECT $1, false, 1, $3, $3 WHERE EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND id <> $2 AND (status = 'scheduled' OR status = 'failed' AND NOT processor_settled))
  OR EXISTS (SELECT 1 FROM invoice_autopay_module_calls WHERE invoice_id = $1 AND status = 'waiting')
 ON CONFLICT (invoice_id) DO UPDATE SET seq = invoice_autopay_sync.seq + 1, version = nextval('invoice_autopay_sync_version'), updated_at = EXCLUDED.updated_at`,
 				string(row.InvoiceID), string(row.ID), s.now()); err != nil {
@@ -2253,7 +2253,10 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 		if err := t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), why); err != nil {
 			return err
 		}
-		return t.event(EventAutopayChargeChecked, AutopayChargeRecord, row.ID, row.MatterID, "Autopay charge of "+dollars(row.AmountCents)+" checked", false)
+		if err := t.event(EventAutopayChargeChecked, AutopayChargeRecord, row.ID, row.MatterID, "Autopay charge of "+dollars(row.AmountCents)+" checked", false); err != nil {
+			return err
+		}
+		return s.saveSentSync(t.ctx, row.InvoiceID)
 	})
 	if err != nil {
 		return InvoiceAutopay{}, err
@@ -2265,10 +2268,7 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 	}
 	// The invoice was sent before, so it may get a new schedule now. One that waits for
 	// the autopay's module gets its work saved, as a sent invoice, for the minute tick.
-	err = s.syncInvoice(ctx, c.InvoiceID, true)
-	if errors.Is(err, errAutopaySyncWaits) {
-		err = s.saveSentSync(ctx, c.InvoiceID)
-	}
+	err = s.runAutopaySync(ctx, c.InvoiceID)
 	if err != nil {
 		logPlan("autopay %s: invoice %s: %v", a.ID, c.InvoiceID, err)
 	}

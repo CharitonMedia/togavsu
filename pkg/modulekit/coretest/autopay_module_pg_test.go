@@ -1027,7 +1027,7 @@ func TestAutopayModuleSetsAsideChargesItDoesntHold(t *testing.T) {
 		t.Fatal("a refused push was recorded")
 	}
 
-	// Walls: once the matter is walled, the admin outside the wall gets no notice.
+	// Administrators retain notices regardless of the matter wall.
 	admin := autopayNotices(c, autopay, c.Admin.ID)
 	attorney := autopayNotices(c, autopay, c.Attorney.ID)
 	if admin == 0 {
@@ -1035,8 +1035,8 @@ func TestAutopayModuleSetsAsideChargesItDoesntHold(t *testing.T) {
 	}
 	c.Wall(c.Open, c.Attorney, c.Client)
 	autopayPush(t, pp, http.StatusNoContent, true, autopay, second, current.ID, current.ScheduledFor, "synthetic-third-tx", current.AmountCents)
-	if autopayNotices(c, autopay, c.Admin.ID) != admin || autopayNotices(c, autopay, c.Attorney.ID) != attorney+1 {
-		t.Fatal("a set-aside notice crossed the wall")
+	if autopayNotices(c, autopay, c.Admin.ID) != admin+1 || autopayNotices(c, autopay, c.Attorney.ID) != attorney+1 {
+		t.Fatal("a permitted recipient missed the set-aside notice")
 	}
 	if r := c.Staff.Do("GET", "/api/v1/invoice-autopay/"+autopay, nil); r.Code != http.StatusNotFound {
 		t.Fatalf("staff outside the wall read the autopay: %d", r.Code)

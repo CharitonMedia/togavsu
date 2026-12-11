@@ -1,5 +1,5 @@
 -- +goose Up
--- b3-pln-autopay range 2240-2259 (batch 3 PRD 5.7). Expand-only.
+-- b3-pln-autopay range 2360-2379 (batch 3 PRD 5.7). Expand-only.
 -- seq on invoice_autopay_sync restarts at 1 when a row is deleted and saved again, so a
 -- sync that read a row could delete a newer row saved after another sync finished the
 -- first one. version takes a new value from invoice_autopay_sync_version on every insert

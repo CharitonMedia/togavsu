@@ -2188,11 +2188,14 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 		err = s.write(ctx, actor, func(t *txn) error {
 			busy = false
 			row, err := s.autopayRow(t.ctx, id, true)
-			if err != nil || row.Status != AutopayActive {
+			if err != nil {
 				return err
 			}
 			if busy, err = s.stopBusy(t, id, handled); err != nil || busy {
 				return err
+			}
+			if row.Status != AutopayActive {
+				return nil
 			}
 			before := row
 			now := s.now()
@@ -2497,7 +2500,15 @@ func (s *Service) cancelRetriesNotWanted(ctx context.Context, id domain.ID) erro
 	waits := false
 	for _, c := range retrying {
 		reason := "Invoice " + inv.Number + " no longer owes the failed autopay charge"
-		if inv.Open() && inv.BalanceDueCents >= c.AmountCents {
+		collected, err := s.invoiceCollected(ctx, id, c.ID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if collected {
+			reason = "Another autopay charge for invoice " + inv.Number + " was already collected"
+		}
+		if !collected && inv.Open() && inv.BalanceDueCents >= c.AmountCents {
 			ap, err := s.autopayRow(ctx, c.AutopayID, false)
 			if err != nil {
 				errs = append(errs, err)

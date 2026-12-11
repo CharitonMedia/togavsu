@@ -1,5 +1,5 @@
 -- +goose Up
--- b3-pln-autopay range 2240-2259 (batch 3 PRD 5.8). Expand-only.
+-- b3-pln-autopay range 2360-2379 (batch 3 PRD 5.8). Expand-only.
 -- The one payment each processor transaction became. A processor (a payment module, or
 -- built-in LawPay) can report one transaction more than once: under two processor grants,
 -- as an autopay occurrence, or as a payment plan's installment. Every path that records a

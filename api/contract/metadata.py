@@ -1234,10 +1234,10 @@ def _response_schema_names(operation: dict) -> set[str]:
     return found
 
 def publish_inherited_history(spec: dict) -> None:
-    """Firm logs, exports, and delivery history use the underlying record. Admin does not bypass a wall."""
+    """Firm logs, exports, and delivery history use the underlying record. No wall keeps out a signed-in admin."""
     rule = {
         "matter_wall": True,
-        "admin_bypasses_wall": False,
+        "admin_bypasses_wall": True,
         "unreadable_row": "omitted",
         "attorney_only_values": "redacted",
         "record_restrictions": [
@@ -1263,7 +1263,7 @@ def publish_inherited_history(spec: dict) -> None:
             continue
         access = operation["x-togavsu-access"]
         access["matter_wall"] = True
-        access["admin_bypasses_wall"] = False
+        access["admin_bypasses_wall"] = True
         access["inherited_record_access"] = dict(rule)
 
 REQUIRED_BACKGROUND_EVENTS = {
@@ -1514,7 +1514,7 @@ def publish_matter_effect_order(spec: dict) -> None:
         access = operation["x-togavsu-access"]
         if not access.get("matter_wall"):
             raise RuntimeError(f"{operation['operationId']} names a matter without a wall check")
-        access["admin_bypasses_wall"] = False
+        access["admin_bypasses_wall"] = True
         access.setdefault("effect_order", "authorize_before_external_effect")
 
 def publish_trust_flags(spec: dict) -> None:

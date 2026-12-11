@@ -1,5 +1,5 @@
 -- +goose Up
--- b3-pln-autopay range 2240-2259 (batch 3 PRD 5.8). Expand-only.
+-- b3-pln-autopay range 2360-2379 (batch 3 PRD 5.8). Expand-only.
 -- The one payment each processor initialization (a processor's grant) recorded. A grant
 -- records one payment: its own, under the payment id it reserved, or an autopay trust
 -- deposit already recorded for the same processor transaction, which it reuses. The
@@ -9,7 +9,7 @@
 -- id). The core answers either failure as a conflict. invoice_autopay_charges gets the same
 -- rule: a payment is the deposit of at most one autopay charge. The billing record of the
 -- initialization holds a JSON body, so the constraint lives in this table instead.
--- 2240-2248 ship together, so no database holds a grant payment or two charges with one
+-- 2360-2368 ship together, so no database holds a grant payment or two charges with one
 -- payment from before this migration, and nothing here reads a table outside the
 -- autopay block. No column holds a card number, bank account number, token or key.
 CREATE TABLE invoice_autopay_grant_payments (

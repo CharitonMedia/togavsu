@@ -234,8 +234,8 @@ func TestProcessorGrantAndPlanOneTransaction(t *testing.T) {
 }
 
 // TestProcessorTransactionPostedBeforeClaims: a database upgraded from before the
-// transaction claims (migration 2251) holds a payment for a processor transaction and no
-// claim row for it, as if 2253 had not filled one. The same transaction reported later,
+// transaction claims (migration 2371) holds a payment for a processor transaction and no
+// claim row for it, as if 2373 had not filled one. The same transaction reported later,
 // under a grant or as a module plan's payment, is refused with 409 and records nothing:
 // one payment and no second trust deposit.
 func TestProcessorTransactionPostedBeforeClaims(t *testing.T) {

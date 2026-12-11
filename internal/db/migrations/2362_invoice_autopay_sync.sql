@@ -1,5 +1,5 @@
 -- +goose Up
--- b3-pln-autopay range 2240-2259 (batch 3 PRD 5.7). Expand-only.
+-- b3-pln-autopay range 2360-2379 (batch 3 PRD 5.7). Expand-only.
 -- The autopay work a billing write leaves: each invoice it changed that has a scheduled
 -- charge, a call that got no answer, or (on a send) an active autopay on its matter. The
 -- row is saved in the same transaction as the invoice change and deleted once the

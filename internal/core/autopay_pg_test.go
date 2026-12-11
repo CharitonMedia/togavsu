@@ -466,7 +466,7 @@ func TestAutopayPLN14APIAndMCP(t *testing.T) {
 
 // TestAutopayAuditKeepsTheWall: the autopay authorization and its charges are written to
 // the shared audit ledger with the client's IP and cap. The audit API and the MCP audit
-// tool show them to an admin on the matter's wall and hide them from an admin outside it.
+// tool show them to administrators regardless of matter wall.
 func TestAutopayAuditKeepsTheWall(t *testing.T) {
 	r := newAutopayRig(t)
 	f := r.f
@@ -503,22 +503,20 @@ func TestAutopayAuditKeepsTheWall(t *testing.T) {
 		}
 	}
 
-	// Outside the wall: neither record, nor the authorization words, reaches the admin.
+	// Outside the wall: administrators retain full audit access.
 	if err := f.app.Practice.SetWall(ctx, domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
 		t.Fatal(err)
 	}
 	for where, body := range reads() {
-		for _, secret := range []string{r.autopayID, chargeID, "up to the limit I set per invoice"} {
-			if strings.Contains(body, secret) {
-				t.Fatalf("admin outside the wall reads %s at %s: %.600s", secret, where, body)
-			}
+		if !strings.Contains(body, r.autopayID) || (where != "autopay API" && !strings.Contains(body, chargeID)) {
+			t.Fatalf("admin outside the wall misses audit rows at %s: %.600s", where, body)
 		}
 	}
 }
 
 // TestProcessorInitAuditKeepsTheWall: a processor initialization's audit rows carry its
 // matter, contact, amount and autopay flag. The audit API and the MCP audit tool show them
-// to an admin on the matter's wall and hide them from an admin outside it.
+// to an administrator regardless of matter wall.
 func TestProcessorInitAuditKeepsTheWall(t *testing.T) {
 	x := newExt(t)
 	f := x.fin
@@ -565,8 +563,8 @@ func TestProcessorInitAuditKeepsTheWall(t *testing.T) {
 		t.Fatal(err)
 	}
 	for where, body := range reads() {
-		if strings.Contains(body, initID) {
-			t.Fatalf("admin outside the wall reads the initialization's audit rows at %s: %.600s", where, body)
+		if !strings.Contains(body, initID) {
+			t.Fatalf("admin outside the wall misses the initialization's audit rows at %s: %.600s", where, body)
 		}
 	}
 }

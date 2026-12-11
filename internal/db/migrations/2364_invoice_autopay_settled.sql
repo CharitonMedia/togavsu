@@ -1,5 +1,5 @@
 -- +goose Up
--- b3-pln-autopay range 2240-2259 (batch 3 PRD 5.7). Expand-only.
+-- b3-pln-autopay range 2360-2379 (batch 3 PRD 5.7). Expand-only.
 -- A failed LawPay autopay charge is read until LawPay settles it: LawPay may retry it by
 -- itself and collect, however long after its date. processor_settled is set once LawPay
 -- reads it as finished with no further attempts (its occurrence ignored, or the scheduled

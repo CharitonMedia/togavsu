@@ -103,8 +103,8 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
 <button type="button" hx-get="/billing/ui/time/{{.ID}}/row" hx-target="closest tr" hx-swap="outerHTML">Cancel</button></form></td>
 </tr>{{end}}
 
-{{define "log_fields"}}
-<label class="wide">Matter {{.Matters.Pickable.Field "matter_id" "log-matter" "Select matter" true (print .Log.MatterID)}}</label>
+{{define "log_fields"}}{{$matterID := "log-matter"}}{{if and (ne .Path "/billing/time") (ne .Path "/billing/time/log")}}{{$matterID = "popout-log-matter"}}{{end}}
+<label class="wide">Matter {{.Matters.Pickable.Field "matter_id" $matterID "Select matter" true (print .Log.MatterID)}}</label>
 <label>Logged for <select name="user_id">{{range .Log.Users}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
 <label>Date <input type="date" name="worked_on" value="{{.Log.Date}}" required></label>
 <label>Duration (hours) <input type="number" name="hours" min="0.01" max="24" step="any" value="{{.Log.Hours}}" placeholder="1.5" required><span class="field-hint">{{.Log.Hint}}</span></label>

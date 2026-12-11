@@ -150,7 +150,7 @@ NOTIFICATION_RECIPIENT = {
     "admin_sees_others": False,
     "inherits": "source_record",
     "matter_wall": True,
-    "admin_bypasses_wall": False,
+    "admin_bypasses_wall": True,
     "attorney_only": "redacted",
 }
 TOKEN_OWNERSHIP = {
@@ -1309,6 +1309,32 @@ def _practice(api: Contract) -> None:
     )
     api.add(
         "get",
+        "/api/v1/matters/lookup",
+        operation_id="lookupMatters",
+        summary="Find matters to pick",
+        description=(
+            "The matters the caller can read whose number, name or client's name holds q, or whose number or "
+            "matter_id is q, case aside: what the matter pickers search as you type. Walls and roles apply as for "
+            "listMatter. With pickable=true, closed, archived and conflict no-go matters are left out, as forms "
+            "that create or assign leave them out. A matter whose number or matter_id is the whole of q comes "
+            "first. The other hits come in the matter pickers' list order: every status but closed first, with "
+            "prospect, open and on_hold ranked together, then closed; within each group, newest opened_on first. "
+            "So a newer prospect or on_hold matter comes ahead of an older open one. Hits stop at "
+            "api.max_page_size; more is true when matches were left out. An empty q returns the first matters "
+            "in that order. A client gets no lookup."
+        ),
+        tag="Matters",
+        features=["matters"],
+        roles=STAFF,
+        scopes=["matters:read"],
+        query=["q", "pickable"],
+        response="MatterLookupResult",
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "validation"],
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
         "/api/v1/matters/{matter_id}/close-preview",
         operation_id="previewMatterClose",
         summary="Preview matter close warnings",
@@ -1427,9 +1453,10 @@ def _practice(api: Contract) -> None:
         summary="Replace a matter wall",
         description=(
             "Replaces the wall's member list. The caller must first pass the current wall, the same check as "
-            "reading it. An admin off the wall, or a module acting for one, gets not_found; the wall stays as it "
-            "was and matter.wall_changed isn't emitted. An open matter with no wall can get its first one. A "
-            "caller on the wall can replace the list or clear it."
+            "reading it. No wall keeps out a signed-in admin, so any admin, on the wall or not, or a module acting "
+            "for one, can replace the list or clear it. A caller who doesn't pass the wall gets not_found; the "
+            "wall stays as it was and matter.wall_changed isn't emitted. An open matter with no wall can get its "
+            "first one."
         ),
         tag="Matters",
         features=["matter-walls"],
@@ -1440,7 +1467,7 @@ def _practice(api: Contract) -> None:
         events=["matter.wall_changed"],
         extra_access={
             **WALL,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "authorize_before": "any_mutation",
             "on_denial": "no_mutation_no_event",
             "open_matter": "may_create_wall",
@@ -2071,7 +2098,7 @@ def _billing(api: Contract) -> None:
             "matter bills its fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. A "
             "date range does not require matter_id or matter_ids, and from_date must be on or before to_date. A "
             "date range drafts only the matters this caller may bill, one matter at a time. A walled matter is "
-            "left out for anyone off its wall, admins included. Naming a matter the caller can't see returns "
+            "left out for anyone off its wall except an admin. Naming a matter the caller can't see returns "
             "not_found and drafts nothing. No selector, two selectors, or a reversed range returns validation and "
             "drafts nothing."
         ),
@@ -2186,7 +2213,7 @@ def _billing(api: Contract) -> None:
         },
         extra_access={
             **WALL,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "batch_authorization": "all_or_nothing",
             "reconciliation": "exact_cents",
             "idempotency": "same_body_replays",
@@ -4156,13 +4183,14 @@ def _files(api: Contract) -> None:
     storage_move["description"] = (
         storage_move["description"].rstrip()
         + " scope matter needs matter_id, and the caller must be on that matter's wall before any byte is "
-          "copied; an admin off the wall gets not_found and the move doesn't start. scope all copies the whole "
+          "copied, unless the caller is an admin, whom no wall keeps out; anyone else off the wall gets "
+          "not_found and the move doesn't start. scope all copies the whole "
           "firm."
     )
     storage_move["x-togavsu-access"].update(
         {
             "matter_wall": True,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "authorize_before": "external_effect",
             "external_effects": ["byte_copy"],
             "matter_id": "required_when_scope_matter",
@@ -4176,12 +4204,12 @@ def _files(api: Contract) -> None:
         summary="Confirm a storage move",
         description=(
             "Deletes the old copies only after the move has checked every SHA-256 and an admin confirms. A "
-            "matter-scoped move checks the wall again first; an admin off the wall gets not_found and nothing is "
-            "deleted."
+            "matter-scoped move checks the wall again first; no wall keeps out a signed-in admin, and anyone "
+            "else off the wall gets not_found and nothing is deleted."
         ),
         extra_access={
             "matter_wall": True,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "authorize_before": "external_effect",
             "external_effects": ["byte_delete"],
             "off_wall": "not_found",
@@ -4577,7 +4605,7 @@ def _shell(api: Contract) -> None:
         description=(
             "Admin flag, firm short name and label, installed modules, badge counts, and the entries this user's "
             "role can see. Each badge counts only records the viewer can read: a walled matter drops out before "
-            "the count, for an admin off the wall too, and attorney-only records drop out for a role that can't "
+            "the count for anyone off the wall but an admin, and attorney-only records drop out for a role that can't "
             "read them. Hiding an entry here is display only; each route still runs its own access check."
         ),
         tag="Shell",
@@ -4588,7 +4616,7 @@ def _shell(api: Contract) -> None:
         writes=False,
         extra_access={
             "matter_wall": True,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "access_inherits": "underlying_record",
             "badge_counts": {
                 "source": "viewer_authorized_records",
@@ -5092,8 +5120,8 @@ def _shell(api: Contract) -> None:
         description=(
             "Recent signed deliveries and their retry state, newest first. Admin only. Retries run on "
             "api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A delivery "
-            "about a matter the admin is walled from is left out, and so is a core event the module can't read "
-            "now."
+            "about a matter the admin can't read is left out; no wall keeps an admin out, so that is a matter "
+            "that no longer exists. A core event the module can't read now is left out too."
         ),
         tag="Shell",
         features=["webhooks"],
@@ -5239,7 +5267,7 @@ def _admin(api: Contract) -> None:
             "A module with ai:use asks the core to call a model, and the provider key stays in the core. If the "
             "primary model fails and a secondary is set, the core tries the secondary, and the log lists both "
             "attempts. With matter_id set, the caller must be on that matter's wall before any provider call or "
-            "log row. A caller off the wall, admins included, gets not_found, the provider isn't called, and "
+            "log row. A caller off the wall, unless an admin, gets not_found, the provider isn't called, and "
             "nothing is logged. HTTP and MCP run the same check."
         ),
         tag="AI",
@@ -5252,7 +5280,7 @@ def _admin(api: Contract) -> None:
         events=["ai.call_completed"],
         extra_access={
             "matter_wall": True,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "matter_id": "optional",
             "authorize_before": "external_effect",
             "external_effects": ["provider_invocation", "log_write"],
@@ -5266,7 +5294,7 @@ def _admin(api: Contract) -> None:
         summary="AI call log",
         description=(
             "Task, provider, model, tokens, fallback, and the user or module that asked, newest first. "
-            "A call on a matter the admin is walled off from is omitted."
+            "No wall keeps out a signed-in admin, so every call is listed."
         ),
         tag="AI",
         features=["ai"],
@@ -5376,7 +5404,7 @@ def _admin(api: Contract) -> None:
         extra_access={
             "module_delegation": "service_principal",
             "matter_wall": True,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "client": "deny",
         },
     )
@@ -6868,6 +6896,13 @@ def _payment_plans(api: Contract) -> None:
             },
         },
     }
+    plan_notice = {
+        "type": "object",
+        "additionalProperties": False,
+        "description": "What a module's own token, with no viewer, reads of a plan.",
+        "required": ["id", "matter_id", "payer_contact_id", "status"],
+        "properties": {k: plan["properties"][k] for k in ("id", "matter_id", "payer_contact_id", "status")},
+    }
     plan_list = obj({"data": {"type": "array", "items": plan}, "page": {"$ref": "#/components/schemas/Page"}}, ["data", "page"])
     occurrence = obj(
         {
@@ -6945,8 +6980,14 @@ def _payment_plans(api: Contract) -> None:
     )
     api.add(
         "get", "/api/v1/payment-plans/{plan_id}", operation_id="getPaymentPlan", summary="Read a payment plan",
-        description="One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay." + rules,
-        tag="Billing", features=["payment-plans"], roles=ANY, scopes=["payments:read"], response_schema=plan, extra_access=access,
+        description=(
+            "One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay. "
+            "A module with a viewer reads what the viewer may. A module with its own token and payments:read gets only the plan's id, matter, payer "
+            "and status, enough to word a plan notice: no amounts, dates, invoices, authorization record or LawPay ids. Its own token sits outside "
+            "every wall, so a plan on a walled matter answers 404 not_found." + rules
+        ),
+        tag="Billing", features=["payment-plans"], roles=ANY, scopes=["payments:read"], response_schema={"oneOf": [plan, plan_notice]},
+        extra_access={**access, "module_delegation": "delegated_viewer_or_service_principal"},
     )
     api.add(
         "patch", "/api/v1/payment-plans/{plan_id}", operation_id="updatePaymentPlan", summary="Change an offered payment plan",

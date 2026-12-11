@@ -43,6 +43,13 @@ func openCoreDB(t *testing.T) *sql.DB {
 
 func openPostgres(t *testing.T, searchPath string) *sql.DB {
 	t.Helper()
+	return openPostgresKey(t, t.Name(), searchPath)
+}
+
+// openPostgresKey is openPostgres for a fresh database named from key, so one test can
+// hold several.
+func openPostgresKey(t *testing.T, key, searchPath string) *sql.DB {
+	t.Helper()
 	admin, err := OpenPostgres(testAdminDSN, "")
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +58,7 @@ func openPostgres(t *testing.T, searchPath string) *sql.DB {
 	if err := admin.PingContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	name := dbName(t)
+	name := dbNameKey(key)
 	if _, err := admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +95,11 @@ func openPostgresNamed(t *testing.T, name, searchPath string) *sql.DB {
 
 func dbName(t *testing.T) string {
 	t.Helper()
-	sum := sha256.Sum256([]byte(t.Name()))
+	return dbNameKey(t.Name())
+}
+
+func dbNameKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
 	return "t" + hex.EncodeToString(sum[:8])
 }
 
@@ -270,16 +281,32 @@ func TestMovedMigrationIsNotRunTwice(t *testing.T) {
 		{Version: 3, Name: "0003_moved_once", SQL: table},
 		{Version: 4, Name: "0004_edited", SQL: "SELECT 1;\n"},
 	}
-	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: old}); err != nil {
+	renumbered := 0
+	count := func() { renumbered++ }
+	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: old, Renumbered: count}); err != nil {
 		t.Fatal(err)
+	}
+	if renumbered != 0 {
+		t.Fatal("a fresh install was reported as renumbered")
 	}
 	// The renumbered copy would fail if it ran again; the edited one must still run.
 	moved := []Migration{
 		{Version: 30, Name: "0030_moved_once", SQL: table},
 		{Version: 40, Name: "0040_edited", SQL: "CREATE TABLE moved_edited (id TEXT);\n"},
 	}
-	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: moved}); err != nil {
+	// Undoing the applied versions doesn't put the old number back, so the caller
+	// is told the ledger was renumbered.
+	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: moved, Renumbered: count}); err != nil {
 		t.Fatal(err)
+	}
+	if renumbered != 1 {
+		t.Fatalf("renumbered reported %d times", renumbered)
+	}
+	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: moved, Renumbered: count}); err != nil {
+		t.Fatal(err)
+	}
+	if renumbered != 1 {
+		t.Fatal("a run with nothing left to move was reported as renumbered")
 	}
 	var n int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE owner = 'mod_moved' AND version IN (30, 40)`).Scan(&n); err != nil || n != 2 {
@@ -459,7 +486,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2240: "b3-pln-autopay", 2241: "b3-pln-autopay", 2242: "b3-pln-autopay", 2243: "b3-pln-autopay", 2244: "b3-pln-autopay", 2245: "b3-pln-autopay", 2246: "b3-pln-autopay", 2247: "b3-pln-autopay", 2248: "b3-pln-autopay", 2249: "b3-pln-autopay", 2250: "b3-pln-autopay", 2251: "b3-pln-autopay", 2253: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2373: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -478,12 +505,12 @@ func TestRangesAndEmbedded(t *testing.T) {
 	}
 }
 
-// The autopay block (2240-2253) ships in internal/db/migrations, so a program or package
+// The autopay block (2360-2373) ships in internal/db/migrations, so a program or package
 // test that applies db.Embedded() alone, with no billing tables, gets every autopay table,
-// the attention codes 2243 and 2250 add, the one-autopay-per-source-payment index 2246 adds,
-// the event's deposit column 2247 adds, the grant payment table and one-charge-per-payment
-// index 2248 adds, the charge's autopay_changed column 2249 adds, and the
-// one-payment-per-processor-transaction table 2251 adds.
+// the attention codes 2363 and 2370 add, the one-autopay-per-source-payment index 2366 adds,
+// the event's deposit column 2367 adds, the grant payment table and one-charge-per-payment
+// index 2368 adds, the charge's autopay_changed column 2369 adds, and the
+// one-payment-per-processor-transaction table 2371 adds.
 func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
 	ctx := context.Background()
 	pool := openCoreDB(t)
@@ -502,7 +529,7 @@ func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
 		VALUES ('ap', 'm', 'c', 'u', 'src', 100, 'I authorize', now(), 'active', now(), now())`); err != nil {
 		t.Fatal(err)
 	}
-	// 2246: a source payment gives one autopay, stopped or not; rows with none are not limited.
+	// 2366: a source payment gives one autopay, stopped or not; rows with none are not limited.
 	const sourced = `INSERT INTO invoice_autopay (id, matter_id, contact_id, client_user_id, source_charge_id, source_payment_id, cap_cents, authorization_text, authorized_at, status, created_at, updated_at)
 		VALUES ($1, 'm', 'c', 'u', 'src', $2, 100, 'I authorize', now(), 'stopped', now(), now())`
 	for _, row := range [][2]string{{"ap-none", ""}, {"ap-paid", "pay"}} {
@@ -517,17 +544,17 @@ func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
 		VALUES ('ch', 'ap', 'inv', 'm', 'sch', 100, '2026-12-11', 'failed', 'transaction_conflict', now(), now())`); err != nil {
 		t.Fatal(err)
 	}
-	// 2250: a LawPay charge reported paid without a positive amount is flagged amount_unknown.
+	// 2370: a LawPay charge reported paid without a positive amount is flagged amount_unknown.
 	if _, err := pool.ExecContext(ctx, `INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, scheduled_for, status, attention, created_at, updated_at)
 		VALUES ('ch-amount', 'ap', 'inv-amount', 'm', 'sch-amount', 100, '2026-12-11', 'scheduled', 'amount_unknown', now(), now())`); err != nil {
 		t.Fatal(err)
 	}
-	// 2247: a set-aside event names the deposit it recorded; one that recorded none keeps it empty.
+	// 2367: a set-aside event names the deposit it recorded; one that recorded none keeps it empty.
 	if _, err := pool.ExecContext(ctx, `INSERT INTO invoice_autopay_module_events (module_id, event_id, event, charge_id, set_aside, received_at, deposit_transaction_id)
 		VALUES ('mod', 'ev', 'plan.occurrence_paid', 'ch', true, now(), 'tx')`); err != nil {
 		t.Fatal(err)
 	}
-	// 2248: a payment is the deposit of at most one charge; charges with none are not limited.
+	// 2368: a payment is the deposit of at most one charge; charges with none are not limited.
 	const paidCharge = `INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, scheduled_for, status, payment_id, created_at, updated_at)
 		VALUES ($1, 'ap', $1, 'm', $1, 100, '2026-12-11', 'paid', $2, now(), now())`
 	for _, row := range [][2]string{{"ch-none", ""}, {"ch-none-2", ""}, {"ch-paid", "pay"}} {
@@ -538,7 +565,7 @@ func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
 	if _, err := pool.ExecContext(ctx, paidCharge, "ch-again", "pay"); err == nil || !strings.Contains(err.Error(), "invoice_autopay_charges_payment") {
 		t.Fatalf("a second charge with one payment: %v", err)
 	}
-	// 2248: an initialization binds one payment, and a payment one initialization.
+	// 2368: an initialization binds one payment, and a payment one initialization.
 	const bound = `INSERT INTO invoice_autopay_grant_payments (initialization_id, payment_id, created_at) VALUES ($1, $2, now())`
 	if _, err := pool.ExecContext(ctx, bound, "init", "pay"); err != nil {
 		t.Fatal(err)
@@ -549,7 +576,7 @@ func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
 	if _, err := pool.ExecContext(ctx, bound, "init-2", "pay"); err == nil || !strings.Contains(err.Error(), "invoice_autopay_grant_payments_payment") {
 		t.Fatalf("a second initialization for one payment: %v", err)
 	}
-	// 2251: a processor transaction is one payment; the same transaction id from another
+	// 2371: a processor transaction is one payment; the same transaction id from another
 	// processor is another transaction.
 	const claimed = `INSERT INTO invoice_autopay_transaction_payments (processor, transaction_id, payment_id, created_at) VALUES ($1, $2, $3, now())`
 	for _, row := range [][3]string{{"mod", "tx", "pay"}, {"mod-2", "tx", "pay-2"}} {
@@ -560,7 +587,7 @@ func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
 	if _, err := pool.ExecContext(ctx, claimed, "mod", "tx", "pay-3"); err == nil || !strings.Contains(err.Error(), "invoice_autopay_transaction_payments_pkey") {
 		t.Fatalf("a second payment for one processor transaction: %v", err)
 	}
-	// 2249: a charge recorded after its autopay changed is marked; every other keeps false.
+	// 2369: a charge recorded after its autopay changed is marked; every other keeps false.
 	var changed bool
 	if err := pool.QueryRowContext(ctx, `SELECT autopay_changed FROM invoice_autopay_charges WHERE id = 'ch'`).Scan(&changed); err != nil || changed {
 		t.Fatal(changed, err)
@@ -576,8 +603,8 @@ func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
 }
 
 // TestAutopayTransactionBackfill: a database upgraded from before the processor
-// transaction claims (2251) holds payments, autopay deposits and paid autopay charges with
-// no claim rows. 2253 fills a claim for each transaction they recorded, trusting a deposit
+// transaction claims (2371) holds payments, autopay deposits and paid autopay charges with
+// no claim rows. 2373 fills a claim for each transaction they recorded, trusting a deposit
 // first, then a paid charge, then a payment (completed before any other, then the oldest),
 // keeps a claim already there, and gives none to a payment with no source or reference.
 func TestAutopayTransactionBackfill(t *testing.T) {
@@ -591,7 +618,7 @@ func TestAutopayTransactionBackfill(t *testing.T) {
 	sort.Slice(ms, func(i, j int) bool { return ms[i].Version < ms[j].Version })
 	var before []Migration
 	for _, m := range ms {
-		if m.Version <= 2251 {
+		if m.Version <= 2371 {
 			before = append(before, m)
 		}
 	}
@@ -665,7 +692,7 @@ func TestAutopayTransactionBackfill(t *testing.T) {
 	want := map[string]string{"mod/tx-plan": "pay-plan", "mod-2/tx-grant": "pay-grant", "mod/tx-dup": "pay-b-completed",
 		"mod/tx-dep": "pay-dep", "lawpay/tx-charge": "pay-charge", "mod/tx-claimed": "pay-first"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("claims after 2253:\n got %v\nwant %v", got, want)
+		t.Fatalf("claims after 2373:\n got %v\nwant %v", got, want)
 	}
 }
 
@@ -1004,7 +1031,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2240, 2241, 2242, 2243, 2244, 2245, 2246, 2247, 2248, 2249, 2250, 2251, 2253, 2280, 2290, 2291, 2300}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2373}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {
