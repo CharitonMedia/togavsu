@@ -876,6 +876,25 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 			if g.ChargeCalls != 0 {
 				t.Fatal("the tampered pay request charged")
 			}
+			// A deposit whose autopay can't be saved: the charge goes through, the autopay
+			// write is refused, and the failure is logged. The browser's user agent and
+			// referrer carry the typed numbers; the stored diagnostic keeps none of them.
+			failInit := see("response pay/init failed autopay", c.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": matter}))
+			failBody := maps.Clone(body)
+			failBody["session_token"] = str(t, failInit.json, "session_token")
+			allow := (&autopayRig{f: f}).refuseInserts(t, "invoice_autopay", "true")
+			refused := see("response pay failed autopay", c.do("POST", "/api/v1/portal/pay", failBody, append([]string{"Idempotency-Key", "pln13-pay-failed-autopay"}, browser...)...))
+			allow()
+			if refused.code != http.StatusOK || refused.json["autopay_id"] != nil {
+				t.Fatalf("pay with a refused autopay write %d %s", refused.code, refused.body)
+			}
+			if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'matter_id'=$1 AND body::jsonb->>'error_code'='PAY-AUTOPAY-SAVE'`, matter) != 1 {
+				t.Fatal("the refused autopay write was not logged as PAY-AUTOPAY-SAVE")
+			}
+			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'error_code'='PAY-AUTOPAY-SAVE'
+				AND coalesce(body::jsonb->>'user_agent', '') <> ''`); n != 0 {
+				t.Errorf("%d autopay save failures hold the browser's user agent", n)
+			}
 			res := see("response pay", c.do("POST", "/api/v1/portal/pay", body, "Idempotency-Key", "pln13-pay"))
 			if res.code != http.StatusOK {
 				t.Fatalf("pay %d %s", res.code, res.body)
