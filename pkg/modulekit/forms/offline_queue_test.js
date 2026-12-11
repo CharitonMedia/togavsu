@@ -80,8 +80,11 @@ function storageWithIndexedDB() {
 function browser(opaque, storage = sharedStorage()) {
   const listeners = {};
   const localStorage = {
+    get length() { return storage.values.size; },
+    key(index) { return Array.from(storage.values.keys())[index] ?? null; },
     getItem(key) { if (opaque) throw new Error("SecurityError"); return storage.values.get(key) ?? null; },
     setItem(key, value) { if (opaque) throw new Error("SecurityError"); storage.values.set(key, value); },
+    removeItem(key) { storage.values.delete(key); },
   };
   const on = (type, fn) => { listeners[type] = fn; };
   const window = { addEventListener: on, indexedDB: storage.indexedDB };
@@ -115,7 +118,13 @@ function browser(opaque, storage = sharedStorage()) {
       return this.failRequest(this.configureRequest(attrs, parameters, controls));
     },
     fetch(fn) { fetchImpl = fn; },
-    queue() { return JSON.parse(storage.values.get(api.key) || "[]"); },
+    queue() {
+      const items = JSON.parse(storage.values.get(api.key) || "[]");
+      for (const [key, value] of storage.values) {
+        if (key.startsWith(`togavsu-forms:entry:${JSON.stringify(api.key)}:`)) items.push(JSON.parse(value));
+      }
+      return items.sort((a, b) => a.at - b.at);
+    },
     seed(items) { storage.values.set(api.key, JSON.stringify(items)); },
   };
 }
@@ -314,7 +323,111 @@ async function overlappingTabs(storage) {
   assert.deepEqual(first.queue(), []);
 }
 
+async function retriesUncoveredFields() {
+  const b = browser(false);
+  const form = { "hx-post": "/save", "data-autosave-id": "response-a:screen-1" };
+  await b.failedAutosave(form, { __present: ["name", "masked"], name: "Old", masked: "edited" });
+  await b.failedAutosave(form, { __present: ["name", "masked"], name: "New" });
+
+  const saved = { name: "Original", masked: "original" };
+  let first = true;
+  b.fetch(async (url, { body }) => {
+    if (first) {
+      first = false;
+      return { ok: false };
+    }
+    const posted = new URLSearchParams(body);
+    for (const field of Object.keys(saved)) {
+      if (posted.has(field)) saved[field] = posted.get(field);
+    }
+    return { ok: true };
+  });
+  await b.api.flush();
+  assert.deepEqual(saved, { name: "New", masked: "original" });
+  await b.api.flush();
+  assert.deepEqual(saved, { name: "New", masked: "edited" });
+  assert.deepEqual(b.queue(), []);
+
+  const covered = browser(false);
+  await covered.failedAutosave(form, { name: "Old" });
+  await covered.failedAutosave(form, { name: "New", masked: "edited" });
+  covered.fetch(async (url, { body }) => ({ ok: body.includes("masked=edited") }));
+  await covered.api.flush();
+  assert.deepEqual(covered.queue(), [], "the successful superset covers the rejected save");
+
+  const repeating = browser(false);
+  const childFields = ["children", "children[0].name", "children[0].masked"];
+  await repeating.failedAutosave(form, {
+    __present: childFields, "children[0].__row": "one", "children[0].name": "Old", "children[0].masked": "edited",
+  });
+  await repeating.failedAutosave(form, {
+    __present: childFields, "children[0].__row": "one", "children[0].name": "New",
+  });
+  repeating.fetch(async (url, { body }) => ({ ok: !body.includes("masked=edited") }));
+  await repeating.api.flush();
+  assert.ok(repeating.queue().some(({ body }) => body.includes("masked=edited")), "the row marker leaves the masked edit pending");
+  repeating.fetch(async () => ({ ok: true }));
+  await repeating.api.flush();
+  assert.deepEqual(repeating.calls.slice(2), repeating.calls.slice(0, 2));
+  assert.deepEqual(repeating.queue(), []);
+}
+
+async function sharedFormTemplate() {
+  const b = browser(false);
+  const form = { "hx-post": "/save", "data-autosave": "1", id: "intake-screen" };
+  await b.failedAutosave(form, { response_id: "a", name: "Alex" });
+  await b.failedAutosave(form, { response_id: "b", name: "Bailey" });
+  await b.failedAutosave(form, { response_id: "a", name: "Avery" });
+  await b.failedAutosave(form, { record: "c", name: "Cameron" });
+  await b.failedAutosave(form, { record: "d", name: "Dana" });
+  await b.api.flush();
+  assert.deepEqual(b.calls, [
+    "response_id=b&name=Bailey&csrf=csrf", "response_id=a&name=Avery&csrf=csrf",
+    "record=c&name=Cameron&csrf=csrf", "record=d&name=Dana&csrf=csrf",
+  ]);
+}
+
+async function failedLockBackend() {
+  for (const indexedDB of [undefined, { open() {
+    const request = { error: new Error("IndexedDB unavailable") };
+    setImmediate(() => request.onerror());
+    return request;
+  } }]) {
+    const storage = { values: new Map(), indexedDB };
+    const b = browser(false, storage);
+    const otherTab = browser(false, storage);
+    const form = { "hx-post": "/save", "data-autosave-id": "response-a:screen-1" };
+    await Promise.all([
+      b.failedAutosave(form, { name: "Alex" }),
+      otherTab.failedAutosave(form, { masked: "edited" }),
+    ]);
+    const reloaded = browser(false, storage);
+    await reloaded.api.flush();
+    assert.deepEqual(reloaded.calls.sort(), ["masked=edited&csrf=csrf", "name=Alex&csrf=csrf"]);
+    assert.deepEqual(reloaded.queue(), []);
+  }
+
+  const storage = storageWithIndexedDB();
+  const open = storage.indexedDB.open;
+  let attempts = 0;
+  storage.indexedDB.open = (name) => {
+    if (attempts++ > 0) return open(name);
+    const request = {};
+    setImmediate(() => request.onblocked());
+    return request;
+  };
+  const recovering = browser(false, storage);
+  await recovering.api.enqueue("/save", "field=queued");
+  await recovering.api.flush();
+  assert.equal(attempts, 2, "a failed open is retried on the same page");
+  assert.deepEqual(recovering.calls, ["field=queued"]);
+  assert.deepEqual(recovering.queue(), []);
+}
+
 async function main() {
+  const review = await Promise.allSettled([retriesUncoveredFields(), sharedFormTemplate(), failedLockBackend()]);
+  const failures = review.filter((result) => result.status === "rejected");
+  if (failures.length) throw new AggregateError(failures.map((result) => result.reason));
   await checks(false);
   await checks(true);
   await overlappingTabs(sharedStorage());
@@ -340,10 +453,13 @@ async function main() {
     { url: "/save", body: "field=old", formId: ["response-c", "screen"], at: 3 },
     { url: "/other", body: "field=other", formId: ["response-c", "screen"], at: 4 },
     { url: "/save", body: "field=last", formId: ["response-c", "screen"], at: 5 },
+    { url: "/save", body: "response_id=d&field=first", formId: ["", "screen"], at: 6 },
+    { url: "/save", body: "response_id=e&field=second", formId: ["", "screen"], at: 7 },
   ]);
   await dupes.api.flush();
   assert.deepEqual(dupes.calls, [
     "response_id=a&field=first", "response_id=b&field=second", "field=other", "field=last",
+    "response_id=d&field=first", "response_id=e&field=second",
   ]);
   // JSON bodies can be partial patches, so each one stays queued and replays in order,
   // in new queues and in legacy ones.
@@ -358,6 +474,17 @@ async function main() {
   await partial.api.flush();
   assert.deepEqual(partial.calls,
     ['{"field":"name","value":"Avery"}', '{"field":"email","value":"a@example.com"}', "field=whole-2"]);
+  const jsonRetry = browser(false);
+  const olderPatch = '{"field":"name","value":"name=Old"}';
+  const newerPatch = '{"field":"name","value":"name=New"}';
+  await jsonRetry.api.enqueue("/save", olderPatch, { "CONTENT-TYPE": "application/json" }, "response-a");
+  await jsonRetry.api.enqueue("/save", newerPatch, { "CONTENT-TYPE": "application/json" }, "response-a");
+  jsonRetry.fetch(async (url, { body }) => ({ ok: body === newerPatch }));
+  await jsonRetry.api.flush();
+  jsonRetry.fetch(async () => ({ ok: true }));
+  await jsonRetry.api.flush();
+  assert.deepEqual(jsonRetry.calls, [olderPatch, newerPatch, olderPatch, newerPatch]);
+  assert.deepEqual(jsonRetry.queue(), []);
   const legacyJSON = browser(false);
   legacyJSON.seed([
     { url: "/save", body: "p1", headers: json, at: 1 },

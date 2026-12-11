@@ -631,17 +631,19 @@ How the pieces behave:
   `false`. The HTMX autosave handlers process forms marked with `data-autosave="1"`
   or `data-autosave-id`. `AutosaveHandlerForm` answers CORS for `Origin: null`.
 - A newer urlencoded autosave replaces an older queued copy when both have the
-  same URL, the same known form identity, and the same set of posted field names,
-  including names listed in `__present`. Set `AutosaveID` to a stable identifier
-  for the response and screen. The renderer writes it as `data-autosave-id`. Custom
-  forms can use that attribute or set `data-autosave="1"` and identify the response
-  with `data-response-id` and the form with `data-form-id` or its `id`.
-  Entries without an identity stay separate, and JSON patches stay separate.
-- Replay sends entries in queue order. When a whole-form save succeeds, it clears
-  earlier queued whole-form saves with the same URL and identity, even if the
-  field set changed. Tabs with the same queue key take turns replaying with Web
-  Locks or IndexedDB. When `localStorage` is blocked, the queue stays in the
-  current tab's memory.
+  same URL and response and screen identity, and the newer body covers the same
+  fields. Set `AutosaveID` to a stable value for the response and screen. The
+  renderer writes it as `data-autosave-id`. Custom forms can use that attribute
+  or set `data-autosave="1"` and use `data-response-id` or a posted `response_id`.
+  With a response ID, `data-form-id` or the DOM `id` can identify the screen.
+  A DOM `id` by itself leaves saves separate. JSON patches also stay separate.
+- Replay sends entries in queue order. A successful save clears earlier entries
+  for the same URL and identity only when it covers their fields. A presence
+  marker alone can leave a masked value unchanged. If an earlier edit still needs
+  to go through, the queue retries it and the newer save in order.
+- Web Locks or IndexedDB coordinate replay across tabs. If both are unavailable,
+  saves still go into separate `localStorage` entries, and replay can overlap
+  across tabs. If `localStorage` is blocked, saves stay in the current tab's memory.
 - Set `window.TOGAVSU_FORMS_QUEUE_KEY` before loading `OfflineQueueJS` to scope the
   queue by module or response. For example, use `intake:response:<response-id>` on
   every page that queues or replays saves for that response. The default is

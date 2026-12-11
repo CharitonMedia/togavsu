@@ -288,7 +288,11 @@ Kit helpers: `IssueStepToken`, `VerifyStepToken`, `IssueSignedPublicCSRF`, and `
 
 The HTMX renderer, `OfflineQueueJS`, `AutosaveHandler`, and `AutosaveHandlerForm` share one wire shape. The autosave form carries `data-autosave="1"` and one `hx-post` with `hx-include="this"` (debounced on change and input) plus CSRF (`csrf` or `X-CSRF-Token`). The HTMX autosave handlers process forms marked with `data-autosave="1"` or `data-autosave-id`. Offline replay posts the same urlencoded whole-form body with `X-Togavsu-Forms-Offline: 1`. On an opaque-origin page, the offline queue falls back to same-tab memory when `localStorage` throws, and `AutosaveHandler` answers CORS for `Origin: null`.
 
-A newer urlencoded entry replaces an older copy when both have the same URL, the same known form identity, and the same set of posted field names, including fields named by `__present`. Set `RenderOptions.AutosaveID` to a stable value for the response and screen. Entries without an identity and JSON patches stay separate. Replay sends saves in queue order, with one tab replaying a shared queue at a time. When a whole-form save succeeds, it clears earlier queued whole-form saves with the same URL and identity, even if the field set changed.
+Set `RenderOptions.AutosaveID` to a stable value for the response and screen. Custom forms can also identify the response with `data-response-id` or a posted `response_id` value. The queue uses `data-form-id` or the DOM `id` to distinguish screens when it uses a response ID. A DOM `id` by itself leaves saves separate. JSON patches also stay separate.
+
+A newer urlencoded entry can replace an older copy with the same URL, response and screen identity, and field set. A successful replay can clear an earlier entry when it covers every field in that entry. A `__present` marker alone can leave a masked value unchanged. If a newer save succeeds while an earlier edit still needs to go through, the queue retries both in order so the newer values are applied again after the earlier edit.
+
+Each new save gets a separate local storage entry. Web Locks or IndexedDB coordinate replay across tabs. If both are unavailable, saves still queue and replay can overlap across tabs. Later queue operations retry lock access.
 
 Set `window.TOGAVSU_FORMS_QUEUE_KEY` before loading `OfflineQueueJS` to scope storage by module or response. Use a stable key such as `intake:response:<response-id>` on every page that queues or replays saves for that response. The default key is `togavsu-forms-offline-queue`.
 
