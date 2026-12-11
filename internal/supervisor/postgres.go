@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -12,10 +13,10 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/ledgerseal"
-	"github.com/jackc/pgx/v5"
 )
 
 // DumpCommand streams a plain SQL dump. The database URL is passed to the
@@ -50,37 +51,80 @@ func dumpFrom(bin, databaseURL, snapshot string) func(context.Context, io.Writer
 	}
 }
 
-// SnapshotDumpCommand is Store.DumpSnapshot for pg_dump. It opens a read-only
-// repeatable-read transaction, exports its snapshot, and returns a dump that reads
-// from that snapshot. Exporting takes no table locks, so a paused module can't
-// stall it. release ends the transaction; the dump has to finish before then.
-func SnapshotDumpCommand(bin, databaseURL string) func(context.Context) (func(context.Context, io.Writer) error, func(), error) {
+// SnapshotDumpCommand is Store.DumpSnapshot for pg_dump. It holds a psql session
+// in a read-only repeatable-read transaction, exports its snapshot, and returns a
+// dump that reads from that snapshot. Exporting takes no table locks, so a paused
+// module can't stall it. release ends the session; the dump has to finish first.
+func SnapshotDumpCommand(psqlBin, dumpBin, databaseURL string) func(context.Context) (func(context.Context, io.Writer) error, func(), error) {
+	if psqlBin == "" {
+		psqlBin = "psql"
+	}
 	return func(ctx context.Context) (func(context.Context, io.Writer) error, func(), error) {
 		if databaseURL == "" {
 			return nil, nil, fmt.Errorf("DATABASE_URL: %w", ErrBadRequest)
 		}
-		conn, err := pgx.Connect(ctx, databaseURL)
+		cmd := exec.Command(psqlBin, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "--dbname", databaseURL)
+		stdin, err := cmd.StdinPipe()
 		if err != nil {
-			return nil, nil, errors.New(Scrub(err.Error()))
+			return nil, nil, err
 		}
-		release := func() { _ = conn.Close(context.Background()) }
-		tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		stdout, err := cmd.StdoutPipe()
 		if err != nil {
-			release()
-			return nil, nil, errors.New(Scrub(err.Error()))
+			return nil, nil, err
 		}
-		var id string
-		if err := tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&id); err != nil {
-			release()
-			return nil, nil, errors.New(Scrub(err.Error()))
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			return nil, nil, fmt.Errorf("psql: %w", err)
 		}
-		end := func() {
-			_ = tx.Rollback(context.Background())
-			release()
+		var once sync.Once
+		release := func() {
+			once.Do(func() {
+				_ = stdin.Close()
+				_ = cmd.Wait()
+			})
 		}
-		return dumpFrom(bin, databaseURL, id), end, nil
+		if _, err := io.WriteString(stdin, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSELECT pg_export_snapshot();\n"); err != nil {
+			release()
+			return nil, nil, fmt.Errorf("psql: %w", err)
+		}
+		type line struct {
+			text string
+			err  error
+		}
+		got := make(chan line, 1)
+		go func() {
+			r := bufio.NewReader(stdout)
+			for {
+				text, err := r.ReadString('\n')
+				if t := strings.TrimSpace(text); snapshotID.MatchString(t) {
+					got <- line{text: t}
+					_, _ = io.Copy(io.Discard, r)
+					return
+				}
+				if err != nil {
+					got <- line{err: err}
+					return
+				}
+			}
+		}()
+		select {
+		case l := <-got:
+			if l.err != nil {
+				release()
+				return nil, nil, fmt.Errorf("psql: snapshot not exported: %s", Scrub(stderr.String()))
+			}
+			return dumpFrom(dumpBin, databaseURL, l.text), release, nil
+		case <-ctx.Done():
+			_ = cmd.Process.Kill()
+			release()
+			return nil, nil, ctx.Err()
+		}
 	}
 }
+
+// snapshotID matches pg_export_snapshot's output, such as 00000003-0000001B-1.
+var snapshotID = regexp.MustCompile(`^[0-9A-F]+-[0-9A-F]+(-[0-9]+)?$`)
 
 // ApplyProductRestore is the callback cmd/supervisor ships. A database-only
 // archive is loaded into a clean database and swapped in one transaction.
