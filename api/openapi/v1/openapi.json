@@ -77356,7 +77356,7 @@
       "post": {
         "operationId": "markInvoiceAutopayChargeChecked",
         "summary": "Mark an autopay charge as checked",
-        "description": "Records that staff checked, with its payment module, a scheduled charge the module couldn't cancel (attention_code cancel_not_found or cancel_unknown), a schedule whose outcome was unknown (schedule_unknown, after which the invoice may be scheduled again) or a charge set aside (set_aside). A charge the module didn't know is marked cancelled; a charge whose fate the module couldn't tell stays scheduled and the invoice is compared with it again, so it may be cancelled and scheduled anew. The module's occurrence event for the charge, when one comes, is still recorded. A charge set aside (attention_code set_aside) keeps its status, and the money recorded for it stays a trust deposit; only the flag is cleared. A charge with nothing to check is returned unchanged. Clients can't call it. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "description": "Records that staff checked, with its payment module, a scheduled charge the module couldn't cancel (attention_code cancel_not_found or cancel_unknown), a schedule whose outcome was unknown (schedule_unknown) or a charge set aside (set_aside). A schedule_unknown charge needs outcome, what the processor did, or the answer is 400 validation on field outcome: collected marks the charge paid, and autopay never schedules its invoice again, so a payment staff recorded by hand is never charged twice; not_charged lets the invoice be scheduled again. Other flags need no body. A charge the module didn't know is marked cancelled; a charge whose fate the module couldn't tell stays scheduled and the invoice is compared with it again, so it may be cancelled and scheduled anew. The module's occurrence event for the charge, when one comes, is still recorded. A charge set aside (attention_code set_aside) keeps its status, and the money recorded for it stays a trust deposit; only the flag is cleared. A charge with nothing to check is returned unchanged. Clients can't call it. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
         "tags": [
           "Billing"
         ],
@@ -77467,6 +77467,10 @@
               "Authorization",
               "Host"
             ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
             "result": {
               "encoding": "json",
               "media_type": "application/json"
@@ -77475,7 +77479,8 @@
               "path",
               "query",
               "idempotency_key",
-              "context_token"
+              "context_token",
+              "body"
             ]
           }
         },
@@ -77486,7 +77491,17 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceAutopayChargeCheck"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/payment-plans": {
@@ -88604,7 +88619,7 @@
               "schedule_unknown",
               "set_aside"
             ],
-            "description": "Set while staff need to check the charge with its payment module: the module didn't know it when asked to cancel it, or couldn't say whether it ran (nothing more is scheduled for the invoice until staff mark it checked), or a schedule the processor got no clear answer for may be held there (a cancelled row; nothing is scheduled for the invoice until staff mark it checked), or the module reported it paid or failed while Togavsu didn't hold it as scheduled for the autopay, so the event was set aside: any money is a trust deposit on the matter, not applied to the invoice."
+            "description": "Set while staff need to check the charge with its payment module: the module didn't know it when asked to cancel it, or couldn't say whether it ran (nothing more is scheduled for the invoice until staff mark it checked), or a schedule the processor got no clear answer for may be held there (a cancelled row; nothing is scheduled for the invoice until staff mark it checked, and nothing after that unless they report the processor confirmed it won't run), or the module reported it paid or failed while Togavsu didn't hold it as scheduled for the autopay, so the event was set aside: any money is a trust deposit on the matter, not applied to the invoice."
           },
           "attention": {
             "type": "string",
@@ -88667,6 +88682,21 @@
           "updated_at"
         ],
         "description": "One invoice charge made from an autopay. Togavsu never asks for a failed charge again; a retry the processor makes by itself that collects is recorded once as paid."
+      },
+      "InvoiceAutopayChargeCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "collected",
+              "not_charged"
+            ],
+            "description": "Required when the charge's attention_code is schedule_unknown, and ignored otherwise: what the processor did with the schedule whose outcome was unknown. collected: it charged it; the charge is marked paid and autopay never schedules the invoice again, so staff apply the payment they recorded by hand. not_charged: it confirmed the charge won't run, so the invoice may be scheduled again."
+          }
+        },
+        "description": "What staff found when they checked an autopay charge flagged for them. The body may be empty for any flag other than schedule_unknown."
       },
       "InvoiceAutopay": {
         "type": "object",

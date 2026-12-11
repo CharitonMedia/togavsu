@@ -470,7 +470,8 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 	}
 	if ap != nil && cur == nil {
 		// A new schedule needs autopay still offered and its processor reachable, and never
-		// repeats a charge that was already paid or failed for this invoice.
+		// repeats a charge that was already paid or failed for this invoice. A schedule_unknown
+		// hold staff marked collected counts as paid here.
 		done, err := s.queryCharges(ctx, `WHERE invoice_id = $1 AND status IN ('paid', 'failed')`, id)
 		if err != nil {
 			return err
@@ -1562,7 +1563,7 @@ func (s *Service) scheduleUnknownEmail(ctx context.Context, ap InvoiceAutopay, i
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), "Check LawPay for the autopay of invoice "+inv.Number, fmt.Sprintf(
-		"Togavsu asked LawPay to schedule the autopay charge of %s for invoice %s on %s %s, set for %s, but couldn't get a clear answer before that date. LawPay may run that charge without Togavsu recording it, and Togavsu won't ask again. The invoice gets no new autopay charge until you check. Check the scheduled charges in LawPay, record any payment it made by hand, then mark the charge as checked in Togavsu under Money > Payments > Invoice autopay.",
+		"Togavsu asked LawPay to schedule the autopay charge of %s for invoice %s on %s %s, set for %s, but couldn't get a clear answer before that date. LawPay may run that charge without Togavsu recording it, and Togavsu won't ask again. The invoice gets no new autopay charge until you check. Check the scheduled charges in LawPay and record any payment it made by hand. Then mark the charge as checked in Togavsu under Money > Payments > Invoice autopay and choose the answer that matches: LawPay collected the charge, or LawPay confirmed it won't run. Only the second lets autopay schedule the invoice again, so a payment you recorded by hand is never charged twice.",
 		dollars(call.AmountCents), inv.Number, m.Number, m.Name, call.ScheduledFor))
 }
 

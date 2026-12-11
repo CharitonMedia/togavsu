@@ -40,7 +40,8 @@ const (
 	attentionSetAside = "set_aside"
 	// attentionScheduleUnknown: a schedule call's outcome is unknown, so the processor may
 	// hold a charge Togavsu never recorded (holdUnknownIn). The invoice gets no new
-	// schedule until staff mark it checked.
+	// schedule until staff mark it checked with the processor's outcome, and none after
+	// that unless the processor confirmed the charge won't run.
 	attentionScheduleUnknown = "schedule_unknown"
 	// attentionMismatch: the module reported an occurrence for a charge the core holds, but
 	// with an amount or due date other than the stored schedule's, so it didn't count as
@@ -262,9 +263,9 @@ func errAutopayUnreachable(name string) error {
 func (s *Service) chargeAttention(ctx context.Context, c AutopayCharge) string {
 	if c.AttentionCode == attentionScheduleUnknown {
 		if processorOf(c.Processor) == BuiltinLawPay {
-			return "Togavsu asked LawPay to schedule this charge but got no clear answer before its date, so LawPay may hold or have run it without Togavsu recording it. The invoice gets no new autopay charge until this is checked. Check the scheduled charges in LawPay, record any payment it made, then mark it as checked."
+			return "Togavsu asked LawPay to schedule this charge but got no clear answer before its date, so LawPay may hold or have run it without Togavsu recording it. The invoice gets no new autopay charge until this is checked. Check the scheduled charges in LawPay and record any payment it made. Then mark it as checked and choose what LawPay did: it collected the charge, or it confirmed the charge won't run. Only a charge that won't run lets autopay schedule the invoice again."
 		}
-		return "Togavsu asked the payment module to schedule this charge and got no answer before the autopay changed, so the module may hold or have run it. Togavsu records it if the module reports it. The invoice gets no new autopay charge until this is checked. Check it with the payment module, then mark it as checked."
+		return "Togavsu asked the payment module to schedule this charge and got no answer before the autopay changed, so the module may hold or have run it. Togavsu records it if the module reports it. The invoice gets no new autopay charge until this is checked. Check it with the payment module, then mark it as checked and choose what the module did: it collected the charge, or it confirmed the charge won't run. Only a charge that won't run lets autopay schedule the invoice again."
 	}
 	if c.AttentionCode == attentionSetAside {
 		return "The payment module reported this charge paid or failed, but Togavsu doesn't hold it as scheduled for this autopay. Togavsu recorded any money it charged as a trust deposit on the matter, once, and didn't apply it to the invoice. Check it with the payment module, then mark it as checked."
@@ -1181,8 +1182,8 @@ func (s *Service) unknownScheduleEmail(ctx context.Context, h heldSchedule) {
 	}
 	name := s.autopayProcessorName(ctx, c.Processor)
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), "Check "+name+" for the autopay of invoice "+inv.Number, fmt.Sprintf(
-		"Togavsu asked %s to schedule the autopay charge of %s for invoice %s on %s %s, set for %s, and got no answer before the autopay changed. %s may hold that charge or may have run it. Togavsu records it if %s reports it, and gives the invoice no new autopay charge until you check. Check the charge with %s, then mark it as checked in Togavsu under Money > Payments > Invoice autopay.",
-		name, dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, name, name, name))
+		"Togavsu asked %s to schedule the autopay charge of %s for invoice %s on %s %s, set for %s, and got no answer before the autopay changed. %s may hold that charge or may have run it. Togavsu records it if %s reports it, and gives the invoice no new autopay charge until you check. Check the charge with %s, then mark it as checked in Togavsu under Money > Payments > Invoice autopay and choose the answer that matches: %s collected the charge, or %s confirmed it won't run. Only the second lets autopay schedule the invoice again.",
+		name, dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, name, name, name, name, name))
 }
 
 // unheldCharge is a charge row, cancelled, for a scheduled charge the core never held.
@@ -1216,12 +1217,32 @@ func (s *Service) moduleCharge(ctx context.Context, module, scheduled string) (*
 	return first(s.queryCharges(ctx, `WHERE processor = $1 AND scheduled_id = $2`, module, scheduled))
 }
 
+// What staff found when they checked a schedule_unknown hold with its processor, the
+// outcome MarkAutopayChargeChecked needs for one.
+const (
+	// CheckedCollected: the processor collected the charge. The hold is marked paid, so
+	// autopay never schedules the invoice again; staff apply the money they recorded.
+	CheckedCollected = "collected"
+	// CheckedNotCharged: the processor confirmed the charge won't run, so the invoice may
+	// be scheduled again.
+	CheckedNotCharged = "not_charged"
+)
+
+// errCheckedOutcome is the plain refusal of a schedule_unknown check with no outcome.
+func errCheckedOutcome() error {
+	return domain.Invalid("outcome", "Say what the processor did with this charge: collected, if it charged it, or not_charged, if it confirmed the charge won't run.")
+}
+
 // MarkAutopayChargeChecked records that staff checked a scheduled module charge shown as
 // needing attention. A charge the module didn't know is marked cancelled; a charge whose
 // fate the module couldn't tell goes back to scheduled, and the invoice is compared with
 // it again. The module's occurrence event, when one comes, is still recorded. A charge set
 // aside keeps its status and its money stays where it was recorded; only the flag goes.
-func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Principal, autopay, charge domain.ID) (InvoiceAutopay, error) {
+// A schedule_unknown hold needs outcome, what the processor did: CheckedCollected marks
+// the hold paid, so autopay never schedules that invoice again and a payment staff
+// recorded by hand can't be charged a second time; CheckedNotCharged lets the invoice be
+// scheduled again. outcome is ignored for any other flag.
+func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Principal, autopay, charge domain.ID, outcome string) (InvoiceAutopay, error) {
 	if err := s.autopayReady(); err != nil {
 		return InvoiceAutopay{}, err
 	}
@@ -1244,6 +1265,12 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 	}
 	if c.AttentionCode == "" {
 		return s.GetAutopay(ctx, p, autopay)
+	}
+	if outcome != "" && outcome != CheckedCollected && outcome != CheckedNotCharged {
+		return InvoiceAutopay{}, errCheckedOutcome()
+	}
+	if c.AttentionCode == attentionScheduleUnknown && outcome == "" {
+		return InvoiceAutopay{}, errCheckedOutcome()
 	}
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	s.autopayMu.Lock()
@@ -1269,7 +1296,18 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 			why += "; the module reported this schedule ran, so it is marked cancelled and what it reported stays set aside"
 		}
 		if row.AttentionCode == attentionScheduleUnknown {
-			why = "Staff checked the processor for a schedule whose outcome was unknown; the invoice may be scheduled again"
+			switch outcome {
+			case CheckedCollected:
+				// The processor charged it, and staff record that money by hand. Marked paid,
+				// the hold keeps autopay from ever scheduling the invoice again (syncInvoice),
+				// so a deposit not yet applied to the invoice is never charged a second time.
+				row.Status = AutopayChargePaid
+				why = "Staff checked the processor for a schedule whose outcome was unknown: it collected the charge, so the charge is marked paid and autopay schedules nothing more for the invoice"
+			case CheckedNotCharged:
+				why = "Staff checked the processor for a schedule whose outcome was unknown: it confirmed the charge won't run, so the invoice may be scheduled again"
+			default:
+				return errCheckedOutcome()
+			}
 		}
 		row.AttentionCode, row.UpdatedAt = "", s.now()
 		if err := s.updateCharge(t.ctx, *row); err != nil {

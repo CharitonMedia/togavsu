@@ -561,8 +561,15 @@ func TestAutopayModuleCallsFollowTheirState(t *testing.T) {
 	if len(pp.ScheduledInvoices()) != 0 || autopayCharge(t, c, second, invoice) != nil {
 		t.Fatalf("the invoice was scheduled again while the old schedule's outcome was unknown: %+v", pp.ScheduledInvoices())
 	}
-	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+first+"/charges/"+unknown["id"].(string)+"/checked", nil)
-	if got := chargeOf(t, c, first, "unknown:"+old); got["attention_code"] != nil {
+	checked := "/api/v1/invoice-autopay/" + first + "/charges/" + unknown["id"].(string) + "/checked"
+	if r := c.Attorney.Do("POST", checked, nil); r.Code != http.StatusBadRequest || r.JSON["field"] != "outcome" {
+		t.Fatalf("a check without what the module did: %d %s", r.Code, r.Body)
+	}
+	if len(pp.ScheduledInvoices()) != 0 || chargeOf(t, c, first, "unknown:"+old)["attention_code"] != "schedule_unknown" {
+		t.Fatal("a refused check changed the hold")
+	}
+	c.Attorney.Must(http.StatusOK, "POST", checked, map[string]any{"outcome": "not_charged"})
+	if got := chargeOf(t, c, first, "unknown:"+old); got["attention_code"] != nil || got["status"] != "cancelled" {
 		t.Fatalf("the old schedule after the check: %v", got)
 	}
 	held := pp.ScheduledInvoices()
@@ -927,6 +934,43 @@ func TestAutopayModuleAbandonCommitsWithItsHold(t *testing.T) {
 	c.PollAutopay()
 	if len(pp.ScheduledInvoices()) != 0 || autopayCharge(t, c, second, invoice) != nil {
 		t.Fatalf("the invoice was scheduled again while the first call's outcome was unknown: %+v", pp.ScheduledInvoices())
+	}
+}
+
+// TestAutopayModuleScheduleUnknownCollected: staff find the module collected the charge
+// an abandoned schedule_invoice asked for, and mark the hold checked saying so. The hold
+// is marked paid, and the invoice is never scheduled again for the new autopay, not on
+// the timed retry and not when the invoice changes, so the money staff record by hand is
+// never charged a second time.
+func TestAutopayModuleScheduleUnknownCollected(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	first := moduleAutopay(t, c, pp, "synthetic-module-charge-6")
+	pp.SetUnavailable("schedule_invoice", true)
+	invoice, _ := sendModuleInvoice(t, c, 10)
+	calls := scheduleCalls(pp, "schedule_invoice")
+	if len(calls) == 0 || len(pp.ScheduledInvoices()) != 0 {
+		t.Fatalf("waiting schedule call: %+v", calls)
+	}
+	old := calls[0].RequestID
+	pp.SetUnavailable("schedule_invoice", false)
+	second := moduleAutopay(t, c, pp, "synthetic-module-charge-7")
+	unknown := chargeOf(t, c, first, "unknown:"+old)
+	if unknown["attention_code"] != "schedule_unknown" || len(pp.ScheduledInvoices()) != 0 {
+		t.Fatalf("the abandoned schedule: %v %+v", unknown, pp.ScheduledInvoices())
+	}
+	checked := "/api/v1/invoice-autopay/" + first + "/charges/" + unknown["id"].(string) + "/checked"
+	if r := c.Attorney.Do("POST", checked, map[string]any{}); r.Code != http.StatusBadRequest || r.JSON["field"] != "outcome" {
+		t.Fatalf("a check without what the module did: %d %s", r.Code, r.Body)
+	}
+	c.Attorney.Must(http.StatusOK, "POST", checked, map[string]any{"outcome": "collected"})
+	if got := chargeOf(t, c, first, "unknown:"+old); got["attention_code"] != nil || got["status"] != "paid" {
+		t.Fatalf("the hold after the check: %v", got)
+	}
+	c.PollAutopay()
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoices/"+invoice+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	c.PollAutopay()
+	if len(pp.ScheduledInvoices()) != 0 || autopayCharge(t, c, second, invoice) != nil {
+		t.Fatalf("the invoice was scheduled again after the module collected its charge: %+v", pp.ScheduledInvoices())
 	}
 }
 

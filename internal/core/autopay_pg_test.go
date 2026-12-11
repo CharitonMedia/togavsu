@@ -1108,14 +1108,13 @@ func TestAutopayLawPayCancelNeedsConfirmation(t *testing.T) {
 	}
 }
 
-// TestAutopayLawPayScheduleUnknownHoldsTheInvoice: a schedule call whose answer stayed
-// unclear until its date is answered outcome_unknown. LawPay may hold that charge, so the
-// invoice gets no new schedule, not from the timed read and not when the invoice changes,
-// until staff mark the unknown schedule checked; then it is scheduled again, once.
-func TestAutopayLawPayScheduleUnknownHoldsTheInvoice(t *testing.T) {
-	r := newAutopayRig(t)
+// lawPayScheduleUnknown leaves a LawPay schedule call unclear until its date, so it is
+// answered outcome_unknown and a schedule_unknown charge holds the invoice. It returns the
+// invoice and that charge, after checking the attorney was asked to check LawPay.
+func (r *autopayRig) lawPayScheduleUnknown(t *testing.T) (inv, unknown string) {
+	t.Helper()
 	r.g.Script("lost", "network")
-	inv, _ := r.invoice(t, r.matter, 25, 300_00)
+	inv, _ = r.invoice(t, r.matter, 25, 300_00)
 	if len(r.g.RecurringIDs()) != 1 || r.lawPayCalls(inv, "waiting") != 1 {
 		t.Fatalf("after a lost answer: LawPay holds %d, waiting calls %d", len(r.g.RecurringIDs()), r.lawPayCalls(inv, "waiting"))
 	}
@@ -1124,8 +1123,6 @@ func TestAutopayLawPayScheduleUnknownHoldsTheInvoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.poll(t)
-	sent := r.g.RecurringCalls["ScheduleFromCharge"]
-	var unknown string
 	if err := r.f.app.Pool.QueryRow(`SELECT id FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND attention='schedule_unknown' AND status='cancelled'`, inv).Scan(&unknown); err != nil {
 		t.Fatalf("no schedule_unknown charge: %v", err)
 	}
@@ -1136,20 +1133,78 @@ func TestAutopayLawPayScheduleUnknownHoldsTheInvoice(t *testing.T) {
 	if err := r.f.app.Pool.QueryRow(`SELECT number FROM core.invoices WHERE id=$1`, inv).Scan(&number); err != nil {
 		t.Fatal(err)
 	}
-	if !mailWith(r.f.smtp.to(attyEmail), "Check LawPay for the autopay of invoice "+number) {
-		t.Fatal("the attorney wasn't asked to check LawPay")
+	if !mailWith(r.f.smtp.to(attyEmail), "Check LawPay for the autopay of invoice "+number) ||
+		!mailWith(r.f.smtp.to(attyEmail), "LawPay collected the charge, or LawPay confirmed it won't run") {
+		t.Fatal("the attorney wasn't asked to check LawPay and choose what it did")
 	}
+	return inv, unknown
+}
+
+// TestAutopayLawPayScheduleUnknownHoldsTheInvoice: a schedule call whose answer stayed
+// unclear until its date is answered outcome_unknown. LawPay may hold that charge, so the
+// invoice gets no new schedule, not from the timed read and not when the invoice changes,
+// until staff mark the unknown schedule checked. Marking it checked without saying what
+// LawPay did is refused; once staff say LawPay confirmed the charge won't run, the invoice
+// is scheduled again, once.
+func TestAutopayLawPayScheduleUnknownHoldsTheInvoice(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, unknown := r.lawPayScheduleUnknown(t)
+	sent := r.g.RecurringCalls["ScheduleFromCharge"]
 	r.poll(t)
 	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
 	if r.g.RecurringCalls["ScheduleFromCharge"] != sent || len(r.g.RecurringIDs()) != 1 ||
 		r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled'`, inv) != 0 {
 		t.Fatalf("the invoice was scheduled again while LawPay may hold its charge: %v", r.g.RecurringCalls)
 	}
-	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+r.autopayID+"/charges/"+unknown+"/checked", nil)
-	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND attention=''`, unknown) != 1 ||
+	checked := "/api/v1/invoice-autopay/" + r.autopayID + "/charges/" + unknown + "/checked"
+	for _, body := range []any{nil, map[string]any{}, map[string]any{"outcome": "maybe"}} {
+		res := r.f.atty.do("POST", checked, body)
+		if res.code != http.StatusBadRequest || res.json["field"] != "outcome" || !strings.Contains(res.body, "not_charged") {
+			t.Fatalf("a check without what LawPay did: %d %s", res.code, res.body)
+		}
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND attention='schedule_unknown'`, unknown) != 1 || len(r.g.RecurringIDs()) != 1 {
+		t.Fatal("a refused check changed the hold")
+	}
+	r.f.atty.must(http.StatusOK, "POST", checked, map[string]any{"outcome": "not_charged"})
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND attention='' AND status='cancelled'`, unknown) != 1 ||
 		r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled' AND amount_cents=74900`, inv) != 1 ||
 		len(r.g.RecurringIDs()) != 2 {
 		t.Fatalf("after the check: LawPay holds %d", len(r.g.RecurringIDs()))
+	}
+}
+
+// TestAutopayLawPayScheduleUnknownCollected: staff find LawPay collected the charge whose
+// schedule answer was unknown, record the money by hand as a trust deposit, and mark the
+// hold checked from the autopay screen, choosing that LawPay collected it. The invoice
+// stays open until the deposit is applied, and autopay never schedules it again: not on
+// the timed read and not when the invoice changes, so it is never charged twice.
+func TestAutopayLawPayScheduleUnknownCollected(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, unknown := r.lawPayScheduleUnknown(t)
+	sent := r.g.RecurringCalls["ScheduleFromCharge"]
+	page := r.f.atty.must(http.StatusOK, "GET", "/billing/autopay/"+r.autopayID, nil)
+	if !strings.Contains(page.body, `value="collected"`) || !strings.Contains(page.body, `value="not_charged"`) {
+		t.Fatal("the autopay screen doesn't ask what LawPay did")
+	}
+	action := "/billing/autopay/" + r.autopayID + "/charges/" + unknown + "/checked"
+	fields := autopayFormFields(t, page.body, action)
+	fields.Del("outcome")
+	if res := r.f.atty.do("POST", action, fields); r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND attention='schedule_unknown'`, unknown) != 1 ||
+		!strings.Contains(res.body, "not marked as checked") {
+		t.Fatalf("the form without an answer: %d %s", res.code, res.body)
+	}
+	fields.Set("outcome", "collected")
+	r.f.atty.must(http.StatusOK, "POST", action, fields)
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND attention='' AND status='paid'`, unknown) != 1 {
+		t.Fatal("the hold wasn't marked paid")
+	}
+	r.poll(t)
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	r.poll(t)
+	if r.g.RecurringCalls["ScheduleFromCharge"] != sent || len(r.g.RecurringIDs()) != 1 ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled'`, inv) != 0 {
+		t.Fatalf("the invoice was scheduled again after LawPay collected its charge: %v", r.g.RecurringCalls)
 	}
 }
 
