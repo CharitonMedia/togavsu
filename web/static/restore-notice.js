@@ -430,8 +430,16 @@
     }
     return /^\/login(?:[?#]|$)/.test(u);
   }
+  // actionOf reads where a form posts from its markup: a control named "action"
+  // takes the form's own action property, as on Doc Tender's decision form.
+  function actionOf(f, by) {
+    var raw = by && by.hasAttribute && by.hasAttribute("formaction") ? by.getAttribute("formaction") : (f.getAttribute && f.getAttribute("action"));
+    var here = window.location.href;
+    if (!raw) return here;
+    try { return new URL(raw, document.baseURI || here).href; } catch (e) { return raw; }
+  }
   function send(f, by) {
-    var action = (by && by.hasAttribute && by.hasAttribute("formaction") ? by.formAction : f.action) || window.location.href;
+    var action = actionOf(f, by);
     var req;
     // The form stays guarded until Togavsu's answer is handled, so a second press
     // during a slow save sends nothing more.

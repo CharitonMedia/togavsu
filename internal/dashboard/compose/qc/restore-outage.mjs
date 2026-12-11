@@ -6,7 +6,8 @@
 //
 // A third case uploads a bank statement whose answer is the column mapping page: it
 // must open as its own page, so Back returns to the upload, and going to its address
-// again leads back to the upload.
+// again leads back to the upload. A fourth posts a form with a control named
+// "action" and checks where it goes.
 //
 // plan.json comes from TestRestoreOutageInBrowser: {base, cookies, phone, phone2,
 // admin_cookies, account, csv}. base
@@ -121,6 +122,21 @@ try {
   const kept = ap.url() === answered && (await mapping());
   const led = ap.url() === bank && (await ap.$(upload)) !== null;
   check(kept || led, "Forward shows the kept page or leads back to the upload form (" + ap.url() + ")");
+
+  // 4. A form with a control named "action", as on Doc Tender's decision form, still
+  // posts to its own address: in a browser that control takes the form's action.
+  await ap.goto(bank, { waitUntil: "networkidle0", timeout: 30000 });
+  const posted = new Promise((resolve) => ap.on("request", (rq) => { if (rq.method() === "POST") resolve(rq.url()); }));
+  await ap.evaluate(() => {
+    const f = document.createElement("form");
+    f.method = "post";
+    f.setAttribute("action", "/qc/decide");
+    f.innerHTML = '<input type="radio" name="action" value="keep" checked><button type="submit">Save decision</button>';
+    document.body.appendChild(f);
+    f.querySelector("button").click();
+  });
+  const to = await Promise.race([posted, sleep(15000).then(() => "")]);
+  check(to === plan.base + "/qc/decide", "a form with a control named action posts to its address (" + to + ")");
   await actx.close();
 } catch (e) {
   check(false, "step failed: " + e.message);

@@ -124,7 +124,7 @@ function load(opts) {
   }
   if (opts.respond) page.respond = opts.respond;
   vm.runInNewContext(src, {
-    window, document: doc, fetch, Date: FakeDate, console, FormData, URLSearchParams,
+    window, document: doc, fetch, Date: FakeDate, console, FormData, URLSearchParams, URL,
     setTimeout: (fn, ms) => addTimer(fn, ms, false), clearTimeout: clear,
     setInterval: (fn, ms) => addTimer(fn, ms, true), clearInterval: clear,
   });
@@ -738,6 +738,26 @@ test("a form's own 401 page shows; a 401 error asks to sign in", async () => {
   await ended.flush();
   assert.deepStrictEqual(ended.doc.written, []);
   assert.strictEqual(ended.overlay().getElementsByTagName("h2")[0].textContent, "Sign in to save");
+});
+
+test("a save posts to the form's action even when a control is named action", async () => {
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 204, headers: { "togavsu-location": "/doctender/items/7" } }
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post", action: "/doctender/items/7/decide" });
+  f.action = new Element(p.doc, "input"); // what a browser gives for <input name="action">
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  const posts = p.requests.filter((r) => isPost(r.init));
+  assert.deepStrictEqual(posts.map((r) => r.url), ["https://firm.example/doctender/items/7/decide"]);
+  const by = new Element(p.doc, "button");
+  by.form = f;
+  by.setAttribute("formaction", "../doctender/items/8/decide");
+  by.formAction = new Element(p.doc, "input");
+  p.doc.dispatch("submit", { target: f, submitter: by });
+  await p.flush();
+  assert.strictEqual(p.requests.filter((r) => isPost(r.init)).pop().url, "https://firm.example/doctender/items/8/decide");
 });
 
 test("a save Togavsu answers with a page shows that page", async () => {
