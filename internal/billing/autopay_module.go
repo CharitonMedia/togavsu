@@ -252,8 +252,12 @@ func (s *Service) autopayProcessorReady(ctx context.Context, processor string) b
 	return s.planModule(ctx, processor).Ready
 }
 
-// autopayCheckoutReady reports whether a client can start an autopay with processor on the
-// pay page: built-in LawPay, or a module that also provides start_autopay_payment.
+// autopayCheckoutReady reports whether the core opens processor's own page for the payment
+// an autopay starts from: built-in LawPay takes the card on the pay page itself, and a
+// module only while it also provides the optional start_autopay_payment. A module with
+// only the five base payment.plans.v1 operations still gets new autopay (autopayOffer):
+// the core opens no page for it, and the module takes the payment through its processor
+// authorization grant.
 func (s *Service) autopayCheckoutReady(ctx context.Context, processor string) bool {
 	processor = processorOf(processor)
 	if processor == BuiltinLawPay {

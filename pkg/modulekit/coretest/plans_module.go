@@ -17,14 +17,20 @@ import (
 // in place of built-in LawPay (batch 3 PRD 5.8).
 const PaymentPlansContract = "payment.plans.v1"
 
-// PlanProcessorManifest is the manifest tail a payment.plans.v1 provider declares: the
-// payment_processor destinations, the five operations and start_autopay_payment, each at /plans/<operation>.
-const PlanProcessorManifest = "payment_processor:\n  destinations:\n    - trust\n    - operating\nprovides:\n  - contract: payment.plans.v1\n    operations:\n" +
+// PlanProcessorBaseManifest is the manifest tail a payment.plans.v1 provider of the base
+// contract declares: the payment_processor destinations and the five operations, each at
+// /plans/<operation>, without the optional start_autopay_payment. Use it with a
+// PlanProcessor made WithoutCheckout.
+const PlanProcessorBaseManifest = "payment_processor:\n  destinations:\n    - trust\n    - operating\nprovides:\n  - contract: payment.plans.v1\n    operations:\n" +
 	"      - name: create_plan\n        path: /plans/create_plan\n" +
 	"      - name: update_method\n        path: /plans/update_method\n" +
 	"      - name: cancel_plan\n        path: /plans/cancel_plan\n" +
 	"      - name: schedule_invoice\n        path: /plans/schedule_invoice\n" +
-	"      - name: cancel_scheduled\n        path: /plans/cancel_scheduled\n" +
+	"      - name: cancel_scheduled\n        path: /plans/cancel_scheduled\n"
+
+// PlanProcessorManifest is the manifest tail a payment.plans.v1 provider declares: the
+// payment_processor destinations, the five operations and start_autopay_payment, each at /plans/<operation>.
+const PlanProcessorManifest = PlanProcessorBaseManifest +
 	"      - name: start_autopay_payment\n        path: /plans/start_autopay_payment\n"
 
 // PlanCall is one verified call the core made to the plan processor.
@@ -80,6 +86,9 @@ type PlanProcessor struct {
 	losing    map[string]bool
 	// beforeCheckout runs once, on the next start_autopay_payment, before it is answered.
 	beforeCheckout func(in map[string]any)
+	// noCheckout is a base contract provider's: it doesn't provide start_autopay_payment,
+	// so an autopay's first payment opens no page and Pay needs no session for it.
+	noCheckout bool
 }
 
 // ScheduledInvoice is one invoice charge the core scheduled with schedule_invoice.
@@ -96,6 +105,17 @@ type ScheduledInvoice struct {
 // before installing a module whose manifest ends with PlanProcessorManifest.
 func NewPlanProcessor(c *Core, module string) *PlanProcessor {
 	return &PlanProcessor{core: c, module: module, replies: map[string][]byte{}, plans: map[string]*fakePlan{}, grants: map[string]string{}, charges: map[string]string{}, down: map[string]bool{}, losing: map[string]bool{}}
+}
+
+// WithoutCheckout makes p a provider of the base payment.plans.v1 contract, the five
+// operations without start_autopay_payment (install it with PlanProcessorBaseManifest): it
+// refuses start_autopay_payment, and Pay records an autopay's first payment under the
+// processor grant alone, as for any module payment. It returns p.
+func (p *PlanProcessor) WithoutCheckout() *PlanProcessor {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.noCheckout = true
+	return p
 }
 
 // FailNext answers the next call of operation with the contract error code and changes
@@ -226,7 +246,10 @@ func (p *PlanProcessor) Handler(m Module) http.Handler {
 			return
 		}
 		op := r.Header.Get("X-Togavsu-Contract-Operation")
-		if err != nil || sender != "core" || r.Header.Get("X-Togavsu-Contract-Consumer") != "core" ||
+		p.mu.Lock()
+		base := p.noCheckout
+		p.mu.Unlock()
+		if err != nil || sender != "core" || (base && op == "start_autopay_payment") || r.Header.Get("X-Togavsu-Contract-Consumer") != "core" ||
 			r.Header.Get("X-Togavsu-Contract") != PaymentPlansContract || r.URL.Path != "/plans/"+op || r.Header.Get("X-Togavsu-Context-Token") != "" {
 			p.mu.Lock()
 			p.refused++
@@ -438,7 +461,8 @@ func (p *PlanProcessor) Grant(payment string) string {
 // takes the grant, and calls createPayment with the module's token, the grant, status
 // completed and charge as the reference_number. The module can then schedule invoices
 // from charge. With the autopay box ticked, the payer enters the card only on the page
-// start_autopay_payment opened for init, so that session must be open; Pay ends it.
+// start_autopay_payment opened for init, so that session must be open; Pay ends it. A
+// provider made WithoutCheckout opened no page and records the payment under the grant.
 func (p *PlanProcessor) Pay(init Resp, charge string) Resp {
 	p.core.T.Helper()
 	payment, _ := init.JSON["payment_id"].(string)
@@ -446,7 +470,10 @@ func (p *PlanProcessor) Pay(init Resp, charge string) Resp {
 	if grant == "" {
 		p.core.T.Fatalf("coretest: no processor grant delivered for payment %s", payment)
 	}
-	if init.JSON["autopay"] == true {
+	p.mu.Lock()
+	base := p.noCheckout
+	p.mu.Unlock()
+	if init.JSON["autopay"] == true && !base {
 		id, _ := init.JSON["id"].(string)
 		p.mu.Lock()
 		found := false
