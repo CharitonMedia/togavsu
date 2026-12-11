@@ -30,6 +30,7 @@ const moduleToolsSpec = `{
     "contextToken": {"type": "apiKey", "in": "header", "name": "X-Togavsu-Context-Token"},
     "signature": {"type": "apiKey", "in": "header", "name": "X-Togavsu-Signature"},
     "deviceGrant": {"type": "apiKey", "in": "header", "name": "X-Togavsu-Device-Grant"}},
+    "responses": {"Receipt": {"description": "The pinned note's receipt", "content": {"application/pdf": {}, "application/json": {"schema": {"type": "object"}}}}},
     "parameters": {"Limit": {"name": "limit", "in": "query", "description": "Most notes to return", "schema": {"type": "integer"}}},
     "schemas": {
       "Note": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "tags": {"type": "array", "items": {"$ref": "#/components/schemas/Tag"}}}},
@@ -42,13 +43,15 @@ const moduleToolsSpec = `{
         "parameters": [{"$ref": "#/components/parameters/Limit"}, {"name": "folder", "in": "query", "required": true, "schema": {"type": "string"}},
           {"name": "tag", "in": "query", "schema": {"type": "array", "items": {"$ref": "#/components/schemas/Tag"}}},
           {"name": "ids", "in": "query", "explode": false, "schema": {"type": "array", "items": {"type": "string"}}},
-          {"name": "filter", "in": "query", "style": "deepObject", "schema": {"type": "object"}}]},
+          {"name": "filter", "in": "query", "style": "deepObject", "schema": {"type": "object"}},
+          {"name": "where", "in": "query", "schema": {"type": "object"}}]},
       "post": {"operationId": "createNote", "summary": "Add a note",
         "parameters": [{"name": "Idempotency-Key", "in": "header", "schema": {"type": "string"}}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Note"}}}}}},
     "/api/notes/{id}/pin": {"post": {"operationId": "pinNote", "summary": "Pin a note",
       "parameters": [{"name": "id", "in": "path", "required": true}],
-      "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object"}}}}}},
+      "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object"}}}},
+      "responses": {"200": {"$ref": "#/components/responses/Receipt"}, "404": {"content": {"text/plain": {}}}}}},
     "/api/notes/import": {"post": {"operationId": "importNotes",
       "requestBody": {"content": {"multipart/form-data": {"schema": {"type": "object"}}}}}},
     "/events": {"post": {"operationId": "receiveEvent", "security": [{"signature": []}]}},
@@ -65,6 +68,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	type seen struct {
 		method, path, query, ctype, body, viewer, idem string
 		matter                                         any
+		accept                                         string
 	}
 	var mu sync.Mutex
 	var calls []seen
@@ -170,7 +174,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		viewer, _ := who["viewer_user_id"].(string)
 		mu.Lock()
-		calls = append(calls, seen{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Content-Type"), string(body), viewer, r.Header.Get("Idempotency-Key"), who["matter_id"]})
+		calls = append(calls, seen{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Content-Type"), string(body), viewer, r.Header.Get("Idempotency-Key"), who["matter_id"], r.Header.Get("Accept")})
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"viewer": viewer, "path": r.URL.Path, "big": json.Number("12345678901234567890")})
@@ -327,6 +331,37 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	sepCalls := count()
 	if bad := modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox", "ids": []any{"a,b", "c"}}}); bad.json["error"] == nil || count() != sepCalls {
 		t.Fatalf("an ids item holding a comma: %s, module calls %d to %d", bad.body, sepCalls, count())
+	}
+	// Two arguments that would send the same key (an exploded object's field and a
+	// parameter of that name) are refused before the module, which would read them
+	// as one value. One argument's repeated items still go.
+	clashCalls := count()
+	if bad := modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox", "where": map[string]any{"folder": "archive"}}}); bad.json["error"] == nil || !strings.Contains(bad.body, `folder and where would both send`) || count() != clashCalls {
+		t.Fatalf("where.folder beside folder: %s, module calls %d to %d", bad.body, clashCalls, count())
+	}
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox", "where": map[string]any{"color": "red"}}})); isErr {
+		t.Fatalf("where.color: %v", out)
+	}
+	if c := last(); c.query != "color=red&folder=inbox" || c.accept != "application/json" {
+		t.Fatalf("where.color reached the module as %q with Accept %q", c.query, c.accept)
+	}
+	// A call asks for the media types the operation's success responses declare,
+	// through a shared response too, so a module that answers with a PDF can.
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__pinNote", map[string]any{"path": map[string]any{"id": "n1"}})); isErr {
+		t.Fatalf("pinNote: %v", out)
+	}
+	if c := last(); c.accept != "application/json, application/pdf" {
+		t.Fatalf("pinNote asked for %q", c.accept)
+	}
+	// A client sees no module tools and can't run one, signed in or not: they reach
+	// staff routes.
+	cli, _ := enrollUser(t, x.app, x.srv.URL, x.admin, "Module Client", "module.client@example.com", domain.RoleClient)
+	if got := cli.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 11, "method": "tools/list"}); strings.Contains(got.body, "matter-clock__") {
+		t.Fatalf("a client lists module tools: %s", got.body)
+	}
+	clientCalls := count()
+	if got := mcpCall(cli, "matter-clock__listNotes", withRevision(x.app, "matter-clock__listNotes", inbox)); got.json["error"] == nil || count() != clientCalls {
+		t.Fatalf("a client ran a module tool: %s, module calls %d to %d", got.body, clientCalls, count())
 	}
 	// Many lists at once share the cached schemas without changing them.
 	var lists sync.WaitGroup

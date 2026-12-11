@@ -59,6 +59,9 @@ type moduleTool struct {
 	// Headers are the other request headers the operation declares that a call can
 	// send: the conditional headers forwardableHeader allows, sorted by name.
 	Headers []toolParam
+	// Accept is the Accept header a call sends: the media types the operation's
+	// success responses declare, or application/json when it declares none.
+	Accept string
 	// Revision is the SHA-256 of the tool's route and input. The list gives it, and
 	// a call must send it back, so a call made from an older list is refused when
 	// an update changed the route or the input under the same name.
@@ -365,6 +368,7 @@ type openapiComponents struct {
 	Schemas       map[string]any             `json:"schemas"`
 	Parameters    map[string]openapiParam    `json:"parameters"`
 	RequestBodies map[string]openapiBodySpec `json:"requestBodies"`
+	Responses     map[string]openapiResponse `json:"responses"`
 	// SecuritySchemes is read so a module may name its context token scheme
 	// anything, as OpenAPI allows.
 	SecuritySchemes map[string]struct {
@@ -394,6 +398,38 @@ type openapiBodySpec struct {
 	Content  map[string]struct {
 		Schema map[string]any `json:"schema"`
 	} `json:"content"`
+}
+
+// openapiResponse is one response of an operation. Only its media types are read,
+// so a call asks for what the module says it sends.
+type openapiResponse struct {
+	Ref     string                     `json:"$ref"`
+	Content map[string]json.RawMessage `json:"content"`
+}
+
+// acceptFor is the Accept header for an operation: every media type its success
+// (2xx) responses declare, sorted, or application/json when they declare none. A
+// response given as "#/components/responses/{name}" is followed once.
+func (c openapiComponents) acceptFor(responses map[string]openapiResponse) string {
+	var types []string
+	for code, r := range responses {
+		if !strings.HasPrefix(code, "2") {
+			continue
+		}
+		if name, ok := strings.CutPrefix(r.Ref, "#/components/responses/"); ok {
+			r = c.Responses[name]
+		}
+		for media := range r.Content {
+			if media = strings.TrimSpace(media); media != "" && !slices.Contains(types, media) {
+				types = append(types, media)
+			}
+		}
+	}
+	if len(types) == 0 {
+		return "application/json"
+	}
+	sort.Strings(types)
+	return strings.Join(types, ", ")
 }
 
 // resolveBody follows one "#/components/requestBodies/{name}" reference.
@@ -573,12 +609,13 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				continue
 			}
 			var op struct {
-				OperationID string                 `json:"operationId"`
-				Summary     string                 `json:"summary"`
-				Description string                 `json:"description"`
-				Security    *[]map[string][]string `json:"security"`
-				Parameters  []openapiParam         `json:"parameters"`
-				RequestBody *openapiBodySpec       `json:"requestBody"`
+				OperationID string                     `json:"operationId"`
+				Summary     string                     `json:"summary"`
+				Description string                     `json:"description"`
+				Security    *[]map[string][]string     `json:"security"`
+				Parameters  []openapiParam             `json:"parameters"`
+				RequestBody *openapiBodySpec           `json:"requestBody"`
+				Responses   map[string]openapiResponse `json:"responses"`
 			}
 			if decodeNumbers(rawOp, &op) != nil || op.OperationID == "" {
 				continue
@@ -591,6 +628,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				continue
 			}
 			t := moduleTool{Module: module, ModuleName: moduleName, Method: strings.ToUpper(method), Path: path, Summary: op.Summary}
+			t.Accept = doc.Components.acceptFor(op.Responses)
 			if t.Summary == "" {
 				t.Summary = op.Description
 			}
@@ -964,11 +1002,26 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 			return
 		}
 	}
+	// Each argument goes on its own first, so two arguments that would send the
+	// same key (an exploded object's field and a parameter of that name) are
+	// refused: the module would read them as one. One array's repeated items stay.
 	q := url.Values{}
+	sentBy := map[string]string{}
 	for k, v := range args.Query {
-		if err := addQuery(q, t.queryParam(k), v); err != nil {
+		part := url.Values{}
+		if err := addQuery(part, t.queryParam(k), v); err != nil {
 			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: err.Error()})
 			return
+		}
+		for key, vals := range part {
+			if other, taken := sentBy[key]; taken {
+				names := []string{other, k}
+				sort.Strings(names)
+				rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "query arguments " + strings.Join(names, " and ") + " would both send " + strconv.Quote(key) + ", so the module couldn't tell them apart"})
+				return
+			}
+			sentBy[key] = k
+			q[key] = vals
 		}
 	}
 	var body []byte
@@ -1092,7 +1145,10 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		return
 	}
 	call.Header.Set(modules.ContextHeader, tok.Token)
-	call.Header.Set("Accept", "application/json")
+	call.Header.Set("Accept", t.Accept)
+	if t.Accept == "" {
+		call.Header.Set("Accept", "application/json")
+	}
 	if ctype != "" {
 		call.Header.Set("Content-Type", ctype)
 	}
@@ -1376,6 +1432,10 @@ func toolResult(code int, contentType string, body []byte) map[string]any {
 func seesModuleTools(p domain.Principal) bool {
 	switch {
 	case p.UserID == "":
+		return false
+	case modules.ClientOnly(p):
+		// Module tools reach staff routes, so a client sees and runs none of them,
+		// whether signed in or through a token.
 		return false
 	case p.Source == domain.SourceUI:
 		return true
