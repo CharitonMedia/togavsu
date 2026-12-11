@@ -343,7 +343,7 @@
         "supervisor-suite"
       ],
       "gaps": [
-        "rollback: no release check yet runs a candidate with a schema change and shows a failure before the new core starts undoing it in place or restoring the backup, or a failure after it starts leaving the change and emailing the admin which backup to restore"
+        "rollback: no release check yet covers AC-016 F2 (new core started, changes stay, admin emailed), F3 (failed migration undone in place) or F4 (backup restored when the undo can't run); the release-module-api assignment adds them"
       ]
     },
     "AC-017": {

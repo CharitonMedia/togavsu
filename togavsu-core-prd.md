@@ -182,8 +182,15 @@ Model calls and their cost go to the AI call log (section 8.7).
 - Each night in the firm's update window (default 2:00 to 4:00 a.m. firm time), the supervisor checks the registry for a newer signed core image.
 - It verifies the Cosign signature against the Togavsu release key, backs up the database, runs migrations, starts the new core container, waits for its health check, switches caddy to it and stops the old one. Users see no interruption.
 - Migrations follow expand-then-contract so the old and new core run against the same schema during the swap.
-- A failed signature check, migration or health check aborts the update, keeps the running version, and emails the admin. When migrations committed and the new core never started, the supervisor undoes them in place with their down sections, or restores the pre-update backup when one has none. Once the new core has started, it may have saved data on the new schema, so the database changes stay and the email names the backup to restore; restoring is the admin's call. No failure before the new core starts leaves the update half done. A fault writing the update journal gets the same rollback as any other failure there: undo in place, or restore the pre-update backup when the undo can't run. An undo that fails or whose outcome isn't known, and a migration whose outcome isn't known, restore the pre-update backup. The new core counts as started unless Docker shows its container was never started (decision 2026-12-11-failed-update-after-start).
+- A failed signature check, download, backup, migration or health check stops the update and keeps the running version. What happens to the database depends only on how far the update got, as the table below says (decision 2026-12-11-failed-update-after-start). After a restart the supervisor reads its update journal, the undo's own report and the restore journal, and applies the same table.
 - The admin can change the window or pause updates. Updates never apply outside the window unless the admin starts one.
+
+| Where the update stopped | The database | The admin |
+| --- | --- | --- |
+| 1. Before the pre-update backup (the snapshot) exists | Nothing was applied, so it stays as it is. An update never changes the database before its snapshot exists. | Emailed that the update stopped. |
+| 2. Snapshot taken, new core never started: migrating, undoing, a fault writing the update journal, the new core not created, or created and never started | If the undo's report says it committed, the rolled-back database stays. Otherwise (a migration with no down section, an undo that failed, was cut off or can't be read, or a migration or undo whose outcome is unknown) the snapshot is restored, once. Nothing is left partial. | Emailed what failed and what was put back. |
+| 3. New core started: Togavsu asked Docker to start it, unless Docker shows the container still created and never started | The database changes stay, since the new core may have saved data on them. | Emailed which snapshot to restore. Restoring it is the admin's call. |
+
 
 **Backups and logs:**
 

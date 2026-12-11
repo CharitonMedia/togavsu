@@ -4,17 +4,9 @@ Decision owner: Patrick Nolan, product owner.
 
 ## Decision
 
-When an update's migrations committed and the new core never started, the supervisor puts the database back by itself: it undoes those migrations in place with their down sections while the old core keeps serving, or restores the pre-update backup when a migration has no down section.
+The table under "Updates without restarts" in togavsu-core-prd.md section 6 is the policy for a failed update. It has three rows: no snapshot yet (nothing applied, the admin is emailed), snapshot taken and the new core never started (a committed undo stays, anything else restores the snapshot, and nothing is left partial), and the new core started (the changes stay and the admin is emailed which snapshot to restore). It replaces the PRD's earlier line that a failed health check restores the backup when a migration ran.
 
-Once the new core has started, it may have saved data on the new schema through its startup work, background jobs or staff requests, and undoing the migrations or restoring the backup could delete that data. So any later failure, a failed health check included, leaves the database changes in place. The old core keeps running, and the admin gets an email naming the backup taken just before the update. Restoring it is the admin's call. This replaces the core PRD's earlier line that a failed health check restores the backup when a migration ran.
-
-The new core counts as started unless Togavsu can confirm it never did: Docker shows its container still created and never started. When Docker's reply to the start is lost and Togavsu can't check the container, or the update journal can't be read, the database changes stay and the admin is emailed which backup to restore, as after any start.
-
-A fault writing the update journal before the new core starts gets the same rollback as any other failure there. The supervisor takes a backup before every update starts. It undoes the committed migrations in place, or restores that backup when it can't, then stops the update and emails the admin what failed.
-
-The same holds for every failure before the new core starts: the update is never left half done. Until then only the old core has written to the database, so the supervisor undoes the update's changes, or restores the pre-update backup when the undo can't run, fails, or ends with an outcome Togavsu can't confirm, and when it can't tell which migrations went in. A restore swaps the whole database in and ends every session on the old one, so an undo still running can't change it afterwards. The Dec 11 01:58 answer below, that going back is the admin's call, covers a new core that started: there, firm data may have been saved after the backup. A held undo whose new core never started restores the backup like any other failure before that point.
-
-When Docker's reply is lost while core migrate runs, the supervisor still reads core migrate's saved report. It keeps the one-shot container until the report is in the journal or saved to the log folder. A report counts only when it is complete; one cut off partway is an unknown outcome, and the pre-update backup is restored.
+The answers below set those rows. The Dec 11 12:54 answer ("1b") and the 01:58 and 02:50 answers set row 3: once the new core has started, deleting data is the admin's call. The 16:49 answer sets rows 1 and 2: an update that couldn't write its records hasn't done anything, and a failure before the new core starts is rolled back from the snapshot taken before the update began. The 12:54 answer ("2 yes") also has the supervisor read a core migrate report whose Docker reply was lost.
 
 ## Record
 
