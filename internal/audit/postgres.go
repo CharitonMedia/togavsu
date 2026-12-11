@@ -44,6 +44,8 @@ func InstallPrivileges(ctx context.Context, sqlDB *sql.DB) error {
 		  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + writerRole + `') THEN
 		    CREATE ROLE ` + writerRole + ` NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
 		  END IF;
+		-- The role is shared by every database on the server, so a second start or test
+		-- package can create it between the check and the CREATE; it exists either way.
 		EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 		END $body$`,
 		`GRANT ` + writerRole + ` TO CURRENT_USER`,
