@@ -459,7 +459,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2240: "b3-pln-autopay", 2241: "b3-pln-autopay", 2242: "b3-pln-autopay", 2243: "b3-pln-autopay", 2244: "b3-pln-autopay", 2245: "b3-pln-autopay", 2246: "b3-pln-autopay", 2247: "b3-pln-autopay", 2248: "b3-pln-autopay", 2249: "b3-pln-autopay", 2250: "b3-pln-autopay", 2251: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2240: "b3-pln-autopay", 2241: "b3-pln-autopay", 2242: "b3-pln-autopay", 2243: "b3-pln-autopay", 2244: "b3-pln-autopay", 2245: "b3-pln-autopay", 2246: "b3-pln-autopay", 2247: "b3-pln-autopay", 2248: "b3-pln-autopay", 2249: "b3-pln-autopay", 2250: "b3-pln-autopay", 2251: "b3-pln-autopay", 2253: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -470,7 +470,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 20 {
+	if len(want) != 0 || len(ms) != 21 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -478,7 +478,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	}
 }
 
-// The autopay block (2240-2251) ships in internal/db/migrations, so a program or package
+// The autopay block (2240-2253) ships in internal/db/migrations, so a program or package
 // test that applies db.Embedded() alone, with no billing tables, gets every autopay table,
 // the attention codes 2243 and 2250 add, the one-autopay-per-source-payment index 2246 adds,
 // the event's deposit column 2247 adds, the grant payment table and one-charge-per-payment
@@ -572,6 +572,100 @@ func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
 	var n int
 	if err := pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM invoice_autopay_deposits`).Scan(&n); err != nil || n != 0 {
 		t.Fatal(n, err)
+	}
+}
+
+// TestAutopayTransactionBackfill: a database upgraded from before the processor
+// transaction claims (2251) holds payments, autopay deposits and paid autopay charges with
+// no claim rows. 2253 fills a claim for each transaction they recorded, trusting a deposit
+// first, then a paid charge, then a payment (completed before any other, then the oldest),
+// keeps a claim already there, and gives none to a payment with no source or reference.
+func TestAutopayTransactionBackfill(t *testing.T) {
+	ctx := context.Background()
+	plain := openPostgres(t, "")
+	ms, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms = append(ms, eventModuleMigration(t)...)
+	sort.Slice(ms, func(i, j int) bool { return ms[i].Version < ms[j].Version })
+	var before []Migration
+	for _, m := range ms {
+		if m.Version <= 2251 {
+			before = append(before, m)
+		}
+	}
+	if err := Apply(ctx, plain, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: before}); err != nil {
+		t.Fatal(err)
+	}
+	pool := openPostgresNamed(t, dbName(t), "core")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	exec(`INSERT INTO practice_areas (id, created_at, updated_at, created_by, name, matter_types, stages, active) VALUES ('pa', 1, 1, 'sys', 'General', '[]', '[]', 1)`)
+	exec(`INSERT INTO contacts (id, created_at, updated_at, created_by, kind, given_name, middle_name, family_name, prefix, suffix, full_name, preferred_name,
+		also_known_as, date_of_birth, date_of_death, ssn_ein_ciphertext, entity_type, formation_state, formation_date, archived, source)
+		VALUES ('c', 1, 1, 'sys', 'person', 'Pat', '', 'Payer', '', '', 'Pat Payer', '', '', '', '', '', '', '', '', 0, 'ui')`)
+	exec(`INSERT INTO users (id, created_at, updated_at, created_by, name, email, roles, active, default_hourly_rate_cents, bar_number, bar_state)
+		VALUES ('u', 1, 1, 'sys', 'Attorney', 'attorney@example.test', '[]', 1, 0, '', '')`)
+	exec(`INSERT INTO matters (id, created_at, updated_at, created_by, number, name, practice_area_id, status, stage, case_number, court, client_position,
+		opened_on, closed_on, close_reason, statute_of_limitations, billing_type, flat_fee_cents, matter_rate_cents, responsible_attorney_id)
+		VALUES ('m', 1, 1, 'sys', '1', 'Matter', 'pa', 'open', '', '', '', '', '', '', '', '', 'hourly', 0, 0, 'u')`)
+	pay := func(id, source, ref, status string) {
+		t.Helper()
+		exec(`INSERT INTO payments (id, created_at, updated_at, created_by, contact_id, matter_id, amount_cents, destination, method, reference_number, status, source)
+			VALUES ($1, 1, 1, 'sys', 'c', 'm', 400, 'trust', 'other', $2, $3, $4)`, id, ref, status, source)
+	}
+	// A plan's installment and a grant's payment, each its transaction's one payment.
+	pay("pay-plan", "mod", "tx-plan", "completed")
+	pay("pay-grant", "mod-2", "tx-grant", "pending")
+	// Two payments with one transaction: the completed one holds it, though it is newer.
+	pay("pay-a-failed", "mod", "tx-dup", "failed")
+	pay("pay-b-completed", "mod", "tx-dup", "completed")
+	// An autopay deposit holds its transaction over an older payment with the same reference.
+	pay("pay-0-stray", "mod", "tx-dep", "completed")
+	pay("pay-dep", "mod", "tx-dep", "completed")
+	exec(`INSERT INTO invoice_autopay_deposits (processor, transaction_id, matter_id, payment_id, created_at) VALUES ('mod', 'tx-dep', 'm', 'pay-dep', now())`)
+	// A paid LawPay charge holds its transaction over an older payment with the same reference.
+	pay("pay-0-other", "lawpay", "tx-charge", "completed")
+	pay("pay-charge", "lawpay", "tx-charge", "completed")
+	exec(`INSERT INTO invoice_autopay (id, matter_id, contact_id, client_user_id, source_charge_id, cap_cents, authorization_text, authorized_at, status, created_at, updated_at)
+		VALUES ('ap', 'm', 'c', 'u', 'src', 100, 'I authorize', now(), 'active', now(), now())`)
+	exec(`INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, scheduled_for, status, lawpay_transaction_id, payment_id, created_at, updated_at)
+		VALUES ('ch', 'ap', 'inv', 'm', 'sch', 400, '2026-12-11', 'paid', 'tx-charge', 'pay-charge', now(), now())`)
+	// A claim already made stays.
+	pay("pay-later", "mod", "tx-claimed", "completed")
+	exec(`INSERT INTO invoice_autopay_transaction_payments (processor, transaction_id, payment_id, created_at) VALUES ('mod', 'tx-claimed', 'pay-first', now())`)
+	// No source or no reference: no transaction.
+	pay("pay-manual", "", "1042", "completed")
+	pay("pay-noref", "mod", "", "completed")
+
+	if err := Apply(ctx, plain, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.QueryContext(ctx, `SELECT processor, transaction_id, payment_id FROM invoice_autopay_transaction_payments ORDER BY processor, transaction_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var processor, tx, payment string
+		if err := rows.Scan(&processor, &tx, &payment); err != nil {
+			t.Fatal(err)
+		}
+		got[processor+"/"+tx] = payment
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"mod/tx-plan": "pay-plan", "mod-2/tx-grant": "pay-grant", "mod/tx-dup": "pay-b-completed",
+		"mod/tx-dep": "pay-dep", "lawpay/tx-charge": "pay-charge", "mod/tx-claimed": "pay-first"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("claims after 2253:\n got %v\nwant %v", got, want)
 	}
 }
 
@@ -910,7 +1004,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2240, 2241, 2242, 2243, 2244, 2245, 2246, 2247, 2248, 2249, 2250, 2251, 2280, 2290, 2291, 2300}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2240, 2241, 2242, 2243, 2244, 2245, 2246, 2247, 2248, 2249, 2250, 2251, 2253, 2280, 2290, 2291, 2300}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {
