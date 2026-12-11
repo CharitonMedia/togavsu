@@ -3,7 +3,10 @@
 The Codex checkpoint check stays green on a commit until a new run replaces
 it, and renaming a repository label changes a PR's task without a PR event.
 This confirms the passing review still covers the PR as it is now: its head,
-main, its task label, its title and its description.
+main, its task label, its title and its description. It reads the PR and main
+again after checking the review, and prints the head it checked: merge with
+that exact head (the merge API's sha field), so a push after the check fails
+the merge.
 
 Usage: python3 scripts/check_merge_review.py <pr number>
 """
@@ -20,6 +23,11 @@ def live_task(pr):
     if len(labels) > 1 or "unassigned" in labels:
         raise ValueError("The PR needs at most one togavsu-task label, and not the reserved unassigned name")
     return labels[0] if labels else "unassigned"
+
+
+def snapshot(pr, main):
+    return (pr.get("state"), pr["base"]["ref"], pr["base"]["sha"], pr["head"]["sha"], live_task(pr),
+            pr.get("title") or "", pr.get("body") or "", main)
 
 
 def check(remote, number):
@@ -41,14 +49,19 @@ def check(remote, number):
     if (context.get("title") or "") != (pr.get("title") or ""):
         raise ValueError("The PR title changed after the review")
     validate(report, main, pr["head"]["sha"], task)
-    return task
+    # The PR or main can change while the review is fetched; read both again.
+    now = remote.gh("pulls/" + str(int(number)))
+    if snapshot(now, remote.gh("branches/main")["commit"]["sha"]) != snapshot(pr, main):
+        raise ValueError("The PR or main changed while the review was checked")
+    return task, pr["head"]["sha"]
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     try:
-        task = check(Remote(), sys.argv[1])
+        task, head = check(Remote(), sys.argv[1])
     except (ValueError, KeyError, TypeError) as exc:
         sys.exit("Do not merge: " + str(exc))
-    print("PASS: the passing Codex review covers this PR as it is now (task " + task + ")")
+    print("PASS: the passing Codex review covers this PR as it is now (task " + task + ")."
+          " Merge only head " + head + ", passing it as the merge's sha.")

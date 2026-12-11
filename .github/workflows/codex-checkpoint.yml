@@ -52,15 +52,19 @@ jobs:
           }))
           PY
           git -C candidate diff "$BASE_SHA...$HEAD_SHA" > review.diff
-          # The review gate and the controller change only under the control task.
+          # The review gate, the controller and their workflows change only under the control task.
           # The protected list comes from main's controller, not the candidate.
           python3 -I - <<'PY'
           import json,pathlib,subprocess,os,sys
           sys.path.insert(0,"scripts")
           from build_controller import PROTECTED
           context=json.loads(pathlib.Path("review-context.json").read_text())
-          prefixes=(".github/workflows/","docs/build/prompts/","docs/build/runner-guard/","deploy/controller/",".cursor/",".git/",
+          prefixes=("docs/build/prompts/","docs/build/runner-guard/","deploy/controller/",".cursor/",".git/",
                     "scripts/check_merge_review.py")
+          # A labeled task may change the workflows tasks.json gives it (the checkpoint and
+          # controller workflows are in PROTECTED); a PR with no task may change none.
+          if context["task_id"]=="unassigned":
+              prefixes+=(".github/workflows/",)
           # NUL-separated, unquoted paths; no rename pairing, so both sides of a rename are listed.
           out=subprocess.run(["git","-C","candidate","diff","-z","--name-only","--no-renames",
                               os.environ["BASE_SHA"]+"..."+os.environ["HEAD_SHA"]],check=True,capture_output=True).stdout

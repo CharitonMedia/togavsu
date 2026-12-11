@@ -40,6 +40,7 @@ RUN_ACTIVE = {"CREATING", "RUNNING", "WAITING_FOR_BACKGROUND_WORK"}
 ACTIVE = RUN_ACTIVE | {"ACTIVE"}  # Agent lifecycle ACTIVE is only a conservative busy signal.
 TERMINAL = {"FINISHED", "ERROR", "CANCELLED", "EXPIRED"}  # Cursor v1 Get A Run outcomes.
 REQUIRED = {"Setup checks", "Codex checkpoint"}
+CODEX_RUNNER = "render-1-codex"  # The guarded runner; see docs/build/runner-guard.
 APP_ID = 15368  # GitHub Actions, verified against this repository's check runs.
 LEGACY_REPAIR_HALT = "Three correction cycles exhausted; independent work may continue"
 PROTECTION_HALT = "Branch protection changed or no longer enforces required checkpoints"
@@ -425,6 +426,15 @@ class Remote:
             raise ReviewSuperseded("Cancelled checkpoint; await the replacement review event")
         if provenance.get("conclusion") != check.get("conclusion"):
             raise ValueError("Check result contradicts the protected workflow result")
+        # A PR can edit its copy of the workflow. Only the Render-1 runner, whose
+        # guard runs a job only when the workflow matches main's, makes a review
+        # trustworthy, so the job must have run there.
+        job_id = re.search(r"/job/(\d+)", check.get("details_url") or "")
+        if not job_id:
+            raise ValueError("Codex review has no job link")
+        job = self.gh("actions/jobs/" + job_id.group(1))
+        if job.get("runner_name") != CODEX_RUNNER:
+            raise ValueError("Codex review did not run on the guarded Render-1 runner")
         artifacts = self.gh("actions/runs/" + run + "/artifacts?per_page=100")
         expected = "codex-review-" + check["head_sha"] + "-attempt-" + str(provenance["run_attempt"])
         found = [a for a in artifacts["artifacts"] if a["name"] == expected and not a["expired"]]

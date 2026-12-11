@@ -14,14 +14,20 @@ class FakeRemote:
         self.main = main
         self.conclusion = conclusion
         self.context = {"base": MAIN, "head": HEAD, "pr": 7, "task_id": task, "title": "T", "body": "B"}
+        self.later = None
+        self.reads = 0
         self.report = {"reviewed_base": MAIN, "reviewed_head": HEAD, "task_id": task, "verdict": verdict,
                        "findings": [] if verdict == "pass" else [{"priority": "P1"}], "summary": "ok"}
 
     def gh(self, path):
         if path == "pulls/7":
-            return copy.deepcopy(self.pr)
+            self.reads += 1
+            pr = copy.deepcopy(self.pr)
+            if self.reads > 1 and self.later:
+                self.later(pr)
+            return pr
         if path == "branches/main":
-            return {"commit": {"sha": self.main}}
+            return {"commit": {"sha": self.main if self.reads < 2 or not self.later else self.later_main}}
         raise AssertionError(path)
 
     def checks(self, head):
@@ -33,8 +39,25 @@ class FakeRemote:
 
 class MergeReviewTests(unittest.TestCase):
     def test_passes_when_the_review_still_covers_the_pr(self):
-        self.assertEqual(check(FakeRemote(), 7), "unassigned")
-        self.assertEqual(check(FakeRemote(labels=["togavsu-task:control"], task="control"), 7), "control")
+        self.assertEqual(check(FakeRemote(), 7), ("unassigned", HEAD))
+        self.assertEqual(check(FakeRemote(labels=["togavsu-task:control"], task="control"), 7), ("control", HEAD))
+
+    def test_changes_while_the_review_is_checked_block_the_merge(self):
+        changes = [lambda pr: pr["head"].update(sha="c" * 40),
+                   lambda pr: pr["labels"].append({"name": "togavsu-task:core-1"}),
+                   lambda pr: pr.update(title="Other"),
+                   lambda pr: pr.update(body="Other"),
+                   lambda pr: pr.update(state="closed"),
+                   lambda pr: pr["base"].update(sha="c" * 40)]
+        for change in changes:
+            remote = FakeRemote()
+            remote.later, remote.later_main = change, MAIN
+            with self.assertRaises(ValueError):
+                check(remote, 7)
+        remote = FakeRemote()
+        remote.later, remote.later_main = (lambda pr: None), "c" * 40
+        with self.assertRaises(ValueError):
+            check(remote, 7)
 
     def test_label_added_after_an_unassigned_pass_blocks_the_merge(self):
         with self.assertRaises(ValueError):
