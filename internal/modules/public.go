@@ -159,14 +159,18 @@ func submittedPublicCSRF(r *http.Request, body []byte) string {
 
 // publicPage proxies /p/{module_id}/... with no sign-in (CORE-32).
 func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
+	fail := func(err error) {
+		applyOpaqueOriginCORS(w.Header(), r)
+		writeErr(w, err)
+	}
 	moduleID := r.PathValue("module_id")
 	in, err := h.Svc.Installed(r.Context(), moduleID)
 	if err != nil || !in.Enabled || h.Svc.d.Runtime == nil {
-		writeErr(w, domain.NotFound("module"))
+		fail(domain.NotFound("module"))
 		return
 	}
 	if !in.Approved["public_pages:serve"] {
-		writeErr(w, &domain.APIError{Code: "scope_denied", Message: "module lacks the public_pages:serve scope"})
+		fail(&domain.APIError{Code: "scope_denied", Message: "module lacks the public_pages:serve scope"})
 		return
 	}
 	prefix := "/p/" + moduleID
@@ -178,14 +182,14 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		rel = "/" + rel
 	}
 	if !in.Manifest.PublicPagePath(rel) {
-		writeErr(w, domain.NotFound("page"))
+		fail(domain.NotFound("page"))
 		return
 	}
 
 	// Rate before body read and before OPTIONS preflight (CORE-32 abuse protection).
 	rate, err := h.Svc.intSetting(r.Context(), publicPageRateKey)
 	if err != nil {
-		writeErr(w, err)
+		fail(err)
 		return
 	}
 	if rate <= 0 {
@@ -194,7 +198,7 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	if wait, ok := h.Svc.publicHits().allow(ip+"/"+moduleID, rate, h.Svc.now(), time.Minute); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
-		writeErr(w, domain.RateLimited())
+		fail(domain.RateLimited())
 		return
 	}
 
@@ -205,7 +209,7 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 
 	maxBytes, err := h.Svc.intSetting(r.Context(), publicPageMaxBytesKey)
 	if err != nil {
-		writeErr(w, err)
+		fail(err)
 		return
 	}
 	if maxBytes <= 0 {
@@ -216,23 +220,24 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
+			applyOpaqueOriginCORS(w.Header(), r)
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			_, _ = w.Write([]byte(`{"code":"payload_too_large","message":"request body exceeds modules.public_page_max_bytes"}`))
 			return
 		}
-		writeErr(w, domain.Invalid("body", "could not read the request body"))
+		fail(domain.Invalid("body", "could not read the request body"))
 		return
 	}
 
 	row, err := h.Svc.row(r.Context(), moduleID)
 	if err != nil {
-		writeErr(w, err)
+		fail(err)
 		return
 	}
 	secret, err := h.Svc.open(row.WebhookSecret)
 	if err != nil {
-		writeErr(w, err)
+		fail(err)
 		return
 	}
 	sec := []byte(secret)
@@ -249,7 +254,7 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		if csrfTok == "" || CheckSignedPublicCSRF(sec, moduleID, csrfTok, csrfTok, h.Svc.now()) != nil {
 			tok, err := IssueSignedPublicCSRF(sec, moduleID, 0, h.Svc.now())
 			if err != nil {
-				writeErr(w, err)
+				fail(err)
 				return
 			}
 			csrfTok = tok
@@ -261,7 +266,7 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 	default:
 		submitted := submittedPublicCSRF(r, body)
 		if err := CheckSignedPublicCSRF(sec, moduleID, csrfTok, submitted, h.Svc.now()); err != nil {
-			writeErr(w, err)
+			fail(err)
 			return
 		}
 	}
@@ -283,7 +288,7 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if err != nil {
-		writeErr(w, err)
+		fail(err)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: workflowCookie, Value: step, Path: "/p/" + moduleID,
@@ -291,7 +296,7 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 
 	target, err := url.Parse(h.Svc.d.Runtime.BaseURL(moduleID))
 	if err != nil {
-		writeErr(w, domain.NotFound("module"))
+		fail(domain.NotFound("module"))
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))

@@ -641,22 +641,28 @@ How the pieces behave:
   `localStorage`. This includes each JSON patch and each masked clear, including
   a checked “I don't know” in a repeating row. Loading the queue drops drafts
   stored in the old format before this change and logs how many it dropped.
-- Replay keeps request headers such as `If-Match`, `If-Unmodified-Since`,
-  `X-CSRF-Token` and `HX-Request`. The browser supplies headers such as
+- Replay always sets `X-Togavsu-Forms-Offline: 1` and keeps request headers such
+  as `If-Match`, `If-Unmodified-Since`, `X-CSRF-Token` and `HX-Request`. The
+  `/p/` and core-served `/m/` proxies allow the conditional headers on
+  opaque-origin preflights. The browser supplies headers such as
   `Cookie` and `Origin` for the new request. The destination's CORS policy
   applies to cross-origin requests.
 - When exactly one form matches the save URL, response and screen, replay uses
   the first available CSRF token from the form's `hx-headers`, its hidden
-  `csrf` field, `TOGAVSU_PUBLIC_CSRF`, and the saved request. Set
+  `csrf` field, `TOGAVSU_PUBLIC_CSRF`, and the saved request. The queue can
+  read `hx-headers` through HTMX even when the queue script loads first. Set
   `AutosaveID` to a stable response and screen value. The renderer writes it as
   `data-autosave-id`. Custom forms can use that attribute or identify the response
   through `data-response-id` or a posted `response_id` and the screen through
   `data-form-id` or the DOM `id`.
-- Network failures, server errors, and HTTP 408, 425, and 429 keep the draft at
-  the front for retry. When the browser goes offline, it aborts the active save
-  and replays that draft first when it comes back online. Other 4xx responses
-  move the draft to the held-drafts list and
-  fire `htmx:responseError` on the matching form when present. Read held drafts
+- When the browser goes offline, the active save stays in flight and later saves
+  wait. Network failures, 5xx responses, and HTTP 408, 425, and 429 keep the
+  draft at the front for automatic retry when online. The delay starts at one
+  second and doubles up to 60 seconds. A longer `Retry-After` delay takes
+  precedence. Other 4xx responses and final 3xx responses move the draft to
+  the held-drafts list and fire `htmx:responseError` on the matching form when
+  present. This includes expired CSRF tokens and oversized bodies rejected by
+  the `/p/` proxy. Read held drafts
   with `await TogavsuFormsOffline.heldDrafts()`. They keep their original data and
   the HTTP status as `heldStatus`. `AutosaveHandlerForm` returns 400 for an
   invalid body and 503 for a save callback error. Return or wrap
@@ -673,8 +679,8 @@ How the pieces behave:
   stay available while the tab is open.
 - After a successful save, the queue keeps the send turn until it can remove
   the draft or mark the draft as complete in shared storage. If storage prevents
-  both writes, the tab holds the turn and retries cleanup when the queue runs
-  again. Other tabs skip completed drafts even if the old body is still stored.
+  both writes, the tab holds the turn and retries cleanup. Other tabs skip
+  completed drafts even if the old body is still stored.
 - Set `window.TOGAVSU_FORMS_QUEUE_KEY` before loading `OfflineQueueJS` to scope the
   queue by module or response. For example, use `intake:response:<response-id>` on
   every page that queues or replays saves for that response. The default is

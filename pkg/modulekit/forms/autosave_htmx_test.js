@@ -107,7 +107,7 @@ class FormData {
   }
 }
 
-async function main() {
+async function checkScriptOrder(inlineQueueFirst) {
   const window = new EventTarget();
   const document = Object.assign(new Document(), {
     baseURI: "https://forms.example.test/page", readyState: "loading",
@@ -186,7 +186,7 @@ async function main() {
         return next;
       },
     } }, XMLHttpRequest, FormData, URL, URLSearchParams,
-    Event: BrowserEvent, CustomEvent: BrowserEvent, AbortController, Headers,
+    Event: BrowserEvent, CustomEvent: BrowserEvent, Headers,
     clearTimeout: (fn) => timers.delete(fn),
     fetch: async (url, { body, headers }) => {
       assert.equal(live, undefined, "replay waits for the live HTMX request");
@@ -198,9 +198,10 @@ async function main() {
     } },
   };
   vm.createContext(globals);
+  if (inlineQueueFirst) vm.runInContext(queue, globals);
   vm.runInContext(htmx, globals);
   window.htmx = globals.htmx;
-  vm.runInContext(queue, globals);
+  if (!inlineQueueFirst) vm.runInContext(queue, globals);
   window.htmx.process(form);
 
   async function debounce(type, input) {
@@ -257,6 +258,11 @@ async function main() {
     await unrelated;
   }
   assert.equal(values.size, 0, "requests with another verb or URL never enter the autosave queue");
+}
+
+async function main() {
+  await checkScriptOrder(false);
+  await checkScriptOrder(true);
 }
 
 let completed = false;
