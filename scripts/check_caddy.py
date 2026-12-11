@@ -70,6 +70,7 @@ def check_proxy_and_errors(config, secure):
         assert answer["status"] == 503, answer
         assert answer["headers"].get("Retry-After") == "10", answer
         assert answer["headers"].get("Cache-Control") == "no-store", answer
+        assert answer["headers"].get("Togavsu-Unavailable") == "1", answer
     assert api["headers"].get("Content-Type") == "application/problem+json", api
     assert json.loads(api["body"]) == {"code": "unavailable", "message": API_TEXT}, api["body"]
     assert page["headers"].get("Content-Type") == "text/html; charset=utf-8", page

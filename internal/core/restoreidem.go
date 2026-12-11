@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -149,6 +150,14 @@ type errUnsettled struct{ err error }
 func (e errUnsettled) Error() string { return e.err.Error() }
 func (e errUnsettled) Unwrap() error { return e.err }
 
+// restoreKeysMACKey is the key the request digests in the keys file are made with,
+// drawn from the installation's key so the file alone verifies nothing.
+func restoreKeysMACKey(key []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("togavsu restore Idempotency-Key digests"))
+	return mac.Sum(nil)
+}
+
 // newRequestID is a fresh supervisor request id.
 func newRequestID() string {
 	var raw [16]byte
@@ -182,8 +191,11 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 	if err != nil {
 		return 0, nil, err
 	}
-	sum := sha256.Sum256(body)
-	hash := hex.EncodeToString(sum[:])
+	// The body holds the backup passphrase, so the file keeps a keyed digest: without
+	// this installation's key, a copy of the file can't be used to test passphrases.
+	mac := hmac.New(sha256.New, restoreKeysMACKey(b.app.setupKey))
+	mac.Write(body)
+	hash := hex.EncodeToString(mac.Sum(nil))
 	id := idempotencyActor(p) + "\x00" + op + "\x00" + key
 	// finish records fn's outcome for e and gives it to every waiter. Callers hold mu.
 	finish := func(e *restoreKeyed, status int, out any, err error) error {

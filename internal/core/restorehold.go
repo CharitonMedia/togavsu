@@ -120,6 +120,12 @@ func (h *restoreHold) close() {
 	})
 }
 
+// unavailableHeader marks an answer that means Togavsu is down for a restore or an
+// update, as Caddy's maintenance page does (deploy/caddy/Caddyfile). The shell keeps
+// a save's page only for these, so a 502 a handler sends on purpose, like a payment
+// whose outcome is unknown, still reaches the person who sent it.
+const unavailableHeader = "Togavsu-Unavailable"
+
 // holdGate answers every request with 503 restore_in_progress while the hold
 // stands, except the health check (the supervisor waits on it before writing the
 // bytes) and the file import from the supervisor itself.
@@ -139,6 +145,7 @@ func (a *App) holdGate(next http.Handler) http.Handler {
 		}
 		w.Header().Set("Retry-After", "5")
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set(unavailableHeader, "1")
 		const msg = "Togavsu is finishing a restore and will open when the restored files are back in place."
 		if !strings.Contains(r.Header.Get("Accept"), "text/html") || strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Content-Type", "application/problem+json")

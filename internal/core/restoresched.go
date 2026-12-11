@@ -445,6 +445,16 @@ func (s *restoreSched) close() {
 	if s == nil {
 		return
 	}
+	s.disarm()
+	s.inflight.Wait()
+}
+
+// disarm drops a waiting restore and refuses new ones, without waiting for a start
+// already asking the supervisor.
+func (s *restoreSched) disarm() {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	s.closed = true
 	if p := s.waiting; p != nil {
@@ -456,7 +466,21 @@ func (s *restoreSched) close() {
 		log.Printf("backups: shutting down drops the restore of %s set for %s; it will not start", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339))
 	}
 	s.mu.Unlock()
-	s.inflight.Wait()
+}
+
+// wait waits for a start already asking the supervisor, until ctx ends. A start cut
+// off here leaves its Idempotency-Key pending, and a retry asks what it did.
+func (s *restoreSched) wait(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() { s.inflight.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		log.Printf("backups: shutting down before a countdown's restore start had its answer")
+	}
 }
 
 // newest is the supervisor's newest restore, read at most once a minute. A failed

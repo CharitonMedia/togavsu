@@ -360,6 +360,11 @@
       schedule(nextDelay());
     });
   }
+  // maintenance tells whether an answer is Caddy's or the held core's maintenance answer.
+  function maintenance(r) {
+    if (r.status !== 502 && r.status !== 503 && r.status !== 504) return false;
+    return !!(r.headers && r.headers.get && r.headers.get("Togavsu-Unavailable"));
+  }
   // toSignIn tells whether a save's redirect goes to this site's sign-in page.
   function toSignIn(u) {
     var m = /^https?:\/\/([^\/?#]+)(.*)$/i.exec(u);
@@ -388,7 +393,9 @@
       return;
     }
     req.then(function (r) {
-      if (r.status === 502 || r.status === 503 || r.status === 504) return notSaved(r);
+      // Only Togavsu being down keeps the page. A handler's own 502, like a payment
+      // whose outcome is unknown, is its answer and shows as a native submit would.
+      if (maintenance(r)) return notSaved(r);
       if (r.status === 401) { showSignIn(); return null; }
       // Togavsu has the save. Show its answer as the native submit would have. A
       // redirect comes back as an address (core savenav.go), since a fetch can't

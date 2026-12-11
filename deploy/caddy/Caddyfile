@@ -54,6 +54,9 @@ https://{$TOGAVSU_DOMAIN:localhost} {
 	handle_errors 502 503 504 {
 		header Retry-After 10
 		header Cache-Control no-store
+		# Marks Togavsu being down, so the shell keeps a save's page for this answer
+		# and not for a 502 the core sends on purpose (web/static/restore-notice.js).
+		header Togavsu-Unavailable 1
 		@api path /api/* /mcp*
 		handle @api {
 			header Content-Type application/problem+json

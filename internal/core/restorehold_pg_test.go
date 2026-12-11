@@ -112,7 +112,7 @@ func TestRestoreHoldKeepsUsersOutUntilTheFilesAreBack(t *testing.T) {
 			t.Fatalf("held page lacks %q: %s", want, raw)
 		}
 	}
-	if res.StatusCode != http.StatusServiceUnavailable || res.Header.Get("Retry-After") != "5" || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") ||
+	if res.StatusCode != http.StatusServiceUnavailable || res.Header.Get("Retry-After") != "5" || res.Header.Get("Togavsu-Unavailable") != "1" || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") ||
 		strings.Contains(string(raw), "http://") || strings.Contains(string(raw), "https://") {
 		t.Fatalf("held page %d %v", res.StatusCode, res.Header)
 	}

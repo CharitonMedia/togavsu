@@ -602,12 +602,20 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 // Close stops mail delivery and releases the pool. Cancelling the worker's context
 // closes any SMTP connection it has open (internal/smtpsend), so a stalled server cannot
 // hold shutdown or an update.
-// StopRestores drops a restore waiting on its countdown and waits for one already
-// starting. The core calls it as shutdown begins, before the HTTP server drains, so a
+// StopRestores drops a restore waiting on its countdown and refuses new ones, without
+// waiting. The core calls it as shutdown begins, before the HTTP server drains, so a
 // countdown that runs out while a request finishes never starts a restore.
 func (a *App) StopRestores() {
 	if a.backups != nil {
-		a.backups.sched.close()
+		a.backups.sched.disarm()
+	}
+}
+
+// WaitRestores waits, until ctx ends, for a countdown's restore that was already
+// asking the supervisor when shutdown began.
+func (a *App) WaitRestores(ctx context.Context) {
+	if a.backups != nil {
+		a.backups.sched.wait(ctx)
 	}
 }
 

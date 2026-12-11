@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -1215,6 +1217,17 @@ func TestRestoreKeysUnreadableRefuseKeyedRestores(t *testing.T) {
 	}
 	if r := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "k-1"); r.code != http.StatusCreated {
 		t.Fatalf("a keyed restore once the file reads: %d %s", r.code, r.body)
+	}
+	// The body holds the passphrase: the file keeps only a keyed digest of it.
+	raw, _ := os.ReadFile(b.keys.file)
+	body, _ := json.Marshal(now)
+	plain := sha256.Sum256(body)
+	var saved []savedKey
+	if err := json.Unmarshal(raw, &saved); err != nil || len(saved) != 1 {
+		t.Fatalf("kept keys: %v %s", err, raw)
+	}
+	if saved[0].Hash == hex.EncodeToString(plain[:]) || strings.Contains(string(raw), f.passOK) {
+		t.Fatalf("the keys file can test a passphrase: %s", raw)
 	}
 }
 

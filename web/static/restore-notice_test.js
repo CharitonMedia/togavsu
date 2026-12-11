@@ -621,7 +621,7 @@ test("signing out still goes to the sign-in page", async () => {
 
 test("a save Togavsu's maintenance page answers keeps the page and what was typed", async () => {
   const p = load({ respond: (now, url, init) => (isPost(init)
-    ? { status: 503, body: "html", headers: { "content-type": "text/html" }, text: "<h1>Togavsu isn't answering right now</h1>" }
+    ? { status: 503, body: "html", headers: { "content-type": "text/html", "togavsu-unavailable": "1" }, text: "<h1>Togavsu isn't answering right now</h1>" }
     : { status: 200, body: { state: "none" } }) });
   await p.flush();
   const f = form(p, { method: "post" });
@@ -633,6 +633,19 @@ test("a save Togavsu's maintenance page answers keeps the page and what was type
   assert.deepStrictEqual(p.assigned, []);
   assert.ok(p.overlay(), "the box is up");
   assert.ok(p.doc.documentElement.hasAttribute("data-restore-hold"));
+});
+
+test("a payment whose outcome is unknown shows its own 502 page", async () => {
+  // Not Togavsu being down: the handler's answer tells the payer what to do.
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 502, headers: { "content-type": "text/html; charset=utf-8" }, text: "<p>Contact the firm before you try again</p>" }
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post", action: "/portal/plans/9/authorize" });
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.deepStrictEqual(p.doc.written, ["open", "<p>Contact the firm before you try again</p>", "close"]);
+  assert.strictEqual(p.overlay(), null, "no outage box");
 });
 
 test("a save that gets no answer at all keeps the page", async () => {
