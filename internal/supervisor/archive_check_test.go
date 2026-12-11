@@ -154,3 +154,23 @@ func TestArchiveDownloadNamesADamagedOrMissingFile(t *testing.T) {
 		t.Fatalf("a missing archive with its record: %d", code)
 	}
 }
+
+// The core's preflight and the supervisor's admission refuse the same archives.
+func TestAdmitManifestRefusesWhatARestoreRefuses(t *testing.T) {
+	export := &ManifestFileBytes{Name: fileBytesName}
+	for _, tc := range []struct {
+		name  string
+		man   Manifest
+		files bool
+		want  error
+	}{
+		{"database only", Manifest{}, false, nil},
+		{"files listed one by one", Manifest{Files: []ManifestFile{{Name: "a", SHA256: "b"}}}, true, ErrFileRestoreUnsupported},
+		{"file export with a restorer", Manifest{FileBytes: export}, true, nil},
+		{"file export without one", Manifest{FileBytes: export}, false, ErrFileRestoreUnsupported},
+	} {
+		if err := AdmitManifest(tc.man, tc.files); !errors.Is(err, tc.want) && err != tc.want {
+			t.Fatalf("%s: %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}

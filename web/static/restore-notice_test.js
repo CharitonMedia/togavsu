@@ -60,8 +60,8 @@ function load(opts) {
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
     getElementById(id) { return this.body.id === id ? this.body : this.body.find((e) => e.id === id); },
     querySelectorAll(sel) {
-      if (sel !== "iframe.module-frame") throw new Error("unexpected selector " + sel);
-      return this.body.all().filter((e) => e.tagName === "IFRAME" && e.className === "module-frame");
+      if (sel !== "iframe.module-frame, iframe.staff-banner-frame") throw new Error("unexpected selector " + sel);
+      return this.body.all().filter((e) => e.tagName === "IFRAME" && (e.className === "module-frame" || e.className === "staff-banner-frame"));
     },
   };
   doc.body = new Element(doc, "body");
@@ -144,9 +144,9 @@ function load(opts) {
     t.now = end;
   }
   // A module frame: what the page posts to it, and a way to post from it.
-  function addFrame() {
+  function addFrame(cls) {
     const f = main.appendChild(new Element(doc, "iframe"));
-    f.className = "module-frame";
+    f.className = cls || "module-frame";
     const got = [];
     f.contentWindow = { postMessage(m, origin) { got.push({ m, origin }); } };
     f.got = got;
@@ -811,6 +811,13 @@ test("module frames hear the notice without the reason and can ask before a save
   await p.flush();
   assert.deepStrictEqual(JSON.parse(JSON.stringify(f.got[f.got.length - 1].m)), { type: "togavsu:restore.ready", request_id: null, ok: false });
   assert.ok(f.got.some((g) => g.m.type === "togavsu:restore.notice" && g.m.state === "running"));
+  // A staff banner is told and answered the same way.
+  const b = p.addFrame("staff-banner-frame");
+  start = 600000;
+  b.ask({ type: "togavsu:restore.preflight", request_id: "b1" });
+  await p.flush();
+  assert.ok(b.got.some((g) => g.m.type === "togavsu:restore.notice"), "the banner hears the notice");
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(b.got[b.got.length - 1].m)), { type: "togavsu:restore.ready", request_id: "b1", ok: true });
   // A window that isn't one of this page's module frames gets nothing.
   assert.deepStrictEqual(p.fromStranger({ type: "togavsu:restore.preflight", request_id: "x" }), []);
 });

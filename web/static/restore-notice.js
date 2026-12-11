@@ -108,11 +108,11 @@
     }
     box.removeAttribute("hidden");
   }
-  // Module pages run in sandboxed frames this script can't reach into. They hear the
+  // Module pages and staff banners run in sandboxed frames this script can't reach into. They hear the
   // notice through the module bridge and may ask before a save, so a module's form can
   // hold its save the way this page holds its own. The admin's reason stays here.
   function frames() {
-    var nodes = document.querySelectorAll ? document.querySelectorAll("iframe.module-frame") : [];
+    var nodes = document.querySelectorAll ? document.querySelectorAll("iframe.module-frame, iframe.staff-banner-frame") : [];
     var out = [];
     for (var i = 0; i < nodes.length; i++) if (nodes[i].contentWindow) out.push(nodes[i].contentWindow);
     return out;

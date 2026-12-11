@@ -681,9 +681,9 @@ func (o *Operations) admitRequested(ctx context.Context, backupID string, src *r
 		rec, ferr := o.failedRestore(backupID, source, err)
 		return rec, nil, ferr
 	}
-	if len(man.Files) > 0 || (man.FileBytes != nil && o.RestoreFiles == nil) {
+	if aerr := AdmitManifest(man, o.RestoreFiles != nil); aerr != nil {
 		release()
-		rec, ferr := o.failedRestore(backupID, source, ErrFileRestoreUnsupported)
+		rec, ferr := o.failedRestore(backupID, source, aerr)
 		return rec, nil, ferr
 	}
 	if err := ctx.Err(); err != nil {
@@ -710,6 +710,17 @@ func (o *Operations) admitRequested(ctx context.Context, backupID string, src *r
 		release()
 		o.active.Done()
 	}, nil
+}
+
+// AdmitManifest is the refusal a checked archive meets before a restore is
+// admitted: an archive with per-file entries (an older layout) is never restored,
+// and one with a file export needs a file restorer (restoresFiles). The core runs it
+// before a countdown with restoresFiles true, the way the supervisor is wired.
+func AdmitManifest(man Manifest, restoresFiles bool) error {
+	if len(man.Files) > 0 || (man.FileBytes != nil && !restoresFiles) {
+		return ErrFileRestoreUnsupported
+	}
+	return nil
 }
 
 func (o *Operations) failedRestore(backupID, source string, cause error) (RestoreRecord, error) {

@@ -1103,8 +1103,8 @@ func (b *backups) restoreRequest(r *http.Request) (restoreRequest, error) {
 
 // checkUpload reads an uploaded archive through with this installation's passphrase
 // and holds it to the supervisor's own restore checks (format, backup id, dump and
-// file checksums, field key), so a file the restore would refuse is refused before a
-// countdown is set. Nothing is written.
+// file checksums, field key) and its admission refusal, so a file the restore would
+// refuse is refused before a countdown is set. Nothing is written.
 func (b *backups) checkUpload(ctx context.Context, token, id string) error {
 	pass, err := b.app.Settings.Get(ctx, "backups.passphrase")
 	if err != nil {
@@ -1121,6 +1121,9 @@ func (b *backups) checkUpload(ctx context.Context, token, id string) error {
 	}
 	switch {
 	case err == nil:
+		if supervisor.AdmitManifest(man, true) != nil {
+			return domain.Invalid("upload_token", "this backup holds files in an older layout that Togavsu can't restore; upload a backup made since")
+		}
 		return nil
 	case man.ID != "" && man.ID != id:
 		return domain.Invalid("upload_token", "this file holds a different backup than its name says; upload it again under the name it was made with")
@@ -1151,12 +1154,15 @@ func (b *backups) checkStored(ctx context.Context, id string) error {
 		return err
 	}
 	defer res.Body.Close()
-	_, err = supervisor.CheckArchive(ctxReader{ctx, res.Body}, id, pass)
+	man, err := supervisor.CheckArchive(ctxReader{ctx, res.Body}, id, pass)
 	if cerr := ctx.Err(); cerr != nil {
 		return cerr
 	}
 	if err != nil {
 		return domain.Invalid("backup_id", "this backup is damaged or won't open with this installation's passphrase; choose another backup")
+	}
+	if supervisor.AdmitManifest(man, true) != nil {
+		return domain.Invalid("backup_id", "this backup holds files in an older layout that Togavsu can't restore; choose another backup")
 	}
 	return nil
 }

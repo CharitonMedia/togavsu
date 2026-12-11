@@ -153,7 +153,7 @@ Navigation grants no record access; context tokens and matter walls still apply 
 
 ### Restore notice
 
-Before a restore, the page around a module frame posts `{type: "togavsu:restore.notice", state, starts_at, seconds_left}` into the frame each time it reads the notice. `state` is `none`, `scheduled`, `running`, `called_off`, `finished`, or `unavailable` (Togavsu stopped answering). `seconds_left` is set only while `scheduled`. The admin's reason never reaches a module.
+Before a restore, the page around a module frame or a staff banner posts `{type: "togavsu:restore.notice", state, starts_at, seconds_left}` into the frame each time it reads the notice. `state` is `none`, `scheduled`, `running`, `called_off`, `finished`, or `unavailable` (Togavsu stopped answering). `seconds_left` is set only while `scheduled`. The admin's reason never reaches a module.
 
 A save in a frame can't be held by the page around it: a native form post that reaches Togavsu as it stops gets the maintenance page in place of the form. Ask first, and save only on `ok: true`:
 

@@ -1505,12 +1505,13 @@ func TestRestoreCountdownChecksAnUploadFirst(t *testing.T) {
 	damaged := append([]byte(nil), good...)
 	damaged[len(damaged)-10] ^= 0xff
 	cases := map[string][]byte{
-		"not an archive":         []byte("ARCHIVE"),
-		"damaged":                damaged,
-		"another installation's": archive("20261001T080000Z-0123456789abcdef", "another installation's passphrase", dumpSum),
-		"misnamed":               archive("20250101T080000Z-0123456789abcdef", f.passOK, dumpSum),
-		"dump checksum missing":  archive("20261001T080000Z-0123456789abcdef", f.passOK, ""),
-		"dump checksum off":      archive("20261001T080000Z-0123456789abcdef", f.passOK, strings.Repeat("0", 64)),
+		"not an archive":          []byte("ARCHIVE"),
+		"damaged":                 damaged,
+		"another installation's":  archive("20261001T080000Z-0123456789abcdef", "another installation's passphrase", dumpSum),
+		"misnamed":                archive("20250101T080000Z-0123456789abcdef", f.passOK, dumpSum),
+		"dump checksum missing":   archive("20261001T080000Z-0123456789abcdef", f.passOK, ""),
+		"dump checksum off":       archive("20261001T080000Z-0123456789abcdef", f.passOK, strings.Repeat("0", 64)),
+		"files listed one by one": testArchiveWithFiles(t, "20261001T080000Z-0123456789abcdef", f.passOK, dumpSum, []byte("a letter")),
 	}
 	for name, body := range cases {
 		token := upload(body)
@@ -1606,13 +1607,28 @@ var testDumpSum = fmt.Sprintf("%x", sha256.Sum256(testDump))
 // the dump checksum sum.
 func testArchive(t *testing.T, id, pass, sum string) []byte {
 	t.Helper()
+	return testArchiveWithFiles(t, id, pass, sum)
+}
+
+// testArchiveWithFiles is testArchive with stored files listed one by one in the
+// manifest, the older layout a restore refuses even when every checksum holds.
+func testArchiveWithFiles(t *testing.T, id, pass, sum string, files ...[]byte) []byte {
+	t.Helper()
 	var plain, out bytes.Buffer
 	tw := tar.NewWriter(&plain)
-	man, _ := json.Marshal(supervisor.Manifest{Format: "togavsu-backup-v1", ID: id, DumpSHA256: sum})
-	for _, e := range []struct {
+	m := supervisor.Manifest{Format: "togavsu-backup-v1", ID: id, DumpSHA256: sum}
+	type entry struct {
 		name string
 		body []byte
-	}{{"manifest.json", man}, {"db/dump.sql", testDump}} {
+	}
+	var stored []entry
+	for _, body := range files {
+		fs := fmt.Sprintf("%x", sha256.Sum256(body))
+		m.Files = append(m.Files, supervisor.ManifestFile{Name: "doc-" + fs[:8], SHA256: fs})
+		stored = append(stored, entry{"files/" + fs, body})
+	}
+	man, _ := json.Marshal(m)
+	for _, e := range append([]entry{{"manifest.json", man}, {"db/dump.sql", testDump}}, stored...) {
 		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o600, Size: int64(len(e.body)), Typeflag: tar.TypeReg}); err != nil {
 			t.Fatal(err)
 		}
@@ -1637,10 +1653,11 @@ func TestRestoreCountdownChecksAStoredBackupFirst(t *testing.T) {
 	damaged := testArchive(t, heldBackup, f.passOK, testDumpSum)
 	damaged[len(damaged)-10] ^= 0xff
 	for name, archive := range map[string][]byte{
-		"missing":                nil,
-		"damaged":                damaged,
-		"dump checksum off":      testArchive(t, heldBackup, f.passOK, strings.Repeat("0", 64)),
-		"another installation's": testArchive(t, heldBackup, "another installation's passphrase", testDumpSum),
+		"missing":                 nil,
+		"damaged":                 damaged,
+		"dump checksum off":       testArchive(t, heldBackup, f.passOK, strings.Repeat("0", 64)),
+		"another installation's":  testArchive(t, heldBackup, "another installation's passphrase", testDumpSum),
+		"files listed one by one": testArchiveWithFiles(t, heldBackup, f.passOK, testDumpSum, []byte("a letter")),
 	} {
 		f.sup.mu.Lock()
 		f.sup.archive = archive
