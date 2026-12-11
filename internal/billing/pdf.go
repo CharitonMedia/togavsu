@@ -12,6 +12,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -201,14 +202,30 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		labelWidth = max(labelWidth, textWidth(kv.label, fontRegular, L.SmallSize))
 	}
 	valueWidth := L.Right - L.HeaderX - labelWidth - L.Gap
+	// The block keeps to the body like every other block: a value too long for the first
+	// page carries on at the top right of the next, beside the firm block or alone.
+	at := slices.Index(doc.pages, first)
 	for _, kv := range meta {
-		first.text(L.HeaderX, hy, fontRegular, L.SmallSize, mutedColor, kv.label)
+		label := kv.label
 		for _, part := range fitLines(kv.value, fontBold, L.BodySize, valueWidth) {
-			first.textRight(L.Right, hy, fontBold, L.BodySize, inkColor, part)
+			if hy < L.BodyBottom {
+				if at++; at == len(doc.pages) {
+					newPage()
+				}
+				hy = L.Top - L.SmallSize - L.Section
+			}
+			on := doc.pages[at]
+			on.text(L.HeaderX, hy, fontRegular, L.SmallSize, mutedColor, label)
+			label = ""
+			on.textRight(L.Right, hy, fontBold, L.BodySize, inkColor, part)
 			hy -= L.Line
 		}
 	}
-	if page == first {
+	// The body starts below whichever of the two blocks ends lower on the later page.
+	switch mine := slices.Index(doc.pages, page); {
+	case at > mine:
+		page, y = doc.pages[at], hy
+	case at == mine:
 		y = min(y, hy)
 	}
 	y -= L.Gap
@@ -387,10 +404,15 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 
 	// Footer on every page: the payment terms and the page count.
 	terms := fmt.Sprintf("Payment is due within %d days of the invoice date.", s.settingInt(ctx, "billing.payment_terms_days"))
+	// The page count line keeps right of the terms: a number too long to fit there is cut
+	// with "..." in the footer, since the invoice details print it in full.
+	termsEnd := L.Margin + textWidth(terms, fontRegular, L.SmallSize) + L.Gap
 	for i, p := range doc.pages {
 		p.rule(L.Margin, L.FooterY+L.Line, L.Right, 0.5, ruleColor)
 		p.text(L.Margin, L.FooterY, fontRegular, L.SmallSize, mutedColor, terms)
-		p.textRight(L.Right, L.FooterY, fontRegular, L.SmallSize, mutedColor, fmt.Sprintf("Invoice %s · Page %d of %d", inv.Number, i+1, len(doc.pages)))
+		count := fmt.Sprintf(" · Page %d of %d", i+1, len(doc.pages))
+		number := elide("Invoice "+inv.Number, fontRegular, L.SmallSize, L.Right-termsEnd-textWidth(count, fontRegular, L.SmallSize))
+		p.textRight(L.Right, L.FooterY, fontRegular, L.SmallSize, mutedColor, number+count)
 	}
 	return doc.bytes(logo)
 }

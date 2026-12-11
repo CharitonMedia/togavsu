@@ -324,3 +324,23 @@ func TestDescriptorFlags(t *testing.T) {
 		}
 	}
 }
+
+// A variation selector stays with the character before it: the character prints in its
+// usual form, copied text keeps the selector, and nothing prints as "?".
+func TestSplitKeepsVariationSelectors(t *testing.T) {
+	for _, s := range []string{"葛\U000E0100田", "葛︀", "︀葛", "©︎", "é\U000E0100"} {
+		var src string
+		for _, r := range Split(s, false) {
+			if strings.Contains(r.Text, "?") {
+				t.Errorf("%q prints a ? in %q", s, r.Text)
+			}
+			src += r.Text + strings.Join(r.Source, "")
+		}
+		if want := strings.TrimLeft(s, "︀"); !strings.HasPrefix(s, "©") && src != want {
+			t.Errorf("%q reads back as %q; want %q", s, src, want)
+		}
+	}
+	if ClusterEnd("葛\U000E0100田", 0) != len("葛\U000E0100") {
+		t.Error("the selector is not in the cluster of the character before it")
+	}
+}

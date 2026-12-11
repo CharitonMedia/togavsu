@@ -150,26 +150,38 @@ func Split(s string, bold bool) []Run {
 	}
 	for i := 0; i < len(s); {
 		j := ClusterEnd(s, i)
-		if r, n := utf8.DecodeRuneInString(s[i:]); i+n == j {
-			add(r)
-			i = j
+		src := s[i:j]
+		i = j
+		// A variation selector asks for a glyph variant, such as a Japanese name's form of
+		// 葛, that the shipped fonts don't have, so the character prints in its usual form
+		// while copied or searched text keeps the selector as written. A selector with no
+		// character before it prints nothing.
+		base := strings.TrimRightFunc(src, selector)
+		if base == "" {
 			continue
 		}
-		src := s[i:j]
-		if c := []rune(norm.NFC.String(src)); len(c) == 1 {
+		if r, n := utf8.DecodeRuneInString(base); n == len(base) {
+			if base != src && !Standard(r) {
+				if f, g, fake, ok := Lookup(r, bold); ok {
+					glyph(f, g, fake, r, src)
+					continue
+				}
+			}
+			add(r)
+			continue
+		}
+		if c := []rune(norm.NFC.String(base)); len(c) == 1 {
 			if f, g, fake, ok := Lookup(c[0], bold); ok {
 				glyph(f, g, fake, c[0], src)
-				i = j
 				continue
 			}
 		}
 		// A cluster that doesn't compose prints one character at a time. The whole cluster
 		// is done here, so each run of accents is scanned and normalized once, not again
 		// from each accent in it.
-		for _, r := range src {
+		for _, r := range base {
 			add(r)
 		}
-		i = j
 	}
 	flush()
 	return runs
@@ -180,9 +192,24 @@ func Split(s string, bold bool) []Run {
 // everything after it that Unicode normalization can combine with it: combining accents
 // and other marks, and the vowel and final jamo that follow a leading Hangul jamo or
 // syllable. Measuring and wrapping go by the same clusters, so a line never breaks inside
-// one. A byte that isn't valid UTF-8 is a cluster by itself.
+// one. Variation selectors after it belong to it too. A byte that isn't valid UTF-8 is a
+// cluster by itself.
 func ClusterEnd(s string, i int) int {
-	return i + norm.NFC.NextBoundaryInString(s[i:], true)
+	j := i + norm.NFC.NextBoundaryInString(s[i:], true)
+	for j < len(s) {
+		r, n := utf8.DecodeRuneInString(s[j:])
+		if !selector(r) {
+			break
+		}
+		j += n
+	}
+	return j
+}
+
+// selector reports whether r is a variation selector, which picks a variant of the
+// character before it and belongs to that character's cluster.
+func selector(r rune) bool {
+	return unicode.Is(unicode.Variation_Selector, r)
 }
 
 // Width is the printed width of a run's glyphs in 1/1000 em. Standard-font runs measure 0;

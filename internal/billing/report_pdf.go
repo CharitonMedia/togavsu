@@ -98,9 +98,18 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 	labelX := L.Margin + width*0.38
 	for _, f := range r.Facts {
 		lines := wrapText(f.Value, fontRegular, L.BodySize, L.Right-labelX)
-		room(float64(len(lines)) * L.Line)
-		page.text(L.Margin, y, fontBold, L.BodySize, inkColor, f.Label)
+		// A value that fits on a fresh page moves there whole; a longer one, such as a very
+		// long account name, carries on line by line so no line runs into the footer.
+		h := float64(len(lines)) * L.Line
+		if h > L.Top-L.BodyBottom-L.Section*3 {
+			h = L.Line
+		}
+		room(h)
+		label := f.Label
 		for _, part := range lines {
+			room(L.Line)
+			page.text(L.Margin, y, fontBold, L.BodySize, inkColor, label)
+			label = ""
 			page.text(labelX, y, fontRegular, L.BodySize, inkColor, part)
 			y -= L.Line
 		}

@@ -635,3 +635,86 @@ func TestInvoicePDFTabsPrintAsSpaces(t *testing.T) {
 		t.Fatalf("address printed as %q", got)
 	}
 }
+
+// A stored invoice number too long for the first page carries on to the top right of the
+// next page instead of running below the body, and the footer cuts it short with "..." so
+// the page count never runs into the payment terms.
+func TestInvoicePDFHugeNumberKeepsToTheBody(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		prefix string
+	}{{"footer", strings.Repeat("国", 40)}, {"carries on", strings.Repeat("国际商业诉讼法律事务所", 60)}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFx(t)
+			m, _ := f.matter("Huge number", "hourly", 0, 0)
+			f.logTime(f.attorney, m.ID, "2026-06-01", 1, nil)
+			inv := f.sent(m.ID)
+			inv.Number = tc.prefix + "-0001"
+			pdf, err := f.svc.renderPDF(f.ctx, inv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkXref(t, pdf)
+			L, _ := loadLayout()
+			terms := ""
+			var printed string
+			for _, p := range pdfPlacedText(t, pdf) {
+				if p.y == L.FooterY {
+					if strings.HasPrefix(p.text, "Payment") {
+						terms = p.text
+						continue
+					}
+					if end := L.Margin + textWidth(terms, fontRegular, L.SmallSize); terms == "" || p.x < end {
+						t.Errorf("footer %q starts at x=%.1f, inside the terms that end at %.1f", p.text, p.x, end)
+					}
+					if !strings.Contains(p.text, "...") || !strings.Contains(p.text, "Page ") {
+						t.Errorf("footer %q does not cut the number and keep the page count", p.text)
+					}
+					continue
+				}
+				if p.y < L.BodyBottom {
+					t.Errorf("%q printed at y=%.1f, below the body", p.text, p.y)
+				}
+				if p.x >= L.HeaderX && strings.HasPrefix(inv.Number[len(printed):], p.text) && p.text != "" {
+					printed += p.text
+				}
+			}
+			if printed != inv.Number {
+				t.Errorf("invoice details print the number as %q; want it in full", printed)
+			}
+		})
+	}
+}
+
+// A report fact too tall for one page, such as a very long trust account name, carries on
+// line by line instead of running into the footer.
+func TestReportPDFTallFactContinues(t *testing.T) {
+	f := newFx(t)
+	name := strings.Repeat("信托账户", 425)
+	r := PlainReport{
+		Title:  "Tall fact",
+		Footer: "Synthetic report",
+		Facts:  []ReportFact{{Label: "Account", Value: name}, {Label: "After", Value: "Last"}},
+	}
+	pdf, err := f.svc.RenderReportPDF(f.ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkXref(t, pdf)
+	L, _ := loadLayout()
+	if pages := bytes.Count(pdf, []byte("/Type /Page /Parent")); pages < 2 {
+		t.Fatalf("tall fact fit on %d pages", pages)
+	}
+	var value string
+	for _, p := range pdfPlacedText(t, pdf) {
+		if p.y != L.FooterY && p.y < L.BodyBottom {
+			t.Errorf("%q printed at y=%.1f, below the body", p.text, p.y)
+		}
+		if strings.HasPrefix(name[len(value):], p.text) && p.text != "" && p.y != L.FooterY {
+			value += p.text
+		}
+	}
+	if value != name {
+		t.Errorf("account name printed %d of %d bytes", len(value), len(name))
+	}
+}
