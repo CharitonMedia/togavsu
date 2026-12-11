@@ -17,7 +17,7 @@ The timed read runs every `payments.plan_poll_minutes`, the same setting payment
 
 ## Tables
 
-Core migration 2240 adds two tables; 2241 adds the processor columns and the module call and event tables (see Another processor). The call table also holds the LawPay schedule calls (see Flow). 2242 adds `invoice_autopay_sync`, the autopay work a billing write leaves (see Flow, step 2). 2243 adds `invoice_autopay_deposits` and the attention codes `occurrence_mismatch` and `transaction_conflict` (see Another processor). 2245 adds `processor_settled` to `invoice_autopay_charges` (see Flow, step 4).
+Core migration 2240 adds two tables; 2241 adds the processor columns and the module call and event tables (see Another processor). The call table also holds the LawPay schedule calls (see Flow). 2242 adds `invoice_autopay_sync`, the autopay work a billing write leaves (see Flow, step 2). 2243 adds `invoice_autopay_deposits` and the attention codes `occurrence_mismatch` and `transaction_conflict` (see Another processor). 2244 adds `processor_settled` to `invoice_autopay_charges` (see Flow, step 4).
 
 - `invoice_autopay`: id, matter_id, contact_id, client_user_id, source_charge_id, source_payment_id, cap_cents, authorization_text, authorized_at, authorized_ip, status (active, stopped), stopped_at, stopped_by. One active autopay per client and matter.
 - `invoice_autopay_charges`: id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, scheduled_for, status (scheduled, paid, failed, cancelled), lawpay_transaction_id (unique when set), payment_id, failure_reason, attention_code, apply_pending, processor_settled. At most one scheduled charge per invoice.
