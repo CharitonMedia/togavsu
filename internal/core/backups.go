@@ -964,6 +964,7 @@ func (b *backups) uploadChunk(w http.ResponseWriter, r *http.Request, p domain.P
 			fail(w, err)
 			return
 		}
+		b.sweepChunks(r.Context())
 		var raw [32]byte
 		if _, err := rand.Read(raw[:]); err != nil {
 			fail(w, err)
@@ -987,6 +988,9 @@ func (b *backups) uploadChunk(w http.ResponseWriter, r *http.Request, p domain.P
 	} else if !uploadToken.MatchString(token) {
 		writeErr(w, domain.NotFound("backup upload"))
 		return
+	} else if _, err := os.Stat(filepath.Join(b.uploads, token+".part.json")); err != nil {
+		writeErr(w, domain.NotFound("backup upload"))
+		return
 	}
 	lock, _ := b.chunks.LoadOrStore(token, &sync.Mutex{})
 	mu := lock.(*sync.Mutex)
@@ -999,6 +1003,7 @@ func (b *backups) uploadChunk(w http.ResponseWriter, r *http.Request, p domain.P
 	if !first {
 		raw, err := os.ReadFile(filepath.Join(b.uploads, token+".part.json"))
 		if err != nil || json.Unmarshal(raw, &meta) != nil {
+			b.chunks.CompareAndDelete(token, lock) // removed since the check above
 			writeErr(w, domain.NotFound("backup upload"))
 			return
 		}
@@ -1088,6 +1093,43 @@ func (b *backups) uploadChunk(w http.ResponseWriter, r *http.Request, p domain.P
 }
 
 // dropChunks removes an unfinished chunked upload.
+// sweepChunks removes chunked uploads nobody has added to for
+// backups.unfinished_upload_hours, so a bot that stops partway doesn't leave
+// its bytes in the upload folder for good. An upload whose chunk is being
+// written right now is left alone.
+func (b *backups) sweepChunks(ctx context.Context) {
+	hours, err := b.app.intSetting(ctx, "backups.unfinished_upload_hours")
+	if err != nil {
+		return
+	}
+	keep, err := time.ParseDuration(strconv.Itoa(hours) + "h")
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-keep)
+	metas, _ := filepath.Glob(filepath.Join(b.uploads, "*.part.json"))
+	for _, m := range metas {
+		token := strings.TrimSuffix(filepath.Base(m), ".part.json")
+		if !uploadToken.MatchString(token) {
+			continue
+		}
+		last, err := os.Stat(filepath.Join(b.uploads, token+".part"))
+		if err != nil {
+			last, err = os.Stat(m)
+		}
+		if err != nil || last.ModTime().After(cutoff) {
+			continue
+		}
+		lock, _ := b.chunks.LoadOrStore(token, &sync.Mutex{})
+		mu := lock.(*sync.Mutex)
+		if !mu.TryLock() {
+			continue
+		}
+		b.dropChunks(token)
+		mu.Unlock()
+	}
+}
+
 func (b *backups) dropChunks(token string) {
 	_ = os.Remove(filepath.Join(b.uploads, token+".part"))
 	_ = os.Remove(filepath.Join(b.uploads, token+".part.json"))

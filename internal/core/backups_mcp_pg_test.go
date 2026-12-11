@@ -224,6 +224,44 @@ func TestBackupFilesMoveOverMCPInParts(t *testing.T) {
 		t.Fatalf("REST last part %d %s", r2.Code, r2.Body)
 	}
 	bot.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": restToken, "passphrase": "synthetic-backup-passphrase"})
+
+	// A part for a token that doesn't exist leaves no lock behind.
+	ghost := strings.Repeat("ab", 32)
+	if r := bot.kit().Raw("POST", "/api/v1/backup-uploads?upload_token="+ghost, held[:10], "Content-Type", "application/octet-stream",
+		"Content-Range", fmt.Sprintf("bytes 10-19/%d", len(held))); r.Code != http.StatusNotFound {
+		t.Fatalf("unknown upload token: %d %s", r.Code, r.Body)
+	}
+	if _, held := app.backups.chunks.Load(ghost); held {
+		t.Fatal("an unknown upload token left a lock in the map")
+	}
+
+	// An upload left unfinished past backups.unfinished_upload_hours is deleted
+	// when the next one starts, and a late part is told it's gone.
+	r3 := bot.kit().Raw("POST", "/api/v1/backup-uploads", held[:half], "Content-Type", "application/octet-stream",
+		"Content-Range", fmt.Sprintf("bytes 0-%d/%d", half-1, len(held)))
+	stale := str(t, r3.JSON, "upload_token")
+	old := time.Now().Add(-25 * time.Hour)
+	for _, f := range []string{stale + ".part", stale + ".part.json"} {
+		if err := os.Chtimes(filepath.Join(app.backups.uploads, f), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r4 := bot.kit().Raw("POST", "/api/v1/backup-uploads", held[:10], "Content-Type", "application/octet-stream",
+		"Content-Range", fmt.Sprintf("bytes 0-9/%d", len(held)))
+	fresh := str(t, r4.JSON, "upload_token")
+	for _, f := range []string{stale + ".part", stale + ".part.json"} {
+		if _, err := os.Stat(filepath.Join(app.backups.uploads, f)); !os.IsNotExist(err) {
+			t.Fatalf("%s is still there after the sweep: %v", f, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(app.backups.uploads, fresh+".part")); err != nil {
+		t.Fatalf("the new upload was swept: %v", err)
+	}
+	if r := bot.kit().Raw("POST", "/api/v1/backup-uploads?upload_token="+stale, held[half:], "Content-Type", "application/octet-stream",
+		"Content-Range", fmt.Sprintf("bytes %d-%d/%d", half, len(held)-1, len(held))); r.Code != http.StatusNotFound {
+		t.Fatalf("a part for a swept upload: %d %s", r.Code, r.Body)
+	}
+
 	sup.mu.Lock()
 	defer sup.mu.Unlock()
 	if sup.restoredFrom != heldID {

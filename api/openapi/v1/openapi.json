@@ -94157,6 +94157,7 @@
           "backups.local_retention_days",
           "backups.test_restore_day",
           "backups.log_retention_days",
+          "backups.unfinished_upload_hours",
           "backups.passphrase",
           "api.webhook_attempts",
           "api.webhook_window_hours",
@@ -107494,6 +107495,17 @@
       "minimum": 1,
       "maximum": 36500,
       "help": "Removes files older than this from the supervisor's log folder, saved container logs included. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs to a dated file in this folder. A file's age counts from when it's saved. Logs of containers still running stay in Docker, under the server's own logging settings. The first time the supervisor reads this setting, it saves the value the server was installed with."
+    },
+    {
+      "key": "backups.unfinished_upload_hours",
+      "type": "integer",
+      "tab": "backups",
+      "default": 24,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 8760,
+      "help": "Hours an unfinished backup upload waits before Togavsu deletes it. It counts from the last piece that arrived. Togavsu checks when the next piecewise upload starts. A piece that comes after that gets told the upload is gone, so the sender starts over."
     },
     {
       "key": "backups.passphrase",
