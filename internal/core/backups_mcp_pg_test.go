@@ -376,6 +376,8 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 			writeJSON(w, http.StatusOK, meta)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/restores/hold":
 			writeJSON(w, http.StatusOK, map[string]bool{"hold": false})
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/backups/"+heldID:
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found", "message": r.URL.Path})
 		}
@@ -430,9 +432,46 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 			t.Fatalf("kept copy stayed after the last range (%s): %v", encoding, err)
 		}
 	}
+	// A range past the end is refused before any copy is saved.
+	mode.Store("old-large-stream")
+	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", len(held))); !isErr || out["code"] != "range_not_satisfiable" {
+		t.Fatalf("range past the end of a large archive from an older supervisor: %v", out)
+	}
+	if _, err := os.Stat(kept); !os.IsNotExist(err) {
+		t.Fatalf("a range past the end saved a copy: %v", err)
+	}
+	// A copy goes with its backup, and an unused copy goes on the hourly sweep
+	// whether or not anyone downloads again.
+	if isErr, out := rangeCall("bytes=0-9"); isErr {
+		t.Fatalf("range that keeps a copy: %v", out)
+	}
+	admin.must(http.StatusNoContent, "DELETE", "/api/v1/backups/"+heldID, nil)
+	if _, err := os.Stat(kept); !os.IsNotExist(err) {
+		t.Fatalf("kept copy stayed after its backup was deleted: %v", err)
+	}
+	if isErr, out := rangeCall("bytes=0-9"); isErr {
+		t.Fatalf("range that keeps a copy: %v", out)
+	}
+	old := time.Now().Add(-1000 * time.Hour)
+	if err := os.Chtimes(kept, old, old); err != nil {
+		t.Fatal(err)
+	}
+	app.backups.sweepLegacyCopies(context.Background())
+	if _, err := os.Stat(kept); !os.IsNotExist(err) {
+		t.Fatalf("an unused copy stayed after the sweep: %v", err)
+	}
+
 	mode.Store("old-short")
 	if isErr, out := rangeCall("bytes=10-19"); !isErr || out["code"] != "response_incomplete" || out["body_base64"] != nil {
 		t.Fatalf("small legacy range from a short archive: %v", out)
+	}
+	// A whole download from an older supervisor that sends no length is held to
+	// the backup's recorded size, so a short archive never passes as whole.
+	if res, body, err := rawGet(t, bot, "/api/v1/backups/"+heldID+"/download", "", ""); err == nil {
+		t.Fatalf("short whole archive from an older supervisor over REST read whole: %d, %d bytes", res.StatusCode, len(body))
+	}
+	if isErr, out := mcpResult(t, mcpCall(bot, "downloadBackup", map[string]any{"path": map[string]any{"backup_id": heldID}})); !isErr || out["body_base64"] != nil {
+		t.Fatalf("short whole archive from an older supervisor over MCP: %v", out)
 	}
 
 	// Short supervisor stream: never a successful answer.
@@ -538,6 +577,11 @@ func TestBackupUploadRestorableOnlyOnceAudited(t *testing.T) {
 		t.Fatalf("upload with outcome refused: %d %s", r.Code, r.Body)
 	}
 	exec(`DROP TRIGGER test_refuse_upload ON audit_log`)
+	// The intent was saved before the transaction that failed, as it is when a
+	// core stops between the rename and its commit.
+	if rows := auditFields(t, admin, "backup_upload", meta.AuditID); strings.Count(rows, `"field":"requested"`) < len("ab") {
+		t.Fatalf("intent after a rolled-back publish: %s", rows)
+	}
 	if data, err := os.ReadFile(base + uploadedArchiveSuffix); err != nil || string(data) != "abcdef" {
 		t.Fatalf("archive waiting for the outcome row: %q, %v", data, err)
 	}
@@ -551,7 +595,7 @@ func TestBackupUploadRestorableOnlyOnceAudited(t *testing.T) {
 	if r := last(); r.Code != http.StatusOK || r.JSON["checksum"] != sha([]byte("abcdef")) || r.JSON["complete"] != true {
 		t.Fatalf("last part retry: %d %s", r.Code, r.Body)
 	}
-	if rows := auditFields(t, admin, "backup_upload", meta.AuditID); strings.Count(rows, `"field":"uploaded"`) != 1 {
+	if rows := auditFields(t, admin, "backup_upload", meta.AuditID); strings.Count(rows, `"field":"uploaded"`) != 1 || !strings.Contains(rows, `"field":"requested"`) {
 		t.Fatalf("successful upload audit: %s", rows)
 	}
 	restore(http.StatusCreated)
@@ -729,5 +773,64 @@ func TestBackupUploadFinishesWithOneConnection(t *testing.T) {
 		"Content-Type", "application/octet-stream")
 	if whole.Code != http.StatusCreated || whole.JSON["complete"] != true {
 		t.Fatalf("whole upload: %d %s", whole.Code, whole.Body)
+	}
+}
+
+// Every upload that publishes saves its intent before the publish, and a
+// successful one keeps it beside the outcome: chunked, keyed and whole.
+func TestBackupUploadSavesIntentBeforePublishing(t *testing.T) {
+	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
+	supSrv := httptest.NewServer(sup.handler(t))
+	defer supSrv.Close()
+	_, dsn, _, bot := backupBot(t, supSrv.URL)
+	super, err := db.OpenPostgres(dsn, "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer super.Close()
+	count := func(field string) int {
+		t.Helper()
+		var n int
+		if err := super.QueryRowContext(context.Background(), `SELECT count(*) FROM audit_log WHERE entity = 'backup_upload' AND field = $1`, field).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// pairs reports whether every uploaded row has a requested row for the same
+	// upload, saved no later.
+	pairs := func() bool {
+		t.Helper()
+		var orphans int
+		if err := super.QueryRowContext(context.Background(), `SELECT count(*) FROM audit_log u WHERE u.entity = 'backup_upload' AND u.field = 'uploaded'
+			AND NOT EXISTS (SELECT 1 FROM audit_log r WHERE r.entity = 'backup_upload' AND r.field = 'requested' AND r.entity_id = u.entity_id AND r.created_at <= u.created_at)`).Scan(&orphans); err != nil {
+			t.Fatal(err)
+		}
+		return orphans == 0
+	}
+	first := sendBackupPart(bot, "", "bytes 0-2/6", "abc")
+	if first.Code != http.StatusCreated || count("requested") != 0 {
+		t.Fatalf("a first part that doesn't finish saves no intent: %d %s", first.Code, first.Body)
+	}
+	if r := sendBackupPart(bot, str(t, first.JSON, "upload_token"), "bytes 3-5/6", "def"); r.Code != http.StatusOK || r.JSON["complete"] != true {
+		t.Fatalf("last part: %d %s", r.Code, r.Body)
+	}
+	keyed := func() testkit.Resp {
+		return bot.kit().Raw("POST", "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000cc", []byte("ghi"),
+			"Content-Type", "application/octet-stream", "Content-Range", "bytes 0-2/3", "Idempotency-Key", "intent-first")
+	}
+	if r := keyed(); r.Code != http.StatusCreated {
+		t.Fatalf("keyed upload: %d %s", r.Code, r.Body)
+	}
+	whole := bot.kit().Raw("POST", "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000cc", []byte("jkl"),
+		"Content-Type", "application/octet-stream")
+	if whole.Code != http.StatusCreated {
+		t.Fatalf("whole upload: %d %s", whole.Code, whole.Body)
+	}
+	if count("requested") != 3 || count("uploaded") != 3 || !pairs() {
+		t.Fatalf("intents %d, outcomes %d, paired %v", count("requested"), count("uploaded"), pairs())
+	}
+	// A replay of a stored answer publishes nothing, so it saves no intent.
+	if r := keyed(); r.Code != http.StatusCreated || count("requested") != 3 {
+		t.Fatalf("keyed replay: %d %s, intents %d", r.Code, r.Body, count("requested"))
 	}
 }

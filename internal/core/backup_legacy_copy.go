@@ -20,8 +20,10 @@ import (
 // An older supervisor ignores Range and sends the whole archive. The core then
 // keeps one copy of that archive and answers each range from the copy, so a
 // large backup is read from the supervisor once, not once per range. The copy
-// goes away after a range that reaches the end of the archive is sent, or when
-// it sits unused as long as an unfinished upload may wait.
+// goes away after a range that reaches the end of the archive is sent, when its
+// backup is deleted, or when it sits unused as long as an unfinished upload may
+// wait. The core looks for unused copies every hour, whether or not anyone
+// downloads, so a copy left by an update or an abandoned download goes too.
 
 var legacyCopyLocks sync.Map
 
@@ -56,11 +58,7 @@ func (b *backups) serveKeptCopy(w http.ResponseWriter, r *http.Request, p domain
 
 // keepLegacyCopy saves the whole archive an older supervisor sent, checking
 // its size and SHA-256 against the supervisor's record of the backup.
-func (b *backups) keepLegacyCopy(ctx context.Context, id string, body io.Reader) (string, error) {
-	var meta supBackup
-	if err := b.call(ctx, http.MethodGet, "/v1/backups/"+id, "", nil, &meta); err != nil {
-		return "", err
-	}
+func (b *backups) keepLegacyCopy(ctx context.Context, id string, meta supBackup, body io.Reader) (string, error) {
 	path := b.legacyCopyPath(id)
 	lock, _ := legacyCopyLocks.LoadOrStore(path, &sync.Mutex{})
 	mu := lock.(*sync.Mutex)

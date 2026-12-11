@@ -471,6 +471,8 @@ func (b *backups) remove(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	// A copy kept for an older supervisor goes with its backup.
+	_ = os.Remove(b.legacyCopyPath(id))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -516,6 +518,17 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 	got := "true"
 	switch {
 	case rawRange == "" && status == http.StatusOK:
+		if length < 0 {
+			// An older supervisor may send no length. The backup's recorded
+			// size is the length, so an archive that ends short is cut off
+			// instead of passing as a whole backup.
+			var meta supBackup
+			if err := b.call(r.Context(), http.MethodGet, "/v1/backups/"+id, "", nil, &meta); err != nil {
+				fail(w, err)
+				return
+			}
+			length = meta.Bytes
+		}
 	case rawRange != "" && status == http.StatusPartialContent:
 		got = res.Header.Get("Content-Range")
 		actual, total, ok := parseContentRange(got)
@@ -527,8 +540,19 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 		length = actual.length()
 	case rawRange != "" && status == http.StatusOK:
 		// An older supervisor ignores Range and sends the whole archive. Keep
-		// one copy and answer this range and later ones from it.
-		path, err := b.keepLegacyCopy(r.Context(), id, body)
+		// one copy and answer this range and later ones from it. A range past
+		// the end is refused first, so it saves no copy.
+		var meta supBackup
+		if err := b.call(r.Context(), http.MethodGet, "/v1/backups/"+id, "", nil, &meta); err != nil {
+			fail(w, err)
+			return
+		}
+		if _, fits := requested.within(meta.Bytes); !fits {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", meta.Bytes))
+			problem(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", fmt.Sprintf("the archive has %d bytes", meta.Bytes))
+			return
+		}
+		path, err := b.keepLegacyCopy(r.Context(), id, meta, body)
 		if errors.Is(err, errLegacyCopyShort) {
 			problem(w, http.StatusBadGateway, "response_incomplete", "the supervisor sent less of the archive than its record says")
 			return

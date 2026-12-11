@@ -385,13 +385,14 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 
 // runDocuments is the documents' background work until ctx ends: Doc Tender's worker
 // (each file as it arrives, retries, the nightly sweep and the daily notice), the drop
-// folder scan, resuming storage moves a stopped core left running, and calendar
-// reminders and the daily invoices.due_soon module events.
+// folder scan, resuming storage moves a stopped core left running, calendar
+// reminders and the daily invoices.due_soon module events, and the hourly sweep of
+// backup copies kept for an older supervisor.
 // ponytail: ceiling: in-process tickers (drop folder every 10 seconds, reminders every
 // minute) beside Doc Tender's Postgres-leased jobs. Upgrade path: the shared Postgres
 // job queue (PRD 6) runs drop scans, moves and reminders as jobs. Trigger: a second
 // core process, or the job-queue task.
-func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Duration) {
+func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery, sweepEvery time.Duration) {
 	d := a.docs
 	var wg sync.WaitGroup
 	spawn(&wg, func() {
@@ -422,6 +423,10 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Dura
 	})
 	// Calendar sync pulls every calendar.sync_poll_minutes (batch 3 PRD 6.2).
 	spawn(&wg, func() { d.CalSync.Run(ctx, log.Printf) })
+	// Backup copies kept for an older supervisor are cleared every hour.
+	if a.backups != nil {
+		spawn(&wg, func() { tick(ctx, sweepEvery, func() { a.backups.sweepLegacyCopies(ctx) }) })
+	}
 	wg.Wait()
 }
 

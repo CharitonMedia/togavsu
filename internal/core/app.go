@@ -579,7 +579,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 				app.stopDocs, app.docsDone = stop, make(chan struct{})
 				go func() {
 					defer close(app.docsDone)
-					app.runDocuments(docCtx, 10*time.Second, time.Minute)
+					app.runDocuments(docCtx, 10*time.Second, time.Minute, time.Hour)
 				}()
 			}
 			if cfg.MailEvery >= 0 {

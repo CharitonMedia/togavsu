@@ -153,11 +153,22 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 	if err := ctx.Err(); err != nil {
 		return
 	}
+	// A request that may publish the upload saves that intent first, before
+	// its transaction holds a connection.
+	var planned string
+	if bodyErr == nil && chunk.End+1 == chunk.Total {
+		var err error
+		if planned, err = b.recordUploadIntent(context.WithoutCancel(ctx), p, chunk, key, fingerprint); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	// Let the write finish if the caller disconnects. Canceling the SQL
 	// transaction during a file write would release its advisory lock early.
 	var finished string
 	pending := &uploadNotes{}
-	res, _, err := b.app.idempotentTx(context.WithoutCancel(withUploadNotes(ctx, pending)), p, "createBackupUpload", key, fingerprint, func(ctx context.Context) (idemResult, error) {
+	txCtx := context.WithValue(withUploadNotes(ctx, pending), plannedAuditKey{}, planned)
+	res, _, err := b.app.idempotentTx(context.WithoutCancel(txCtx), p, "createBackupUpload", key, fingerprint, func(ctx context.Context) (idemResult, error) {
 		if bodyErr != nil {
 			return idemResult{}, bodyErr
 		}
@@ -203,6 +214,12 @@ func (b *backups) uploadWhole(w http.ResponseWriter, r *http.Request, p domain.P
 		return
 	}
 	size := meta.Total
+	// The intent is saved before the transaction, so it holds even if the
+	// core stops between the rename and its commit.
+	if err := b.record(context.WithoutCancel(ctx), p, "backup_upload", meta.AuditID, "requested", fmt.Sprintf("%d bytes", size)); err != nil {
+		writeErr(w, err)
+		return
+	}
 	var sum string
 	pending := &uploadNotes{}
 	err = audit.WithTx(context.WithoutCancel(withUploadNotes(ctx, pending)), b.app.Pool, func(ctx context.Context) error {
@@ -256,6 +273,41 @@ func (b *backups) receiveWhole(w http.ResponseWriter, r *http.Request, base, bac
 	}
 	meta.Total, meta.Offset, meta.Checksum = size, size, hex.EncodeToString(digest.Sum(nil))
 	return meta, saveChunkMeta(state, meta)
+}
+
+type plannedAuditKey struct{}
+
+// recordUploadIntent saves that an upload is about to be published, before any
+// database work for the request starts, so the record holds even if the core
+// stops between the rename and its commit. It returns the audit id the upload
+// uses. A request that won't publish records nothing: a stored answer replays, or
+// the upload is gone or already published.
+func (b *backups) recordUploadIntent(ctx context.Context, p domain.Principal, chunk uploadChunk, key string, fingerprint []byte) (string, error) {
+	if _, stored, err := b.app.idemStored(ctx, p, "createBackupUpload", key, fingerprint); err != nil || stored {
+		return "", nil // the transaction replays the answer or refuses the key
+	}
+	var id string
+	if chunk.Token != "" {
+		meta, err := readChunkMeta(filepath.Join(b.uploads, chunk.Token+".part.json"))
+		if err != nil {
+			return "", nil // the transaction answers for an upload it can't find
+		}
+		if meta.AuditID != "" {
+			done, err := b.uploadAudited(ctx, meta.AuditID)
+			if err != nil || done {
+				return "", err
+			}
+			id = meta.AuditID
+		}
+	}
+	if id == "" {
+		fresh, err := domain.NewID()
+		if err != nil {
+			return "", err
+		}
+		id = string(fresh)
+	}
+	return id, b.record(ctx, p, "backup_upload", id, "requested", fmt.Sprintf("%d bytes", chunk.Total))
 }
 
 // uploadNotes holds audit rows that must outlast a rolled-back upload
@@ -355,11 +407,16 @@ func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c up
 			}
 			meta.Offset = st.Size()
 		}
-		id, err := domain.NewID()
-		if err != nil {
-			return reply, 0, err
+		// A request that may publish saved its intent under this id first.
+		id, _ := ctx.Value(plannedAuditKey{}).(string)
+		if id == "" {
+			fresh, err := domain.NewID()
+			if err != nil {
+				return reply, 0, err
+			}
+			id = string(fresh)
 		}
-		meta.AuditID = string(id)
+		meta.AuditID = id
 		if err := saveChunkMeta(state, meta); err != nil {
 			return reply, 0, err
 		}
@@ -510,11 +567,9 @@ func (b *backups) publishUpload(ctx context.Context, p domain.Principal, base st
 				return "", err
 			}
 		}
-		// The intent and a failed rename are saved after the transaction
-		// if it rolls back. The success row commits with the replayable answer.
-		if err := b.noteUpload(ctx, p, meta.AuditID, "requested", meta.Checksum); err != nil {
-			return "", err
-		}
+		// The request saved the intent before its transaction began. A failed
+		// rename is saved after the transaction rolls back. The success row
+		// commits with the replayable answer.
 		if err := os.Rename(part, archive); err != nil {
 			var link *os.LinkError
 			cause := err
