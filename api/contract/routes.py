@@ -5488,9 +5488,11 @@ def _admin(api: Contract) -> None:
         "starts the restore at that time. warning_minutes 0 starts it at once and answers 201. The body needs "
         "passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an "
         "archive the admin downloaded. A body with neither source is validation_failed. Only one restore can wait "
-        "at a time; another is conflict until it starts or is called off."
+        "at a time; another is conflict until it starts or is called off. A repeated Idempotency-Key with the same "
+        "body returns the first answer and sets or starts nothing; the same key with another body is "
+        "idempotency_conflict."
     )
-    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed"]
+    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed", "idempotency_conflict"]
     api.spec["paths"]["/api/v1/restores"]["post"]["responses"]["202"] = {
         "description": "Scheduled. The restore starts at starts_at.",
         "headers": {"X-Request-Id": {"$ref": "#/components/headers/RequestId"}},
@@ -5517,8 +5519,10 @@ def _admin(api: Contract) -> None:
         summary="Call off the waiting restore",
         description=(
             "Calls off the restore waiting on its countdown. Users see that it was called off. "
-            "not_found when none waits."
+            "not_found when none waits. A repeated Idempotency-Key returns the first 204 and calls off nothing, so a "
+            "retry never calls off a restore set after the first call."
         ),
+        error_codes=["not_found", "idempotency_conflict"],
         tag="Backups",
         features=["restores"],
         roles=ADMIN,

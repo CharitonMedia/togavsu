@@ -194,6 +194,28 @@ func (a *backupsAdmin) Backups(r *http.Request, p domain.Principal) (*dashboard.
 	} else if msg != "" && v.Error == "" {
 		v.Error = msg
 	}
+	var waiting struct {
+		StartsAt string  `json:"starts_at"`
+		BackupID *string `json:"backup_id"`
+		Reason   string  `json:"reason"`
+	}
+	err = a.call(r, http.MethodGet, "/api/v1/restores/scheduled", "", nil, &waiting)
+	var api *domain.APIError
+	switch {
+	case err == nil:
+		v.Waiting = &dashboard.WaitingRestore{StartsAt: parseTime(waiting.StartsAt), Reason: waiting.Reason}
+		if waiting.BackupID != nil {
+			v.Waiting.BackupID = *waiting.BackupID
+		}
+	case errors.As(err, &api) && api.Code == domain.CodeNotFound:
+		// None waits.
+	default:
+		if msg, err := shown(err); err != nil {
+			return nil, err
+		} else if v.Error == "" {
+			v.Error = msg
+		}
+	}
 	for _, rs := range restores.Data { // the API lists them newest first
 		row := dashboard.RestoreRow{ID: rs.ID, CreatedAt: parseTime(rs.CreatedAt), Status: rs.Status, Error: rs.Error, Reenter: rs.Reenter, ModuleData: rs.ModuleData}
 		if rs.BackupID != nil {
@@ -280,6 +302,11 @@ func (a *backupsAdmin) Act(r *http.Request, p domain.Principal, action string) (
 		return got.Name + " passed the test. Togavsu wrote a test file there, read it back and deleted it.", nil
 	case "backups/restore":
 		return a.restore(r)
+	case "backups/cancel-restore":
+		if err := a.call(r, http.MethodDelete, "/api/v1/restores/scheduled", "", nil, nil); err != nil {
+			return "", err
+		}
+		return "Restore called off. Everyone signed in sees that it won't happen.", nil
 	case "updates/update-now":
 		if err := a.call(r, http.MethodPost, "/api/v1/updates", "application/json", strings.NewReader("{}"), nil); err != nil {
 			return "", err

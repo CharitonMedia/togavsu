@@ -1,8 +1,11 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"sync"
@@ -443,20 +446,28 @@ func (b *backups) getScheduled(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// cancelScheduled calls off the waiting restore. A repeated Idempotency-Key gets the
+// first 204 and calls off nothing, so a retry never calls off a restore set after it.
 func (b *backups) cancelScheduled(w http.ResponseWriter, r *http.Request) {
 	who, ok := b.admin(w, r)
 	if !ok {
 		return
 	}
-	p, ok := b.sched.cancel()
-	if !ok {
-		writeErr(w, domain.NotFound("scheduled restore"))
+	status, _, err := b.keys.do(r.Context(), b, who, "cancelScheduledRestore", r.Header.Get("Idempotency-Key"), nil, func() (int, any, error) {
+		p, ok := b.sched.cancel()
+		if !ok {
+			return 0, nil, domain.NotFound("scheduled restore")
+		}
+		if err := b.record(r.Context(), who, "restore", p.src.entity(), "cancelled", p.src.desc()); err != nil {
+			log.Printf("backups: the restore of %s was called off but that was not audited: %v", p.src.desc(), err)
+		}
+		return http.StatusNoContent, nil, nil
+	})
+	if err != nil {
+		writeErr(w, err)
 		return
 	}
-	if err := b.record(r.Context(), who, "restore", p.src.entity(), "cancelled", p.src.desc()); err != nil {
-		log.Printf("backups: the restore of %s was called off but that was not audited: %v", p.src.desc(), err)
-	}
-	w.WriteHeader(http.StatusNoContent)
+	w.WriteHeader(status)
 }
 
 // restoreNotice answers any signed-in user. Its read is passive (authenticate):
@@ -479,9 +490,52 @@ func (b *backups) restoreNotice(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, b.sched.notice(r.Context()))
 }
 
-// passiveRead marks the requests that authenticate without sliding a session's idle time.
+// passiveRead marks the requests that authenticate without sliding a session's idle time:
+// the notice read, and an MCP call of it (passiveMCP marked it before any gate ran).
 func passiveRead(r *http.Request) bool {
-	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/api/v1/restore-notice"
+	if on, _ := r.Context().Value(passiveCallKey{}).(bool); on {
+		return true
+	}
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && passivePath(r.URL.Path)
+}
+
+func passivePath(path string) bool { return path == "/api/v1/restore-notice" }
+
+// passiveCallKey marks a POST /mcp whose one call is a passive read.
+type passiveCallKey struct{}
+
+// passiveMCP marks a POST /mcp that only calls getRestoreNotice, so the gates' and the
+// endpoint's own sign-in check of /mcp don't slide the session either. It reads the body
+// once, as mcp's own limit allows, and puts it back whole.
+func (a *App) passiveMCP(r *http.Request) *http.Request {
+	if r.Method != http.MethodPost || r.URL.Path != "/mcp" || r.Body == nil || r.Body == http.NoBody {
+		return r
+	}
+	orig := r.Body
+	head, err := io.ReadAll(io.LimitReader(orig, mcpBodyMax+1))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head), orig), orig}
+	if err != nil || len(head) > mcpBodyMax {
+		return r
+	}
+	var call struct {
+		JSONRPC string `json:"jsonrpc"`
+		Method  string `json:"method"`
+		Params  struct {
+			Name string `json:"name"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(head, &call) != nil || call.JSONRPC != "2.0" || call.Method != "tools/call" {
+		return r
+	}
+	for _, t := range a.tools {
+		if t.Name == call.Params.Name && (t.Method == http.MethodGet || t.Method == http.MethodHead) && passivePath(t.Path) {
+			return r.WithContext(context.WithValue(r.Context(), passiveCallKey{}, true))
+		}
+	}
+	return r
 }
 
 // stillAllowed checks at start time that whoever set a waiting restore may still

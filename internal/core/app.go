@@ -558,7 +558,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		if app.localTestInstall(w, r) {
 			return
 		}
-		r = memoCaller(r)
+		r = memoCaller(app.passiveMCP(r))
 		inner.ServeHTTP(w, r.WithContext(practice.WithRequestMemo(r.Context())))
 	}))
 	app.handler = app.demoSurface(app.handler)

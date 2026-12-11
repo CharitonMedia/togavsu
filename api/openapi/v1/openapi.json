@@ -69084,7 +69084,7 @@
       "post": {
         "operationId": "createRestore",
         "summary": "Create a restore",
-        "description": "Starts a restore. By default every signed-in user first gets a countdown, set by backups.restore_warning_minutes, and the answer is 202 with status scheduled and starts_at; Togavsu starts the restore at that time. warning_minutes 0 starts it at once and answers 201. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed. Only one restore can wait at a time; another is conflict until it starts or is called off.",
+        "description": "Starts a restore. By default every signed-in user first gets a countdown, set by backups.restore_warning_minutes, and the answer is 202 with status scheduled and starts_at; Togavsu starts the restore at that time. warning_minutes 0 starts it at once and answers 201. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed. Only one restore can wait at a time; another is conflict until it starts or is called off. A repeated Idempotency-Key with the same body returns the first answer and sets or starts nothing; the same key with another body is idempotency_conflict.",
         "tags": [
           "Backups"
         ],
@@ -69211,7 +69211,8 @@
           }
         },
         "x-togavsu-error-codes": [
-          "validation_failed"
+          "validation_failed",
+          "idempotency_conflict"
         ]
       }
     },
@@ -69396,7 +69397,7 @@
       "delete": {
         "operationId": "cancelScheduledRestore",
         "summary": "Call off the waiting restore",
-        "description": "Calls off the restore waiting on its countdown. Users see that it was called off. not_found when none waits.",
+        "description": "Calls off the restore waiting on its countdown. Users see that it was called off. not_found when none waits. A repeated Idempotency-Key returns the first 204 and calls off nothing, so a retry never calls off a restore set after the first call.",
         "tags": [
           "Backups"
         ],
@@ -69481,6 +69482,10 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-togavsu-error-codes": [
+          "not_found",
+          "idempotency_conflict"
         ]
       }
     },

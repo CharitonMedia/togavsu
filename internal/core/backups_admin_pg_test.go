@@ -262,8 +262,32 @@ func TestBackupsAndUpdatesTabs(t *testing.T) {
 	if waiting.code != http.StatusOK || !strings.Contains(string(waiting.body), "Rolling back a bad import") || !strings.Contains(string(waiting.body), `"warning_minutes":5`) {
 		t.Fatalf("waiting restore: %d %s", waiting.code, waiting.body)
 	}
-	if r := admin.do("DELETE", "/api/v1/restores/scheduled", nil); r.code/100 != 2 {
-		t.Fatalf("call off: %d %s", r.code, r.body)
+	// The tab shows the waiting restore with Call off in place of the restore form,
+	// which would be refused while one waits.
+	page = admin.must(http.StatusOK, "GET", "/admin?tab=backups", nil).body
+	for _, want := range []string{`id="restore-waiting"`, "Reason staff see: Rolling back a bad import", `action="/admin/backups/cancel-restore"`,
+		"Call off the restore", "<code>" + held + "</code>"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("waiting restore on the tab: missing %q", want)
+		}
+	}
+	if strings.Contains(page, `id="restore-backup"`) {
+		t.Fatal("the restore form shows while a restore waits")
+	}
+	n, e = formOutcome(t, admin.do("POST", "/admin/backups/cancel-restore", url.Values{"csrf": {admin.csrf}}))
+	if e != "" || !strings.Contains(n, "Restore called off") {
+		t.Fatalf("call off: %q %q", n, e)
+	}
+	if r := admin.do("GET", "/api/v1/restores/scheduled", nil); r.code != http.StatusNotFound {
+		t.Fatalf("the restore still waits after Call off: %d %s", r.code, r.body)
+	}
+	_, e = formOutcome(t, admin.do("POST", "/admin/backups/cancel-restore", url.Values{"csrf": {admin.csrf}}))
+	if e == "" {
+		t.Fatal("Call off with nothing waiting reported success")
+	}
+	page = admin.must(http.StatusOK, "GET", "/admin?tab=backups", nil).body
+	if strings.Contains(page, `id="restore-waiting"`) || !strings.Contains(page, `id="restore-backup"`) {
+		t.Fatal("the tab still shows a waiting restore after Call off")
 	}
 	n, e = formOutcome(t, admin.do("POST", "/admin/backups/restore", url.Values{"csrf": {admin.csrf}, "backup_id": {held},
 		"passphrase": {"synthetic-backup-passphrase"}, "confirm": {"yes"}, "delay": {"0"}}))

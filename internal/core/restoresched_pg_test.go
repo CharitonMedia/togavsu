@@ -725,3 +725,93 @@ func TestFormUploadRemovedWhenRestoreWontStart(t *testing.T) {
 		t.Fatalf("sweep: form upload there %v, API upload there %v", there(oldTok), there(apiTok))
 	}
 }
+
+// A retried restore write with the same Idempotency-Key gets its first answer and does
+// nothing again: a retried schedule arms no second countdown, and a retried call-off
+// never calls off a restore set after it. The same key with another body is refused.
+func TestRestoreWritesReplayTheirIdempotencyKey(t *testing.T) {
+	f := newCountdownFixture(t)
+	admin := f.admin
+	set := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "First"}
+	first := admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "set-1")
+	if first.code != http.StatusAccepted {
+		t.Fatalf("schedule: %d %s", first.code, first.body)
+	}
+	again := admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "set-1")
+	if again.code != http.StatusAccepted || again.body != first.body {
+		t.Fatalf("replay: %d %s, first %s", again.code, again.body, first.body)
+	}
+	if f.count() != 1 {
+		t.Fatalf("a replay armed %d countdowns", f.count())
+	}
+	if got := auditOrder(t, admin, heldBackup); strings.Join(got, ",") != "scheduled" {
+		t.Fatalf("a replay wrote audit %v", got)
+	}
+	other := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Other"}
+	if r := admin.do("POST", "/api/v1/restores", other, "Idempotency-Key", "set-1"); r.code != http.StatusConflict || r.json["code"] != "idempotency_conflict" {
+		t.Fatalf("same key, other body: %d %s", r.code, r.body)
+	}
+	// A key is at most 200 characters.
+	if r := admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", strings.Repeat("k", 201)); r.code != http.StatusBadRequest {
+		t.Fatalf("201-character key: %d %s", r.code, r.body)
+	}
+
+	if r := admin.do("DELETE", "/api/v1/restores/scheduled", nil, "Idempotency-Key", "off-1"); r.code != http.StatusNoContent {
+		t.Fatalf("call off: %d %s", r.code, r.body)
+	}
+	second := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Second"}
+	admin.must(http.StatusAccepted, "POST", "/api/v1/restores", second)
+	if r := admin.do("DELETE", "/api/v1/restores/scheduled", nil, "Idempotency-Key", "off-1"); r.code != http.StatusNoContent {
+		t.Fatalf("retried call off: %d %s", r.code, r.body)
+	}
+	if r := admin.do("GET", "/api/v1/restores/scheduled", nil); r.code != http.StatusOK || r.json["reason"] != "Second" {
+		t.Fatalf("a retried call off called off the next restore: %d %s", r.code, r.body)
+	}
+	if f.last(t).stopped {
+		t.Fatal("the second countdown was stopped by a replay")
+	}
+	// A failed write keeps nothing: the key works again once it can succeed.
+	if r := admin.do("DELETE", "/api/v1/restores/scheduled", nil, "Idempotency-Key", "off-2"); r.code != http.StatusNoContent {
+		t.Fatalf("call off: %d %s", r.code, r.body)
+	}
+	if r := admin.do("DELETE", "/api/v1/restores/scheduled", nil, "Idempotency-Key", "off-3"); r.code != http.StatusNotFound {
+		t.Fatalf("call off with none waiting: %d %s", r.code, r.body)
+	}
+	admin.must(http.StatusAccepted, "POST", "/api/v1/restores", second)
+	if r := admin.do("DELETE", "/api/v1/restores/scheduled", nil, "Idempotency-Key", "off-3"); r.code != http.StatusNoContent {
+		t.Fatalf("a key whose first try failed: %d %s", r.code, r.body)
+	}
+}
+
+// An MCP call of getRestoreNotice is as passive as the REST read: neither the /mcp
+// request's own sign-in check nor the call slides the session. Any other tool does.
+func TestRestoreNoticeOverMCPIsPassive(t *testing.T) {
+	f := newCountdownFixture(t)
+	staff := f.staff
+	staffID := str(t, staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
+	idle := func() time.Time {
+		t.Helper()
+		var at int64
+		if err := f.app.Pool.QueryRow(`SELECT idle_expires_at FROM core.sessions WHERE user_id=$1 AND revoked_at IS NULL AND token_hash LIKE 's:%'`, staffID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return time.UnixMicro(at)
+	}
+	call := func(name string) resp {
+		return staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": name, "arguments": map[string]any{}}})
+	}
+	before := idle()
+	time.Sleep(20 * time.Millisecond)
+	if r := call("getRestoreNotice"); !strings.Contains(r.body, `state`) {
+		t.Fatalf("MCP notice: %s", r.body)
+	}
+	if got := idle(); !got.Equal(before) {
+		t.Fatalf("an MCP notice read moved idle expiry from %s to %s", before, got)
+	}
+	time.Sleep(20 * time.Millisecond)
+	call("getMe")
+	if got := idle(); !got.After(before) {
+		t.Fatalf("an ordinary MCP call left idle expiry at %s", got)
+	}
+}

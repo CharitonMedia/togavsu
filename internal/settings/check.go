@@ -556,7 +556,7 @@ func fixedSite(path, fn string) bool {
 		// backups.* settings the supervisor reads, and a restore's warning range is
 		// backups.restore_warning_minutes' own.
 		switch fn {
-		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "restoreRequest", "supervisor":
+		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "makeRestore", "restoreRequest", "supervisor":
 			return true
 		}
 		return false

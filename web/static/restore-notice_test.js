@@ -398,6 +398,88 @@ test("scheduled then called off: countdown stops, banner changes, no overlay", a
   assert.deepStrictEqual(p.lines(), ["The Togavsu restore set for " + timeOf(startsAt) + " was called off. Keep working."]);
 });
 
+// A plain form on the page: requestSubmit fires submit again, and a submit nobody
+// stopped leaves the page (navigated).
+function form(p, attrs) {
+  const f = p.doc.body.appendChild(new Element(p.doc, "form"));
+  Object.entries(attrs || {}).forEach(([k, v]) => f.setAttribute(k, v));
+  f.navigated = 0;
+  f.requestSubmit = (by) => {
+    const e = p.doc.dispatch("submit", { target: f, submitter: by });
+    if (!e.defaultPrevented) f.navigated++;
+  };
+  return f;
+}
+
+test("a plain form submit reads the notice first, then goes once", async () => {
+  const p = load();
+  await p.flush();
+  const f = form(p);
+  const n = p.requests.length;
+  const by = new Element(p.doc, "button");
+  by.form = f;
+  assert.ok(p.doc.dispatch("submit", { target: f, submitter: by }).defaultPrevented, "held for the check");
+  await p.flush();
+  assert.strictEqual(p.requests.length, n + 1);
+  assert.strictEqual(f.navigated, 1, "the submit goes on after a clear answer");
+  assert.strictEqual(p.overlay(), null);
+  assert.ok(p.doc.dispatch("submit", { target: f }).defaultPrevented, "the next submit is checked again");
+});
+
+test("a plain form submit during an immediate restore keeps the page", async () => {
+  let r = () => ({ status: 200, body: { state: "none" } });
+  const p = load({ respond: (now) => r(now) });
+  await p.flush();
+  const f = form(p);
+  // Between polls: the core stopped for a restore with no warning.
+  r = () => ({ status: 503, body: { code: "restore_in_progress" } });
+  assert.ok(p.doc.dispatch("submit", { target: f }).defaultPrevented);
+  await p.flush();
+  assert.strictEqual(f.navigated, 0, "the page stays");
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu is restoring a backup");
+  assert.ok(p.overlay().getElementsByTagName("p").some((x) => x.textContent === BLOCKED && !x.hasAttribute("hidden")));
+  assert.ok(p.doc.dispatch("submit", { target: f }).defaultPrevented, "blocked while the box is up");
+});
+
+test("a plain form submit that gets no answer keeps the page", async () => {
+  let r = () => ({ status: 200, body: { state: "none" } });
+  const p = load({ respond: (now) => r(now) });
+  await p.flush();
+  const f = form(p);
+  r = () => "network";
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.strictEqual(f.navigated, 0);
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu isn't answering right now");
+  r = () => ({ status: 200, body: { state: "none" } });
+  await p.advance(5000);
+  assert.strictEqual(p.overlay(), null, "the box goes when Togavsu answers");
+  assert.strictEqual(f.navigated, 0, "nothing is sent on its own; the user presses save again");
+});
+
+test("a plain form submit while the restore is running shows the box", async () => {
+  let r = () => ({ status: 200, body: { state: "none" } });
+  const p = load({ respond: (now) => r(now) });
+  await p.flush();
+  const f = form(p);
+  r = () => ({ status: 200, body: { state: "running", starts_at: startsAt, seconds_left: null, reason: "", backup_made_at: null } });
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.strictEqual(f.navigated, 0);
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu is restoring a backup");
+});
+
+test("htmx forms and forms for another window skip the check", async () => {
+  const p = load();
+  await p.flush();
+  const n = p.requests.length;
+  for (const attrs of [{ "hx-post": "/x" }, { "data-hx-put": "/x" }, { target: "_blank" }]) {
+    assert.ok(!p.doc.dispatch("submit", { target: form(p, attrs) }).defaultPrevented, JSON.stringify(attrs));
+  }
+  await p.flush();
+  assert.strictEqual(p.requests.length, n, "no extra notice reads");
+});
+
 (async () => {
   let failed = 0;
   for (const tc of tests) {

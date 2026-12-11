@@ -328,7 +328,10 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{else if eq $id "backup-restore"}}{{with .BackupsTab}}
 <p class="warning">A restore replaces everything in Togavsu with the backup. Anything saved after that backup is gone. Togavsu makes a safety backup of the current state first.</p>
 {{if .Warn}}<p>Everyone signed in gets a warning with a countdown so they can save their work. Then they see a maintenance screen until the restore is done.</p>{{else}}<p>Everyone signed in is cut off the moment it starts and sees a maintenance screen until it's done. Tell staff before you start.</p>{{end}}
-<form method="post" action="/admin/backups/restore" class="form-grid" id="restore-backup" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+{{with .Waiting}}<div id="restore-waiting"><p class="warning">A restore starts at {{when .StartsAt}}, from {{if .BackupID}}backup <code>{{.BackupID}}</code>{{else}}an uploaded file{{end}}. Everyone signed in sees the countdown now.</p>
+{{if .Reason}}<p>Reason staff see: {{.Reason}}</p>{{end}}
+<form method="post" action="/admin/backups/cancel-restore"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Call off the restore</button></form></div>
+{{else}}<form method="post" action="/admin/backups/restore" class="form-grid" id="restore-backup" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{$.CSRF}}">
   <label for="rs-backup">Backup on this server</label><select id="rs-backup" name="backup_id"><option value="">Use the file below instead</option>{{range .Backups}}{{if ne .Status "deleting"}}<option value="{{.ID}}">{{when .CreatedAt}}, {{.KindLabel}}, {{.Size}}</option>{{end}}{{end}}</select>
   <label for="rs-file">Or a downloaded backup file (.tgbk)</label><input id="rs-file" name="archive" type="file" accept=".tgbk">
   <label for="rs-pass">Backup passphrase</label><input id="rs-pass" name="passphrase" type="password" required autocomplete="off">
@@ -336,7 +339,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
   <label for="rs-reason">Reason staff see with the warning (optional)</label><input id="rs-reason" name="reason" maxlength="300" autocomplete="off">{{end}}
   <label class="check"><input type="checkbox" name="confirm" value="yes" required> I understand this replaces everything in Togavsu with the backup</label>
   <div><button type="submit" class="danger">Restore</button></div>
-</form>
+</form>{{end}}
 {{if .Restores}}<h3>Past restores</h3><table class="restores"><thead><tr><th>Started</th><th>Backup</th><th>Status</th><th></th></tr></thead><tbody>
 {{range .Restores}}<tr id="restore-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{if .BackupID}}<code>{{.BackupID}}</code>{{else}}Uploaded file{{end}}</td><td>{{.StatusLabel}}</td><td>{{if .Error}}{{.Error}}{{end}}{{if .Reenter}}<p>Enter these again under Administrative:</p><ul>{{range .Reenter}}<li>{{.}}</li>{{end}}</ul>{{end}}{{if .ModuleData}}<p>Module data:</p><ul>{{range .ModuleData}}<li>{{.}}</li>{{end}}</ul>{{end}}</td></tr>{{end}}</tbody></table>{{end}}
 {{end}}

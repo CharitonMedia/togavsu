@@ -236,8 +236,71 @@
     if (e.stopImmediatePropagation) e.stopImmediatePropagation();
     if (blockedLine) blockedLine.removeAttribute("hidden");
   }
+  // A plain form submit leaves this page, so a submit that lands on a stopped Togavsu
+  // loses what was typed. Before one goes, the notice is read: the submit goes on only
+  // if Togavsu answers and no restore runs; otherwise the box opens and the page stays.
+  // htmx forms stay on the page whatever the answer, so they skip the check, as does a
+  // form that opens in another window.
+  var released = null; // the form the check let through; its next submit goes on
+  function otherWindow(f, by) {
+    var t = (by && by.getAttribute && by.getAttribute("formtarget")) || (f.getAttribute && f.getAttribute("target")) || "";
+    return t !== "" && t !== "_self";
+  }
+  function htmxForm(f) {
+    var verbs = ["get", "post", "put", "patch", "delete"];
+    for (var i = 0; i < verbs.length; i++) {
+      if (f.hasAttribute("hx-" + verbs[i]) || f.hasAttribute("data-hx-" + verbs[i])) return true;
+    }
+    return false;
+  }
+  function stopSave() { if (blockedLine) blockedLine.removeAttribute("hidden"); }
+  // preflight answers true when the submit can go.
+  function preflight() {
+    var req;
+    try {
+      req = fetch(URL_NOTICE, { credentials: "same-origin", headers: { Accept: "application/json" } });
+    } catch (e) {
+      showOutage();
+      return Promise.resolve(false);
+    }
+    return req.then(function (r) {
+      if (r.status === 502 || r.status === 503 || r.status === 504) {
+        return failed(r).then(function () {
+          if (!blocking) showOutage();
+          return false;
+        });
+      }
+      if (r.status !== 200) return true; // signed out, say: the form's own page says so
+      return r.json().then(function (n) {
+        render(n);
+        if (n && (n.state === "running" || (n.state === "scheduled" && secondsLeft() <= 0))) {
+          showRunning();
+          return false;
+        }
+        return true;
+      });
+    }, function () {
+      // No answer at all: the submit would fail the same way and lose the page.
+      showOutage();
+      return false;
+    });
+  }
+  function submitted(e) {
+    if (blocking) { blocked(e); return; }
+    var f = e.target;
+    if (released !== null && released === f) { released = null; return; }
+    var by = e.submitter || null;
+    if (!f || typeof f.requestSubmit !== "function" || !f.hasAttribute || htmxForm(f) || otherWindow(f, by)) return;
+    e.preventDefault();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    preflight().then(function (ok) {
+      if (!ok) { stopSave(); schedule(nextDelay()); return; }
+      released = f;
+      if (by && by.form === f) f.requestSubmit(by); else f.requestSubmit();
+    });
+  }
   // Capture phase, so the block runs before any other submit handler.
-  document.addEventListener("submit", blocked, true);
+  document.addEventListener("submit", submitted, true);
   document.addEventListener("htmx:beforeRequest", blocked);
   document.addEventListener("keydown", function (e) {
     if (!overlay) return;

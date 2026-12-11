@@ -56,6 +56,7 @@ type backups struct {
 	client   *http.Client
 	now      func() time.Time
 	sched    *restoreSched
+	keys     restoreKeys // Idempotency-Key answers for the restore writes
 }
 
 func newBackups(app *App, cfg Config, dataDir string, now func() time.Time) *backups {
@@ -1102,21 +1103,43 @@ func (b *backups) heldUpload(ctx context.Context, token string) (string, error) 
 
 // createRestore starts a restore at once (warning_minutes 0, 201) or sets it to
 // start after every signed-in user gets a countdown (202). One restore may wait
-// or be starting at a time.
+// or be starting at a time. A repeated Idempotency-Key with the same body gets the
+// first answer and sets or starts nothing (restoreKeys).
 func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 	p, ok := b.admin(w, r)
 	if !ok {
 		return
 	}
-	req, err := b.restoreRequest(r)
+	raw, err := keyedBody(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	status, out, err := b.keys.do(r.Context(), b, p, "createRestore", r.Header.Get("Idempotency-Key"), raw, func() (int, any, error) {
+		return b.makeRestore(r, p)
+	})
+	if err != nil {
+		restoreFail(w, err)
+		return
+	}
+	writeJSON(w, status, out)
+}
+
+// restoreFail writes a restore write's error: a field the body got wrong, or fail's.
+func restoreFail(w http.ResponseWriter, err error) {
 	var fe fieldError
 	if errors.As(err, &fe) {
 		writeProblem(w, http.StatusUnprocessableEntity, fe.api)
 		return
 	}
+	fail(w, err)
+}
+
+// makeRestore is createRestore's one run: it sets the restore waiting or starts it.
+func (b *backups) makeRestore(r *http.Request, p domain.Principal) (int, any, error) {
+	req, err := b.restoreRequest(r)
 	if err != nil {
-		fail(w, err)
-		return
+		return 0, nil, err
 	}
 	now := b.now()
 	owned, _ := r.Context().Value(formUploadKey{}).(bool)
@@ -1127,48 +1150,40 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 		// that can't run. The supervisor checks it again when the countdown ends.
 		if req.src.backup != "" {
 			if err := b.heldBackup(r.Context(), req.src.backup); err != nil {
-				fail(w, err)
-				return
+				return 0, nil, err
 			}
 		}
 		// The slot is held, not shown or armed, until the audit row commits: a
 		// restore the audit log can't record never waits and never starts.
 		if err := b.sched.reserve(pend); err != nil {
-			writeErr(w, err)
-			return
+			return 0, nil, err
 		}
 		if err := b.record(r.Context(), p, "restore", req.src.entity(), "scheduled", req.src.desc()); err != nil {
 			b.sched.release(pend)
-			fail(w, err)
-			return
+			return 0, nil, err
 		}
 		if pend.formOwned {
 			if err := os.WriteFile(filepath.Join(b.uploads, req.src.upload+formUploadMark), nil, 0o600); err != nil {
 				b.sched.release(pend)
-				fail(w, err)
-				return
+				return 0, nil, err
 			}
 		}
 		if err := b.sched.arm(pend); err != nil {
 			b.dropFormUpload(pend)
-			writeErr(w, err)
-			return
+			return 0, nil, err
 		}
-		writeJSON(w, http.StatusAccepted, pend.json())
-		return
+		return http.StatusAccepted, pend.json(), nil
 	}
 	if err := b.sched.claim(); err != nil {
-		writeErr(w, err)
-		return
+		return 0, nil, err
 	}
 	rec, err := b.startRestore(r.Context(), p, req.src)
 	if err != nil {
 		b.sched.started(nil, "")
-		fail(w, err)
-		return
+		return 0, nil, err
 	}
 	b.sched.started(pend, rec.ID)
-	writeJSON(w, http.StatusCreated, restoreJSON(rec, string(p.UserID)))
+	return http.StatusCreated, restoreJSON(rec, string(p.UserID)), nil
 }
 
 // startRestore asks the supervisor to restore src now, as p: the path an immediate
