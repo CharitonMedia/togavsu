@@ -298,10 +298,16 @@ func OnAutopayInvoiceReadForTest(f func(invoice domain.ID)) {
 	autopayInvoiceRead.Store(&f)
 }
 
+// errAutopaySyncWaits is syncInvoice's answer when the invoice needs a new charge on an
+// autopay whose processor module is disabled or lost its payment.plans.v1 setup: nothing
+// is scheduled now, and the invoice's work stays saved for when the module is back.
+var errAutopaySyncWaits = errors.New("billing: the autopay's module can't be reached, so the invoice waits for it")
+
 // runAutopaySync works the invoice's invoice_autopay_sync row, if any, and deletes it once
 // the invoice is settled: the sync finished, the processor gave a clear answer that was
 // recorded, or a schedule call that got no answer is stored for the minute tick to send
-// again. A cancel that got no answer keeps the row: the charge it cancels may still need
+// again. An invoice whose new charge waits for an autopay module that is disabled or lost
+// its setup keeps its row, so the minute tick schedules it once the module is back. A cancel that got no answer keeps the row: the charge it cancels may still need
 // its replacement, so the row stays until the cancel is confirmed and the replacement is
 // scheduled. A row left by any other failure is tried again by the minute tick, and a
 // write that commits while the sync runs gives the row a new version, so it stays for
@@ -318,6 +324,11 @@ func (s *Service) runAutopaySync(ctx context.Context, id domain.ID) error {
 		return err
 	}
 	err = s.syncInvoice(ctx, id, sent)
+	if errors.Is(err, errAutopaySyncWaits) {
+		// The row stays, still marked sent, so the minute tick schedules the invoice once
+		// the autopay's module is back.
+		return nil
+	}
 	if err != nil {
 		var pe *PaymentError
 		if !errors.As(err, &pe) {
@@ -399,6 +410,16 @@ func (s *Service) syncMatter(ctx context.Context, matter domain.ID) {
 	}
 }
 
+// saveSentSync saves the invoice's invoice_autopay_sync row as a sent invoice, or marks
+// the row there sent and gives it a new version, so the minute tick compares the invoice
+// again and may schedule it.
+func (s *Service) saveSentSync(ctx context.Context, id domain.ID) error {
+	now := s.now()
+	_, err := s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay_sync (invoice_id, sent, seq, created_at, updated_at) VALUES ($1, true, 1, $2, $2)
+ON CONFLICT (invoice_id) DO UPDATE SET sent = true, seq = invoice_autopay_sync.seq + 1, version = nextval('invoice_autopay_sync_version'), updated_at = EXCLUDED.updated_at`, string(id), now)
+	return err
+}
+
 // syncSaved saves an invoice_autopay_sync row for the invoice, unless one is there, then
 // works it, so the work stays saved until the invoice is settled. Callers hold autopayMu.
 func (s *Service) syncSaved(ctx context.Context, id domain.ID) error {
@@ -415,8 +436,10 @@ ON CONFLICT (invoice_id) DO NOTHING`, string(id), s.now()); err != nil {
 // A charge whose date has come is left alone, since the processor may be charging it.
 // Each charge stays with the processor recorded on it and each new one goes to the
 // autopay's recorded processor, whatever payments.processor says now. A processor module
-// that lost its payment.plans.v1 setup gets no call: its charge stays as it is and nothing
-// new is scheduled for its autopay. A charge staff need to check holds the invoice until
+// that is disabled or lost its payment.plans.v1 setup gets no call: its charge stays as it
+// is and nothing new is scheduled for its autopay now. An invoice that needs a new charge
+// on such an autopay answers errAutopaySyncWaits, so its work stays saved and the charge
+// is scheduled once the module is back. A charge staff need to check holds the invoice until
 // they mark it checked. A module call that got no answer is sent again first, only while
 // the state it was made for holds; a schedule_invoice call whose autopay was turned off or
 // replaced is abandoned instead, and the invoice is compared as a sent one, so the new
@@ -485,8 +508,12 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 		if err != nil {
 			return err
 		}
-		if len(done) > 0 || len(unknown) > 0 || s.setting(ctx, "payments.autopay_enabled") != "true" || !s.autopayProcessorReady(ctx, ap.Processor) {
+		if len(done) > 0 || len(unknown) > 0 || s.setting(ctx, "payments.autopay_enabled") != "true" {
 			ap = nil
+		} else if !s.autopayProcessorReady(ctx, ap.Processor) {
+			// The autopay's module is disabled or lost its setup. The invoice still needs its
+			// charge once the module is back, so the work stays saved.
+			return errAutopaySyncWaits
 		}
 	}
 	start := inv.DueOn
@@ -507,7 +534,8 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 			return err
 		}
 		if ap != nil && !s.autopayProcessorReady(ctx, ap.Processor) {
-			return nil
+			// The old charge is cancelled; the new one waits for the autopay's module.
+			return errAutopaySyncWaits
 		}
 	}
 	if over {

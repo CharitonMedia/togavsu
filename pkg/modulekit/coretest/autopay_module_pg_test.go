@@ -455,6 +455,50 @@ func TestAutopayModuleStaysWithItsModule(t *testing.T) {
 	}
 }
 
+// TestAutopayModuleSentWhileDisabledIsScheduledWhenBack: an invoice sent while the
+// autopay's module is disabled gets no call, but its work stays saved, as a sent invoice,
+// through every poll while the module is off; once the module is enabled again, the next
+// poll schedules the invoice on it, once.
+func TestAutopayModuleSentWhileDisabledIsScheduledWhenBack(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-wait")
+
+	c.Admin.Must(http.StatusOK, "POST", "/api/v1/modules/synthetic-plans/disable", nil)
+	invoice, balance := sendModuleInvoice(t, c, 10)
+	waiting := func() int {
+		return c.Count(`SELECT count(*) FROM core.invoice_autopay_sync WHERE invoice_id = $1 AND sent`, invoice)
+	}
+	if len(scheduleCalls(pp, "schedule_invoice")) != 0 || autopayCharge(t, c, autopay, invoice) != nil {
+		t.Fatal("the core called a disabled module, or recorded a charge for it")
+	}
+	if waiting() != 1 {
+		t.Fatal("the invoice sent while the module was disabled lost its work")
+	}
+	// A poll while the module is still off calls nothing and keeps the work.
+	c.PollAutopay()
+	if len(scheduleCalls(pp, "schedule_invoice")) != 0 || waiting() != 1 {
+		t.Fatal("a poll while the module was disabled called it or dropped the work")
+	}
+
+	c.Admin.Must(http.StatusOK, "POST", "/api/v1/modules/synthetic-plans/enable", nil)
+	c.PollAutopay()
+	held := pp.ScheduledInvoices()
+	if len(held) != 1 || held[0].InvoiceID != invoice || held[0].AmountCents != balance || held[0].AutopayID != autopay || held[0].Status != "scheduled" {
+		t.Fatalf("scheduled after the module came back: %+v for %d", held, balance)
+	}
+	if ch := autopayCharge(t, c, autopay, invoice); ch == nil || ch["status"] != "scheduled" || ch["scheduled_id"] != held[0].ID {
+		t.Fatalf("core's charge after the module came back: %v", ch)
+	}
+	if waiting() != 0 {
+		t.Fatal("the invoice's work stayed after it was scheduled")
+	}
+	// Another poll schedules nothing more.
+	c.PollAutopay()
+	if len(pp.ScheduledInvoices()) != 1 || len(scheduleCalls(pp, "schedule_invoice")) != 1 {
+		t.Fatalf("the invoice was scheduled again: %+v", pp.ScheduledInvoices())
+	}
+}
+
 // TestAutopayModulePushCantSendAnotherModulesCall: an occurrence event can be the first
 // word of a schedule_invoice answer that never reached the core, so the core sends that
 // call again before it answers the event. A second module that pushes an occurrence naming

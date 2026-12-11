@@ -53,6 +53,8 @@ and its event pushes, and the pay page just shows no autopay box for it.
   the payment plans screen say the plan's payment module can't be reached and name it; the matter's autopay and
   each invoice with a scheduled charge say the same. An update or cancel that the client or staff ask for in that
   time is refused with that message and isn't recorded as done, and no new charge is scheduled for that autopay.
+  An invoice sent or changed in that time keeps its work saved, and its `schedule_invoice` call is made once the
+  module has its setup back.
   The core never treats a plan, autopay or scheduled charge as cancelled on its own: each keeps its status, because
   the processor may still charge on its own dates.
 

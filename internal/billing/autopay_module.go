@@ -1420,8 +1420,13 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 	if err != nil {
 		return InvoiceAutopay{}, err
 	}
-	// The invoice was sent before, so it may get a new schedule now.
-	if err := s.syncInvoice(ctx, c.InvoiceID, true); err != nil {
+	// The invoice was sent before, so it may get a new schedule now. One that waits for
+	// the autopay's module gets its work saved, as a sent invoice, for the minute tick.
+	err = s.syncInvoice(ctx, c.InvoiceID, true)
+	if errors.Is(err, errAutopaySyncWaits) {
+		err = s.saveSentSync(ctx, c.InvoiceID)
+	}
+	if err != nil {
 		logPlan("autopay %s: invoice %s: %v", a.ID, c.InvoiceID, err)
 	}
 	return s.GetAutopay(ctx, p, autopay)
