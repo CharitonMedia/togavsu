@@ -43,6 +43,33 @@ const (
 // processorDenied is a processor initialization's status once its grant can't be used.
 const processorDenied = "denied"
 
+// checkoutOpened reports whether row's grant may record a payment as far as its checkout
+// goes: always without one, and with one only once the module answered start_autopay_payment
+// and the core sent the browser to its page. A grant whose call is still waiting (or whose
+// core stopped before it could deny it) records nothing.
+func checkoutOpened(row ProcessorInit) bool {
+	return row.Checkout == nil || row.Checkout.Status == checkoutAnswered
+}
+
+// lockedCheckoutOpen reads initialization id again in t, locked against a denial being
+// written at the same time, and refuses when its checkout isn't open or it was revoked.
+func (s *Service) lockedCheckoutOpen(t *txn, id domain.ID) error {
+	if pg, ok := s.d.Store.(*Postgres); ok {
+		var locked string
+		if err := audit.Conn(t.ctx, pg.pool).QueryRowContext(t.ctx, `SELECT id FROM billing_records WHERE kind=$1 AND id=$2 FOR UPDATE`, kindProcessorInit, string(id)).Scan(&locked); err != nil {
+			return err
+		}
+	}
+	var row ProcessorInit
+	if err := s.d.Store.Get(t.ctx, kindProcessorInit, string(id), &row); err != nil {
+		return err
+	}
+	if row.Revoked || row.Status != "authorized" || !checkoutOpened(row) {
+		return domain.Forbidden("the processor authorization is missing, invalid, expired, or revoked")
+	}
+	return nil
+}
+
 // autopayReturnURL is the core page the module sends the client's browser back to.
 func (s *Service) autopayReturnURL(ctx context.Context) (string, error) {
 	link := ""
@@ -110,6 +137,47 @@ func (s *Service) startAutopayCheckout(ctx context.Context, p domain.Principal, 
 	}
 	row.AuthorizationURL = session.AuthorizationURL
 	return row, nil
+}
+
+// ReopenAutopayCheckout opens the module's page again for initialization id, for an
+// Idempotency-Key replay of the submission that made it: the key stays bound to that one
+// initialization and its one payment, and only the page's address, which is never stored,
+// is fresh. The module ends the session it opened before. Once the payment is recorded, or
+// the initialization was denied, there is no page to open and the answer says so.
+func (s *Service) ReopenAutopayCheckout(ctx context.Context, p domain.Principal, id domain.ID) (ProcessorInit, error) {
+	var row ProcessorInit
+	if err := s.d.Store.Get(ctx, kindProcessorInit, string(id), &row); err != nil || row.Checkout == nil || row.AuthorizedBy != p.UserID {
+		return ProcessorInit{}, domain.NotFound("processor_initialization")
+	}
+	if _, err := s.payment(ctx, row.PaymentID); err == nil {
+		return ProcessorInit{}, domain.Conflict("This payment was already made. Check your client portal before you pay again.")
+	}
+	if row.Revoked || row.Status != "authorized" || row.Checkout.Status != checkoutAnswered || !s.now().Before(row.ExpiresAt) {
+		return ProcessorInit{}, domain.Conflict("This payment page is closed, and nothing was charged on it. Start the payment again.")
+	}
+	back, err := s.autopayReturnURL(ctx)
+	if err != nil {
+		return ProcessorInit{}, err
+	}
+	request, err := s.d.NewID()
+	if err != nil {
+		return ProcessorInit{}, err
+	}
+	// The grant records nothing while the new call waits (checkoutOpened).
+	row.Checkout = &ProcessorCheckout{RequestID: string(request), Status: checkoutWaiting}
+	if err := s.write(audit.Detach(context.WithoutCancel(ctx)), p, func(t *txn) error {
+		if err := s.lockedCheckoutOpen(t, row.ID); err != nil {
+			return domain.Conflict("This payment page is closed, and nothing was charged on it. Start the payment again.")
+		}
+		if err := t.put(kindProcessorInit, row.ID, row); err != nil {
+			return err
+		}
+		t.audit("processor_initialization", row.ID, "checkout", checkoutAnswered, checkoutWaiting, opStartAutopay+" again")
+		return nil
+	}); err != nil {
+		return ProcessorInit{}, err
+	}
+	return s.startAutopayCheckout(ctx, p, row, back)
 }
 
 // denyCheckout denies an initialization whose module page never opened for the client.

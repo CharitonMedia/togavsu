@@ -1390,7 +1390,7 @@ SCHEMAS = _register(
                 "autopay": {"type": "boolean", "description": "True when the client ticked the autopay box for this payment."},
                 "authorization_url": {
                     "type": "string", "format": "uri",
-                    "description": "Only in the answer to a client's request with autopay true: the payment module's https page from payment.plans.v1 start_autopay_payment, where the client enters the card or bank account for this payment. Send the browser there at once. Togavsu never stores, logs or audits it, and an answer that carries it isn't kept for an Idempotency-Key replay: a repeat runs again.",
+                    "description": "Only in the answer to a client's request with autopay true: the payment module's https page from payment.plans.v1 start_autopay_payment, where the client enters the card or bank account for this payment. Send the browser there at once. Togavsu never stores, logs or audits it. An Idempotency-Key replay returns the same initialization and payment with a fresh page from the module, which ends the earlier one; once the payment is made, or the initialization is denied, the replay is 409 conflict and carries no address.",
                 },
             },
             ["id", "payment_id", "processor_module_id", "contact_id", "matter_id", "amount_cents", "destination", "trust_account_id", "status", "expires_at"],
@@ -1554,7 +1554,7 @@ SCHEMAS = _register(
                 "updated_at": _dt(),
             },
             ["id", "autopay_id", "invoice_id", "invoice_number", "matter_id", "scheduled_id", "processor", "amount_cents", "scheduled_for", "status", "created_at", "updated_at"],
-            "One invoice charge made from an autopay. A failed charge stays failed and is never tried again.",
+            "One invoice charge made from an autopay. Togavsu never asks for a failed charge again; a retry the processor makes by itself that collects is recorded once as paid.",
         ),
         "InvoiceAutopay": _obj(
             {

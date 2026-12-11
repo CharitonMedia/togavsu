@@ -28,6 +28,9 @@ type PlanModule struct {
 	Name string
 	// Ready is true while the module has its payment.plans.v1 setup.
 	Ready bool
+	// Checkout is true while it also provides start_autopay_payment, which the pay page's
+	// autopay box needs. Plans and autopays already running don't.
+	Checkout bool
 	// Destinations are where the module declares it charges: trust, operating.
 	Destinations []string
 }

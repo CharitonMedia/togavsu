@@ -162,6 +162,17 @@ func (s *Service) autopayProcessorReady(ctx context.Context, processor string) b
 	return s.planModule(ctx, processor).Ready
 }
 
+// autopayCheckoutReady reports whether a client can start an autopay with processor on the
+// pay page: built-in LawPay, or a module that also provides start_autopay_payment.
+func (s *Service) autopayCheckoutReady(ctx context.Context, processor string) bool {
+	processor = processorOf(processor)
+	if processor == BuiltinLawPay {
+		return true
+	}
+	m := s.planModule(ctx, processor)
+	return m.Ready && m.Checkout
+}
+
 // autopayProcessorName is the processor's name for people.
 func (s *Service) autopayProcessorName(ctx context.Context, processor string) string {
 	processor = processorOf(processor)
@@ -470,7 +481,10 @@ func (s *Service) cancelOnModuleCharge(ctx context.Context, c AutopayCharge, rea
 		Status      string `json:"status"`
 	}
 	raw, code, message, err := s.sendAutopayCall(ctx, *call, map[string]any{"scheduled_id": c.ScheduledID}, func(raw json.RawMessage) bool {
-		return json.Unmarshal(raw, &result) == nil && result.Status == AutopayChargeCancelled
+		// The answer counts only for the charge asked about: one naming another scheduled id,
+		// or none, leaves the call waiting, so the invoice isn't freed for a new schedule
+		// while this charge may still be live.
+		return json.Unmarshal(raw, &result) == nil && result.Status == AutopayChargeCancelled && result.ScheduledID == c.ScheduledID
 	})
 	if err != nil {
 		return err
@@ -810,7 +824,6 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 		what = "paid"
 	}
 	trust, method := s.autopayDepositTo(ctx, ap)
-	var deposit Payment
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 		if adopt {
 			if err := s.adoptCharge(t, c, call); err != nil {
@@ -828,13 +841,8 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 			return domain.NotFound("invoice_autopay_charge")
 		}
 		if paid {
-			if deposit, err = s.autopayPaymentByReference(t, ap.MatterID, module, transaction); err != nil {
+			if _, err = s.autopayDeposit(t, ap, paidCharge{TransactionID: transaction, AmountCents: domain.Cents(in.AmountCents), TrustID: trust, Source: module, Method: method}); err != nil {
 				return err
-			}
-			if deposit.ID.IsZero() {
-				if deposit, err = s.autopayDeposit(t, ap, paidCharge{TransactionID: transaction, AmountCents: domain.Cents(in.AmountCents), TrustID: trust, Source: module, Method: method}); err != nil {
-					return err
-				}
 			}
 		}
 		before := *row

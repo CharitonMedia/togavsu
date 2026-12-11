@@ -244,6 +244,10 @@ type idemRecord struct {
 	Fingerprint string          `json:"fingerprint"`
 	Status      int             `json:"status"`
 	Body        json.RawMessage `json:"body"`
+	// Checkout is the processor initialization an autopay submission made, when its answer
+	// carried a payment module's authorization_url. Body then holds the answer without the
+	// address, and a replay opens the module's page again for that same initialization.
+	Checkout domain.ID `json:"checkout,omitempty"`
 }
 
 // write decodes the body into dst and runs fn once per Idempotency-Key: a replay with the same
@@ -274,6 +278,17 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 			return
 		}
 		w.Header().Set("Idempotent-Replay", "true")
+		if !rec.Checkout.IsZero() {
+			row, err := h.Svc.ReopenAutopayCheckout(r.Context(), p, rec.Checkout)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			view := ProcessorInitView(row)
+			view["authorization_url"] = row.AuthorizationURL
+			writeJSON(w, rec.Status, view)
+			return
+		}
 		if rec.Status == http.StatusNoContent {
 			w.WriteHeader(rec.Status)
 			return
@@ -301,12 +316,27 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 		writeErr(w, err)
 		return
 	}
-	// A preview must never persist even an idempotency response row, and neither may an
-	// answer carrying a payment module's authorization_url (payment.plans.v1), which is
-	// never stored. A repeat of such a call runs again.
+	// A preview must never persist even an idempotency response row. An answer carrying a
+	// payment module's authorization_url (payment.plans.v1) keeps the key bound to its
+	// processor initialization, without the address, which is never stored; a replay opens
+	// the module's page again for that initialization. Any other such answer isn't kept.
 	preview, _ := body.(map[string]any)
 	_, moduleURL := preview["authorization_url"]
-	if preview["preview"] != true && !moduleURL && code < http.StatusBadRequest {
+	switch {
+	case preview["preview"] == true || code >= http.StatusBadRequest:
+	case moduleURL:
+		if init, ok := preview["id"].(domain.ID); ok && r.URL.Path == "/api/v1/payments/processor-initializations" {
+			kept := map[string]any{}
+			for k, v := range preview {
+				if k != "authorization_url" {
+					kept[k] = v
+				}
+			}
+			if stored, err := json.Marshal(kept); err == nil {
+				_ = h.Svc.d.Store.Put(context.WithoutCancel(r.Context()), kindIdem, id, idemRecord{Fingerprint: fp, Status: code, Body: stored, Checkout: init})
+			}
+		}
+	default:
 		_ = h.Svc.d.Store.Put(context.WithoutCancel(r.Context()), kindIdem, id, idemRecord{Fingerprint: fp, Status: code, Body: enc})
 	}
 	w.Header().Set("Content-Type", "application/json")

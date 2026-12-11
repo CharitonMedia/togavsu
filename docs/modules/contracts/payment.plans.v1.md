@@ -18,12 +18,14 @@ integer cents. Dates are `YYYY-MM-DD` in the firm's time zone.
 ## Setup
 
 A module has its setup for this contract while it is installed and enabled, declares `payment_processor` with the
-destinations it charges and `provides: payment.plans.v1` with all six operations below (create_plan,
-update_method, cancel_plan, schedule_invoice, cancel_scheduled and start_autopay_payment), and the admin has approved its
+destinations it charges and `provides: payment.plans.v1` with the five operations create_plan,
+update_method, cancel_plan, schedule_invoice and cancel_scheduled, and the admin has approved its
 `contracts:provide` and `payments:write` scopes. Its current bearer token must hold both scopes on every event
 push. The consumer is the core itself, so no module consumes this contract and there's no consumer-provider link:
 the module recorded on each plan, autopay and scheduled charge takes the link's place, and the admin's choice in
-`payments.processor` (Payment processor) decides only where new ones go.
+`payments.processor` (Payment processor) decides only where new ones go. The sixth operation,
+start_autopay_payment, is optional: a module with the setup but without it keeps its plans, its scheduled charges
+and its event pushes, and the pay page just shows no autopay box for it.
 
 ## Which module serves a plan or autopay
 
@@ -143,7 +145,8 @@ the charge the call asked for. The shared `not_found` means the provider made no
   - `already_scheduled`: the invoice already has a charge scheduled under another `request_id` that hasn't run
     or been cancelled. Nothing new is scheduled.
 - **cancel_scheduled** `{ "scheduled_id": "..." }` returns `{ "scheduled_id": "...", "status": "cancelled" }`,
-  once the processor confirms the scheduled charge won't run. The core calls it when the invoice is paid, voided
+  once the processor confirms the scheduled charge won't run. The `scheduled_id` must be the one asked about; an
+  answer naming another, or none, counts as no answer and the call is sent again. The core calls it when the invoice is paid, voided
   or its balance drops before the date (then schedules again for a new balance over zero), when the client turns
   autopay off from the portal in their own session, or when staff with `payments:write` stop the autopay. A
   scheduled charge that already failed or was already cancelled answers `cancelled`, since no charge will run.
@@ -172,7 +175,9 @@ the charge the call asked for. The shared `not_found` means the provider made no
   `updatePaymentStatus` with it after), using `payment_id`, the bound fields, and its id for the charge as
   `reference_number`; that charge becomes the autopay's `source_charge_id` once the payment is completed. The call
   can arrive before the grant's delivery does: the provider opens the session from the request, and charges only
-  once it holds that grant, so every charge it makes can be recorded. A new start_autopay_payment for the same
+  once it holds that grant, so every charge it makes can be recorded. The grant records nothing until the core has
+  the provider's answer: a payment presented under it while the call still waits is refused (403), so the provider
+  charges only on its page, after it answered. A new start_autopay_payment for the same
   `initialization_id` ends any open session for it. Charging nothing at the time of the call, it has no unknown
   outcome. When the provider refuses it, answers `unavailable`, or gives no answer the core can read, the core
   sends the browser nowhere, tells the client nothing was charged, and denies the initialization, so its grant
@@ -249,7 +254,9 @@ this contract carries that may work without the core's sign-in. It's an exceptio
 bodies" rule (see Exceptions to the shared rules below) and covers only that field. The core sends the payer's
 browser there at once and doesn't store, log, audit or show it anywhere else, and no event carries it. For
 start_autopay_payment, the only place it appears is the answer to the client's
-`POST /api/v1/payments/processor-initializations`, which isn't kept for an Idempotency-Key replay. A replay of the
+`POST /api/v1/payments/processor-initializations`. An Idempotency-Key replay of that request stays with the same
+initialization and payment: the core calls start_autopay_payment again for it with a new `request_id`, so the
+provider ends the earlier session and opens a fresh page, and the address is still never kept. A replay of the
 same `request_id` returns the same result, which stops working once the session ends.
 
 ## Beyond PRD 5.8
@@ -263,8 +270,8 @@ autopay it adds `autopay_id` and `matter_id` to schedule_invoice, the error code
 `already_scheduled` to schedule_invoice and `already_charged` and `outcome_unknown` to cancel_scheduled, and
 `kind` with the autopay fields to both occurrence events. Because the payer enters the card for an autopay's first
 payment on the provider's page too, it adds the operation start_autopay_payment, which opens that page for the
-pay page's processor initialization and returns `session_id` and `authorization_url`, and makes it part of the
-setup. PRD 5.9 stores the processor only on payment_plans;
+pay page's processor initialization and returns `session_id` and `authorization_url`. It is optional, so a
+provider built to the five operations keeps working: only the autopay box needs it. PRD 5.9 stores the processor only on payment_plans;
 the core also records it on each invoice autopay and each scheduled autopay charge, so every later call and event
 for them stays with that module.
 

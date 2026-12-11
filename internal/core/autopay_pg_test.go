@@ -1045,6 +1045,11 @@ func TestAutopayLawPayRetryAfterAFailureIsRecorded(t *testing.T) {
 	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='failed'`, charge) != 1 {
 		t.Fatal("charge not failed")
 	}
+	// The client is told LawPay may retry, and to check before paying another way.
+	if !mailWith(r.f.smtp.to(apClientEmail), "LawPay may try the same charge again by itself") || !mailWith(r.f.smtp.to(apClientEmail), "To avoid paying twice") ||
+		mailWith(r.f.smtp.to(apClientEmail), "won't be charged again") {
+		t.Fatal("the failed-charge email doesn't say LawPay may retry")
+	}
 	occ, err := r.g.ListOccurrences(context.Background(), sid)
 	if err != nil || len(occ) != 1 {
 		t.Fatalf("occurrences: %+v %v", occ, err)
@@ -1065,13 +1070,15 @@ func TestAutopayLawPayRetryAfterAFailureIsRecorded(t *testing.T) {
 
 // TestAutopayDepositGoesToTheSourceTrustAccount: the firm changes the Togavsu trust
 // account in the LawPay settings between enrollment and the charge. The deposit still goes
-// to the trust account the client's source payment went to.
+// to the trust account the client's source payment went to, and is recorded even though
+// the account the settings name now is inactive: only the source account is checked.
 func TestAutopayDepositGoesToTheSourceTrustAccount(t *testing.T) {
 	r := newAutopayRig(t)
 	inv, due := r.invoice(t, r.matter, 25, 300_00)
 	charge, _, _, _ := r.charge(t, inv)
 	other := str(t, r.f.admin.must(http.StatusCreated, "POST", "/api/v1/trust-accounts", map[string]any{"bank": "Synthetic Bank", "name": "Second IOLTA", "iolta": true, "last_four": "5353"}).json, "id")
 	r.f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.core_trust_account", map[string]any{"value": other})
+	r.f.admin.must(http.StatusOK, "PATCH", "/api/v1/trust-accounts/"+other, map[string]any{"active": false})
 	r.reach(t, due)
 	r.poll(t)
 	var payment string
@@ -1155,5 +1162,46 @@ func TestAutopayMissedChargeEmailKeepsTheWall(t *testing.T) {
 				t.Fatalf("%s outside the wall was told %q", to, leak)
 			}
 		}
+	}
+}
+
+// TestAutopayBankAccountOnThePortalPayPage: the client's pay page offers a bank account
+// (ACH) in LawPay's Hosted Fields beside the card (PRD 5.2 and 5.7). A bank token makes
+// the deposit, recorded as ACH, and turns autopay on from that charge, so the next invoice
+// is scheduled on the same bank account.
+func TestAutopayBankAccountOnThePortalPayPage(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", apClientEmail, nil)
+	c := pmsClient(t, f, contact, apClientEmail)
+	page := c.must(http.StatusOK, "GET", "/portal/pay?matter_id="+matter, nil).body
+	for _, want := range []string{`name="pay_with" value="card"`, `name="pay_with" value="bank"`, "Bank account (ACH)", `id="routing-number"`, `id="bank-account-number"`, `id="bank-account-type"`, `id="bank-holder"`, "card or bank account, up to"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("pay page lacks %s", want)
+		}
+	}
+	js := c.must(http.StatusOK, "GET", "/portal/pay/hostedfields.js", nil).body
+	for _, want := range []string{"bank_account_number", "routing_number", "account_holder_type", "account_type", "given_name", "surname"} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("pay script lacks %s", want)
+		}
+	}
+	init := c.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": matter})
+	offer, _ := init.json["autopay"].(map[string]any)
+	if offer == nil || offer["offered"] != true {
+		t.Fatalf("autopay offer: %s", init.body)
+	}
+	res := c.must(http.StatusOK, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.BankToken, "session_token": str(t, init.json, "session_token"),
+		"amount_cents": 10000, "autopay": true, "autopay_cap_cents": apCapCents, "autopay_authorization_text": str(t, offer, "authorization_text")})
+	tx := str(t, res.json, "lawpay_transaction_id")
+	if f.count(`SELECT count(*) FROM core.payments WHERE id=$1 AND reference_number=$2 AND method='ach' AND destination='trust'`, str(t, res.json, "payment_id"), tx) != 1 {
+		t.Fatalf("bank deposit not recorded as ACH: %s", res.body)
+	}
+	if f.count(`SELECT count(*) FROM core.invoice_autopay WHERE id=$1 AND source_charge_id=$2 AND status='active'`, str(t, res.json, "autopay_id"), tx) != 1 {
+		t.Fatalf("autopay from the bank deposit: %s", res.body)
+	}
+	r := &autopayRig{f: f, g: g, matter: matter, contact: contact, client: c}
+	invoice, _ := r.invoice(t, matter, 10, 30000)
+	if _, scheduled, status, _ := r.charge(t, invoice); status != "scheduled" || scheduled == "" {
+		t.Fatalf("invoice charge from the bank account: %s %s", scheduled, status)
 	}
 }

@@ -866,7 +866,7 @@ func TestPLN58PlansNeedAProcessorThatRunsThem(t *testing.T) {
 		t.Fatalf("offer without plan support %d %s", r.code, r.body)
 	}
 
-	// A module that provides payment.plans.v1 with only three of its six operations
+	// A module that provides payment.plans.v1 with only three of its five operations
 	// doesn't have the contract's setup, so plans stay off.
 	three := "provides:\n  - contract: payment.plans.v1\n    operations:\n      - name: create_plan\n        path: /contracts/create_plan\n" +
 		"      - name: update_method\n        path: /contracts/update_method\n      - name: cancel_plan\n        path: /contracts/cancel_plan\n"
@@ -879,10 +879,10 @@ func TestPLN58PlansNeedAProcessorThatRunsThem(t *testing.T) {
 	x.approveOnTab("plan-proc")
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "plan-proc"})
 	if ok, got := x.app.Billing.PlansAvailable(context.Background()); ok || got != why {
-		t.Fatalf("plans with three of six operations %v %q", ok, got)
+		t.Fatalf("plans with three of five operations %v %q", ok, got)
 	}
 
-	// With all six operations and approved scopes, plans show. The plan's pages load no
+	// With all its operations and approved scopes, plans show. The plan's pages load no
 	// payment fields: the payer enters card or bank details on the module's own page.
 	five := three + "      - name: schedule_invoice\n        path: /contracts/schedule_invoice\n      - name: cancel_scheduled\n        path: /contracts/cancel_scheduled\n" +
 		"      - name: start_autopay_payment\n        path: /contracts/start_autopay_payment\n"

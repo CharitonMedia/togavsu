@@ -167,3 +167,36 @@ func TestPayPageHandsAutopayToTheModule(t *testing.T) {
 		t.Fatalf("module autopay on the pay page: %v\n%s", err, out)
 	}
 }
+
+// TestPayPageTakesABankAccount: on the client's pay page, picking a bank account loads
+// LawPay's routing and account number fields, sends the holder details only to LawPay's
+// tokenizer, and posts only the token to Togavsu, with the autopay box as ticked.
+func TestPayPageTakesABankAccount(t *testing.T) {
+	const harness = `const vm=require('node:vm'),assert=require('node:assert/strict');
+(async()=>{
+ const elements={},configs=[],metadata=[],requests=[];
+ function element(id,value=''){return elements[id]={value,disabled:false,hidden:false,checked:false,handlers:{},textContent:'',addEventListener(n,fn){this.handlers[n]=fn;}};}
+ const form=element('pay-form');form.elements={csrf:{value:'synthetic-csrf'}};
+ form.getAttribute=k=>({'data-staff':'false','data-matter':'synthetic-matter','data-replenishment':'','data-return':'/portal'})[k];
+ for(const id of ['pay-error','pay-submit','pay-amount','billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year','pay-with','pay-card','pay-bank','bank-person','bank-given-name','bank-surname','bank-company','bank-business-name','autopay','autopay-on','autopay-cap','autopay-terms'])element(id);
+ elements['bank-holder']=element('bank-holder','individual');elements['bank-account-type']=element('bank-account-type','savings');
+ const card={value:'card',checked:true,handlers:{},addEventListener(n,f){this.handlers[n]=f;}},bank={value:'bank',checked:false,handlers:{},addEventListener(n,f){this.handlers[n]=f;}};
+ form.querySelectorAll=()=>[card,bank];form.querySelector=()=>card.checked?card:bank;
+ const document={getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild(s){s.onload();}}};
+ const window={crypto:require('node:crypto').webcrypto,location:{href:'/portal/pay'},AffiniPay:{HostedFields:{initializeFields(config,cb){configs.push(config);cb({isReady:true});return{async getPaymentToken(data){metadata.push(data);return{id:config.fields[0].input.type==='routing_number'?'synthetic-bank-token':'synthetic-card-token'};}};}}}};
+ async function fetch(path,request){requests.push({path,body:request&&JSON.parse(request.body)});return{ok:true,async json(){if(path.endsWith('/init'))return{session_token:'signed-session',amount_cents:100,processor:'lawpay',autopay:{offered:true,authorization_text:'I agree',default_cap_cents:500000}};if(path.endsWith('/hosted-fields'))return{processor:'lawpay',public_key:'synthetic-public',hosted_fields_url:'/fake-sdk.js'};return{ok:true,payment_id:'payment',lawpay_transaction_id:'transaction',status:'COMPLETED'};}};}
+ vm.runInNewContext(process.argv[1],{window,document,fetch});await new Promise(setImmediate);
+ assert.equal(configs.length,1);assert.equal(elements['pay-bank'].hidden,true);assert.equal(elements['pay-bank'].disabled,true);
+ card.checked=false;bank.checked=true;bank.handlers.change();
+ assert.equal(configs.length,2);assert.deepEqual(JSON.parse(JSON.stringify(configs[1])),{publicKey:'synthetic-public',fields:[{selector:'#routing-number',input:{type:'routing_number'}},{selector:'#bank-account-number',input:{type:'bank_account_number'}}]});
+ assert.equal(elements['pay-card'].disabled,true);assert.equal(elements['pay-bank'].disabled,false);assert.equal(elements['pay-submit'].disabled,false);
+ elements['bank-given-name'].value='Typed';elements['bank-surname'].value='Client';elements['pay-amount'].value='12.34';elements['autopay-on'].checked=true;elements['autopay-cap'].value='500.00';
+ await form.handlers.submit({preventDefault(){}});
+ assert.deepEqual(JSON.parse(JSON.stringify(metadata)),[{account_holder_type:'individual',account_type:'savings',given_name:'Typed',surname:'Client'}]);
+ const charge=requests.find(r=>r.path==='/api/v1/portal/pay');assert.ok(charge);
+ assert.deepEqual(charge.body,{token_id:'synthetic-bank-token',session_token:'signed-session',amount_cents:1234,autopay:true,autopay_cap_cents:50000,autopay_authorization_text:'I agree'});
+})().catch(e=>{console.error(e);process.exitCode=1;});`
+	if out, err := exec.Command("node", "-e", harness, payHostedFields).CombinedOutput(); err != nil {
+		t.Fatalf("bank account: %v\n%s", err, out)
+	}
+}

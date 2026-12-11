@@ -387,7 +387,11 @@ func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, 
 		if err != nil {
 			return err
 		}
-		row, err = s.buildPayment(t.ctx, actor, PaymentInput{ContactID: contact, MatterID: matter, AmountCents: amount, Destination: dest, TrustAccountID: account, Method: "card", Status: PayCompleted, ReferenceNumber: tx.ID, ReplenishmentRequestID: repl})
+		method := "card"
+		if strings.EqualFold(tx.MethodType, "bank") {
+			method = "ach"
+		}
+		row, err = s.buildPayment(t.ctx, actor, PaymentInput{ContactID: contact, MatterID: matter, AmountCents: amount, Destination: dest, TrustAccountID: account, Method: method, Status: PayCompleted, ReferenceNumber: tx.ID, ReplenishmentRequestID: repl})
 		if err != nil {
 			return err
 		}

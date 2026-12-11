@@ -439,7 +439,7 @@ func (s *Service) processorGrant(ctx context.Context, p domain.Principal, creden
 	if (p.Source != domain.SourceModule && p.Source != domain.SourceService) || p.ModuleID != row.ProcessorModuleID {
 		return ProcessorInit{}, domain.Principal{}, domain.Forbidden("the processor authorization was issued to another module")
 	}
-	if row.Revoked || row.Status != "authorized" {
+	if row.Revoked || row.Status != "authorized" || !checkoutOpened(row) {
 		return ProcessorInit{}, domain.Principal{}, denied
 	}
 	if !s.now().Before(row.ExpiresAt) {
@@ -530,6 +530,13 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	row.ReplenishmentRequestID = grant.ReplenishmentRequestID
 	var out Payment
 	err = s.write(ctx, dp, func(t *txn) error {
+		if grant.Checkout != nil {
+			// The checkout can be denied between the grant check above and this write; read
+			// it again under a lock so a denial that lands first wins.
+			if err := s.lockedCheckoutOpen(t, grant.ID); err != nil {
+				return err
+			}
+		}
 		if prior, err := s.payment(t.ctx, grant.PaymentID); err == nil {
 			if prior.Status != row.Status || prior.Method != row.Method || prior.ReferenceNumber != row.ReferenceNumber {
 				return domain.Conflict("this authorization already recorded a different payment")

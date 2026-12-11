@@ -18,7 +18,7 @@ import (
 const PaymentPlansContract = "payment.plans.v1"
 
 // PlanProcessorManifest is the manifest tail a payment.plans.v1 provider declares: the
-// payment_processor destinations and all six operations, each at /plans/<operation>.
+// payment_processor destinations, the five operations and start_autopay_payment, each at /plans/<operation>.
 const PlanProcessorManifest = "payment_processor:\n  destinations:\n    - trust\n    - operating\nprovides:\n  - contract: payment.plans.v1\n    operations:\n" +
 	"      - name: create_plan\n        path: /plans/create_plan\n" +
 	"      - name: update_method\n        path: /plans/update_method\n" +
@@ -50,6 +50,7 @@ type fakePlan struct {
 type planScript struct {
 	operation, code string
 	lose            bool
+	result          map[string]any
 }
 
 // PlanProcessor is a deterministic in-process payment.plans.v1 provider. It checks the
@@ -77,6 +78,8 @@ type PlanProcessor struct {
 	scheduled []*ScheduledInvoice
 	down      map[string]bool
 	losing    map[string]bool
+	// beforeCheckout runs once, on the next start_autopay_payment, before it is answered.
+	beforeCheckout func(in map[string]any)
 }
 
 // ScheduledInvoice is one invoice charge the core scheduled with schedule_invoice.
@@ -102,12 +105,29 @@ func (p *PlanProcessor) FailNext(operation, code string) {
 	p.scripts = append(p.scripts, planScript{operation: operation, code: code})
 }
 
+// AnswerNext answers the next call of operation with result, as is, and does nothing. The
+// answer is kept for that request_id, so a repeat gets the same result.
+func (p *PlanProcessor) AnswerNext(operation string, result map[string]any) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.scripts = append(p.scripts, planScript{operation: operation, result: result})
+}
+
 // LoseNextAnswer does the next call of operation but answers HTTP 503, as if the answer
 // never reached the core. A call again with the same request_id gets the kept answer.
 func (p *PlanProcessor) LoseNextAnswer(operation string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.scripts = append(p.scripts, planScript{operation: operation, lose: true})
+}
+
+// BeforeNextCheckoutAnswer runs fn with the input of the next start_autopay_payment call
+// while the core still waits for its answer, as a module that acts on its grant before it
+// answers would. fn may call the core.
+func (p *PlanProcessor) BeforeNextCheckoutAnswer(fn func(in map[string]any)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.beforeCheckout = fn
 }
 
 // SetLosing makes every answer to operation HTTP 503, as if none reached the core, until it
@@ -180,7 +200,7 @@ func (p *PlanProcessor) Cancelled(plan string) bool {
 	return fp != nil && fp.cancelled
 }
 
-// Handler serves the six operations for the deployed module m.
+// Handler serves the operations for the deployed module m.
 func (p *PlanProcessor) Handler(m Module) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sender, body, err := ReadDelivery(m, r)
@@ -230,6 +250,15 @@ func (p *PlanProcessor) Handler(m Module) http.Handler {
 		if plan == "" {
 			plan, _ = env.Input["initialization_id"].(string)
 		}
+		if op == "start_autopay_payment" {
+			p.mu.Lock()
+			hook := p.beforeCheckout
+			p.beforeCheckout = nil
+			p.mu.Unlock()
+			if hook != nil {
+				hook(env.Input)
+			}
+		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		p.calls = append(p.calls, PlanCall{Operation: op, RequestID: env.RequestID, PlanID: plan, Input: env.Input})
@@ -252,8 +281,8 @@ func (p *PlanProcessor) Handler(m Module) http.Handler {
 				continue
 			}
 			p.scripts = append(p.scripts[:i], p.scripts[i+one:]...)
-			if s.code != "" {
-				p.answer(w, env.RequestID, nil, s.code)
+			if s.code != "" || s.result != nil {
+				p.answer(w, env.RequestID, s.result, s.code)
 				return
 			}
 			lose = s.lose

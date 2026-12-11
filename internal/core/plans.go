@@ -45,7 +45,7 @@ func (a *App) openPlans() {
 			if err != nil || in == nil {
 				return billing.PlanModule{}
 			}
-			out := billing.PlanModule{Name: in.Manifest.Name, Ready: plansProvider(in)}
+			out := billing.PlanModule{Name: in.Manifest.Name, Ready: plansProvider(in), Checkout: modules.AutopayCheckoutReady(in)}
 			if in.Manifest.PaymentProcessor != nil {
 				out.Destinations = in.Manifest.PaymentProcessor.Destinations
 			}

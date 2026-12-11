@@ -14,7 +14,7 @@ Reference paths are relative to the read-only PMS reference copy; they are not d
 | `app/api/portal/pay/route.ts` | `PortalPay` and `recordChargedPayment`; synchronous trust charge and atomic payment/ledger writes |
 | `app/api/portal/pay/client-error/route.ts` | `LogPaymentClientError`; best-effort `payment_error_log` documents |
 | `app/api/lawpay/webhook/route.ts` | `LawPayWebhook` in `internal/billing/lawpay.go`, URL-token-gated receiver in `internal/core/lawpay.go` |
-| `components/portal/PaymentForm.tsx`, `PayDialog.tsx` | Shared blank card/CVV Hosted Fields, billing inputs, div dialog and token submission in `internal/core/lawpay_pages.go` |
+| `components/portal/PaymentForm.tsx`, `PayDialog.tsx` | Shared blank card/CVV Hosted Fields, billing inputs, div dialog and token submission in `internal/core/lawpay_pages.go`. The client's trust deposit page also offers a bank account (ACH) in LawPay's routing and account number fields, as the plan pages do (batch 3 PRD 5.2); a deposit made with it is recorded with method `ach`, and autopay can start from it. |
 | `components/portal/PayDialogContext.tsx`, `app/portal/account/page.tsx` | Client-portal module owns account-page selection and dialog lifecycle; core supplies payability, `/portal/pay` and init/pay calls |
 | `app/portal/pay/page.tsx` | Core `/portal/pay`; session obtained from authenticated init |
 | `components/intake/StaffCardFields.tsx`, `app/phone-intake/new/page.tsx` | Core `/billing/take-payment` and Hosted Fields configuration; phone-intake module owns caller and booking orchestration |

@@ -70,8 +70,9 @@ func inAutopay(ctx context.Context) bool { return ctx.Value(autopayKey{}) != nil
 func (s *Service) autopayOn() bool { return s.autopayDB != nil }
 
 // autopayOffer reports whether the pay page shows the autopay box now: with built-in
-// LawPay, or with a processor module that has its payment.plans.v1 setup (PRD 5.8).
-// Without that setup a module gets no autopay and no autopay box shows.
+// LawPay, or with a processor module that has its payment.plans.v1 setup and also
+// provides start_autopay_payment (PRD 5.8). Without both, no autopay box shows; a module
+// with only the five plan operations keeps its plans and its running autopays.
 func (s *Service) autopayOffer(ctx context.Context) AutopayOffer {
 	return s.autopayOfferFor(ctx, s.setting(ctx, "payments.processor"))
 }
@@ -79,7 +80,7 @@ func (s *Service) autopayOffer(ctx context.Context) AutopayOffer {
 func (s *Service) autopayOfferFor(ctx context.Context, processor string) AutopayOffer {
 	out := AutopayOffer{DefaultCapCents: domain.Cents(s.settingInt(ctx, "payments.autopay_default_cap_cents")),
 		AuthorizationText: s.autopayText(ctx)}
-	out.Offered = s.autopayOn() && s.setting(ctx, "payments.autopay_enabled") == "true" && s.autopayProcessorReady(ctx, processor)
+	out.Offered = s.autopayOn() && s.setting(ctx, "payments.autopay_enabled") == "true" && s.autopayCheckoutReady(ctx, processor)
 	return out
 }
 
@@ -120,7 +121,7 @@ func (s *Service) checkAutopayInput(ctx context.Context, p domain.Principal, in 
 	if !ClientOnly(p) || p.SessionID.IsZero() || !p.TokenID.IsZero() || p.ModuleID != "" {
 		return domain.Forbidden("Only the client can turn on autopay, from the pay page in their portal. No charge was made.")
 	}
-	if processor != BuiltinLawPay && !s.autopayProcessorReady(ctx, processor) {
+	if processor != BuiltinLawPay && !s.autopayCheckoutReady(ctx, processor) {
 		return errAutopayModule()
 	}
 	if !s.autopayOfferFor(ctx, processor).Offered {
@@ -667,22 +668,24 @@ func (s *Service) autopayNudge(ctx context.Context, raw []byte) {
 
 // recordAutopayPaid writes a charge LawPay reports paid.
 func (s *Service) recordAutopayPaid(ctx context.Context, c AutopayCharge, o adapters.Occurrence, st lawPaySettings) error {
-	if err := s.lawPayTrust(ctx, st); err != nil {
-		return err
-	}
 	amount := domain.Cents(o.AmountCents)
 	if amount <= noCents {
 		amount = c.AmountCents
 	}
 	// The deposit goes to the trust account the autopay's source charge was paid into, not
 	// whichever one the LawPay settings name now, so a settings change between enrollment
-	// and settlement never credits another ledger.
+	// and settlement never credits another ledger. Only that account matters: a cleared or
+	// changed setting doesn't block recording money LawPay already collected. Recording
+	// checks the account is active, and sends the missed-charge email when it isn't.
 	ap, err := s.autopayRow(ctx, c.AutopayID, false)
 	if err != nil {
 		return err
 	}
 	trust, method := s.autopaySourceTrust(ctx, ap)
 	if trust.IsZero() {
+		if err := s.lawPayTrust(ctx, st); err != nil {
+			return err
+		}
 		trust = st.trustID
 	}
 	if method == "" {
@@ -835,8 +838,20 @@ func (s *Service) clearApplyPending(ctx context.Context, t *txn, id domain.ID) e
 }
 
 // autopayDeposit records a charge's money as a completed trust deposit on the autopay's
-// matter, where portal payments go.
+// matter, where portal payments go. Every autopay path records through here, so one rule
+// keeps the money once: a deposit already recorded from the same processor with the same
+// transaction id is returned instead of a second one, checked under a lock on that pair
+// for the rest of t, so two paths racing for the same transaction can't both insert.
 func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Payment, error) {
+	if in.TransactionID != "" {
+		if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "autopay-deposit:"+in.Source+":"+in.TransactionID); err != nil {
+			return Payment{}, err
+		}
+		existing, err := s.autopayPaymentByReference(t, ap.MatterID, in.Source, in.TransactionID)
+		if err != nil || !existing.ID.IsZero() {
+			return existing, err
+		}
+	}
 	pay, err := s.buildPayment(t.ctx, t.p, PaymentInput{ContactID: ap.ContactID, MatterID: ap.MatterID, AmountCents: in.AmountCents, Destination: DestTrust,
 		TrustAccountID: in.TrustID, Method: in.Method, Status: PayCompleted, ReferenceNumber: in.TransactionID})
 	if err != nil {
@@ -1263,19 +1278,20 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 		client = ct.FullName
 	}
 	subject := "Autopay for invoice " + inv.Number + " didn't go through"
+	processor := s.autopayProcessorName(ctx, c.Processor)
 	if !s.autopayWallOK(ctx, ap.ClientUserID, m.ID) {
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), "An autopay charge needs attention", fmt.Sprintf(autopayWalledText, firm))
 	} else {
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
-			"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open and won't be charged again automatically. Please pay it from your client portal or contact the firm.%s",
-			dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, s.portalLine(ctx, inv.ID)))
+			"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open. %s may try the same charge again by itself over the next few days; if it goes through, the invoice shows as paid in your client portal and you have nothing more to do. To avoid paying twice, check your client portal before you pay another way, or contact the firm.%s",
+			dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, processor, s.portalLine(ctx, inv.ID)))
 	}
 	if !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
-		"The autopay charge of %s for invoice %s on %s %s, set for %s, didn't go through. %s got an email. The invoice is still open and Togavsu won't try the charge again.",
-		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, client))
+		"The autopay charge of %s for invoice %s on %s %s, set for %s, didn't go through. %s got an email. The invoice is still open. Togavsu won't ask for the charge again, but %s may retry it by itself, and a retry that goes through still pays the invoice.",
+		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, client, processor))
 }
 
 // scheduleUnknownEmail asks the responsible attorney, within the wall, to check LawPay for

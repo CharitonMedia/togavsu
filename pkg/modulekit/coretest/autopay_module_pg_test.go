@@ -294,6 +294,56 @@ func TestAutopayModuleCancelAnswers(t *testing.T) {
 	}
 }
 
+// TestAutopayModuleCancelAnswerNamesTheCharge: a cancel_scheduled answer of "cancelled"
+// that names another scheduled id, or none, counts as no answer. The charge stays
+// scheduled, autopay stays on, and the invoice gets no new schedule while the first
+// charge may still be live.
+func TestAutopayModuleCancelAnswerNamesTheCharge(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-name")
+	invoice, _ := sendModuleInvoice(t, c, 10)
+	held := pp.ScheduledInvoices()
+	if len(held) != 1 || held[0].Status != "scheduled" {
+		t.Fatalf("scheduled: %+v", held)
+	}
+	for i, answer := range []map[string]any{{"scheduled_id": "synthetic-other-charge", "status": "cancelled"}, {"status": "cancelled"}} {
+		if i > 0 {
+			// Let this stop send a fresh cancel rather than the waiting one again.
+			if c.Count(`WITH u AS (UPDATE core.invoice_autopay_module_calls SET status = 'abandoned' WHERE operation = 'cancel_scheduled' AND status = 'waiting' RETURNING 1) SELECT count(*) FROM u`) != 1 {
+				t.Fatal("the cancel isn't waiting")
+			}
+		}
+		pp.AnswerNext("cancel_scheduled", answer)
+		if stop := c.Client.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil); stop.Code == http.StatusOK {
+			t.Fatalf("stop on a cancel answer naming %v: %d %s", answer["scheduled_id"], stop.Code, stop.Body)
+		}
+		if ch := autopayCharge(t, c, autopay, invoice); ch["status"] != "scheduled" {
+			t.Fatalf("charge after a cancel answer naming %v: %v", answer["scheduled_id"], ch)
+		}
+		if got := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopay, nil); got.JSON["status"] != "active" {
+			t.Fatalf("autopay after a cancel answer naming %v: %s", answer["scheduled_id"], got.Body)
+		}
+		if c.Count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE operation = 'cancel_scheduled' AND status = 'answered' AND outcome = 'cancelled'`) != 0 {
+			t.Fatal("a cancel answer for another charge was taken as the cancel")
+		}
+	}
+	// The invoice changes: the waiting cancel goes again with its request_id, and no second
+	// schedule goes out while the first charge stands.
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoices/"+invoice+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	schedules := 0
+	for _, call := range pp.Calls() {
+		if call.Operation == "schedule_invoice" {
+			schedules++
+		}
+	}
+	if schedules != 1 {
+		t.Fatalf("a second schedule went out: %+v", pp.Calls())
+	}
+	if held = pp.ScheduledInvoices(); len(held) != 1 || held[0].Status != "scheduled" {
+		t.Fatalf("module's charges: %+v", held)
+	}
+}
+
 // TestAutopayModuleStaysWithItsModule: a lost schedule_invoice answer is sent again with
 // the same request_id to the autopay's module, even after payments.processor changes; a
 // push from another module is refused; and when the module loses its setup the autopay
@@ -793,5 +843,49 @@ func TestAutopayModuleSetsAsideChargesItDoesntHold(t *testing.T) {
 	}
 	if r := c.Staff.Do("GET", "/api/v1/invoice-autopay/"+autopay, nil); r.Code != http.StatusNotFound {
 		t.Fatalf("staff outside the wall read the autopay: %d", r.Code)
+	}
+}
+
+// TestAutopayModuleDepositOncePerTransaction: a module transaction is recorded as one
+// trust deposit whichever path sees it first. A transaction set aside on another charge
+// and then reported for the charge Togavsu holds (or the other way round) pays the held
+// charge from the deposit already recorded, never a second one.
+func TestAutopayModuleDepositOncePerTransaction(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-once")
+	inv1, _ := sendModuleInvoice(t, c, 10)
+	first := pp.ScheduledInvoices()[0]
+	if r, _ := pp.RunScheduledInvoice(first.ID, true, ""); r.Code != http.StatusNoContent {
+		t.Fatalf("first charge: %d %s", r.Code, r.Body)
+	}
+	deposits := func(tx string) int {
+		return c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = $1 AND destination = 'trust' AND status = 'completed'`, tx)
+	}
+	next := func(days int) (string, coretest.ScheduledInvoice) {
+		inv, _ := sendModuleInvoice(t, c, days)
+		held := pp.ScheduledInvoices()
+		return inv, held[len(held)-1]
+	}
+
+	// Set aside first, then reported for the held charge.
+	inv2, second := next(3)
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv1, first.ID, first.ScheduledFor, "synthetic-shared-tx", second.AmountCents)
+	if n := deposits("synthetic-shared-tx"); n != 1 {
+		t.Fatalf("deposits after the set-aside push: %d", n)
+	}
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv2, second.ID, second.ScheduledFor, "synthetic-shared-tx", second.AmountCents)
+	if ch := chargeOf(t, c, autopay, second.ID); ch["status"] != "paid" || ch["lawpay_transaction_id"] != "synthetic-shared-tx" {
+		t.Fatalf("held charge after its event: %v", ch)
+	}
+	if n := deposits("synthetic-shared-tx"); n != 1 {
+		t.Fatalf("deposits after the held charge's event: %d", n)
+	}
+
+	// Reported for the held charge first, then set aside on another.
+	inv3, third := next(5)
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv3, third.ID, third.ScheduledFor, "synthetic-shared-tx-2", third.AmountCents)
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv1, first.ID, first.ScheduledFor, "synthetic-shared-tx-2", third.AmountCents)
+	if n := deposits("synthetic-shared-tx-2"); n != 1 {
+		t.Fatalf("deposits for the second shared transaction: %d", n)
 	}
 }

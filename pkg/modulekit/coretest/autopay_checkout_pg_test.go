@@ -82,13 +82,37 @@ func TestAutopayModuleCheckout(t *testing.T) {
 		t.Fatalf("module payment rows: %d", n)
 	}
 
-	// An answer that carries the address isn't kept for an Idempotency-Key replay: the
-	// repeat runs again and opens a new page.
-	keyed := c.Client.Do("POST", "/api/v1/payments/processor-initializations", autopayCheckoutBody(t, c), "Idempotency-Key", "synthetic-checkout-key")
-	again := c.Client.Do("POST", "/api/v1/payments/processor-initializations", autopayCheckoutBody(t, c), "Idempotency-Key", "synthetic-checkout-key")
-	if keyed.Code != http.StatusCreated || again.Code != http.StatusCreated || again.JSON["id"] == keyed.JSON["id"] ||
-		keyed.JSON["authorization_url"] != pp.LastSession(keyed.JSON["id"].(string)).URL || again.JSON["authorization_url"] != pp.LastSession(again.JSON["id"].(string)).URL {
+	// An Idempotency-Key replay stays with the one initialization and payment the first
+	// submission made: the module opens its page again for it (the address is fresh and
+	// never kept), no second grant goes out, and the old session is ended. The same key
+	// with another amount is a conflict. Once the payment is made, a replay says so.
+	keyedBody := autopayCheckoutBody(t, c)
+	grantsBefore := c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'processor_initialization'`)
+	keyed := c.Client.Do("POST", "/api/v1/payments/processor-initializations", keyedBody, "Idempotency-Key", "synthetic-checkout-key")
+	first := pp.LastSession(keyed.JSON["id"].(string))
+	again := c.Client.Do("POST", "/api/v1/payments/processor-initializations", keyedBody, "Idempotency-Key", "synthetic-checkout-key")
+	if keyed.Code != http.StatusCreated || again.Code != http.StatusCreated || again.JSON["id"] != keyed.JSON["id"] || again.JSON["payment_id"] != keyed.JSON["payment_id"] ||
+		keyed.JSON["authorization_url"] != first.URL || again.JSON["authorization_url"] != pp.LastSession(again.JSON["id"].(string)).URL {
 		t.Fatalf("keyed submissions: %d %s / %d %s", keyed.Code, keyed.Body, again.Code, again.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'processor_initialization'`); n != grantsBefore+1 {
+		t.Fatalf("initializations after a keyed replay: %d, want %d", n, grantsBefore+1)
+	}
+	for _, s := range pp.Sessions() {
+		if s.ID == first.ID && s.Open {
+			t.Fatal("the first page stayed open after the replay opened it again")
+		}
+	}
+	other := autopayCheckoutBody(t, c)
+	other["amount_cents"] = 6000
+	if r := c.Client.Do("POST", "/api/v1/payments/processor-initializations", other, "Idempotency-Key", "synthetic-checkout-key"); r.Code != http.StatusConflict {
+		t.Fatalf("same key, another amount: %d %s", r.Code, r.Body)
+	}
+	if r := pp.Pay(again, "synthetic-checkout-keyed"); r.Code != http.StatusCreated {
+		t.Fatalf("payment on the reopened page: %d %s", r.Code, r.Body)
+	}
+	if r := c.Client.Do("POST", "/api/v1/payments/processor-initializations", keyedBody, "Idempotency-Key", "synthetic-checkout-key"); r.Code != http.StatusConflict || r.JSON["authorization_url"] != nil {
+		t.Fatalf("replay after the payment: %d %s", r.Code, r.Body)
 	}
 
 	// The module pages' addresses are in no core column and no log line.
@@ -160,5 +184,59 @@ func TestAutopayModuleCheckoutFails(t *testing.T) {
 	start := c.Client.Must(http.StatusCreated, "POST", "/api/v1/payments/processor-initializations", autopayCheckoutBody(t, c))
 	if start.JSON["authorization_url"] != pp.LastSession(start.JSON["id"].(string)).URL {
 		t.Fatalf("after the module came back: %s", start.Body)
+	}
+}
+
+// TestAutopayModuleCheckoutPendingGrant: while the core still waits for the module's answer
+// to start_autopay_payment, the initialization's grant records nothing, even though the
+// module already holds it. The same holds when the core stopped before it could deny a
+// call that never got an answer: the grant stays shut until a checkout is answered.
+func TestAutopayModuleCheckoutPendingGrant(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	early := func(in map[string]any, charge string) coretest.Resp {
+		payment := in["payment_id"].(string)
+		grant := pp.Grant(payment)
+		if grant == "" {
+			t.Fatalf("no grant delivered for %s before the answer", payment)
+		}
+		return c.ModuleClient("synthetic-plans").Do(http.MethodPost, "/api/v1/payments", map[string]any{"contact_id": in["contact_id"], "matter_id": in["matter_id"],
+			"amount_cents": in["amount_cents"], "destination": "trust", "trust_account_id": in["trust_account_id"], "method": "card", "status": "completed",
+			"reference_number": charge}, modules.TaskAuthorizationHeader, grant)
+	}
+
+	// The module records a payment under the grant before it answers.
+	var during coretest.Resp
+	pp.BeforeNextCheckoutAnswer(func(in map[string]any) { during = early(in, "synthetic-early-charge") })
+	start := c.Client.Must(http.StatusCreated, "POST", "/api/v1/payments/processor-initializations", autopayCheckoutBody(t, c))
+	if during.Code != http.StatusForbidden {
+		t.Fatalf("a payment while the checkout waited: %d %s", during.Code, during.Body)
+	}
+	if c.Count(`SELECT count(*) FROM core.payments WHERE id = $1`, start.JSON["payment_id"]) != 0 || c.Count(`SELECT count(*) FROM core.invoice_autopay`) != 0 {
+		t.Fatal("a payment or autopay was recorded while the checkout waited")
+	}
+	// Once answered, the client's own payment on the page records as usual.
+	if r := pp.Pay(start, "synthetic-checkout-after-answer"); r.Code != http.StatusCreated {
+		t.Fatalf("payment after the answer: %d %s", r.Code, r.Body)
+	}
+
+	// The core stopped after sending the call and before it could deny it: the stored
+	// checkout still waits, and its grant records nothing.
+	var in map[string]any
+	pp.LoseNextAnswer("start_autopay_payment")
+	lost := c.Client.Do("POST", "/api/v1/payments/processor-initializations", autopayCheckoutBody(t, c))
+	if lost.Code != http.StatusBadGateway {
+		t.Fatalf("lost answer: %d %s", lost.Code, lost.Body)
+	}
+	calls := scheduleCalls(pp, "start_autopay_payment")
+	in = calls[len(calls)-1].Input
+	if n := c.Count(`WITH u AS (UPDATE billing_records SET body = jsonb_set(jsonb_set(jsonb_set(body::jsonb, '{revoked}', 'false'), '{status}', '"authorized"'), '{checkout,status}', '"waiting"')::text
+		WHERE kind = 'processor_initialization' AND id = $1 RETURNING 1) SELECT count(*) FROM u`, in["initialization_id"]); n != 1 {
+		t.Fatalf("initializations put back to waiting: %d", n)
+	}
+	if r := early(in, "synthetic-after-crash"); r.Code != http.StatusForbidden {
+		t.Fatalf("a payment under a checkout the core never finished: %d %s", r.Code, r.Body)
+	}
+	if c.Count(`SELECT count(*) FROM core.payments WHERE id = $1`, in["payment_id"]) != 0 {
+		t.Fatal("a payment was recorded under a checkout the core never finished")
 	}
 }
