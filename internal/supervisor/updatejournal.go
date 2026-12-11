@@ -44,19 +44,23 @@ type updateIntent struct {
 	// core that started can change data in its startup work and background workers
 	// before any switch, so a later failure leaves the update's database changes
 	// in place and emails the admin, as for a core that served.
-	CandidateStarted bool      `json:"candidate_started,omitempty"`
-	RollbackApplied  []int     `json:"rollback_applied,omitempty"`
-	RollbackReason   string    `json:"rollback_reason,omitempty"`
-	RollbackImage    string    `json:"rollback_image,omitempty"`
-	CurrentID        string    `json:"current_id,omitempty"`
-	CurrentName      string    `json:"current_name,omitempty"`
-	NextName         string    `json:"next_name,omitempty"`
-	NextID           string    `json:"next_id,omitempty"`
-	SwitchTo         string    `json:"switch_to,omitempty"`
-	Cleanup          string    `json:"cleanup,omitempty"`
-	BackupID         string    `json:"backup_id,omitempty"`
-	Started          time.Time `json:"started"`
-	Finished         time.Time `json:"finished,omitempty"`
+	CandidateStarted bool `json:"candidate_started,omitempty"`
+	// UnknownNoticeSent means the email about a migration_unknown update went out.
+	// Until it is set, Recover sends its own notice, so a supervisor that stopped
+	// between journaling that phase and emailing still tells the admin.
+	UnknownNoticeSent bool      `json:"unknown_notice_sent,omitempty"`
+	RollbackApplied   []int     `json:"rollback_applied,omitempty"`
+	RollbackReason    string    `json:"rollback_reason,omitempty"`
+	RollbackImage     string    `json:"rollback_image,omitempty"`
+	CurrentID         string    `json:"current_id,omitempty"`
+	CurrentName       string    `json:"current_name,omitempty"`
+	NextName          string    `json:"next_name,omitempty"`
+	NextID            string    `json:"next_id,omitempty"`
+	SwitchTo          string    `json:"switch_to,omitempty"`
+	Cleanup           string    `json:"cleanup,omitempty"`
+	BackupID          string    `json:"backup_id,omitempty"`
+	Started           time.Time `json:"started"`
+	Finished          time.Time `json:"finished,omitempty"`
 }
 
 func (r updateIntent) terminal() bool {

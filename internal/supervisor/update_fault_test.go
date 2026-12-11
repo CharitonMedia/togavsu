@@ -141,7 +141,7 @@ func TestLostCreateACKDoesNotCreateTwice(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]int{"StatusCode": 0})
 	})
 	mux.HandleFunc("/v1.44/containers/mig-lost/logs", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("migrated=true"))
+		_, _ = w.Write([]byte("migrated=true\napplied=42\nmigrate-report=done\n"))
 	})
 	mux.HandleFunc("/v1.44/containers/mig-lost/stop", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("/v1.44/containers/mig-lost", func(w http.ResponseWriter, r *http.Request) {

@@ -735,7 +735,8 @@ func unboundedClient(client *http.Client) (*http.Client, func()) {
 }
 
 // DockerMigrator runs `migrate` in a short-lived container of the new image.
-// The image must print migrated=true when it applied a migration. The
+// The image must print migrated=true when it applied a migration, with the
+// applied versions and the closing migrate-report=done line. The
 // container gets the database URL the same way the running core does: the
 // image entrypoint reads /appsecrets/database_url and exports
 // TOGAVSU_DATABASE_URL. The supervisor does not put the URL in the container
@@ -801,7 +802,7 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 		stop, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		_ = m.Docker.Stop(stop, id)
 		cancel()
-		if logs, lerr := m.logs(context.Background(), id); lerr == nil && strings.Contains(logs, "migrated=") {
+		if logs, lerr := m.logs(context.Background(), id); lerr == nil && completeMigrateReport(logs) {
 			st := migrationReport(name, id, logs)
 			if rerr := before("migration_reported", st); rerr != nil {
 				// The container keeps the report until the update settles.
@@ -816,12 +817,12 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 	}
 	logs, err := m.logs(ctx, id)
 	st := migrationStatus{Name: name, ID: id}
-	// core migrate prints migrated= once its database work is over, also when it
-	// fails. Without that line the process stopped partway (it was killed, or the
-	// container died), and some migrations may have committed: the outcome is
+	// core migrate prints its report once its database work is over, also when it
+	// fails. Without a complete report the process stopped partway (it was killed,
+	// or the container died), and some migrations may have committed: the outcome is
 	// unknown. Exit 2 is the exception: the image refused to start before touching
 	// the database (missing admin URL or bad configuration).
-	known := err == nil && (strings.Contains(logs, "migrated=") || waited.StatusCode == 2)
+	known := err == nil && (completeMigrateReport(logs) || waited.StatusCode == 2)
 	var reportErr error
 	if known {
 		st = migrationReport(name, id, logs)
@@ -850,6 +851,17 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 		return st, fmt.Errorf("migrate exited %d", waited.StatusCode)
 	}
 	return st, nil
+}
+
+// completeMigrateReport reports whether logs hold all of what core migrate prints
+// once its database work is over: migrated=false, or migrated=true with the applied
+// versions and the closing migrate-report=done line. A run stopped between those
+// writes left part of a report, which says nothing certain about what committed.
+func completeMigrateReport(logs string) bool {
+	if strings.Contains(logs, "migrated=false") {
+		return true
+	}
+	return strings.Contains(logs, "migrated=true") && len(appliedVersions(logs)) > 0 && strings.Contains(logs, "migrate-report=done")
 }
 
 // migrationReport reads what core migrate printed once its database work was

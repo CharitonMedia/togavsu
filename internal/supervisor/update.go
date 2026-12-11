@@ -273,6 +273,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			}
 		}
 		u.notify(ctx, "Update needs attention: database change container not removed", body)
+		_ = u.note(opID, func(rec *updateIntent) { rec.UnknownNoticeSent = true })
 		return UpdateResult{Status: "refused", Reason: "migration", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran, Rollback: "cleanup_unreconciled"}, err
 	}
 	if err != nil {
@@ -642,6 +643,19 @@ func (u *Updater) rollback(ctx context.Context, opID, backupID, image, reason st
 		u.notify(ctx, "Update stopped: undo outcome unknown", body)
 		return rollbackOutcome{Mode: "preserved_writes"}
 	}
+	if errors.Is(revertErr, ErrUpdateJournal) || reason == "journal" {
+		// The update journal can't be written, so a restore couldn't be tracked if
+		// the supervisor stopped partway. A journal fault never replaces the live
+		// database: the changes stay, and going back is the admin's call.
+		body := cause + " It couldn't undo the update's database changes (" + Scrub(revertErr.Error()) + "), so those changes are still in the database. The current version is running. Togavsu didn't restore a backup on its own, because its update records can't be written."
+		if backupID != "" {
+			body += " To go back, restore backup " + backupID + ", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them."
+		} else {
+			body += " To go back, restore the last backup from before the update in Backups. Togavsu is down while it loads, and changes made since that backup are lost."
+		}
+		u.notify(ctx, "Update stopped: database changes not undone", body)
+		return rollbackOutcome{Mode: "preserved_writes"}
+	}
 	if !restore && backupID != "" {
 		u.notify(ctx, "Update stopped: database changes not undone", cause+" It couldn't undo the update's database changes ("+Scrub(revertErr.Error())+"), so those changes are still in the database. The current version is running. Togavsu didn't restore the pre-update backup on its own, because staff may have saved work since it was taken. To go back, restore backup "+backupID+", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them.")
 		return rollbackOutcome{Mode: "preserved_writes"}
@@ -674,7 +688,7 @@ func (u *Updater) revert(ctx context.Context, opID, image string, applied []int)
 			rec.RollbackStarted = true
 		}
 	}); err != nil {
-		return err
+		return fmt.Errorf("%w: %v", ErrUpdateJournal, err)
 	}
 	err = u.Reverter.Revert(ctx, image, name, applied)
 	// When the one-shot container may still be there, its name stays in the journal
@@ -1335,7 +1349,7 @@ func (u *Updater) recoverMigrationReport(ctx context.Context, item *updateIntent
 	case strings.Contains(logs, "migrated=false"):
 		item.MigrationRan = "false"
 		return
-	case strings.Contains(logs, "migrated=true") && len(appliedVersions(logs)) > 0 && item.MigrationImage != "":
+	case completeMigrateReport(logs) && item.MigrationImage != "":
 		item.MigrationRan = "true"
 		item.RollbackPending = true
 		item.RollbackApplied = appliedVersions(logs)
@@ -1401,7 +1415,7 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 			// migration_unknown means Docker's reply was lost while core migrate ran;
 			// its saved log may still hold the report.
 			started := item.Phase == "migration_starting" || item.Phase == "migration_unknown"
-			told := item.Phase == "migration_unknown"
+			told := item.Phase == "migration_unknown" && item.UnknownNoticeSent
 			item.Status = "failed"
 			item.Phase = "failed"
 			item.MigrationRan = "unknown"

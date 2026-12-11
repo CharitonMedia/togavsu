@@ -6,7 +6,8 @@
 //	core migrate      apply the migrations as the core role and seal the append-only tables
 //	                  (TOGAVSU_ADMIN_DATABASE_URL is a superuser and is required; see
 //	                  core.MigrateSealed), verify the seal,
-//	                  print migrated=true|false and applied=<versions>, and exit; Compose's
+//	                  print migrated=true|false, applied=<versions> and
+//	                  migrate-report=done in one write, and exit; Compose's
 //	                  migrate one-shot and the supervisor's update migrator run it. Each
 //	                  migration runs in its own transaction; after a failure, applied=
 //	                  names the ones that committed before it.
@@ -96,10 +97,13 @@ func migrate(ctx context.Context, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "core: migrate:", err.Error())
 		return 1
 	}
-	fmt.Fprintf(stdout, "migrated=%t\n", len(applied) > 0)
+	// One write, ending in migrate-report=done: the supervisor reads a report
+	// without that line as cut off, so an unknown outcome.
+	report := fmt.Sprintf("migrated=%t\n", len(applied) > 0)
 	if len(applied) > 0 {
-		fmt.Fprintf(stdout, "applied=%s\n", joinVersions(applied))
+		report += "applied=" + joinVersions(applied) + "\n"
 	}
+	_, _ = io.WriteString(stdout, report+"migrate-report=done\n")
 	if err != nil {
 		fmt.Fprintln(stderr, "core: migrate:", err.Error())
 		return 1

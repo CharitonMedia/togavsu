@@ -97,17 +97,16 @@ CREATE TABLE extra_mod.kept (id integer);
 // migration can be undone in place, the undo keeps the row written after the
 // pre-update backup and never replays the backup. When it can't, the pre-update
 // backup is restored and that later row is gone, as the admin's email says.
+// The new core never starts, so the update's committed migration is undone in place
+// (or, with no down section, the backup is restored). A new core that started may
+// have saved data on the new schema, so then the migration stays for the admin.
 func TestUpdateRollbackKeepsWriteAfterSnapshot(t *testing.T) {
-	for _, reversible := range []bool{true, false} {
-		name := "undone in place"
-		if !reversible {
-			name = "backup restored"
-		}
-		t.Run(name, func(t *testing.T) { updateRollbackOnPostgres(t, reversible) })
-	}
+	t.Run("undone in place", func(t *testing.T) { updateRollbackOnPostgres(t, true, false) })
+	t.Run("backup restored", func(t *testing.T) { updateRollbackOnPostgres(t, false, false) })
+	t.Run("new core started, changes kept", func(t *testing.T) { updateRollbackOnPostgres(t, true, true) })
 }
 
-func updateRollbackOnPostgres(t *testing.T, reversible bool) {
+func updateRollbackOnPostgres(t *testing.T, reversible, started bool) {
 	url := os.Getenv("TOGAVSU_TEST_DATABASE_URL")
 	if url == "" {
 		t.Fatal("TOGAVSU_TEST_DATABASE_URL is required")
@@ -136,7 +135,7 @@ func updateRollbackOnPostgres(t *testing.T, reversible bool) {
 		Window:   Window{Start: 2 * time.Hour, End: 4 * time.Hour, Location: time.UTC},
 		Registry: staticRegistry{Release{Image: testReleaseImage, Version: "9.0.0"}},
 		Verifier: allowVerifier{},
-		Runtime:  &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Name: "core", Labels: map[string]string{"togavsu.version": "1.0.0"}}}, health: errors.New("unhealthy")},
+		Runtime:  &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Name: "core", Labels: map[string]string{"togavsu.version": "1.0.0"}}}, health: errors.New("unhealthy"), neverStart: !started},
 		Proxy:    &scriptProxy{order: &order, live: strPtr("core:8080")},
 		Backup: func(ctx context.Context, reason string) (BackupMeta, error) {
 			meta, err := store.Create(ctx, reason)
@@ -157,19 +156,34 @@ func updateRollbackOnPostgres(t *testing.T, reversible bool) {
 		})
 	}
 	got, err := up.Apply(ctx, true)
-	if !errors.Is(err, ErrHealth) {
+	if started && !errors.Is(err, ErrHealth) {
 		t.Fatalf("got %v", err)
+	}
+	if !started && (err == nil || got.Reason != "start") {
+		t.Fatalf("got %v (result %+v)", err, got)
 	}
 	cols, err := psqlLines(ctx, psql, url, "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'core' AND table_name = 'synthetic_items' AND column_name = 'phone'")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cols) != 1 || cols[0] != "0" {
-		t.Fatalf("the update's column is still there: %v (result %+v)", cols, got)
-	}
 	names, err := psqlLines(ctx, psql, url, "SELECT name FROM core.synthetic_items ORDER BY id")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if started {
+		if len(cols) != 1 || cols[0] != "1" {
+			t.Fatalf("the update's column was removed after the new core started: %v (result %+v)", cols, got)
+		}
+		if got.Rollback != "preserved_writes" || got.Restored || replayed {
+			t.Fatalf("result %+v replayed %v", got, replayed)
+		}
+		if strings.Join(names, ",") != "before,after-snapshot" {
+			t.Fatalf("rows %v", names)
+		}
+		return
+	}
+	if len(cols) != 1 || cols[0] != "0" {
+		t.Fatalf("the update's column is still there: %v (result %+v)", cols, got)
 	}
 	if reversible {
 		if got.Rollback != "migrations_reversed" || got.Restored || replayed {

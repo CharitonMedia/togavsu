@@ -222,7 +222,7 @@ func TestAbortRollbackContextStartsAfterLogSave(t *testing.T) {
 // An ordinary update's migration saves the migrate one-shot's logs before Docker
 // removes the container, not only the restart path.
 func TestRunMigrationSavesMigrateLogs(t *testing.T) {
-	const out = "2026-12-09T10:00:00.000000000Z applying 0042\r\n2026-12-09T10:00:01.000000000Z migrated=true\r\n"
+	const out = "2026-12-09T10:00:00.000000000Z applying 0042\r\n2026-12-09T10:00:01.000000000Z migrated=true\r\n2026-12-09T10:00:01.000000000Z applied=42\r\n2026-12-09T10:00:01.000000000Z migrate-report=done\r\n"
 	var mu sync.Mutex
 	var order []string
 	note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }

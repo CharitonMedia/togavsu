@@ -944,9 +944,9 @@ func fakeMigrateDocker(t *testing.T, id string, code int, logs string, labels *m
 	return httptest.NewServer(mux)
 }
 
-// core migrate prints migrated= once its database work is over. A run that ends
-// without that line (killed partway, say) may have committed some migrations, so its
-// outcome is unknown; exit 2 is the image refusing to start before touching the
+// core migrate prints its report, ending in migrate-report=done, once its database
+// work is over. A run that ends without all of it (killed partway, say) may have
+// committed some migrations, so its outcome is unknown; exit 2 is the image refusing to start before touching the
 // database. Both one-shots are labelled as migrate jobs, not cores, so a restore
 // never restarts them.
 func TestMigrateWithoutItsReportIsUnknown(t *testing.T) {
@@ -961,8 +961,11 @@ func TestMigrateWithoutItsReportIsUnknown(t *testing.T) {
 		{"exit 1 with no report", 1, "", true, false},
 		{"exit 0 with no report", 0, "", true, false},
 		{"refused to start", 2, "core entrypoint: migrate needs the admin url\n", false, false},
-		{"failed after one went in", 1, "migrated=true\napplied=2300\n", false, true},
+		{"failed after one went in", 1, "migrated=true\napplied=2300\nmigrate-report=done\n", false, true},
 		{"nothing to do", 0, "migrated=false\n", false, false},
+		// Stopped between core migrate's writes: the versions aren't certain.
+		{"report cut off before its versions", 1, "migrated=true\n", true, false},
+		{"report cut off before its last line", 1, "migrated=true\napplied=2300\n", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var labels map[string]string
@@ -1013,10 +1016,11 @@ func TestLostWaitReplyStillReadsTheReport(t *testing.T) {
 		unknown, kept bool
 		want          error
 	}{
-		{"lost reply, report complete", -1, "migrated=true\napplied=2300\n", false, false, false, nil},
-		{"lost reply, report not journaled", -1, "migrated=true\napplied=2300\n", true, false, true, ErrMigrationNotJournaled},
+		{"lost reply, report complete", -1, "migrated=true\napplied=2300\nmigrate-report=done\n", false, false, false, nil},
+		{"lost reply, report not journaled", -1, "migrated=true\napplied=2300\nmigrate-report=done\n", true, false, true, ErrMigrationNotJournaled},
 		{"lost reply, no report", -1, "applying 2300\n", false, true, false, ErrMigrationUnknown},
-		{"report not journaled", 0, "migrated=true\napplied=2300\n", true, false, true, ErrMigrationNotJournaled},
+		{"lost reply, report cut off", -1, "migrated=true\napplied=2300\n", false, true, false, ErrMigrationUnknown},
+		{"report not journaled", 0, "migrated=true\napplied=2300\nmigrate-report=done\n", true, false, true, ErrMigrationNotJournaled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var labels map[string]string
@@ -1224,6 +1228,64 @@ func TestUnjournaledMigrationReportIsUndoneAtOnce(t *testing.T) {
 	}
 }
 
+// journalBreaker fails every update journal write from core migrate's report on,
+// while the journal stays readable.
+type journalBreaker struct {
+	versionMigrator
+	journal *UpdateJournal
+}
+
+func (m journalBreaker) RunMigration(ctx context.Context, image, name string, before migrationStep) (migrationStatus, error) {
+	return m.versionMigrator.RunMigration(ctx, image, name, func(phase string, st migrationStatus) error {
+		if phase == "migration_reported" {
+			m.journal.mu.Lock()
+			m.journal.failPhase, m.journal.failRemaining = "", 1<<30
+			m.journal.mu.Unlock()
+		}
+		return before(phase, st)
+	})
+}
+
+// A journal write failure never replaces the live database with the pre-update
+// backup. When the journal stays unwritable the undo can't be recorded, so it
+// doesn't run; when only the report's write failed and the undo then fails, the
+// backup isn't restored either. Either way the changes stay and the admin gets the
+// backup to restore.
+func TestJournalFailureNeverRestoresTheBackup(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		persistent bool
+		revertErr  error
+		reverted   bool
+	}{
+		{"journal stays unwritable", true, nil, false},
+		{"undo fails after the report's write failed", false, ErrMigrationNotReversible, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var order []string
+			rev := &scriptReverter{order: &order, err: tc.revertErr}
+			up, _ := rollbackUpdater(t, &order, nil, rev)
+			if tc.persistent {
+				up.Migrator = journalBreaker{versionMigrator: versionMigrator{order: &order, applied: []int{3000, 3001}}, journal: up.Journal}
+			} else {
+				up.Journal.failPhase = "migration_reported"
+				up.Journal.failRemaining = 1
+			}
+			got, err := up.Apply(context.Background(), true)
+			if !errors.Is(err, ErrMigrationNotJournaled) || got.Rollback != "preserved_writes" || got.Restored || stepIndex(order, "start:") >= 0 {
+				t.Fatalf("result %+v %v order %v", got, err, order)
+			}
+			if containsStep(order, "restore") || (stepIndex(order, "revert:") >= 0) != tc.reverted {
+				t.Fatalf("order %v", order)
+			}
+			notes := mailed(t, up)
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database changes not undone") || !strings.Contains(notes[0], "restore backup "+got.BackupID) {
+				t.Fatalf("notes %q", notes)
+			}
+		})
+	}
+}
+
 // A supervisor that stopped after core migrate started, or lost Docker's reply
 // while it ran, and so never journaled its report, reads the report from the saved
 // migrate log on restart. After a lost reply the admin already has the email that
@@ -1234,19 +1296,29 @@ func TestRestartReadsTheSavedMigrateLog(t *testing.T) {
 		logs        string
 		reverted    bool
 		mail        string
+		noticeSent  bool
 	}
+	const unknownMail = "Update needs attention: database changes may have gone in"
 	var cases []testCase
 	for _, phase := range []string{"migration_starting", "migration_unknown"} {
-		noLog := "Update needs attention: database changes may have gone in"
-		if phase == "migration_unknown" {
+		sent := phase == "migration_unknown"
+		noLog := unknownMail
+		if sent {
+			// The admin already has the email about the unknown outcome.
 			noLog = ""
 		}
 		cases = append(cases,
-			testCase{phase + ": changes went in", phase, "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n", true, "Update undone: database changes reversed"},
-			testCase{phase + ": nothing changed", phase, "2026-01-02T02:30:01Z migrated=false\n", false, ""},
-			testCase{phase + ": no saved log", phase, "", false, noLog},
+			testCase{phase + ": changes went in", phase, "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n2026-01-02T02:30:01Z migrate-report=done\n", true, "Update undone: database changes reversed", sent},
+			testCase{phase + ": nothing changed", phase, "2026-01-02T02:30:01Z migrated=false\n", false, "", sent},
+			testCase{phase + ": no saved log", phase, "", false, noLog, sent},
+			// Stopped between core migrate's writes: the versions aren't certain, so
+			// nothing is undone.
+			testCase{phase + ": report cut off", phase, "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n", false, noLog, sent},
 		)
 	}
+	// The supervisor stopped after journaling migration_unknown and before the email
+	// went out, so Recover sends it.
+	cases = append(cases, testCase{"migration_unknown: email not sent", "migration_unknown", "", false, unknownMail, false})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var order []string
@@ -1256,7 +1328,7 @@ func TestRestartReadsTheSavedMigrateLog(t *testing.T) {
 			if tc.logs != "" {
 				rt.savedLogs = map[string]string{"mig1": tc.logs}
 			}
-			if err := up.Journal.Put(updateIntent{ID: "op1", Status: "running", Phase: tc.phase, MigrationName: "togavsu-migrate-abc", MigrationID: "mig1", MigrationImage: testReleaseImage, BackupID: "op1", CurrentID: "old", CurrentName: "core"}); err != nil {
+			if err := up.Journal.Put(updateIntent{ID: "op1", Status: "running", Phase: tc.phase, MigrationName: "togavsu-migrate-abc", MigrationID: "mig1", MigrationImage: testReleaseImage, BackupID: "op1", CurrentID: "old", CurrentName: "core", UnknownNoticeSent: tc.noticeSent}); err != nil {
 				t.Fatal(err)
 			}
 			if err := up.Recover(context.Background()); err != nil {
@@ -1343,7 +1415,7 @@ func TestLostStartReplyStillReadsTheReport(t *testing.T) {
 		}
 	})
 	t.Run("migration committed", func(t *testing.T) {
-		srv := serve("exited", 1, "migrated=true\napplied=3000\n")
+		srv := serve("exited", 1, "migrated=true\napplied=3000\nmigrate-report=done\n")
 		defer srv.Close()
 		st, err := migrator(srv).RunMigration(context.Background(), testReleaseImage, "togavsu-migrate-x", func(string, migrationStatus) error { return nil })
 		if err == nil || errors.Is(err, ErrMigrationUnknown) || !st.Known || !st.Ran || !slices.Equal(st.Applied, []int{3000}) {
@@ -1405,7 +1477,7 @@ func TestFailedCleanupKeepsTheStartedMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	order = nil
-	rt.savedLogs = map[string]string{"mig1": "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n"}
+	rt.savedLogs = map[string]string{"mig1": "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n2026-01-02T02:30:01Z migrate-report=done\n"}
 	rt.failRemove = 1
 	rt.removed = map[string]bool{}
 	if err := up.Recover(ctx); err == nil {

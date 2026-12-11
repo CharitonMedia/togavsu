@@ -42,6 +42,9 @@ var (
 	// ErrMigrationNotJournaled means core migrate's report couldn't be written to the
 	// update journal. The update stops and undoes the changes while it still has them.
 	ErrMigrationNotJournaled = errors.New("migration result not written to the update journal")
+	// ErrUpdateJournal means the update journal couldn't be written before an undo,
+	// so nothing was undone. The update never falls back to a backup restore on it.
+	ErrUpdateJournal = errors.New("update journal not written")
 	// ErrRevertFailed means migrate-down didn't start or exited with an error, so
 	// nothing was undone.
 	ErrRevertFailed      = errors.New("migrate-down failed")
