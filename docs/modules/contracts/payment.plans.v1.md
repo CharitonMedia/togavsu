@@ -18,8 +18,8 @@ integer cents. Dates are `YYYY-MM-DD` in the firm's time zone.
 ## Setup
 
 A module has its setup for this contract while it is installed and enabled, declares `payment_processor` with the
-destinations it charges and `provides: payment.plans.v1` with all five operations below (create_plan,
-update_method, cancel_plan, schedule_invoice and cancel_scheduled), and the admin has approved its
+destinations it charges and `provides: payment.plans.v1` with all six operations below (create_plan,
+update_method, cancel_plan, schedule_invoice, cancel_scheduled and start_autopay_payment), and the admin has approved its
 `contracts:provide` and `payments:write` scopes. Its current bearer token must hold both scopes on every event
 push. The consumer is the core itself, so no module consumes this contract and there's no consumer-provider link:
 the module recorded on each plan, autopay and scheduled charge takes the link's place, and the admin's choice in
@@ -29,12 +29,13 @@ the module recorded on each plan, autopay and scheduled charge takes the link's 
 
 - **New plans and new autopay.** When staff save a new plan, the core records on it the module that
   `payments.processor` names, when that isn't `lawpay` and the module has its setup. When a client pays with the
-  autopay box ticked, the core records on the autopay the module that made that charge, the one
-  `payments.processor` named for the pay page. Each scheduled charge records the module schedule_invoice went to.
+  autopay box ticked, the core sends start_autopay_payment to the module `payments.processor` names for the pay
+  page, the one its processor initialization names, and records on the autopay the module that made that charge.
+  Each scheduled charge records the module schedule_invoice went to.
 - **Every call after that.** Each operation goes to the module recorded on the row it acts on, never to the one
   `payments.processor` names now: create_plan, update_method and cancel_plan to the plan's module;
   schedule_invoice to the autopay's module, the only one that can charge from its source charge; cancel_scheduled
-  to the scheduled charge's module.
+  to the scheduled charge's module; start_autopay_payment to the module the processor initialization names.
 - **Events.** The core accepts each event only from the module recorded on the plan or scheduled charge it names
   (see Events below).
 - **When the setting changes.** An admin can change `payments.processor` at any time, to another module or to
@@ -56,7 +57,8 @@ the module recorded on each plan, autopay and scheduled charge takes the link's 
 ## How the core calls the provider
 
 The core posts each operation's request envelope to the declared path for that operation of the module that
-serves the plan, autopay or scheduled charge (see Which module serves a plan or autopay), signed the way the broker
+serves the plan, autopay, scheduled charge or processor initialization (see Which module serves a plan or autopay),
+signed the way the broker
 signs a forwarded call (see [the README](README.md)), with that provider's webhook secret:
 
 - `X-Togavsu-Timestamp` and `X-Togavsu-Signature: t=<unix>,v1=<hex>`.
@@ -65,8 +67,9 @@ signs a forwarded call (see [the README](README.md)), with that provider's webho
 - `X-Togavsu-Contract: payment.plans.v1`, `X-Togavsu-Contract-Operation` set to the operation name, and
   `X-Togavsu-Contract-Consumer: core`.
 - No `X-Togavsu-Context-Token`. Before it calls, the core checks the staff user's role and matter walls, or the
-  client's own portal session, or, for an autopay charge it schedules on its own, the client's stored autopay
-  authorization (see schedule_invoice), so the provider gets no viewer.
+  client's own portal session (for start_autopay_payment, the same checks as the processor initialization), or,
+  for an autopay charge it schedules on its own, the client's stored autopay authorization (see
+  schedule_invoice), so the provider gets no viewer.
 
 `modules.contract_call_max_bytes` limits the request and the answer, and each call is audited as a contract call
 with consumer `core`, as the broker audits a forwarded one.
@@ -151,6 +154,29 @@ core, the core calls again only with the same `request_id`.
     nothing more for that invoice until staff resolve it, and records the occurrence event for it when one
     arrives.
 
+- **start_autopay_payment** `{ "initialization_id": "<core processor initialization id>", "payment_id": "...",
+  "matter_id": "...", "contact_id": "...", "amount_cents": integer, "destination": "trust", "trust_account_id": "...",
+  "return_url": "<core page address>" }` returns `{ "session_id": "...", "authorization_url": "<https address of the
+  provider's page>" }`. It opens the provider's page for the one payment an autopay starts from. The core calls it
+  when a client, in their own portal session, pays a trust deposit on the pay page with the autopay box ticked:
+  `POST /api/v1/payments/processor-initializations` has stored the processor initialization, with the box, the
+  limit and the words the client agreed to, and queued its `processor_authorization` grant to this module in
+  `payment.processor_authorized`. The fields are the initialization's, exactly as the grant names them;
+  `return_url` is the core's https client portal page, which needs a sign-in, and the provider uses it only to
+  send the browser back when the session ends, adding nothing to it. The core sends the client's browser to
+  `authorization_url` at once. On that page the payer enters a card or bank account (ACH), and the provider charges
+  `amount_cents` once on it and keeps the payment method so schedule_invoice can charge it again. The provider
+  records the payment through the core's `createPayment` with the grant for `initialization_id` (and
+  `updatePaymentStatus` with it after), using `payment_id`, the bound fields, and its id for the charge as
+  `reference_number`; that charge becomes the autopay's `source_charge_id` once the payment is completed. The call
+  can arrive before the grant's delivery does: the provider opens the session from the request, and charges only
+  once it holds that grant, so every charge it makes can be recorded. A new start_autopay_payment for the same
+  `initialization_id` ends any open session for it. Charging nothing at the time of the call, it has no unknown
+  outcome. When the provider refuses it, answers `unavailable`, or gives no answer the core can read, the core
+  sends the browser nowhere, tells the client nothing was charged, and denies the initialization, so its grant
+  can't record a payment; the client can pay again, which makes a new initialization and a new call. The core
+  never calls again for a denied initialization, so a session the provider opened for it is never reached.
+
 ## Events (provider to consumer)
 
 The provider pushes each event with `POST /api/v1/modules/contracts/payment.plans.v1/events` and its own bearer, in
@@ -208,17 +234,19 @@ record.
 
 No card number, bank account number, expiry, security code, payment token or reusable payment method crosses this
 contract, in a request, a response or an event. The payer enters the card or bank account only on the provider's
-own page at `authorization_url`. The core loads no payment fields for this processor and never sees a token. The
+own page at `authorization_url`, for a plan and for an autopay's first payment alike. The core loads no payment fields for this processor and never sees a token. The
 processor keeps the payment method with its schedule, and update_method replaces it the same way. Autopay charges
 the payment method the processor already holds for an earlier charge: `source_charge_id` names that charge and is
 neither a token nor a payment method, and only the module that made that charge, called by the core, can
 charge from it.
 
-`authorization_url`, in the results of create_plan and update_method, is the only address this contract carries
-that may work without the core's sign-in. It's an exception to the shared "No secrets in bodies" rule (see
-Exceptions to the shared rules below) and covers only that field. The core sends the payer's browser there at
-once and doesn't store, log, audit or show it anywhere else, and no event carries it. A replay of the same
-`request_id` returns the same result, which stops working once the session ends.
+`authorization_url`, in the results of create_plan, update_method and start_autopay_payment, is the only address
+this contract carries that may work without the core's sign-in. It's an exception to the shared "No secrets in
+bodies" rule (see Exceptions to the shared rules below) and covers only that field. The core sends the payer's
+browser there at once and doesn't store, log, audit or show it anywhere else, and no event carries it. For
+start_autopay_payment, the only place it appears is the answer to the client's
+`POST /api/v1/payments/processor-initializations`, which isn't kept for an Idempotency-Key replay. A replay of the
+same `request_id` returns the same result, which stops working once the session ends.
 
 ## Beyond PRD 5.8
 
@@ -229,7 +257,10 @@ and update_method, returns `session_id` and `authorization_url` from both in pla
 plan.authorization_finished, which carries the session's outcome, the recurring id and the down payment. For
 autopay it adds `autopay_id` and `matter_id` to schedule_invoice, the error codes `source_unusable` and
 `already_scheduled` to schedule_invoice and `already_charged` and `outcome_unknown` to cancel_scheduled, and
-`kind` with the autopay fields to both occurrence events. PRD 5.9 stores the processor only on payment_plans;
+`kind` with the autopay fields to both occurrence events. Because the payer enters the card for an autopay's first
+payment on the provider's page too, it adds the operation start_autopay_payment, which opens that page for the
+pay page's processor initialization and returns `session_id` and `authorization_url`, and makes it part of the
+setup. PRD 5.9 stores the processor only on payment_plans;
 the core also records it on each invoice autopay and each scheduled autopay charge, so every later call and event
 for them stays with that module.
 
@@ -246,7 +277,8 @@ for them stays with that module.
 - **Events.** A pushed event goes to no module. The core accepts it only from the module recorded on the plan or
   scheduled charge it names, while that module has its setup, records it itself in the same request, and answers
   204 once it's recorded (or for a repeat `event_id`).
-- **No secrets in bodies.** `authorization_url` in the results of create_plan and update_method is the address of
-  the provider's own authorization page and may work without the core's sign-in. It covers only that field; the
+- **No secrets in bodies.** `authorization_url` in the results of create_plan, update_method and
+  start_autopay_payment is the address of the provider's own authorization page and may work without the core's
+  sign-in. It covers only that field; the
   limits are in Payment methods above. No payment token, card number or bank account number crosses this
   contract. schedule_invoice's `source_charge_id` is the processor's own charge id, not a token or payment method.
