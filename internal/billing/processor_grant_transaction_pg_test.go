@@ -232,3 +232,55 @@ func TestProcessorGrantAndPlanOneTransaction(t *testing.T) {
 		}
 	})
 }
+
+// TestProcessorTransactionPostedBeforeClaims: a database upgraded from before the
+// transaction claims (migration 2251) holds a payment for a processor transaction and no
+// claim row for it, as if 2253 had not filled one. The same transaction reported later,
+// under a grant or as a module plan's payment, is refused with 409 and records nothing:
+// one payment and no second trust deposit.
+func TestProcessorTransactionPostedBeforeClaims(t *testing.T) {
+	plan := func(r *twoGrants, tx string) error {
+		other, payer := r.realTrust.matter("Another matter", billingHourly, 0, 250_00)
+		row := PaymentPlan{ID: "synthetic-plan-before-claims", MatterID: other.ID, PayerContactID: payer, Destination: DestTrust, Processor: dedupeModule}
+		return r.svc.write(context.Background(), domain.SystemPrincipal(), func(t *txn) error {
+			_, err := r.svc.planPayment(t, row, 400_00, adapters.Transaction{ID: tx}, r.account)
+			return err
+		})
+	}
+	grant := func(n int) func(*twoGrants, string) error {
+		return func(r *twoGrants, tx string) error {
+			_, err := r.reportUnder(r.svc, n, tx, PayCompleted)
+			return err
+		}
+	}
+	for _, c := range []struct {
+		name          string
+		first, second func(*twoGrants, string) error
+	}{
+		{"plan_then_grant", plan, grant(1)},
+		{"grant_then_other_grant", grant(1), grant(2)},
+		{"grant_then_plan", grant(1), plan},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newTwoGrants(t)
+			tx := "synthetic-before-claims"
+			if err := c.first(r, tx); err != nil {
+				t.Fatalf("the first payment: %v", err)
+			}
+			res, err := r.pool.Exec(`DELETE FROM invoice_autopay_transaction_payments WHERE processor = $1 AND transaction_id = $2`, dedupeModule, tx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				t.Fatalf("claim rows removed: %d %v, want the first payment's one", n, err)
+			}
+			rows := r.ledgerRows()
+			if err := c.second(r, tx); !isConflict(err) {
+				t.Fatalf("the second report of the transaction: %v, want a conflict", err)
+			}
+			if n := r.payments(t, tx); n != 1 || r.ledgerRows() != rows {
+				t.Fatalf("after the refusal: %d payments, ledger rows %d after %d", n, r.ledgerRows(), rows)
+			}
+		})
+	}
+}

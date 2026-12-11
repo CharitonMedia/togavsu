@@ -747,12 +747,38 @@ func (e *transactionTaken) Error() string {
 // first to commit and then reads its payment. Claiming the payment the transaction already
 // holds (a reuse, or a repeat) changes nothing. A claim for any other payment answers
 // *transactionTaken, and the caller records nothing and rolls back.
+//
+// A database from before the claim table can hold a payment for the transaction with no
+// claim row: migration 2253 fills the rows it can find, and this check covers any it
+// missed. When the transaction has no row yet, the claim takes the transaction's lock
+// (lockProcessorTransaction) and reads the payments the processor already recorded with
+// the transaction as their reference (autopayPaymentsByReference). One that isn't payment
+// holds the transaction, so the claim answers *transactionTaken and records nothing.
 func (s *Service) claimTransactionPayment(t *txn, processor, transaction string, payment domain.ID) error {
 	if !s.autopayOn() || processor == "" || transaction == "" {
 		return nil
 	}
+	if err := s.lockProcessorTransaction(t, processor, transaction); err != nil {
+		return err
+	}
 	var held string
-	err := s.apConn(t.ctx).QueryRowContext(t.ctx, `INSERT INTO invoice_autopay_transaction_payments (processor, transaction_id, payment_id, created_at) VALUES ($1,$2,$3,$4)
+	err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT payment_id FROM invoice_autopay_transaction_payments WHERE processor = $1 AND transaction_id = $2`,
+		processor, transaction).Scan(&held)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		prior, err := s.autopayPaymentsByReference(t, processor, transaction)
+		if err != nil {
+			return err
+		}
+		for _, p := range prior {
+			if p.ID != payment {
+				return &transactionTaken{Payment: p.ID}
+			}
+		}
+	case err != nil:
+		return err
+	}
+	err = s.apConn(t.ctx).QueryRowContext(t.ctx, `INSERT INTO invoice_autopay_transaction_payments (processor, transaction_id, payment_id, created_at) VALUES ($1,$2,$3,$4)
  ON CONFLICT (processor, transaction_id) DO UPDATE SET payment_id = invoice_autopay_transaction_payments.payment_id RETURNING payment_id`,
 		processor, transaction, string(payment), s.now()).Scan(&held)
 	if err != nil {
