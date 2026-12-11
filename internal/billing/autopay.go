@@ -1114,7 +1114,8 @@ type depositConflict struct {
 }
 
 func (e *depositConflict) Error() string {
-	return "billing: the processor transaction is already deposited on matter " + string(e.Matter)
+	// The other matter may be walled from whoever reads this error in a log, so it isn't named.
+	return "billing: the processor transaction is already deposited on another matter"
 }
 
 // errAlreadyApplied rolls back an application another read already made.
