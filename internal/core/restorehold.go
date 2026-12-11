@@ -60,16 +60,15 @@ func (h *restoreHold) release() {
 	})
 }
 
-// recheckGap is how soon a held update candidate asks the supervisor again for
-// a request after its last answer.
-const recheckGap = 200 * time.Millisecond
-
 // recheck asks the supervisor again for a request that reached a held update
 // candidate, and reports whether the core is open. Caddy sends a new core its
 // first requests the moment the update switches to it, before the next poll, so
 // the core asks then instead of turning those requests away. Restore holds keep
 // to the poll.
 func (h *restoreHold) recheck(ctx context.Context) bool {
+	// gap is how soon a held update candidate asks again for a request after its
+	// last answer, so a burst of requests asks once.
+	const gap = 200 * time.Millisecond
 	if !h.held.Load() {
 		return true
 	}
@@ -81,7 +80,7 @@ func (h *restoreHold) recheck(ctx context.Context) bool {
 	if !h.held.Load() {
 		return true
 	}
-	if !h.asked.IsZero() && time.Since(h.asked) < recheckGap {
+	if !h.asked.IsZero() && time.Since(h.asked) < gap {
 		return false
 	}
 	hold, err := h.ask(ctx)

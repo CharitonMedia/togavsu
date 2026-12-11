@@ -89,7 +89,7 @@ func TestHeldCandidateAsksAgainForARequest(t *testing.T) {
 		t.Fatalf("held candidate answered %d, served %d, asks %d", w.Code, served, asks.Load())
 	}
 	hold.Store(false)
-	time.Sleep(recheckGap)
+	time.Sleep(250 * time.Millisecond)
 	w = httptest.NewRecorder()
 	gate.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/matters", nil))
 	gate.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/matters", nil))
