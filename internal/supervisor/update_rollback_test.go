@@ -349,6 +349,22 @@ func TestAppliedVersions(t *testing.T) {
 			t.Fatalf("%q gave %v", bad, got)
 		}
 	}
+	if got := undoableVersions(logs); !slices.Equal(got, []int{3000, 3001}) {
+		t.Fatalf("undoable %v", got)
+	}
+	// A renumbered ledger can't be undone in place, so no versions are offered and
+	// a rollback restores the backup. A report with only that line is still whole.
+	renumbered := logs + "2026-12-09T10:00:01Z renumbered=true\r\n2026-12-09T10:00:01Z migrate-report=done\r\n"
+	if got := undoableVersions(renumbered); got != nil {
+		t.Fatalf("renumbered gave %v", got)
+	}
+	only := "2026-12-09T10:00:01Z migrated=true\n2026-12-09T10:00:01Z renumbered=true\n2026-12-09T10:00:01Z migrate-report=done\n"
+	if !completeMigrateReport(only) || !completeMigrateReport(renumbered) {
+		t.Fatal("a renumbered report read as cut off")
+	}
+	if st := migrationReport("n", "id", only); !st.Known || !st.Ran || st.Applied != nil {
+		t.Fatalf("status %+v", st)
+	}
 }
 
 // DockerMigrator.Revert runs core migrate-down with the versions in a one-shot
@@ -1335,6 +1351,10 @@ func TestRestartReadsTheSavedMigrateLog(t *testing.T) {
 			// Stopped between core migrate's writes: the versions aren't certain, so
 			// the backup is restored.
 			testCase{phase + ": report cut off", phase, "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n", false, true, restoredMail, sent},
+			// Old migration numbers were moved in the ledger, which no down section puts
+			// back, so the backup is restored even with the versions known.
+			testCase{phase + ": ledger renumbered", phase, "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n2026-01-02T02:30:01Z renumbered=true\n2026-01-02T02:30:01Z migrate-report=done\n", false, true, restoredMail, sent},
+			testCase{phase + ": only the ledger renumbered", phase, "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z renumbered=true\n2026-01-02T02:30:01Z migrate-report=done\n", false, true, restoredMail, sent},
 		)
 	}
 	// The supervisor stopped after journaling migration_unknown and before the email

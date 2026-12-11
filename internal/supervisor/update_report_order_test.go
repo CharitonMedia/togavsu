@@ -112,6 +112,70 @@ func TestRestartKeepsTheContainerUntilItsReportIsJournaled(t *testing.T) {
 	}
 }
 
+// A stop that fails can leave core migrate running, so its log may not be whole.
+// The report is read only once Docker shows the one-shot stopped; until then the
+// container stays and nothing is decided. A report that lands later is the one used.
+func TestRestartWaitsForTheMigrateContainerToStop(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, rt := rollbackUpdater(t, &order, nil, rev)
+	rt.removed = map[string]bool{}
+	// So far core migrate has only said it started.
+	rt.liveLogs = map[string]string{"mig1": "2026-01-02T02:30:01Z migrated=true\n"}
+	rt.stopID = "mig1"
+	rt.stopHook = func() { rt.states["mig1"] = "running" }
+	putStarting(t, up)
+	if err := up.Recover(context.Background()); err == nil {
+		t.Fatalf("recover reported success with core migrate still running; order %v", order)
+	}
+	if stepIndex(order, "log:mig1") >= 0 || stepIndex(order, "remove:mig1") >= 0 || stepIndex(order, "revert:") >= 0 || containsStep(order, "restore") {
+		t.Fatalf("order %v", order)
+	}
+	mid, _, _ := up.Journal.Latest("op1")
+	if mid.ReportRead || mid.RollbackPending {
+		t.Fatalf("journal %+v", mid)
+	}
+	if notes := mailed(t, up); len(notes) != 0 {
+		t.Fatalf("notes %q", notes)
+	}
+
+	// Core migrate finishes and its whole report is there on the next start.
+	order = nil
+	rt.stopID = ""
+	rt.stopHook = nil
+	rt.liveLogs["mig1"] = completeReport
+	if err := up.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if stepIndex(order, "log:mig1") < 0 || stepIndex(order, "remove:mig1") < stepIndex(order, "log:mig1") || stepIndex(order, "revert:") < 0 || containsStep(order, "restore") {
+		t.Fatalf("order %v", order)
+	}
+	if !slices.Equal(rev.versions, []int{3000, 3001}) {
+		t.Fatalf("reverted %v", rev.versions)
+	}
+}
+
+// A stop refused because the one-shot already exited, as Docker does, doesn't hold
+// up reading its report.
+func TestRestartReadsTheReportWhenTheStopFindsItExited(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, rt := rollbackUpdater(t, &order, nil, rev)
+	rt.removed = map[string]bool{}
+	rt.liveLogs = map[string]string{"mig1": completeReport}
+	rt.stopID = "mig1"
+	putStarting(t, up)
+	if err := up.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if stepIndex(order, "log:mig1") < 0 || stepIndex(order, "remove:mig1") < stepIndex(order, "log:mig1") || stepIndex(order, "revert:") < 0 {
+		t.Fatalf("order %v", order)
+	}
+	if !slices.Equal(rev.versions, []int{3000, 3001}) {
+		t.Fatalf("reverted %v", rev.versions)
+	}
+}
+
 // snapshotReverter saves the update journal as it stands when the undo begins,
 // standing in for a supervisor killed partway through the undo.
 type snapshotReverter struct {

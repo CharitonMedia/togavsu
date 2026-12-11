@@ -644,7 +644,7 @@ func (u *Updater) rollback(ctx context.Context, opID, backupID, image, reason st
 	var revertErr error
 	switch {
 	case len(applied) == 0:
-		revertErr = errors.New("the new version didn't report which database changes it made")
+		revertErr = errors.New("the new version didn't report database changes that can be undone in place")
 	case u.Reverter == nil:
 		revertErr = errors.New("undoing database changes is not configured")
 	default:
@@ -1376,7 +1376,7 @@ func (u *Updater) recoverMigrationReport(ctx context.Context, item *updateIntent
 	case completeMigrateReport(logs) && item.MigrationImage != "":
 		item.MigrationRan = "true"
 		item.RollbackPending = true
-		item.RollbackApplied = appliedVersions(logs)
+		item.RollbackApplied = undoableVersions(logs)
 		item.RollbackReason = "interrupted"
 		item.RollbackImage = item.MigrationImage
 		item.RollbackMayHaveServed = false
@@ -1397,10 +1397,7 @@ func (u *Updater) recoverMigrationReport(ctx context.Context, item *updateIntent
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateCleanupTimeout)
 	defer cancel()
-	body := "The supervisor stopped while an update's database changes were running, and Togavsu can't tell which of them went in. The current version is running, and Togavsu leaves the database as it is."
-	if item.BackupID != "" {
-		body += " If staff see errors, restore backup " + item.BackupID + ", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them."
-	}
+	body := "The supervisor stopped while an update's database changes were running, and Togavsu can't tell which of them went in. The current version is running. Togavsu has no pre-update backup, so it leaves the database as it is. If staff see errors, restore the last backup from before the update in Backups. Togavsu is down while it loads, and changes made since that backup are lost."
 	u.notify(cctx, "Update needs attention: database changes may have gone in", body)
 	return true
 }
@@ -1417,8 +1414,22 @@ type containerLogReader interface {
 // write returns an error, and the caller keeps the container for the next try.
 func (u *Updater) journalMigrateReport(ctx context.Context, item *updateIntent, id string, told bool) error {
 	stop, cancel := context.WithTimeout(context.Background(), updateCleanupTimeout)
-	_ = u.Runtime.Stop(stop, id)
+	serr := u.Runtime.Stop(stop, id)
 	cancel()
+	if serr != nil && !errors.Is(serr, ErrNotFound) {
+		// A failed stop can leave core migrate running, and its log would then be
+		// a snapshot it can still add to. The report is read only once Docker
+		// shows the container stopped or gone; otherwise it stays for the next try.
+		look, cancelLook := context.WithTimeout(context.Background(), updateCleanupTimeout)
+		info, ierr := u.Runtime.Inspect(look, id)
+		cancelLook()
+		if ierr != nil && !errors.Is(ierr, ErrNotFound) {
+			return fmt.Errorf("stop migrate container: %v; confirm it stopped: %w", serr, ierr)
+		}
+		if ierr == nil && info.Running {
+			return fmt.Errorf("stop migrate container: %w", serr)
+		}
+	}
 	logs := ""
 	gone := true
 	if r, ok := u.Runtime.(containerLogReader); ok {

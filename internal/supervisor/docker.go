@@ -871,13 +871,36 @@ func completeMigrateReport(logs string) bool {
 	if strings.Contains(logs, "migrated=false") {
 		return true
 	}
-	return strings.Contains(logs, "migrated=true") && len(appliedVersions(logs)) > 0 && strings.Contains(logs, "migrate-report=done")
+	return strings.Contains(logs, "migrated=true") && (len(appliedVersions(logs)) > 0 || renumberedLedger(logs)) && strings.Contains(logs, "migrate-report=done")
 }
 
 // migrationReport reads what core migrate printed once its database work was
 // over.
 func migrationReport(name, id, logs string) migrationStatus {
-	return migrationStatus{Name: name, ID: id, Known: true, Ran: strings.Contains(logs, "migrated=true"), Applied: appliedVersions(logs)}
+	return migrationStatus{Name: name, ID: id, Known: true, Ran: strings.Contains(logs, "migrated=true"), Applied: undoableVersions(logs)}
+}
+
+// renumberedLedger reports whether core migrate printed renumbered=true: it moved a
+// migration this install ran under an old number to its new one in the ledger.
+func renumberedLedger(logs string) bool {
+	for _, line := range strings.Split(logs, "\n") {
+		for _, field := range strings.Fields(line) {
+			if field == "renumbered=true" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// undoableVersions is the versions a rollback can undo in place. Undoing them
+// doesn't put back a renumbered ledger, so a run that renumbered gives nil and a
+// rollback restores the backup.
+func undoableVersions(logs string) []int {
+	if renumberedLedger(logs) {
+		return nil
+	}
+	return appliedVersions(logs)
 }
 
 // appliedVersions reads the applied=<v1,v2,...> line core migrate prints when its

@@ -57,6 +57,11 @@ type ApplySpec struct {
 	// every one of them back, so the database is as it was before the run. Postgres
 	// only: DDL there is transactional.
 	OneTransaction bool
+	// Renumbered, when set, is called once the run has moved a migration this
+	// install ran under an old number to its new one in schema_migrations. That
+	// rewrite commits before the run and no down section puts it back, so a caller
+	// that may need to undo the run learns it can't do so in place.
+	Renumbered func()
 }
 
 var migrationName = regexp.MustCompile(`^(\d+)_([a-z0-9_]+)\.sql$`)
@@ -354,7 +359,11 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 		if err := ensureLedger(ctx, private, store); err != nil {
 			return err
 		}
-		if err := store.carryMoved(ctx, private); err != nil {
+		moved, err := store.carryMoved(ctx, private)
+		if moved && spec.Renumbered != nil {
+			spec.Renumbered()
+		}
+		if err != nil {
 			return err
 		}
 		provider, err := goose.NewProvider("", private, files,

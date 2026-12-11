@@ -230,17 +230,25 @@ func MigrateSealed(ctx context.Context, dsn, adminDSN string) (ran bool, err err
 // MigrateSealedVersions is MigrateSealed that returns the versions it applied, so a
 // failed update can undo exactly those (RevertSealed).
 func MigrateSealedVersions(ctx context.Context, dsn, adminDSN string) ([]int, error) {
-	var applied []int
-	err := withSealedAdmin(ctx, dsn, adminDSN, func(admin, plain *sql.DB, app string, ms []db.Migration) error {
+	applied, _, err := MigrateSealedReport(ctx, dsn, adminDSN)
+	return applied, err
+}
+
+// MigrateSealedReport is MigrateSealedVersions that also reports whether the run gave
+// a moved migration its new number in the ledger. Undoing the applied versions
+// doesn't put that back, so a failed update restores its backup instead.
+func MigrateSealedReport(ctx context.Context, dsn, adminDSN string) (applied []int, renumbered bool, err error) {
+	err = withSealedAdmin(ctx, dsn, adminDSN, func(admin, plain *sql.DB, app string, ms []db.Migration) error {
 		var merr error
-		applied, merr = db.ApplySealedVersions(ctx, admin, app, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms})
+		spec := db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms, Renumbered: func() { renumbered = true }}
+		applied, merr = db.ApplySealedVersions(ctx, admin, app, spec)
 		if errors.Is(merr, db.ErrNotSuperuser) {
 			applied = nil
 			return merr
 		}
 		return resealAndVerify(ctx, admin, plain, app, merr, "migrate")
 	})
-	return applied, err
+	return applied, renumbered, err
 }
 
 // RevertSealed is "core migrate-down": it undoes the given core migration versions with

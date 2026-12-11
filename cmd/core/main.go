@@ -6,8 +6,9 @@
 //	core migrate      apply the migrations as the core role and seal the append-only tables
 //	                  (TOGAVSU_ADMIN_DATABASE_URL is a superuser and is required; see
 //	                  core.MigrateSealed), verify the seal,
-//	                  print migrated=true|false, applied=<versions> and
-//	                  migrate-report=done in one write, and exit; Compose's
+//	                  print migrated=true|false, applied=<versions>,
+//	                  renumbered=true when a moved migration took its new number in the
+//	                  ledger, and migrate-report=done in one write, and exit; Compose's
 //	                  migrate one-shot and the supervisor's update migrator run it. Each
 //	                  migration runs in its own transaction; after a failure, applied=
 //	                  names the ones that committed before it.
@@ -90,7 +91,7 @@ func migrate(ctx context.Context, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err.Error())
 		return 2
 	}
-	applied, err := core.MigrateSealedVersions(ctx, cfg.DatabaseURL, bootstrap.AdminDatabaseURL())
+	applied, renumbered, err := core.MigrateSealedReport(ctx, cfg.DatabaseURL, bootstrap.AdminDatabaseURL())
 	if errors.Is(err, db.ErrCommitUnknown) {
 		// Which migrations committed isn't known, so no migrated= line: the
 		// supervisor reads that as an unknown outcome and changes nothing.
@@ -99,16 +100,27 @@ func migrate(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	// One write, ending in migrate-report=done: the supervisor reads a report
 	// without that line as cut off, so an unknown outcome.
-	report := fmt.Sprintf("migrated=%t\n", len(applied) > 0)
-	if len(applied) > 0 {
-		report += "applied=" + joinVersions(applied) + "\n"
-	}
-	_, _ = io.WriteString(stdout, report+"migrate-report=done\n")
+	_, _ = io.WriteString(stdout, migrateReport(applied, renumbered))
 	if err != nil {
 		fmt.Fprintln(stderr, "core: migrate:", err.Error())
 		return 1
 	}
 	return 0
+}
+
+// migrateReport is what core migrate prints once its database work is over.
+// renumbered=true says a moved migration took its new number in the ledger, which
+// undoing the applied versions doesn't put back, so the database changed even with
+// none applied.
+func migrateReport(applied []int, renumbered bool) string {
+	report := fmt.Sprintf("migrated=%t\n", len(applied) > 0 || renumbered)
+	if len(applied) > 0 {
+		report += "applied=" + joinVersions(applied) + "\n"
+	}
+	if renumbered {
+		report += "renumbered=true\n"
+	}
+	return report + "migrate-report=done\n"
 }
 
 // migrateDown undoes the core migrations listed in args[0] (comma-separated). It exits
