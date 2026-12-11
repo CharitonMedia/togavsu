@@ -365,3 +365,35 @@ func TestRestoreNamesAModuleCopiedBeforeItWasQuiet(t *testing.T) {
 		t.Fatalf("notices %+v", notes)
 	}
 }
+
+// A module with no data folder writes to the database with its login, so a restore
+// stops it too while the dump loads, then starts it again; it isn't named among the
+// modules left stopped.
+func TestRestoreStopsADatabaseOnlyModuleAndStartsItAgain(t *testing.T) {
+	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
+	rt.databaseOnly = []string{"ledger"}
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if !containsEvent(rt, "hold:docs,ledger") {
+		t.Fatalf("events %v", rt.events)
+	}
+	if !rt.resumed["ledger"] || rt.keptStopped["ledger"] || !rt.keptStopped["docs"] {
+		t.Fatalf("resumed %v kept %v", rt.resumed, rt.keptStopped)
+	}
+	if strings.Join(rec.ModulesStopped, ",") != "docs" || strings.Contains(strings.Join(rec.ModuleData, "\n"), "ledger") {
+		t.Fatalf("record %+v", rec)
+	}
+}
+
+func containsEvent(rt *dataRuntime, want string) bool {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	for _, e := range rt.events {
+		if e == want {
+			return true
+		}
+	}
+	return false
+}

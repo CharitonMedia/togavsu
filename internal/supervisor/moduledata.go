@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -83,6 +84,10 @@ type ModuleData interface {
 	// HeldModules returns the modules a restore left stopped because their files
 	// and rows didn't match. A backup records them, so restoring it stops them again.
 	HeldModules(ctx context.Context) (map[string]bool, error)
+	// RunningModules returns every module with a container that runs, a module with
+	// no data volume included, sorted. A restore stops them all, since a module
+	// writes to the database with its login.
+	RunningModules(ctx context.Context) ([]string, error)
 }
 
 // HoldOutcome is what a hold's release does with one module.
@@ -404,6 +409,34 @@ func (d *DockerRuntime) checkModuleVolume(ctx context.Context, name, module stri
 	return nil
 }
 
+func (d *DockerRuntime) RunningModules(ctx context.Context) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	networks := []string{strings.TrimSpace(d.ModuleNetwork)}
+	if n := strings.TrimSpace(d.Network); n != networks[0] {
+		networks = append(networks, n)
+	}
+	for _, network := range networks {
+		if network == "" {
+			continue
+		}
+		found, err := d.listOnNetwork(ctx, map[string][]string{"label": {"togavsu.module"}}, false, network)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range found {
+			module := c.Labels["togavsu.module"]
+			if safeModule(module) != nil || seen[module] || !activeState(c) {
+				continue
+			}
+			seen[module] = true
+			out = append(out, module)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 func (d *DockerRuntime) ListModuleVolumes(ctx context.Context) ([]ModuleVolume, error) {
 	raw, err := json.Marshal(map[string][]string{"label": {"togavsu.role=module-data"}})
 	if err != nil {
@@ -688,7 +721,7 @@ func (d *DockerRuntime) HoldModules(ctx context.Context, modules []string) (func
 		if len(running) == 0 {
 			continue
 		}
-		vol, err := d.ensureModuleVolume(ctx, module)
+		vol, err := d.markerVolume(ctx, module)
 		if err != nil {
 			return fail(err)
 		}
@@ -736,9 +769,23 @@ func (d *DockerRuntime) HeldModules(ctx context.Context) (map[string]bool, error
 // files and rows that match (HoldSettled). An admin's start clears the marker.
 const helperHeld = "togavsu.helper.held"
 
+// markerVolume is the volume a module's marker mounts: its data volume, or "" for a
+// module with none, whose marker mounts nothing, so a hold makes no volume for it.
+func (d *DockerRuntime) markerVolume(ctx context.Context, module string) (string, error) {
+	name := d.ModuleVolumeName(module)
+	switch err := d.checkModuleVolume(ctx, name, module); {
+	case err == nil:
+		return name, nil
+	case errors.Is(err, ErrNotFound):
+		return "", nil
+	default:
+		return "", err
+	}
+}
+
 // markHeld leaves a held marker on the module's volume for the containers ids.
 func (d *DockerRuntime) markHeld(ctx context.Context, module string, ids []string) (string, error) {
-	vol, err := d.ensureModuleVolume(ctx, module)
+	vol, err := d.markerVolume(ctx, module)
 	if err != nil {
 		return "", err
 	}
@@ -1378,14 +1425,9 @@ func (d *DockerRuntime) RemoveModuleVolume(ctx context.Context, module string) e
 		return err
 	}
 	name := d.ModuleVolumeName(module)
-	if err := d.checkModuleVolume(ctx, name, module); err != nil {
-		if errors.Is(err, ErrNotFound) {
-			return nil
-		}
-		return err
-	}
 	// A module a restore left stopped has a marker helper that mounts the volume,
-	// and Docker won't remove a volume in use. The module is going, so its markers go.
+	// and Docker won't remove a volume in use. The module is going, so its markers go,
+	// a marker of a module with no volume included.
 	helpers, err := d.listByLabel(ctx, "togavsu.role=module-data-helper", "")
 	if err != nil {
 		return err
@@ -1396,6 +1438,12 @@ func (d *DockerRuntime) RemoveModuleVolume(ctx context.Context, module string) e
 				return fmt.Errorf("remove module %s helper: %w", module, err)
 			}
 		}
+	}
+	if err := d.checkModuleVolume(ctx, name, module); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		return err
 	}
 	err = d.call(ctx, http.MethodDelete, dockerAPI+"/volumes/"+url.PathEscape(name), nil, nil)
 	if errors.Is(err, ErrNotFound) {
@@ -1432,11 +1480,20 @@ func (d *DockerRuntime) moduleDataHelper(ctx context.Context, module, volume str
 	if err != nil {
 		return "", err
 	}
-	bind := volume + ":" + ModuleDataMount
-	if readOnly {
-		bind += ":ro"
+	var binds []string
+	label := volume
+	if volume != "" {
+		bind := volume + ":" + ModuleDataMount
+		if readOnly {
+			bind += ":ro"
+		}
+		binds = []string{bind}
+	} else {
+		// A marker for a module with no data volume mounts nothing; the label still
+		// names the module's volume name, as every marker's does.
+		label = d.ModuleVolumeName(module)
 	}
-	labels := map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": module, helperVolume: volume}
+	labels := map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": module, helperVolume: label}
 	for k, v := range extra {
 		labels[k] = v
 	}
@@ -1447,7 +1504,7 @@ func (d *DockerRuntime) moduleDataHelper(ctx context.Context, module, volume str
 		"Labels":          labels,
 		"HostConfig": map[string]any{
 			"NetworkMode": "none",
-			"Binds":       []string{bind},
+			"Binds":       binds,
 			"CapDrop":     []string{"ALL"},
 			"CapAdd":      []string{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
 			"SecurityOpt": []string{"no-new-privileges:true"},

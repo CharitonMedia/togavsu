@@ -831,6 +831,59 @@ func TestHoldModulesStopsUntilRelease(t *testing.T) {
 	}
 }
 
+// A module with no data volume is held like the others, behind a marker that
+// mounts nothing, and the hold makes no volume for it, whether it starts again or
+// stays stopped.
+func TestHoldModulesHoldsAModuleWithNoVolumeWithoutMakingOne(t *testing.T) {
+	for _, out := range []HoldOutcome{HoldResume, HoldKeep} {
+		rt, engine, c := moduleEngine(t)
+		release, err := rt.HoldModules(context.Background(), []string{"matter-clock"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.state == "running" {
+			t.Fatal("module still running during the hold")
+		}
+		markers := helpersOf(engine)
+		if len(markers) != 1 || markers[0].labels[helperVolume] != "togavsu_mod_matter-clock_data" {
+			t.Fatalf("markers %+v", markers)
+		}
+		if hc, _ := markers[0].body["HostConfig"].(map[string]any); hc["Binds"] != nil {
+			t.Fatalf("the marker mounts %v", hc["Binds"])
+		}
+		if err := release(context.Background(), nil, out); err != nil {
+			t.Fatal(err)
+		}
+		if len(engine.volumes) != 0 {
+			t.Fatalf("outcome %d made volumes %v", out, engine.volumes)
+		}
+		held, err := rt.HeldModules(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out == HoldResume && (c.state != "running" || len(helpersOf(engine)) != 0 || held["matter-clock"]) {
+			t.Fatalf("resume: module %s markers %d held %v", c.state, len(helpersOf(engine)), held)
+		}
+		if out == HoldKeep && (c.state == "running" || !held["matter-clock"]) {
+			t.Fatalf("keep: module %s held %v", c.state, held)
+		}
+	}
+}
+
+// RunningModules names each module with a container that runs, on either network,
+// once, and leaves out stopped modules and other containers.
+func TestRunningModulesListsEveryRunningModule(t *testing.T) {
+	rt, engine, _ := moduleEngine(t)
+	engine.containers["m2"] = &fakeContainer{id: "m2", name: "togavsu-mod-intake", labels: map[string]string{"togavsu.module": "intake"}, state: "running", networks: map[string]any{"togavsu_default": map[string]any{}}}
+	engine.containers["m3"] = &fakeContainer{id: "m3", name: "togavsu-mod-intake-2", labels: map[string]string{"togavsu.module": "intake"}, state: "running", networks: map[string]any{"togavsu_modules": map[string]any{}}}
+	engine.containers["m4"] = &fakeContainer{id: "m4", name: "togavsu-mod-docs", labels: map[string]string{"togavsu.module": "docs"}, state: "exited", networks: map[string]any{"togavsu_modules": map[string]any{}}}
+	engine.containers["c1"] = &fakeContainer{id: "c1", name: "togavsu-core", labels: map[string]string{"togavsu.role": "core"}, state: "running", networks: map[string]any{"togavsu_default": map[string]any{}}}
+	got, err := rt.RunningModules(context.Background())
+	if err != nil || strings.Join(got, ",") != "intake,matter-clock" {
+		t.Fatalf("running %v %v", got, err)
+	}
+}
+
 // A stop Docker carried out but answered as failed still counts as this hold's: the
 // failed hold starts the module again rather than leave it down with no marker.
 func TestHoldModulesStartsAModuleWhoseStopAnsweredLate(t *testing.T) {

@@ -34,6 +34,26 @@ type keptModuleData struct {
 	// heldAtBackup are the modules a restore had left stopped when the backup was
 	// taken (Manifest.ModulesHeld).
 	heldAtBackup map[string]bool
+	// databaseOnly are the running modules with no data volume. The restore stops
+	// them too, since they write to the database, and starts them again once it is
+	// done with the modules.
+	databaseOnly []string
+}
+
+// outcomes is outcome with every database-only module started again, unless outcome
+// names it.
+func (k keptModuleData) outcomes(outcome map[string]HoldOutcome) map[string]HoldOutcome {
+	if len(k.databaseOnly) == 0 {
+		return outcome
+	}
+	out := map[string]HoldOutcome{}
+	for _, m := range k.databaseOnly {
+		out[m] = HoldResume
+	}
+	for m, o := range outcome {
+		out[m] = o
+	}
+	return out
 }
 
 // finish runs the release with outcome and rest, then ends the restore's share of
@@ -45,7 +65,7 @@ func (k keptModuleData) finish(ctx context.Context, outcome map[string]HoldOutco
 	if k.release == nil {
 		return nil
 	}
-	return k.release(ctx, outcome, rest)
+	return k.release(ctx, k.outcomes(outcome), rest)
 }
 
 // modulesAfterFiles is a restore's hold once its module files are written: every
@@ -139,16 +159,34 @@ func (o *Operations) holdModules(ctx context.Context, id string) error {
 		unshare()
 		return fmt.Errorf("module data: %w", err)
 	}
-	release, err := md.HoldModules(WithHoldOwner(ctx, id), modules)
+	// A module with no data volume still writes to the database with its login, so
+	// it stops too, or it could write to the database the dump replaces.
+	running, err := md.RunningModules(ctx)
+	if err != nil {
+		unshare()
+		return fmt.Errorf("module data: %w", err)
+	}
+	withVolume := map[string]bool{}
+	for _, m := range modules {
+		withVolume[m] = true
+	}
+	var databaseOnly []string
+	for _, m := range running {
+		if !withVolume[m] {
+			databaseOnly = append(databaseOnly, m)
+		}
+	}
+	release, err := md.HoldModules(WithHoldOwner(ctx, id), append(append([]string(nil), modules...), databaseOnly...))
 	if err != nil {
 		unshare()
 		return fmt.Errorf("module data: %w", err)
 	}
 	k := keptModuleData{
-		cleanup:   func() {},
-		installed: installed,
-		unshare:   unshare,
-		release:   release,
+		cleanup:      func() {},
+		databaseOnly: databaseOnly,
+		installed:    installed,
+		unshare:      unshare,
+		release:      release,
 	}
 	o.jobsMu.Lock()
 	if o.moduleSpool == nil {
@@ -489,7 +527,7 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 		}
 	}
 	if kept.release != nil {
-		if err := kept.release(context.WithoutCancel(ctx), nil, HoldKeep); err != nil {
+		if err := kept.release(context.WithoutCancel(ctx), kept.outcomes(nil), HoldKeep); err != nil {
 			failed = true
 			lines = append(lines, "not marked stopped after the restore, though they stay stopped: "+Scrub(err.Error()))
 			slog.Error("restore: modules not marked stopped", "restore", rec.ID, "err", err)

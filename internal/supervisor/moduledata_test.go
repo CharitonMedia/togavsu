@@ -42,6 +42,23 @@ type dataRuntime struct {
 	shared int
 	// failList is what listing the module volumes returns.
 	failList error
+	// databaseOnly are running modules with no data volume.
+	databaseOnly []string
+	// resumed is what the release was told to start again.
+	resumed map[string]bool
+}
+
+func (r *dataRuntime) RunningModules(context.Context) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := append([]string(nil), r.databaseOnly...)
+	for m := range r.vols {
+		if r.versions == nil || r.versions[m] != "" {
+			out = append(out, m)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 func (r *dataRuntime) ShareModules() func() {
@@ -108,6 +125,9 @@ func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(con
 		if r.settled == nil {
 			r.settled = map[string]bool{}
 		}
+		if r.resumed == nil {
+			r.resumed = map[string]bool{}
+		}
 		for _, m := range modules {
 			out, ok := outcome[m]
 			if !ok {
@@ -123,6 +143,8 @@ func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(con
 				r.keptStopped[m] = true
 			case HoldSettled:
 				r.settled[m] = true
+			case HoldResume:
+				r.resumed[m] = true
 			}
 		}
 		if rest != HoldLeave {
