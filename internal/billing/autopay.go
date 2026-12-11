@@ -2360,6 +2360,12 @@ func (s *Service) autopayWallOK(ctx context.Context, user, matter domain.ID) boo
 // wall: no matter, no client and no link, only that something needs a look.
 const autopayWalledText = "An autopay charge at %s needs attention. The matter is walled, so this email doesn't name it. Please contact the firm."
 
+// autopayPayerGoneText tells staff why the payer got no autopay email. A payer who is no
+// longer a client party on the matter (autopayPayerStands, the check scheduling uses) has
+// lost portal access to it, so an autopay email to them names no invoice, amount, date or
+// portal link; they get none at all, and only staff are told.
+const autopayPayerGoneText = "The payer is no longer a client on this matter, so Togavsu sent them no email about it."
+
 func (s *Service) attorneyEmail(ctx context.Context, m domain.Matter) string {
 	if s.lawpay.Users == nil || m.ResponsibleAttorneyID.IsZero() {
 		return ""
@@ -2406,9 +2412,13 @@ func (s *Service) overLimitEmail(ctx context.Context, ap InvoiceAutopay, inv Inv
 		client = c.FullName
 	}
 	subject := "Invoice " + inv.Number + " is over the autopay limit"
-	if !s.autopayWallOK(ctx, ap.ClientUserID, m.ID) {
+	told := "The client got an email asking them to pay it another way."
+	switch {
+	case !s.autopayPayerStands(ap):
+		told = autopayPayerGoneText
+	case !s.autopayWallOK(ctx, ap.ClientUserID, m.ID):
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), "An autopay charge needs attention", fmt.Sprintf(autopayWalledText, firm))
-	} else {
+	default:
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
 			"Invoice %s from %s on %s has a balance of %s, which is over your autopay limit of %s per invoice. It won't be charged automatically. Please pay it from your client portal or contact the firm.%s",
 			inv.Number, firm, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), s.portalLine(ctx, inv.ID)))
@@ -2417,8 +2427,8 @@ func (s *Service) overLimitEmail(ctx context.Context, ap InvoiceAutopay, inv Inv
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
-		"Invoice %s on %s %s has a balance of %s, which is over the autopay limit of %s per invoice that %s set. Nothing was scheduled. The client got an email asking them to pay it another way.",
-		inv.Number, m.Number, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), client))
+		"Invoice %s on %s %s has a balance of %s, which is over the autopay limit of %s per invoice that %s set. Nothing was scheduled. %s",
+		inv.Number, m.Number, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), client, told))
 }
 
 func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoice, c AutopayCharge) {
@@ -2442,9 +2452,13 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 		clientRetry = "if it goes through, the firm holds the payment and applies it to the invoice, so your client portal can show the invoice open for a while after it went through. To avoid paying twice, contact the firm before you pay another way."
 		firmRetry = "a retry that goes through is recorded as a trust deposit on the matter and doesn't pay the invoice until you apply it."
 	}
-	if !s.autopayWallOK(ctx, ap.ClientUserID, m.ID) {
+	told := client + " got an email."
+	switch {
+	case !s.autopayPayerStands(ap):
+		told = autopayPayerGoneText
+	case !s.autopayWallOK(ctx, ap.ClientUserID, m.ID):
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), "An autopay charge needs attention", fmt.Sprintf(autopayWalledText, firm))
-	} else {
+	default:
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
 			"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open. %s may try the same charge again by itself over the next few days; %s%s",
 			dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, processor, clientRetry, s.portalLine(ctx, inv.ID)))
@@ -2453,8 +2467,8 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
-		"The autopay charge of %s for invoice %s on %s %s, set for %s, didn't go through. %s got an email. The invoice is still open. Togavsu won't ask for the charge again, but %s may retry it by itself, and %s",
-		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, client, processor, firmRetry))
+		"The autopay charge of %s for invoice %s on %s %s, set for %s, didn't go through. %s The invoice is still open. Togavsu won't ask for the charge again, but %s may retry it by itself, and %s",
+		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, told, processor, firmRetry))
 }
 
 // scheduleUnknownEmail asks the responsible attorney, within the wall, to check LawPay for

@@ -51,6 +51,8 @@ A client sees only their own autopay. Staff need payment access to the matter, a
 
 The over-limit and failed-charge emails follow the wall too. On a walled matter, someone outside the wall gets no matter name, client name, invoice link or amount. The client gets a short note to contact the firm, and a lead attorney outside the wall gets nothing.
 
+The over-limit and failed-charge emails go to the payer only while they are still a client party on the matter, the same check that decides whether an invoice may be scheduled on their autopay (step 6 under Flow). A payer that staff moved to another role, such as witness, has lost portal access to the matter, so a charge that was scheduled before the move and fails after it sends them nothing: no invoice number, amount, date or portal link, and no short note either. This holds with LawPay and with a payment module, walled matter or not. The lead attorney still gets the email, within the wall, and it says the payer is no longer a client on the matter and got no email.
+
 ## Screens
 
 - The core pay page (`/portal/pay`) shows the box, the limit and the words for a client.
