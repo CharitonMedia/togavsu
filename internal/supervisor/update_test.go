@@ -35,6 +35,7 @@ type scriptRuntime struct {
 	loseCreate   bool
 	failRemove   int
 	failInspect  int
+	savedLogs    map[string]string
 }
 
 func (r *scriptRuntime) add(step string) {
@@ -633,4 +634,11 @@ func TestParseCosignFlagsRefusesUnlistedFlags(t *testing.T) {
 	if _, err := LoadFrom(func(k string) string { return env[k] }); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("config accepted an unlisted cosign flag: %v", err)
 	}
+}
+
+func (r *scriptRuntime) SavedLog(id, _ string) (string, error) {
+	if logs, ok := r.savedLogs[id]; ok {
+		return logs, nil
+	}
+	return "", ErrNotFound
 }

@@ -196,7 +196,7 @@ type sqlMigrator struct {
 
 func (m sqlMigrator) Apply(context.Context, string) (bool, error) { return true, nil }
 
-func (m sqlMigrator) RunMigration(ctx context.Context, image, name string, _ func(phase, id string) error) (migrationStatus, error) {
+func (m sqlMigrator) RunMigration(ctx context.Context, image, name string, _ migrationStep) (migrationStatus, error) {
 	*m.order = append(*m.order, "migrate:"+image)
 	err := m.apply(ctx, strings.NewReader("ALTER TABLE core.synthetic_items ADD COLUMN phone text;"))
 	return migrationStatus{Known: true, Ran: err == nil, Applied: []int{3000}, Name: name}, err

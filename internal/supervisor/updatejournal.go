@@ -18,6 +18,9 @@ type updateIntent struct {
 	MigrationName string `json:"migration_name,omitempty"`
 	MigrationID   string `json:"migration_id,omitempty"`
 	MigrationRan  string `json:"migration_ran,omitempty"`
+	// MigrationImage is the release image the migrate one-shot runs, so a restart
+	// can undo what it reported in a saved log.
+	MigrationImage string `json:"migration_image,omitempty"`
 	// RevertName is the one-shot container that undoes the update's migrations.
 	RevertName string `json:"revert_name,omitempty"`
 	// RevertSettled means that undo ended in the supervisor that ran it and the

@@ -76,7 +76,8 @@ func TestCanceledMigrationCleanupFailureBlocksAdmission(t *testing.T) {
 	var st migrationStatus
 	go func() {
 		var runErr error
-		st, runErr = (DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL}}).RunMigration(ctx, testReleaseImage, "togavsu-migrate-once", func(phase, id string) error {
+		st, runErr = (DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL}}).RunMigration(ctx, testReleaseImage, "togavsu-migrate-once", func(phase string, st migrationStatus) error {
+			id := st.ID
 			rec := updateIntent{ID: "upd-1", Status: "running", Phase: phase, MigrationName: "togavsu-migrate-once", MigrationID: id}
 			return journal.Put(rec)
 		})
@@ -154,7 +155,8 @@ func TestLostCreateACKDoesNotCreateTwice(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	var phases []string
-	st, err := (DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL}}).RunMigration(context.Background(), testReleaseImage, "togavsu-migrate-lost", func(phase, id string) error {
+	st, err := (DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL}}).RunMigration(context.Background(), testReleaseImage, "togavsu-migrate-lost", func(phase string, st migrationStatus) error {
+		id := st.ID
 		phases = append(phases, phase+":"+id)
 		return nil
 	})
@@ -461,9 +463,9 @@ func (m *lostMigration) Apply(context.Context, string) (bool, error) {
 	return false, errors.New("lost create reply")
 }
 
-func (m *lostMigration) RunMigration(_ context.Context, _, name string, before func(phase, id string) error) (migrationStatus, error) {
+func (m *lostMigration) RunMigration(_ context.Context, _, name string, before migrationStep) (migrationStatus, error) {
 	if before != nil {
-		if err := before("migration_intended", ""); err != nil {
+		if err := before("migration_intended", migrationStatus{Name: name}); err != nil {
 			return migrationStatus{Name: name}, err
 		}
 	}

@@ -247,10 +247,15 @@ func MigrateSealedVersions(ctx context.Context, dsn, adminDSN string) ([]int, er
 // their down sections, newest first, in one transaction, as the application role with
 // the same ledger handoff MigrateSealed uses. Rows written after those migrations ran
 // stay. It returns db.ErrNotReversible, having changed nothing, when any of them has no
-// down section or isn't one of this release's migrations.
-func RevertSealed(ctx context.Context, dsn, adminDSN string, versions []int) error {
+// down section or isn't one of this release's migrations. committed, when set, runs
+// the moment the undo has committed, before the ledgers are sealed and checked, so
+// a later error can't make a finished undo look like a failed one.
+func RevertSealed(ctx context.Context, dsn, adminDSN string, versions []int, committed func()) error {
 	return withSealedAdmin(ctx, dsn, adminDSN, func(admin, plain *sql.DB, app string, ms []db.Migration) error {
 		rerr := db.RevertSealed(ctx, admin, app, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}, versions)
+		if rerr == nil && committed != nil {
+			committed()
+		}
 		if errors.Is(rerr, db.ErrNotSuperuser) || errors.Is(rerr, db.ErrNotReversible) {
 			return rerr
 		}

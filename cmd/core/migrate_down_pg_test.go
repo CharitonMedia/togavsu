@@ -125,9 +125,9 @@ func TestMigrateDownCommand(t *testing.T) {
 	}
 
 	// The first core migration has no down section: exit 3, and nothing is undone,
-	// including the newest one named with it.
+	// including the newest one named with it, and it says so with reverted=none.
 	before := coreObjects(t, admin)
-	if code, out, errs := down(strconv.Itoa(newest) + "," + strconv.Itoa(all[0])); code != 3 || outValue(out, "reverted") != "" || !strings.Contains(errs, "down section") {
+	if code, out, errs := down(strconv.Itoa(newest) + "," + strconv.Itoa(all[0])); code != 3 || outValue(out, "reverted") != "none" || !strings.Contains(errs, "down section") {
 		t.Fatalf("migrate-down with a one-way version: exit %d stdout %q stderr %q", code, out, errs)
 	}
 	if after := coreObjects(t, admin); !slices.Equal(before, after) {

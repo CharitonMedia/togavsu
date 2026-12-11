@@ -130,8 +130,13 @@ type migrationStatus struct {
 	CleanupPending bool
 }
 
+// migrationStep journals a step of the migrate one-shot before it is taken. Its
+// "migration_reported" step carries what core migrate reported, before the container
+// (and with it the log) is removed; an error there stops the update.
+type migrationStep func(phase string, st migrationStatus) error
+
 type migrationRunner interface {
-	RunMigration(ctx context.Context, image, name string, before func(phase, id string) error) (migrationStatus, error)
+	RunMigration(ctx context.Context, image, name string, before migrationStep) (migrationStatus, error)
 }
 
 func (u *Updater) now() time.Time {
@@ -221,13 +226,14 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			return UpdateResult{Status: "refused", Reason: "migration", From: current.Image, To: release.Image}, err
 		}
 	}
-	st, err := u.runMigration(ctx, opID, release.Image, current)
+	st, err := u.runMigration(ctx, opID, backupID, release.Image, current)
 	ran = st.Known && st.Ran
 	applied := st.Applied
-	if ran {
-		// Journal the committed versions now, so a supervisor that stops before the
-		// update settles still knows what to undo. Each later step replaces the
-		// reason, or drops the hold once the rollback ran or the update completed.
+	if ran && err == nil {
+		// Journal the committed versions now (a Docker migrator already did, before
+		// removing its container), so a supervisor that stops before the update
+		// settles still knows what to undo. Each later step replaces the reason, or
+		// drops the hold once the rollback ran or the update completed.
 		u.holdRollbackFor(opID, backupID, ran, applied, release.Image, "interrupted", false)
 	}
 	if st.CleanupPending || errors.Is(err, ErrMigrationUnknown) {
@@ -267,7 +273,11 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		if !ran {
 			u.notify(ctx, "Update stopped: database migration failed", "Togavsu stopped the update to "+release.Image+" because its database changes failed before any went in, so the database is as it was. The current version is still running; nothing else needs doing. Cause: "+Scrub(err.Error()))
 		}
-		rolled := u.abort(ctx, opID, backupID, ran, applied, nil, "migration", release.Image)
+		reason := "migration"
+		if errors.Is(err, ErrMigrationNotJournaled) {
+			reason = "journal"
+		}
+		rolled := u.abort(ctx, opID, backupID, ran, applied, nil, reason, release.Image)
 		if cerr := u.confirmMigrationGone(opID, st); cerr != nil {
 			_ = u.keepPending(opID, "migration", "migration_intended")
 		} else if rolled.Mode == "cleanup_unreconciled" {
@@ -354,12 +364,21 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			rec.NextID = next.ID
 			rec.NextName = next.Name
 		})
-		u.holdRollback(opID, backupID, ran, applied, release.Image, true)
+		served := mayHaveServed(switchErr)
+		u.holdRollback(opID, backupID, ran, applied, release.Image, served)
 		body := "Togavsu couldn't confirm where Caddy, its web server, sends requests. Caddy may still send them to the new core, so that container was left running. Togavsu checks again the next time the supervisor starts and before the next update."
-		if ran {
+		subject := "Update needs attention: web server may still use the new core"
+		switch {
+		case !served:
+			subject = "Update needs attention: web server settings unreadable"
+			body = "Togavsu couldn't read the settings of Caddy, its web server, so it never switched requests to the new version. The new core was left running until Togavsu confirms where Caddy sends requests. It checks again the next time the supervisor starts and before the next update."
+			if ran {
+				body += " Once it confirms the current version is serving, Togavsu undoes the new version's database changes and emails you the result."
+			}
+		case ran:
 			body += " Staff may have saved work through the new version, so Togavsu won't undo its database changes on its own. If the current version turns out to be the one serving, Togavsu emails you which backup to restore, and going back is your call."
 		}
-		u.notify(ctx, "Update needs attention: web server may still use the new core", body)
+		u.notify(ctx, subject, body)
 		return UpdateResult{Status: "refused", Reason: "proxy", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran, Rollback: "proxy_unreconciled"}, switchErr
 	}
 	routed, routeErr := u.finishSwitch(ctx, opID, current, next, upstream, switchErr)
@@ -533,6 +552,8 @@ func stopCause(reason string) string {
 		return "the web server kept sending requests to the current version"
 	case "interrupted":
 		return "the supervisor stopped before the update finished"
+	case "journal":
+		return "it couldn't record which database changes went in"
 	default:
 		return "a step of the update failed"
 	}
@@ -561,6 +582,10 @@ func (u *Updater) rollback(ctx context.Context, opID, backupID, image, reason st
 		revertErr = u.revert(ctx, opID, image, applied)
 		if revertErr == nil {
 			u.notify(ctx, "Update undone: database changes reversed", cause+" It undid the update's database changes. Every record staff saved is still there, including anything saved during the update. The current version kept running the whole time, so nothing else needs doing.")
+			return rollbackOutcome{Mode: "migrations_reversed"}
+		}
+		if errors.Is(revertErr, ErrRevertAfterCommit) {
+			u.notify(ctx, "Update undone: database changes reversed", cause+" It undid the update's database changes. Every record staff saved is still there, including anything saved during the update. The current version kept running the whole time. The undo finished, but the check that ran right after it reported an error ("+Scrub(revertErr.Error())+"); the saved migrate log in the supervisor's log folder has the details.")
 			return rollbackOutcome{Mode: "migrations_reversed"}
 		}
 	}
@@ -615,7 +640,7 @@ func (u *Updater) revert(ctx context.Context, opID, image string, applied []int)
 	// When the one-shot container may still be there, its name stays in the journal
 	// so Recover removes it. The undo itself is settled here and emailed by rollback.
 	left := errors.Is(err, ErrMigrationUnknown) || errors.Is(err, ErrRevertCleanup)
-	undone := err == nil || (errors.Is(err, ErrRevertCleanup) && !revertDidNotCommit(err))
+	undone := err == nil || ((errors.Is(err, ErrRevertCleanup) || errors.Is(err, ErrRevertAfterCommit)) && !revertDidNotCommit(err))
 	_ = u.note(opID, func(rec *updateIntent) {
 		if left {
 			rec.RevertSettled = true
@@ -627,7 +652,11 @@ func (u *Updater) revert(ctx context.Context, opID, image string, applied []int)
 		}
 	})
 	if undone {
-		// The undo committed; at most removing its finished container failed.
+		// The undo committed; at most a check after it, or removing its finished
+		// container, failed. Only the first is worth the admin's attention.
+		if errors.Is(err, ErrRevertAfterCommit) {
+			return err
+		}
 		return nil
 	}
 	return err
@@ -792,7 +821,7 @@ func (u *Updater) note(id string, mutate func(*updateIntent)) error {
 	return u.Journal.Put(rec)
 }
 
-func (u *Updater) runMigration(ctx context.Context, opID, image string, current ContainerInfo) (migrationStatus, error) {
+func (u *Updater) runMigration(ctx context.Context, opID, backupID, image string, current ContainerInfo) (migrationStatus, error) {
 	name, err := nextMigrateName(u.now())
 	if err != nil {
 		return migrationStatus{}, err
@@ -801,18 +830,30 @@ func (u *Updater) runMigration(ctx context.Context, opID, image string, current 
 		rec.Status = "running"
 		rec.Phase = "migration_intended"
 		rec.MigrationName = name
+		rec.MigrationImage = image
 		rec.CurrentID = current.ID
 		rec.CurrentName = current.Name
 	}); err != nil {
 		return migrationStatus{}, err
 	}
 	if runner, ok := u.Migrator.(migrationRunner); ok {
-		return runner.RunMigration(ctx, image, name, func(phase, id string) error {
+		return runner.RunMigration(ctx, image, name, func(phase string, st migrationStatus) error {
+			id := st.ID
 			return u.note(opID, func(rec *updateIntent) {
 				rec.Phase = phase
 				rec.MigrationName = name
 				if id != "" {
 					rec.MigrationID = id
+				}
+				if phase == "migration_reported" && st.Ran {
+					// The committed versions go in the journal before the container
+					// that reported them is removed, so a restart still knows them.
+					rec.RollbackPending = true
+					rec.RollbackApplied = append([]int(nil), st.Applied...)
+					rec.RollbackReason = "interrupted"
+					rec.RollbackImage = image
+					rec.RollbackMayHaveServed = false
+					rec.BackupID = backupID
 				}
 			})
 		})
@@ -1136,12 +1177,12 @@ func (u *Updater) Recover(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if item.RollbackPending {
-			// reconcileUpdate has already emailed about an undo it found cut short.
-			told := item.RevertName != "" && !item.RevertSettled
-			if err := u.finishPendingRollback(ctx, item.ID, told); err != nil {
-				errs = append(errs, err)
-			}
+		// reconcileUpdate may have found the rollback in a saved migrate log, so the
+		// journal, not the item read before it, says whether one is held.
+		// reconcileUpdate has already emailed about an undo it found cut short.
+		told := item.RevertName != "" && !item.RevertSettled
+		if err := u.finishPendingRollback(ctx, item.ID, told); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
@@ -1204,6 +1245,42 @@ func (u *Updater) finishPendingRollback(ctx context.Context, opID string, told b
 	return out.Err
 }
 
+// savedLogReader reads the newest log the supervisor saved for a container.
+type savedLogReader interface {
+	SavedLog(id, label string) (string, error)
+}
+
+// recoverMigrationReport reads what core migrate reported from its saved log, for an
+// update whose supervisor stopped before journaling that report. Committed
+// migrations are held for Recover to undo; an unknown outcome is emailed to the admin
+// with the backup to restore. A run that changed nothing needs neither.
+func (u *Updater) recoverMigrationReport(ctx context.Context, item *updateIntent, id string) {
+	logs := ""
+	if r, ok := u.Runtime.(savedLogReader); ok {
+		logs, _ = r.SavedLog(id, logLabelMigrate)
+	}
+	switch {
+	case strings.Contains(logs, "migrated=false"):
+		item.MigrationRan = "false"
+		return
+	case strings.Contains(logs, "migrated=true") && len(appliedVersions(logs)) > 0 && item.MigrationImage != "":
+		item.MigrationRan = "true"
+		item.RollbackPending = true
+		item.RollbackApplied = appliedVersions(logs)
+		item.RollbackReason = "interrupted"
+		item.RollbackImage = item.MigrationImage
+		item.RollbackMayHaveServed = false
+		return
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateCleanupTimeout)
+	defer cancel()
+	body := "The supervisor stopped while an update's database changes were running, and Togavsu can't tell which of them went in. The current version is running, and Togavsu leaves the database as it is."
+	if item.BackupID != "" {
+		body += " If staff see errors, restore backup " + item.BackupID + ", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them."
+	}
+	u.notify(cctx, "Update needs attention: database changes may have gone in", body)
+}
+
 func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error {
 	if item.RevertName != "" {
 		// The undo's one-shot container is still recorded. When RevertSettled is set,
@@ -1225,7 +1302,7 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 			u.notify(ctx, "Update needs attention: undoing it was interrupted", "Togavsu stopped while it was undoing a failed update's database changes. That undo either finished or changed nothing, but Togavsu can't tell which. The current version is running. If staff see errors, restore backup "+item.BackupID+", taken just before the update, in Backups.")
 		}
 	}
-	if item.Cleanup == "migration" || item.Phase == "migration_unknown" || item.Phase == "migration_starting" || item.Phase == "migration_created" || item.Phase == "migration_intended" {
+	if item.Cleanup == "migration" || item.Phase == "migration_unknown" || item.Phase == "migration_reported" || item.Phase == "migration_starting" || item.Phase == "migration_created" || item.Phase == "migration_intended" {
 		id := item.MigrationID
 		if id == "" {
 			id = item.MigrationName
@@ -1246,10 +1323,16 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 		}
 		item.Cleanup = ""
 		if item.NextID == "" && item.NextName == "" {
+			started := item.Phase == "migration_starting"
 			item.Status = "failed"
 			item.Phase = "failed"
 			item.MigrationRan = "unknown"
 			item.Finished = u.now().UTC()
+			if started && !item.RollbackPending {
+				// The supervisor stopped after core migrate started and before its
+				// report went in the journal. The saved migrate log still has it.
+				u.recoverMigrationReport(ctx, &item, id)
+			}
 			return u.Journal.Put(item)
 		}
 	}

@@ -36,6 +36,12 @@ var (
 	// ErrRevertCleanup means migrate-down's one-shot container couldn't be removed,
 	// whatever the undo did. On its own it means the undo committed and stands.
 	ErrRevertCleanup = errors.New("migrate-down container not removed")
+	// ErrRevertAfterCommit means migrate-down reported its undo committed and then
+	// exited with an error (the ledger check after it, say). The undo stands.
+	ErrRevertAfterCommit = errors.New("migrate-down failed after its undo committed")
+	// ErrMigrationNotJournaled means core migrate's report couldn't be written to the
+	// update journal. The update stops and undoes the changes while it still has them.
+	ErrMigrationNotJournaled = errors.New("migration result not written to the update journal")
 	// ErrRevertFailed means migrate-down didn't start or exited with an error, so
 	// nothing was undone.
 	ErrRevertFailed      = errors.New("migrate-down failed")

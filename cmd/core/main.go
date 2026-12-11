@@ -13,7 +13,9 @@
 //	core migrate-down <v1,v2,...>
 //	                  undo those core migrations with their down sections in one
 //	                  transaction (core.RevertSealed); exit 3, having changed nothing, when
-//	                  one has no down section. The supervisor runs it to undo an update.
+//	                  one has no down section. It prints reverted=<versions> as soon as the
+//	                  undo commits and reverted=none when it surely changed nothing. The
+//	                  supervisor runs it to undo an update.
 //	core setup-link   print the first-run URL with its current code; refuse a finished install
 //	core setup-code   replace the first-run code and print it; refuse a finished install
 //	core healthcheck  exit 0 when this container's /api/v1/health answers 200 (image HEALTHCHECK)
@@ -117,15 +119,25 @@ func migrateDown(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		fmt.Fprintln(stderr, err.Error())
 		return 2
 	}
-	if err := core.RevertSealed(ctx, cfg.DatabaseURL, bootstrap.AdminDatabaseURL(), versions); err != nil {
-		fmt.Fprintln(stderr, "core: migrate-down:", err.Error())
-		if errors.Is(err, db.ErrNotReversible) {
-			return 3
-		}
-		return 1
+	// reverted=<versions> goes out the moment the undo commits, and reverted=none
+	// when it surely changed nothing. The supervisor reads a run with neither line
+	// (killed, or a COMMIT that errored) as an unknown outcome.
+	committed := false
+	err = core.RevertSealed(ctx, cfg.DatabaseURL, bootstrap.AdminDatabaseURL(), versions, func() {
+		committed = true
+		fmt.Fprintf(stdout, "reverted=%s\n", joinVersions(versions))
+	})
+	if err == nil {
+		return 0
 	}
-	fmt.Fprintf(stdout, "reverted=%s\n", joinVersions(versions))
-	return 0
+	fmt.Fprintln(stderr, "core: migrate-down:", err.Error())
+	if !committed && !errors.Is(err, db.ErrCommitUnknown) {
+		fmt.Fprintln(stdout, "reverted=none")
+	}
+	if errors.Is(err, db.ErrNotReversible) {
+		return 3
+	}
+	return 1
 }
 
 func joinVersions(versions []int) string {

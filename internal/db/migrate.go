@@ -191,6 +191,10 @@ func ApplyVersionsConn(ctx context.Context, conn *sql.Conn, spec ApplySpec) ([]i
 	})
 }
 
+// ErrCommitUnknown is a one-transaction run whose COMMIT returned an error: the
+// changes may or may not have gone in.
+var ErrCommitUnknown = errors.New("db: commit outcome unknown")
+
 // RevertConn undoes versions with their down sections, newest first, in one
 // transaction, and removes their schema_migrations rows. Before anything runs it checks
 // that each version is one of spec.Migrations and has a down section; otherwise it
@@ -362,7 +366,8 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 			return errors.Join(runErr, state.end(dc, false))
 		}
 		if err := state.end(dc, true); err != nil {
-			return err
+			// The COMMIT may have reached the server before the error.
+			return fmt.Errorf("%w: %w", ErrCommitUnknown, err)
 		}
 		versions = done
 		return nil

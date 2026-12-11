@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -748,7 +749,7 @@ func (m DockerMigrator) Apply(ctx context.Context, image string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	st, err := m.RunMigration(ctx, image, name, func(string, string) error { return nil })
+	st, err := m.RunMigration(ctx, image, name, func(string, migrationStatus) error { return nil })
 	if !st.Known {
 		if err == nil {
 			err = ErrMigrationUnknown
@@ -758,14 +759,14 @@ func (m DockerMigrator) Apply(ctx context.Context, image string) (bool, error) {
 	return st.Ran, err
 }
 
-func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, before func(phase, id string) error) (migrationStatus, error) {
+func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, before migrationStep) (migrationStatus, error) {
 	if m.Docker == nil || m.Docker.Client == nil {
 		return migrationStatus{Name: name}, ErrMigratorUnconfigured
 	}
 	if before == nil {
-		before = func(string, string) error { return nil }
+		before = func(string, migrationStatus) error { return nil }
 	}
-	if err := before("migration_intended", ""); err != nil {
+	if err := before("migration_intended", migrationStatus{Name: name}); err != nil {
 		return migrationStatus{Name: name}, err
 	}
 	if err := m.Docker.Pull(ctx, image); err != nil {
@@ -779,11 +780,11 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 		}
 		return migrationStatus{Name: name}, errors.Join(err, cerr)
 	}
-	if err := before("migration_created", id); err != nil {
+	if err := before("migration_created", migrationStatus{Name: name, ID: id}); err != nil {
 		pending, cerr := m.finishMigrationContainer(id)
 		return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(err, cerr)
 	}
-	if err := before("migration_starting", id); err != nil {
+	if err := before("migration_starting", migrationStatus{Name: name, ID: id}); err != nil {
 		pending, cerr := m.finishMigrationContainer(id)
 		return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(err, cerr)
 	}
@@ -802,22 +803,33 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 		return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, err), cerr)
 	}
 	logs, err := m.logs(ctx, id)
-	pending, cerr := m.finishMigrationContainer(id)
-	st := migrationStatus{Name: name, ID: id, CleanupPending: pending}
-	if err != nil {
-		return st, errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, err), cerr)
-	}
+	st := migrationStatus{Name: name, ID: id}
 	// core migrate prints migrated= once its database work is over, also when it
 	// fails. Without that line the process stopped partway (it was killed, or the
 	// container died), and some migrations may have committed: the outcome is
 	// unknown. Exit 2 is the exception: the image refused to start before touching
 	// the database (missing admin URL or bad configuration).
-	if !strings.Contains(logs, "migrated=") && waited.StatusCode != 2 {
+	known := err == nil && (strings.Contains(logs, "migrated=") || waited.StatusCode == 2)
+	var reportErr error
+	if known {
+		st.Known = true
+		st.Ran = strings.Contains(logs, "migrated=true")
+		st.Applied = appliedVersions(logs)
+		// The report goes in the journal before the container that holds it is
+		// removed.
+		reportErr = before("migration_reported", st)
+	}
+	pending, cerr := m.finishMigrationContainer(id)
+	st.CleanupPending = pending
+	if err != nil {
+		return st, errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, err), cerr)
+	}
+	if !known {
 		return st, errors.Join(fmt.Errorf("%w: migrate exited %d without reporting its migrations", ErrMigrationUnknown, waited.StatusCode), cerr)
 	}
-	st.Known = true
-	st.Ran = strings.Contains(logs, "migrated=true")
-	st.Applied = appliedVersions(logs)
+	if reportErr != nil {
+		return st, errors.Join(fmt.Errorf("%w: %v", ErrMigrationNotJournaled, reportErr), cerr)
+	}
 	if cerr != nil {
 		return st, cerr
 	}
@@ -890,18 +902,46 @@ func (m DockerMigrator) Revert(ctx context.Context, image, name string, versions
 		}
 	}
 	code, werr := m.Docker.waitExit(ctx, id)
+	var logs string
+	if werr == nil {
+		logs, werr = m.logs(ctx, id)
+	}
 	_, cerr := m.finishMigrationContainer(id)
-	switch {
-	case werr != nil:
+	if werr != nil {
 		return errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, werr), left(cerr))
+	}
+	// core migrate-down prints reverted=<versions> the moment its undo commits and
+	// reverted=none when it surely changed nothing. Only those, exit 3 (no down
+	// section) and exit 2 (refused before touching the database) are definite.
+	switch reverted := revertedValue(logs); {
+	case reverted != "" && reverted != "none":
+		// The undo committed. A later error, or a cleanup failure, must not send the
+		// update on to restoring the backup and losing later writes.
+		if code != 0 {
+			return errors.Join(fmt.Errorf("%w: exited %d", ErrRevertAfterCommit, code), left(cerr))
+		}
+		return left(cerr)
 	case code == exitNotReversible:
 		return errors.Join(ErrMigrationNotReversible, left(cerr))
-	case code != 0:
+	case code == 2 || (reverted == "none" && code != 0):
 		return errors.Join(fmt.Errorf("%w: exited %d", ErrRevertFailed, code), left(cerr))
+	default:
+		return errors.Join(fmt.Errorf("%w: migrate-down exited %d without reporting whether its undo committed", ErrMigrationUnknown, code), left(cerr))
 	}
-	// The undo committed. A cleanup failure alone must not send the update on to
-	// restoring the backup and losing later writes.
-	return left(cerr)
+}
+
+// revertedValue reads the reverted= line core migrate-down prints: the versions it
+// undid, "none", or "" when there is no such line.
+func revertedValue(logs string) string {
+	value := ""
+	for _, line := range strings.Split(logs, "\n") {
+		for _, field := range strings.Fields(line) {
+			if v, ok := strings.CutPrefix(field, "reverted="); ok && v != "" {
+				value = v
+			}
+		}
+	}
+	return value
 }
 
 // exitNotReversible is core migrate-down's exit status when a migration has no down
@@ -1102,6 +1142,30 @@ func (d *DockerRuntime) writeLogFile(ctx context.Context, id, label string) (str
 		return "", errors.Join(err, os.Remove(path))
 	}
 	return path, nil
+}
+
+// SavedLog returns the newest log SaveLogs kept for container id under label.
+func (d *DockerRuntime) SavedLog(id, label string) (string, error) {
+	if strings.TrimSpace(d.LogDir) == "" || id == "" {
+		return "", ErrNotFound
+	}
+	short := id
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	files, err := filepath.Glob(filepath.Join(d.LogDir, logFileLabel(label)+"-*-"+logFileLabel(short)+".log"))
+	if err != nil {
+		return "", err
+	}
+	if len(files) == 0 {
+		return "", ErrNotFound
+	}
+	sort.Strings(files)
+	raw, err := os.ReadFile(files[len(files)-1])
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
 }
 
 // logFileLabel keeps a container name safe as part of a file name.
