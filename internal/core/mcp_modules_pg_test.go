@@ -222,7 +222,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if req, _ := json.Marshal(listQuery["required"]); string(req) != `["folder"]` {
 		t.Fatalf("listNotes required query: %s", req)
 	}
-	if req, _ := json.Marshal(schemas["matter-clock__listNotes"]["required"]); string(req) != `["query"]` {
+	if req, _ := json.Marshal(schemas["matter-clock__listNotes"]["required"]); string(req) != `["query","tool_revision"]` {
 		t.Fatalf("listNotes required arguments: %s", req)
 	}
 	body := props("matter-clock__createNote")["body"].(map[string]any)
@@ -266,21 +266,33 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if props("matter-clock__createNote")["idempotency_key"] == nil || props("matter-clock__listNotes")["idempotency_key"] != nil {
 		t.Fatal("idempotency_key should be offered only where the operation takes one")
 	}
-	if req, _ := json.Marshal(schemas["matter-clock__createNote"]["required"]); string(req) != `["body"]` {
+	if req, _ := json.Marshal(schemas["matter-clock__createNote"]["required"]); string(req) != `["body","tool_revision"]` {
 		t.Fatalf("createNote required arguments: %s", req)
 	}
-	if r := mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"limit": 5}}); !strings.Contains(r.body, "missing query argument folder") {
+	if r := modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"limit": 5}}); !strings.Contains(r.body, "missing query argument folder") {
 		t.Fatalf("listNotes without its required folder: %s", r.body)
 	}
-	if r := mcpCall(x.staff, "matter-clock__createNote", nil); !strings.Contains(r.body, "missing body") {
+	if r := modCall(x.app, x.staff, "matter-clock__createNote", nil); !strings.Contains(r.body, "missing body") {
 		t.Fatalf("createNote without its required body: %s", r.body)
 	}
-	if req, _ := json.Marshal(schemas["matter-clock__pinNote"]["required"]); string(req) != `["path"]` {
+	// A call sends back the tool_revision its list gave, so it is bound to the tool
+	// as listed.
+	rev, _ := props("matter-clock__createNote")["tool_revision"].(map[string]any)
+	if rev["const"] == nil || rev["const"] != toolRevision(x.app, "matter-clock__createNote") {
+		t.Fatalf("createNote tool_revision: %v", rev)
+	}
+	if r := mcpCall(x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "x"}}); !strings.Contains(r.body, "missing tool_revision") {
+		t.Fatalf("createNote without tool_revision: %s", r.body)
+	}
+	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", map[string]any{"tool_revision": "0", "body": map[string]any{"text": "x"}})); !isErr || out["code"] != "module_updated" {
+		t.Fatalf("createNote with another tool_revision: %v", out)
+	}
+	if req, _ := json.Marshal(schemas["matter-clock__pinNote"]["required"]); string(req) != `["path","tool_revision"]` {
 		t.Fatalf("pinNote required arguments: %s", req)
 	}
 
 	// A read runs as the viewer.
-	isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox", "limit": 5}}))
+	isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox", "limit": 5}}))
 	if isErr || out["viewer"] != x.staffID {
 		t.Fatalf("listNotes: %v %v", isErr, out)
 	}
@@ -288,7 +300,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		t.Fatalf("listNotes reached the module as %+v", c)
 	}
 	// Arrays and objects go the way the document's style and explode say.
-	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{
 		"folder": "inbox", "tag": []any{"court", "billing"}, "ids": []any{"a", "b"}, "filter": map[string]any{"color": "red", "size": 2}}})); isErr {
 		t.Fatalf("listNotes with arrays: %v", out)
 	}
@@ -297,7 +309,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	// A number too big for a float64 reaches the module, and comes back, digit for digit.
 	r := x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 9, "method": "tools/call",
-		"params": map[string]any{"name": "matter-clock__listNotes", "arguments": json.RawMessage(`{"query":{"folder":"inbox","limit":9007199254740993,"filter":{"id":9007199254740995}}}`)}})
+		"params": map[string]any{"name": "matter-clock__listNotes", "arguments": json.RawMessage(`{"tool_revision":"` + toolRevision(x.app, "matter-clock__listNotes") + `","query":{"folder":"inbox","limit":9007199254740993,"filter":{"id":9007199254740995}}}`)}})
 	if c := last(); c.query != "filter=id%2C9007199254740995&folder=inbox&limit=9007199254740993" && c.query != "filter%5Bid%5D=9007199254740995&folder=inbox&limit=9007199254740993" {
 		t.Fatalf("big numbers reached the module as %q", c.query)
 	}
@@ -316,27 +328,34 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	lists.Wait()
 
 	// A JSON write and a form write reach the module with their bodies.
-	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "call the clerk"}})); isErr {
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "call the clerk"}})); isErr {
 		t.Fatalf("createNote: %v", out)
 	}
 	if c := last(); c.method != "POST" || c.ctype != "application/json" || c.body != `{"text":"call the clerk"}` {
 		t.Fatalf("createNote reached the module as %+v", c)
 	}
+	// A JSON body of null is sent as null, not dropped.
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__createNote", map[string]any{"body": nil})); isErr {
+		t.Fatalf("createNote with a null body: %v", out)
+	}
+	if c := last(); c.ctype != "application/json" || c.body != "null" {
+		t.Fatalf("a null body reached the module as %+v", c)
+	}
 	// An idempotency key goes to the module, so a repeated write is done once.
-	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "file it"}, "idempotency_key": "note-7"})); isErr {
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "file it"}, "idempotency_key": "note-7"})); isErr {
 		t.Fatalf("createNote with a key: %v", out)
 	}
 	if c := last(); c.idem != "note-7" {
 		t.Fatalf("the module saw Idempotency-Key %q", c.idem)
 	}
-	if r := mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"idempotency_key": "k"}); !strings.Contains(r.body, "idempotency_key is not allowed") {
+	if r := modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"idempotency_key": "k"}); !strings.Contains(r.body, "idempotency_key is not allowed") {
 		t.Fatalf("idempotency_key on an operation that takes none: %s", r.body)
 	}
 	// The /mcp request's own Idempotency-Key header reaches only an operation that
 	// takes a key.
 	call := func(name string, args map[string]any) resp {
 		return x.staff.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-			"params": map[string]any{"name": name, "arguments": args}}, "Idempotency-Key", "header-key")
+			"params": map[string]any{"name": name, "arguments": withRevision(x.app, name, args)}}, "Idempotency-Key", "header-key")
 	}
 	if isErr, out := moduleToolOut(t, call("matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox"}})); isErr {
 		t.Fatalf("listNotes with a header key: %v", out)
@@ -361,7 +380,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	for _, flag := range []*atomic.Bool{&stallCall, &stallCallBody} {
 		flag.Store(true)
 		start := time.Now()
-		isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "slow"}}))
+		isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "slow"}}))
 		flag.Store(false)
 		if !isErr || out["code"] != "module_answer_cut_off" || out["outcome"] != "unknown" {
 			t.Fatalf("a call past the firm's limit: %v %v", isErr, out)
@@ -373,7 +392,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	// A module that hangs up after taking the request, before any answer, may have
 	// done the work too.
 	dropCall.Store(true)
-	isErr, out = moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "dropped"}}))
+	isErr, out = moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "dropped"}}))
 	dropCall.Store(false)
 	if !isErr || out["code"] != "module_answer_cut_off" || out["outcome"] != "unknown" {
 		t.Fatalf("a module that hangs up before answering: %v %v", isErr, out)
@@ -381,16 +400,16 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if _, err := x.app.Settings.Set(ctx, "modules.tool_call_limit", "false", x.adminP()); err != nil {
 		t.Fatal(err)
 	}
-	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", inbox)); isErr {
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__listNotes", inbox)); isErr {
 		t.Fatalf("listNotes after the limit: %v", out)
 	}
 	// A write whose answer is too big may still have done its work; a read's may not.
 	hugeCall.Store(true)
-	isErr, out = moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "huge"}}))
+	isErr, out = moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "huge"}}))
 	if !isErr || out["code"] != "response_too_large" || out["outcome"] != "unknown" {
 		t.Fatalf("a write with an oversized answer: %v %v", isErr, out)
 	}
-	isErr, out = moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", inbox))
+	isErr, out = moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__listNotes", inbox))
 	hugeCall.Store(false)
 	if !isErr || out["code"] != "response_too_large" || out["outcome"] != nil {
 		t.Fatalf("a read with an oversized answer: %v %v", isErr, out)
@@ -398,7 +417,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	// A path argument that would change the route stops before the module.
 	before := count()
 	for _, bad := range []string{"a/b", "a%2Fb", "..", `a\b`} {
-		if r := mcpCall(x.staff, "matter-clock__pinNote", map[string]any{"path": map[string]any{"id": bad}}); bad != "a%2Fb" && !strings.Contains(r.body, "can't hold a slash") {
+		if r := modCall(x.app, x.staff, "matter-clock__pinNote", map[string]any{"path": map[string]any{"id": bad}}); bad != "a%2Fb" && !strings.Contains(r.body, "can't hold a slash") {
 			t.Fatalf("path argument %q: %s", bad, r.body)
 		}
 	}
@@ -406,7 +425,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		t.Fatalf("path arguments reached the module as %+v (%d calls)", c, count()-before)
 	}
 	pin := x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 10, "method": "tools/call",
-		"params": map[string]any{"name": "matter-clock__pinNote", "arguments": json.RawMessage(`{"path":{"id":"n 1"},"body":{"pinned":true,"rank":9007199254740993}}`)}})
+		"params": map[string]any{"name": "matter-clock__pinNote", "arguments": json.RawMessage(`{"tool_revision":"` + toolRevision(x.app, "matter-clock__pinNote") + `","path":{"id":"n 1"},"body":{"pinned":true,"rank":9007199254740993}}`)}})
 	if isErr, out := moduleToolOut(t, pin); isErr {
 		t.Fatalf("pinNote: %v", out)
 	}
@@ -421,14 +440,14 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
 		t.Fatal(err)
 	}
-	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"matter_id": open, "query": map[string]any{"folder": "inbox"}})); isErr {
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"matter_id": open, "query": map[string]any{"folder": "inbox"}})); isErr {
 		t.Fatalf("listNotes on an open matter: %v", out)
 	}
 	if c := last(); c.matter != open {
 		t.Fatalf("module saw matter %v, want %s", c.matter, open)
 	}
 	before = count()
-	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"matter_id": walled, "query": map[string]any{"folder": "inbox"}})); !isErr || out["code"] != "not_found" {
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"matter_id": walled, "query": map[string]any{"folder": "inbox"}})); !isErr || out["code"] != "not_found" {
 		t.Fatalf("walled matter over MCP: %v %v", isErr, out)
 	}
 	if count() != before {
@@ -439,7 +458,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	reader := newClient(t, x.srv.URL)
 	reader.bearer = str(t, x.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "module bot", "scopes": []string{"modules:read"}}).json, "secret")
 	adminID := str(t, x.admin.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
-	if isErr, out := moduleToolOut(t, mcpCall(reader, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox"}})); isErr || out["viewer"] != adminID {
+	if isErr, out := moduleToolOut(t, modCall(x.app, reader, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox"}})); isErr || out["viewer"] != adminID {
 		t.Fatalf("bearer with modules:read: %v %v", isErr, out)
 	}
 	narrow := newClient(t, x.srv.URL)
@@ -447,8 +466,8 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	// A caller who can't run module tools can't tell an installed module's tool
 	// from a made-up name.
 	before = count()
-	known := mcpCall(narrow, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox"}})
-	unknown := mcpCall(narrow, "matter-clock__noSuchTool", map[string]any{"query": map[string]any{"folder": "inbox"}})
+	known := modCall(x.app, narrow, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox"}})
+	unknown := modCall(x.app, narrow, "matter-clock__noSuchTool", map[string]any{"query": map[string]any{"folder": "inbox"}})
 	if !strings.Contains(known.body, `"unknown tool"`) || known.body != unknown.body {
 		t.Fatalf("bearer without modules:read: %s / %s", known.body, unknown.body)
 	}
@@ -471,7 +490,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if strings.Contains(listOf(moduleBot), "matter-clock__") {
 		t.Fatal("a module's own token sees module tools")
 	}
-	if r := mcpCall(moduleBot, "matter-clock__listNotes", inbox); !strings.Contains(r.body, `"unknown tool"`) {
+	if r := modCall(x.app, moduleBot, "matter-clock__listNotes", inbox); !strings.Contains(r.body, `"unknown tool"`) {
 		t.Fatalf("a module's own token called a module tool: %s", r.body)
 	}
 
@@ -481,10 +500,10 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	x.app.modTools.byModule = nil
 	x.app.modTools.mu.Unlock()
 	x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", inbox)); isErr {
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__listNotes", inbox)); isErr {
 		t.Fatalf("staff call: %v", out)
 	}
-	if isErr, out := moduleToolOut(t, mcpCall(reader, "matter-clock__listNotes", inbox)); isErr {
+	if isErr, out := moduleToolOut(t, modCall(x.app, reader, "matter-clock__listNotes", inbox)); isErr {
 		t.Fatalf("token call: %v", out)
 	}
 	if got := signIn.Load().(string); got != "" {
@@ -496,10 +515,10 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/security.api_rate_per_minute", map[string]any{"value": 2})
 	thrifty := newClient(t, x.srv.URL)
 	thrifty.bearer = str(t, x.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "rate bot", "scopes": []string{"modules:read"}}).json, "secret")
-	if isErr, out := moduleToolOut(t, mcpCall(thrifty, "matter-clock__listNotes", inbox)); isErr {
+	if isErr, out := moduleToolOut(t, modCall(x.app, thrifty, "matter-clock__listNotes", inbox)); isErr {
 		t.Fatalf("first module call under a limit of two a minute: %v", out)
 	}
-	if isErr, out := moduleToolOut(t, mcpCall(thrifty, "matter-clock__listNotes", inbox)); isErr {
+	if isErr, out := moduleToolOut(t, modCall(x.app, thrifty, "matter-clock__listNotes", inbox)); isErr {
 		t.Fatalf("second module call under a limit of two a minute: %v", out)
 	}
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/security.api_rate_per_minute", map[string]any{"value": 600})
@@ -524,7 +543,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	// A call that has to read the stalled module's document gives up the same way.
 	start = time.Now()
-	if r := mcpCall(x.staff, "matter-clock__listNotes", nil); !strings.Contains(r.body, "unknown tool") {
+	if r := modCall(x.app, x.staff, "matter-clock__listNotes", nil); !strings.Contains(r.body, "unknown tool") {
 		t.Fatalf("call on a stalled module: %s", r.body)
 	}
 	if took := time.Since(start); took > 10*time.Second {
@@ -550,12 +569,42 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if strings.Contains(list.body, "matter-clock__") {
 		t.Fatal("a disabled module's tools are still listed")
 	}
-	if r := mcpCall(x.staff, "matter-clock__listNotes", nil); !strings.Contains(r.body, "unknown tool") {
+	if r := modCall(x.app, x.staff, "matter-clock__listNotes", nil); !strings.Contains(r.body, "unknown tool") {
 		t.Fatalf("disabled module tool: %s", r.body)
 	}
 }
 
 // moduleToolOut is a tools/call result: isError and structuredContent.
+// toolRevision is the tool_revision tools/list gives the named module tool.
+func toolRevision(a *App, name string) string {
+	tool, _, ok := a.findModuleTool(context.Background(), name)
+	if !ok {
+		return ""
+	}
+	return tool.Revision
+}
+
+// withRevision adds the tool's tool_revision to args when they have none.
+func withRevision(a *App, name string, args map[string]any) map[string]any {
+	if _, has := args["tool_revision"]; has {
+		return args
+	}
+	rev := toolRevision(a, name)
+	if rev == "" {
+		return args
+	}
+	with := map[string]any{"tool_revision": rev}
+	for k, v := range args {
+		with[k] = v
+	}
+	return with
+}
+
+// modCall is mcpCall for a module tool, sent with the tool_revision of its list.
+func modCall(a *App, c *client, name string, args map[string]any) resp {
+	return mcpCall(c, name, withRevision(a, name, args))
+}
+
 func moduleToolOut(t *testing.T, call resp) (bool, map[string]any) {
 	t.Helper()
 	result, ok := call.json["result"].(map[string]any)
@@ -638,6 +687,8 @@ func TestModuleToolsFollowTheDeployedContainer(t *testing.T) {
 			close(building)
 			<-proceed
 			spec = strings.Replace(spec, `"pinNote"`, `"pinNoteAgain"`, 1)
+			// createNote keeps its name but takes a different body.
+			spec = strings.Replace(spec, `"required": ["text"]`, `"required": ["text", "tags"]`, 1)
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -651,6 +702,7 @@ func TestModuleToolsFollowTheDeployedContainer(t *testing.T) {
 	if !strings.Contains(list(), `"matter-clock__pinNote"`) {
 		t.Fatal("the installed module's tools are not listed")
 	}
+	listed := toolRevision(x.app, "matter-clock__createNote")
 	newer := x.build(func(f map[string][]byte) {
 		f[modules.ManifestFile] = bytes.Replace(f[modules.ManifestFile], []byte(`version: "1.0.0"`), []byte(`version: "1.0.1"`), 1)
 	})
@@ -679,6 +731,56 @@ func TestModuleToolsFollowTheDeployedContainer(t *testing.T) {
 	body := list()
 	if !strings.Contains(body, `"matter-clock__pinNoteAgain"`) || strings.Contains(body, `"matter-clock__pinNote"`) {
 		t.Fatalf("after the update the list kept the old container's tools: %s", body)
+	}
+	// A write made from the list read before the update is refused, though the
+	// update kept its name; one made from the new list runs.
+	write := map[string]any{"tool_revision": listed, "body": map[string]any{"text": "from the old list"}}
+	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", write)); !isErr || out["code"] != "module_updated" {
+		t.Fatalf("a write from the list before the update: %v", out)
+	}
+	fresh := toolRevision(x.app, "matter-clock__createNote")
+	if fresh == listed || !strings.Contains(body, fresh) {
+		t.Fatalf("createNote's tool_revision after the update: %q, before %q", fresh, listed)
+	}
+	write["tool_revision"] = fresh
+	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", write)); isErr {
+		t.Fatalf("a write from the new list: %v", out)
+	}
+}
+
+// A reference inside a shared schema keeps its pointer, and a tool's revision
+// changes with its route or input, not with its summary.
+func TestModuleToolNestedReferencesAndRevisions(t *testing.T) {
+	doc := func(summary, path, bodyRef string) []byte {
+		return []byte(`{"openapi":"3.1.0","security":[{"contextToken":[]}],
+		  "components":{"schemas":{"Note":{"type":"object","properties":{"tag":{"$ref":"#/components/schemas/Tag"}}},"Tag":{"type":"string"}}},
+		  "paths":{"` + path + `":{"post":{"operationId":"addTag","summary":"` + summary + `",
+		    "requestBody":{"content":{"application/json":{"schema":{"$ref":"` + bodyRef + `"}}}}}}}}`)
+	}
+	tools, ok := parseModuleTools("m", "M", doc("Add a tag", "/a", "#/components/schemas/Note/properties/tag"))
+	if !ok || len(tools) != 1 {
+		t.Fatalf("tools: %+v %v", tools, ok)
+	}
+	tool := tools[0]
+	if tool.BodySchema["$ref"] != "#/$defs/Note/properties/tag" || tool.Defs["Note"] == nil || tool.Defs["Tag"] == nil {
+		t.Fatalf("nested reference: %v, defs %v", tool.BodySchema, tool.Defs)
+	}
+	revision := func(summary, path, bodyRef string) string {
+		t.Helper()
+		tools, ok := parseModuleTools("m", "M", doc(summary, path, bodyRef))
+		if !ok || len(tools) != 1 || tools[0].Revision == "" {
+			t.Fatalf("tools: %+v %v", tools, ok)
+		}
+		return tools[0].Revision
+	}
+	if revision("Tag a note", "/a", "#/components/schemas/Note/properties/tag") != tool.Revision {
+		t.Fatal("a new summary changed the revision")
+	}
+	if revision("Add a tag", "/b", "#/components/schemas/Note/properties/tag") == tool.Revision {
+		t.Fatal("a new route kept the revision")
+	}
+	if revision("Add a tag", "/a", "#/components/schemas/Note") == tool.Revision {
+		t.Fatal("a new body kept the revision")
 	}
 }
 

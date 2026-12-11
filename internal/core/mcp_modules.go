@@ -3,7 +3,9 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -51,6 +53,10 @@ type moduleTool struct {
 	Defs map[string]any
 	// Idempotent is true when the operation takes an Idempotency-Key header.
 	Idempotent bool
+	// Revision is the SHA-256 of the tool's route and input. The list gives it, and
+	// a call must send it back, so a call made from an older list is refused when
+	// an update changed the route or the input under the same name.
+	Revision string
 }
 
 // toolParam is one query parameter of a module tool.
@@ -385,6 +391,23 @@ func (c openapiComponents) resolveParam(p openapiParam) (openapiParam, bool) {
 
 const componentSchemaRef = "#/components/schemas/"
 
+// unescapePointer turns one JSON Pointer segment back into the name it stands for.
+func unescapePointer(segment string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(segment, "~1", "/"), "~0", "~")
+}
+
+// contractRevision is the SHA-256 of what a call to t depends on: its method, its
+// route, how it takes a body, and its inputSchema. A new summary alone keeps it.
+func (t moduleTool) contractRevision() string {
+	t.Revision = ""
+	b, _ := json.Marshal(struct {
+		Method, Path, Body string
+		Input              any
+	}{t.Method, t.Path, t.Body, t.listEntry()["inputSchema"]})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
 // toolSchema copies a schema for an MCP inputSchema. References to the module's
 // shared schemas point at "#/$defs/{name}" instead, and every schema they reach goes
 // into defs, which the caller puts at the root of the inputSchema, so a client sees
@@ -402,9 +425,15 @@ func (c openapiComponents) toolSchema(schema, defs map[string]any, cache map[str
 			out := make(map[string]any, len(x))
 			for k, val := range x {
 				if ref, ok := val.(string); k == "$ref" && ok {
-					if name, found := strings.CutPrefix(ref, componentSchemaRef); found {
-						*refs = append(*refs, name)
-						out[k] = "#/$defs/" + name
+					if pointer, found := strings.CutPrefix(ref, componentSchemaRef); found {
+						// The first segment names the shared schema. The rest, if any,
+						// points inside it and is kept as it is.
+						segment, rest, nested := strings.Cut(pointer, "/")
+						*refs = append(*refs, unescapePointer(segment))
+						out[k] = "#/$defs/" + segment
+						if nested {
+							out[k] = "#/$defs/" + segment + "/" + rest
+						}
 						continue
 					}
 				}
@@ -570,6 +599,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 			}
 			sort.Strings(t.PathParams)
 			t.Name = module + moduleToolSep + unsafeToolChars.ReplaceAllString(op.OperationID, "_")
+			t.Revision = t.contractRevision()
 			if seen[t.Name] {
 				clash[t.Name] = true
 			}
@@ -679,6 +709,11 @@ func (t moduleTool) listEntry() map[string]any {
 			required = append(required, "body")
 		}
 	}
+	if t.Revision != "" {
+		properties["tool_revision"] = map[string]any{"type": "string", "const": t.Revision,
+			"description": "Send this value as it is. If the module changes this tool, a call with the old value is refused until you list the tools again."}
+		required = append(required, "tool_revision")
+	}
 	if t.Idempotent {
 		properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars,
 			"description": "Send the same key when you repeat this call, so the module does the work only once."}
@@ -729,6 +764,7 @@ type moduleArgs struct {
 	Body           json.RawMessage   `json:"body"`
 	MatterID       string            `json:"matter_id"`
 	IdempotencyKey string            `json:"idempotency_key"`
+	ToolRevision   string            `json:"tool_revision"`
 }
 
 // safePathArg reports whether v can stand as one path segment all the way to the
@@ -745,6 +781,15 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	var args moduleArgs
 	if len(rawArgs) > 0 && decodeNumbers(rawArgs, &args) != nil {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		return
+	}
+	// The call must be for the tool as the caller's list showed it.
+	if args.ToolRevision == "" {
+		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing tool_revision; copy it from tools/list"})
+		return
+	}
+	if args.ToolRevision != t.Revision {
+		rpcReply(w, req.ID, toolResult(http.StatusConflict, "application/json", []byte(moduleUpdatedAnswer)), nil)
 		return
 	}
 	path := t.Path
@@ -786,7 +831,8 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	var body []byte
 	ctype := ""
-	hasBody := len(args.Body) > 0 && string(args.Body) != "null"
+	// A JSON body may be null on purpose. Only a missing argument is no body.
+	hasBody := len(args.Body) > 0 && (t.Body == "json" || string(args.Body) != "null")
 	if t.BodyRequired && !hasBody {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing body"})
 		return
@@ -867,13 +913,15 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	// waits until the module has this request.
 	release, held := a.ext.Modules.HoldDeploy(t.Module, deploys)
 	if !held {
-		rpcReply(w, req.ID, toolResult(http.StatusConflict, "application/json",
-			[]byte(`{"code":"module_updated","status":409,"message":"The module was updated after its tools were read, so this call wasn't sent. List the tools again and call again."}`)), nil)
+		rpcReply(w, req.ID, toolResult(http.StatusConflict, "application/json", []byte(moduleUpdatedAnswer)), nil)
 		return
 	}
 	defer release()
 	callCtx, proxyErr := modules.WithProxyError(noViewer(r.Context()))
-	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { release() }})
+	// The gate opens once the module starts to answer. A transport may send a request
+	// again on a new connection until then, so an update can't swap the container
+	// between two tries.
+	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{GotFirstResponseByte: release})
 	if wait, limited := a.moduleCallWait(callCtx); limited {
 		var cancel context.CancelFunc
 		callCtx, cancel = context.WithTimeout(callCtx, wait)
@@ -929,6 +977,9 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	rpcReply(w, req.ID, moduleResult(t.Method, rec.Code, rec.Header(), rec.Body.Bytes()), nil)
 }
+
+// moduleUpdatedAnswer refuses a call made from a list read before a module update.
+const moduleUpdatedAnswer = `{"code":"module_updated","status":409,"message":"The module was updated after its tools were read, so this call wasn't sent. List the tools again and call again."}`
 
 // moduleResult is the module's answer as a tool result. It keeps the HTTP status.
 // A redirect is never reported as success: a screen that sends a write to its
