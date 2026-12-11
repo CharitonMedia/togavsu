@@ -60,6 +60,8 @@ class ReviewContextTests(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.cwd = Path(self.dir.name)
+        (self.cwd / "docs/build").mkdir(parents=True)
+        (self.cwd / "docs/build/tasks.json").symlink_to(ROOT / "docs" / "build" / "tasks.json")
 
     def context(self, *names):
         event = self.cwd / "event.json"
@@ -79,6 +81,11 @@ class ReviewContextTests(unittest.TestCase):
     def test_two_task_labels_or_the_reserved_name_fail_closed(self):
         self.assertIsNone(self.context("togavsu-task:a", "togavsu-task:b"))
         self.assertIsNone(self.context("togavsu-task:unassigned"))
+
+    def test_an_empty_or_unknown_task_label_fails_closed(self):
+        self.assertIsNone(self.context("togavsu-task:"))
+        self.assertIsNone(self.context("togavsu-task:no-such-task"))
+        self.assertEqual(self.context("togavsu-task:b3-cu3")["task_id"], "b3-cu3")
 
     def live(self, task_id, head, *names, title="T", text="B", base="a" * 40, ref="main"):
         body = json.dumps({"head": {"sha": head}, "base": {"sha": base, "ref": ref},
@@ -127,8 +134,6 @@ class ReviewContextTests(unittest.TestCase):
         shutil.rmtree(self.cwd / "candidate", ignore_errors=True)
         if not (self.cwd / "scripts").exists():
             (self.cwd / "scripts").symlink_to(ROOT / "scripts")
-            (self.cwd / "docs" / "build").mkdir(parents=True)
-            (self.cwd / "docs" / "build" / "tasks.json").symlink_to(ROOT / "docs" / "build" / "tasks.json")
         repo = self.cwd / "candidate"
         git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout.strip()
         repo.mkdir()

@@ -44,6 +44,11 @@ jobs:
           if "unassigned" in task_labels:
               raise SystemExit("togavsu-task:unassigned is reserved for a PR with no task label")
           task_id=task_labels[0] if task_labels else "unassigned"
+          # A task label must name control or a task in main's tasks.json; an empty or unknown
+          # name would otherwise reach the reviewer with no trusted assignment behind it.
+          known={t["id"] for t in json.loads(pathlib.Path("docs/build/tasks.json").read_text())["tasks"]}|{"control"}
+          if task_labels and task_id not in known:
+              raise SystemExit("The togavsu-task label names no task in main's tasks.json: "+repr(task_id))
           pathlib.Path("review-context.json").write_text(json.dumps({
             "base":os.environ["BASE_SHA"],"head":os.environ["HEAD_SHA"],
             "pr":event["pull_request"]["number"],"task_id":task_id,

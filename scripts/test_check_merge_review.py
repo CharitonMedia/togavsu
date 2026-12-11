@@ -19,7 +19,9 @@ class FakeRemote:
         self.conclusion = conclusion
         self.context = {"base": MAIN, "head": HEAD, "pr": 7, "task_id": task, "title": "T", "body": "B"}
         self.later = None
+        self.rerun = None
         self.reads = 0
+        self.check_reads = 0
         self.report = {"reviewed_base": MAIN, "reviewed_head": HEAD, "task_id": task, "verdict": verdict,
                        "findings": [] if verdict == "pass" else [{"priority": "P1"}], "summary": "ok"}
 
@@ -35,7 +37,12 @@ class FakeRemote:
         raise AssertionError(path)
 
     def checks(self, head):
-        return {"Codex checkpoint": {"conclusion": self.conclusion, "head_sha": head}}
+        self.check_reads += 1
+        check = {"id": 1, "details_url": "https://github.com/x/actions/runs/1/job/1", "status": "completed",
+                 "conclusion": self.conclusion, "head_sha": head}
+        if self.check_reads > 1 and self.rerun:
+            self.rerun(check)
+        return {"Codex checkpoint": check}
 
     def review(self, check):
         return copy.deepcopy(self.report), copy.deepcopy(self.context)
@@ -68,6 +75,19 @@ class MergeReviewTests(unittest.TestCase):
         remote.later, remote.later_main = (lambda pr: None), "c" * 40
         with self.assertRaises(ValueError):
             check(remote, 7)
+
+    def test_a_rerun_of_the_checkpoint_during_the_check_blocks_the_merge(self):
+        reruns = [lambda c: c.update(id=2, details_url="https://github.com/x/actions/runs/1/job/2",
+                                     status="queued", conclusion=None),
+                  lambda c: c.update(id=2, details_url="https://github.com/x/actions/runs/1/job/2",
+                                     conclusion="failure"),
+                  lambda c: c.update(status="in_progress", conclusion=None),
+                  lambda c: c.clear()]
+        for rerun in reruns:
+            remote = FakeRemote()
+            remote.rerun = rerun
+            with self.assertRaises(ValueError):
+                check(remote, 7)
 
     def test_label_added_after_an_unassigned_pass_blocks_the_merge(self):
         with self.assertRaises(ValueError):
