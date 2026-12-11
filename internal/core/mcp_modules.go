@@ -23,6 +23,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
@@ -55,6 +56,9 @@ type moduleTool struct {
 	Defs map[string]any
 	// Idempotent is true when the operation takes an Idempotency-Key header.
 	Idempotent bool
+	// Headers are the other request headers the operation declares that a call can
+	// send: the conditional headers forwardableHeader allows, sorted by name.
+	Headers []toolParam
 	// Revision is the SHA-256 of the tool's route and input. The list gives it, and
 	// a call must send it back, so a call made from an older list is refused when
 	// an update changed the route or the input under the same name.
@@ -126,6 +130,16 @@ func (m *moduleRecorder) Write(p []byte) (int, error) {
 }
 
 func (m *moduleRecorder) WriteString(s string) (int, error) { return m.Write([]byte(s)) }
+
+// WriteHeader keeps the module's final status. The proxy passes on a 1xx
+// informational answer, such as 103 Early Hints, before the final one; recording it
+// would report the call as 103 whatever the module answered after it.
+func (m *moduleRecorder) WriteHeader(code int) {
+	if code >= http.StatusContinue && code < http.StatusOK && code != http.StatusSwitchingProtocols {
+		return
+	}
+	m.ResponseRecorder.WriteHeader(code)
+}
 
 // serveModule runs one request into rec. The module proxy aborts with
 // http.ErrAbortHandler when the limit stops its copy, or when the module stops
@@ -503,7 +517,9 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 		Paths      map[string]map[string]json.RawMessage `json:"paths"`
 		Components openapiComponents                     `json:"components"`
 	}
-	if json.Unmarshal(raw, &doc) != nil || doc.OpenAPI == "" {
+	// Numbers are kept as written, so a bound or enum value too big for a float64 is
+	// listed, and counts toward the tool's revision, digit for digit.
+	if decodeNumbers(raw, &doc) != nil || doc.OpenAPI == "" {
 		return nil, false
 	}
 	var out []moduleTool
@@ -520,7 +536,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 		}
 		var shared []openapiParam
 		if p, ok := item["parameters"]; ok {
-			_ = json.Unmarshal(p, &shared)
+			_ = decodeNumbers(p, &shared)
 		}
 		for method, rawOp := range item {
 			switch method {
@@ -536,7 +552,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				Parameters  []openapiParam         `json:"parameters"`
 				RequestBody *openapiBodySpec       `json:"requestBody"`
 			}
-			if json.Unmarshal(rawOp, &op) != nil || op.OperationID == "" {
+			if decodeNumbers(rawOp, &op) != nil || op.OperationID == "" {
 				continue
 			}
 			security := doc.Security
@@ -579,8 +595,10 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				}
 				params[key] = p
 			}
+			unsendable := false
 			for _, key := range order {
 				p := params[key]
+				header := http.CanonicalHeaderKey(p.Name)
 				switch {
 				case p.In == "path" && !containsString(t.PathParams, p.Name):
 					t.PathParams = append(t.PathParams, p.Name)
@@ -595,10 +613,25 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 						schema["description"] = p.Description
 					}
 					t.Query = append(t.Query, toolParam{Name: p.Name, Required: p.Required, Schema: schema, Style: p.Style, Explode: p.Explode})
-				case p.In == "header" && strings.EqualFold(p.Name, "Idempotency-Key"):
+				case p.In == "header" && header == "Idempotency-Key":
 					t.Idempotent = true
+				case p.In == "header" && forwardableHeader(t.Method, header):
+					if !slices.ContainsFunc(t.Headers, func(h toolParam) bool { return h.Name == header }) {
+						schema := map[string]any{"type": "string"}
+						if p.Description != "" {
+							schema["description"] = p.Description
+						}
+						t.Headers = append(t.Headers, toolParam{Name: header, Required: p.Required, Schema: schema})
+					}
+				case p.In == "header" && p.Required && !coreSetsHeader(header):
+					// A call can't send this header, so it could never run.
+					unsendable = true
 				}
 			}
+			if unsendable {
+				continue
+			}
+			sort.Slice(t.Headers, func(i, j int) bool { return t.Headers[i].Name < t.Headers[j].Name })
 			for _, seg := range strings.Split(path, "/") {
 				if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") && !containsString(t.PathParams, strings.Trim(seg, "{}")) {
 					t.PathParams = append(t.PathParams, strings.Trim(seg, "{}"))
@@ -652,6 +685,32 @@ func takesContextToken(security []map[string][]string, isContext func(string) bo
 		if any && only {
 			return true
 		}
+	}
+	return false
+}
+
+// forwardableHeader reports whether a tool call may send the request header name
+// (in canonical form) to an operation of method. Only conditional headers are
+// sent, never a credential or routing header. On a GET the module proxy drops
+// If-None-Match and If-Modified-Since, as it does for a screen, so a GET doesn't
+// take them.
+func forwardableHeader(method, name string) bool {
+	switch name {
+	case "If-Match", "If-Unmodified-Since":
+		return true
+	case "If-None-Match", "If-Modified-Since":
+		return method != http.MethodGet
+	}
+	return false
+}
+
+// coreSetsHeader reports whether the core sets the header name on every module tool
+// call itself, or OpenAPI says a header parameter by that name is ignored, so a
+// document that marks it required doesn't keep the operation from being a tool.
+func coreSetsHeader(name string) bool {
+	switch name {
+	case "Accept", "Content-Type", "Authorization", http.CanonicalHeaderKey(modules.ContextHeader):
+		return true
 	}
 	return false
 }
@@ -724,6 +783,22 @@ func (t moduleTool) listEntry() map[string]any {
 			"description": "Send this value as it is. If the module changes this tool, a call with the old value is refused until you list the tools again."}
 		required = append(required, "tool_revision")
 	}
+	if len(t.Headers) > 0 {
+		headerProps := map[string]any{}
+		var headerRequired []string
+		for _, h := range t.Headers {
+			headerProps[h.Name] = h.Schema
+			if h.Required {
+				headerRequired = append(headerRequired, h.Name)
+			}
+		}
+		headers := map[string]any{"type": "object", "properties": headerProps, "additionalProperties": false}
+		if len(headerRequired) > 0 {
+			headers["required"] = headerRequired
+			required = append(required, "headers")
+		}
+		properties["headers"] = headers
+	}
 	if t.Idempotent {
 		properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars,
 			"description": "Send the same key when you repeat this call, so the module does the work only once."}
@@ -774,6 +849,7 @@ type moduleArgs struct {
 	Body           json.RawMessage   `json:"body"`
 	MatterID       string            `json:"matter_id"`
 	IdempotencyKey string            `json:"idempotency_key"`
+	Headers        map[string]string `json:"headers"`
 	ToolRevision   string            `json:"tool_revision"`
 }
 
@@ -828,6 +904,30 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	if len(idemKey) > domain.IdempotencyKeyMaxChars {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is too long"})
 		return
+	}
+	// Only the conditional headers the operation declares are sent, each once.
+	sendHeaders := http.Header{}
+	for key, value := range args.Headers {
+		name := http.CanonicalHeaderKey(key)
+		if !slices.ContainsFunc(t.Headers, func(h toolParam) bool { return h.Name == name }) {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "header " + key + " is not allowed for this operation"})
+			return
+		}
+		if _, dup := sendHeaders[name]; dup {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "header " + name + " is given more than once"})
+			return
+		}
+		if strings.ContainsFunc(value, unicode.IsControl) {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "header " + name + " can't hold a line break or other control character"})
+			return
+		}
+		sendHeaders.Set(name, value)
+	}
+	for _, h := range t.Headers {
+		if h.Required && sendHeaders.Get(h.Name) == "" {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing header " + h.Name})
+			return
+		}
 	}
 	for _, qp := range t.Query {
 		if v, has := args.Query[qp.Name]; qp.Required && (!has || v == nil) {
@@ -932,10 +1032,18 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	// The call stays bound until the module starts to answer. A transport may send a
 	// request again on a new connection until then, so it must not outlive the
 	// deployment it was read from. wrote tells a call that never reached the module
-	// from one the module may have acted on.
-	var wrote atomic.Bool
+	// from one the module may have acted on. sent is set once any try wrote the whole
+	// request: the transport sends a request with an Idempotency-Key again on a new
+	// connection when a reused one drops before the answer, and if that redial is
+	// refused the last error is a dial error though the module may have the first try.
+	var wrote, sent atomic.Bool
 	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{
-		WroteHeaders:         func() { wrote.Store(true) },
+		WroteHeaders: func() { wrote.Store(true) },
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				sent.Store(true)
+			}
+		},
 		GotFirstResponseByte: release,
 	})
 	if wait, limited := a.moduleCallWait(callCtx); limited {
@@ -955,6 +1063,9 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	if idemKey != "" {
 		call.Header.Set("Idempotency-Key", idemKey)
+	}
+	for name, values := range sendHeaders {
+		call.Header[name] = values
 	}
 	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
 	a.serveModule(rec, call)
@@ -980,8 +1091,9 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	// The connection dropped after the module may have taken the request: the work
 	// may be done even though no answer came. A module that refused the connection
-	// never got it, and keeps the proxy's plain "not answering" reply.
-	if proxyErr.Err != nil && !requestNeverSent(proxyErr.Err) {
+	// never got it, and keeps the proxy's plain "not answering" reply, unless an
+	// earlier try of the same call was written whole to the module.
+	if proxyErr.Err != nil && (sent.Load() || !requestNeverSent(proxyErr.Err)) {
 		rec.aborted = true
 	}
 	if rec.aborted {

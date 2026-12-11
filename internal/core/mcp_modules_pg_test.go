@@ -1046,3 +1046,157 @@ func TestModuleToolRevisionFollowsQueryStyle(t *testing.T) {
 		t.Fatal("pipeDelimited's default explode counted apart from leaving it out")
 	}
 }
+
+// A number in a module's schema is listed, and counts toward the tool's revision, as
+// written: two enum values a float64 can't tell apart give two revisions.
+func TestModuleToolRevisionKeepsBigNumbers(t *testing.T) {
+	parse := func(value string) moduleTool {
+		t.Helper()
+		doc := `{"openapi":"3.1.0","security":[{"contextToken":[]}],
+		  "components":{"schemas":{"Amount":{"type":"integer","maximum":` + value + `}}},
+		  "paths":{"/notes":{"post":{"operationId":"addNote",
+		    "parameters":[{"name":"kind","in":"query","schema":{"type":"integer","enum":[` + value + `]}}],
+		    "requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Amount"}}}}}}}}`
+		tools, ok := parseModuleTools("m", "M", []byte(doc))
+		if !ok || len(tools) != 1 || tools[0].Revision == "" {
+			t.Fatalf("tools: %+v %v", tools, ok)
+		}
+		return tools[0]
+	}
+	low, high := parse("9007199254740992"), parse("9007199254740993")
+	if low.Revision == high.Revision {
+		t.Fatal("enum values 9007199254740992 and 9007199254740993 gave the same revision")
+	}
+	listed, _ := json.Marshal(high.listEntry())
+	if strings.Count(string(listed), "9007199254740993") != len("ab") {
+		t.Fatalf("the listing changed a big number: %s", listed)
+	}
+}
+
+// A conditional header the operation declares is a tool argument that reaches the
+// module; an operation that needs a header no call can send isn't listed.
+func TestParseModuleToolsReadsHeaders(t *testing.T) {
+	doc := `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{
+	  "/a/{id}":{"put":{"operationId":"save","parameters":[{"name":"id","in":"path","required":true},
+	    {"name":"if-match","in":"header","required":true,"description":"The version you read"},
+	    {"name":"If-None-Match","in":"header"},{"name":"Authorization","in":"header","required":true},
+	    {"name":"Idempotency-Key","in":"header"}]}},
+	  "/b":{"get":{"operationId":"read","parameters":[{"name":"If-None-Match","in":"header"},{"name":"If-Match","in":"header"}]}},
+	  "/c":{"post":{"operationId":"custom","parameters":[{"name":"X-Signature","in":"header","required":true}]}},
+	  "/d":{"post":{"operationId":"optionalCustom","parameters":[{"name":"X-Trace","in":"header"}]}}}}`
+	tools, ok := parseModuleTools("m", "M", []byte(doc))
+	if !ok {
+		t.Fatal("the document didn't parse")
+	}
+	byName := map[string]moduleTool{}
+	for _, tool := range tools {
+		byName[tool.Name] = tool
+	}
+	if _, listed := byName["m__custom"]; listed || len(tools) != len("abc") {
+		t.Fatalf("tools: %+v", tools)
+	}
+	save := byName["m__save"]
+	if len(save.Headers) != len("ab") || save.Headers[0].Name != "If-Match" || !save.Headers[0].Required ||
+		save.Headers[1].Name != "If-None-Match" || save.Headers[1].Required || !save.Idempotent {
+		t.Fatalf("save headers: %+v", save.Headers)
+	}
+	schema := save.listEntry()["inputSchema"].(map[string]any)
+	if req, _ := json.Marshal(schema["required"]); string(req) != `["path","tool_revision","headers"]` {
+		t.Fatalf("save required arguments: %s", req)
+	}
+	headers := schema["properties"].(map[string]any)["headers"].(map[string]any)
+	if headers["additionalProperties"] != false || headers["properties"].(map[string]any)["If-Match"].(map[string]any)["description"] != "The version you read" {
+		t.Fatalf("save headers schema: %v", headers)
+	}
+	// The module proxy drops If-None-Match on a GET, so a GET doesn't offer it.
+	if read := byName["m__read"]; len(read.Headers) != len("a") || read.Headers[0].Name != "If-Match" {
+		t.Fatalf("read headers: %+v", read.Headers)
+	}
+	if opt := byName["m__optionalCustom"]; len(opt.Headers) != 0 || opt.listEntry()["inputSchema"].(map[string]any)["properties"].(map[string]any)["headers"] != nil {
+		t.Fatalf("an optional header outside the list: %+v", opt)
+	}
+}
+
+// A call sends the conditional headers it is given; a module's 1xx informational
+// answer doesn't stand in for its final status; and a call that reached the module
+// on a kept-open connection keeps an unknown outcome when the transport's retry of
+// it can't connect.
+func TestModuleToolHeadersStatusAndRetries(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	const spec = `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{
+	  "/api/notes/{id}":{"put":{"operationId":"saveNote","parameters":[{"name":"id","in":"path","required":true},
+	    {"name":"If-Match","in":"header","required":true}],
+	    "requestBody":{"content":{"application/json":{"schema":{"type":"object"}}}}}},
+	  "/api/hints":{"get":{"operationId":"hinted"}},
+	  "/api/drop":{"post":{"operationId":"dropOnce","parameters":[{"name":"Idempotency-Key","in":"header"}],
+	    "requestBody":{"content":{"application/json":{"schema":{"type":"object"}}}}}}}}`
+	var drops atomic.Int64
+	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/openapi.json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, spec)
+		case "/api/hints":
+			w.Header().Set("Link", "</hint.css>; rel=preload")
+			w.WriteHeader(http.StatusEarlyHints)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"code":"broken"}`)
+		case "/api/drop":
+			// The module reads the whole request, goes away, and hangs up before it
+			// answers, so the transport's second try finds nothing to connect to.
+			_, _ = io.Copy(io.Discard, r.Body)
+			drops.Add(1)
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				return
+			}
+			_ = x.rt.Stop(context.Background(), "matter-clock")
+			conn.Close()
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"if_match": r.Header.Get("If-Match"), "authorization": r.Header.Get("Authorization")})
+		}
+	}))
+	x.installSample()
+
+	save := func(headers map[string]any) resp {
+		return modCall(x.app, x.staff, "matter-clock__saveNote", map[string]any{"path": map[string]any{"id": "n1"}, "body": map[string]any{}, "headers": headers})
+	}
+	if isErr, out := moduleToolOut(t, save(map[string]any{"if-match": `"v3"`})); isErr || out["if_match"] != `"v3"` {
+		t.Fatalf("saveNote with If-Match: %v %v", isErr, out)
+	}
+	for _, bad := range []struct {
+		headers map[string]any
+		want    string
+	}{
+		{nil, "missing header If-Match"},
+		{map[string]any{"If-Match": `"v3"`, "Authorization": "Bearer x"}, "header Authorization is not allowed"},
+		{map[string]any{"If-Match": `"v3"`, "X-Togavsu-Context-Token": "x"}, "is not allowed"},
+		{map[string]any{"If-Match": "a\r\nX-Evil: 1"}, "control character"},
+	} {
+		if r := save(bad.headers); !strings.Contains(r.body, bad.want) {
+			t.Fatalf("saveNote with headers %v: %s", bad.headers, r.body)
+		}
+	}
+
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__hinted", nil)); !isErr || out["code"] != "broken" {
+		t.Fatalf("a module that sent 103 and then 500: %v %v", isErr, out)
+	}
+	hinted := modCall(x.app, x.staff, "matter-clock__hinted", nil)
+	if meta, _ := hinted.json["result"].(map[string]any)["_meta"].(map[string]any); meta["http_status"] != float64(http.StatusInternalServerError) {
+		t.Fatalf("a module that sent 103 and then 500 reported %v", meta)
+	}
+
+	// The call before this one leaves a connection to the module open, so the
+	// transport sends this one on it and, since it carries an Idempotency-Key, tries
+	// again on a new connection when the module hangs up.
+	isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__dropOnce", map[string]any{"body": map[string]any{}, "idempotency_key": "drop-1"}))
+	if drops.Load() != 1 {
+		t.Fatalf("the module got the call %d times", drops.Load())
+	}
+	if !isErr || out["code"] != "module_answer_cut_off" || out["outcome"] != "unknown" {
+		t.Fatalf("a call the module took before its retry couldn't connect: %v %v", isErr, out)
+	}
+}
