@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -66,13 +67,28 @@ type moduleToolEntry struct {
 	version string
 	deploys uint64
 	tools   []moduleTool
+	size    int // the tools' listing in bytes
 }
 
 // moduleToolCache keeps each module's tools until its installed version changes or
-// its container is deployed again.
+// its container is deployed again. A module revision being read is read once: lists
+// that ask for it meanwhile wait for that read instead of starting their own.
 type moduleToolCache struct {
 	mu       sync.Mutex
 	byModule map[string]moduleToolEntry
+	reading  map[moduleRevision]*moduleRead
+}
+
+// moduleRevision is one module's installed version and container deploy.
+type moduleRevision struct {
+	module, version string
+	deploys         uint64
+}
+
+// moduleRead is one read of a module's document; done closes when entry is set.
+type moduleRead struct {
+	done  chan struct{}
+	entry moduleToolEntry
 }
 
 const moduleToolSep = "__"
@@ -128,7 +144,7 @@ func (a *App) moduleTools(ctx context.Context) []moduleTool {
 		return nil
 	}
 	wait := a.moduleToolWait(ctx)
-	lists := make([][]moduleTool, len(enabled))
+	lists := make([]moduleToolEntry, len(enabled))
 	var wg sync.WaitGroup
 	for i, in := range enabled {
 		wg.Go(func() {
@@ -137,7 +153,7 @@ func (a *App) moduleTools(ctx context.Context) []moduleTool {
 			defer func() {
 				if v := recover(); v != nil {
 					log.Printf("mcp: tool list for module %s: %v", in.ID, v)
-					lists[i] = nil
+					lists[i] = moduleToolEntry{}
 				}
 			}()
 			c, cancel := context.WithTimeout(ctx, wait)
@@ -146,9 +162,26 @@ func (a *App) moduleTools(ctx context.Context) []moduleTool {
 		})
 	}
 	wg.Wait()
+	ids := make([]string, len(enabled))
+	for i, in := range enabled {
+		ids[i] = in.ID
+	}
+	return joinModuleTools(ids, lists, moduleToolLimit)
+}
+
+// joinModuleTools joins the modules' tools into one list that keeps under limit
+// bytes, the same limit as one module's: a module whose tools would pass it is left
+// out of this list.
+func joinModuleTools(ids []string, lists []moduleToolEntry, limit int) []moduleTool {
 	var out []moduleTool
-	for _, l := range lists {
-		out = append(out, l...)
+	var listed int
+	for i, l := range lists {
+		if listed+l.size > limit {
+			log.Printf("mcp: tool list for module %s left out: the list would pass its size limit", ids[i])
+			continue
+		}
+		listed += l.size
+		out = append(out, l.tools...)
 	}
 	return out
 }
@@ -184,27 +217,55 @@ func (a *App) settingSeconds(ctx context.Context, key string) time.Duration {
 	return d
 }
 
-func (a *App) toolsOf(ctx context.Context, in *modules.Installed) []moduleTool {
+func (a *App) toolsOf(ctx context.Context, in *modules.Installed) moduleToolEntry {
 	c := &a.modTools
 	// The count is read before the document, so a document an old container serves
 	// while an update brings up the new one is kept under the old count and read
 	// again once the new container is up.
 	deploys := a.ext.Modules.Deploys(in.ID)
+	rev := moduleRevision{module: in.ID, version: in.Version, deploys: deploys}
 	c.mu.Lock()
 	if e, ok := c.byModule[in.ID]; ok && e.version == in.Version && e.deploys == deploys {
 		c.mu.Unlock()
-		return e.tools
+		return e
 	}
+	if read, ok := c.reading[rev]; ok {
+		c.mu.Unlock()
+		select {
+		case <-read.done:
+			return read.entry
+		case <-ctx.Done():
+			return moduleToolEntry{}
+		}
+	}
+	read := &moduleRead{done: make(chan struct{})}
+	if c.reading == nil {
+		c.reading = map[moduleRevision]*moduleRead{}
+	}
+	c.reading[rev] = read
 	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.reading, rev)
+		c.mu.Unlock()
+		close(read.done)
+	}()
+	read.entry = a.readToolsOf(ctx, in, deploys)
+	return read.entry
+}
+
+// readToolsOf reads a module's document and caches its tools.
+func (a *App) readToolsOf(ctx context.Context, in *modules.Installed, deploys uint64) moduleToolEntry {
+	c := &a.modTools
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/m/"+in.ID+"/api/openapi.json", nil)
 	if err != nil {
-		return nil
+		return moduleToolEntry{}
 	}
 	req.Header.Set("Accept", "application/json")
 	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
 	a.serveModule(rec, req)
 	if rec.over || rec.aborted || rec.Code != http.StatusOK || ctx.Err() != nil {
-		return nil // not cached: a module that is starting is read again on the next list
+		return moduleToolEntry{} // not cached: a module that is starting is read again on the next list
 	}
 	name := in.Manifest.Name
 	if name == "" {
@@ -212,15 +273,20 @@ func (a *App) toolsOf(ctx context.Context, in *modules.Installed) []moduleTool {
 	}
 	tools, ok := parseModuleTools(in.ID, name, rec.Body.Bytes())
 	if !ok {
-		return nil // not cached: a document that doesn't parse is read again next time
+		return moduleToolEntry{} // not cached: a document that doesn't parse is read again next time
+	}
+	entry := moduleToolEntry{version: in.Version, deploys: deploys, tools: tools}
+	for _, t := range tools {
+		b, _ := json.Marshal(t.listEntry())
+		entry.size += len(b)
 	}
 	c.mu.Lock()
 	if c.byModule == nil {
 		c.byModule = map[string]moduleToolEntry{}
 	}
-	c.byModule[in.ID] = moduleToolEntry{version: in.Version, deploys: deploys, tools: tools}
+	c.byModule[in.ID] = entry
 	c.mu.Unlock()
-	return tools
+	return entry
 }
 
 type openapiParam struct {
@@ -637,7 +703,7 @@ func (a *App) findModuleTool(ctx context.Context, name string) (moduleTool, bool
 	}
 	c, cancel := context.WithTimeout(ctx, a.moduleToolWait(ctx))
 	defer cancel()
-	for _, t := range a.toolsOf(c, in) {
+	for _, t := range a.toolsOf(c, in).tools {
 		if t.Name == name {
 			return t, true
 		}
@@ -695,6 +761,12 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	if len(idemKey) > domain.IdempotencyKeyMaxChars {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is too long"})
 		return
+	}
+	for _, qp := range t.Query {
+		if v, has := args.Query[qp.Name]; qp.Required && (!has || v == nil) {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing query argument " + qp.Name})
+			return
+		}
 	}
 	q := url.Values{}
 	for k, v := range args.Query {
@@ -977,4 +1049,21 @@ func toolResult(code int, contentType string, body []byte) map[string]any {
 		}
 	}
 	return result
+}
+
+// seesModuleTools reports whether the /mcp caller can run module tools, so only
+// they see the installed modules and their routes. A module tool runs as a person
+// through a context token, so the caller is a signed-in person or a person's API
+// token with modules:read. A module's own token and a public page step are not.
+func seesModuleTools(p domain.Principal) bool {
+	switch {
+	case p.UserID == "":
+		return false
+	case p.Source == domain.SourceUI:
+		return true
+	case p.Source == domain.SourceAPIToken:
+		return slices.Contains(p.Scopes, "modules:read")
+	default:
+		return false
+	}
 }

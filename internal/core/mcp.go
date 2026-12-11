@@ -167,7 +167,8 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	if _, err := a.mcpCaller(r); err != nil {
+	caller, err := a.mcpCaller(r)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -181,7 +182,11 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		rpcReply(w, req.ID, map[string]any{}, nil)
 	case "tools/list":
-		rpcReply(w, req.ID, map[string]any{"tools": append(a.listTools(), a.listModuleTools(r.Context())...)}, nil)
+		tools := a.listTools()
+		if seesModuleTools(caller) {
+			tools = append(tools, a.listModuleTools(r.Context())...)
+		}
+		rpcReply(w, req.ID, map[string]any{"tools": tools}, nil)
 	case "tools/call":
 		a.callTool(w, r, req)
 	default:
@@ -214,7 +219,11 @@ func (a *App) mcpCaller(r *http.Request) (domain.Principal, error) {
 			return domain.Principal{Source: domain.SourceModule, ModuleID: moduleID, PublicWorkflowID: workflow}, nil
 		}
 		c, err := a.Identity.Authenticate(r.Context(), identity.Presented{Bearer: bearer})
-		return c.Principal, err
+		p := c.Principal
+		if p.Scopes == nil {
+			p.Scopes = c.Scopes // the token's grants, so tools/list knows what it may run
+		}
+		return p, err
 	}
 	return a.principal(r)
 }

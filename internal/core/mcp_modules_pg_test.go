@@ -165,6 +165,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		defer mu.Unlock()
 		return len(calls)
 	}
+	inbox := map[string]any{"query": map[string]any{"folder": "inbox"}}
 
 	list := x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	for _, want := range []string{"matter-clock__listNotes", "matter-clock__createNote", "matter-clock__pinNote"} {
@@ -244,6 +245,9 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if req, _ := json.Marshal(schemas["matter-clock__createNote"]["required"]); string(req) != `["body"]` {
 		t.Fatalf("createNote required arguments: %s", req)
 	}
+	if r := mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"limit": 5}}); !strings.Contains(r.body, "missing query argument folder") {
+		t.Fatalf("listNotes without its required folder: %s", r.body)
+	}
 	if r := mcpCall(x.staff, "matter-clock__createNote", nil); !strings.Contains(r.body, "missing body") {
 		t.Fatalf("createNote without its required body: %s", r.body)
 	}
@@ -252,25 +256,25 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 
 	// A read runs as the viewer.
-	isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"limit": 5}}))
+	isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox", "limit": 5}}))
 	if isErr || out["viewer"] != x.staffID {
 		t.Fatalf("listNotes: %v %v", isErr, out)
 	}
-	if c := last(); c.method != "GET" || c.path != "/api/notes" || c.query != "limit=5" {
+	if c := last(); c.method != "GET" || c.path != "/api/notes" || c.query != "folder=inbox&limit=5" {
 		t.Fatalf("listNotes reached the module as %+v", c)
 	}
 	// Arrays and objects go the way the document's style and explode say.
 	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{
-		"tag": []any{"court", "billing"}, "ids": []any{"a", "b"}, "filter": map[string]any{"color": "red", "size": 2}}})); isErr {
+		"folder": "inbox", "tag": []any{"court", "billing"}, "ids": []any{"a", "b"}, "filter": map[string]any{"color": "red", "size": 2}}})); isErr {
 		t.Fatalf("listNotes with arrays: %v", out)
 	}
-	if c := last(); c.query != "filter%5Bcolor%5D=red&filter%5Bsize%5D=2&ids=a%2Cb&tag=court&tag=billing" {
+	if c := last(); c.query != "filter%5Bcolor%5D=red&filter%5Bsize%5D=2&folder=inbox&ids=a%2Cb&tag=court&tag=billing" {
 		t.Fatalf("listNotes arrays reached the module as %q", c.query)
 	}
 	// A number too big for a float64 reaches the module, and comes back, digit for digit.
 	r := x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 9, "method": "tools/call",
-		"params": map[string]any{"name": "matter-clock__listNotes", "arguments": json.RawMessage(`{"query":{"limit":9007199254740993,"filter":{"id":9007199254740995}}}`)}})
-	if c := last(); c.query != "filter=id%2C9007199254740995&limit=9007199254740993" && c.query != "filter%5Bid%5D=9007199254740995&limit=9007199254740993" {
+		"params": map[string]any{"name": "matter-clock__listNotes", "arguments": json.RawMessage(`{"query":{"folder":"inbox","limit":9007199254740993,"filter":{"id":9007199254740995}}}`)}})
+	if c := last(); c.query != "filter=id%2C9007199254740995&folder=inbox&limit=9007199254740993" && c.query != "filter%5Bid%5D=9007199254740995&folder=inbox&limit=9007199254740993" {
 		t.Fatalf("big numbers reached the module as %q", c.query)
 	}
 	if !strings.Contains(r.body, `"big":12345678901234567890`) {
@@ -310,7 +314,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		return x.staff.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 			"params": map[string]any{"name": name, "arguments": args}}, "Idempotency-Key", "header-key")
 	}
-	if isErr, out := moduleToolOut(t, call("matter-clock__listNotes", nil)); isErr {
+	if isErr, out := moduleToolOut(t, call("matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox"}})); isErr {
 		t.Fatalf("listNotes with a header key: %v", out)
 	}
 	if c := last(); c.idem != "" {
@@ -353,7 +357,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if _, err := x.app.Settings.Set(ctx, "modules.tool_call_limit", "false", x.adminP()); err != nil {
 		t.Fatal(err)
 	}
-	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", nil)); isErr {
+	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", inbox)); isErr {
 		t.Fatalf("listNotes after the limit: %v", out)
 	}
 	// A write whose answer is too big may still have done its work; a read's may not.
@@ -362,7 +366,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if !isErr || out["code"] != "response_too_large" || out["outcome"] != "unknown" {
 		t.Fatalf("a write with an oversized answer: %v %v", isErr, out)
 	}
-	isErr, out = moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", nil))
+	isErr, out = moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", inbox))
 	hugeCall.Store(false)
 	if !isErr || out["code"] != "response_too_large" || out["outcome"] != nil {
 		t.Fatalf("a read with an oversized answer: %v %v", isErr, out)
@@ -393,14 +397,14 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
 		t.Fatal(err)
 	}
-	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"matter_id": open})); isErr {
+	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"matter_id": open, "query": map[string]any{"folder": "inbox"}})); isErr {
 		t.Fatalf("listNotes on an open matter: %v", out)
 	}
 	if c := last(); c.matter != open {
 		t.Fatalf("module saw matter %v, want %s", c.matter, open)
 	}
 	before = count()
-	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"matter_id": walled})); !isErr || out["code"] != "not_found" {
+	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"matter_id": walled, "query": map[string]any{"folder": "inbox"}})); !isErr || out["code"] != "not_found" {
 		t.Fatalf("walled matter over MCP: %v %v", isErr, out)
 	}
 	if count() != before {
@@ -411,18 +415,34 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	reader := newClient(t, x.srv.URL)
 	reader.bearer = str(t, x.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "module bot", "scopes": []string{"modules:read"}}).json, "secret")
 	adminID := str(t, x.admin.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
-	if isErr, out := moduleToolOut(t, mcpCall(reader, "matter-clock__listNotes", nil)); isErr || out["viewer"] != adminID {
+	if isErr, out := moduleToolOut(t, mcpCall(reader, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox"}})); isErr || out["viewer"] != adminID {
 		t.Fatalf("bearer with modules:read: %v %v", isErr, out)
 	}
 	narrow := newClient(t, x.srv.URL)
 	narrow.bearer = str(t, x.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "matters only", "scopes": []string{"matters:read"}}).json, "secret")
 	before = count()
-	isErr, out = moduleToolOut(t, mcpCall(narrow, "matter-clock__listNotes", nil))
+	isErr, out = moduleToolOut(t, mcpCall(narrow, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox"}}))
 	if msg, _ := out["message"].(string); !isErr || !strings.Contains(msg, "modules:read") {
 		t.Fatalf("bearer without modules:read: %v %v", isErr, out)
 	}
 	if count() != before {
 		t.Fatal("a token without modules:read reached the module")
+	}
+	// Only a caller who can run module tools sees them: a token without modules:read
+	// and a module's own token list none, so neither learns what else is installed.
+	listOf := func(c *client) string {
+		return c.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).body
+	}
+	if !strings.Contains(listOf(reader), "matter-clock__listNotes") {
+		t.Fatal("a token with modules:read doesn't see the module's tools")
+	}
+	if strings.Contains(listOf(narrow), "matter-clock__") {
+		t.Fatal("a token without modules:read sees the module's tools")
+	}
+	moduleBot := newClient(t, x.srv.URL)
+	moduleBot.bearer = x.rt.Last("matter-clock").Secrets["togavsu_api_token"]
+	if strings.Contains(listOf(moduleBot), "matter-clock__") {
+		t.Fatal("a module's own token sees module tools")
 	}
 
 	// A module that stalls on its openapi.json is left out after modules.tool_list_seconds;
@@ -664,5 +684,54 @@ func TestModuleResultKeepsStatusAndRedirects(t *testing.T) {
 	js := moduleResult(http.MethodGet, http.StatusOK, http.Header{"Content-Type": {"application/json"}}, []byte(`{"n":1}`))
 	if meta, _ := js["_meta"].(map[string]any); meta["http_status"] != http.StatusOK {
 		t.Fatalf("a JSON reply: %v", js)
+	}
+}
+
+// Lists that start while a module's document is being read wait for that read
+// instead of each reading it again.
+func TestModuleToolListsShareOneRead(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	var reads atomic.Int64
+	gate := make(chan struct{})
+	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/openapi.json" {
+			reads.Add(1)
+			<-gate
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, moduleToolsSpec)
+	}))
+	x.installSample()
+	x.app.modTools.mu.Lock()
+	x.app.modTools.byModule = nil
+	x.app.modTools.mu.Unlock()
+	reads.Store(0)
+	var lists sync.WaitGroup
+	got := make([]int, 8)
+	for i := range got {
+		lists.Go(func() { got[i] = len(x.app.moduleTools(context.Background())) })
+	}
+	time.Sleep(time.Second)
+	close(gate)
+	lists.Wait()
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("eight lists read the document %d times", n)
+	}
+	for _, n := range got {
+		if n != got[0] || n == 0 {
+			t.Fatalf("lists that shared a read: %v", got)
+		}
+	}
+}
+
+// The joined list keeps under the limit: a module whose tools would pass it is left
+// out, and the modules after it still come back.
+func TestJoinModuleToolsKeepsUnderTheLimit(t *testing.T) {
+	tool := func(name string) []moduleTool { return []moduleTool{{Name: name}} }
+	lists := []moduleToolEntry{{tools: tool("a__x"), size: 60}, {tools: tool("b__x"), size: 50}, {tools: tool("c__x"), size: 40}}
+	out := joinModuleTools([]string{"a", "b", "c"}, lists, 100)
+	if len(out) != len("ac") || out[0].Name != "a__x" || out[1].Name != "c__x" {
+		t.Fatalf("joined: %+v", out)
 	}
 }
