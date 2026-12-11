@@ -2,6 +2,7 @@ package modules
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"mime"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,14 +23,17 @@ import (
 const (
 	publicPageRateKey     = "modules.public_page_rate_per_minute"
 	publicPageMaxBytesKey = "modules.public_page_max_bytes"
+	publicPageWindow      = time.Minute
 )
 
 // publicRate limits /p/{id}/ by IP for installed modules (CORE-32).
 // ponytail: ceiling: counters live in this process. Upgrade path: shared Postgres hits.
 // Trigger: more than one core process serves public pages.
 type publicRate struct {
-	mu   sync.Mutex
-	hits map[string][]time.Time
+	mu         sync.Mutex
+	hits       map[string][]time.Time
+	limit      int
+	limitUntil time.Time
 }
 
 func (s *Service) publicHits() *publicRate {
@@ -38,26 +43,43 @@ func (s *Service) publicHits() *publicRate {
 	return s.public
 }
 
-func (r *publicRate) allow(key string, limit int, now time.Time, window time.Duration) (retryAfter time.Duration, ok bool) {
+func (s *Service) admitPublic(ctx context.Context, key string, now time.Time) (time.Duration, error) {
+	r := s.publicHits()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var kept []time.Time
-	for _, at := range r.hits[key] {
-		if now.Sub(at) < window {
-			kept = append(kept, at)
-		}
+	hits := slices.DeleteFunc(r.hits[key], func(at time.Time) bool {
+		return now.Sub(at) >= publicPageWindow
+	})
+	r.hits[key] = hits
+	// Refuse from memory before refreshing settings or looking up the module.
+	if r.limit != 0 && len(hits) >= r.limit {
+		return max(time.Second, publicPageWindow-now.Sub(hits[0])), nil
 	}
-	if len(kept) >= limit {
-		r.hits[key] = kept
-		wait := window - now.Sub(kept[0])
-		if wait < time.Second {
-			wait = time.Second
+	if !now.Before(r.limitUntil) {
+		limit, err := s.intSetting(ctx, publicPageRateKey)
+		if err != nil {
+			return 0, err
 		}
-		return wait, false
+		if limit <= 0 {
+			limit = domain.PublicPageRatePerMin
+		}
+		r.limit, r.limitUntil = limit, now.Add(publicPageWindow)
 	}
-	r.hits[key] = append(kept, now)
-	r.evict(now, window)
-	return 0, true
+	if len(hits) >= r.limit {
+		return max(time.Second, publicPageWindow-now.Sub(hits[0])), nil
+	}
+	r.hits[key] = append(hits, now)
+	r.evict(now, publicPageWindow)
+	return 0, nil
+}
+
+func (r *publicRate) releaseUnknown(now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hits := r.hits[""]
+	if i := slices.Index(hits, now); i >= 0 {
+		r.hits[""] = slices.Delete(hits, i, i+1)
+	}
 }
 
 // evict drops keys whose hits all fall outside window (caller holds mu).
@@ -164,32 +186,47 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 	}
 	moduleID := r.PathValue("module_id")
+	now := h.Svc.now()
+	admit := func(key string) bool {
+		wait, err := h.Svc.admitPublic(r.Context(), key, now)
+		if err != nil {
+			fail(err)
+			return false
+		}
+		if wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
+			fail(domain.RateLimited())
+			return false
+		}
+		return true
+	}
+
+	// Unknown IDs share one bucket across all addresses. Reserve a place before
+	// looking up an uncached ID and refund it if the module is installed.
+	h.Svc.cacheMu.RLock()
+	cached := h.Svc.cache[moduleID] != nil
+	h.Svc.cacheMu.RUnlock()
+	key := clientIP(r) + "/" + moduleID
+	if (!cached && !admit("")) || (cached && !admit(key)) {
+		return
+	}
 	var in *Installed
 	if slug.MatchString(moduleID) {
 		in, _ = h.Svc.Installed(r.Context(), moduleID)
 	}
-
-	// Autosave status GETs and their preflights share the public page limit.
-	// Answer preflights before checking the route so a removed route can return a
-	// readable rejection to the actual request.
-	rate, err := h.Svc.intSetting(r.Context(), publicPageRateKey)
-	if err != nil {
-		fail(err)
-		return
+	switch {
+	case !cached && in != nil:
+		h.Svc.publicHits().releaseUnknown(now)
+		if !admit(key) {
+			return
+		}
+	case cached && in == nil:
+		if !admit("") {
+			return
+		}
 	}
-	if rate <= 0 {
-		rate = domain.PublicPageRatePerMin
-	}
-	// Unknown modules share one bucket, regardless of the supplied id or IP.
-	key := ""
-	if in != nil {
-		key = clientIP(r) + "/" + moduleID
-	}
-	if wait, ok := h.Svc.publicHits().allow(key, rate, h.Svc.now(), time.Minute); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
-		fail(domain.RateLimited())
-		return
-	}
+	// Saves, receipt checks, and preflights share the same rate limit. A
+	// preflight for a removed route still gets a readable HTTP response.
 	if answerOpaqueOriginCORS(w, r) {
 		return
 	}

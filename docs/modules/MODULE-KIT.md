@@ -646,19 +646,25 @@ How the pieces behave:
   stored in the old format before this change and logs how many it dropped.
 - A queued HTMX request emits `togavsu:autosaveQueued` with `event.detail.queued`
   set to `true`. Its `htmx.ajax()` promise resolves. Use the event to show that the
-  draft is waiting to be saved. Real cancellations still emit `htmx:sendAbort`.
+  draft is waiting to be saved. An explicit HTMX abort emits `htmx:sendAbort`
+  and retires that draft.
 - Replay always sets `X-Togavsu-Forms-Offline: 1` and keeps headers set on the
   XHR, including preconditions set in `htmx:beforeRequest`. The queue strips
   `Authorization`, `Cookie`, `Proxy-Authorization`, and Togavsu credential headers
   such as `X-Togavsu-Public-Step` and `X-Togavsu-Context-Token` from the stored
-  copy and from replay. The form's `X-CSRF-Token` is kept for CSRF validation.
+  copy. Set `window.TOGAVSU_FORMS_CREDENTIALS(url, formId, form)` to a function
+  that returns fresh headers for preparations, receipt checks, and replay.
+  The function receives the save URL, the form hint, and the matching form
+  element or `null`. Return credentials only for destinations and forms the
+  page serves. Returned headers stay in memory. The form's `X-CSRF-Token` is
+  kept for CSRF validation.
   Mark additional credential headers with `data-autosave-credential-headers`
   on the form or a parent, using commas or spaces between names. For direct
   `enqueue(url, body, headers, formId, credentialHeaders)` calls, pass additional
   names as an array in the fifth argument. Header names are case-insensitive. The
   `/p/` and core-served `/m/` proxies allow the conditional and autosave draft,
-  form, and check headers on opaque-origin preflights. They expose
-  `X-Togavsu-Autosave`, `Retry-After`, and the three HTMX navigation headers.
+  form, prepare, and check headers on opaque-origin preflights. They expose
+  `X-Togavsu-Autosave`, `Retry-After`, and the HTMX navigation and trigger headers.
   Replay uses `same-origin` credentials when the original XHR had
   `withCredentials` off and `include` when it was on. Drafts queued directly
   with `enqueue` use `include`. The browser supplies headers such as `Cookie`
@@ -668,27 +674,44 @@ How the pieces behave:
   without that acknowledgment starts the check right away, including after a
   redirect. Replay uses manual redirects and checks the original save URL if the
   browser hides the redirect response. Replay cancels unused response bodies.
-  The queue applies `HX-Redirect`, `HX-Refresh`, or `HX-Location` from an
-  acknowledged save only after all pending drafts are saved or durably stored.
-- The queue also checks after 60 seconds without a save response. It issues a
-  GET to the original save URL with the ID from `X-Togavsu-Autosave-Draft` in
-  `X-Togavsu-Autosave-Check` and keeps `X-Togavsu-Autosave-Form` when present.
-  A valid reply is a 204 with `X-Togavsu-Autosave: saved` or
-  `X-Togavsu-Autosave: not-saved`. A `saved` reply completes the draft. A
-  `not-saved` reply, an invalid reply, a failed check, or 60 seconds without a
-  check response keeps the draft queued with the usual retry backoff. The queue
-  cancels requests it stops waiting for. It checks again at retry time and
-  resends only after a `not-saved` reply. Other forms can save during backoff.
-  Later edits to the same form wait behind the earlier draft. Public status
-  checks and their preflights share the public page rate limit.
-- Update older modules to send the acknowledgment after committing a save and
-  answer the status check at the same URL. The current autosave handlers provide
-  both. A custom handler should return an error if it cannot read the receipt.
-- The handler serializes tagged saves for the same URL and form. It returns a
-  saved acknowledgment for the exact ID of a committed draft without running
-  the callback again. It returns 409 for an older, unsaved ID once a newer one
-  has committed, which keeps the older draft available in the held-drafts list.
-  Give forms sharing a URL a stable response and screen ID for this ordering.
+  HTMX fires `HX-Trigger` on an acknowledged live save. The queue defers
+  `HX-Redirect`, `HX-Refresh`, and `HX-Location` until all pending drafts are
+  saved or durably stored.
+- Before a POST, the queue sends a GET to the save URL with
+  `X-Togavsu-Autosave-Prepare` set to the draft ID. The server authorizes the
+  form and reserves a per-form revision for that ID. Repeat preparations keep
+  the same revision. A 204 with `X-Togavsu-Autosave: not-saved` lets the POST
+  proceed with the ID in `X-Togavsu-Autosave-Draft`. A 204 with
+  `X-Togavsu-Autosave: saved` completes the draft and skips the POST. Draft
+  IDs deduplicate requests. The server's revisions order saves, independent of
+  browser clocks.
+- The queue checks the receipt after 60 seconds without a save response,
+  after an unacknowledged success, and before resending a POST with an unknown
+  outcome. It sends a GET to the original save URL with the draft ID in
+  `X-Togavsu-Autosave-Check`. The form hint in `X-Togavsu-Autosave-Form` stays
+  the same for preparations, saves, and checks. A confirmed receipt completes
+  the draft. A permanent check rejection such as 403 or 404 puts it on the
+  held list with the HTTP status. A `not-saved` reply after a stalled POST, an
+  invalid reply, a retryable error, or 60 seconds without a check response
+  uses the usual retry backoff. The queue cancels requests it stops waiting
+  for. It checks again before resending an uncertain POST, and resends only
+  after a `not-saved` reply. Other forms can save during backoff after the
+  queue has tried an immediate receipt check. Later edits to the same form
+  wait behind the earlier draft. Public preparations,
+  checks, and their preflights share the public page rate limit.
+- Supply an `AutosaveAuthorize` function to resolve a stable server key for
+  the answers and check edit access on each request. The same form must
+  resolve to the same key across GET and POST, viewers, and route aliases.
+  A form hint can select a record after the module verifies edit access.
+  The handlers return the same `not-saved` for an unauthorized receipt check
+  as for a missing receipt. The save callback can read the resolved key with
+  `forms.AuthorizedAutosaveForm(r)`.
+- The handler serializes tagged saves for the same server key. A committed ID
+  returns `saved` without calling the save callback again. An unsaved draft
+  whose revision predates a committed revision gets 409 and stays on the held
+  list. Deploy the queue script and the save route together. A custom route
+  must implement preparation, authorization, and receipt lookup before it
+  acknowledges a save. Return an error when the receipt lookup fails.
 - When exactly one form matches the save URL, response and screen, replay uses
   the first available CSRF token from the form's `hx-headers`, its hidden
   `csrf` field, `TOGAVSU_PUBLIC_CSRF`, and the saved request. The queue can
@@ -742,26 +765,39 @@ How the pieces behave:
   creator can't overwrite an existing key. `SealAnswers` skips values already sealed.
 
 ```go
-import "github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
+import (
+    "net/url"
+
+    "github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
+)
 
 issues := forms.Validate(def, answers, forms.AudienceClient)
 _ = forms.RenderScreen(w, screen, answers, forms.AudiencePublic, forms.RenderOptions{
-    AutosaveURL: "/m/intake/api/autosave",
+    AutosaveURL: "/m/intake/api/responses/" + url.PathEscape(responseID) + "/autosave",
     AutosaveID:  responseID + ":" + screen.ID,
 })
-mux.Handle("/m/intake/api/autosave", forms.AutosaveHandlerForm(def, func(r *http.Request, p forms.AutosavePatch) (forms.Answers, error) {
-    cur := load(r) // module-owned storage
+mux.Handle("/m/intake/api/responses/{id}/autosave", forms.AutosaveHandlerForm(def, func(r *http.Request, p forms.AutosavePatch) (forms.Answers, error) {
+    key := forms.AuthorizedAutosaveForm(r)
+    cur, err := load(r.Context(), key)
+    if err != nil {
+        return nil, err
+    }
     p.Apply(&cur)
-    return cur, save(r, cur)
-}))
+    return cur, save(r.Context(), key, cur)
+}, authorizeResponseEdit))
 ```
+
+In this example, `authorizeResponseEdit` gets the response ID from
+`r.PathValue("id")`, verifies the viewer's edit access, and returns the response's
+canonical key. Wrap `forms.ErrAutosaveTransient` if the access check cannot
+complete and should be retried.
 
 ### Autosave receipts across restarts
 
 `AutosaveHandler` and `AutosaveHandlerForm` keep receipts in memory for the
 lifetime of the handler. After a restart, an unknown ID reports `not-saved`.
 Use a callback that can safely reapply a patch with these handlers.
-Use `PostgresAutosaveHandlerForm(form, db, save)` to make both the receipt and
+Use `PostgresAutosaveHandlerForm(form, db, save, authorize)` to make both the receipt and
 the answers survive restarts across module instances. Add this table and index
 to a module migration and use the same module schema for the handler's database
 connection and the answers.
@@ -771,18 +807,27 @@ CREATE TABLE autosave_drafts (
     scope text NOT NULL,
     draft_id text NOT NULL,
     sequence bigint NOT NULL,
+    saved boolean NOT NULL,
     PRIMARY KEY (scope, draft_id)
 );
-CREATE INDEX autosave_drafts_latest ON autosave_drafts
-    (scope, sequence DESC, draft_id COLLATE "C" DESC);
+CREATE INDEX autosave_drafts_latest ON autosave_drafts (scope, sequence DESC);
 ```
 
-The callback takes `func(*http.Request, *sql.Tx, forms.AutosavePatch) (forms.Answers, error)`.
+For a table from the earlier handler, add `saved boolean NOT NULL DEFAULT true`
+and set the old `sequence` values to zero before serving with the new handler.
+Keep the same scope for existing receipts. The handler hashes the key returned
+by `authorize` with SHA-256 and stores the hex digest. To retain a scope from the
+earlier handler, return the JSON encoding of the trusted tuple
+`[savePath, canonicalQuery, canonicalFormHint]`. The earlier handler used an
+empty query for a form hint and omitted `echo` from queries for URL-scoped forms.
+
+The save callback takes `func(*http.Request, *sql.Tx, forms.AutosavePatch) (forms.Answers, error)`.
 It must load and write answers through the supplied transaction. The handler
 commits the transaction after the callback succeeds. Keep receipts for as long
 as a draft can replay. Mount GET, POST, and OPTIONS at the autosave URL and
-apply the module's access checks before the handler. Status checks return only
-the receipt state, and repeat saves with a receipt return a 204 acknowledgment.
+supply the edit authorization callback. A repeat save with a committed receipt
+returns a 204 acknowledgment. An untagged request can still use a handler
+without a callback, with the module's access check in its save function.
 
 ## Testing with coretest
 

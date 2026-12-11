@@ -237,6 +237,9 @@ async function checkScriptOrder(inlineQueueFirst) {
     Date: class extends Date { static now() { return start + elapsed; } },
     clearTimeout: (fn) => timers.delete(fn),
     fetch: async (url, { method, body, headers }) => {
+      if (headers["X-Togavsu-Autosave-Prepare"]) {
+        return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "not-saved" }) };
+      }
       if (method === "GET") {
         checks.push({ url, headers });
         return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": checkAcknowledgment }) };
@@ -356,29 +359,39 @@ async function checkScriptOrder(inlineQueueFirst) {
   await window.TogavsuFormsOffline.flush();
   const cancelled = window.htmx.ajax("POST", "/save", { source: form });
   await new Promise(setImmediate);
-  live.abort();
+  const beforeAbort = sent.length;
+  window.htmx.trigger(form, "htmx:abort");
   await assert.rejects(cancelled);
   assert.deepEqual(outcomes, [true, "aborted"], "a real cancellation still signals abort");
   await window.TogavsuFormsOffline.flush();
   await advance(1000);
+  assert.equal(sent.length, beforeAbort, "an explicit abort retires the draft");
+  const beforeSend = window.htmx.ajax("POST", "/save", { source: form });
+  window.htmx.trigger(form, "htmx:abort");
+  await assert.rejects(beforeSend);
+  await window.TogavsuFormsOffline.flush();
+  assert.equal(sent.length, beforeAbort, "an abort before the POST retires the draft");
+  assert.equal(outcomes.pop(), "aborted");
+  const beforeLoss = sent.length;
   const networkFailure = window.htmx.ajax("POST", "/save", { source: form });
   await new Promise(setImmediate);
   live.fail();
   await networkFailure;
   assert.deepEqual(outcomes, [true, "aborted", true], "a network error resolves when the draft is queued");
   await advance(1000);
+  assert.equal(sent.length, beforeLoss + 1, "a lost POST response with a saved receipt never resends");
   const hung = window.htmx.ajax("POST", "/save", { source: form });
   await new Promise(setImmediate);
   const stalled = live;
   await advance(59999);
-  assert.equal(checks.length, 0);
+  assert.equal(checks.length, 1, "the failed connection was checked before retry");
   assert.equal(live, stalled);
   await advance(1);
   await hung;
   assert.equal(live, undefined);
   assert.equal(stalled.readyState, 0);
-  assert.equal(checks.length, 1);
-  assert.deepEqual({ ...checks[0].headers }, {
+  assert.equal(checks.length, 2);
+  assert.deepEqual({ ...checks[1].headers }, {
     "X-Togavsu-Autosave-Check": stalled.headers["x-togavsu-autosave-draft"],
     "X-Togavsu-Autosave-Form": stalled.headers["x-togavsu-autosave-form"],
   });
@@ -503,8 +516,15 @@ async function checkScriptOrder(inlineQueueFirst) {
     await waiting;
     assert.equal(live, first);
     assert.equal(form.querySelector("[data-autosave-storage-error]").getAttribute("role"), "alert");
-    first.respond(204, new Headers({ "X-Togavsu-Autosave": "saved", [header]: value }));
+    const triggered = [];
+    form.addEventListener("autosave-saved", (event) => triggered.push(event.detail.field), { once: true });
+    first.respond(204, new Headers({
+      "X-Togavsu-Autosave": "saved",
+      "HX-Trigger": '{"autosave-saved":{"field":"name"}}',
+      [header]: value,
+    }));
     await old;
+    assert.deepEqual(triggered, ["name"], "HTMX fires HX-Trigger before deferred navigation");
     await new Promise(setImmediate);
     const newer = live;
     assert.equal(newer.url, "/save");

@@ -33,7 +33,10 @@ func TestPGPublicProxyExpiredCSRFHasOpaqueCORS(t *testing.T) {
 	e := newEnv(t)
 	e.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/save" {
-			t.Error("expired CSRF reached the module")
+			if r.Method != http.MethodGet || r.Header.Get("X-Togavsu-Autosave-Prepare") != "example" {
+				t.Error("expired CSRF reached the module")
+			}
+			w.Header().Set("X-Togavsu-Autosave", "not-saved")
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -45,6 +48,22 @@ func TestPGPublicProxyExpiredCSRFHasOpaqueCORS(t *testing.T) {
 		t.Fatalf("install: %d %s", res.code, res.body)
 	}
 	e.approveAll("matter-clock")
+
+	prepare, err := http.NewRequest(http.MethodGet, e.srv.URL+"/p/matter-clock/save", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare.Header.Set("Origin", "null")
+	prepare.Header.Set("X-Togavsu-Autosave-Prepare", "example")
+	prepared, err := http.DefaultClient.Do(prepare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared.Body.Close()
+	if prepared.StatusCode != http.StatusNoContent || prepared.Header.Get("Access-Control-Allow-Origin") != "null" ||
+		prepared.Header.Get("X-Togavsu-Autosave") != "not-saved" {
+		t.Fatalf("preparation status %d, headers %v", prepared.StatusCode, prepared.Header)
+	}
 
 	secret := e.rt.Last("matter-clock").Secrets["togavsu_webhook_secret"]
 	token, err := modules.IssueSignedPublicCSRF([]byte(secret), "matter-clock", time.Minute, time.Now().Add(-time.Hour))

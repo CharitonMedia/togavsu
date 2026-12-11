@@ -1,102 +1,116 @@
 package forms
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 )
 
 const (
-	autosaveDraftHeader = "X-Togavsu-Autosave-Draft"
-	autosaveFormHeader  = "X-Togavsu-Autosave-Form"
-	autosaveCheckHeader = "X-Togavsu-Autosave-Check"
+	autosaveDraftHeader   = "X-Togavsu-Autosave-Draft"
+	autosaveFormHeader    = "X-Togavsu-Autosave-Form"
+	autosaveCheckHeader   = "X-Togavsu-Autosave-Check"
+	autosavePrepareHeader = "X-Togavsu-Autosave-Prepare"
 )
 
 var errAutosaveStale = errors.New("a newer draft was saved")
 var errAutosaveDuplicate = errors.New("draft already saved")
 
+// AutosaveAuthorize resolves the request to a stable key for the form record and
+// checks permission to edit it. Return the same key on GET and POST, across URLs
+// and viewers that edit the same answers. A form header is only a lookup hint.
+// Return or wrap ErrAutosaveTransient if authorization cannot be checked.
+type AutosaveAuthorize func(*http.Request) (string, error)
+
+type autosaveFormKey struct{}
+
+// AuthorizedAutosaveForm returns the key supplied by AutosaveAuthorize. A save
+// callback can use it to write to the authorized record.
+func AuthorizedAutosaveForm(r *http.Request) string {
+	key, _ := r.Context().Value(autosaveFormKey{}).(string)
+	return key
+}
+
 type autosaveDraft struct {
 	scope string
-	autosavePosition
+	id    string
 }
 
-type autosavePosition struct {
-	id       string
-	sequence int64
-}
-
-func (p autosavePosition) before(other autosavePosition) bool {
-	return p.sequence < other.sequence || p.sequence == other.sequence && p.id < other.id
-}
-
-func requestAutosaveDraft(r *http.Request, header string) (autosaveDraft, error) {
-	id := r.Header.Get(header)
-	if id == "" {
-		return autosaveDraft{}, nil
-	}
-	number, suffix, found := strings.Cut(id, ".")
-	sequence, err := strconv.ParseInt(number, 10, 64)
-	if err != nil || sequence < 0 || strconv.FormatInt(sequence, 10) != number || !found || suffix == "" || len(id) > 128 ||
-		strings.Trim(suffix, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-._") != "" {
-		return autosaveDraft{}, errors.New("invalid autosave draft")
-	}
-	form := r.Header.Get(autosaveFormHeader)
-	var query string
-	if form == "" {
-		// An endpoint can identify a form through the URL when there is no form ID.
-		values := r.URL.Query()
-		values.Del("echo")
-		query = values.Encode()
-	}
-	key, _ := json.Marshal([3]string{r.URL.Path, query, form})
-	hash := sha256.Sum256(key)
-	return autosaveDraft{hex.EncodeToString(hash[:]), autosavePosition{id, sequence}}, nil
+func validAutosaveDraftID(id string) bool {
+	return id != "" && len(id) <= 128 && strings.Trim(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-._") == ""
 }
 
 type autosaveDrafts struct {
-	check func(*http.Request, autosaveDraft) (bool, error)
+	check func(*http.Request, autosaveDraft, bool) (bool, error)
 	apply func(*http.Request, autosaveDraft, AutosavePatch) (Answers, error)
 }
 
+type autosaveReceipt struct {
+	revision int64
+	saved    bool
+}
+
 type autosaveFormDrafts struct {
-	write sync.Mutex
-	mu    sync.RWMutex // Status reads never wait for the save callback.
-	last  autosavePosition
-	saved map[string]bool
+	write    sync.Mutex
+	mu       sync.Mutex // Status and reservation never wait for the save callback.
+	next     int64
+	last     int64
+	receipts map[string]autosaveReceipt
 }
 
 func memoryAutosaveDrafts(save AutosaveFunc) autosaveDrafts {
 	var forms sync.Map
 	return autosaveDrafts{
-		check: func(_ *http.Request, draft autosaveDraft) (bool, error) {
-			v, ok := forms.Load(draft.scope)
-			if !ok {
-				return false, nil
+		check: func(_ *http.Request, draft autosaveDraft, prepare bool) (bool, error) {
+			var v any
+			if prepare {
+				v, _ = forms.LoadOrStore(draft.scope, &autosaveFormDrafts{})
+			} else {
+				var ok bool
+				v, ok = forms.Load(draft.scope)
+				if !ok {
+					return false, nil
+				}
 			}
 			state := v.(*autosaveFormDrafts)
-			state.mu.RLock()
-			defer state.mu.RUnlock()
-			return state.saved[draft.id], nil
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			receipt, exists := state.receipts[draft.id]
+			if prepare && !exists {
+				state.next++
+				if state.receipts == nil {
+					state.receipts = make(map[string]autosaveReceipt)
+				}
+				state.receipts[draft.id] = autosaveReceipt{revision: state.next}
+			}
+			return receipt.saved, nil
 		},
 		apply: func(r *http.Request, draft autosaveDraft, patch AutosavePatch) (Answers, error) {
 			if draft.id == "" {
 				return save(r, patch)
 			}
-			v, _ := forms.LoadOrStore(draft.scope, &autosaveFormDrafts{})
+			v, ok := forms.Load(draft.scope)
+			if !ok {
+				return nil, ErrAutosaveTransient
+			}
 			state := v.(*autosaveFormDrafts)
 			state.write.Lock()
 			defer state.write.Unlock()
-			if state.saved[draft.id] {
+			state.mu.Lock()
+			receipt, exists := state.receipts[draft.id]
+			state.mu.Unlock()
+			switch {
+			case !exists:
+				return nil, ErrAutosaveTransient
+			case receipt.saved:
 				return nil, errAutosaveDuplicate
-			}
-			if draft.before(state.last) {
+			case receipt.revision < state.last:
 				return nil, errAutosaveStale
 			}
 			if err := r.Context().Err(); err != nil {
@@ -105,11 +119,9 @@ func memoryAutosaveDrafts(save AutosaveFunc) autosaveDrafts {
 			answers, err := save(r, patch)
 			if err == nil {
 				state.mu.Lock()
-				if state.saved == nil {
-					state.saved = make(map[string]bool)
-				}
-				state.saved[draft.id] = true
-				state.last = draft.autosavePosition
+				receipt.saved = true
+				state.receipts[draft.id] = receipt
+				state.last = receipt.revision
 				state.mu.Unlock()
 			}
 			return answers, err
@@ -118,16 +130,41 @@ func memoryAutosaveDrafts(save AutosaveFunc) autosaveDrafts {
 }
 
 // PostgresAutosaveHandlerForm records draft receipts in the same transaction as
-// the answers. The module must install the autosave_drafts table in its schema
-// and use tx for all reads and writes from save. Mount the handler behind the
-// module's authorization checks for both saves and status checks.
-func PostgresAutosaveHandlerForm(form Form, db *sql.DB, save func(*http.Request, *sql.Tx, AutosavePatch) (Answers, error)) http.Handler {
-	const saved = `SELECT EXISTS (SELECT 1 FROM autosave_drafts WHERE scope = $1 AND draft_id = $2)`
+// the answers. Install the autosave_drafts table in the module schema and use tx
+// for all reads and writes from save. Supply authorize to use draft receipts.
+func PostgresAutosaveHandlerForm(form Form, db *sql.DB, save func(*http.Request, *sql.Tx, AutosavePatch) (Answers, error), authorize ...AutosaveAuthorize) http.Handler {
+	const receiptQuery = `SELECT sequence, saved FROM autosave_drafts WHERE scope = $1 AND draft_id = $2`
 	return autosaveHandler(form, autosaveDrafts{
-		check: func(r *http.Request, draft autosaveDraft) (bool, error) {
-			var ok bool
-			err := db.QueryRowContext(r.Context(), saved, draft.scope, draft.id).Scan(&ok)
-			return ok, err
+		check: func(r *http.Request, draft autosaveDraft, prepare bool) (bool, error) {
+			ctx := r.Context()
+			if prepare {
+				// A separate lock lets a receipt check complete while a save is open.
+				tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+				if err != nil {
+					return false, err
+				}
+				defer tx.Rollback()
+				if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "autosave-prepare:"+draft.scope); err != nil {
+					return false, err
+				}
+				var saved bool
+				err = tx.QueryRowContext(ctx, `SELECT saved FROM autosave_drafts WHERE scope = $1 AND draft_id = $2`, draft.scope, draft.id).Scan(&saved)
+				if errors.Is(err, sql.ErrNoRows) {
+					_, err = tx.ExecContext(ctx, `INSERT INTO autosave_drafts (scope, draft_id, sequence, saved)
+						SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, false FROM autosave_drafts WHERE scope = $1`, draft.scope, draft.id)
+				}
+				if err != nil {
+					return false, err
+				}
+				return saved, tx.Commit()
+			}
+			var revision int64
+			var saved bool
+			err := db.QueryRowContext(ctx, receiptQuery, draft.scope, draft.id).Scan(&revision, &saved)
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			return saved, err
 		},
 		apply: func(r *http.Request, draft autosaveDraft, patch AutosavePatch) (Answers, error) {
 			ctx := r.Context()
@@ -141,23 +178,23 @@ func PostgresAutosaveHandlerForm(form Form, db *sql.DB, save func(*http.Request,
 				if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "autosave:"+draft.scope); err != nil {
 					return transient(err)
 				}
-				var ok bool
-				if err := tx.QueryRowContext(ctx, saved, draft.scope, draft.id).Scan(&ok); err != nil {
+				var revision int64
+				var saved bool
+				if err := tx.QueryRowContext(ctx, receiptQuery, draft.scope, draft.id).Scan(&revision, &saved); err != nil {
 					return transient(err)
 				}
-				if ok {
+				if saved {
 					return nil, errAutosaveDuplicate
 				}
-				var last autosavePosition
-				err := tx.QueryRowContext(ctx, `SELECT sequence, draft_id FROM autosave_drafts WHERE scope = $1
-					ORDER BY sequence DESC, draft_id COLLATE "C" DESC LIMIT 1`, draft.scope).Scan(&last.sequence, &last.id)
-				switch {
-				case err != nil && !errors.Is(err, sql.ErrNoRows):
+				var newer bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM autosave_drafts
+					WHERE scope = $1 AND saved AND sequence > $2)`, draft.scope, revision).Scan(&newer); err != nil {
 					return transient(err)
-				case err == nil && draft.before(last):
+				}
+				if newer {
 					return nil, errAutosaveStale
 				}
-				if _, err := tx.ExecContext(ctx, `INSERT INTO autosave_drafts (scope, draft_id, sequence) VALUES ($1, $2, $3)`, draft.scope, draft.id, draft.sequence); err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE autosave_drafts SET saved = true WHERE scope = $1 AND draft_id = $2`, draft.scope, draft.id); err != nil {
 					return transient(err)
 				}
 			}
@@ -170,5 +207,17 @@ func PostgresAutosaveHandlerForm(form Form, db *sql.DB, save func(*http.Request,
 			}
 			return answers, nil
 		},
-	})
+	}, authorize...)
+}
+
+func authorizeAutosave(r *http.Request, authorizers []AutosaveAuthorize) (*http.Request, string, error) {
+	if len(authorizers) == 0 || authorizers[0] == nil {
+		return r, "", nil
+	}
+	key, err := authorizers[0](r)
+	if err != nil || key == "" {
+		return r, "", err
+	}
+	hash := sha256.Sum256([]byte(key))
+	return r.WithContext(context.WithValue(r.Context(), autosaveFormKey{}, key)), hex.EncodeToString(hash[:]), nil
 }

@@ -67,6 +67,9 @@ const fetches = [];
 
 async function main() {
   const fetchFn = async function (url, opts) {
+    if (opts.method === "GET") {
+      return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "not-saved" }) };
+    }
     fetches.push({ url, opts });
     return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "saved" }) };
   };

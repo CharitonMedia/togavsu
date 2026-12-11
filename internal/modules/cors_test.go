@@ -49,7 +49,7 @@ func corsTestRoutes(upstream string) http.Handler {
 
 func TestOpaqueOriginProxyPreflight(t *testing.T) {
 	routes := corsTestRoutes("http://unused.example.test")
-	requested := []string{"content-type", "x-csrf-token", "hx-request", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "x-togavsu-forms-offline", "x-togavsu-autosave-draft", "x-togavsu-autosave-form", "x-togavsu-autosave-check", "x-togavsu-public-step", "x-togavsu-context-token"}
+	requested := []string{"content-type", "x-csrf-token", "hx-request", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "x-togavsu-forms-offline", "x-togavsu-autosave-draft", "x-togavsu-autosave-form", "x-togavsu-autosave-check", "x-togavsu-autosave-prepare", "x-togavsu-public-step", "x-togavsu-context-token"}
 	for _, path := range []string{"/p/forms/save", "/m/forms/save"} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodOptions, path, nil)
@@ -106,18 +106,24 @@ func TestPublicAutosaveStatusSharesRateLimit(t *testing.T) {
 func TestFrameProxyAutosaveStatus(t *testing.T) {
 	upstream := httptest.NewServer(forms.AutosaveHandler(func(*http.Request, forms.AutosavePatch) (forms.Answers, error) {
 		return nil, nil
-	}))
+	}, func(r *http.Request) (string, error) { return r.URL.Path, nil }))
 	defer upstream.Close()
 	routes := corsTestRoutes(upstream.URL)
 	post := httptest.NewRequest(http.MethodPost, "/m/forms/save", strings.NewReader("name=Avery"))
 	post.Header.Set("X-Togavsu-Autosave-Draft", "10.example")
 	check := httptest.NewRequest(http.MethodGet, "/m/forms/save", nil)
 	check.Header.Set("X-Togavsu-Autosave-Check", "10.example")
-	for _, req := range []*http.Request{post, check} {
+	prepare := httptest.NewRequest(http.MethodGet, "/m/forms/save", nil)
+	prepare.Header.Set("X-Togavsu-Autosave-Prepare", "10.example")
+	for _, req := range []*http.Request{prepare, post, check} {
+		want := "saved"
+		if req == prepare {
+			want = "not-saved"
+		}
 		req.Header.Set("Origin", "null")
 		res := httptest.NewRecorder()
 		routes.ServeHTTP(res, req)
-		if res.Code != http.StatusNoContent || res.Header().Get("X-Togavsu-Autosave") != "saved" ||
+		if res.Code != http.StatusNoContent || res.Header().Get("X-Togavsu-Autosave") != want ||
 			res.Header().Get("Access-Control-Allow-Origin") != "null" {
 			t.Fatalf("%s: status %d, headers %v", req.Method, res.Code, res.Header())
 		}
@@ -173,12 +179,44 @@ func TestUnknownPublicModuleIDsShareLimiter(t *testing.T) {
 	}
 }
 
+func TestSaturatedUnknownPublicAdmissionUsesMemory(t *testing.T) {
+	now := time.Now()
+	svc := &Service{d: Deps{
+		Settings: corsTestSettings{},
+		Now:      func() time.Time { return now },
+	}}
+	for range 60 {
+		if wait, err := svc.admitPublic(context.Background(), "", now); wait != 0 || err != nil {
+			t.Fatalf("fill shared bucket: wait %s, error %v", wait, err)
+		}
+	}
+	// A valid slug would reach the database on a cache miss. Both dependencies
+	// are deliberately nil once the shared bucket is full.
+	svc.d.Settings = nil
+	routes := (&Handler{Svc: svc}).Routes()
+	for i := range 3 {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/p/missing-%d/save", i), nil)
+		req.Header.Set("Origin", "null")
+		res := httptest.NewRecorder()
+		routes.ServeHTTP(res, req)
+		if res.Code != http.StatusTooManyRequests || res.Header().Get("Retry-After") != "60" ||
+			res.Header().Get("Access-Control-Allow-Origin") != "null" {
+			t.Fatalf("saturated bucket: status %d, headers %v", res.Code, res.Header())
+		}
+	}
+}
+
 func TestPublicProxyRejectedReplaysAreHeld(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not available for public proxy replay check")
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.Header.Get("X-Togavsu-Autosave-Prepare") != "" {
+			w.Header().Set("X-Togavsu-Autosave", "not-saved")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/save" || r.Header.Get("X-Togavsu-Forms-Offline") != "1" {
 			t.Errorf("unexpected proxied replay: %s %s, offline %q", r.Method, r.URL.Path, r.Header.Get("X-Togavsu-Forms-Offline"))
 		}

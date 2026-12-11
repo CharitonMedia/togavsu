@@ -56,6 +56,25 @@ func assertAutosaveStatus(t *testing.T, h http.Handler, id, form, want string) {
 	}
 }
 
+func authorizeTestForm(r *http.Request) (string, error) {
+	key := r.Header.Get(autosaveFormHeader)
+	if key == "" {
+		key = r.URL.Path
+	}
+	return key, nil
+}
+
+func prepareAutosave(t *testing.T, h http.Handler, id, form string) {
+	t.Helper()
+	r := autosaveDraftRequest(http.MethodGet, "", form, nil)
+	r.Header.Set(autosavePrepareHeader, id)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent || w.Header().Get("X-Togavsu-Autosave") != "not-saved" {
+		t.Fatalf("prepare %s: status %d, headers %v", id, w.Code, w.Header())
+	}
+}
+
 func TestAutosaveDraftArrivingLateDoesNotOverwrite(t *testing.T) {
 	var stored Answers
 	saves := 0
@@ -63,8 +82,9 @@ func TestAutosaveDraftArrivingLateDoesNotOverwrite(t *testing.T) {
 		saves++
 		patch.Apply(&stored)
 		return stored, nil
-	})
+	}, authorizeTestForm)
 	const form = "response:screen"
+	prepareAutosave(t, h, "9999999999999.old", form)
 	reader, writer := io.Pipe()
 	defer reader.Close()
 	defer writer.Close()
@@ -72,7 +92,7 @@ func TestAutosaveDraftArrivingLateDoesNotOverwrite(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		req := autosaveDraftRequest(http.MethodPost, "1.old", form, reader)
+		req := autosaveDraftRequest(http.MethodPost, "9999999999999.old", form, reader)
 		req.URL.RawQuery += "&view=earlier"
 		h.ServeHTTP(late, req)
 	}()
@@ -80,10 +100,11 @@ func TestAutosaveDraftArrivingLateDoesNotOverwrite(t *testing.T) {
 	if _, err := io.WriteString(writer, `{"field":"name",`); err != nil {
 		t.Fatal(err)
 	}
-	assertAutosaveStatus(t, h, "1.old", form, "not-saved")
+	assertAutosaveStatus(t, h, "9999999999999.old", form, "not-saved")
+	prepareAutosave(t, h, "1.new", form)
 	const latest = `{"field":"name","value":"New"}`
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, autosaveDraftRequest(http.MethodPost, "2.new", form, strings.NewReader(latest)))
+	h.ServeHTTP(w, autosaveDraftRequest(http.MethodPost, "1.new", form, strings.NewReader(latest)))
 	if w.Code != http.StatusOK || w.Header().Get("X-Togavsu-Autosave") != "saved" {
 		t.Fatalf("new draft: status %d, headers %v", w.Code, w.Header())
 	}
@@ -98,9 +119,9 @@ func TestAutosaveDraftArrivingLateDoesNotOverwrite(t *testing.T) {
 		stored.Get("name").StringValue() != "New" || saves != 1 {
 		t.Fatalf("late draft: status %d, headers %v, stored %v, saves %d", late.Code, late.Header(), stored, saves)
 	}
-	assertAutosaveStatus(t, h, "1.old", form, "not-saved")
-	assertAutosaveStatus(t, h, "2.new", "another-response:screen", "not-saved")
-	assertAutosaveStatus(t, h, "2.new", form, "saved")
+	assertAutosaveStatus(t, h, "9999999999999.old", form, "not-saved")
+	assertAutosaveStatus(t, h, "1.new", "another-response:screen", "not-saved")
+	assertAutosaveStatus(t, h, "1.new", form, "saved")
 }
 
 func TestAutosaveDraftRepeatWhileSaving(t *testing.T) {
@@ -115,7 +136,8 @@ func TestAutosaveDraftRepeatWhileSaving(t *testing.T) {
 			<-release
 		}
 		return nil, nil
-	})
+	}, authorizeTestForm)
+	prepareAutosave(t, h, "1.draft", "form")
 	var wg sync.WaitGroup
 	var responses [2]*httptest.ResponseRecorder
 	for i := range responses {
@@ -125,7 +147,7 @@ func TestAutosaveDraftRepeatWhileSaving(t *testing.T) {
 		})
 	}
 	<-started
-	assertAutosaveStatus(t, h, "1.draft", "form", "not-saved")
+	assertAutosaveStatus(t, h, "9000000000000.draft", "form", "not-saved")
 	finish()
 	wg.Wait()
 	for _, w := range responses {
@@ -140,12 +162,100 @@ func TestAutosaveDraftRepeatWhileSaving(t *testing.T) {
 	assertAutosaveStatus(t, AutosaveHandler(nil), "1.draft", "form", "not-saved")
 }
 
+func TestAutosaveAuthorizesBeforeReceiptAccess(t *testing.T) {
+	var receipts, writes int
+	authorize := func(r *http.Request) (string, error) {
+		key := r.URL.Query().Get("record")
+		if key == "" || key != r.Header.Get("X-Test-Viewer") {
+			return "", errors.New("access denied")
+		}
+		return key, nil
+	}
+	h := autosaveHandler(Form{}, autosaveDrafts{
+		check: func(r *http.Request, draft autosaveDraft, _ bool) (bool, error) {
+			receipts++
+			return AuthorizedAutosaveForm(r) == "case-a", nil
+		},
+		apply: func(r *http.Request, _ autosaveDraft, _ AutosavePatch) (Answers, error) {
+			writes++
+			if AuthorizedAutosaveForm(r) != "case-a" {
+				t.Errorf("save did not receive its authorized form")
+			}
+			return nil, errAutosaveStale
+		},
+	}, authorize)
+	for _, test := range []struct {
+		method, viewer, record, wantAck string
+		wantCode                        int
+	}{
+		{http.MethodGet, "case-b", "case-a", "not-saved", http.StatusNoContent},
+		{http.MethodGet, "case-b", "case-b", "not-saved", http.StatusNoContent},
+		{http.MethodGet, "case-a", "case-a", "saved", http.StatusNoContent},
+		{http.MethodPost, "case-b", "case-a", "", http.StatusForbidden},
+		{http.MethodPost, "case-a", "case-a", "", http.StatusConflict},
+	} {
+		r := autosaveDraftRequest(test.method, "1.draft", "claimed-case-a", strings.NewReader("name=Avery"))
+		r.URL.RawQuery += "&record=" + test.record
+		r.Header.Set("X-Test-Viewer", test.viewer)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != test.wantCode || w.Header().Get("X-Togavsu-Autosave") != test.wantAck {
+			t.Fatalf("%+v: status %d, headers %v", test, w.Code, w.Header())
+		}
+	}
+	if receipts != 2 || writes != 1 {
+		t.Fatalf("receipt lookups %d, writes %d", receipts, writes)
+	}
+}
+
+func TestAutosaveReceiptFollowsResolvedForm(t *testing.T) {
+	saves := 0
+	h := AutosaveHandler(func(r *http.Request, _ AutosavePatch) (Answers, error) {
+		if AuthorizedAutosaveForm(r) != "response-a" {
+			t.Fatal("save reached the wrong response")
+		}
+		saves++
+		return nil, nil
+	}, func(r *http.Request) (string, error) {
+		return r.URL.Query().Get("record"), nil
+	})
+	request := func(method, draft, hint, record string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := autosaveDraftRequest(method, draft, hint, strings.NewReader("name=Avery"))
+		r.URL.RawQuery += "&record=" + record
+		if draft == "" {
+			r.Header.Set(autosavePrepareHeader, "draft-a")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := request(http.MethodGet, "", "screen-a", "response-a"); w.Code != http.StatusNoContent {
+		t.Fatalf("prepare: status %d, headers %v", w.Code, w.Header())
+	}
+	if w := request(http.MethodPost, "draft-a", "screen-b", "response-a"); w.Header().Get("X-Togavsu-Autosave") != "saved" {
+		t.Fatalf("save: status %d, headers %v", w.Code, w.Header())
+	}
+	if w := request(http.MethodPost, "draft-a", "screen-c", "response-a"); w.Code != http.StatusNoContent {
+		t.Fatalf("repeat: status %d, headers %v", w.Code, w.Header())
+	}
+	if w := request(http.MethodGet, "draft-a", "screen-a", "response-b"); w.Header().Get("X-Togavsu-Autosave") != "not-saved" {
+		t.Fatalf("another form: status %d, headers %v", w.Code, w.Header())
+	}
+	if w := request(http.MethodPost, "unprepared", "screen-a", "response-a"); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unprepared draft: status %d, headers %v", w.Code, w.Header())
+	}
+	if saves != 1 {
+		t.Fatalf("save was called %d times", saves)
+	}
+}
+
 func TestAutosaveCheckFailureDoesNotReportNotSaved(t *testing.T) {
 	h := autosaveHandler(Form{}, autosaveDrafts{
-		check: func(_ *http.Request, _ autosaveDraft) (bool, error) {
+		check: func(_ *http.Request, _ autosaveDraft, _ bool) (bool, error) {
 			return false, errors.New("receipt lookup failed")
 		},
-	})
+	}, authorizeTestForm)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, autosaveDraftRequest(http.MethodGet, "1.draft", "form", nil))
 	if w.Code != http.StatusServiceUnavailable || w.Header().Get("X-Togavsu-Autosave") != "" {
@@ -162,7 +272,7 @@ func TestPostgresAutosaveDraftReceipts(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	ctx := context.Background()
 	if _, err := conn.ExecContext(ctx, `CREATE TABLE autosave_drafts (
-		scope text NOT NULL, draft_id text NOT NULL, sequence bigint NOT NULL,
+		scope text NOT NULL, draft_id text NOT NULL, sequence bigint NOT NULL, saved boolean NOT NULL,
 		PRIMARY KEY (scope, draft_id))`); err != nil {
 		t.Fatal(err)
 	}
@@ -189,16 +299,19 @@ func TestPostgresAutosaveDraftReceipts(t *testing.T) {
 			t.Fatalf("post %s: status %d, headers %v, body %q", id, w.Code, w.Header(), w.Body.String())
 		}
 	}
-	h := PostgresAutosaveHandlerForm(Form{}, conn, save)
+	h := PostgresAutosaveHandlerForm(Form{}, conn, save, authorizeTestForm)
+	prepareAutosave(t, h, "9000000000000.draft", "form")
+	prepareAutosave(t, h, "3.draft", "form")
 	post(h, "3.draft", "Rollback", http.StatusServiceUnavailable, "")
 	assertAutosaveStatus(t, h, "3.draft", "form", "not-saved")
-	post(h, "2.draft", "Avery", http.StatusOK, "saved")
-	post(h, "3.draft", "Casey", http.StatusOK, "saved")
-	h = PostgresAutosaveHandlerForm(Form{}, conn, save)
-	assertAutosaveStatus(t, h, "2.draft", "form", "saved")
-	post(h, "2.draft", "Repeat", http.StatusNoContent, "saved")
-	post(h, "1.draft", "Stale", http.StatusConflict, "")
-	assertAutosaveStatus(t, h, "1.draft", "form", "not-saved")
+	post(h, "3.draft", "Avery", http.StatusOK, "saved")
+	prepareAutosave(t, h, "1.draft", "form")
+	post(h, "1.draft", "Casey", http.StatusOK, "saved")
+	h = PostgresAutosaveHandlerForm(Form{}, conn, save, authorizeTestForm)
+	assertAutosaveStatus(t, h, "3.draft", "form", "saved")
+	post(h, "3.draft", "Repeat", http.StatusNoContent, "saved")
+	post(h, "9000000000000.draft", "Stale", http.StatusConflict, "")
+	assertAutosaveStatus(t, h, "9000000000000.draft", "form", "not-saved")
 	var names string
 	if err := conn.QueryRowContext(ctx, `SELECT string_agg(name, ',' ORDER BY name) FROM answers`).Scan(&names); err != nil {
 		t.Fatal(err)
@@ -518,7 +631,7 @@ func TestAutosaveHandlerOpaqueCORS(t *testing.T) {
 	if got := rec.Header().Get("X-Togavsu-Autosave"); got != "" {
 		t.Fatalf("preflight acknowledgment = %q", got)
 	}
-	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "Retry-After, X-Togavsu-Autosave, HX-Redirect, HX-Refresh, HX-Location" {
+	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "Retry-After, X-Togavsu-Autosave, HX-Redirect, HX-Refresh, HX-Location, HX-Trigger, HX-Trigger-After-Swap, HX-Trigger-After-Settle" {
 		t.Fatalf("exposed response headers = %q", got)
 	}
 	headers := strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers"))
@@ -597,7 +710,7 @@ func TestOfflineReplayMaskedClearInRepeatingRow(t *testing.T) {
 		patch.Apply(&stored)
 		persisted = append(persisted, stored.Get("kids").RowsValue()[0]["masked"])
 		return stored, nil
-	})
+	}, authorizeTestForm)
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
