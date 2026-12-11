@@ -307,3 +307,20 @@ func TestClusterEnd(t *testing.T) {
 		t.Fatal("ClusterEnd past the end")
 	}
 }
+
+// A subset of Standard Latin glyphs is Nonsymbolic; any other subset is Symbolic.
+func TestDescriptorFlags(t *testing.T) {
+	for _, c := range []struct {
+		texts []string
+		want  bool
+	}{
+		{[]string{"Ł", "é", "€", "—"}, true},
+		{[]string{"Ł", "Ω"}, false},
+		{[]string{"李"}, false},
+		{[]string{"Ж"}, false},
+	} {
+		if got := standardLatin(c.texts); got != c.want {
+			t.Errorf("standardLatin(%q) = %v, want %v", c.texts, got, c.want)
+		}
+	}
+}

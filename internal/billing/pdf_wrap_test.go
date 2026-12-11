@@ -381,3 +381,31 @@ func TestCapLinesMarksEveryCut(t *testing.T) {
 		t.Fatalf("lines that fit changed: %q", got)
 	}
 }
+
+// A billing email wider than the firm column wraps whole inside the contact block, so the
+// printed address is still the one to write to.
+func TestInvoicePDFWrapsLongEmail(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Long email", "hourly", 0, 0)
+	f.logTime(f.attorney, m.ID, "2026-06-01", 1, nil)
+	inv := f.sent(m.ID)
+	email := "billing@internationalcommerciallitigationanddisputeresolution.litigationgroup.example"
+	restore := overrideSettings(f.svc, settingOverride{"firm.email": email})
+	defer restore()
+	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	L, _ := loadLayout()
+	var printed string
+	var lines int
+	for _, p := range pdfPlacedText(t, pdf) {
+		if rest := email[len(printed):]; p.x < L.HeaderX && p.text != "" && (printed != "" || strings.HasPrefix(p.text, "billing@")) && strings.HasPrefix(rest, p.text) {
+			printed += p.text
+			lines++
+		}
+	}
+	if printed != email || lines < 2 {
+		t.Fatalf("email printed as %q over %d lines; want %q wrapped", printed, lines, email)
+	}
+}

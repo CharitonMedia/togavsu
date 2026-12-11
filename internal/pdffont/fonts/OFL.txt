@@ -1,7 +1,7 @@
 Noto Sans Regular and Bold:
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/)
 
-Noto Sans SC and Noto Sans KR:
+Noto Sans SC, Noto Sans KR and Noto Sans JP:
 Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

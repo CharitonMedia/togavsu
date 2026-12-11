@@ -122,7 +122,8 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	}
 	y -= L.Line + 2
 	// The address takes the contact lines the other details leave, so a long address never
-	// pushes out the phone, email or website; each of those keeps one line.
+	// pushes out the phone, email or website. Those wrap whole, so a long email address
+	// stays usable; only a block past every contact line gets cut.
 	var address, others []string
 	for _, key := range []string{"firm.address", "firm.phone", "firm.email", "firm.website"} {
 		v := s.setting(ctx, key)
@@ -144,9 +145,10 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 			}
 			continue
 		}
-		others = append(others, elide(strings.Join(lines, " "), fontRegular, L.SmallSize+0.5, firmWidth))
+		others = append(others, fitLines(strings.Join(lines, " "), fontRegular, L.SmallSize+0.5, firmWidth)...)
 	}
 	contact := append(capLines(address, L.ContactLines-len(others), fontRegular, L.SmallSize+0.5, firmWidth), others...)
+	contact = capLines(contact, L.ContactLines, fontRegular, L.SmallSize+0.5, firmWidth)
 	for _, part := range contact {
 		page.text(L.Margin, y, fontRegular, L.SmallSize+0.5, mutedColor, part)
 		y -= L.SmallLine

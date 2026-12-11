@@ -302,9 +302,12 @@ func (s *Set) Objects(first int) ([]Object, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		flags, stem := 32, 80
+		flags, stem := flagNonsymbolic, 80
+		if !standardLatin(u.texts) {
+			flags = flagSymbolic
+		}
 		if f.bold {
-			flags, stem = 32|1<<18, 140
+			flags, stem = flags|flagForceBold, 140
 		}
 		objs = append(objs,
 			Object{Dict: fmt.Sprintf("<< /Type /Font /Subtype /Type0 /BaseFont /%s /Encoding /Identity-H /DescendantFonts [%d 0 R] /ToUnicode %d 0 R >>",
@@ -320,6 +323,32 @@ func (s *Set) Objects(first int) ([]Object, string, error) {
 		res = append(res, fmt.Sprintf("/E%d %d 0 R", i+1, n))
 	}
 	return objs, strings.Join(res, " "), nil
+}
+
+// Font descriptor flags (PDF 32000-1, table 123).
+const (
+	flagSymbolic    = 1 << 2
+	flagNonsymbolic = 1 << 5
+	flagForceBold   = 1 << 18
+)
+
+// standardExtras are the characters of the Adobe Standard Latin character set beyond
+// Latin-1.
+const standardExtras = "ŒœŠšŽžŸƒıŁłˆˇ˘˙˚˛˜˝–—‘’‚“”„†‡•…‰‹›⁄€™ﬁﬂ−"
+
+// standardLatin reports whether every character of texts is in the Adobe Standard Latin
+// character set, which a font descriptor marks Nonsymbolic. Any other subset, such as one
+// with Greek, Cyrillic or CJK glyphs, is Symbolic.
+func standardLatin(texts []string) bool {
+	for _, t := range texts {
+		for _, r := range t {
+			latin1 := r >= ' ' && r <= 'ÿ' && !unicode.IsControl(r)
+			if !latin1 && !strings.ContainsRune(standardExtras, r) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // tag is the six capital letters that mark a subset font's name, taken from a hash of the
