@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -292,9 +293,9 @@ func checkOversizedFirm(t *testing.T, pdf []byte, firm, suffix string) {
 	}
 }
 
-// A firm name and address far longer than any header keep their lines at the top of the
-// first page, every continued page keeps its body room under a one-line header, and the
-// rows and totals all print inside the body.
+// A firm name far longer than any header keeps its lines at the top of the first page, an
+// address far longer than a page prints in full and carries on, every continued page keeps
+// its body room under a one-line header, and the rows and totals all print inside the body.
 func TestInvoicePDFOversizedFirmName(t *testing.T) {
 	f := newFx(t)
 	m, _ := f.matter("Oversized", "hourly", 0, 0)
@@ -315,17 +316,16 @@ func TestInvoicePDFOversizedFirmName(t *testing.T) {
 	}
 	checkXref(t, pdf)
 	checkOversizedFirm(t, pdf, firm, " · Invoice "+inv.Number+" (continued)")
-	L, _ := loadLayout()
-	// The address gives up lines so the email and website still print, and its last line
-	// shows the cut.
+	// Every address line prints, uncut, carrying onto a continued page when the block is
+	// taller than the first page, and the email and website still follow it.
 	var printed []string
 	for _, p := range pdfPlacedText(t, pdf) {
 		if strings.HasPrefix(p.text, "1200 Long Street") {
 			printed = append(printed, p.text)
 		}
 	}
-	if want := L.ContactLines - 2; len(printed) != want || !strings.HasSuffix(printed[len(printed)-1], "...") {
-		t.Fatalf("address took %d lines %q; want %d, the last ending in ...", len(printed), printed, want)
+	if len(printed) != 60 || slices.ContainsFunc(printed, func(s string) bool { return s != "1200 Long Street Suite 4" }) {
+		t.Fatalf("address printed %d lines %q; want all 60 in full", len(printed), printed)
 	}
 	if got := pdfStrings(pdf); !inOrder(got, "billing@example.test", "https://example.test") {
 		t.Fatal("email or website pushed out by the address")
@@ -561,5 +561,77 @@ func TestInvoicePDFEveryBlockCarriesOn(t *testing.T) {
 	}
 	if pages := checkContinuedHeader(t, pdf, han(30), " · Invoice "+inv.Number+" (continued)"); pages < 3 {
 		t.Fatalf("%d continued pages; the oversized blocks should need more", pages)
+	}
+}
+
+// A long invoice number wraps inside the value column right of the labels, so it never runs
+// into its Number label, and the whole number still prints.
+func TestInvoicePDFLongNumberWraps(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Long number", "hourly", 0, 0)
+	f.logTime(f.attorney, m.ID, "2026-06-01", 1, nil)
+	inv := f.sent(m.ID)
+	inv.Number = strings.Repeat("国际商业诉讼法律事务所", 2) + "-0001"
+	pdf, err := f.svc.renderPDF(f.ctx, inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	L, _ := loadLayout()
+	var labelWidth float64
+	for _, label := range []string{"Number", "Date", "Due", "Status"} {
+		labelWidth = max(labelWidth, textWidth(label, fontRegular, L.SmallSize))
+	}
+	var printed string
+	var lines int
+	for _, p := range pdfPlacedText(t, pdf) {
+		if p.x < L.HeaderX || p.y < L.BodyBottom || !strings.HasPrefix(inv.Number[len(printed):], p.text) || p.text == "" {
+			continue
+		}
+		if p.x < L.HeaderX+labelWidth+L.Gap {
+			t.Errorf("number part %q starts at x=%.1f, inside the label column that ends at %.1f", p.text, p.x, L.HeaderX+labelWidth+L.Gap)
+		}
+		printed += p.text
+		lines++
+	}
+	if printed != inv.Number || lines < 2 {
+		t.Fatalf("number printed as %q over %d lines; want %q wrapped", printed, lines, inv.Number)
+	}
+}
+
+// A tab in the firm name or address turns into a space before it is measured or printed.
+// A tab measures narrower than the space it prints as, so a tabbed address that would just
+// fit by its tabs wraps by the width it prints at instead of running past the firm column.
+func TestInvoicePDFTabsPrintAsSpaces(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Tabs", "hourly", 0, 0)
+	f.logTime(f.attorney, m.ID, "2026-06-01", 1, nil)
+	inv := f.sent(m.ID)
+	L, _ := loadLayout()
+	size, firmWidth := L.SmallSize+0.5, L.HeaderX-L.Gap-L.Margin
+	words := []string{"Main"}
+	for textWidth(strings.Join(words, " "), fontRegular, size) <= firmWidth {
+		words = append(words, "Main")
+	}
+	address := strings.Join(words, "\t")
+	if textWidth(address, fontRegular, size) > firmWidth {
+		t.Skip("a tab measures as wide as a space here, so there is nothing to show")
+	}
+	restore := overrideSettings(f.svc, settingOverride{"firm.address": address})
+	defer restore()
+	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var printed []string
+	for _, p := range pdfPlacedText(t, pdf) {
+		if p.x == L.Margin && strings.HasPrefix(p.text, "Main") {
+			printed = append(printed, p.text)
+			if w := textWidth(p.text, fontRegular, size); w > firmWidth {
+				t.Errorf("address line %q is %.1fpt wide, past the %.1fpt firm column", p.text, w, firmWidth)
+			}
+		}
+	}
+	if got := strings.Join(printed, " "); got != strings.Join(words, " ") {
+		t.Fatalf("address printed as %q", got)
 	}
 }

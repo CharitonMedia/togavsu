@@ -23,8 +23,8 @@ import (
 // pdfLayout is the invoice page design in PDF points on US Letter: margins, columns, line
 // spacing and font sizes. It is a fixed page design shipped with the code, like the app stylesheet,
 // not a firm setting; the firm's name, contact lines, logo and terms come from the registry.
-// FirmLines and ContactLines are the most lines the firm name and the contact details take
-// at the top of the first page, so a very long name or address can't push the body off it.
+// FirmLines is the most lines the firm name takes at the top of the first page, so a very
+// long name can't push the body off it.
 // UnitX, RateX and Right are the right edges of the Unit, Rate and Total columns (Total is
 // inset by Inset); ItemWidth is the width the billing item text wraps to.
 type pdfLayout struct {
@@ -55,7 +55,6 @@ type pdfLayout struct {
 	HeadingDrop   float64 `json:"heading_drop"`
 	BalanceGap    float64 `json:"balance_gap"`
 	FirmLines     int     `json:"firm_lines"`
-	ContactLines  int     `json:"contact_lines"`
 }
 
 //go:embed pdf_layout.json
@@ -90,7 +89,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	firm := s.setting(ctx, "firm.name")
+	firm := untab(s.setting(ctx, "firm.name"))
 	if firm == "" {
 		firm = "Invoice"
 	}
@@ -99,73 +98,8 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	page := doc.page()
 
 	// Firm block, top left: logo, name, then each contact line the firm has filled in.
+	first := page
 	y := L.Top - L.FirmSize
-	if logo != nil {
-		h := L.LogoMaxHeight
-		w := h * float64(logo.width) / float64(logo.height)
-		if w > L.LogoMaxWidth {
-			w, h = L.LogoMaxWidth, L.LogoMaxWidth*float64(logo.height)/float64(logo.width)
-		}
-		page.imageAt(w, h, L.Margin, L.Top-h)
-		y = L.Top - h - L.Gap - L.FirmSize
-	}
-	// The firm block keeps left of the invoice block: a long name or contact line wraps
-	// within that column instead of running under the invoice details.
-	firmWidth := L.HeaderX - L.Gap - L.Margin
-	var below bool
-	for _, line := range capLines(fitLines(firm, fontBold, L.FirmSize, firmWidth), L.FirmLines, fontBold, L.FirmSize, firmWidth) {
-		if below {
-			y -= L.FirmSize + 2
-		}
-		below = true
-		page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, line)
-	}
-	y -= L.Line + 2
-	// The address takes the contact lines the other details leave, so a long address never
-	// pushes out the phone, email or website. Those wrap whole, so a long email address
-	// stays usable; only a block past every contact line gets cut.
-	var address, others []string
-	for _, key := range []string{"firm.address", "firm.phone", "firm.email", "firm.website"} {
-		v := s.setting(ctx, key)
-		if key == "firm.phone" {
-			v = usPhone(v)
-		}
-		var lines []string
-		for _, line := range strings.Split(v, "\n") {
-			if line = strings.TrimSpace(line); line != "" {
-				lines = append(lines, line)
-			}
-		}
-		if len(lines) == 0 {
-			continue
-		}
-		if key == "firm.address" {
-			for _, line := range lines {
-				address = append(address, fitLines(line, fontRegular, L.SmallSize+0.5, firmWidth)...)
-			}
-			continue
-		}
-		others = append(others, fitLines(strings.Join(lines, " "), fontRegular, L.SmallSize+0.5, firmWidth)...)
-	}
-	contact := append(capLines(address, L.ContactLines-len(others), fontRegular, L.SmallSize+0.5, firmWidth), others...)
-	contact = capLines(contact, L.ContactLines, fontRegular, L.SmallSize+0.5, firmWidth)
-	for _, part := range contact {
-		page.text(L.Margin, y, fontRegular, L.SmallSize+0.5, mutedColor, part)
-		y -= L.SmallLine
-	}
-
-	// Invoice block, top right.
-	hy := L.Top - L.TitleSize*0.75
-	page.textRight(L.Right, hy, fontBold, L.TitleSize, accentColor, "INVOICE")
-	hy -= L.TitleSize*0.5 + L.Line
-	for _, kv := range []struct{ label, value string }{{"Number", inv.Number}, {"Date", longDate(inv.IssuedOn)}, {"Due", longDate(inv.DueOn)}, {"Status", statusLabel(inv.Status)}} {
-		page.text(L.HeaderX, hy, fontRegular, L.SmallSize, mutedColor, kv.label)
-		page.textRight(L.Right, hy, fontBold, L.BodySize, inkColor, kv.value)
-		hy -= L.Line
-	}
-	y = min(y, hy) - L.Gap
-	page.rule(L.Margin, y, L.Right, 0.75, ruleColor)
-	y -= L.Section
 
 	// A new page starts below a one-line running header.
 	newPage := func() {
@@ -201,6 +135,85 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		}
 		return line
 	}
+
+	if logo != nil {
+		h := L.LogoMaxHeight
+		w := h * float64(logo.width) / float64(logo.height)
+		if w > L.LogoMaxWidth {
+			w, h = L.LogoMaxWidth, L.LogoMaxWidth*float64(logo.height)/float64(logo.width)
+		}
+		page.imageAt(w, h, L.Margin, L.Top-h)
+		y = L.Top - h - L.Gap - L.FirmSize
+	}
+	// The firm block keeps left of the invoice block: a long name or contact line wraps
+	// within that column instead of running under the invoice details.
+	firmWidth := L.HeaderX - L.Gap - L.Margin
+	var below bool
+	for _, line := range capLines(fitLines(firm, fontBold, L.FirmSize, firmWidth), L.FirmLines, fontBold, L.FirmSize, firmWidth) {
+		if below {
+			y -= L.FirmSize + 2
+		}
+		below = true
+		page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, line)
+	}
+	y -= L.Line + 2
+	// Every contact line prints in full: the address first, then the phone, email and
+	// website, each wrapped whole so a long email address stays usable. A block too tall for
+	// the page carries onto a continued page like the body does.
+	var address, others []string
+	for _, key := range []string{"firm.address", "firm.phone", "firm.email", "firm.website"} {
+		v := untab(s.setting(ctx, key))
+		if key == "firm.phone" {
+			v = usPhone(v)
+		}
+		var lines []string
+		for _, line := range strings.Split(v, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				lines = append(lines, line)
+			}
+		}
+		if len(lines) == 0 {
+			continue
+		}
+		if key == "firm.address" {
+			for _, line := range lines {
+				address = append(address, fitLines(line, fontRegular, L.SmallSize+0.5, firmWidth)...)
+			}
+			continue
+		}
+		others = append(others, fitLines(strings.Join(lines, " "), fontRegular, L.SmallSize+0.5, firmWidth)...)
+	}
+	for _, part := range append(address, others...) {
+		room(nil)
+		page.text(L.Margin, y, fontRegular, L.SmallSize+0.5, mutedColor, part)
+		y -= L.SmallLine
+	}
+
+	// Invoice block, top right.
+	hy := L.Top - L.TitleSize*0.75
+	first.textRight(L.Right, hy, fontBold, L.TitleSize, accentColor, "INVOICE")
+	hy -= L.TitleSize*0.5 + L.Line
+	// The values sit in a column right of the widest label, and a value too long for it, such
+	// as a long invoice number, wraps onto more lines instead of running into its label.
+	meta := []struct{ label, value string }{{"Number", inv.Number}, {"Date", longDate(inv.IssuedOn)}, {"Due", longDate(inv.DueOn)}, {"Status", statusLabel(inv.Status)}}
+	var labelWidth float64
+	for _, kv := range meta {
+		labelWidth = max(labelWidth, textWidth(kv.label, fontRegular, L.SmallSize))
+	}
+	valueWidth := L.Right - L.HeaderX - labelWidth - L.Gap
+	for _, kv := range meta {
+		first.text(L.HeaderX, hy, fontRegular, L.SmallSize, mutedColor, kv.label)
+		for _, part := range fitLines(kv.value, fontBold, L.BodySize, valueWidth) {
+			first.textRight(L.Right, hy, fontBold, L.BodySize, inkColor, part)
+			hy -= L.Line
+		}
+	}
+	if page == first {
+		y = min(y, hy)
+	}
+	y -= L.Gap
+	page.rule(L.Margin, y, L.Right, 0.75, ruleColor)
+	y -= L.Section
 
 	// Bill to, left; matter, right. The two columns go down row by row through room, so a
 	// long client list or matter name carries on to the next page in step.
@@ -566,6 +579,12 @@ func fitLines(s string, f pdfFont, size, width float64) []string {
 		return []string{s}
 	}
 	return wrapText(s, f, size, width)
+}
+
+// untab turns each tab in a firm setting into a space once, before anything measures or
+// prints it, so the text measures as wide as it prints.
+func untab(s string) string {
+	return strings.ReplaceAll(s, "\t", " ")
 }
 
 // textWidth is the printed width of s in points.

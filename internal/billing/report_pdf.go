@@ -48,7 +48,7 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	firm := s.setting(ctx, "firm.name")
+	firm := untab(s.setting(ctx, "firm.name"))
 	logo := s.firmLogo(ctx)
 	doc := &pdfDoc{}
 	page := doc.page()
