@@ -251,6 +251,14 @@ func (b *backups) send(ctx context.Context, method, path, ctype string, body io.
 	req.Header.Set("Authorization", "Bearer "+b.secret)
 	if id := restoreRequestOf(ctx); id != "" && method == http.MethodPost {
 		req.Header.Set("Togavsu-Request-Id", id)
+		// The supervisor keeps who asked, and when a countdown was set, in its restore
+		// record: the audit rows written here are replaced by the restore.
+		if a, ok := ctx.Value(restoreActorKey{}).(restoreActor); ok {
+			req.Header.Set("Togavsu-Restore-By", a.by)
+			if !a.scheduledAt.IsZero() {
+				req.Header.Set("Togavsu-Restore-Scheduled-At", a.scheduledAt.UTC().Format(time.RFC3339Nano))
+			}
+		}
 	}
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
@@ -1361,6 +1369,9 @@ func (b *backups) startRestore(ctx context.Context, p domain.Principal, src rest
 		req = newRequestID()
 		ctx = withRestoreRequest(ctx, req)
 	}
+	a, _ := ctx.Value(restoreActorKey{}).(restoreActor)
+	a.by = string(p.UserID)
+	ctx = context.WithValue(ctx, restoreActorKey{}, a)
 	var rec supRestore
 	var err error
 	if src.backup != "" {
@@ -1426,6 +1437,20 @@ type restoreRequestKey struct{}
 
 func withRestoreRequest(ctx context.Context, req string) context.Context {
 	return context.WithValue(ctx, restoreRequestKey{}, req)
+}
+
+// restoreActor is who asked for a restore and, for a countdown, when it was set.
+// startRestore sends both with the restore's request id.
+type restoreActor struct {
+	by          string
+	scheduledAt time.Time
+}
+
+type restoreActorKey struct{}
+
+// withRestoreScheduled marks a restore as the end of a countdown set at.
+func withRestoreScheduled(ctx context.Context, at time.Time) context.Context {
+	return context.WithValue(ctx, restoreActorKey{}, restoreActor{scheduledAt: at})
 }
 
 func restoreRequestOf(ctx context.Context) string {

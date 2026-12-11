@@ -333,6 +333,14 @@ func (h *handlers) postRestoreUpload(w http.ResponseWriter, r *http.Request) {
 // restart, without starting a second restore.
 const restoreRequestHeader = "Togavsu-Request-Id"
 
+// restoreByHeader names the core user who asked for the restore, and
+// restoreScheduledHeader when that user set its countdown. The supervisor keeps
+// both in the restore record, since the restore replaces the core's audit rows.
+const (
+	restoreByHeader        = "Togavsu-Restore-By"
+	restoreScheduledHeader = "Togavsu-Restore-Scheduled-At"
+)
+
 var restoreRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // uploadFraming is the body allowance above the archive bound for part
@@ -345,7 +353,20 @@ func (h *handlers) startRestore(w http.ResponseWriter, r *http.Request, backupID
 		writeErr(w, fmtBad(restoreRequestHeader))
 		return
 	}
-	rec, release, err := h.ops.admitRequested(r.Context(), backupID, src, request)
+	ask := RestoreAsk{ID: request, By: r.Header.Get(restoreByHeader)}
+	if ask.By != "" && !restoreRequestID.MatchString(ask.By) {
+		writeErr(w, fmtBad(restoreByHeader))
+		return
+	}
+	if at := r.Header.Get(restoreScheduledHeader); at != "" {
+		t, err := time.Parse(time.RFC3339Nano, at)
+		if err != nil {
+			writeErr(w, fmtBad(restoreScheduledHeader))
+			return
+		}
+		ask.ScheduledAt = t
+	}
+	rec, release, err := h.ops.admitRequested(r.Context(), backupID, src, ask)
 	if err == nil && release == nil {
 		// A repeat of a request that already admitted this restore.
 		writeJSON(w, http.StatusAccepted, rec)

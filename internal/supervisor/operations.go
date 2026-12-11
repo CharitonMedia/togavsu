@@ -123,6 +123,19 @@ type RestoreRecord struct {
 	// repeat of that request gets this record back and starts nothing, so a
 	// caller that lost the answer can ask again without a second restore.
 	Request string `json:"request,omitempty"`
+	// RequestedBy is the core user who asked for the restore, and ScheduledAt when
+	// that user set its countdown (zero for a restore started at once). The core's
+	// audit rows for both are replaced by the restore; this record keeps them.
+	RequestedBy string    `json:"requested_by,omitempty"`
+	ScheduledAt time.Time `json:"scheduled_at,omitzero"`
+}
+
+// RestoreAsk is a caller's restore request: its id (see RestoreRecord.Request),
+// who asked, and when a countdown for it was set.
+type RestoreAsk struct {
+	ID          string
+	By          string
+	ScheduledAt time.Time
 }
 
 // Catalog reads live database names. An error means the catalog was not
@@ -621,14 +634,15 @@ type restoreSource struct {
 // decrypt and checksum work before it publishes the archive. A nil src
 // validates an archive already on the local volume.
 func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src *restoreSource) (RestoreRecord, func(), error) {
-	return o.admitRequested(ctx, backupID, src, "")
+	return o.admitRequested(ctx, backupID, src, RestoreAsk{})
 }
 
 // admitRequested is admitRestoreFrom for a caller's request id. When a restore
 // that id admitted is already on record, it returns that record with a nil
 // release and a nil error, and starts nothing. The id is checked again under
 // the gate, so a repeat that races its first request finds the first's record.
-func (o *Operations) admitRequested(ctx context.Context, backupID string, src *restoreSource, request string) (RestoreRecord, func(), error) {
+func (o *Operations) admitRequested(ctx context.Context, backupID string, src *restoreSource, ask RestoreAsk) (RestoreRecord, func(), error) {
+	request := ask.ID
 	if rec, ok, err := o.RestoreByRequest(request); err != nil || ok {
 		return rec, nil, err
 	}
@@ -700,7 +714,8 @@ func (o *Operations) admitRequested(ctx context.Context, backupID string, src *r
 		release()
 		return RestoreRecord{}, nil, err
 	}
-	rec := RestoreRecord{ID: opID, BackupID: backupID, Source: source, Status: "accepted", Started: o.now().UTC(), Request: request}
+	rec := RestoreRecord{ID: opID, BackupID: backupID, Source: source, Status: "accepted", Started: o.now().UTC(), Request: request,
+		RequestedBy: ask.By, ScheduledAt: ask.ScheduledAt.UTC()}
 	if _, err := o.persist(rec, phaseAccepted, nil); err != nil {
 		release()
 		return RestoreRecord{}, nil, err
@@ -2273,6 +2288,12 @@ func (o *Operations) recordRestore(rec RestoreRecord) {
 	}
 	if rec.Request != "" {
 		fields["request"] = rec.Request
+	}
+	if rec.RequestedBy != "" {
+		fields["requested_by"] = rec.RequestedBy
+	}
+	if !rec.ScheduledAt.IsZero() {
+		fields["scheduled_at"] = rec.ScheduledAt.UTC().Format(time.RFC3339Nano)
 	}
 	if len(rec.Reenter) > 0 {
 		fields["reenter"] = strings.Join(rec.Reenter, "\n")

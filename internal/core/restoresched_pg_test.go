@@ -41,8 +41,9 @@ type countdownSupervisor struct {
 	noList   bool          // GET /v1/restores (the whole list) answers 500
 	stall    chan struct{} // GET /v1/restores waits on it before answering
 	reqIDs   []string
-	archive  []byte // GET /v1/backups/{heldBackup}/archive; nil answers 404
-	damaged  bool   // the archive route answers 422 invalid_backup, as a stored file off its checksum does
+	askedBy  []string // Togavsu-Restore-By and Togavsu-Restore-Scheduled-At of each POST, joined by "|"
+	archive  []byte   // GET /v1/backups/{heldBackup}/archive; nil answers 404
+	damaged  bool     // the archive route answers 422 invalid_backup, as a stored file off its checksum does
 }
 
 func (f *countdownSupervisor) handler() http.Handler {
@@ -82,6 +83,7 @@ func (f *countdownSupervisor) handler() http.Handler {
 		defer f.mu.Unlock()
 		req := r.Header.Get("Togavsu-Request-Id")
 		f.reqIDs = append(f.reqIDs, req)
+		f.askedBy = append(f.askedBy, r.Header.Get("Togavsu-Restore-By")+"|"+r.Header.Get("Togavsu-Restore-Scheduled-At"))
 		// A repeat of a request the supervisor already took gets that restore back.
 		for _, rec := range f.list {
 			if req != "" && rec["request"] == req {
@@ -1172,10 +1174,16 @@ func TestRestoreCountdownStartsUnderItsKeysRequestID(t *testing.T) {
 	f.last(t).fire()
 	f.sup.mu.Lock()
 	sent := append([]string(nil), f.sup.reqIDs...)
+	who := append([]string(nil), f.sup.askedBy...)
 	f.sup.lose = false
 	f.sup.mu.Unlock()
 	if len(sent) != 1 || sent[0] != saved[0].Req {
 		t.Fatalf("the countdown sent request ids %v, the key keeps %q", sent, saved[0].Req)
+	}
+	// The restore replaces the audit rows, so the supervisor is told who set the
+	// countdown and when, to keep in its record.
+	if len(who) != 1 || !strings.HasPrefix(who[0], f.me+"|") || len(who[0]) == len(f.me)+1 {
+		t.Fatalf("the countdown told the supervisor %v, want %s and when it was set", who, f.me)
 	}
 	if got := f.sup.asked(); len(got) != 1 {
 		t.Fatalf("restores started: %v", got)

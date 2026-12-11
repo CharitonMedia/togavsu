@@ -1073,3 +1073,75 @@ func TestRestoreRequestIDStartsOneRestore(t *testing.T) {
 		t.Fatalf("a malformed request id: %d %s", code, raw)
 	}
 }
+
+// A restore keeps who asked for it and when its countdown was set, in the record
+// and the ledger: the core's audit rows for both are replaced by the restore.
+func TestRestoreRecordKeepsWhoAskedAndWhen(t *testing.T) {
+	store := testStore(t)
+	dir := t.TempDir()
+	ledgerPath := filepath.Join(dir, "ledger.jsonl")
+	ops := &Operations{
+		Store:      store,
+		Gate:       &Gate{},
+		Now:        store.Now,
+		Journal:    OpenJournal(filepath.Join(dir, "restore-journal.jsonl")),
+		Ledger:     OpenLedger(ledgerPath),
+		Passphrase: func() (string, error) { return store.Passphrase, nil },
+		ApplyDump: func(ctx context.Context, r io.Reader) error {
+			_, err := io.Copy(io.Discard, r)
+			return err
+		},
+		Runtime: &scriptRuntime{order: &[]string{}, cores: []ContainerInfo{{ID: "core-1"}}},
+	}
+	meta, err := store.Create(context.Background(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewMux("local-token", ops, nil))
+	defer srv.Close()
+	post := func(headers map[string]string) (int, RestoreRecord, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/restores", strings.NewReader(`{"backup_id":"`+meta.ID+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer local-token")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		var rec RestoreRecord
+		_ = json.Unmarshal(raw, &rec)
+		return res.StatusCode, rec, raw
+	}
+	for name, h := range map[string]map[string]string{
+		"a malformed user": {"Togavsu-Request-Id": "req-x", "Togavsu-Restore-By": "not a user id"},
+		"a malformed time": {"Togavsu-Request-Id": "req-x", "Togavsu-Restore-Scheduled-At": "Tuesday"},
+	} {
+		if code, _, raw := post(h); code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", name, code, raw)
+		}
+	}
+	set := time.Date(2026, 12, 11, 9, 30, 0, 0, time.UTC)
+	code, rec, raw := post(map[string]string{
+		"Togavsu-Request-Id":           "req-who",
+		"Togavsu-Restore-By":           "0b9e6f2a-4c1d-4e8b-9a7f-3d2c1b0a9e8f",
+		"Togavsu-Restore-Scheduled-At": set.Format(time.RFC3339Nano),
+	})
+	if code != http.StatusAccepted || rec.RequestedBy != "0b9e6f2a-4c1d-4e8b-9a7f-3d2c1b0a9e8f" || !rec.ScheduledAt.Equal(set) {
+		t.Fatalf("restore: %d %s", code, raw)
+	}
+	waitRestoreStatus(t, srv.URL, rec.ID, "completed")
+	got, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"requested_by":"0b9e6f2a-4c1d-4e8b-9a7f-3d2c1b0a9e8f"`) || !strings.Contains(string(got), `"scheduled_at":"2026-12-11T09:30:00Z"`) {
+		t.Fatalf("the ledger lost who asked and when: %s", got)
+	}
+}

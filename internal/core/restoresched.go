@@ -464,7 +464,7 @@ func (s *restoreSched) fire(p *pendingRestore) {
 	err := s.b.stillAllowed(ctx, p.by)
 	var rec supRestore
 	if err == nil {
-		rec, err = s.b.startRestore(withRestoreRequest(ctx, p.reqID), p.by, p.src)
+		rec, err = s.b.startRestore(withRestoreScheduled(withRestoreRequest(ctx, p.reqID), p.createdAt), p.by, p.src)
 	}
 	var un errUnsettled
 	unsure := errors.As(err, &un)
