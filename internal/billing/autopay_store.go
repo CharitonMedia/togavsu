@@ -209,9 +209,29 @@ func (s *Service) autopayRow(ctx context.Context, id domain.ID, lock bool) (Invo
 }
 
 // matterAutopay is the active autopay that pays matter's invoices: the newest one when
-// two clients on the matter each turned it on.
+// two clients on the matter each turned it on. An autopay whose payer is no longer a
+// client party on the matter (taken off it, or moved to another role such as witness)
+// pays nothing new: it is passed over as if it were off (autopayPayerStands), so a new
+// invoice is never scheduled on it.
 func (s *Service) matterAutopay(ctx context.Context, matter domain.ID) (*InvoiceAutopay, error) {
-	return first(s.queryAutopay(ctx, `WHERE matter_id = $1 AND status = 'active' ORDER BY authorized_at DESC, id DESC`, matter))
+	rows, err := s.queryAutopay(ctx, `WHERE matter_id = $1 AND status = 'active' ORDER BY authorized_at DESC, id DESC`, matter)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		if s.autopayPayerStands(rows[i]) {
+			return &rows[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// autopayPayerStands reports whether the autopay's payer is still a client party on its
+// matter. Only then may a new charge be scheduled on it. Money a processor already
+// collected for a payer who lost that standing is still recorded, set aside
+// (autopayDeposit).
+func (s *Service) autopayPayerStands(a InvoiceAutopay) bool {
+	return s.isClient(a.MatterID, a.ContactID)
 }
 
 func (s *Service) chargeRow(ctx context.Context, id domain.ID, lock bool) (*AutopayCharge, error) {
