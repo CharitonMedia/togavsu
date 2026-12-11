@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -460,21 +461,42 @@ func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Inv
 	return err
 }
 
-// claimScheduleCall saves a new schedule_invoice call as waiting, unless the invoice's
-// scheduling was already decided in Postgres since the caller read it: another call for
-// the invoice is waiting, or the invoice has a charge that is scheduled, paid or failed, or
-// held as schedule_unknown, occurrence_mismatch or transaction_conflict until staff check
-// it. autopayMu only orders the syncs of one process; this claim
-// orders those of every process on the database. A transaction-scoped advisory lock on
-// the invoice makes each claim read what the one before it committed, and a call's answer
-// commits with the charge it records, so a later claim always sees either the waiting
-// call or its charge. A claim that finds the invoice decided saves nothing and reports
-// false: the call already waiting is sent again with its own request_id by the next sync
-// or the minute tick, and the charge it recorded is compared with the invoice then.
+// claimScheduleCall saves a new schedule_invoice call as waiting, unless the autopay it is
+// for is no longer active with the same source, or the invoice's scheduling was already
+// decided in Postgres since the caller read it: another call for the invoice is waiting,
+// or the invoice has a charge that is scheduled, paid or failed, or held as
+// schedule_unknown, occurrence_mismatch or transaction_conflict until staff check it.
+// autopayMu only orders the syncs of one process; this claim orders those of every
+// process on the database.
+//
+// The claim first takes the autopay's row lock (SELECT ... FOR UPDATE) and reads its
+// status and source there. StopAutopay takes the same row lock in the transaction that
+// marks the autopay stopped, and only marks it stopped when no schedule_invoice call for
+// it is waiting (claimed, or sent with no answer yet) and no charge it hasn't already
+// dealt with is scheduled. So a claim either commits its waiting call before the stop
+// looks, and the stop sends that call again and cancels the charge it made, or it waits
+// for the stop to commit, finds the autopay stopped and asks the processor for nothing.
+// The lock order is always the autopay row, then the invoice: a transaction-scoped
+// advisory lock on the invoice makes each claim read what the one before it committed,
+// and a call's answer commits with the charge it records, so a later claim always sees
+// either the waiting call or its charge. A claim that saves nothing reports false: the
+// call already waiting is sent again with its own request_id by the next sync or the
+// minute tick, and the charge it recorded is compared with the invoice then.
 func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (bool, error) {
-	claimed := false
+	claimed, off := false, false
+	if f := autopayClaimHook.Load(); f != nil {
+		(*f)(call.InvoiceID, ClaimStart)
+	}
 	err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
-		claimed = false
+		claimed, off = false, false
+		ap, err := s.autopayRow(t.ctx, call.AutopayID, true)
+		if err != nil {
+			return err
+		}
+		if ap.Status != AutopayActive || scheduleCallState(ap) != call.State {
+			off = true
+			return nil
+		}
 		if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "autopay-schedule:"+string(call.InvoiceID)); err != nil {
 			return err
 		}
@@ -483,6 +505,9 @@ func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (boo
  OR EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND (status IN ('scheduled', 'paid', 'failed') OR attention IN ($2, $3, $4)))`,
 			string(call.InvoiceID), attentionScheduleUnknown, attentionMismatch, attentionConflict).Scan(&decided); err != nil || decided {
 			return err
+		}
+		if f := autopayClaimHook.Load(); f != nil {
+			(*f)(call.InvoiceID, ClaimChecked)
 		}
 		if err := s.insertCall(t.ctx, call); err != nil {
 			return err
@@ -493,10 +518,36 @@ func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (boo
 	if err != nil {
 		return false, err
 	}
-	if !claimed {
+	switch {
+	case off:
+		logPlan("autopay: invoice %s: autopay %s was turned off or changed before its schedule call was saved; the processor is asked for nothing", call.InvoiceID, call.AutopayID)
+	case !claimed:
 		logPlan("autopay: invoice %s: another sync already decided its schedule; this one asks the processor for nothing", call.InvoiceID)
 	}
 	return claimed, nil
+}
+
+// The points of a schedule claim a test can hold it at (OnAutopayClaimForTest).
+const (
+	// ClaimStart is before the claim's transaction, after the sync read the autopay.
+	ClaimStart = "start"
+	// ClaimChecked is inside the claim's transaction, holding the autopay's row lock, after
+	// it found the autopay active and the invoice undecided and before it saves the call.
+	ClaimChecked = "checked"
+)
+
+// autopayClaimHook runs at each point of a schedule claim, so a test can stop the autopay
+// on another core there. Tests set it with OnAutopayClaimForTest.
+var autopayClaimHook atomic.Pointer[func(domain.ID, string)]
+
+// OnAutopayClaimForTest sets (or, with nil, clears) a func that each schedule claim runs
+// at ClaimStart and ClaimChecked.
+func OnAutopayClaimForTest(f func(invoice domain.ID, point string)) {
+	if f == nil {
+		autopayClaimHook.Store(nil)
+		return
+	}
+	autopayClaimHook.Store(&f)
 }
 
 // retryScheduleCall sends again, with its own request_id and input, a schedule_invoice
@@ -580,6 +631,16 @@ func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap 
 	row := AutopayCharge{ID: id, AutopayID: ap.ID, InvoiceID: inv.ID, MatterID: inv.MatterID, ScheduledID: scheduledID, Processor: processorOf(call.Module),
 		AmountCents: call.AmountCents, ScheduledFor: call.ScheduledFor, Status: AutopayChargeScheduled, CreatedAt: now, UpdatedAt: now}
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		// A stop on another core may send the same call again, with the same request_id, and
+		// record the same scheduled charge first. The call's row lock orders the two; the
+		// second finds the call answered and records nothing again.
+		var status string
+		if err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT status FROM invoice_autopay_module_calls WHERE request_id = $1 FOR UPDATE`, call.RequestID).Scan(&status); err != nil {
+			return err
+		}
+		if status == "answered" {
+			return nil
+		}
 		if err := s.answerCall(t.ctx, call.RequestID, AutopayChargeScheduled); err != nil {
 			return err
 		}
