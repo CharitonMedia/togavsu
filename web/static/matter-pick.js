@@ -40,12 +40,31 @@
     return null;
   }
 
+  // uniqueID returns base with a number added that no element on the page has as its id.
+  var idSeq = 0;
+  function uniqueID(base) {
+    var id;
+    do {
+      idSeq++;
+      id = (base || "matter-choices") + "-" + idSeq;
+    } while (document.getElementById(id));
+    return id;
+  }
+
   function asSelect(wrap) {
     var sel = wrap.querySelector("select");
     if (sel) { return { sel: sel, restore: null }; }
     var input = wrap.querySelector("input[list]");
     if (!input) { return null; }
     var list = ownList(wrap, input);
+    // A browser finds an id box's list by its id across the whole page, so the list gets
+    // an id no other element has, and the id box points at it. If restore puts the box
+    // back, its suggestions then come from its list only, never another picker's.
+    if (list) {
+      var listID = uniqueID(list.id);
+      list.setAttribute("id", listID);
+      input.setAttribute("list", listID);
+    }
     sel = document.createElement("select");
     ["id", "name", "form"].forEach(function (a) {
       if (input.hasAttribute(a)) { sel.setAttribute(a, input.getAttribute(a)); }
@@ -58,7 +77,11 @@
     rows.forEach(function (o) { if (o.value === typed) { listed = true; } });
     if (typed && !listed) { sel.appendChild(option(typed, "Matter " + typed, true)); }
     rows.forEach(function (o) { sel.appendChild(option(o.value, o.textContent, o.value === typed)); });
+    // A popout may have put focus in the id box before this runs; the select takes its
+    // place in the form, so it takes the focus too, rather than leaving it on the page.
+    var focused = document.activeElement === input;
     input.parentNode.replaceChild(sel, input);
+    if (focused) { sel.focus(); }
     // Each removed node keeps where it was, so restore can put it back in order.
     var removed = [];
     function take(n) {
@@ -68,13 +91,15 @@
     if (list) { take(list); }
     // The note about typing an id is for the plain field only.
     wrap.querySelectorAll(".muted").forEach(take);
-    function restore(value) {
+    // focus is true when the select or its search box had focus, so the id box takes it.
+    function restore(value, focus) {
       if (!sel.parentNode) { return; }
       sel.parentNode.replaceChild(input, sel);
       input.value = value;
       for (var i = removed.length - 1; i >= 0; i--) {
         removed[i].parent.insertBefore(removed[i].node, removed[i].next);
       }
+      if (focus) { input.focus(); }
     }
     return { sel: sel, restore: restore };
   }
@@ -201,8 +226,9 @@
             clearTimeout(timer);
             timer = null;
             stopped = true;
-            picked.restore(sel.value);
+            var focused = document.activeElement === sel || document.activeElement === box;
             box.parentNode.removeChild(box);
+            picked.restore(sel.value, focused);
             status.textContent = "Search isn't working right now. Type the matter id.";
             return;
           }

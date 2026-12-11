@@ -7,8 +7,12 @@
 // changed nor a failed lookup leaves a match that Enter can pick, and an Enter waiting
 // for a lookup never replaces a matter the user has since picked by hand. Two pickers
 // that share a list id (the Log time form and the Quick create popout) each use only
-// their list. Changing the search text takes the old matches off the list at once,
-// keeping the matter chosen, and a loading indicator shows until the answer comes.
+// their list, and each id box's list attribute names its list only, since a browser
+// finds a list by id across the whole page. When the select takes the place of an id box
+// that has focus (a popout focuses its first field before the picker runs), the select
+// takes the focus, and the id box takes it back when a failed lookup restores it.
+// Changing the search text takes the old matches off the list at once, keeping the
+// matter chosen, and a loading indicator shows until the answer comes.
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -224,6 +228,7 @@ function flush() { return new Promise((r) => setImmediate(r)); }
 function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", key: k, preventDefault() {}, stopPropagation() { stopped = true; } }); return stopped; }
 
 (async () => {
+  if (doc.activeElement !== null) fail("a picker without focus took the focus");
   const box = wrapA.querySelector("input");
   if (!box || box.getAttribute("type") === "hidden") fail("no search box beside the select");
   if (box.placeholder !== "Search by matter number, name or client" || box.getAttribute("aria-label") !== "Search matters" || box.getAttribute("aria-controls") !== "entry-matter") fail("search box words or labels");
@@ -376,21 +381,32 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
   const formG = pop.appendChild(new El("form"));
   const pickG = idPicker("/api/v1/matters/lookup?pickable=true", "m-g1", "2026-0401 · Popout");
   formG.appendChild(pickG.wrap);
+  // The popout focuses its first field, the matter id box, before the picker runs.
+  pickG.input.focus();
   ctx.TogavsuMatterPick.scan(pop);
   const selG = pickG.wrap.querySelector("select");
   if (!selG) fail("the popout picker wasn't enhanced");
+  if (doc.activeElement !== selG) fail("the select that took the focused id box's place didn't take the focus");
   const optsG = selG.options.map((o) => o.value).join("|");
   if (optsG !== "|m-g1") fail("the popout picker took another picker's list: " + optsG);
   if (pickF.list.parentNode !== pickF.wrap || pickF.list.options.length !== 1 || pickF.list.options[0].value !== "m-f1") fail("opening the popout took the inline form's list");
   if (pickG.list.parentNode) fail("the popout kept its list beside its select");
   // A failed lookup in the popout puts its list back in the popout, not in the inline form.
   const boxG = pickG.wrap.querySelectorAll("input").find((e) => e.className === "matter-pick-q");
+  boxG.focus();
   boxG.value = "down";
   boxG.dispatchEvent({ type: "input" });
   timers[timers.length - 1]();
   await flush(); await flush();
   if (pickG.list.parentNode !== pickG.wrap || pickG.wrap.querySelector("input[list]") !== pickG.input) fail("the popout's failed lookup didn't bring back its list");
   if (pickF.wrap.querySelectorAll("datalist").length !== 1 || pickG.wrap.querySelectorAll("datalist").length !== 1) fail("a list moved between the pickers");
+  if (doc.activeElement !== pickG.input) fail("the restored id box didn't take the focus from the search box");
+  // Each id box's list attribute must name its list, and only its list, on the page.
+  for (const [name, p] of [["inline form", pickF], ["popout", pickG]]) {
+    const listID = p.input.getAttribute("list");
+    if (doc.getElementById(listID) !== p.list) fail("the " + name + " id box's list attribute " + listID + " finds another picker's list");
+    if (body.all().filter((e) => e.id === listID).length !== 1) fail("the " + name + " list id " + listID + " isn't the only one on the page");
+  }
 
   // The search text changes: the old matches leave the list at once, before the wait
   // runs, keeping the blank choice and the matter chosen, and no change event is sent.
