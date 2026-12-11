@@ -2221,9 +2221,9 @@ func TestAutopayScheduleUnknownCommitsWithItsHold(t *testing.T) {
 }
 
 // TestAutopayWriteDuringASyncIsCompared: a payment commits while the sync of a sent
-// invoice has read the invoice but not yet saved its schedule call. The sync schedules the
-// balance it read, but the payment's write keeps the invoice's work saved, so the next
-// read compares the charge with the new balance and moves it.
+// invoice has read the invoice but not yet saved its schedule call. The sync's claim reads
+// the invoice again under its lock, finds the balance changed and asks LawPay for nothing;
+// the invoice's work stays saved, so the next read schedules the new balance.
 func TestAutopayWriteDuringASyncIsCompared(t *testing.T) {
 	r := newAutopayRig(t)
 	// The send's own work is left for the timed read, so the read's sync is the only one.
@@ -2253,19 +2253,21 @@ func TestAutopayWriteDuringASyncIsCompared(t *testing.T) {
 	if paid != http.StatusCreated {
 		t.Fatalf("payment during the sync: %d", paid)
 	}
-	_, first, _, stale := r.charge(t, inv)
-	if stale != 75000 {
-		t.Fatalf("the sync scheduled %d", stale)
+	if n := r.g.RecurringCalls["ScheduleFromCharge"]; n != 0 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1`, inv) != 0 {
+		t.Fatalf("the sync scheduled the balance it read before the payment: %d LawPay requests", n)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync WHERE invoice_id=$1`, inv) != 1 {
+		t.Fatal("the invoice's work wasn't kept after the payment")
 	}
 
 	r.poll(t)
-	_, second, status, amount := r.charge(t, inv)
-	rec, _ := r.g.GetScheduled(context.Background(), second)
-	if second == first || status != "scheduled" || amount != 50000 || rec.AmountCents != 50000 || rec.Schedule.Start != due {
-		t.Fatalf("after the next read: charge %s %s %d, LawPay %+v", second, status, amount, rec)
+	_, sid, status, amount := r.charge(t, inv)
+	rec, _ := r.g.GetScheduled(context.Background(), sid)
+	if status != "scheduled" || amount != 50000 || rec.AmountCents != 50000 || rec.Schedule.Start != due {
+		t.Fatalf("after the next read: charge %s %s %d, LawPay %+v", sid, status, amount, rec)
 	}
-	if old, _ := r.g.GetScheduled(context.Background(), first); old.Status != adapters.RecurringCancelled {
-		t.Fatalf("the stale charge at LawPay: %s", old.Status)
+	if n := r.g.RecurringCalls["ScheduleFromCharge"]; n != 1 || len(r.g.RecurringIDs()) != 1 {
+		t.Fatalf("LawPay got %d schedule requests and holds %d schedules", n, len(r.g.RecurringIDs()))
 	}
 	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync`) != 0 {
 		t.Fatal("finished work was left to do again")

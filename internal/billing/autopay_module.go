@@ -467,12 +467,12 @@ func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Inv
 }
 
 // claimScheduleCall saves a new schedule_invoice call as waiting, unless the autopay it is
-// for is no longer active with the same source, or the invoice's scheduling was already
-// decided in Postgres since the caller read it: another call for the invoice is waiting,
-// or the invoice has a charge that is scheduled, paid or failed, or held as
-// schedule_unknown, occurrence_mismatch or transaction_conflict until staff check it.
-// autopayMu only orders the syncs of one process; this claim orders those of every
-// process on the database.
+// for is no longer active with the same source, the invoice no longer wants the charge the
+// call asks for, or the invoice's scheduling was already decided in Postgres since the
+// caller read it: another call for the invoice is waiting, or the invoice has a charge that
+// is scheduled, paid or failed, or held as schedule_unknown, occurrence_mismatch or
+// transaction_conflict until staff check it. autopayMu only orders the syncs of one
+// process; this claim orders those of every process on the database.
 //
 // The claim first takes the autopay's row lock (SELECT ... FOR UPDATE) and reads its
 // status and source there. StopAutopay takes the same row lock in the transaction that
@@ -481,19 +481,37 @@ func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Inv
 // dealt with is scheduled. So a claim either commits its waiting call before the stop
 // looks, and the stop sends that call again and cancels the charge it made, or it waits
 // for the stop to commit, finds the autopay stopped and asks the processor for nothing.
-// The lock order is always the autopay row, then the invoice: a transaction-scoped
-// advisory lock on the invoice makes each claim read what the one before it committed,
-// and a call's answer commits with the charge it records, so a later claim always sees
-// either the waiting call or its charge. A claim that saves nothing reports false: the
-// call already waiting is sent again with its own request_id by the next sync or the
-// minute tick, and the charge it recorded is compared with the invoice then.
+//
+// It then takes the invoice's own row lock (lockInvoice), the lock every invoice write
+// takes before it changes the invoice, and reads the invoice again there. The call was
+// sized from a read made before the claim, and a write on another core (a payment, a
+// credit, a void) may have committed since, with that core's sync already run and its
+// work row deleted, as there was no charge to cancel yet. So the claim saves the call only
+// while the invoice is still sent and open, its balance is the call's amount and within
+// the autopay's limit, and its due date gives the call's date. Otherwise it saves nothing
+// and, while the invoice is still open, saves the invoice's work row again with a new
+// version in the same transaction, so this sync's delete (which compares the version it
+// read) leaves it and the next sync compares the invoice as it is now. An invoice write
+// that commits after the claim waits for the claim's lock, and the claimed call or the
+// charge it records is then there for that write's sync to cancel.
+//
+// The lock order is always the autopay row, then the invoice row, then a
+// transaction-scoped advisory lock on the invoice. No invoice write takes an autopay row
+// lock or saves an autopay charge or call while it holds the invoice's row, so nothing
+// waits on these locks the other way round. The advisory lock makes each claim read what
+// the one before it committed, and a call's answer commits with the charge it records, so
+// a later claim always sees either the waiting call or its charge. A claim that saves
+// nothing reports false: the call already waiting is sent again with its own request_id by
+// the next sync or the minute tick, and the charge it recorded is compared with the
+// invoice then.
 func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (bool, error) {
-	claimed, off := false, false
+	claimed, off, changed := false, false, false
 	if f := autopayClaimHook.Load(); f != nil {
 		(*f)(call.InvoiceID, ClaimStart)
 	}
+	today := s.today(ctx)
 	err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
-		claimed, off = false, false
+		claimed, off, changed = false, false, false
 		ap, err := s.autopayRow(t.ctx, call.AutopayID, true)
 		if err != nil {
 			return err
@@ -501,6 +519,10 @@ func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (boo
 		if ap.Status != AutopayActive || scheduleCallState(ap) != call.State {
 			off = true
 			return nil
+		}
+		inv, err := s.lockedInvoice(t, call.InvoiceID)
+		if err != nil {
+			return err
 		}
 		if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "autopay-schedule:"+string(call.InvoiceID)); err != nil {
 			return err
@@ -510,6 +532,13 @@ func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (boo
  OR EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND (status IN ('scheduled', 'paid', 'failed') OR attention IN ($2, $3, $4)))`,
 			string(call.InvoiceID), attentionScheduleUnknown, attentionMismatch, attentionConflict).Scan(&decided); err != nil || decided {
 			return err
+		}
+		if !inv.Open() || inv.BalanceDueCents != call.AmountCents || inv.BalanceDueCents > ap.CapCents || autopayStart(inv, today) != call.ScheduledFor {
+			changed = true
+			if !inv.Open() {
+				return nil
+			}
+			return s.saveSentSync(t.ctx, call.InvoiceID)
 		}
 		if f := autopayClaimHook.Load(); f != nil {
 			(*f)(call.InvoiceID, ClaimChecked)
@@ -526,10 +555,22 @@ func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (boo
 	switch {
 	case off:
 		logPlan("autopay: invoice %s: autopay %s was turned off or changed before its schedule call was saved; the processor is asked for nothing", call.InvoiceID, call.AutopayID)
+	case changed:
+		logPlan("autopay: invoice %s: the invoice changed before its schedule call was saved; the processor is asked for nothing, and the next sync compares it again", call.InvoiceID)
 	case !claimed:
 		logPlan("autopay: invoice %s: another sync already decided its schedule; this one asks the processor for nothing", call.InvoiceID)
 	}
 	return claimed, nil
+}
+
+// autopayStart is the date a new charge for inv is scheduled on: its due date, or the day
+// after today when it has none or that date has come. syncInvoice sizes a schedule call
+// with the same rule, and the claim checks the call's date with it.
+func autopayStart(inv Invoice, today string) string {
+	if inv.DueOn == "" || inv.DueOn <= today {
+		return addDays(today, autopayOne)
+	}
+	return inv.DueOn
 }
 
 // The points of a schedule claim a test can hold it at (OnAutopayClaimForTest).
