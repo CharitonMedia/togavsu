@@ -609,6 +609,30 @@ func (s *Service) autopayGateway(ctx context.Context) (adapters.LawPay, lawPaySe
 // unclear until its date came, when asking again could no longer tell.
 const outcomeUnknown = "outcome_unknown"
 
+// The points of a LawPay schedule call a test can hold it at (OnLawPayScheduleForTest).
+const (
+	// LawPayScheduleAnswered is after LawPay answered the call with a scheduled charge and
+	// before that charge is recorded.
+	LawPayScheduleAnswered = "answered"
+	// LawPayScheduleDateCame is after the call was read with its date come and before it is
+	// answered outcome_unknown.
+	LawPayScheduleDateCame = "date_came"
+)
+
+// lawPayScheduleHook runs at each point of a LawPay schedule call, so a test can run
+// another core there. Tests set it with OnLawPayScheduleForTest.
+var lawPayScheduleHook atomic.Pointer[func(domain.ID, string)]
+
+// OnLawPayScheduleForTest sets (or, with nil, clears) a func that each LawPay schedule
+// call runs at LawPayScheduleAnswered and LawPayScheduleDateCame.
+func OnLawPayScheduleForTest(f func(invoice domain.ID, point string)) {
+	if f == nil {
+		lawPayScheduleHook.Store(nil)
+		return
+	}
+	lawPayScheduleHook.Store(&f)
+}
+
 // lawPayRefused reports whether err is LawPay's clear refusal of a request: a 4xx answer
 // other than a timeout, a conflict (an idempotent request still running), too early or
 // too many requests. Anything else (no answer, a 5xx, an unreadable body) is unclear.
@@ -636,8 +660,11 @@ func lawPayRefused(err error) (*adapters.LawPayError, bool) {
 // failed-charge email. A call still unclear when its date comes can't be asked again
 // (LawPay takes no schedule that starts today or earlier), so it is answered as
 // outcome_unknown, a schedule_unknown charge holds the invoice from any new schedule until
-// staff mark it checked, and the responsible attorney is asked to check LawPay. It reports
-// whether the call ended with no charge for an autopay that no longer holds.
+// staff mark it checked, and the responsible attorney is asked to check LawPay. Only a
+// call still waiting is answered that way. Another core may be receiving LawPay's answer
+// to the same call at that moment; the charge it names is still recorded, and the hold
+// lifted, while staff haven't checked it (recordScheduledCall). It reports whether the
+// call ended with no charge for an autopay that no longer holds.
 func (s *Service) finishLawPaySchedule(ctx context.Context, call autopayCall) (bool, error) {
 	ctx = audit.Detach(ctx)
 	ap, err := s.autopayRow(ctx, call.AutopayID, false)
@@ -650,15 +677,31 @@ func (s *Service) finishLawPaySchedule(ctx context.Context, call autopayCall) (b
 	}
 	holds := scheduleCallState(ap) == call.State
 	if call.ScheduledFor <= s.today(ctx) {
+		if f := lawPayScheduleHook.Load(); f != nil {
+			(*f)(call.InvoiceID, LawPayScheduleDateCame)
+		}
 		// The answer and its hold commit together, so a crash between them never leaves the
-		// call answered with nothing holding the invoice.
+		// call answered with nothing holding the invoice. The call's row lock orders this
+		// with another core that is recording LawPay's answer to the same call: the call is
+		// answered outcome_unknown only while it is still waiting, so a charge that core
+		// recorded first is kept as it is, with no hold and no email.
+		unknown := false
 		if err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+			unknown = false
+			var status string
+			if err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT status FROM invoice_autopay_module_calls WHERE request_id = $1 FOR UPDATE`, call.RequestID).Scan(&status); err != nil {
+				return err
+			}
+			if status != "waiting" {
+				return nil
+			}
 			if err := s.answerCall(t.ctx, call.RequestID, outcomeUnknown); err != nil {
 				return err
 			}
+			unknown = true
 			_, err := s.holdUnknownIn(t, call)
 			return err
-		}); err != nil {
+		}); err != nil || !unknown {
 			return false, err
 		}
 		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" asked LawPay to schedule "+dollars(call.AmountCents)+" for invoice "+inv.Number+
@@ -677,6 +720,9 @@ func (s *Service) finishLawPaySchedule(ctx context.Context, call autopayCall) (b
 		err = errors.New("LawPay returned no scheduled charge id")
 	}
 	if err == nil {
+		if f := lawPayScheduleHook.Load(); f != nil {
+			(*f)(call.InvoiceID, LawPayScheduleAnswered)
+		}
 		return false, s.recordScheduledCall(ctx, call, ap, inv, rec.ID)
 	}
 	lp, refused := lawPayRefused(err)

@@ -706,6 +706,17 @@ func (s *Service) finishScheduleCall(ctx context.Context, call autopayCall) (boo
 // recordScheduledCall records the charge a processor scheduled for a stored call, in the
 // same transaction that marks the call answered. If that write fails the call stays
 // waiting, so the next try gets the same scheduled charge back and records it.
+//
+// The call's row lock orders this write with every other core's. A call another core
+// already answered with this charge is left as it is, so the charge is recorded once. A
+// call another core answered outcome_unknown (a LawPay schedule whose date came while this
+// answer was still on its way) or abandoned (a module schedule whose autopay changed
+// meanwhile) left a schedule_unknown hold for staff to check; the processor's answer is
+// what that hold waits for, so the charge is recorded with its scheduled id and the hold
+// loses its flag in the same transaction. The poll, or the module's events, then record
+// what the charge collects, and the sync that follows compares it with the invoice as it
+// is now. A hold staff already marked checked is left as they decided: the charge is
+// recorded no second time, and the scheduled id is logged for them to check.
 func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap InvoiceAutopay, inv Invoice, scheduledID string) error {
 	name := s.autopayProcessorName(ctx, call.Module)
 	now := s.now()
@@ -715,21 +726,51 @@ func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap 
 	}
 	row := AutopayCharge{ID: id, AutopayID: ap.ID, InvoiceID: inv.ID, MatterID: inv.MatterID, ScheduledID: scheduledID, Processor: processorOf(call.Module),
 		AmountCents: call.AmountCents, ScheduledFor: call.ScheduledFor, Status: AutopayChargeScheduled, CreatedAt: now, UpdatedAt: now}
+	late, checked := false, false
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
-		// A stop on another core may send the same call again, with the same request_id, and
-		// record the same scheduled charge first. The call's row lock orders the two; the
-		// second finds the call answered and records nothing again.
-		var status string
-		if err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT status FROM invoice_autopay_module_calls WHERE request_id = $1 FOR UPDATE`, call.RequestID).Scan(&status); err != nil {
+		late, checked = false, false
+		var status, outcome, charge string
+		if err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT status, COALESCE(outcome, ''), COALESCE(charge_id, '') FROM invoice_autopay_module_calls WHERE request_id = $1 FOR UPDATE`,
+			call.RequestID).Scan(&status, &outcome, &charge); err != nil {
 			return err
 		}
-		if status == "answered" {
-			return nil
+		if status != "waiting" {
+			if charge != "" || !(status == "answered" && outcome == outcomeUnknown || status == "abandoned") {
+				// Recorded already, by a stop or another core that sent the same call, or
+				// adopted from a module's event.
+				return nil
+			}
+			have, err := s.moduleCharge(t.ctx, row.Processor, scheduledID)
+			if err != nil || have != nil {
+				return err
+			}
+			holds, err := s.queryCharges(t.ctx, `WHERE processor = $1 AND scheduled_id = $2`, row.Processor, "unknown:"+call.RequestID)
+			if err != nil {
+				return err
+			}
+			var hold *AutopayCharge
+			if len(holds) > 0 {
+				if hold, err = s.chargeRow(t.ctx, holds[0].ID, true); err != nil {
+					return err
+				}
+			}
+			if hold == nil || hold.AttentionCode != attentionScheduleUnknown || hold.Status != AutopayChargeCancelled {
+				checked = true
+				return nil
+			}
+			late = true
+			before := *hold
+			hold.AttentionCode, hold.UpdatedAt = "", now
+			if err := s.updateCharge(t.ctx, *hold); err != nil {
+				return err
+			}
+			if err := t.diff(AutopayChargeRecord, hold.ID, chargeAudit(before), chargeAudit(*hold), name+" answered the schedule call after its outcome was marked unknown, with scheduled charge "+
+				scheduledID+", so that charge is recorded and this hold is no longer needed"); err != nil {
+				return err
+			}
 		}
-		if err := s.answerCall(t.ctx, call.RequestID, AutopayChargeScheduled); err != nil {
-			return err
-		}
-		if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `UPDATE invoice_autopay_module_calls SET charge_id = $2 WHERE request_id = $1`, call.RequestID, string(id)); err != nil {
+		if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `UPDATE invoice_autopay_module_calls SET status = 'answered', outcome = $2, charge_id = $3, updated_at = $4 WHERE request_id = $1`,
+			call.RequestID, AutopayChargeScheduled, string(id), now); err != nil {
 			return err
 		}
 		if err := s.insertCharge(t.ctx, row); err != nil {
@@ -741,9 +782,15 @@ func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap 
 		return t.event(EventAutopayScheduled, AutopayChargeRecord, id, inv.MatterID,
 			"Autopay scheduled "+dollars(row.AmountCents)+" for invoice "+inv.Number+" on "+row.ScheduledFor, false)
 	})
-	if err != nil {
+	switch {
+	case err != nil:
 		// The call stays waiting, so the next try gets the same scheduled charge back.
 		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" scheduled "+name+" charge "+scheduledID+" for invoice "+inv.Number+" but could not record it yet: "+err.Error(), "", "")
+	case late:
+		logPlan("autopay %s: invoice %s: %s answered the schedule call after its outcome was marked unknown; charge %s is recorded and the hold on the invoice is lifted", ap.ID, inv.ID, name, scheduledID)
+	case checked:
+		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": "+name+" answered the schedule of invoice "+inv.Number+" with scheduled charge "+scheduledID+
+			" after staff had already checked that schedule. Togavsu recorded nothing more for it. Check charge "+scheduledID+" with "+name+".", "", "")
 	}
 	return err
 }
