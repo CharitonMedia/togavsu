@@ -561,7 +561,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		r = memoCaller(app.passiveMCP(r))
 		inner.ServeHTTP(w, r.WithContext(practice.WithRequestMemo(r.Context())))
 	}))
-	app.handler = saveNavigation(app.demoSurface(app.handler))
+	app.handler = saveNavigation(app.answerOwner, app.demoSurface(app.handler))
 	if err := ext.start(ctx); err != nil {
 		return fail(err)
 	}

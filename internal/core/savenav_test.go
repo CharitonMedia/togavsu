@@ -13,7 +13,7 @@ import (
 // A save the shell sends by fetch gets a redirect to another site back as 204 with
 // the address, so the page can go there; a native submit still gets the 303.
 func TestSaveNavigationHandsBackTheRedirect(t *testing.T) {
-	h := saveNavigation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := saveNavigation(nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, "https://pay.example.test/authorize?plan=9", http.StatusSeeOther)
 	}))
@@ -35,7 +35,7 @@ func TestSaveNavigationHandsBackTheRedirect(t *testing.T) {
 		t.Fatalf("native submit: %d %v", native.Code, native.Header())
 	}
 	// Any other answer goes through as it is.
-	ok := saveNavigation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ok := saveNavigation(nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = w.Write([]byte("<p>fix the form</p>"))
 	}))
@@ -60,7 +60,20 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 		http.SetCookie(w, &http.Cookie{Name: "togavsu_csrf", Value: "fresh"})
 		_, _ = w.Write([]byte("<p>Map the columns</p>"))
 	}
-	h := saveNavigationWith(answers, http.HandlerFunc(page))
+	// Who each session is; a session that ends is taken out.
+	who := map[string]string{"sess-1": "user-1|s1|staff|false", "sess-2": "user-2|s2|admin|false"}
+	owner := func(r *http.Request) (string, bool) {
+		if r.Method != http.MethodGet || r.Body != http.NoBody && r.ContentLength != 0 {
+			t.Errorf("owner asked as %s with a body", r.Method)
+		}
+		c, err := r.Cookie(identity.SessionCookie("").Name)
+		if err != nil {
+			return "", false
+		}
+		w, ok := who[c.Value]
+		return w, ok
+	}
+	h := saveNavigationWith(answers, owner, http.HandlerFunc(page))
 	session := &http.Cookie{Name: identity.SessionCookie("").Name, Value: "sess-1"}
 	post := httptest.NewRequest(http.MethodPost, "/trust/bank/acct-1/import?from=list", strings.NewReader("x"))
 	post.Header.Set(saveHeader, "1")
@@ -96,9 +109,37 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 			t.Fatalf("%s: %d %v %q", name, g.Code, g.Header(), g.Body.String())
 		}
 	}
+	// The same user with other roles, then with the session ended.
+	who["sess-1"] = "user-1|s1|admin|false"
+	if g := get(session); g.Code != http.StatusSeeOther {
+		t.Fatalf("roles changed: %d %q", g.Code, g.Body.String())
+	}
+	who["sess-1"] = "user-1|s1|staff|false"
+	if g := get(session); g.Code != http.StatusOK {
+		t.Fatalf("roles back: %d %q", g.Code, g.Body.String())
+	}
+	delete(who, "sess-1")
+	if g := get(session); g.Code != http.StatusSeeOther {
+		t.Fatalf("session ended: %d %q", g.Code, g.Body.String())
+	}
+	who["sess-1"] = "user-1|s1|staff|false"
 	now = now.Add(saveAnswerTTL + time.Second)
 	if g := get(session); g.Code != http.StatusSeeOther {
 		t.Fatalf("expired: %d %q", g.Code, g.Body.String())
+	}
+
+	// A save whose session is gone by the time it answers shows its page in place.
+	gone := saveNavigationWith(answers, owner, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		delete(who, "sess-1")
+		page(w, r)
+	}))
+	post = httptest.NewRequest(http.MethodPost, "/me/password", strings.NewReader("x"))
+	post.Header.Set(saveHeader, "1")
+	post.AddCookie(session)
+	w = httptest.NewRecorder()
+	gone.ServeHTTP(w, post)
+	if w.Code != http.StatusOK || w.Body.String() != "<p>Map the columns</p>" || w.Header().Get(saveLocation) != "" {
+		t.Fatalf("ended by the save: %d %v %q", w.Code, w.Header(), w.Body.String())
 	}
 }
 
@@ -120,7 +161,7 @@ func TestSaveNavigationPassesOtherAnswers(t *testing.T) {
 		"too big":      {http.StatusOK, map[string]string{"Content-Type": "text/html"}, big},
 	}
 	for name, c := range cases {
-		h := saveNavigationWith(newSaveAnswers(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := saveNavigationWith(newSaveAnswers(), func(*http.Request) (string, bool) { return "user-1|s1|staff|false", true }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			for k, v := range c.hdr {
 				w.Header().Set(k, v)
 			}

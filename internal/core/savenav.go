@@ -8,9 +8,11 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +35,10 @@ import (
 // history entry, Back returns to the form, and a reload shows the answer again
 // while it is kept. Server errors, the restore hold's answer and pages over
 // saveAnswerMax pass through as before, and the page shows them in place.
+//
+// A kept page is shown again only to the same signed-in session, still signed in,
+// for the same user with the same roles: owner checks that on every load, so a
+// session that has ended or a user whose roles changed gets the address without it.
 const (
 	saveHeader      = "Togavsu-Save"
 	saveLocation    = "Togavsu-Location"
@@ -42,7 +48,11 @@ const (
 	saveAnswerBytes = 64 << 20 // all kept answers together
 )
 
-// savedAnswer is one held page and the session it was made for.
+// answerOwner names who a request is signed in as: the user, the session and its
+// roles. ok is false when the request is not signed in or its session has ended.
+type answerOwner func(r *http.Request) (who string, ok bool)
+
+// savedAnswer is one held page and the signed-in session it was made for.
 type savedAnswer struct {
 	session [32]byte
 	status  int
@@ -111,14 +121,34 @@ func (a *saveAnswers) get(tok string, session [32]byte) (*savedAnswer, bool) {
 	return ans, true
 }
 
-func saveNavigation(next http.Handler) http.Handler {
-	return saveNavigationWith(newSaveAnswers(), next)
+func saveNavigation(owner answerOwner, next http.Handler) http.Handler {
+	return saveNavigationWith(newSaveAnswers(), owner, next)
 }
 
-func saveNavigationWith(answers *saveAnswers, next http.Handler) http.Handler {
+// ownerKey hashes who is signed in, so a kept page holds no session token.
+func ownerKey(owner answerOwner, r *http.Request) ([32]byte, bool) {
+	if owner == nil {
+		return [32]byte{}, false
+	}
+	if _, ok := sessionOf(r); !ok {
+		return [32]byte{}, false
+	}
+	// Asked as a page load: a save's own request is a write and carries its form.
+	get := r.Clone(r.Context())
+	get.Method, get.Body, get.ContentLength = http.MethodGet, http.NoBody, 0
+	get.Header = r.Header.Clone()
+	get.Header.Del("Content-Type")
+	who, ok := owner(get)
+	if !ok || who == "" {
+		return [32]byte{}, false
+	}
+	return sha256.Sum256([]byte(who)), true
+}
+
+func saveNavigationWith(answers *saveAnswers, owner answerOwner, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Query().Has(saveAnswerParam) {
-			if sess, ok := sessionOf(r); ok {
+			if sess, ok := ownerKey(owner, r); ok {
 				if ans, ok := answers.get(r.URL.Query().Get(saveAnswerParam), sess); ok {
 					h := w.Header()
 					for k, v := range ans.header {
@@ -144,8 +174,8 @@ func saveNavigationWith(answers *saveAnswers, next http.Handler) http.Handler {
 			return
 		}
 		s := &saveWriter{ResponseWriter: w}
-		if sess, ok := sessionOf(r); ok {
-			s.answers, s.session, s.target = answers, sess, r.URL
+		if _, ok := sessionOf(r); ok && owner != nil {
+			s.answers, s.owner, s.req = answers, owner, r
 		}
 		next.ServeHTTP(s, r)
 		s.finish()
@@ -160,8 +190,8 @@ type saveWriter struct {
 	moved bool
 
 	answers *saveAnswers
-	session [32]byte
-	target  *url.URL
+	owner   answerOwner
+	req     *http.Request
 	holding bool // a page answer is being kept, not sent
 	status  int
 	header  http.Header
@@ -244,16 +274,22 @@ func (s *saveWriter) finish() {
 	if !s.holding {
 		return
 	}
-	s.holding = false
-	tok, err := s.answers.put(&savedAnswer{session: s.session, status: s.status, header: s.header, body: append([]byte(nil), s.buf.Bytes()...)})
-	if err != nil {
-		s.holding = true
+	// Who is signed in once the save is done: a save that ends the session, or
+	// starts another, shows its answer in place.
+	sess, ok := ownerKey(s.owner, s.req)
+	if !ok {
 		s.release()
 		return
 	}
-	q := s.target.Query()
+	tok, err := s.answers.put(&savedAnswer{session: sess, status: s.status, header: s.header, body: append([]byte(nil), s.buf.Bytes()...)})
+	if err != nil {
+		s.release()
+		return
+	}
+	s.holding = false
+	q := s.req.URL.Query()
 	q.Set(saveAnswerParam, tok)
-	u := url.URL{Path: s.target.Path, RawQuery: q.Encode()}
+	u := url.URL{Path: s.req.URL.Path, RawQuery: q.Encode()}
 	h := s.Header()
 	for k := range h {
 		if k != "Set-Cookie" {
@@ -282,3 +318,23 @@ func (s *saveWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 func (s *saveWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// answerOwner authenticates r as a page load and names its signed-in session:
+// the user, the session, its roles and whether it must change its password.
+// Any other caller, such as a bearer token or a module, is not one.
+func (a *App) answerOwner(r *http.Request) (string, bool) {
+	if r.Header.Get("Authorization") != "" {
+		return "", false
+	}
+	c, err := a.authenticate(r)
+	p := c.Principal
+	if err != nil || p.UserID == "" || p.SessionID == "" || p.TokenID != "" || p.ModuleID != "" {
+		return "", false
+	}
+	roles := make([]string, 0, len(p.Roles))
+	for _, role := range p.Roles {
+		roles = append(roles, string(role))
+	}
+	sort.Strings(roles)
+	return fmt.Sprintf("%s|%s|%s|%t", p.UserID, p.SessionID, strings.Join(roles, ","), p.MustChangePassword), true
+}
