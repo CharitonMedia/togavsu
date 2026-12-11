@@ -628,28 +628,33 @@ How the pieces behave:
   `AutosaveHandlerForm`); post `ClearMaskedValue` to clear it.
 - When `AutosaveURL` is set, `RenderScreen` marks the form with `data-autosave="1"`
   and puts one `hx-post` on it with `hx-include="this"`. Booleans emit a hidden
-  `false`. The HTMX autosave handlers process forms marked with `data-autosave="1"`
-  or `data-autosave-id`. `AutosaveHandlerForm` answers CORS for `Origin: null`.
+  `false`. For custom forms, a URL-encoded form with `hx-post` and
+  `hx-include="this"` also gets autosave, including CSRF and control filtering.
+  The handlers also accept `data-autosave="1"` or `data-autosave-id` on
+  URL-encoded HTMX post forms. Multipart uploads use their regular submission.
+  `AutosaveHandlerForm` answers CORS for `Origin: null`.
 - A newer urlencoded autosave replaces an older queued copy when both have the
   same URL and response and screen identity, and the newer body covers the same
   fields. Set `AutosaveID` to a stable value for the response and screen. The
   renderer writes it as `data-autosave-id`. Custom forms can use that attribute
-  or set `data-autosave="1"` and use `data-response-id` or a posted `response_id`.
+  or identify the response with `data-response-id` or a posted `response_id`.
   With a response ID, `data-form-id` or the DOM `id` can identify the screen.
   A DOM `id` by itself leaves saves separate. JSON patches also stay separate.
-- Live HTMX saves and replay share the same send order. A later save can pass a
-  failed save for the same response and screen when it replaces every pending
-  edit in that save. If it succeeds, it clears the earlier save from the queue.
-  Otherwise, an earlier save with an edit that still needs to go through stays
-  ahead of later saves for that response and screen. Saves with a different
-  known identity can continue.
+- Live HTMX saves and replay share a send order for each URL, response and
+  screen. A later save can pass a failed save for that form when it replaces
+  every pending edit. If it succeeds, it clears the earlier save from the queue.
+  An unresolved request holds its place for that form while other forms keep
+  saving. Legacy drafts without a form identity retry independently.
 - Unchecking “I don't know” without posting a masked value keeps the stored
   value, so it leaves an earlier masked clear pending. Posting a replacement,
   `ClearMaskedValue`, or a checked “I don't know” replaces the earlier clear.
 - Web Locks and IndexedDB coordinate live saves and replay across tabs. If both
   are unavailable, saves still go into separate `localStorage` entries. Sends
-  stay in order within a tab and can overlap across tabs. If storage rejects a
-  new save, the current tab keeps the body in memory. If shared storage becomes
+  for the same form stay in order within a tab and can overlap across tabs.
+  Online request bodies stay in memory while the request is pending. A body is
+  written to `localStorage` when the save fails, has to wait for an earlier
+  failed edit, or is made offline. If storage rejects a queued save, the
+  current tab keeps the body in memory. If shared storage becomes
   unreadable or keeps an older copy that the queue cannot retire, pending edits
   can resume once storage is usable. Legacy saves can replay even when storage
   has no room to add entry IDs.

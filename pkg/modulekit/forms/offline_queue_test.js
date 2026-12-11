@@ -39,6 +39,7 @@ function storageWithIndexedDB() {
         const stores = new Map();
         if (!databases.has(name)) {
           request.result = {
+            close() {},
             createObjectStore(name) { stores.set(name, Promise.resolve()); },
             transaction(name, mode) {
               assert.equal(mode, "readwrite");
@@ -257,8 +258,8 @@ async function checks(opaque) {
   await upload.api.flush();
   assert.deepEqual(upload.calls, []);
 
-  // DOMContentLoaded and repeated online events share one replay, then coalesce
-  // into one more pass. The second gate proves all callers await that pass too.
+  // DOMContentLoaded and repeated online events share a form's replay, then
+  // coalesce into one more pass. Both online callers await that pass too.
   const c = browser(opaque);
   const gateA = deferred();
   const gateB = deferred();
@@ -275,14 +276,13 @@ async function checks(opaque) {
     active--;
     return result;
   });
-  await c.api.enqueue("/save", "field=A");
+  await c.api.enqueue("/save", "field=A", {}, "response-a");
   const loading = c.listeners.DOMContentLoaded();
   await startedA.promise;
-  await c.api.enqueue("/save", "field=B");
+  await c.api.enqueue("/save", "field=B", {}, "response-a");
   const online = c.listeners.online();
   const again = c.listeners.online();
-  assert.equal(loading, online);
-  assert.equal(loading, again);
+  await new Promise(setImmediate);
   assert.deepEqual(c.calls, ["field=A"], "overlapping events must not replay A again");
   gateA.resolve({ ok: true });
   await startedB.promise;
@@ -326,21 +326,22 @@ async function overlappingTabs(storage) {
   const second = browser(false, storage);
   const gate = deferred();
   const started = deferred();
-  await first.api.enqueue("/a", "field=a1", {}, "a");
-  await first.api.enqueue("/b", "field=b1", {}, "b");
+  await first.api.enqueue("/save", "masked=a1", {}, "a");
+  await first.api.enqueue("/save", "field=b1", {}, "a");
   first.fetch((url, opts) => {
-    if (opts.body !== "field=a1") return Promise.resolve({ ok: true });
+    if (opts.body !== "masked=a1") return Promise.resolve({ ok: true });
     started.resolve();
     return gate.promise;
   });
   const firstFlush = first.api.flush();
   await started.promise;
+  await second.api.enqueue("/save", "field=b2", {}, "a");
   const secondFlush = second.api.flush();
-  await second.api.enqueue("/b", "field=b2", {}, "b");
-  assert.deepEqual(second.calls, [], "the second tab waits for the active replay");
+  await new Promise(setImmediate);
+  assert.deepEqual(second.calls, [], "the second tab waits for the same form's active replay");
   gate.resolve({ ok: true });
   await Promise.all([firstFlush, secondFlush]);
-  assert.deepEqual(first.calls, ["field=a1"], "the first tab skips the replaced entry");
+  assert.deepEqual(first.calls, ["masked=a1"], "the first tab skips the replaced entry");
   assert.deepEqual(second.calls, ["field=b2"], "the second tab sends only the newer edit");
   assert.deepEqual(first.queue(), []);
 }
@@ -443,6 +444,7 @@ async function failedLockBackend() {
   const open = storage.indexedDB.open;
   let attempts = 0;
   storage.indexedDB.open = (name) => {
+    if (!name.endsWith(":locks")) return open(name);
     if (attempts++ > 0) return open(name);
     const request = {};
     setImmediate(() => request.onblocked());
@@ -478,6 +480,142 @@ async function liveRetiresFailedReplay() {
   earlier.fetch(async () => ({ ok: true }));
   await earlier.api.flush();
   assert.deepEqual(earlier.calls, ["name=Old&csrf=form-csrf"], "other tabs cannot replay the retired save");
+
+  await earlier.failedAutosave(form, { name: "Old again" });
+  await live.sendRequest(live.configureRequest(sameEndpoint, { name: "New again" }), async () => {
+    assert.deepEqual(live.queue().map(({ body }) => body), ["name=Old+again&csrf=csrf"]);
+    return 204;
+  });
+  assert.deepEqual(live.calls, ["name=Old&csrf=form-csrf"], "the live copy can replace a queued save with the same fields");
+  assert.deepEqual(live.queue(), []);
+}
+
+async function rejectedLegacyDoesNotBlockLiveSave() {
+  const b = browser(false);
+  const legacy = { url: "/save", body: "response_id=old&csrf=expired", at: 1 };
+  b.seed([legacy]);
+  b.fetch(async () => ({ ok: false, status: 403 }));
+  await b.api.flush();
+  const form = { "hx-post": "/save", "data-autosave": "1" };
+  await b.sendRequest(b.configureRequest(form, { response_id: "new", name: "Avery" }));
+  assert.deepEqual(b.liveCalls, ["response_id=new&name=Avery&csrf=csrf"]);
+  assert.deepEqual(b.calls, [legacy.body]);
+  assert.deepEqual(b.queue().map(({ body }) => body), [legacy.body]);
+}
+
+async function stalledReplayLetsOtherFormsSave(storage, opaque = false) {
+  const b = browser(opaque, storage);
+  const other = opaque ? b : browser(false, storage);
+  const stalled = deferred();
+  const started = deferred();
+  const ready = deferred();
+  const stuck = "name=Stalled";
+  await b.api.enqueue("/save", stuck, {}, "response-a");
+  b.fetch((url, { body }) => {
+    if (body !== stuck) {
+      ready.resolve();
+      return Promise.resolve({ ok: true });
+    }
+    started.resolve();
+    return stalled.promise;
+  });
+  const replay = b.api.flush();
+  await started.promise;
+
+  const form = { "hx-post": "/save", "data-autosave-id": "response-b" };
+  const sameForm = { ...form, "data-autosave-id": "response-a" };
+  const waiting = other.sendRequest(other.configureRequest(sameForm, { name: "Next" }));
+  const live = other.sendRequest(other.configureRequest(form, { name: "Avery" }));
+  await b.api.enqueue("/save", "name=Ready", {}, "response-c");
+  const followup = b.api.flush();
+  try {
+    await Promise.all([live, ready.promise]);
+    assert.deepEqual(other.liveCalls, ["name=Avery&csrf=csrf"]);
+    assert.ok(b.calls.includes("name=Ready"), "another flush can start an unrelated queued save");
+    if (!opaque) assert.ok(b.queue().some(({ body }) => body === stuck));
+  } finally {
+    stalled.resolve({ ok: false });
+  }
+  await Promise.all([replay, followup, waiting]);
+  assert.deepEqual(other.liveCalls, ["name=Avery&csrf=csrf", "name=Next&csrf=csrf"]);
+  if (!opaque) assert.deepEqual(b.queue(), []);
+}
+
+async function liveBodyStaysInMemory() {
+  const storage = sharedStorage();
+  storage.now = () => 1000;
+  const b = browser(false, storage);
+  const other = browser(false, storage);
+  const writes = [];
+  storage.write = (key, value) => writes.push(value);
+  const form = { "hx-post": "/save", "data-autosave-id": "response-a" };
+  for (const status of [204, 503]) {
+    if (status === 503) {
+      // Multiple offline drafts can put the queue ahead of the clock. Even
+      // after the earlier one is replayed, a later draft must keep its place.
+      b.seed([{ url: "/save", formId: "response-a", at: 1005, body: "note=Earlier" }]);
+    }
+    const gate = deferred();
+    const started = deferred();
+    const save = b.sendRequest(b.configureRequest(form, { masked: "edited-online" }), () => {
+      started.resolve();
+      return gate.promise;
+    });
+    await started.promise;
+    if (status === 204) {
+      const unrelated = { ...form, "data-autosave-id": "response-b" };
+      await other.sendRequest(other.configureRequest(unrelated, { name: "While pending" }));
+      assert.deepEqual(other.liveCalls, ["name=While+pending&csrf=csrf"]);
+      assert.deepEqual(writes, [], "fresh online requests do not write to storage");
+    }
+    assert.ok(writes.every((value) => !value.includes("edited-online")), "the online masked edit stays in memory");
+    assert.deepEqual(b.queue(), []);
+    if (status === 503) {
+      await other.failedAutosave(form, { name: "Later offline edit" });
+      assert.equal(b.queue().length, 1);
+    }
+    gate.resolve(status);
+    await save;
+  }
+  assert.deepEqual(b.queue().map(({ body }) => body), [
+    "masked=edited-online&csrf=csrf", "name=Later+offline+edit&csrf=csrf",
+  ], "a failed live save keeps its place ahead of later offline edits");
+  await b.api.flush();
+  assert.deepEqual(b.calls, ["note=Earlier", "masked=edited-online&csrf=csrf", "name=Later+offline+edit&csrf=csrf"]);
+  assert.deepEqual(b.queue(), []);
+}
+
+async function customAutosaveMarkup() {
+  const b = browser(false);
+  const form = { "hx-post": "/save", "hx-include": "this" };
+  const file = { name: "example.pdf" };
+  const params = { response_id: "a", masked: "", document: file, upload: file, name: "Avery" };
+  const controls = {
+    "[data-autosave-masked='1']": [{ name: "masked", value: "" }],
+    "input[type=file], input[type='file']": [{ name: "upload", getAttribute: () => "document" }],
+  };
+  for (const attrs of [
+    { "hx-post": "/save" },
+    { ...form, "hx-encoding": "multipart/form-data" },
+    { ...form, "data-autosave-id": "a", "data-hx-encoding": "multipart/form-data" },
+    { ...form, enctype: "multipart/form-data" },
+  ]) {
+    const request = b.configureRequest(attrs, { ...params }, controls);
+    assert.deepEqual(request.parameters, params);
+    assert.deepEqual(request.headers, {});
+    assert.equal(request._togavsuURL, undefined);
+    await b.sendRequest(request, async () => 503);
+  }
+  assert.deepEqual(b.queue(), []);
+  const request = b.configureRequest(form, { ...params }, controls);
+  assert.deepEqual(request.parameters, { response_id: "a", name: "Avery", csrf: "csrf" });
+  assert.equal(request.headers["X-CSRF-Token"], "csrf");
+  b.navigator.onLine = false;
+  await b.sendRequest(request);
+  b.navigator.onLine = true;
+  await b.api.flush();
+  assert.deepEqual(b.calls, ["response_id=a&name=Avery&csrf=csrf"]);
+  assert.deepEqual(b.queue(), []);
 }
 
 async function liveAndReplayShareOrder(storage, startWithLive, fallback = storage) {
@@ -571,7 +709,7 @@ async function legacyReplaysAtQuota() {
   };
   await b.api.flush();
   assert.ok(quotaErrors > 0);
-  assert.deepEqual(b.calls, ["field=legacy", "field=legacy", "field=last"]);
+  assert.deepEqual(b.calls.sort(), ["field=last", "field=legacy", "field=legacy"]);
   assert.deepEqual(b.queue(), []);
   await browser(false, storage).api.flush();
 }
@@ -580,9 +718,10 @@ async function recoversAfterStorageFailure() {
   const storage = sharedStorage();
   storage.now = () => 1000;
   const b = browser(false, storage);
-  await b.api.enqueue("/save", "name=Old");
+  const headers = { "Content-Type": "application/json" };
+  await b.api.enqueue("/save", "name=Old", headers, "response-a");
   storage.read = () => { throw new Error("storage unavailable"); };
-  await b.api.enqueue("/save", "name=New");
+  await b.api.enqueue("/save", "name=New", headers, "response-a");
   await b.api.flush();
   assert.deepEqual(b.calls, [], "an unreadable older save cannot be bypassed");
   delete storage.read;
@@ -636,6 +775,9 @@ async function main() {
   const fallback = { ...both, locks: { request: async () => { throw new Error("Web Locks unavailable"); } } };
   const review = await Promise.allSettled([
     retriesUncoveredFields(), sharedFormTemplate(), failedLockBackend(), liveRetiresFailedReplay(),
+    rejectedLegacyDoesNotBlockLiveSave(), liveBodyStaysInMemory(), customAutosaveMarkup(),
+    stalledReplayLetsOtherFormsSave(sharedStorage()), stalledReplayLetsOtherFormsSave(storageWithIndexedDB()),
+    stalledReplayLetsOtherFormsSave(sharedStorage(), true),
     maskedUnknownClearStaysPending(), legacyReplaysAtQuota(), recoversAfterStorageFailure(), repeatingRowCoverage(),
     liveAndReplayShareOrder(sharedStorage(), false), liveAndReplayShareOrder(sharedStorage(), true),
     liveAndReplayShareOrder(storageWithIndexedDB(), false), liveAndReplayShareOrder(storageWithIndexedDB(), true),
