@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 # Same-repo pushes and pull requests run on the LawLab runners; pull requests from forks stay on GitHub's runners.
+concurrency:
+  # A newer push to the same pull request replaces this run. Pushes to main, batch2 and tags get a group per run, so none waits on or cancels another.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   supervisor-suite:
     name: Supervisor suite
