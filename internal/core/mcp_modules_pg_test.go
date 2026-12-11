@@ -1200,3 +1200,142 @@ func TestModuleToolHeadersStatusAndRetries(t *testing.T) {
 		t.Fatalf("a call the module took before its retry couldn't connect: %v %v", isErr, out)
 	}
 }
+
+// A bot reads a note's ETag and Last-Modified from the tool result and sends the
+// ETag back as If-Match on the write. The screen proxy still strips both.
+func TestModuleToolReturnsValidatorsForConditionalWrites(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	const spec = `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{
+	  "/api/notes/{id}":{"get":{"operationId":"getNote","parameters":[{"name":"id","in":"path","required":true}]},
+	    "put":{"operationId":"saveNote","parameters":[{"name":"id","in":"path","required":true},
+	    {"name":"If-Match","in":"header","required":true}],
+	    "requestBody":{"content":{"application/json":{"schema":{"type":"object"}}}}}}}}`
+	const etag, modified = `"note-v7"`, "Wed, 09 Dec 2026 15:04:05 GMT"
+	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/openapi.json":
+			_, _ = io.WriteString(w, spec)
+		case r.Method == http.MethodGet:
+			w.Header().Set("ETag", etag)
+			w.Header().Set("Last-Modified", modified)
+			_, _ = io.WriteString(w, `{"text":"hello"}`)
+		default:
+			if r.Header.Get("If-Match") != etag {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				_, _ = io.WriteString(w, `{"code":"stale"}`)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"if_match": r.Header.Get("If-Match")})
+		}
+	}))
+	x.installSample()
+
+	read := modCall(x.app, x.staff, "matter-clock__getNote", map[string]any{"path": map[string]any{"id": "n1"}})
+	if isErr, out := moduleToolOut(t, read); isErr || out["text"] != "hello" {
+		t.Fatalf("getNote: %v %v", isErr, out)
+	}
+	meta, _ := read.json["result"].(map[string]any)["_meta"].(map[string]any)
+	headers, _ := meta["headers"].(map[string]any)
+	if headers["ETag"] != etag || headers["Last-Modified"] != modified {
+		t.Fatalf("getNote's validators: %v", meta)
+	}
+	// The validators are also in a text item, for a client that hides _meta.
+	content, _ := read.json["result"].(map[string]any)["content"].([]any)
+	var carried struct{ Headers map[string]string }
+	if len(content) < 2 || json.Unmarshal([]byte(content[len(content)-1].(map[string]any)["text"].(string)), &carried) != nil || carried.Headers["ETag"] != etag {
+		t.Fatalf("getNote's content doesn't carry the validators: %v", content)
+	}
+	write := modCall(x.app, x.staff, "matter-clock__saveNote", map[string]any{"path": map[string]any{"id": "n1"},
+		"body": map[string]any{"text": "bye"}, "headers": map[string]any{"If-Match": headers["ETag"]}})
+	if isErr, out := moduleToolOut(t, write); isErr || out["if_match"] != etag {
+		t.Fatalf("saveNote with the ETag getNote returned: %v %v", isErr, out)
+	}
+
+	res, err := x.staff.http.Get(x.srv.URL + "/m/matter-clock/api/notes/n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, res.Body)
+	res.Body.Close()
+	if res.Header.Get("ETag") != "" || res.Header.Get("Last-Modified") != "" {
+		t.Fatalf("the screen proxy passed on the module's validators: %v", res.Header)
+	}
+}
+
+// A disabled module's cached tools are dropped, and so are a module's tools from
+// before it was deployed again, even when its new container can't be read yet.
+func TestModuleToolCacheDropsStaleModules(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	var broken atomic.Bool
+	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if broken.Load() {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, moduleToolsSpec)
+	}))
+	x.installSample()
+	ctx := context.Background()
+	cached := func() (moduleToolEntry, bool) {
+		x.app.modTools.mu.Lock()
+		defer x.app.modTools.mu.Unlock()
+		e, ok := x.app.modTools.byModule["matter-clock"]
+		return e, ok
+	}
+	if len(x.app.moduleTools(ctx)) == 0 {
+		t.Fatal("the installed module listed no tools")
+	}
+	if _, ok := cached(); !ok {
+		t.Fatal("the module's tools were not cached")
+	}
+
+	// Disabled: the next list drops it, and so does a call to one of its tools.
+	if _, err := x.app.Modules.Disable(ctx, x.adminP(), "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	x.app.moduleTools(ctx)
+	if e, ok := cached(); ok {
+		t.Fatalf("a disabled module's tools stayed cached after a list: %d tools", len(e.tools))
+	}
+	if _, err := x.app.Modules.Enable(ctx, x.adminP(), "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	x.app.moduleTools(ctx)
+	if _, err := x.app.Modules.Disable(ctx, x.adminP(), "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := x.app.findModuleTool(ctx, "matter-clock__createNote"); ok {
+		t.Fatal("a disabled module's tool was found")
+	}
+	if _, ok := cached(); ok {
+		t.Fatal("a disabled module's tools stayed cached after a call")
+	}
+
+	// Deployed again: the old container's tools go, though the new one isn't read yet.
+	if _, err := x.app.Modules.Enable(ctx, x.adminP(), "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	x.app.moduleTools(ctx)
+	before, ok := cached()
+	if !ok {
+		t.Fatal("the enabled module's tools were not cached")
+	}
+	broken.Store(true)
+	newer := x.build(func(f map[string][]byte) {
+		f[modules.ManifestFile] = bytes.Replace(f[modules.ManifestFile], []byte(`version: "1.0.0"`), []byte(`version: "1.0.1"`), 1)
+	})
+	if _, err := x.app.Modules.Update(ctx, x.adminP(), "matter-clock", newer); err != nil {
+		t.Fatal(err)
+	}
+	if x.app.ext.Modules.Deploys("matter-clock") == before.deploys {
+		t.Fatal("the update didn't deploy the module again")
+	}
+	x.app.moduleTools(ctx)
+	if e, ok := cached(); ok {
+		t.Fatalf("the module's tools from before its update stayed cached: version %s deploy %d", e.version, e.deploys)
+	}
+}

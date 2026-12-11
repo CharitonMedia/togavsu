@@ -342,8 +342,10 @@ func (s *Service) proxy(module, strip, token string) http.Handler {
 				if strip != "" {
 					resp.Header.Set("Cache-Control", "no-store")
 					resp.Header.Del("Expires")
-					resp.Header.Del("ETag")
-					resp.Header.Del("Last-Modified")
+					if !keepsValidators(r.Context()) {
+						resp.Header.Del("ETag")
+						resp.Header.Del("Last-Modified")
+					}
 				}
 				if strip != "" || strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
 					// CORE-09: the header lists every capability a staff or client frame may
@@ -379,6 +381,22 @@ type ProxyError struct{ Err error }
 func WithProxyError(ctx context.Context) (context.Context, *ProxyError) {
 	pe := &ProxyError{}
 	return context.WithValue(ctx, proxyErrorKey{}, pe), pe
+}
+
+type keepValidatorsKey struct{}
+
+// WithValidators returns a context whose /m/ proxy keeps the module's ETag and
+// Last-Modified answer headers, which it otherwise strips. Only the core sets it,
+// for a bot's tool call that needs them to send If-Match or If-Unmodified-Since
+// later; no header or cookie a browser or module sends can turn it on, so a screen
+// answer is always stripped.
+func WithValidators(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keepValidatorsKey{}, true)
+}
+
+func keepsValidators(ctx context.Context) bool {
+	keep, _ := ctx.Value(keepValidatorsKey{}).(bool)
+	return keep
 }
 
 // FrameSessionCSRFHeader supplies authenticated /m/ GETs with the current

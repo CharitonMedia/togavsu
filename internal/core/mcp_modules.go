@@ -84,13 +84,34 @@ type moduleToolEntry struct {
 	size    int // the tools' listing in bytes
 }
 
-// moduleToolCache keeps each module's tools until its installed version changes or
-// its container is deployed again. A module revision being read is read once: lists
-// that ask for it meanwhile wait for that read instead of starting their own.
+// moduleToolCache keeps each module's tools until its installed version changes, its
+// container is deployed again, or it is disabled or removed; each tools/list drops the
+// entries of modules that are no longer enabled at the revision cached. A module
+// revision being read is read once: lists that ask for it meanwhile wait for that
+// read instead of starting their own.
 type moduleToolCache struct {
 	mu       sync.Mutex
 	byModule map[string]moduleToolEntry
 	reading  map[moduleRevision]*moduleRead
+}
+
+// keepOnly drops every cached module whose tools aren't the current revision of an
+// enabled module: a module disabled or removed, or one updated or deployed again.
+func (c *moduleToolCache) keepOnly(current map[string]moduleRevision) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id, e := range c.byModule {
+		if rev, ok := current[id]; !ok || rev.version != e.version || rev.deploys != e.deploys {
+			delete(c.byModule, id)
+		}
+	}
+}
+
+// forget drops one module's cached tools.
+func (c *moduleToolCache) forget(module string) {
+	c.mu.Lock()
+	delete(c.byModule, module)
+	c.mu.Unlock()
 }
 
 // moduleRevision is one module's installed version and container deploy.
@@ -167,6 +188,13 @@ func (a *App) moduleTools(ctx context.Context) []moduleTool {
 	if err != nil {
 		return nil
 	}
+	// A module disabled, removed or deployed again since the last list drops its old
+	// tools here, so its schemas don't stay in memory until a restart.
+	current := make(map[string]moduleRevision, len(enabled))
+	for _, in := range enabled {
+		current[in.ID] = moduleRevision{module: in.ID, version: in.Version, deploys: a.ext.Modules.Deploys(in.ID)}
+	}
+	a.modTools.keepOnly(current)
 	wait := a.moduleToolWait(ctx)
 	lists := make([]moduleToolEntry, len(enabled))
 	var wg sync.WaitGroup
@@ -830,6 +858,7 @@ func (a *App) findModuleTool(ctx context.Context, name string) (t moduleTool, de
 	}
 	in, err := a.ext.Modules.Installed(ctx, module)
 	if err != nil || !in.Enabled {
+		a.modTools.forget(module) // removed or disabled: its old tools go too
 		return moduleTool{}, 0, false
 	}
 	c, cancel := context.WithTimeout(ctx, a.moduleToolWait(ctx))
@@ -1029,6 +1058,9 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	defer release()
 	callCtx, proxyErr := modules.WithProxyError(callCtx)
+	// The module's ETag and Last-Modified come back in the result, so a bot can send
+	// them as If-Match or If-Unmodified-Since on a later write.
+	callCtx = modules.WithValidators(callCtx)
 	// The call stays bound until the module starts to answer. A transport may send a
 	// request again on a new connection until then, so it must not outlive the
 	// deployment it was read from. wrote tells a call that never reached the module
@@ -1145,11 +1177,37 @@ func moduleResult(method string, code int, h http.Header, body []byte) map[strin
 		}
 	}
 	res := toolResult(code, h.Get("Content-Type"), body)
-	res["_meta"] = map[string]any{"http_status": code}
+	meta := map[string]any{"http_status": code}
+	if validators := moduleValidators(h); validators != nil {
+		meta["headers"] = validators
+		// Some clients don't show _meta to the model, so the validators are also a
+		// text item, where a bot reading the answer finds them.
+		if content, ok := res["content"].([]map[string]any); ok {
+			line, _ := json.Marshal(map[string]any{"headers": validators})
+			res["content"] = append(content, map[string]any{"type": "text", "text": string(line)})
+		}
+	}
+	res["_meta"] = meta
 	if _, has := res["structuredContent"]; !has {
 		res["structuredContent"] = map[string]any{"status": code, "text": string(body)}
 	}
 	return res
+}
+
+// moduleValidators is the module's ETag and Last-Modified, the validators a later
+// call sends back as If-Match or If-Unmodified-Since. Only those two are returned,
+// and nil when the module sent neither.
+func moduleValidators(h http.Header) map[string]string {
+	var out map[string]string
+	for _, name := range []string{"ETag", "Last-Modified"} {
+		if v := h.Get(name); v != "" {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[name] = v
+		}
+	}
+	return out
 }
 
 // requestNeverSent reports whether a proxy failure happened before the module could
