@@ -34,6 +34,12 @@ func (s *Service) SetMailFilingCheck(fn func(ctx context.Context, p domain.Princ
 	s.mailFiling = fn
 }
 
+// SetPlanWarnings gives the close screen the names of a matter's running payment plans, so
+// closing warns while LawPay still charges the client (batch 3 PRD 5.6).
+func (s *Service) SetPlanWarnings(fn func(ctx context.Context, matter domain.ID) ([]string, error)) {
+	s.runningPlans = fn
+}
+
 // MarkerWrite patches or creates a marker definition. Nil leaves a field as it is.
 type MarkerWrite struct {
 	Label  *string

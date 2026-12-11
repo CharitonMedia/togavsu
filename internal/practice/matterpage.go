@@ -120,6 +120,24 @@ type MatterExtras struct {
 	HasFiles  bool
 	Files     int
 	FilesMore bool
+	// HasPlans is true when the viewer may see the matter's payment plans. PlansOff is the
+	// sentence shown instead of New payment plan when the processor can't run plans.
+	HasPlans bool
+	PlansOff string
+	Plans    []PlanLine
+}
+
+// PlanLine is one payment plan on the matter page's Billing tab.
+type PlanLine struct {
+	ID     domain.ID
+	Payer  string
+	Total  domain.Cents
+	Paid   domain.Cents
+	Status string
+	Next   string
+	// Attention says, in plain words, why staff need to look at a plan on a payment
+	// module: the module lost its setup, or an outcome is waiting to be checked.
+	Attention string
 }
 
 // TimeLine is one time entry on the matter page.

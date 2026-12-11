@@ -369,6 +369,12 @@ func (s *Service) completeRefund(t *txn, pay *Payment, row *Refund) error {
 		if err := s.applyToInvoice(t, pay.InvoiceID, -row.AmountCents); err != nil {
 			return err
 		}
+	} else if pay.Status != PayReversed {
+		// An operating plan payment paid the plan's invoices; a reversal already gave
+		// back all of it that refunds hadn't.
+		if err := s.unapplyPlanPayment(t, *pay, pay.RefundedCents, row.AmountCents); err != nil {
+			return err
+		}
 	}
 	pay.RefundedCents += row.AmountCents
 	switch {

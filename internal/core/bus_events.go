@@ -7,16 +7,25 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
 // moduleEventDetail fills the ids and amount of an invoices.* module event (CORE-41):
 // the invoice id and its balance due. An invoice that is gone goes out with its id only.
-// payments.* events carry what the payment plan work sets here when it lands.
+// payments.plan_* events carry the plan, the installment, the payment and an amount.
 func (a *App) moduleEventDetail(ctx context.Context, ev domain.Event) (modules.EventDetail, error) {
 	var d modules.EventDetail
-	if ev.RecordType != "invoice" || a.Billing == nil {
+	if a.Billing == nil {
+		return d, nil
+	}
+	if ev.RecordType == billing.RecordPlan || ev.RecordType == billing.RecordPlanOccurrence {
+		plan, occurrence, payment, cents, err := a.Billing.PlanEventDetail(ctx, ev)
+		d.PlanID, d.OccurrenceID, d.PaymentID, d.AmountCents = plan, occurrence, payment, cents
+		return d, err
+	}
+	if ev.RecordType != "invoice" {
 		return d, nil
 	}
 	d.InvoiceID = string(ev.RecordID)

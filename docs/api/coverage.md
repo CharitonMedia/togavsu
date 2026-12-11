@@ -351,6 +351,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | editor-runs | `GET` | `/api/v1/editor/commands` | `listEditorCommands` | required:listEditorCommands | admin, attorney, staff | editor:run |
 | editor-runs | `POST` | `/api/v1/files/{file_id}/editor-runs` | `runEditor` | required:runEditor | admin, attorney, staff | editor:run |
 | conversions | `POST` | `/api/v1/files/{file_id}/conversions` | `convertFile` | required:convertFile | admin, attorney, staff | editor:run |
+| editor-runs | `POST` | `/api/v1/matters/{matter_id}/pleadings` | `createPleading` | required:createPleading | admin, attorney, staff | editor:run |
 | court-profiles | `GET` | `/api/v1/court-profiles` | `listCourtProfile` | required:listCourtProfile | admin, attorney, staff | files:read |
 | court-profiles | `POST` | `/api/v1/court-profiles` | `createCourtProfile` | required:createCourtProfile | admin, attorney, staff | files:write |
 | court-profiles | `GET` | `/api/v1/court-profiles/{court_profile_id}` | `getCourtProfile` | required:getCourtProfile | admin, attorney, staff | files:read |
@@ -534,5 +535,17 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `GET` | `/api/v1/operating/payments/{payment_id}` | `getOperatingIntakePayment` | required:getOperatingIntakePayment | admin, attorney, staff | payments:read |
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
+| payment-plans | `GET` | `/api/v1/payment-plans` | `listPaymentPlans` | required:listPaymentPlans | admin, attorney, staff, accountant, client | payments:read |
+| payment-plans | `POST` | `/api/v1/payment-plans` | `createPaymentPlan` | required:createPaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/preview` | `previewPaymentPlan` | required:previewPaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `GET` | `/api/v1/payment-plans/{plan_id}` | `getPaymentPlan` | required:getPaymentPlan | admin, attorney, staff, accountant, client | payments:read |
+| payment-plans | `PATCH` | `/api/v1/payment-plans/{plan_id}` | `updatePaymentPlan` | required:updatePaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/withdraw` | `withdrawPaymentPlan` | required:withdrawPaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/cancel` | `cancelPaymentPlan` | required:cancelPaymentPlan | admin, attorney, staff, client | payments:write |
+| payment-plans | `GET` | `/api/v1/payment-plans/{plan_id}/occurrences` | `listPaymentPlanOccurrences` | required:listPaymentPlanOccurrences | admin, attorney, staff, accountant, client | payments:read |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/authorize` | `authorizePaymentPlan` | required:authorizePaymentPlan | admin, attorney, staff, client | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/method` | `updatePaymentPlanMethod` | required:updatePaymentPlanMethod | client | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 529.
+Operations: 542.

@@ -1200,6 +1200,13 @@ SCHEMAS = _register(
                     "description": "True for the amount-paid-to-date payment an opening invoice import posts: method other, and no money moved.",
                 },
                 "included": _ref("Included"),
+                "payment_plan_id": _uuid("The payment plan this LawPay charge paid: its down payment, an installment, or a past due installment staff took."),
+                "plan_applications": {
+                    "type": "array",
+                    "description": "An operating plan payment applied to the plan's invoices, oldest first.",
+                    "items": _obj({"invoice_id": _uuid(), "amount_cents": _cents()}, ["invoice_id", "amount_cents"]),
+                },
+                "unapplied_cents": _cents("What an operating plan payment had left after paying the plan's invoices. Staff apply it by hand."),
             },
             ["contact_id", "matter_id", "amount_cents", "destination", "method", "status", "source", "trust_account_id", "refunded_cents", "refund_state"],
             "A payment. Amount, destination, and trust account don't change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true.",
@@ -2590,6 +2597,14 @@ SCHEMAS = _register(
             {"format": _enum(["pdf", "docx", "odt", "rtf", "html", "markdown", "text"])},
             ["format"],
             "Makes a new file in the requested format, linked to its source.",
+        ),
+        "PleadingCreate": _obj(
+            {
+                "type": _enum(["motion", "notice", "answer", "petition"]),
+                "title": {"type": "string", "minLength": 1},
+            },
+            ["type", "title"],
+            "New pleading on a matter: the kind of pleading and its title.",
         ),
         "DocTenderJob": _meta(
             {

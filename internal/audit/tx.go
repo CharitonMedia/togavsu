@@ -59,3 +59,10 @@ func Conn(ctx context.Context, pool *sql.DB) Querier {
 	}
 	return pool
 }
+
+// Detach returns ctx without the transaction WithTx opened, so the writes made with it
+// commit on their own: a record of a call to an outside service that must stay even when
+// the caller's transaction rolls back.
+func Detach(ctx context.Context) context.Context {
+	return context.WithValue(ctx, txKey{}, txValue{})
+}

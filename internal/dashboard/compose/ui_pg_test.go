@@ -1419,6 +1419,8 @@ func altValue(d settings.Definition) (string, bool) {
 		return "Copy " + d.Default, true
 	case "internal_url":
 		return "http://laya-gpu:8000", true
+	case "required":
+		return d.Default + " (changed)", d.Default != ""
 	case "regexp_list":
 		var list []string
 		if json.Unmarshal([]byte(d.Default), &list) != nil {

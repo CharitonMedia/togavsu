@@ -35,6 +35,8 @@ Optional `data` names extension tables keyed by the core record id (`extends`), 
 
 An extension table with no published view can be joined through `include` by its owning module, or by a viewer who can already read the core record. Another module can't include it.
 
+Rows keyed to a file follow that file's own access in every published view read and `include` join, as the core file read does. A row on an attorney-only file reaches only attorneys and admins with access to its matter; a module reading as itself gets none. A client gets no row on a file that isn't shared with them, and loses it when sharing is turned off. A row whose file is gone from `core.files` is left out.
+
 ### Pages, tabs, and widgets
 
 Sidebar entries, `matter_items` panels and actions, quick-create items, and search scopes each have an `id`, a `title`, and a `path` inside the module, such as `/tab`. The core refuses a path that leaves the module, or a caller without the entry's role or scope.
@@ -180,7 +182,7 @@ On `PATCH /api/v1/me/contact`:
 
 ### Portal links
 
-`GET /api/v1/portal/links?kind=invoice|plan|payment_method&id=` (`getPortalLink`, `invoices:read`, staff or a module) returns `{kind, id, url}`, the absolute client portal address for that record. An invoice's address is the one the core's invoice email carries, `/portal/client-portal/invoices?invoice_id={id}` on the firm's host, and needs the client portal module turned on. A plan gives `/portal/plans/{id}` and a payment method `/portal/plans/{id}/method`. The caller must be able to read the record, so walls apply. A module that texts or emails a client a link sends this address and never builds one. Every address needs the client to sign in, and a signed-out browser on a portal page goes to the sign-in page. 409 when the firm's host isn't set or, for an invoice, the client portal module is off.
+`GET /api/v1/portal/links?kind=invoice|plan|payment_method|signature&id=` (`getPortalLink`, `invoices:read`, staff or a module) returns `{kind, id, url}`, the absolute client portal address for that record. An invoice's address is the one the core's invoice email carries, `/portal/client-portal/invoices?invoice_id={id}` on the firm's host, and needs the client portal module turned on. A plan gives `/portal/plans/{id}` and a payment method `/portal/plans/{id}/method`. A signature request (its `signature_request_id`) gives `/portal/signatures/{id}`, a core page that checks the signed-in client is a signer on that request and only then opens lawpay-docuseal's `sign` tab, which opens DocuSeal for that signer; anyone else, and a request that is finished, declined, voided or expired, gets a plain page saying so. It needs lawpay-docuseal turned on. The caller must be able to read the record, so walls apply. A module that texts or emails a client a link sends this address and never builds one. Every address needs the client to sign in, and a signed-out browser on a portal page goes to the sign-in page. 409 when the firm's host isn't set or, for an invoice, the client portal module is off, or, for a signature request, lawpay-docuseal is off.
 
 ## Contact phone actions
 
@@ -335,6 +337,12 @@ The broadcast envelope carries `contract`, `event`, `event_id` (UUID), `occurred
 The targeted envelope carries `id`, `contract`, `consumer_id`, `occurred_at`, `action`, and `payload`, and goes to the one linked consumer it names. Its action-prefix rules apply, and the action can't use a core event namespace either; picking a contract name with a core root doesn't get around that. `document.generated` is accepted only on `documents.generate.v1`, in this envelope.
 
 Both kinds bind `X-Togavsu-Sender` to the provider that pushed them, through unlinking and retries ([sender binding](#every-delivery-names-its-sender-in-a-signed-header)). Neither the sender header nor payload data grants read access to core records.
+
+## Payment plans contract
+
+`payment.plans.v1` has no consumer module: the core is the consumer. A processor module that has the contract's setup (enabled, `payment_processor` declared, all five operations provided, `contracts:provide` and `payments:write` approved) runs the payment plans saved with it. The core calls the module's declared paths itself, signed with the module's webhook secret and the core's own sender (`X-Togavsu-Sender: core`, `X-Togavsu-Contract-Consumer: core`), with no context token, after it checks roles and walls. There's no contract link to make, and `callModuleContract` doesn't carry this contract.
+
+The module pushes `plan.authorization_finished`, `plan.occurrence_paid` and `plan.occurrence_failed` in the broadcast envelope to `POST /api/v1/modules/contracts/payment.plans.v1/events`, with `contracts:provide` and `payments:write` on its bearer. The targeted envelope is refused. The core records the event in the same request and forwards it to no module: 204 once recorded or for a repeat `event_id`, 404 for an unknown `plan_id`, 403 when the plan is recorded with another module or the pushing module lacks its setup. See [Payment plans](../payments/payment-plans.md) for what each event records.
 
 ## Processor payment contract
 

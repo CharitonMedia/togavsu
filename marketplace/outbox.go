@@ -2,7 +2,9 @@ package marketplace
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -154,7 +156,12 @@ func sendSMTP(cfg Config, msg Message) error {
 		return err
 	}
 	body := strings.ReplaceAll(strings.ReplaceAll(msg.Body, "\r\n", "\n"), "\n", "\r\n")
-	_, err = fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n", from.String(), to.String(), msg.Subject, body)
+	head, err := mailHeader(from, to, msg.Subject, time.Now())
+	if err != nil {
+		w.Close()
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s\r\n%s\r\n", head, body)
 	if err != nil {
 		w.Close()
 		return err
@@ -163,4 +170,19 @@ func sendSMTP(cfg Config, msg Message) error {
 		return err
 	}
 	return c.Quit()
+}
+
+// mailHeader writes the message header. Date and Message-ID are required by RFC 5322,
+// and large providers such as Gmail refuse mail without a Message-ID.
+func mailHeader(from, to *mail.Address, subject string, now time.Time) (string, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", err
+	}
+	domain := "localhost"
+	if at := strings.LastIndex(from.Address, "@"); at >= 0 && at < len(from.Address)-1 {
+		domain = from.Address[at+1:]
+	}
+	return fmt.Sprintf("Date: %s\r\nMessage-ID: <%s@%s>\r\nFrom: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n",
+		now.Format(time.RFC1123Z), hex.EncodeToString(id[:]), domain, from.String(), to.String(), subject), nil
 }
