@@ -316,6 +316,18 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if !strings.Contains(r.body, `"big":12345678901234567890`) {
 		t.Fatalf("a big number in the module's answer changed: %s", r.body)
 	}
+	// A number past a float64's range isn't refused before the module's decoder reads it.
+	x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+		"params": map[string]any{"name": "matter-clock__listNotes", "arguments": json.RawMessage(`{"tool_revision":"` + toolRevision(x.app, "matter-clock__listNotes") + `","query":{"folder":"inbox","limit":1e400}}`)}})
+	if c := last(); c.query != "folder=inbox&limit=1e400" {
+		t.Fatalf("1e400 reached the module as %q", c.query)
+	}
+	// An item that holds its style's separator can't be told from two items, so the
+	// call is refused before the module.
+	sepCalls := count()
+	if bad := modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox", "ids": []any{"a,b", "c"}}}); bad.json["error"] == nil || count() != sepCalls {
+		t.Fatalf("an ids item holding a comma: %s, module calls %d to %d", bad.body, sepCalls, count())
+	}
 	// Many lists at once share the cached schemas without changing them.
 	var lists sync.WaitGroup
 	for range 8 {

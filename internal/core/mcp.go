@@ -286,6 +286,24 @@ func (a *App) listTools() []map[string]any {
 }
 
 func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, caller domain.Principal) {
+	// A caller who can't run module tools gets the same answer for any module tool
+	// name, and its call reads no module's document. The name is read first, so a
+	// module tool's arguments reach its own decoder as
+	// written; a number too big for a float64 isn't refused here.
+	var named struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(req.Params, &named); err != nil {
+		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		return
+	}
+	if !slices.ContainsFunc(a.tools, func(c tool) bool { return c.Name == named.Name }) && seesModuleTools(caller) {
+		if mt, deploys, ok := a.findModuleTool(r.Context(), named.Name); ok {
+			a.callModuleTool(w, r, req, mt, deploys, named.Arguments)
+			return
+		}
+	}
 	var params struct {
 		Name      string `json:"name"`
 		Arguments struct {
@@ -307,18 +325,6 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 		if c.Name == params.Name {
 			t, found = c, true
 			break
-		}
-	}
-	// A caller who can't run module tools gets the same answer for any module tool
-	// name, and its call reads no module's document.
-	if !found && seesModuleTools(caller) {
-		if mt, deploys, ok := a.findModuleTool(r.Context(), params.Name); ok {
-			var raw struct {
-				Arguments json.RawMessage `json:"arguments"`
-			}
-			_ = json.Unmarshal(req.Params, &raw)
-			a.callModuleTool(w, r, req, mt, deploys, raw.Arguments)
-			return
 		}
 	}
 	if !found || !a.mounted(t) {

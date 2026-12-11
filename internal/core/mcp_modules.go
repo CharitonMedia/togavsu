@@ -966,7 +966,10 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	q := url.Values{}
 	for k, v := range args.Query {
-		addQuery(q, t.queryParam(k), v)
+		if err := addQuery(q, t.queryParam(k), v); err != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: err.Error()})
+			return
+		}
 	}
 	var body []byte
 	ctype := ""
@@ -1244,29 +1247,43 @@ func (p toolParam) serialization() (style string, explode bool) {
 // addQuery puts one query argument on q the way the module's document says it reads
 // it (OpenAPI style and explode). Form style, the default, sends each item of an
 // array as its own key=value and each field of an object as field=value; with
-// explode off they go comma-separated in one value. deepObject sends name[field].
-func addQuery(q url.Values, p toolParam, v any) {
+// explode off they go in one value, joined by the style's separator. deepObject
+// sends name[field]. A joined value whose item holds the separator is refused:
+// the module couldn't tell that item from two, so the call would mean something else.
+func addQuery(q url.Values, p toolParam, v any) error {
 	style, explode := p.serialization()
+	sep := ","
+	switch style {
+	case "spaceDelimited":
+		sep = " "
+	case "pipeDelimited":
+		sep = "|"
+	}
+	join := func(parts []string) (string, error) {
+		for _, part := range parts {
+			if strings.Contains(part, sep) {
+				return "", errors.New("query argument " + p.Name + " can't hold " + strconv.Quote(sep) + " in a value, because the module reads it as the separator between values")
+			}
+		}
+		return strings.Join(parts, sep), nil
+	}
 	switch x := v.(type) {
 	case []any:
 		if explode {
 			for _, item := range x {
 				q.Add(p.Name, argString(item))
 			}
-			return
-		}
-		sep := ","
-		switch style {
-		case "spaceDelimited":
-			sep = " "
-		case "pipeDelimited":
-			sep = "|"
+			return nil
 		}
 		var parts []string
 		for _, item := range x {
 			parts = append(parts, argString(item))
 		}
-		q.Add(p.Name, strings.Join(parts, sep))
+		joined, err := join(parts)
+		if err != nil {
+			return err
+		}
+		q.Add(p.Name, joined)
 	case map[string]any:
 		var keys []string
 		for k := range x {
@@ -1283,15 +1300,21 @@ func addQuery(q url.Values, p toolParam, v any) {
 				q.Add(k, argString(x[k]))
 			}
 		default:
+			sep = ","
 			var parts []string
 			for _, k := range keys {
 				parts = append(parts, k, argString(x[k]))
 			}
-			q.Add(p.Name, strings.Join(parts, ","))
+			joined, err := join(parts)
+			if err != nil {
+				return err
+			}
+			q.Add(p.Name, joined)
 		}
 	default:
 		q.Add(p.Name, argString(v))
 	}
+	return nil
 }
 
 // decodeNumbers reads JSON into v keeping each number as written (json.Number), so
