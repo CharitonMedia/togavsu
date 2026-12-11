@@ -148,7 +148,8 @@
         : "The Togavsu restore set for " + at + " was called off. Keep working.", false);
     } else if (state === "finished") {
       var id = n.restore_id || "";
-      if (closedFor(id)) { clearBanner(); key = "closed|" + id; return; }
+      // A closed banner still tells module frames the restore finished.
+      if (closedFor(id)) { clearBanner(); key = "closed|" + id; tellFrames("finished", n); return; }
       var text;
       if (n.outcome === "failed") {
         text = "A Togavsu restore at " + timeOf(n.at) + " didn't finish. An admin has the details.";

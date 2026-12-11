@@ -405,8 +405,10 @@ test("finished: closable, remembered per restore_id", async () => {
   assert.ok(p.box.hasAttribute("hidden"), "stays closed on the next poll");
 
   const again = load({ storage, respond: fin("r-7") });
+  const frame = again.addFrame();
   await again.flush();
   assert.ok(again.box.hasAttribute("hidden"), "stays closed on the next page");
+  assert.ok(frame.got.some((g) => g.m.type === "togavsu:restore.notice" && g.m.state === "finished"), "a closed banner still tells module frames the restore finished");
   const other = load({ storage, respond: fin("r-8", { outcome: "failed" }) });
   await other.flush();
   assert.ok(!other.box.hasAttribute("hidden"), "another restore shows again");
