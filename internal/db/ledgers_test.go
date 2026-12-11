@@ -244,9 +244,11 @@ func TestApplySealedAfterDependentReferences(t *testing.T) {
 
 // TestPostgresSealLedgersConcurrentAcrossDatabases: the ledger owner and the writer roles are
 // shared by every database on the server, so cores migrating separate databases on one
-// cluster seal at the same moment. Each round starts the owner with a wrong attribute,
-// so every seal finds it to fix, then runs the real seal on every database at once. All
-// must succeed and leave the append-only grants in place.
+// cluster seal at the same moment. Each round runs the real seal on every database at once;
+// all must succeed and leave the append-only grants in place. The test never changes the
+// shared roles itself, since other test packages seal against them at the same time; the
+// race to fix an owner with a wrong attribute runs on roles of its own in
+// internal/ledgerseal (TestPostgresScriptConcurrentFromFreshRoles).
 func TestPostgresSealLedgersConcurrentAcrossDatabases(t *testing.T) {
 	type sealed struct {
 		ctx     context.Context
@@ -261,9 +263,6 @@ func TestPostgresSealLedgersConcurrentAcrossDatabases(t *testing.T) {
 		dbs[i] = sealed{ctx, admin, appDB, appRole}
 	}
 	for round := 0; round < 5; round++ {
-		if _, err := dbs[0].admin.ExecContext(dbs[0].ctx, `ALTER ROLE `+LedgerOwner+` INHERIT`); err != nil {
-			t.Fatal(err)
-		}
 		start := make(chan struct{})
 		errs := make(chan error, n)
 		var wg sync.WaitGroup

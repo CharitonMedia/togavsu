@@ -43,26 +43,16 @@ func script(owner string, writers map[string]string, app string) string {
 EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END $seal$;
 -- Owner is shared by every database on the server, so seals in two databases can reach
--- this at once. Change it only when an attribute is wrong, and when another seal updates
--- the same row first ("tuple concurrently updated"), look again: that seal set the same
--- attributes.
-DO $seal$ BEGIN
-  FOR attempt IN 1..20 LOOP
-    BEGIN
-      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + Owner + `'
-                 AND (rolcanlogin OR rolinherit OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) THEN
-        ALTER ROLE ` + Owner + ` NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-      END IF;
-      EXIT;
-    EXCEPTION WHEN internal_error THEN
-      IF SQLERRM <> 'tuple concurrently updated' OR attempt = 20 THEN
-        RAISE;
-      END IF;
-      PERFORM pg_sleep(0.01 * attempt);
-    END;
-  END LOOP;
-END $seal$;
+-- this at once, and two ALTER ROLEs on the same row fail with "tuple concurrently updated".
+-- REVOKE locks Owner until this seal commits, so a second seal waits here and then reads
+-- the attributes the first one set.
 REVOKE ` + Owner + ` FROM ` + a + `;
+DO $seal$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + Owner + `'
+             AND (rolcanlogin OR rolinherit OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) THEN
+    ALTER ROLE ` + Owner + ` NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+  END IF;
+END $seal$;
 -- A schema's owner may DROP any table in it, so schema core moves to the ledger owner.
 -- The application role keeps USAGE (with grant option, for the module logins it
 -- provisions) and CREATE, so it still creates and owns every other core table.
