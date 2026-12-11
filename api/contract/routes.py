@@ -1308,6 +1308,32 @@ def _practice(api: Contract) -> None:
     )
     api.add(
         "get",
+        "/api/v1/matters/lookup",
+        operation_id="lookupMatters",
+        summary="Find matters to pick",
+        description=(
+            "The matters the caller can read whose number, name or client's name holds q, or whose number or "
+            "matter_id is q, case aside: what the matter pickers search as you type. Walls and roles apply as for "
+            "listMatter. With pickable=true, closed, archived and conflict no-go matters are left out, as forms "
+            "that create or assign leave them out. A matter whose number or matter_id is the whole of q comes "
+            "first. The other hits come in the matter pickers' list order: every status but closed first, with "
+            "prospect, open and on_hold ranked together, then closed; within each group, newest opened_on first. "
+            "So a newer prospect or on_hold matter comes ahead of an older open one. Hits stop at "
+            "api.max_page_size; more is true when matches were left out. An empty q returns the first matters "
+            "in that order. A client gets no lookup."
+        ),
+        tag="Matters",
+        features=["matters"],
+        roles=STAFF,
+        scopes=["matters:read"],
+        query=["q", "pickable"],
+        response="MatterLookupResult",
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "validation"],
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
         "/api/v1/matters/{matter_id}/close-preview",
         operation_id="previewMatterClose",
         summary="Preview matter close warnings",

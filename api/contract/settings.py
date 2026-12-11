@@ -294,7 +294,7 @@ SETTINGS: list[dict] = [
         "integer",
         "agents_api",
         200,
-        "Most rows on one API page, for lists that use general paging. It's also the most matters any matter picker lists.",
+        "Most rows on one API page, for lists that use general paging. It's also the most matters a matter picker lists before you search, and the most one search finds.",
         minimum=1,
         maximum=10000,
     ),

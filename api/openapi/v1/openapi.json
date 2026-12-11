@@ -12624,6 +12624,130 @@
         }
       }
     },
+    "/api/v1/matters/lookup": {
+      "get": {
+        "operationId": "lookupMatters",
+        "summary": "Find matters to pick",
+        "description": "The matters the caller can read whose number, name or client's name holds q, or whose number or matter_id is q, case aside: what the matter pickers search as you type. Walls and roles apply as for listMatter. With pickable=true, closed, archived and conflict no-go matters are left out, as forms that create or assign leave them out. A matter whose number or matter_id is the whole of q comes first. The other hits come in the matter pickers' list order: every status but closed first, with prospect, open and on_hold ranked together, then closed; within each group, newest opened_on first. So a newer prospect or on_hold matter comes ahead of an older open one. Hits stop at api.max_page_size; more is true when matches were left out. An empty q returns the first matters in that order. A client gets no lookup.",
+        "tags": [
+          "Matters"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Case-insensitive substring."
+          },
+          {
+            "name": "pickable",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "When true, leaves out closed, archived and conflict no-go matters, as the forms that create or assign leave them out."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatterLookupResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "matters"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "matters:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "lookupMatters",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "forbidden",
+          "scope_denied",
+          "validation"
+        ]
+      }
+    },
     "/api/v1/matters/{matter_id}/close-preview": {
       "get": {
         "operationId": "previewMatterClose",
@@ -83033,6 +83157,71 @@
         ],
         "description": "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out."
       },
+      "MatterLookupHit": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "number": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "client": {
+            "type": "string",
+            "description": "The primary client's name, or, when none is primary, the name of the client added first. Empty when the matter has no client."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "prospect",
+              "open",
+              "on_hold",
+              "closed",
+              "conflict_no_go"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "description": "The matter pickers' label: the number and name."
+          }
+        },
+        "required": [
+          "matter_id",
+          "number",
+          "name",
+          "client",
+          "status",
+          "label"
+        ],
+        "description": "A matter the caller may pick."
+      },
+      "MatterLookupResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatterLookupHit"
+            }
+          },
+          "more": {
+            "type": "boolean",
+            "description": "True when more matters match than api.max_page_size lets through."
+          }
+        },
+        "required": [
+          "data",
+          "more"
+        ],
+        "description": "Matching matters: an exact number or matter_id match first, then matter list order, where every status but closed comes before closed and each group runs newest opened first."
+      },
       "PhoneLookupResult": {
         "type": "object",
         "additionalProperties": false,
@@ -107697,7 +107886,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 10000,
-      "help": "Most rows on one API page, for lists that use general paging. It's also the most matters any matter picker lists."
+      "help": "Most rows on one API page, for lists that use general paging. It's also the most matters a matter picker lists before you search, and the most one search finds."
     },
     {
       "key": "api.idempotency_retention_hours",

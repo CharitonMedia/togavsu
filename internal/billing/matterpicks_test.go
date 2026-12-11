@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -130,8 +131,12 @@ func TestLogTimeKeepsMatterPastPickerCap(t *testing.T) {
 	}
 	a.handler.Matters = listsLister{capped(first)}
 	for _, path := range []string{"/billing/time/log", "/billing/ui/log-time"} {
+		id := "log-matter"
+		if path == "/billing/ui/log-time" {
+			id = "popout-log-matter"
+		}
 		_, body := a.page(f.staff, path+"?matter_id="+string(flat.ID))
-		if field := picker(t, body, "log-matter"); !strings.Contains(field, `value="`+string(flat.ID)+`"`) {
+		if field := picker(t, body, id); !strings.Contains(field, `value="`+string(flat.ID)+`"`) {
 			t.Fatalf("%s lost the matter: %s", path, field)
 		}
 		if !strings.Contains(body, "Flat-fee matters start as non-billable.") || strings.Contains(body, `name="billable" value="1" checked`) {
@@ -139,7 +144,7 @@ func TestLogTimeKeepsMatterPastPickerCap(t *testing.T) {
 		}
 		for _, m := range []domain.Matter{walled, closed} {
 			_, body := a.page(f.staff, path+"?matter_id="+string(m.ID))
-			if field := picker(t, body, "log-matter"); strings.Contains(field, `value="`+string(m.ID)+`"`) {
+			if field := picker(t, body, id); strings.Contains(field, `value="`+string(m.ID)+`"`) {
 				t.Fatalf("%s chose %s: %s", path, m.Name, field)
 			}
 		}
@@ -197,5 +202,40 @@ func TestTimeFilterLabelPastPickerCap(t *testing.T) {
 	_, body = a.page(f.staff, "/billing/time?matter_id="+string(walled.ID))
 	if strings.Contains(body, "Hidden") || !strings.Contains(body, `<p class="lede">All matters.`) {
 		t.Fatal("walled matter named in the filter label")
+	}
+}
+
+// The inline form and quick-create fragment coexist in the same document. Both
+// the submitted field and the fallback datalist must have distinct IDs.
+func TestLogTimeMatterPickerIDsAreDistinct(t *testing.T) {
+	f := newFx(t)
+	withUsers(f)
+	a := newAPI(t, f)
+	m, _ := f.matter("Picker fixture", "hourly", 0, 0)
+	for _, full := range []bool{false, true} {
+		l := practice.MatterList{Cap: 1, Full: full, Lookup: "/api/v1/matters/lookup?pickable=true", Choices: []practice.MatterChoice{{ID: m.ID, Label: practice.MatterLabel(m)}}}
+		a.handler.Matters = listsLister{practice.MatterLists{Readable: l, Pickable: l}}
+		_, inline := a.page(f.staff, "/billing/time")
+		_, pop := a.page(f.staff, "/billing/ui/log-time")
+		for _, part := range []struct{ body, id string }{{inline, "log-matter"}, {pop, "popout-log-matter"}} {
+			field := picker(t, part.body, part.id)
+			if !strings.Contains(field, `name="matter_id"`) {
+				t.Fatal("picker lost submitted field")
+			}
+			if full && !strings.Contains(part.body, `id="`+part.id+`-choices"`) {
+				t.Fatal("missing own datalist")
+			}
+		}
+		if strings.Contains(pop, `id="log-matter"`) || strings.Contains(inline, `id="popout-log-matter"`) {
+			t.Fatal("duplicate log matter field IDs")
+		}
+		code, refused, _ := a.hx(f.staff, "/billing/time", url.Values{"matter_id": {string(m.ID)}, "worked_on": {"2026-06-05"}, "hours": {"1.5"}, "activity_type_id": {string(f.activity)}, "description": {""}})
+		if code != 200 || !strings.Contains(refused, `role="alert"`) {
+			t.Fatal("missing refused popout")
+		}
+		picker(t, refused, "popout-log-matter")
+		if strings.Contains(refused, `id="log-matter"`) {
+			t.Fatal("refused post reused inline id")
+		}
 	}
 }

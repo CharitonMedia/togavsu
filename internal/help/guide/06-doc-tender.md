@@ -43,7 +43,7 @@ One email at 7:00 a.m. firm time lists every file that needs attention, every da
 To clear an item, click **Review**, pick one of these, and click **Save decision**:
 - **Accept** takes the best answer.
 - **Correct** lets you set the right name or category, or regroup photos.
-- **Assign matter** puts the file on the matter you pick. The list shows every matter you can see, closed ones included, since a document can belong to a closed matter. It stops at the API maximum page size setting; past that, type the matter's id.
+- **Assign matter** puts the file on the matter you pick. The list shows every matter you can see, closed ones included, since a document can belong to a closed matter. It starts with as many as the API maximum page size setting allows. To find any other, type part of its number, name or client's name in the search box beside it. If search isn't working, the list turns back into a box where you can type the matter's id, the last part of its page address.
 - **Retry** runs the failed step again.
 - **Keep as is** leaves the file the way it is, flag and all.
 
