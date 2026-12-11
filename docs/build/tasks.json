@@ -3699,6 +3699,59 @@
       ],
       "stage_report": true,
       "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 core task that the batch 3 PRD doesn't cover: this prompt and docs/decisions/2026-12-09-filed-text-records.md are its scope, and togavsu-features-batch3-prd.md section 4.1's rules apply. Your branch is claude/togavsu-b3-file-records. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Why: on December 9, 2026 Patrick wrote about texts: \"I would want to make sure that any text received cannot be deleted. We had an occasion where a person sent a threatening text via iPhone and \"unsent\" it cause it to be deleted from my system.\" He also wrote: \"In 15 years I have never deleted a matter electronically. I have archived them, but the texts should be in the matter documents.\" and \"Yes filed in full with all transmission coding (for proof if needed)\". The texting module files every text in full as a core file on its matter and needs the core to guarantee that a filed text can't be edited or deleted afterwards. Build file records. A core file can be created as a record: publishFile and files:bulk (the staff API and a module's files:write token), the matter Files page upload and a pkg/modulekit helper take an optional record flag. Only creation sets it, nothing clears it, and the File JSON shows it. A record file's content never changes: no new version and no restored version, from any route (API, page, MCP tool, module, Doc Tender, the editor, the drop folder). It can't be trashed, purged or moved to another matter, by anyone, admins included. Its name and folder may change, because Doc Tender names and files texts. Each refusal is a plain sentence, for example \"This file is kept as a record and can't be changed or deleted.\" A matter that holds record files can be closed and reopened as today; if any core path deletes a matter or purges files automatically, it refuses a matter with record files and skips record files. Enforce in the files service layer and with a database guard on the files and file_versions tables, so no route can get around it. Show \"Kept as record\" on the file's row and page and hide the delete, purge, replace and new-version controls for it. Walls still apply to reading it. Document the flag in docs/modules/MODULE-KIT.md and docs/modules/CORE-UPDATE-3.md and add a help guide line. Acceptance (docs/decisions/2026-12-09-filed-text-records.md): REC-01 a file is created as a record through publishFile and files:bulk (staff API and a module's files:write token), the Files page upload and the modulekit helper; only creation sets the flag, no route clears it, and the JSON shows it. REC-02 every route that would change a record file's content or remove it is refused with a plain sentence for every caller, admins included: a new version, a restored version, trash, purge and a move to another matter; renaming it and moving it between folders still work, and walls still apply to reading it. REC-03 a matter holding record files can be closed and reopened; deleting such a matter is refused and any automated purge skips record files. REC-04 a database guard refuses a raw delete of a record file or its versions and a raw update that changes its content, matter, trash or purge marks or clears the flag; the row and page show \"Kept as record\" and hide the delete, purge, replace and new-version controls. Done when REC-01 to REC-04 pass in automated tests against Postgres, named with their REC ids. Other batch 3 lanes edit the same shared files at the same time (the OpenAPI spec and MCP tool list, api/contract, docs/api, the module kit docs and the help guide). Add your own entries beside theirs, never reorder, rename or rewrite another lane's entries, and leave merge conflicts to the integration lead. Every new field is in the OpenAPI spec and docs/api, with walls, roles and attorney-only rules decided in the service layer, and tested against real Postgres with the synthetic firm of PRD 13.3, failure paths included. Old modules keep working unchanged: a publish without the flag behaves as today. Schema migrations: use versions 2320-2329 only, the b3-file-records block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every migration is expand-only. Never edit the PRDs, docs/build/, docs/decisions/, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again. You own internal/db/migrations and internal/db/schema_test.go only for your own migration block: add your migrations there and only your own version entries to the TestRangesAndEmbedded expectations; leave any merge conflict in schema_test.go with another b3 lane to the integration lead."
+    },
+    {
+      "id": "admins-pass-walls",
+      "wave": "admins-pass-walls",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "api/contract/metadata.py",
+        "api/contract/policy.py",
+        "api/contract/routes.py",
+        "api/contract/schemas.py",
+        "api/openapi/v1/mcp-tools.json",
+        "api/openapi/v1/openapi.json",
+        "api/tests/test_contract.py",
+        "docs/api/conventions.md",
+        "docs/api/runtime-fixtures.json",
+        "docs/api/scenario-manifest.json",
+        "docs/api/stage1-inventory.json",
+        "docs/architecture/contracts.md",
+        "docs/modules/CORE-CHANGES.md",
+        "docs/payments/payment-plans.md",
+        "docs/testing/strategy.md",
+        "internal/access/",
+        "internal/billing/",
+        "internal/calendar/",
+        "internal/core/",
+        "internal/dashboard/",
+        "internal/doctender/",
+        "internal/domain/",
+        "internal/files/",
+        "internal/modules/",
+        "internal/practice/",
+        "internal/trust/",
+        "pkg/modulekit/",
+        "web/templates/admin/admin_panels.html"
+      ],
+      "excluded_paths": [],
+      "prd_sections": [
+        "4",
+        "8.21"
+      ],
+      "acceptance_ids": [
+        "AC-003",
+        "AC-024"
+      ],
+      "required_checks": [
+        "Setup checks",
+        "Core tests",
+        "API contract tests",
+        "QA harness tests",
+        "Core settings checks"
+      ],
+      "prompt": "Implement Patrick Nolan's Dec 11, 2026 ruling in docs/decisions/2026-12-11-admins-pass-walls.md (his words: \"An admin can't admin if they are walled out.\"). No matter wall keeps out a signed-in admin: admins read and change every matter, walled ones included, on every surface (lists, search, widgets, reports, the API, MCP, files, Doc Tender, billing, trust, calendars, notices and mail), and any admin may change a matter's wall. Walls still hold for attorney, staff, accountant and client; clients keep their party check; a module's own token stays outside every wall. Put the rule in one shared check that the access decision and both wall readers use, and make every surface that filters walls itself follow it. A replayed Idempotency-Key answer goes through the walls as they stand at replay, judged by the records the request names and the matters they sit on now, through one shared replay check rather than per-surface patches; an id typed into free text is not a reference. Update the access contract, the API contract flags and regenerated artifacts, and the tests that expected admins to be walled out. Core PRD section 4, section 8.21's training-file line and AC-003 already carry the ruling from this control change; the acceptance cases this control change set (tests/harness, tests/acceptance, docs/build/acceptance*) and the decision record are not this task's to change. Test admin, attorney, staff, accountant and client on and off a wall at each surface, wall changes by admin and non-admin, and replays after a wall change, failure paths included, against synthetic Postgres. Built by hand in its own PR and held so the controller never starts it. Never test in a client matter. Add no timeouts. If the same problem survives three fix passes, stop and report it plainly."
     }
   ],
   "max_repairs": 3
