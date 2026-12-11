@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
 )
@@ -434,5 +437,87 @@ func TestAutopayModuleCheckoutConcurrentKey(t *testing.T) {
 	again := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", "synthetic-race-key")
 	if again.Code != http.StatusCreated || again.JSON["id"] != init || again.JSON["authorization_url"] != pp.LastSession(init).URL {
 		t.Fatalf("replay once the first page opened: %d %s", again.Code, again.Body)
+	}
+}
+
+// TestAutopayModuleCheckoutReplayRacesPayment: the module records the checkout's payment,
+// pending or completed, after an Idempotency-Key replay has read the initialization and
+// before it locks it to open the module's page again. The replay checks for the payment
+// under the initialization's row lock, the one the module's createPayment and
+// updatePaymentStatus take, so it sees the payment, answers that it was made, and changes
+// nothing: no second start_autopay_payment call goes out, and the grant the payment still
+// needs is not revoked even when the module would have refused to open a page.
+func TestAutopayModuleCheckoutReplayRacesPayment(t *testing.T) {
+	cases := []struct {
+		name, status, charge string
+		refuse               bool
+	}{
+		{"pending payment, module would refuse the page", "pending", "synthetic-race-pending", true},
+		{"completed payment, module would open a page", "completed", "synthetic-race-completed", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, pp := planModuleFixture(t)
+			body := autopayCheckoutBody(t, c)
+			key := "synthetic-race-key-" + tc.status
+			first := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", key)
+			if first.Code != http.StatusCreated || first.JSON["authorization_url"] == nil {
+				t.Fatalf("first submission: %d %s", first.Code, first.Body)
+			}
+			id, payment := first.JSON["id"].(string), first.JSON["payment_id"].(string)
+			grant := pp.Grant(payment)
+			if grant == "" {
+				t.Fatal("no grant delivered")
+			}
+			calls := len(scheduleCalls(pp, "start_autopay_payment"))
+
+			// The module records the payment on the page that is still open, at the point
+			// between the replay's first reads and its locked transaction.
+			var during coretest.Resp
+			var fired atomic.Bool
+			billing.OnAutopayReopenForTest(func(init domain.ID) {
+				if string(init) != id || fired.Swap(true) {
+					return
+				}
+				during = c.ModuleClient("synthetic-plans").Do(http.MethodPost, "/api/v1/payments", map[string]any{"contact_id": first.JSON["contact_id"],
+					"matter_id": first.JSON["matter_id"], "amount_cents": first.JSON["amount_cents"], "destination": "trust",
+					"trust_account_id": first.JSON["trust_account_id"], "method": "card", "status": tc.status, "reference_number": tc.charge},
+					modules.TaskAuthorizationHeader, grant)
+			})
+			t.Cleanup(func() { billing.OnAutopayReopenForTest(nil) })
+			if tc.refuse {
+				pp.FailNext("start_autopay_payment", "invalid_input")
+			}
+			replay := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", key)
+			billing.OnAutopayReopenForTest(nil)
+			if !fired.Load() || during.Code != http.StatusCreated {
+				t.Fatalf("the module's %s payment during the replay: fired %v, %d %s", tc.status, fired.Load(), during.Code, during.Body)
+			}
+			if msg, _ := replay.JSON["message"].(string); replay.Code != http.StatusConflict || replay.JSON["authorization_url"] != nil || !strings.Contains(msg, "already made") {
+				t.Fatalf("replay after the module recorded the payment: %d %s", replay.Code, replay.Body)
+			}
+			if n := len(scheduleCalls(pp, "start_autopay_payment")); n != calls {
+				t.Fatalf("start_autopay_payment calls after the replay: %d, want %d (a second checkout opened)", n, calls)
+			}
+			if n := c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'processor_initialization' AND id = $1 AND body::jsonb->>'status' = 'authorized'
+				AND body::jsonb->>'revoked' = 'false' AND body::jsonb->'checkout'->>'status' = 'answered'`, id); n != 1 {
+				t.Fatalf("the replay changed the initialization or revoked its grant: %d", n)
+			}
+
+			// The grant still carries the payment to the end: a pending one completes.
+			if tc.status == "pending" {
+				done := c.ModuleClient("synthetic-plans").Do(http.MethodPost, "/api/v1/payments/"+payment+"/status", map[string]any{"status": "completed"},
+					modules.TaskAuthorizationHeader, grant)
+				if done.Code != http.StatusOK {
+					t.Fatalf("completing the pending payment after the replay: %d %s", done.Code, done.Body)
+				}
+			}
+			if n := c.Count(`SELECT count(*) FROM core.payments WHERE id = $1 AND reference_number = $2 AND status = 'completed' AND destination = 'trust'`, payment, tc.charge); n != 1 {
+				t.Fatalf("completed payment rows: %d", n)
+			}
+			if n := c.Count(`SELECT count(*) FROM core.invoice_autopay WHERE source_charge_id = $1`, tc.charge); n != 1 {
+				t.Fatalf("autopay from the module's charge: %d", n)
+			}
+		})
 	}
 }

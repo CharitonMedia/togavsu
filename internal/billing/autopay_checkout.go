@@ -2,9 +2,12 @@ package billing
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -169,13 +172,62 @@ func errCheckoutInFlight() error {
 	return domain.Conflict("The first submission with this Idempotency-Key is still opening the payment page. Nothing was charged. Try again in a moment.")
 }
 
+// autopayReopenChecked runs in ReopenAutopayCheckout after its first reads and before the
+// transaction that locks the initialization and changes its checkout, so a test can have
+// the module record a payment at that point. Tests set it with OnAutopayReopenForTest.
+var autopayReopenChecked atomic.Pointer[func(domain.ID)]
+
+// OnAutopayReopenForTest sets (or, with nil, clears) a func that each Idempotency-Key
+// replay of an autopay checkout runs after it checks the caller and before it locks the
+// initialization.
+func OnAutopayReopenForTest(f func(initialization domain.ID)) {
+	if f == nil {
+		autopayReopenChecked.Store(nil)
+		return
+	}
+	autopayReopenChecked.Store(&f)
+}
+
+// errCheckoutPaid answers a replay once the initialization's payment is recorded, pending
+// or completed: there is no page left to open.
+func errCheckoutPaid() error {
+	return domain.Conflict("This payment was already made. Check your client portal before you pay again.")
+}
+
+// errCheckoutClosed answers a replay of a checkout that was denied, revoked or expired.
+func errCheckoutClosed() error {
+	return domain.Conflict("This payment page is closed, and nothing was charged on it. Start the payment again.")
+}
+
+// checkoutPaymentIn reports whether payment id is recorded, read in t. Under the
+// initialization's row lock it sees every payment a processor callback committed first.
+func (s *Service) checkoutPaymentIn(t *txn, id domain.ID) (bool, error) {
+	var prior Payment
+	err := s.d.Store.Get(t.ctx, kindPayment, string(id), &prior)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return false, err
+}
+
 // ReopenAutopayCheckout opens the module's page again for initialization id, for an
 // Idempotency-Key replay of the submission that made it: the key stays bound to that one
 // initialization and its one payment, and only the page's address, which is never stored,
 // is fresh. The module ends the session it opened before. The caller is checked again
-// first, walls included. Once the payment is recorded, or the initialization was denied,
-// there is no page to open and the answer says so; while the first submission's call to
-// the module still waits, the answer is a conflict and no second call goes out.
+// first, walls included. Once the payment is recorded, pending or completed, or the
+// initialization was denied, there is no page to open and the answer says so; while the
+// first submission's call to the module still waits, the answer is a conflict and no
+// second call goes out.
+//
+// The payment check and the change to the checkout happen in one transaction under the
+// initialization's row lock, the lock CreateProcessorPayment and
+// UpdateProcessorPaymentStatus take before they record or move the payment. A callback
+// that commits first is seen here and the replay opens nothing. One that comes after waits
+// for the lock, then finds the checkout waiting again and records nothing until the module
+// answers the new call (lockedCheckoutOpen).
 func (s *Service) ReopenAutopayCheckout(ctx context.Context, p domain.Principal, id domain.ID) (ProcessorInit, error) {
 	var row ProcessorInit
 	if err := s.d.Store.Get(ctx, kindProcessorInit, string(id), &row); err != nil || row.Checkout == nil || row.AuthorizedBy != p.UserID {
@@ -184,33 +236,47 @@ func (s *Service) ReopenAutopayCheckout(ctx context.Context, p domain.Principal,
 	if err := s.reauthorizeCheckout(ctx, p, row); err != nil {
 		return ProcessorInit{}, err
 	}
-	if _, err := s.payment(ctx, row.PaymentID); err == nil {
-		return ProcessorInit{}, domain.Conflict("This payment was already made. Check your client portal before you pay again.")
-	}
-	if !row.Revoked && row.Status == "authorized" && row.Checkout.Status == checkoutWaiting && s.now().Before(row.ExpiresAt) {
-		return ProcessorInit{}, errCheckoutInFlight()
-	}
-	if row.Revoked || row.Status != "authorized" || row.Checkout.Status != checkoutAnswered || !s.now().Before(row.ExpiresAt) {
-		return ProcessorInit{}, domain.Conflict("This payment page is closed, and nothing was charged on it. Start the payment again.")
-	}
-	back, err := s.autopayReturnURL(ctx)
-	if err != nil {
-		return ProcessorInit{}, err
-	}
+	back, backErr := s.autopayReturnURL(ctx)
 	request, err := s.d.NewID()
 	if err != nil {
 		return ProcessorInit{}, err
 	}
-	// The grant records nothing while the new call waits (checkoutOpened).
-	row.Checkout = &ProcessorCheckout{RequestID: string(request), Status: checkoutWaiting}
+	if f := autopayReopenChecked.Load(); f != nil {
+		(*f)(row.ID)
+	}
 	if err := s.write(audit.Detach(context.WithoutCancel(ctx)), p, func(t *txn) error {
-		if err := s.lockedCheckoutOpen(t, row.ID); err != nil {
-			return domain.Conflict("This payment page is closed, and nothing was charged on it. Start the payment again.")
-		}
-		if err := t.put(kindProcessorInit, row.ID, row); err != nil {
+		if err := s.lockProcessorInit(t, row.ID); err != nil {
 			return err
 		}
-		t.audit("processor_initialization", row.ID, "checkout", checkoutAnswered, checkoutWaiting, opStartAutopay+" again")
+		var cur ProcessorInit
+		if err := s.d.Store.Get(t.ctx, kindProcessorInit, string(row.ID), &cur); err != nil {
+			return err
+		}
+		if cur.Checkout == nil {
+			return domain.NotFound("processor_initialization")
+		}
+		if paid, err := s.checkoutPaymentIn(t, cur.PaymentID); err != nil {
+			return err
+		} else if paid {
+			return errCheckoutPaid()
+		}
+		open := !cur.Revoked && cur.Status == "authorized" && s.now().Before(cur.ExpiresAt)
+		if open && cur.Checkout.Status == checkoutWaiting {
+			return errCheckoutInFlight()
+		}
+		if !open || cur.Checkout.Status != checkoutAnswered {
+			return errCheckoutClosed()
+		}
+		if backErr != nil {
+			return backErr
+		}
+		// The grant records nothing while the new call waits (checkoutOpened).
+		cur.Checkout = &ProcessorCheckout{RequestID: string(request), Status: checkoutWaiting}
+		if err := t.put(kindProcessorInit, cur.ID, cur); err != nil {
+			return err
+		}
+		t.audit("processor_initialization", cur.ID, "checkout", checkoutAnswered, checkoutWaiting, opStartAutopay+" again")
+		row = cur
 		return nil
 	}); err != nil {
 		return ProcessorInit{}, err
@@ -219,11 +285,33 @@ func (s *Service) ReopenAutopayCheckout(ctx context.Context, p domain.Principal,
 }
 
 // denyCheckout denies an initialization whose module page never opened for the client.
+// It locks the initialization first, as the processor callbacks do, and reads it again:
+// once a payment is recorded under its grant the grant stays, since a pending payment
+// still needs it to move, and the answer says the payment was made.
 func (s *Service) denyCheckout(ctx context.Context, p domain.Principal, row ProcessorInit, outcome string) error {
-	before := row.Status
-	row.Revoked, row.Status = true, processorDenied
-	row.Checkout = &ProcessorCheckout{RequestID: row.Checkout.RequestID, Status: outcome}
 	return s.write(ctx, p, func(t *txn) error {
+		switch err := s.lockProcessorInit(t, row.ID); {
+		case errors.Is(err, sql.ErrNoRows):
+			// Not committed where this transaction can see it: no callback can have used it.
+		case err != nil:
+			return err
+		default:
+			if err := s.d.Store.Get(t.ctx, kindProcessorInit, string(row.ID), &row); err != nil {
+				return err
+			}
+			if paid, err := s.checkoutPaymentIn(t, row.PaymentID); err != nil {
+				return err
+			} else if paid {
+				return errCheckoutPaid()
+			}
+		}
+		before := row.Status
+		row.Revoked, row.Status = true, processorDenied
+		request := ""
+		if row.Checkout != nil {
+			request = row.Checkout.RequestID
+		}
+		row.Checkout = &ProcessorCheckout{RequestID: request, Status: outcome}
 		if err := t.put(kindProcessorInit, row.ID, row); err != nil {
 			return err
 		}
