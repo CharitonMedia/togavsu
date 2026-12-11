@@ -98033,14 +98033,19 @@
             "description": "Rows written."
           },
           "error": {
-            "type": "string"
+            "type": "string",
+            "description": "What went wrong, in plain words. A database error names the rule the change broke, never a value from a record."
           },
           "stopped": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Core containers the job stopped and starts again."
+            "description": "Core containers the job stopped and starts again. The job saves this list before it stops anything, and stops nothing if it can't."
+          },
+          "restart": {
+            "type": "boolean",
+            "description": "True while a stopped core hasn't come back healthy. The supervisor keeps starting it, at startup and on its schedule, until it does."
           }
         },
         "required": [
@@ -98075,7 +98080,11 @@
           },
           "matter_id": {
             "type": "string",
-            "description": "The matter the record belongs to, when one can be read from it."
+            "description": "The matter the record belongs to: read from the record, or from the records it belongs to (a file version's file, an invoice line's invoice)."
+          },
+          "matter_from": {
+            "type": "string",
+            "description": "A second matter the record touches: the matter it had before staff moved it, or the other matter a link joins. The walls of both matters apply."
           },
           "matter_name": {
             "type": "string",
@@ -98190,6 +98199,10 @@
               "$ref": "#/components/schemas/CarryoverItem"
             },
             "description": "The records, from getCarryover and leaveOutCarryover only."
+          },
+          "walled_work": {
+            "type": "boolean",
+            "description": "True when the list holds work on matters walled from the caller. That work is left out of items, counts, history and job, and only an admin on those walls can bring it back or leave it out."
           }
         },
         "required": [
@@ -98214,7 +98227,7 @@
               "pattern": "^[0-9a-f]{32}$",
               "description": "Item key, stable within its list."
             },
-            "description": "Keys from getCarryover. A named item that was left out still comes back."
+            "description": "Keys from getCarryover. A named item that was left out still comes back. An item that points to other new work, such as a file and its new version, needs that work named too, or brought back first; otherwise the call is refused and lists the missing keys. all skips such an item when its other work stays out."
           },
           "all": {
             "type": "boolean",

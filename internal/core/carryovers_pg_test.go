@@ -278,7 +278,7 @@ func TestCarryoversAPI(t *testing.T) {
 	}
 	for key, want := range map[string][2]string{
 		carryTime: {"time entry", "Smith estate"}, carrySign: {"trust sign-off", "Smith estate"},
-		carryWalled: {"expense", ""}, carryModule: {"record in intake forms", ""},
+		carryModule: {"record in intake forms", ""},
 	} {
 		it := got[key]
 		if it == nil || it["label"] != want[0] {
@@ -290,8 +290,12 @@ func TestCarryoversAPI(t *testing.T) {
 			t.Errorf("item %s matter_name %q, want %q", key, name, want[1])
 		}
 	}
-	if got[carryWalled]["matter_id"] != carry.walled || got[carryWalled]["matter_number"] != nil {
-		t.Fatalf("walled item leaked its matter: %v", got[carryWalled])
+	// Work on a matter walled from the admin is left out; the list only says some is there.
+	if got[carryWalled] != nil || d.json["walled_work"] != true {
+		t.Fatalf("walled item shown, or not flagged: %v %v", got[carryWalled], d.json["walled_work"])
+	}
+	if strings.Contains(d.body, carry.walled) {
+		t.Fatalf("the detail names the walled matter: %s", d.body)
 	}
 	if got[carrySign]["reason"] == "" || got[carryTime]["history_count"] != float64(2) || got[carryTime]["op"] != "added" {
 		t.Fatalf("supervisor fields lost: %v", got)
@@ -415,10 +419,10 @@ func TestCarryoverPanel(t *testing.T) {
 	for _, want := range []string{
 		"Work saved after a restore", `id="carryover-` + carrySetA + `"`,
 		"Smith estate: 1 time entry, 1 trust sign-off",
-		"A matter you can&#39;t see: 1 expense",
+		"This list also holds work on matters walled from you",
 		"Not part of a matter: 1 record in intake forms",
 		"Changed again since the restore", "Bring back anyway", "Waiting for an update", "An update is needed first",
-		"Bring back all (2)", "Togavsu restarts for a moment", "Delete this list", "still holds this work",
+		"Bring back all (1)", "Togavsu restarts for a moment", "Delete this list", "still holds this work",
 		"Last bring-back: Failed",
 	} {
 		if !strings.Contains(page, want) {

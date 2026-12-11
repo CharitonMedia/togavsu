@@ -61,6 +61,7 @@ type supCarryJob struct {
 	Applied  int        `json:"applied"`
 	Error    string     `json:"error,omitempty"`
 	Stopped  []string   `json:"stopped,omitempty"`
+	Restart  bool       `json:"restart,omitempty"`
 }
 
 // clean drops the zero finish time a running job carries and gives items a list.
@@ -93,7 +94,9 @@ type supCarryItem struct {
 	MatterNumber string `json:"matter_number,omitempty"`
 	// WallUser comes from the supervisor on a matter wall row. carryWalled reads it;
 	// shownCarry clears it, so it never leaves the core.
-	WallUser     string        `json:"wall_user,omitempty"`
+	WallUser string `json:"wall_user,omitempty"`
+	// MatterFrom is the matter a moved record had before the change; both walls apply.
+	MatterFrom   string        `json:"matter_from,omitempty"`
 	Label        string        `json:"label"`
 	Op           string        `json:"op"`
 	Fields       []string      `json:"fields,omitempty"`
@@ -113,6 +116,8 @@ type supCarry struct {
 	Counts    supCarryCounts `json:"counts"`
 	History   int            `json:"history"`
 	Job       *supCarryJob   `json:"job,omitempty"`
+	// WalledWork is set by shownCarry when it left out items walled from the caller.
+	WalledWork bool `json:"walled_work,omitempty"`
 }
 
 type supCarryDetail struct {
@@ -149,7 +154,8 @@ func carryFail(w http.ResponseWriter, err error) {
 }
 
 func (b *backups) listCarryovers(w http.ResponseWriter, r *http.Request) {
-	if _, ok := b.admin(w, r); !ok {
+	p, ok := b.admin(w, r)
+	if !ok {
 		return
 	}
 	var got struct {
@@ -165,8 +171,14 @@ func (b *backups) listCarryovers(w http.ResponseWriter, r *http.Request) {
 	}
 	data := make([]supCarry, 0, len(got.Carryovers))
 	for _, c := range got.Carryovers {
-		c.Job.clean()
-		data = append(data, c)
+		// The counts and the latest job come from the list as p may see it, so work on
+		// matters walled from p doesn't show in them.
+		var d supCarryDetail
+		if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+c.ID, "", nil, &d); err != nil {
+			fail(w, err)
+			return
+		}
+		data = append(data, b.shownCarry(r.Context(), p, d).supCarry)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": page(len(data))})
 }
@@ -189,7 +201,8 @@ func (b *backups) getCarryover(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *backups) getCarryoverJob(w http.ResponseWriter, r *http.Request) {
-	if _, ok := b.admin(w, r); !ok {
+	p, ok := b.admin(w, r)
+	if !ok {
 		return
 	}
 	id, ok := carrySet(w, r)
@@ -206,8 +219,13 @@ func (b *backups) getCarryoverJob(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	var d supCarryDetail
+	if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
+		fail(w, err)
+		return
+	}
 	got.clean()
-	writeJSON(w, http.StatusOK, got)
+	writeJSON(w, http.StatusOK, carryJobShown(got, d, b.carryWalled(r.Context(), p, d)))
 }
 
 // carryKeys checks the keys a request names and returns why they won't do, or "".
@@ -260,7 +278,7 @@ func (b *backups) bringBackCarryover(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, "validation_failed", msg)
 		return
 	}
-	skip, ok := b.carryAllowed(w, r, p, id, in.Items, in.All, "bring back")
+	skip, shown, ok := b.carryAllowed(w, r, p, id, in.Items, in.All, "bring back")
 	if !ok {
 		return
 	}
@@ -280,7 +298,7 @@ func (b *backups) bringBackCarryover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job.clean()
-	writeJSON(w, http.StatusAccepted, job)
+	writeJSON(w, http.StatusAccepted, shown(job))
 }
 
 func (b *backups) leaveOutCarryover(w http.ResponseWriter, r *http.Request) {
@@ -305,7 +323,7 @@ func (b *backups) leaveOutCarryover(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, "validation_failed", msg)
 		return
 	}
-	skip, ok := b.carryAllowed(w, r, p, id, in.Items, in.All, "leave out")
+	skip, _, ok := b.carryAllowed(w, r, p, id, in.Items, in.All, "leave out")
 	if !ok {
 		return
 	}
@@ -341,14 +359,15 @@ func (b *backups) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	walled := b.carryWalled(r.Context(), p, d)
-	var open []string
+	open := false
 	for _, it := range d.Items {
 		if walled[it.Key] && it.Status != "applied" && it.Status != "left_out" {
-			open = append(open, it.Key)
+			open = true
 		}
 	}
-	if len(open) > 0 {
-		carryWalledProblem(w, "Some of this work is on matters walled from you. An admin on those walls brings it back or leaves it out before the list can be deleted.", open)
+	if open {
+		// The keys of work p may not see stay out of the answer.
+		carryWalledProblem(w, "Some of this work is on matters walled from you. An admin on those walls brings it back or leaves it out before the list can be deleted.", []string{})
 		return
 	}
 	if err := b.audited(r.Context(), p, "delete carry-over "+id, func() error {
@@ -362,14 +381,45 @@ func (b *backups) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// shownCarry adds, to each item, the plain label for its kind of record and the name of
-// its matter when p can see that matter now. A walled matter p isn't on, or one added
-// after the backup, gets no name.
+// shownCarry is the list as p may see it. Items on matters walled from p (by the wall
+// now or by the wall the saved work had, see carryWalled) are left out, with the counts,
+// the history count and the latest job worked out without them. Each item left gets the
+// plain label for its kind of record and the name of its matter when p can see that
+// matter now; a matter added after the backup gets no name.
 func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarryDetail) supCarryDetail {
-	d.Job.clean()
-	if d.Items == nil {
-		d.Items = []supCarryItem{}
+	walled := b.carryWalled(ctx, p, d)
+	if d.Job != nil {
+		j := carryJobShown(*d.Job, d, walled)
+		d.Job = &j
 	}
+	d.Counts = supCarryCounts{}
+	kept := make([]supCarryItem, 0, len(d.Items))
+	for _, it := range d.Items {
+		if walled[it.Key] {
+			d.History -= it.HistoryCount
+			d.WalledWork = true
+			continue
+		}
+		switch it.Status {
+		case "pending":
+			d.Counts.Pending++
+		case "applied":
+			d.Counts.Applied++
+		case "waiting":
+			d.Counts.Waiting++
+		case "conflict":
+			d.Counts.Conflict++
+		case "left_out":
+			d.Counts.LeftOut++
+		case "refused":
+			d.Counts.Refused++
+		}
+		kept = append(kept, it)
+	}
+	if d.History < 0 {
+		d.History = 0
+	}
+	d.Items = kept
 	names := b.matterNames(ctx, p, d.Items)
 	for i := range d.Items {
 		it := &d.Items[i]
@@ -384,17 +434,19 @@ func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarry
 
 // carryAllowed applies matter walls to a bring-back or leave-out request before it goes
 // to the supervisor. A named item on a matter walled from p is refused with every such
-// key listed; all leaves those items alone, returned as the skip list. It writes the
-// answer and returns false when the request stops here.
-func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.Principal, id string, items []string, all bool, what string) ([]string, bool) {
+// key listed; all leaves those items alone, returned as the skip list. It also returns
+// how to show the job the request starts to p. It writes the answer and returns false
+// when the request stops here.
+func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.Principal, id string, items []string, all bool, what string) ([]string, func(supCarryJob) supCarryJob, bool) {
 	var d supCarryDetail
 	if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
 		fail(w, err)
-		return nil, false
+		return nil, nil, false
 	}
 	walled := b.carryWalled(r.Context(), p, d)
+	shown := func(j supCarryJob) supCarryJob { return carryJobShown(j, d, walled) }
 	if len(walled) == 0 {
-		return nil, true
+		return nil, shown, true
 	}
 	if !all {
 		var refused []string
@@ -405,9 +457,9 @@ func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.
 		}
 		if len(refused) > 0 {
 			carryWalledProblem(w, "Some of these items are on matters walled from you. Only an admin on those walls can "+what+" that work.", refused)
-			return nil, false
+			return nil, nil, false
 		}
-		return nil, true
+		return nil, shown, true
 	}
 	skip := make([]string, 0, len(walled))
 	for _, it := range d.Items {
@@ -415,7 +467,33 @@ func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.
 			skip = append(skip, it.Key)
 		}
 	}
-	return skip, true
+	return skip, shown, true
+}
+
+// carryJobShown is a job as p may see it: the keys of items walled from p are left out,
+// and so are they from the count of records written. The keys of history rows, which the
+// list doesn't show, stay; they name no matter.
+func carryJobShown(j supCarryJob, d supCarryDetail, walled map[string]bool) supCarryJob {
+	j.clean()
+	if len(walled) == 0 {
+		return j
+	}
+	status := map[string]supCarryItem{}
+	for _, it := range d.Items {
+		status[it.Key] = it
+	}
+	keep := make([]string, 0, len(j.Items))
+	for _, k := range j.Items {
+		if !walled[k] {
+			keep = append(keep, k)
+			continue
+		}
+		if it := status[k]; it.Status == "applied" && it.Mark != nil && it.Mark.Job == j.ID && j.Applied > 0 {
+			j.Applied--
+		}
+	}
+	j.Items = keep
+	return j
 }
 
 func carryWalledProblem(w http.ResponseWriter, msg string, items []string) {
@@ -427,7 +505,9 @@ func carryWalledProblem(w http.ResponseWriter, msg string, items []string) {
 // carryWalled returns the keys of d's items on matters walled from p: p has to be let in
 // both by the matter's wall now and by the wall the saved work had (the rows now, less
 // the wall rows the saved work deleted, plus those it added). The wall rows of a matter
-// are on that matter, so only someone both walls let in can bring a wall row back. Items with no matter are never
+// are on that matter, so only someone both walls let in can bring a wall row back. An
+// item that also names a second matter (matter_from: the matter before a move, or the
+// other side of a link) is walled when either matter is. Items with no matter are never
 // walled. Work on a walled matter that no admin is on waits in the list; nothing here
 // removes it.
 func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarryDetail) map[string]bool {
@@ -442,6 +522,9 @@ func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarr
 		return walls[m]
 	}
 	for _, it := range d.Items {
+		if it.MatterFrom != "" {
+			at(it.MatterFrom)
+		}
 		if it.MatterID == "" {
 			continue
 		}
@@ -476,7 +559,7 @@ func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarr
 		}
 	}
 	for _, it := range d.Items {
-		if hidden[it.MatterID] {
+		if hidden[it.MatterID] || hidden[it.MatterFrom] {
 			out[it.Key] = true
 		}
 	}

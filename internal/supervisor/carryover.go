@@ -72,6 +72,10 @@ type CarryTable struct {
 	// Key lists the primary key columns in key order. Empty when the table has no
 	// primary key; then the whole row is its key.
 	Key []string
+	// ForeignKeys are the table's foreign keys, as the dump declares them. CarryDiff
+	// follows them to find the matter a row belongs to when the row names none itself.
+	// Empty for a table read live.
+	ForeignKeys []CarryForeignKey
 	// Rows are COPY text rows split on tabs: each field is exactly as COPY writes it,
 	// with its escapes, and \N is NULL. Kept raw so a row is compared byte for byte and
 	// written back through COPY FROM STDIN unchanged.
@@ -113,6 +117,9 @@ type CarryItem struct {
 	// WallUser is the user a matter wall row lets in, for a practice_records "wall" row,
 	// so the core can apply the wall the saved work had before it brings that work back.
 	WallUser string `json:"wall_user,omitempty"`
+	// MatterFrom is the matter the restored row had, when a change moved the record to
+	// another matter. The core checks the walls of both.
+	MatterFrom string `json:"matter_from,omitempty"`
 	// KeyColumns are the table's primary key columns (empty: the whole row is the key).
 	KeyColumns []string `json:"key_columns,omitempty"`
 	// SavedColumns and Saved are the row as staff left it (from the safety backup). Nil
@@ -175,6 +182,10 @@ type CarryJob struct {
 	// Stopped lists the core containers the job stopped, so a supervisor that restarts
 	// mid-job starts them again.
 	Stopped []string `json:"stopped,omitempty"`
+	// Restart is set while a core the job stopped hasn't come back healthy. The
+	// supervisor keeps starting the cores in Stopped until they are, at startup and on
+	// its schedule, and clears it then.
+	Restart bool `json:"restart,omitempty"`
 }
 
 // CarryLiveTable is a live table's columns and primary key.

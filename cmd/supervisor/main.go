@@ -252,6 +252,9 @@ func schedule(ctx context.Context, cfg supervisor.Config, ops *supervisor.Operat
 			cur := runner.Current()
 			_, _ = supervisor.PruneLogFiles(cfg.LogDir, now, cur.LogRetention)
 			_ = ops.Prune(ctx, cur.LocalRetention)
+			if err := ops.Carryover.RetryRestarts(ctx); err != nil {
+				slog.Warn("carry-over: a core that stopped for a bring-back is still not healthy", "error", supervisor.Scrub(err.Error()))
+			}
 		}
 	}
 }

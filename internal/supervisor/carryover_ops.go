@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,9 @@ type Carryover struct {
 
 	active   sync.WaitGroup
 	shutting atomic.Bool
+	// restarts is set while a job's cores may still be down, so the scheduled retry
+	// reads the job states only then.
+	restarts atomic.Bool
 }
 
 // CarryCounts counts a set's items (history rows aside) by status.
@@ -68,6 +72,7 @@ type CarryItemView struct {
 	// WallUser is set on a matter wall row: the user it lets in. The core reads it to
 	// apply the walls the saved work had; it does not pass it on.
 	WallUser     string     `json:"wall_user,omitempty"`
+	MatterFrom   string     `json:"matter_from,omitempty"`
 	Op           string     `json:"op"`
 	Fields       []string   `json:"fields,omitempty"`
 	Status       string     `json:"status"`
@@ -520,7 +525,7 @@ func carryDetailOf(set CarrySet, st CarryState, evals []carryEval) CarryDetail {
 		it := e.item
 		carryCount(&d.Counts, e.status)
 		d.Items = append(d.Items, CarryItemView{Key: it.Key, Table: it.Table, Kind: it.Kind, RecordID: it.RecordID,
-			MatterID: it.MatterID, WallUser: it.WallUser, Op: it.Op, Fields: it.Fields, Status: e.status, Reason: e.reason,
+			MatterID: it.MatterID, MatterFrom: it.MatterFrom, WallUser: it.WallUser, Op: it.Op, Fields: it.Fields, Status: e.status, Reason: e.reason,
 			HistoryCount: hist[it.RecordID], Mark: e.mark})
 	}
 	d.Job = carryLatestJob(st)
@@ -628,6 +633,12 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 			return CarryJob{}, &CarryRefusal{Message: "Some of these items can't be brought back now: they were brought back already, they wait for an update, their table only takes new rows, or someone changed them after the restore (bring those back with force).", Items: refused}
 		}
 	}
+	need := carryNeeds(evals)
+	if all {
+		chosen = carryWithNeeds(chosen, need, seen)
+	} else if missing := carryNeedsMissing(chosen, need, seen); len(missing) > 0 {
+		return CarryJob{}, &CarryRefusal{Message: "These items need other saved work brought back with them, such as a file's new version. Choose the items listed here too.", Items: missing}
+	}
 	if len(chosen) == 0 {
 		return CarryJob{}, &CarryRefusal{Message: "Nothing in this carry-over is ready to bring back."}
 	}
@@ -676,6 +687,128 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	return job, nil
 }
 
+// carryNeeds maps each listed item to the items it can't come back without: rows added
+// after the backup that its saved row points at. A column whose name ends in _id, or a
+// field of its JSON document whose name ends in ID or _id, that holds the record id of
+// an added item is such a pointer (a file's current_version_id and its new version, a
+// time entry's MatterID and its new matter). A foreign key would refuse the write;
+// current_version_id has none, so without this a file could come back pointing at a
+// version that isn't there.
+func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
+	added := map[string][]*carryEval{}
+	for i := range evals {
+		e := &evals[i]
+		if !e.item.History && e.item.Op == CarryAdded && e.item.RecordID != "" {
+			added[e.item.RecordID] = append(added[e.item.RecordID], e)
+		}
+	}
+	out := map[*carryEval][]*carryEval{}
+	if len(added) == 0 {
+		return out
+	}
+	for i := range evals {
+		e := &evals[i]
+		if e.item.History || e.item.Op == CarryDeleted {
+			continue
+		}
+		for _, v := range carryPointers(e.item) {
+			for _, d := range added[v] {
+				if d != e {
+					out[e] = append(out[e], d)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// carryPointers returns the values of an item's saved row that point at other records.
+func carryPointers(it CarryItem) []string {
+	var out []string
+	for i, col := range it.SavedColumns {
+		if i >= len(it.Saved) {
+			break
+		}
+		v := it.Saved[i]
+		if v == "" || v == CarryNull {
+			continue
+		}
+		switch col {
+		case "body", "data", "doc", "document", "payload":
+			if !strings.HasPrefix(strings.TrimSpace(v), "{") {
+				continue
+			}
+			var doc map[string]json.RawMessage
+			if json.Unmarshal([]byte(v), &doc) != nil {
+				continue
+			}
+			for k, raw := range doc {
+				if k == "ID" || !(strings.HasSuffix(k, "ID") || strings.HasSuffix(k, "_id")) {
+					continue
+				}
+				var s string
+				if json.Unmarshal(raw, &s) == nil && s != "" {
+					out = append(out, s)
+				}
+			}
+		default:
+			if strings.HasSuffix(col, "_id") {
+				out = append(out, v)
+			}
+		}
+	}
+	return out
+}
+
+// carryNeedsMissing lists, for a named bring-back, the keys of the items the chosen ones need
+// that are neither chosen nor brought back already, following needs of needs.
+func carryNeedsMissing(chosen []*carryEval, need map[*carryEval][]*carryEval, seen map[string]bool) []string {
+	var missing []string
+	listed := map[string]bool{}
+	queue := append([]*carryEval(nil), chosen...)
+	for len(queue) > 0 {
+		e := queue[0]
+		queue = queue[1:]
+		for _, d := range need[e] {
+			k := d.item.Key
+			if seen[k] || listed[k] || d.status == CarryApplied {
+				continue
+			}
+			listed[k] = true
+			missing = append(missing, k)
+			queue = append(queue, d)
+		}
+	}
+	sort.Strings(missing)
+	return missing
+}
+
+// carryWithNeeds keeps, for a bring-back of everything, only the chosen items whose
+// needs are chosen too or brought back already. The others stay in the list for later.
+func carryWithNeeds(chosen []*carryEval, need map[*carryEval][]*carryEval, seen map[string]bool) []*carryEval {
+	for {
+		var kept []*carryEval
+		for _, e := range chosen {
+			ok := true
+			for _, d := range need[e] {
+				if !seen[d.item.Key] && d.status != CarryApplied {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				kept = append(kept, e)
+			} else {
+				delete(seen, e.item.Key)
+			}
+		}
+		if len(kept) == len(chosen) {
+			return kept
+		}
+		chosen = kept
+	}
+}
+
 // run stops every running core, checks the items again, writes them in one
 // transaction, and starts the cores again so they load the rows they keep in memory. It
 // holds the gate throughout. forced names the items the admin chose to bring back over
@@ -685,10 +818,12 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]bool,
 	defer c.active.Done()
 	defer release()
 	ctx := context.Background()
-	put := func() {
-		if err := c.Store.PutJob(job.SetID, job); err != nil {
+	put := func() error {
+		err := c.Store.PutJob(job.SetID, job)
+		if err != nil {
 			c.log().Warn("carry-over: job state not saved", "carryover", job.SetID, "job", job.ID, "error", Scrub(err.Error()))
 		}
+		return err
 	}
 	var stopErr, checkErr, applyErr, markErr error
 	var cores []ContainerInfo
@@ -712,8 +847,12 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]bool,
 		job.Stopped = nil
 	} else {
 		// The ids are saved before any stop, so a supervisor that restarts mid-job
-		// starts them again.
-		put()
+		// starts them again. Without that record nothing is stopped.
+		if err := put(); err != nil {
+			stopErr = fmt.Errorf("Togavsu couldn't save which cores it was about to stop: %w", err)
+			job.Stopped = nil
+			cores = nil
+		}
 		for _, core := range cores {
 			if err := c.Runtime.Stop(ctx, core.ID); err != nil {
 				stopErr = fmt.Errorf("stop %s: %w", core.ID, err)
@@ -762,9 +901,11 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]bool,
 		if job.Error != "" {
 			job.Error += " "
 		}
-		job.Error += "The core didn't come back healthy. Cause: " + Scrub(startErr.Error())
+		job.Error += "The core didn't come back healthy. Togavsu keeps trying to start it. Cause: " + Scrub(startErr.Error())
+		job.Restart = true
+		c.restarts.Store(true)
 	}
-	put()
+	_ = put()
 	switch {
 	case job.Status == "failed":
 		c.notify("Bringing back saved work failed", "Togavsu tried to bring back "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
@@ -876,15 +1017,64 @@ func (c *Carryover) Recover(ctx context.Context) error {
 	var errs []error
 	for _, e := range entries {
 		for _, job := range e.State.Jobs {
-			if job.Status != "running" {
-				continue
+			var err error
+			switch {
+			case job.Status == "running":
+				err = c.recoverJob(ctx, job)
+			case job.Restart:
+				err = c.restartJob(ctx, job)
 			}
-			if err := c.recoverJob(ctx, job); err != nil {
+			if err != nil {
 				errs = append(errs, err)
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// RetryRestarts starts again the cores of any finished job whose cores didn't come back
+// healthy. The supervisor calls it on its schedule; it reads the job states only while
+// such a job may exist, and it waits its turn behind other operations.
+func (c *Carryover) RetryRestarts(ctx context.Context) error {
+	if c == nil || c.Store == nil || !c.restarts.Load() {
+		return nil
+	}
+	release, ok := c.Gate.Acquire(ctx)
+	if !ok {
+		return ErrBusy
+	}
+	defer release()
+	entries, err := c.Store.List()
+	if err != nil {
+		return err
+	}
+	c.restarts.Store(false)
+	var errs []error
+	for _, e := range entries {
+		for _, job := range e.State.Jobs {
+			if job.Restart && job.Status != "running" {
+				errs = append(errs, c.restartJob(ctx, job))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// restartJob starts the cores a finished job stopped. Once they are healthy it clears
+// the job's Restart mark and tells the admin; until then the mark stays and the next
+// try comes on the schedule.
+func (c *Carryover) restartJob(ctx context.Context, job CarryJob) error {
+	if err := c.startCores(ctx, job.Stopped); err != nil {
+		c.restarts.Store(true)
+		return fmt.Errorf("carry-over %s job %s: %w", job.SetID, job.ID, err)
+	}
+	job.Restart = false
+	if err := c.Store.PutJob(job.SetID, job); err != nil {
+		c.restarts.Store(true)
+		return err
+	}
+	c.notify("Togavsu is running again", "The core that stopped for a bring-back from carry-over "+job.SetID+" is healthy again.")
+	return nil
 }
 
 func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
@@ -941,8 +1131,10 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 		}
 	}
 	if startErr != nil {
-		job.Error = strings.TrimSpace(job.Error + " The core didn't come back healthy. Cause: " + Scrub(startErr.Error()))
-		body += " The core didn't come back healthy. Cause: " + Scrub(startErr.Error())
+		job.Error = strings.TrimSpace(job.Error + " The core didn't come back healthy. Togavsu keeps trying to start it. Cause: " + Scrub(startErr.Error()))
+		body += " The core didn't come back healthy. Togavsu keeps trying to start it. Cause: " + Scrub(startErr.Error())
+		job.Restart = true
+		c.restarts.Store(true)
 	}
 	perr := c.Store.PutJob(job.SetID, job)
 	c.notify(subject, body)

@@ -174,7 +174,7 @@ func (p PsqlCarry) run(ctx context.Context, script string) (string, string, erro
 func (p PsqlCarry) rels(ctx context.Context) (map[string]carryRel, error) {
 	out, stderr, err := p.run(ctx, carrySession+carrySchemaSQL)
 	if err != nil {
-		return nil, fmt.Errorf("carry-over schema: psql: %w: %s", err, Scrub(stderr))
+		return nil, fmt.Errorf("carry-over schema: psql: %w: %s", err, carryPsqlError(stderr))
 	}
 	var list []carryRel
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &list); err != nil {
@@ -318,7 +318,7 @@ func (p PsqlCarry) read(ctx context.Context, rels map[string]carryRel, tables []
 	s.WriteString("COMMIT;\n")
 	out, stderr, err := p.run(ctx, s.String())
 	if err != nil {
-		return nil, fmt.Errorf("carry-over read: psql: %w: %s", err, Scrub(stderr))
+		return nil, fmt.Errorf("carry-over read: psql: %w: %s", err, carryPsqlError(stderr))
 	}
 	blocks, err := carrySplit(out, marker, len(want))
 	if err != nil {
@@ -438,7 +438,7 @@ func (p PsqlCarry) Rows(ctx context.Context, items []CarryItem) (map[string][]st
 	}
 	stdout, stderr, err := p.run(ctx, plan.script)
 	if err != nil {
-		return nil, fmt.Errorf("carry-over rows: psql: %w: %s", err, Scrub(stderr))
+		return nil, fmt.Errorf("carry-over rows: psql: %w: %s", err, carryPsqlError(stderr))
 	}
 	blocks, err := carrySplit(stdout, plan.marker, len(plan.groups))
 	if err != nil {
@@ -988,8 +988,10 @@ func carryTopo(rels map[string]carryRel, names []string) []string {
 }
 
 var (
-	carryErrLine = regexp.MustCompile(`psql:<stdin>:(\d+): ERROR`)
-	carryErrCopy = regexp.MustCompile(`COPY (carry_\d+), line (\d+)`)
+	carryErrState = regexp.MustCompile(`(?m)ERROR:\s+(?:([0-9A-Z]{5}):\s+)?(.*)$`)
+	carryErrName  = regexp.MustCompile(`violates (unique|foreign key|check|not-null|exclusion) constraint "([A-Za-z0-9_.]+)"`)
+	carryErrLine  = regexp.MustCompile(`psql:<stdin>:(\d+): ERROR`)
+	carryErrCopy  = regexp.MustCompile(`COPY (carry_\d+), line (\d+)`)
 )
 
 // Apply writes the items in one transaction. Any error rolls the whole transaction back;
@@ -1010,7 +1012,48 @@ func (p PsqlCarry) Apply(ctx context.Context, items []CarryItem) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("carry-over apply%s: psql: %w: %s", plan.where(stderr), err, Scrub(stderr))
+	return fmt.Errorf("carry-over apply%s: psql: %w: %s", plan.where(stderr), err, carryPsqlError(stderr))
+}
+
+// carryPsqlError says what kind of error psql reported without any of its text that
+// can quote row values. PostgreSQL's messages and their DETAIL lines often quote the
+// rejected value or the failing row, which is client data; the carry-over error is kept
+// in the state file, returned by the API and sent by email. Only a constraint's name and
+// a fixed description of the error kind are kept.
+func carryPsqlError(stderr string) string {
+	if strings.Contains(stderr, "connection to server") {
+		return "the database connection failed"
+	}
+	m := carryErrState.FindStringSubmatch(stderr)
+	if m == nil {
+		if strings.TrimSpace(stderr) == "" {
+			return "no error text"
+		}
+		return "the database refused the change"
+	}
+	msg := m[2]
+	if c := carryErrName.FindStringSubmatch(msg); c != nil {
+		return "the change breaks the " + c[1] + " rule " + c[2]
+	}
+	for _, k := range []struct{ has, says string }{
+		{"violates not-null constraint", "a required value is missing"},
+		{"invalid input syntax", "a value has the wrong form for its column"},
+		{"invalid input value for enum", "a value isn't one of its column's choices"},
+		{"value too long", "a value is too long for its column"},
+		{"out of range", "a value is out of range for its column"},
+		{"does not exist", "a table or column the records need doesn't exist"},
+		{"permission denied", "the database account isn't allowed to make this change"},
+		{"deadlock detected", "the database found a deadlock"},
+		{"could not serialize", "another change got in the way"},
+		{"canceling statement", "the database stopped the statement"},
+		{"connection", "the database connection failed"},
+		{"password authentication", "the database refused the sign-in"},
+	} {
+		if strings.Contains(msg, k.has) {
+			return k.says
+		}
+	}
+	return "the database refused the change"
 }
 
 // where names the table and item psql's error report points at.

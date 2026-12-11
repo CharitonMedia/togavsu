@@ -345,6 +345,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{range .Carryovers}}{{$set := .}}<section class="carryover" id="carryover-{{.ID}}">
 <h3>Restore of {{when .RestoredAt}}</h3>
 <p>It went back to the backup from {{if .BackupAt.IsZero}}<code>{{.BackupID}}</code>{{else}}{{when .BackupAt}}{{end}}. Saved after that backup: {{.Saved}}.</p>
+{{if .Walled}}<p class="muted">This list also holds work on matters walled from you. It isn't shown here; an admin on those walls can bring it back or leave it out.</p>{{end}}
 {{with .Job}}<p{{if eq .Status "failed" "interrupted"}} class="warning"{{end}} role="status">Last bring-back: {{.StatusLabel}}</p>{{end}}
 {{if not .Running}}{{if or .Ready .Conflicts}}<p class="warning">Bringing records back stops Togavsu for a moment while they go in, then it starts again. Everyone signed in is cut off briefly. Tell staff first.</p>{{end}}
 {{if .Ready}}<form method="post" action="/admin/backups/carry-bring-back" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="carryover_id" value="{{.ID}}"><input type="hidden" name="all" value="yes"><label class="check"><input type="checkbox" name="confirm" value="yes" required> Togavsu restarts for a moment</label> <button type="submit" class="primary">Bring back all ({{.Ready}})</button></form>{{end}}

@@ -243,3 +243,26 @@ func TestCarryRowsScript(t *testing.T) {
 		t.Fatal("different rows matched")
 	}
 }
+
+func TestCarryPsqlErrorKeepsNoRowValues(t *testing.T) {
+	cases := map[string]string{
+		"psql:<stdin>:12: ERROR:  duplicate key value violates unique constraint \"clients_email_key\"\nDETAIL:  Key (email)=(jane.secret@example.com) already exists.\n":                                  "the change breaks the unique rule clients_email_key",
+		"psql:<stdin>:9: ERROR:  insert or update on table \"files\" violates foreign key constraint \"files_matter_id_fkey\"\nDETAIL:  Key (matter_id)=(m-hidden) is not present in table \"matters\".\n": "the change breaks the foreign key rule files_matter_id_fkey",
+		"psql:<stdin>:4: ERROR:  null value in column \"name\" of relation \"contacts\" violates not-null constraint\nDETAIL:  Failing row contains (c1, null, Jane Doe SSN 123).\n":                       "a required value is missing",
+		"psql:<stdin>:4: ERROR:  invalid input syntax for type integer: \"Jane Doe\"\n":                                                                                                                    "a value has the wrong form for its column",
+		"psql:<stdin>:4: ERROR:  something new about \"Jane Doe\"\n":                                                                                                                                       "the database refused the change",
+		"psql: error: connection to server at \"db\" (10.0.0.2), port 5432 failed: Connection refused\n":                                                                                                   "the database connection failed",
+		"": "no error text",
+	}
+	for in, want := range cases {
+		got := carryPsqlError(in)
+		if got != want {
+			t.Errorf("carryPsqlError(%q) = %q, want %q", in, got, want)
+		}
+		for _, leak := range []string{"jane.secret", "m-hidden", "Jane Doe", "123"} {
+			if strings.Contains(got, leak) {
+				t.Errorf("carryPsqlError(%q) leaked %q", in, leak)
+			}
+		}
+	}
+}

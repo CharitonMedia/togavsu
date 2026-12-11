@@ -249,6 +249,9 @@ type CarryoverSet struct {
 	Ready, Conflicts, Open int
 	// Total counts the items.
 	Total int
+	// Walled is true when the list holds work on matters walled from the viewer, which
+	// the list leaves out.
+	Walled bool
 }
 
 // Saved counts the records in the list, in words.

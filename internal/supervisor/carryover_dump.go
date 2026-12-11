@@ -15,7 +15,7 @@ import (
 // backup holds. keep picks the schema-qualified tables to return; nil keeps every table.
 //
 // It reads COPY ... FROM stdin blocks and "ALTER TABLE [ONLY] t ADD CONSTRAINT c PRIMARY
-// KEY (...)" statements. Everything else in the dump (functions, views, grants) is skipped,
+// KEY (...)" and "... FOREIGN KEY (...) REFERENCES p(...)" statements. Everything else in the dump (functions, views, grants) is skipped,
 // with quoting and dollar quoting followed, so a function body that holds the word COPY
 // never reads as data. pg_dump leaves generated columns out of COPY, and so does
 // PsqlCarry.Read, so both sides carry the same columns.
@@ -24,6 +24,7 @@ import (
 func ParseDump(r io.Reader, keep func(table string) bool) (CarryData, error) {
 	data := CarryData{}
 	keys := map[string][]string{}
+	fks := map[string][]CarryForeignKey{}
 	br := bufio.NewReaderSize(r, 1<<20)
 	var stmt strings.Builder
 	var sc sqlScan
@@ -79,6 +80,8 @@ func ParseDump(r io.Reader, keep func(table string) bool) (CarryData, error) {
 		case hasWordPrefix(s, "ALTER"):
 			if name, key, ok := parsePrimaryKey(s); ok {
 				keys[name] = key
+			} else if name, fk, ok := parseForeignKey(s); ok {
+				fks[name] = append(fks[name], fk)
 			}
 		}
 		if err != nil {
@@ -91,6 +94,11 @@ func ParseDump(r io.Reader, keep func(table string) bool) (CarryData, error) {
 	for name, t := range data {
 		if k, ok := keys[name]; ok && carryHasAll(t.Columns, k) {
 			t.Key = k
+		}
+		for _, fk := range fks[name] {
+			if carryHasAll(t.Columns, fk.Columns) {
+				t.ForeignKeys = append(t.ForeignKeys, fk)
+			}
 		}
 	}
 	return data, nil
@@ -230,11 +238,12 @@ func parseCopyHeader(s string) (string, []string, error) {
 	return name, cols, nil
 }
 
-// parsePrimaryKey reads `ALTER TABLE [ONLY] t ADD CONSTRAINT c PRIMARY KEY (a, b);`.
-func parsePrimaryKey(s string) (string, []string, bool) {
+// parseAddConstraint reads `ALTER TABLE [ONLY] t ADD [CONSTRAINT c] ` and returns the
+// table and what follows.
+func parseAddConstraint(s string) (string, string, bool) {
 	rest := strings.TrimSpace(s[len("ALTER"):])
 	if !hasWordPrefix(rest, "TABLE") {
-		return "", nil, false
+		return "", "", false
 	}
 	rest = strings.TrimSpace(rest[len("TABLE"):])
 	if hasWordPrefix(rest, "ONLY") {
@@ -242,34 +251,87 @@ func parsePrimaryKey(s string) (string, []string, bool) {
 	}
 	name, rest, err := readQualified(rest)
 	if err != nil {
-		return "", nil, false
+		return "", "", false
 	}
 	rest = strings.TrimSpace(rest)
 	if !hasWordPrefix(rest, "ADD") {
-		return "", nil, false
+		return "", "", false
 	}
 	rest = strings.TrimSpace(rest[len("ADD"):])
 	if hasWordPrefix(rest, "CONSTRAINT") {
 		rest = strings.TrimSpace(rest[len("CONSTRAINT"):])
 		_, after, err := readIdent(rest)
 		if err != nil {
-			return "", nil, false
+			return "", "", false
 		}
 		rest = strings.TrimSpace(after)
 	}
-	if !hasWordPrefix(rest, "PRIMARY") {
+	return name, rest, true
+}
+
+// readWords consumes the given keywords in order, each a whole word.
+func readWords(s string, words ...string) (string, bool) {
+	for _, w := range words {
+		if !hasWordPrefix(s, w) {
+			return "", false
+		}
+		s = strings.TrimSpace(s[len(w):])
+	}
+	return s, true
+}
+
+// parsePrimaryKey reads `ALTER TABLE [ONLY] t ADD CONSTRAINT c PRIMARY KEY (a, b);`.
+func parsePrimaryKey(s string) (string, []string, bool) {
+	name, rest, ok := parseAddConstraint(s)
+	if !ok {
 		return "", nil, false
 	}
-	rest = strings.TrimSpace(rest[len("PRIMARY"):])
-	if !hasWordPrefix(rest, "KEY") {
+	if rest, ok = readWords(rest, "PRIMARY", "KEY"); !ok {
 		return "", nil, false
 	}
-	rest = strings.TrimSpace(rest[len("KEY"):])
 	cols, _, err := readIdentList(rest)
 	if err != nil || len(cols) == 0 {
 		return "", nil, false
 	}
 	return name, cols, true
+}
+
+// CarryForeignKey is one foreign key of a dumped table: Columns of the table refer to
+// RefColumns of RefTable (schema-qualified, unquoted).
+type CarryForeignKey struct {
+	Columns    []string
+	RefTable   string
+	RefColumns []string
+}
+
+// parseForeignKey reads `ALTER TABLE [ONLY] t ADD CONSTRAINT c FOREIGN KEY (a) REFERENCES
+// s.p(id) ...;`, which pg_dump writes across two lines. A REFERENCES with no column list
+// refers to the parent's primary key, which the dump gives elsewhere; such a key is left
+// out (pg_dump always writes the list).
+func parseForeignKey(s string) (string, CarryForeignKey, bool) {
+	name, rest, ok := parseAddConstraint(s)
+	if !ok {
+		return "", CarryForeignKey{}, false
+	}
+	if rest, ok = readWords(rest, "FOREIGN", "KEY"); !ok {
+		return "", CarryForeignKey{}, false
+	}
+	cols, rest, err := readIdentList(rest)
+	if err != nil || len(cols) == 0 {
+		return "", CarryForeignKey{}, false
+	}
+	if rest, ok = readWords(strings.TrimSpace(rest), "REFERENCES"); !ok {
+		return "", CarryForeignKey{}, false
+	}
+	ref, rest, err := readQualified(rest)
+	if err != nil {
+		return "", CarryForeignKey{}, false
+	}
+	refCols, _, err := readIdentList(strings.TrimSpace(rest))
+	if err != nil || len(refCols) != len(cols) {
+		return "", CarryForeignKey{}, false
+	}
+	return name, CarryForeignKey{Columns: cols, RefTable: ref, RefColumns: refCols}, true
 }
 
 // readQualified reads schema.table and returns it unquoted as "schema.table".
@@ -376,6 +438,7 @@ func CarryDiff(saved, restored CarryData) []CarryItem {
 	for _, name := range names {
 		items = append(items, carryDiffTable(saved[name], restored[name])...)
 	}
+	carryRelate(items, saved, restored)
 	return items
 }
 
@@ -555,18 +618,234 @@ func carryNewItem(t *CarryTable, key, keyVals []string, op string, saved, restor
 	default:
 		it.RecordID = val("id")
 	}
-	switch {
-	case val("matter_id") != "":
-		it.MatterID = val("matter_id")
-	case it.Kind == "matter" || strings.HasSuffix(t.Name, ".matters"):
-		it.MatterID = it.RecordID
-	default:
-		it.MatterID = carryBodyField(val, "matter_id", "MatterID")
-	}
+	it.MatterID = carryRowMatter(t.Name, val, it.RecordID)
 	if it.Kind == "wall" && strings.HasSuffix(t.Name, "practice_records") {
 		it.WallUser = carryBodyField(val, "user_id", "UserID")
 	}
 	return it
+}
+
+// carryRowMatter is the matter a row names itself: its matter_id column, its own id when
+// it is a matter (a matters table, or a document of kind matter), or a matter_id field of
+// its JSON document. id is the row's record id.
+func carryRowMatter(table string, val func(string) string, id string) string {
+	switch {
+	case val("matter_id") != "":
+		return val("matter_id")
+	case val("kind") == "matter" || strings.HasSuffix(table, ".matters"):
+		return id
+	default:
+		return carryBodyField(val, "matter_id", "MatterID")
+	}
+}
+
+// carryRowVal reads a column of a COPY row as its value; NULL and a missing column read "".
+func carryRowVal(cols, row []string) func(string) string {
+	idx := carryIndex(cols)
+	return func(c string) string {
+		if i, ok := idx[c]; ok && i < len(row) && row[i] != CarryNull {
+			return carryUnescape(row[i])
+		}
+		return ""
+	}
+}
+
+// carryLinks are the core's links from a matter-scoped child to its parent that the
+// schema declares no foreign key for, by core table name without its schema: column to
+// parent table, also in core. Each was read from the migrations; nothing is guessed from
+// a column name.
+var carryLinks = map[string][][2]string{
+	// file_id has no foreign key (2201_file_share_links).
+	"core_file_share_links": {{"file_id", "files"}},
+	// file_id and version_id are set once the upload is published (0600_files_store).
+	"file_uploads":   {{"file_id", "files"}},
+	"storage_alerts": {{"file_id", "files"}},
+	// A calendar event's copy in an outside calendar (2260_calendar_sync).
+	"calendar_event_copies": {{"event_id", "calendar_events"}},
+	"calendar_sync_deleted": {{"event_id", "calendar_events"}},
+	// payment_plan_occurrences' foreign key is two columns (plan_id, processor); the plan
+	// alone names the matter. invoice_id has no foreign key (2220_payment_plans).
+	"payment_plan_occurrences": {{"plan_id", "payment_plans"}},
+	"payment_plan_invoices":    {{"invoice_id", "invoices"}},
+	// time_entry_id and expense_id have no foreign key (0001_core_schema).
+	"invoice_lines": {{"time_entry_id", "time_entries"}, {"expense_id", "expenses"}},
+}
+
+// carryGraphDepth caps how many parents carryMatterGraph follows from one row.
+const carryGraphDepth = 6
+
+// carryLink is one single-column link from a child column to a parent table's column.
+type carryLink struct {
+	col, parent, parentCol string
+}
+
+// carryMatterGraph finds the matter a row belongs to through its parents: foreign keys the dump
+// declares and carryLinks. Side 0 is the saved data, side 1 the restored data. Parent rows
+// are indexed by the referenced column the first time a table is looked up.
+type carryMatterGraph struct {
+	sides [2]CarryData
+	links map[string][]carryLink
+	index map[carryGraphIndex]map[string][]string
+}
+
+type carryGraphIndex struct {
+	side       int
+	table, col string
+}
+
+func newCarryGraph(saved, restored CarryData) *carryMatterGraph {
+	return &carryMatterGraph{sides: [2]CarryData{saved, restored}, links: map[string][]carryLink{}, index: map[carryGraphIndex]map[string][]string{}}
+}
+
+// linksOf returns the table's single-column links: its foreign keys in column order (the
+// saved table's, else the restored table's), then carryLinks.
+func (r *carryMatterGraph) linksOf(table string) []carryLink {
+	if l, ok := r.links[table]; ok {
+		return l
+	}
+	t := r.sides[0][table]
+	if t == nil || len(t.ForeignKeys) == 0 {
+		if rt := r.sides[1][table]; rt != nil && len(rt.ForeignKeys) > 0 {
+			t = rt
+		}
+	}
+	var out []carryLink
+	if t != nil {
+		pos := carryIndex(t.Columns)
+		fks := append([]CarryForeignKey(nil), t.ForeignKeys...)
+		sort.SliceStable(fks, func(i, j int) bool { return pos[fks[i].Columns[0]] < pos[fks[j].Columns[0]] })
+		for _, fk := range fks {
+			if len(fk.Columns) == 1 && len(fk.RefColumns) == 1 {
+				out = append(out, carryLink{fk.Columns[0], fk.RefTable, fk.RefColumns[0]})
+			}
+		}
+	}
+	if schema, name, ok := strings.Cut(table, "."); ok && schema == "core" {
+		for _, l := range carryLinks[name] {
+			out = append(out, carryLink{l[0], "core." + l[1], "id"})
+		}
+	}
+	r.links[table] = out
+	return out
+}
+
+// parent returns the row of table whose col holds the raw value v, from side or else the
+// other side, with its columns.
+func (r *carryMatterGraph) parent(side int, table, col, v string) ([]string, []string) {
+	for _, s := range []int{side, 1 - side} {
+		t := r.sides[s][table]
+		if t == nil {
+			continue
+		}
+		k := carryGraphIndex{s, table, col}
+		idx, ok := r.index[k]
+		if !ok {
+			idx = map[string][]string{}
+			if ci, has := carryIndex(t.Columns)[col]; has {
+				for _, row := range t.Rows {
+					if row[ci] != CarryNull {
+						if _, dup := idx[row[ci]]; !dup {
+							idx[row[ci]] = row
+						}
+					}
+				}
+			}
+			r.index[k] = idx
+		}
+		if row, ok := idx[v]; ok {
+			return row, t.Columns
+		}
+	}
+	return nil, nil
+}
+
+// matters returns the matters a row reaches through its parents, first found first, with
+// no repeats. A parent that names a matter itself ends that path; a parent in a matters
+// table is its own matter, so a link straight to a matter needs no row.
+func (r *carryMatterGraph) matters(side int, table string, cols, row []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(m string) {
+		for _, o := range out {
+			if o == m {
+				return
+			}
+		}
+		out = append(out, m)
+	}
+	var walk func(table string, cols, row []string, depth int)
+	walk = func(table string, cols, row []string, depth int) {
+		if depth >= carryGraphDepth {
+			return
+		}
+		val := carryRowVal(cols, row)
+		idx := carryIndex(cols)
+		for _, l := range r.linksOf(table) {
+			i, ok := idx[l.col]
+			if !ok || row[i] == CarryNull || row[i] == "" {
+				continue
+			}
+			if strings.HasSuffix(l.parent, ".matters") && l.parentCol == "id" {
+				add(val(l.col))
+				continue
+			}
+			sk := l.parent + "\x00" + l.parentCol + "\x00" + row[i]
+			if seen[sk] {
+				continue
+			}
+			seen[sk] = true
+			prow, pcols := r.parent(side, l.parent, l.parentCol, row[i])
+			if prow == nil {
+				continue
+			}
+			pval := carryRowVal(pcols, prow)
+			if m := carryRowMatter(l.parent, pval, pval("id")); m != "" {
+				add(m)
+				continue
+			}
+			walk(l.parent, pcols, prow, depth+1)
+		}
+	}
+	walk(table, cols, row, 0)
+	return out
+}
+
+// carryRelate fills in matters the rows name only through their parents, and the matter a
+// changed row had before it moved. An item whose row names no matter takes the first
+// matter its parents reach, from the side its row came from; a second matter it reaches
+// (a link between files on two matters) goes in MatterFrom, so the walls of both apply.
+// A changed item whose restored row reaches another matter than the saved row records
+// that matter in MatterFrom.
+func carryRelate(items []CarryItem, saved, restored CarryData) {
+	r := newCarryGraph(saved, restored)
+	for i := range items {
+		it := &items[i]
+		if it.MatterID == "" {
+			side, cols, row := 0, it.SavedColumns, it.Saved
+			if row == nil {
+				side, cols, row = 1, it.RestoredColumns, it.Restored
+			}
+			if ms := r.matters(side, it.Table, cols, row); len(ms) > 0 {
+				it.MatterID = ms[0]
+				if len(ms) > 1 {
+					it.MatterFrom = ms[1]
+				}
+			}
+		}
+		if it.Op != CarryChanged || it.Restored == nil {
+			continue
+		}
+		val := carryRowVal(it.RestoredColumns, it.Restored)
+		from := carryRowMatter(it.Table, val, it.RecordID)
+		if from == "" {
+			if ms := r.matters(1, it.Table, it.RestoredColumns, it.Restored); len(ms) > 0 {
+				from = ms[0]
+			}
+		}
+		if from != "" && from != it.MatterID {
+			it.MatterFrom = from
+		}
+	}
 }
 
 // carryBodyField reads a string field of the row's JSON document column (body, data,

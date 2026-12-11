@@ -230,6 +230,7 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 			BackupID  string    `json:"backup_id"`
 			SafetyID  string    `json:"safety_backup_id"`
 			CreatedAt time.Time `json:"created_at"`
+			Walled    bool      `json:"walled_work"`
 			Job       *struct {
 				ID       string    `json:"id"`
 				Status   string    `json:"status"`
@@ -253,7 +254,7 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 		if msg, err := shown(a.call(r, http.MethodGet, "/api/v1/carryovers/"+url.PathEscape(c.ID), "", nil, &d)); err != nil || msg != "" {
 			return nil, msg, err
 		}
-		set := dashboard.CarryoverSet{ID: d.ID, RestoredAt: d.CreatedAt, BackupID: d.BackupID, SafetyID: d.SafetyID}
+		set := dashboard.CarryoverSet{ID: d.ID, RestoredAt: d.CreatedAt, BackupID: d.BackupID, SafetyID: d.SafetyID, Walled: d.Walled}
 		if len(d.BackupID) >= 16 {
 			set.BackupAt, _ = time.Parse("20060102T150405Z", d.BackupID[:16])
 		}
