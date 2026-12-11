@@ -35,7 +35,26 @@ func Script(app string) string {
   END IF;
 EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END $seal$;
-ALTER ROLE ` + Owner + ` NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+-- Owner is shared by every database on the server, so seals in two databases can reach
+-- this at once. Change it only when an attribute is wrong, and when another seal updates
+-- the same row first ("tuple concurrently updated"), look again: that seal set the same
+-- attributes.
+DO $seal$ BEGIN
+  FOR attempt IN 1..20 LOOP
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + Owner + `'
+                 AND (rolcanlogin OR rolinherit OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) THEN
+        ALTER ROLE ` + Owner + ` NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+      END IF;
+      EXIT;
+    EXCEPTION WHEN internal_error THEN
+      IF SQLERRM <> 'tuple concurrently updated' OR attempt = 20 THEN
+        RAISE;
+      END IF;
+      PERFORM pg_sleep(0.01 * attempt);
+    END;
+  END LOOP;
+END $seal$;
 REVOKE ` + Owner + ` FROM ` + a + `;
 -- A schema's owner may DROP any table in it, so schema core moves to the ledger owner.
 -- The application role keeps USAGE (with grant option, for the module logins it

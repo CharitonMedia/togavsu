@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -52,9 +54,15 @@ func TestWrapLedgerMigration(t *testing.T) {
 // superuser connection plus an application-role pool.
 func sealedApp(t *testing.T) (ctx context.Context, admin, appDB *sql.DB, appRole string) {
 	t.Helper()
+	return sealedAppKey(t, t.Name())
+}
+
+// sealedAppKey is sealedApp for a database and application role named from key.
+func sealedAppKey(t *testing.T, key string) (ctx context.Context, admin, appDB *sql.DB, appRole string) {
+	t.Helper()
 	ctx = context.Background()
-	admin = openPostgres(t, "")
-	sum := sha256.Sum256([]byte(t.Name()))
+	admin = openPostgresKey(t, key, "")
+	sum := sha256.Sum256([]byte(key))
 	appRole = "seal_app_" + hex.EncodeToString(sum[:4])
 	depTag := hex.EncodeToString(sum[4:8])
 	const password = "synthetic-seal-app-password"
@@ -232,4 +240,61 @@ func TestApplySealedAfterDependentReferences(t *testing.T) {
 		t.Fatalf("trust_ledger owner after ApplySealed: %q", owner)
 	}
 	assertAppCannotMutateLedgers(t, ctx, appDB, appRole)
+}
+
+// TestSealLedgersConcurrentAcrossDatabases: the ledger owner and the writer roles are
+// shared by every database on the server, so cores migrating separate databases on one
+// cluster seal at the same moment. Each round starts the owner with a wrong attribute,
+// so every seal finds it to fix, then runs the real seal on every database at once. All
+// must succeed and leave the append-only grants in place.
+func TestSealLedgersConcurrentAcrossDatabases(t *testing.T) {
+	type sealed struct {
+		ctx     context.Context
+		admin   *sql.DB
+		appDB   *sql.DB
+		appRole string
+	}
+	const n = 4
+	dbs := make([]sealed, n)
+	for i := range dbs {
+		ctx, admin, appDB, appRole := sealedAppKey(t, fmt.Sprintf("%s/%d", t.Name(), i))
+		dbs[i] = sealed{ctx, admin, appDB, appRole}
+	}
+	for round := 0; round < 5; round++ {
+		if _, err := dbs[0].admin.ExecContext(dbs[0].ctx, `ALTER ROLE `+LedgerOwner+` INHERIT`); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		errs := make(chan error, n)
+		var wg sync.WaitGroup
+		for _, d := range dbs {
+			wg.Add(1)
+			go func(d sealed) {
+				defer wg.Done()
+				<-start
+				errs <- SealLedgers(d.ctx, d.admin, d.appRole)
+			}(d)
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: concurrent SealLedgers: %v", round, err)
+			}
+		}
+		var inherit bool
+		if err := dbs[0].admin.QueryRowContext(dbs[0].ctx, `SELECT rolinherit FROM pg_roles WHERE rolname = $1`, LedgerOwner).Scan(&inherit); err != nil {
+			t.Fatal(err)
+		}
+		if inherit {
+			t.Fatalf("round %d: %s still has INHERIT after the seals", round, LedgerOwner)
+		}
+		for _, d := range dbs {
+			if err := VerifySealed(d.ctx, d.appDB); err != nil {
+				t.Fatalf("round %d: VerifySealed: %v", round, err)
+			}
+			assertAppCannotMutateLedgers(t, d.ctx, d.appDB, d.appRole)
+		}
+	}
 }
