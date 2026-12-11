@@ -224,6 +224,12 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 	st, err := u.runMigration(ctx, opID, release.Image, current)
 	ran = st.Known && st.Ran
 	applied := st.Applied
+	if ran {
+		// Journal the committed versions now, so a supervisor that stops before the
+		// update settles still knows what to undo. Each later step replaces the
+		// reason, or drops the hold once the rollback ran or the update completed.
+		u.holdRollbackFor(opID, backupID, ran, applied, release.Image, "interrupted", false)
+	}
 	if st.CleanupPending || errors.Is(err, ErrMigrationUnknown) {
 		_ = u.note(opID, func(rec *updateIntent) {
 			rec.Status = "running"
@@ -324,6 +330,11 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 	if err := u.note(opID, func(rec *updateIntent) {
 		rec.Status = "running"
 		rec.Phase = "switch_intended"
+		// From here Caddy may send requests to the new core, so a supervisor that
+		// stops now must not undo its changes by itself.
+		if rec.RollbackPending {
+			rec.RollbackMayHaveServed = true
+		}
 		rec.SwitchTo = upstream
 		rec.NextID = next.ID
 		rec.NextName = next.Name
@@ -362,6 +373,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			// they stay and the admin decides.
 			if served {
 				rolled := u.leaveForAdmin(ctx, backupID, release.Image)
+				u.dropHold(opID)
 				u.record("update", map[string]string{
 					"status":   "refused",
 					"reason":   "proxy",
@@ -388,6 +400,10 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		rec.Phase = "completed"
 		rec.Cleanup = ""
 		rec.Finished = u.now().UTC()
+		rec.RollbackPending = false
+		rec.RollbackStarted = false
+		rec.RollbackMayHaveServed = false
+		rec.RollbackApplied = nil
 	})
 	u.record("update", map[string]string{
 		"status":   "applied",
@@ -434,6 +450,7 @@ func (u *Updater) abort(ctx context.Context, opID, backupID string, migrated boo
 		u.notify(cleanCtx, "Update needs attention: stopped core container not removed", body)
 	} else if migrated {
 		out = u.rollback(context.WithoutCancel(ctx), opID, backupID, image, reason, applied, true)
+		u.dropHold(opID)
 	}
 	u.record("update", map[string]string{
 		"status":   "refused",
@@ -465,6 +482,17 @@ func (u *Updater) holdRollbackFor(opID, backupID string, migrated bool, applied 
 		rec.RollbackImage = image
 		rec.RollbackMayHaveServed = served
 		rec.BackupID = backupID
+	})
+}
+
+// dropHold clears the journaled rollback once it ran here, so Recover doesn't
+// run it again.
+func (u *Updater) dropHold(opID string) {
+	_ = u.note(opID, func(rec *updateIntent) {
+		rec.RollbackPending = false
+		rec.RollbackStarted = false
+		rec.RollbackMayHaveServed = false
+		rec.RollbackApplied = nil
 	})
 }
 
@@ -503,6 +531,8 @@ func stopCause(reason string) string {
 		return "the new version's core started but failed its health check"
 	case "proxy":
 		return "the web server kept sending requests to the current version"
+	case "interrupted":
+		return "the supervisor stopped before the update finished"
 	default:
 		return "a step of the update failed"
 	}
@@ -517,7 +547,8 @@ func stopCause(reason string) string {
 // Either way it emails the admin what failed and what was put back. A rollback held
 // until the new core was gone (restore false) may run long after the backup was taken,
 // so when its undo fails it leaves the changes in place and emails the admin which
-// backup to restore instead of restoring it: that is the admin's call.
+// backup to restore instead of restoring it: that is the admin's call. So does an
+// undo whose outcome isn't known, since a restore must never load under it.
 func (u *Updater) rollback(ctx context.Context, opID, backupID, image, reason string, applied []int, restore bool) rollbackOutcome {
 	cause := "Togavsu stopped the update to " + image + " because " + stopCause(reason) + "."
 	var revertErr error
@@ -532,6 +563,19 @@ func (u *Updater) rollback(ctx context.Context, opID, backupID, image, reason st
 			u.notify(ctx, "Update undone: database changes reversed", cause+" It undid the update's database changes. Every record staff saved is still there, including anything saved during the update. The current version kept running the whole time, so nothing else needs doing.")
 			return rollbackOutcome{Mode: "migrations_reversed"}
 		}
+	}
+	if errors.Is(revertErr, ErrMigrationUnknown) {
+		// The undo may still be running, or may have committed part of its work.
+		// Loading a backup under it could leave the database matching neither
+		// version, so going back is left to the admin.
+		body := cause + " Togavsu couldn't tell whether undoing the update's database changes finished (" + Scrub(revertErr.Error()) + "), so it didn't restore a backup on its own. The current version is running."
+		if backupID != "" {
+			body += " To go back, restore backup " + backupID + ", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them."
+		} else {
+			body += " To go back, restore the last backup from before the update in Backups. Togavsu is down while it loads, and changes made since that backup are lost."
+		}
+		u.notify(ctx, "Update stopped: undo outcome unknown", body)
+		return rollbackOutcome{Mode: "preserved_writes"}
 	}
 	if !restore && backupID != "" {
 		u.notify(ctx, "Update stopped: database changes not undone", cause+" It couldn't undo the update's database changes ("+Scrub(revertErr.Error())+"), so those changes are still in the database. The current version is running. Togavsu didn't restore the pre-update backup on its own, because staff may have saved work since it was taken. To go back, restore backup "+backupID+", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them.")

@@ -171,6 +171,34 @@ func TestMigrateDownCommand(t *testing.T) {
 		t.Fatalf("migrate after clearing the way: exit %d stdout %q stderr %q", code, out, errs)
 	}
 	sealed("migrate again")
+
+	// Undoing the migrations from the one that created an append-only table (2300, the
+	// trust reconciliation sign-offs) to the newest drops that table. That is a good
+	// undo: it exits 0, and every append-only table still there stays sealed.
+	const signoffs = 2300
+	var tail []string
+	for _, v := range all {
+		if v >= signoffs {
+			tail = append(tail, strconv.Itoa(v))
+		}
+	}
+	if len(tail) == 0 || tail[0] != strconv.Itoa(signoffs) {
+		t.Fatalf("migration %d is not among %v", signoffs, all)
+	}
+	list := strings.Join(tail, ",")
+	if code, out, errs := down(list); code != 0 || outValue(out, "reverted") == "" {
+		t.Fatalf("migrate-down %s: exit %d stdout %q stderr %q", list, code, out, errs)
+	}
+	if slices.Contains(coreObjects(t, admin), "table:trust_reconciliation_signoffs") {
+		t.Fatal("migrate-down left trust_reconciliation_signoffs")
+	}
+	if err := db.VerifySealedPresent(ctx, appDB); err != nil {
+		t.Fatalf("after migrate-down %s: %v", list, err)
+	}
+	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != list {
+		t.Fatalf("migrate after undoing %s: exit %d stdout %q stderr %q", list, code, out, errs)
+	}
+	sealed("migrate after undoing the sign-offs")
 	if code, out, _ := migrateNow(); code != 0 || outValue(out, "migrated") != "false" || outValue(out, "applied") != "" {
 		t.Fatalf("migrate with nothing pending: exit %d stdout %q", code, out)
 	}

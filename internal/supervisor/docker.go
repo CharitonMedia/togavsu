@@ -807,6 +807,14 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 	if err != nil {
 		return st, errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, err), cerr)
 	}
+	// core migrate prints migrated= once its database work is over, also when it
+	// fails. Without that line the process stopped partway (it was killed, or the
+	// container died), and some migrations may have committed: the outcome is
+	// unknown. Exit 2 is the exception: the image refused to start before touching
+	// the database (missing admin URL or bad configuration).
+	if !strings.Contains(logs, "migrated=") && waited.StatusCode != 2 {
+		return st, errors.Join(fmt.Errorf("%w: migrate exited %d without reporting its migrations", ErrMigrationUnknown, waited.StatusCode), cerr)
+	}
 	st.Known = true
 	st.Ran = strings.Contains(logs, "migrated=true")
 	st.Applied = appliedVersions(logs)
@@ -908,6 +916,10 @@ func (m DockerMigrator) createOrFind(ctx context.Context, image, name string, cm
 		"Cmd":   cmd,
 		"Env":   env,
 		"Tty":   true,
+		// The core image carries togavsu.role=core. A one-shot keeps that label
+		// unless it's replaced, and a restore stops and restarts every container
+		// with it, which could run a leftover migrate or migrate-down again.
+		"Labels": map[string]string{"togavsu.role": "migrate"},
 		"HostConfig": map[string]any{
 			"NetworkMode": m.Docker.Network,
 			"Binds":       MigrateBinds(m.Docker.Volumes),

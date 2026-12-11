@@ -170,6 +170,34 @@ func TestNotReversibleMigrationRestoresBackup(t *testing.T) {
 	}
 }
 
+// When Togavsu can't tell whether the undo finished, it may still be running or
+// have done part of its work. A backup loaded under it could leave the database
+// matching neither version, so nothing is restored and the admin is told which
+// backup to restore.
+func TestUnknownUndoOutcomeDoesNotRestore(t *testing.T) {
+	for name, revErr := range map[string]error{
+		"undo outcome unknown":                 fmt.Errorf("%w: migrate-down exited 137 without reporting", ErrMigrationUnknown),
+		"undo outcome unknown, container left": errors.Join(fmt.Errorf("%w: lost", ErrMigrationUnknown), fmt.Errorf("%w: remove failed", ErrRevertCleanup)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var order []string
+			rev := &scriptReverter{order: &order, err: revErr}
+			up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+			got, err := up.Apply(context.Background(), true)
+			if !errors.Is(err, ErrHealth) || got.Rollback != "preserved_writes" || got.Restored {
+				t.Fatalf("result %+v %v", got, err)
+			}
+			if !(stepIndex(order, "revert:") >= 0) || containsStep(order, "restore") {
+				t.Fatalf("order %v", order)
+			}
+			notes := mailed(t, up)
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: undo outcome unknown") || !strings.Contains(notes[0], "restore backup "+got.BackupID) {
+				t.Fatalf("notes %q", notes)
+			}
+		})
+	}
+}
+
 // With atomic migrations a failed migration leaves nothing to undo: no revert,
 // no restore, one email that says the database is unchanged.
 func TestFailedMigrationLeavesDatabaseUnchanged(t *testing.T) {
@@ -237,7 +265,7 @@ func TestPreviousCoreServingAfterPossibleTrafficLeavesChanges(t *testing.T) {
 	if err == nil || got.Reason != "proxy" || got.Rollback != "preserved_writes" || got.Restored {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if containsStep(order, "revert:") || containsStep(order, "restore") {
+	if (stepIndex(order, "revert:") >= 0) || containsStep(order, "restore") {
 		t.Fatalf("order %v", order)
 	}
 	notes := mailed(t, up)
@@ -524,7 +552,7 @@ func TestRollbackWaitsForTheNewCoreToBeGone(t *testing.T) {
 	if !errors.Is(err, ErrHealth) || !strings.Contains(err.Error(), "still present") {
 		t.Fatalf("got %v", err)
 	}
-	if got.Rollback != "cleanup_unreconciled" || containsStep(order, "revert:") || containsStep(order, "restore") {
+	if got.Rollback != "cleanup_unreconciled" || (stepIndex(order, "revert:") >= 0) || containsStep(order, "restore") {
 		t.Fatalf("result %+v order %v", got, order)
 	}
 	rec, ok, err := up.Journal.Latest(got.BackupID)
@@ -562,7 +590,7 @@ func TestUnreconciledProxyLeavesChangesOnceThePreviousCoreServes(t *testing.T) {
 	up, _ := rollbackUpdater(t, &order, nil, rev)
 	up.Proxy = errProxy{ErrProxyUnreconciled}
 	got, err := up.Apply(context.Background(), true)
-	if !errors.Is(err, ErrProxyUnreconciled) || containsStep(order, "revert:") {
+	if !errors.Is(err, ErrProxyUnreconciled) || (stepIndex(order, "revert:") >= 0) {
 		t.Fatalf("got %+v %v order %v", got, err, order)
 	}
 	rec, ok, err := up.Journal.Latest(got.BackupID)
@@ -579,7 +607,7 @@ func TestUnreconciledProxyLeavesChangesOnceThePreviousCoreServes(t *testing.T) {
 	if err := up.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if stepIndex(order, "remove:new-") < 0 || containsStep(order, "revert:") || containsStep(order, "restore") {
+	if stepIndex(order, "remove:new-") < 0 || (stepIndex(order, "revert:") >= 0) || containsStep(order, "restore") {
 		t.Fatalf("order %v", order)
 	}
 	after, _, _ := up.Journal.Latest(got.BackupID)
@@ -601,7 +629,7 @@ func TestUnknownRouteKeepsTheChangesWhenTheNewCoreServes(t *testing.T) {
 	proxy := &blindAfterSwitch{scriptProxy: up.Proxy.(*scriptProxy), blind: true}
 	up.Proxy = proxy
 	got, err := up.Apply(context.Background(), true)
-	if err == nil || got.Rollback != "proxy_unknown" || containsStep(order, "revert:") {
+	if err == nil || got.Rollback != "proxy_unknown" || (stepIndex(order, "revert:") >= 0) {
 		t.Fatalf("got %+v %v order %v", got, err, order)
 	}
 	rec, ok, err := up.Journal.Latest(got.BackupID)
@@ -613,7 +641,7 @@ func TestUnknownRouteKeepsTheChangesWhenTheNewCoreServes(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, _, _ := up.Journal.Latest(got.BackupID)
-	if containsStep(order, "revert:") || after.RollbackPending || after.Status != "completed" || !after.terminal() {
+	if (stepIndex(order, "revert:") >= 0) || after.RollbackPending || after.Status != "completed" || !after.terminal() {
 		t.Fatalf("journal %+v order %v", after, order)
 	}
 }
@@ -646,7 +674,7 @@ func TestStuckMigrateContainerUndoesOnceItIsGone(t *testing.T) {
 	up, _ := rollbackUpdater(t, &order, nil, rev)
 	up.Migrator = versionMigrator{order: &order, applied: []int{3000, 3001}, stuck: true, err: errors.New("container still present")}
 	got, err := up.Apply(context.Background(), true)
-	if err == nil || got.Rollback != "cleanup_unreconciled" || !got.MigrationRan || containsStep(order, "revert:") || stepIndex(order, "start:") >= 0 {
+	if err == nil || got.Rollback != "cleanup_unreconciled" || !got.MigrationRan || (stepIndex(order, "revert:") >= 0) || stepIndex(order, "start:") >= 0 {
 		t.Fatalf("got %+v %v order %v", got, err, order)
 	}
 	rec, ok, err := up.Journal.Latest(got.BackupID)
@@ -702,7 +730,7 @@ func TestInterruptedHeldRollbackIsNotRunAgain(t *testing.T) {
 			if err := up.Recover(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			if containsStep(order, "revert:") || containsStep(order, "restore") {
+			if (stepIndex(order, "revert:") >= 0) || containsStep(order, "restore") {
 				t.Fatalf("rollback ran again: %v", order)
 			}
 			got, _, _ := up.Journal.Latest("op1")
@@ -795,11 +823,190 @@ func TestUnknownMigrateOutcomeNamesTheBackup(t *testing.T) {
 	if err := up.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if containsStep(order, "revert:") || restored {
+	if (stepIndex(order, "revert:") >= 0) || restored {
 		t.Fatalf("unknown outcome was undone or restored: order %v restored %v", order, restored)
 	}
 	after, _, _ := up.Journal.Latest(got.BackupID)
 	if after.RollbackPending || !after.terminal() {
 		t.Fatalf("journal %+v", after)
+	}
+}
+
+// fakeMigrateDocker serves the Docker calls of one migrate or migrate-down one-shot
+// named id that exits with code and prints logs. It records the labels it was made with.
+func fakeMigrateDocker(t *testing.T, id string, code int, logs string, labels *map[string]string) *httptest.Server {
+	t.Helper()
+	var mu sync.Mutex
+	gone := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1.44/images/create", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("{\"status\":\"Status: downloaded\"}\n"))
+	})
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Labels map[string]string `json:"Labels"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		*labels = body.Labels
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]string{"Id": id})
+	})
+	mux.HandleFunc("/v1.44/containers/"+id+"/start", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/v1.44/containers/"+id+"/stop", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotModified) })
+	mux.HandleFunc("/v1.44/containers/"+id+"/wait", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]int{"StatusCode": code})
+	})
+	mux.HandleFunc("/v1.44/containers/"+id+"/logs", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(logs)) })
+	mux.HandleFunc("/v1.44/containers/"+id+"/json", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if gone {
+			http.Error(w, "no such container", http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"Id":"` + id + `","State":{"Status":"exited","Running":false},"Config":{"Tty":true}}`))
+	})
+	mux.HandleFunc("/v1.44/containers/"+id, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gone = true
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	return httptest.NewServer(mux)
+}
+
+// core migrate prints migrated= once its database work is over. A run that ends
+// without that line (killed partway, say) may have committed some migrations, so its
+// outcome is unknown; exit 2 is the image refusing to start before touching the
+// database. Both one-shots are labelled as migrate jobs, not cores, so a restore
+// never restarts them.
+func TestMigrateWithoutItsReportIsUnknown(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		code    int
+		logs    string
+		unknown bool
+		ran     bool
+	}{
+		{"killed partway", 137, "applying 2300\n", true, false},
+		{"exit 1 with no report", 1, "", true, false},
+		{"exit 0 with no report", 0, "", true, false},
+		{"refused to start", 2, "core entrypoint: migrate needs the admin url\n", false, false},
+		{"failed after one went in", 1, "migrated=true\napplied=2300\n", false, true},
+		{"nothing to do", 0, "migrated=false\n", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var labels map[string]string
+			srv := fakeMigrateDocker(t, "mig", tc.code, tc.logs, &labels)
+			defer srv.Close()
+			m := DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, LogDir: t.TempDir()}}
+			st, err := m.RunMigration(context.Background(), testReleaseImage, "togavsu-migrate-x", func(string, string) error { return nil })
+			if errors.Is(err, ErrMigrationUnknown) != tc.unknown || st.Known == tc.unknown || st.Ran != tc.ran {
+				t.Fatalf("status %+v err %v", st, err)
+			}
+			if labels["togavsu.role"] != "migrate" {
+				t.Fatalf("labels %v", labels)
+			}
+		})
+	}
+	var labels map[string]string
+	srv := fakeMigrateDocker(t, "rev", 0, "reverted=2300\n", &labels)
+	defer srv.Close()
+	m := DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, LogDir: t.TempDir()}}
+	if err := m.Revert(context.Background(), testReleaseImage, "togavsu-migrate-undo", []int{2300}); err != nil || labels["togavsu.role"] != "migrate" {
+		t.Fatalf("revert %v labels %v", err, labels)
+	}
+}
+
+type panicProxy struct{}
+
+func (panicProxy) ActiveUpstream(context.Context) (string, error) { return "core:8080", nil }
+func (panicProxy) Switch(context.Context, string) error           { panic("supervisor stopped") }
+
+// The list of database changes goes in the journal as soon as core migrate reports
+// them, so a supervisor that stops partway still knows what to undo. Recover undoes
+// them when the new core never took requests. Once the switch to the new core may
+// have reached Caddy, staff may have saved work, so the changes stay and the admin
+// is told which backup to restore.
+func TestStoppedSupervisorStillKnowsTheChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		crash  func(up *Updater, rt *scriptRuntime)
+		served bool
+	}{
+		{"before the new core starts", func(_ *Updater, rt *scriptRuntime) {
+			rt.afterStart = func() { panic("supervisor stopped") }
+		}, false},
+		{"after the switch was sent", func(up *Updater, _ *scriptRuntime) { up.Proxy = panicProxy{} }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var order []string
+			rev := &scriptReverter{order: &order}
+			up, rt := rollbackUpdater(t, &order, nil, rev)
+			tc.crash(up, rt)
+			func() {
+				defer func() {
+					if recover() == nil {
+						t.Fatal("update didn't stop partway")
+					}
+				}()
+				_, _ = up.Apply(context.Background(), true)
+			}()
+			pending, err := up.Journal.Incomplete()
+			if err != nil || len(pending) != 1 {
+				t.Fatalf("journal %+v %v", pending, err)
+			}
+			rec := pending[0]
+			if !rec.RollbackPending || !slices.Equal(rec.RollbackApplied, []int{3000, 3001}) || rec.RollbackMayHaveServed != tc.served {
+				t.Fatalf("journal %+v", rec)
+			}
+			up.Proxy = errProxy{}
+			if err := up.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			after, _, _ := up.Journal.Latest(rec.ID)
+			if after.RollbackPending || !after.terminal() || after.Status != "failed" {
+				t.Fatalf("journal %+v", after)
+			}
+			notes := mailed(t, up)
+			if tc.served {
+				if stepIndex(order, "revert:") >= 0 || containsStep(order, "restore") {
+					t.Fatalf("changes undone after the switch: %v", order)
+				}
+				if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database changes left for you") || !strings.Contains(notes[0], "restore backup "+rec.BackupID) {
+					t.Fatalf("notes %q", notes)
+				}
+				return
+			}
+			if !slices.Equal(rev.versions, []int{3000, 3001}) || containsStep(order, "restore") {
+				t.Fatalf("order %v reverted %v", order, rev.versions)
+			}
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: database changes reversed") || !strings.Contains(notes[0], "the supervisor stopped before the update finished") {
+				t.Fatalf("notes %q", notes)
+			}
+		})
+	}
+}
+
+// A rollback that runs during the update itself is dropped from the journal once
+// it's done, so Recover doesn't treat it as interrupted or run it again.
+func TestDirectRollbackClearsTheHold(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+	got, err := up.Apply(context.Background(), true)
+	if !errors.Is(err, ErrHealth) || got.Rollback != "migrations_reversed" {
+		t.Fatalf("got %+v %v", got, err)
+	}
+	rec, _, _ := up.Journal.Latest(got.BackupID)
+	if rec.RollbackPending || rec.RollbackStarted || !rec.terminal() {
+		t.Fatalf("journal %+v", rec)
+	}
+	if err := up.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(mailed(t, up)) != 1 {
+		t.Fatalf("notes %q", mailed(t, up))
 	}
 }

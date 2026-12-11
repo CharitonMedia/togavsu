@@ -254,7 +254,9 @@ func RevertSealed(ctx context.Context, dsn, adminDSN string, versions []int) err
 		if errors.Is(rerr, db.ErrNotSuperuser) || errors.Is(rerr, db.ErrNotReversible) {
 			return rerr
 		}
-		return resealAndVerify(ctx, admin, plain, app, rerr, "migrate-down")
+		// The undo may have dropped an append-only table its migration created, so
+		// only the ones still there are checked.
+		return resealAndVerifyWith(ctx, admin, plain, app, rerr, "migrate-down", db.VerifySealedPresent)
 	})
 }
 
@@ -298,13 +300,19 @@ func withSealedAdmin(ctx context.Context, dsn, adminDSN string, run func(admin, 
 // resealAndVerify runs the seal again after a migrate or revert, whatever its outcome
 // (runErr), and checks it from the application role's own connection when it worked.
 func resealAndVerify(ctx context.Context, admin, plain *sql.DB, app string, runErr error, what string) error {
+	return resealAndVerifyWith(ctx, admin, plain, app, runErr, what, db.VerifySealed)
+}
+
+func resealAndVerifyWith(ctx context.Context, admin, plain *sql.DB, app string, runErr error, what string, verify func(context.Context, interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) error) error {
 	if serr := db.SealLedgers(ctx, admin, app); serr != nil {
 		return errors.Join(runErr, fmt.Errorf("core: seal ledgers: %w", serr))
 	}
 	if runErr != nil {
 		return runErr
 	}
-	if verr := db.VerifySealed(ctx, plain); verr != nil {
+	if verr := verify(ctx, plain); verr != nil {
 		return fmt.Errorf("core: after %s: %w", what, verr)
 	}
 	return nil

@@ -195,6 +195,21 @@ var ErrUnsealed = errors.New("db: the append-only tables are not sealed")
 func VerifySealed(ctx context.Context, app interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) error {
+	return verifySealed(ctx, app, false)
+}
+
+// VerifySealedPresent is VerifySealed for the schema "core migrate-down" leaves: an
+// undo can drop an append-only table its migration created, so a missing one is not
+// a problem. Every one that is there must be sealed.
+func VerifySealedPresent(ctx context.Context, app interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) error {
+	return verifySealed(ctx, app, true)
+}
+
+func verifySealed(ctx context.Context, app interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, allowMissing bool) error {
 	var problems []string
 	var exists bool
 	if err := app.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, LedgerOwner).Scan(&exists); err != nil {
@@ -227,7 +242,9 @@ func VerifySealed(ctx context.Context, app interface {
 			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 			WHERE n.nspname = 'core' AND c.relname = $1 AND c.relkind IN ('r', 'p')`, t).Scan(&owner, &owns, &upd, &del, &trunc)
 		if errors.Is(err, sql.ErrNoRows) {
-			problems = append(problems, "core."+t+" is missing")
+			if !allowMissing {
+				problems = append(problems, "core."+t+" is missing")
+			}
 			continue
 		}
 		if err != nil {
