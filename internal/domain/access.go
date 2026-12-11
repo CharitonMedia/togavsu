@@ -99,6 +99,20 @@ type WallView struct {
 	ClientMatter bool
 }
 
+// PassesWalls reports a principal no matter wall keeps out: a signed-in user who holds
+// the admin role. Patrick ruled on Dec 11, 2026: "An admin can't admin if they are walled
+// out." Walls still hold for every other role, and a module's service principal (no user)
+// stays outside every wall.
+func PassesWalls(p Principal) bool {
+	return !p.UserID.IsZero() && p.HasRole(RoleAdmin)
+}
+
+// Blocks reports whether this wall keeps p out: the matter is walled, p is not on the
+// wall, and p is not an admin.
+func (v WallView) Blocks(p Principal) bool {
+	return v.Walled && !v.Allows && !PassesWalls(p)
+}
+
 // WallReader loads wall membership. Identity implements it.
 type WallReader interface {
 	View(ctx context.Context, p Principal, matterID ID) (WallView, error)
@@ -150,7 +164,7 @@ func Decide(p Principal, in AccessInput) Decision {
 	if p.UserID.IsZero() && !(p.Source == SourceService && p.ModuleID != "") {
 		return Decision{Allow: false, Reason: ReasonUnauthenticated}
 	}
-	if in.MatterID != "" && in.Walled && !in.WallAllows {
+	if in.MatterID != "" && in.Walled && !in.WallAllows && !PassesWalls(p) {
 		return Decision{Allow: false, Reason: ReasonMatterWall}
 	}
 	if !roleAllows(p, in) {

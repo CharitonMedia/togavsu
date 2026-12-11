@@ -2,6 +2,7 @@ package practice
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -61,7 +62,7 @@ func (s *Service) Timeline(ctx context.Context, p domain.Principal, matter domai
 		if clientView && !row.ClientVisible {
 			continue
 		}
-		if !s.fileEventAllows(ctx, p, row) {
+		if !s.fileEventAllows(ctx, p, row) || !s.moneyEventAllows(ctx, p, row) {
 			continue
 		}
 		out = append(out, s.timelineRow(ctx, row))
@@ -187,14 +188,27 @@ func (s *Service) timelineRow(ctx context.Context, row domain.Event) TimelineEnt
 	}
 }
 
-// SetPaymentReadable connects feed visibility to billing's current payment policy.
+// SetPaymentReadable connects timeline and feed visibility to the financial event policy.
 func (s *Service) SetPaymentReadable(check func(context.Context, domain.Principal, domain.Event) bool) {
 	s.paymentReadable = check
 }
 
+// moneyEventAllows applies the shared payment and trust scope floor to event reads.
+// Keep module webhook classification separate: CORE-41's approved notice subscriptions
+// do not authorize arbitrary reads of financial history.
+func (s *Service) moneyEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
+	if !row.PaymentEvent() && row.RecordType != "payment_plan" && row.RecordType != "payment_plan_occurrence" && row.RecordType != "trust" && !strings.HasPrefix(row.RecordType, "trust_") && !strings.HasPrefix(row.Action, "trust.") {
+		return true
+	}
+	if s.paymentReadable == nil {
+		return false
+	}
+	return s.paymentReadable(ctx, p, row)
+}
+
 // feedAllows hides unreadable payments, walled matters, contacts and attorney-only files.
 func (s *Service) feedAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
-	if row.PaymentEvent() && (s.paymentReadable == nil || !s.paymentReadable(ctx, p, row)) {
+	if !s.moneyEventAllows(ctx, p, row) {
 		return false
 	}
 	if !s.fileEventAllows(ctx, p, row) {

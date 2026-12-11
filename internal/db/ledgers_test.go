@@ -5,8 +5,11 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -32,13 +35,25 @@ func TestWrapLedgerMigration(t *testing.T) {
 		t.Fatalf("handoff should name only audit_log:\n%s", got)
 	}
 	// Every role switch ends back on the application role, so goose's version row is
-	// written as it, and the Down section is untouched.
-	if !strings.HasSuffix(got, "-- +goose Down\nALTER TABLE audit_log DROP COLUMN x;\n") {
-		t.Fatalf("down section changed:\n%s", got)
-	}
-	upPart := got[:down]
+	// written and removed as it. A Down section that does something gets the same
+	// handoff, so undoing the migration can change the ledger too.
+	upPart, downPart := got[:down], got[down:]
 	if strings.LastIndex(upPart, `SET ROLE "togavsu_app"`) < strings.LastIndex(upPart, "RESET ROLE") {
 		t.Fatalf("the Up section does not end as the application role:\n%s", upPart)
+	}
+	dUnseal := strings.Index(downPart, "$unseal$")
+	dStmt := strings.Index(downPart, "DROP COLUMN x")
+	dSeal := strings.Index(downPart, "OWNER TO "+LedgerOwner)
+	if !(dUnseal > 0 && dUnseal < dStmt && dStmt < dSeal) {
+		t.Fatalf("down section order unseal=%d stmt=%d seal=%d:\n%s", dUnseal, dStmt, dSeal, downPart)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(downPart), `SET ROLE "togavsu_app";`) {
+		t.Fatalf("the Down section does not end as the application role:\n%s", downPart)
+	}
+	// A placeholder Down section is left as it is.
+	placeholder := "-- +goose Up\nALTER TABLE audit_log ADD COLUMN y TEXT;\n-- +goose Down\nSELECT 1;\n"
+	if got := wrapLedgerMigration(placeholder, "togavsu_app"); !strings.HasSuffix(got, "-- +goose Down\nSELECT 1;\n") {
+		t.Fatalf("placeholder down section changed:\n%s", got)
 	}
 	// A migration with no annotation is wrapped in the Up section goose adds.
 	bare := wrapLedgerMigration("INSERT INTO events (id) VALUES ('x');", "togavsu_app")
@@ -52,9 +67,15 @@ func TestWrapLedgerMigration(t *testing.T) {
 // superuser connection plus an application-role pool.
 func sealedApp(t *testing.T) (ctx context.Context, admin, appDB *sql.DB, appRole string) {
 	t.Helper()
+	return sealedAppKey(t, t.Name())
+}
+
+// sealedAppKey is sealedApp for a database and application role named from key.
+func sealedAppKey(t *testing.T, key string) (ctx context.Context, admin, appDB *sql.DB, appRole string) {
+	t.Helper()
 	ctx = context.Background()
-	admin = openPostgres(t, "")
-	sum := sha256.Sum256([]byte(t.Name()))
+	admin = openPostgresKey(t, key, "")
+	sum := sha256.Sum256([]byte(key))
 	appRole = "seal_app_" + hex.EncodeToString(sum[:4])
 	depTag := hex.EncodeToString(sum[4:8])
 	const password = "synthetic-seal-app-password"
@@ -230,6 +251,123 @@ func TestApplySealedAfterDependentReferences(t *testing.T) {
 	}
 	if owner != LedgerOwner {
 		t.Fatalf("trust_ledger owner after ApplySealed: %q", owner)
+	}
+	assertAppCannotMutateLedgers(t, ctx, appDB, appRole)
+}
+
+// TestPostgresSealLedgersConcurrentAcrossDatabases: the ledger owner and the writer roles are
+// shared by every database on the server, so cores migrating separate databases on one
+// cluster seal at the same moment. Each round runs the real seal on every database at once;
+// all must succeed and leave the append-only grants in place. The test never changes the
+// shared roles itself, since other test packages seal against them at the same time; the
+// race to fix an owner with a wrong attribute runs on roles of its own in
+// internal/ledgerseal (TestPostgresScriptConcurrentFromFreshRoles).
+func TestPostgresSealLedgersConcurrentAcrossDatabases(t *testing.T) {
+	type sealed struct {
+		ctx     context.Context
+		admin   *sql.DB
+		appDB   *sql.DB
+		appRole string
+	}
+	const n = 4
+	dbs := make([]sealed, n)
+	for i := range dbs {
+		ctx, admin, appDB, appRole := sealedAppKey(t, fmt.Sprintf("%s/%d", t.Name(), i))
+		dbs[i] = sealed{ctx, admin, appDB, appRole}
+	}
+	for round := 0; round < 5; round++ {
+		start := make(chan struct{})
+		errs := make(chan error, n)
+		var wg sync.WaitGroup
+		for _, d := range dbs {
+			wg.Add(1)
+			go func(d sealed) {
+				defer wg.Done()
+				<-start
+				errs <- SealLedgers(d.ctx, d.admin, d.appRole)
+			}(d)
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: concurrent SealLedgers: %v", round, err)
+			}
+		}
+		var inherit bool
+		if err := dbs[0].admin.QueryRowContext(dbs[0].ctx, `SELECT rolinherit FROM pg_roles WHERE rolname = $1`, LedgerOwner).Scan(&inherit); err != nil {
+			t.Fatal(err)
+		}
+		if inherit {
+			t.Fatalf("round %d: %s still has INHERIT after the seals", round, LedgerOwner)
+		}
+		for _, d := range dbs {
+			if err := VerifySealed(d.ctx, d.appDB); err != nil {
+				t.Fatalf("round %d: VerifySealed: %v", round, err)
+			}
+			assertAppCannotMutateLedgers(t, d.ctx, d.appDB, d.appRole)
+		}
+	}
+}
+
+// TestRevertSealedHandsLedgerBack: a migration whose SQL names trust_ledger is undone
+// through RevertSealed with the same handoff ApplySealed uses. The down section runs as
+// the application role, the table is sealed again to the ledger owner, VerifySealed
+// passes, and a migration with no down section is refused with nothing changed.
+func TestRevertSealedHandsLedgerBack(t *testing.T) {
+	ctx, admin, appDB, appRole := sealedApp(t)
+	spec := ApplySpec{Owner: "seal-revert", Schema: "core", Dialect: "postgres", Migrations: []Migration{
+		{Version: 1, Name: "revert_trust_probe", SQL: "-- +goose Up\nALTER TABLE trust_ledger ADD COLUMN revert_probe TEXT;\n\n-- +goose Down\nALTER TABLE trust_ledger DROP COLUMN revert_probe;\n"},
+		{Version: 2, Name: "revert_trust_oneway", SQL: "-- +goose Up\nALTER TABLE trust_ledger ADD COLUMN revert_oneway TEXT;\n"},
+	}}
+	applied, err := ApplySealedVersions(ctx, admin, appRole, spec)
+	if err != nil || len(applied) != 2 || applied[0] != 1 || applied[1] != 2 {
+		t.Fatalf("ApplySealedVersions: %v %v", applied, err)
+	}
+	if err := SealLedgers(ctx, admin, appRole); err != nil {
+		t.Fatal(err)
+	}
+	column := func(name string) bool {
+		var n int
+		if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = 'core' AND table_name = 'trust_ledger' AND column_name = $1`, name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	owner := func() string {
+		var o string
+		if err := admin.QueryRowContext(ctx, `SELECT tableowner FROM pg_tables WHERE schemaname = 'core' AND tablename = 'trust_ledger'`).Scan(&o); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+
+	// Failure path: version 2 has no down section, so undoing 1 and 2 changes nothing.
+	if err := RevertSealed(ctx, admin, appRole, spec, []int{1, 2}); !errors.Is(err, ErrNotReversible) {
+		t.Fatalf("RevertSealed with a one-way migration: %v", err)
+	}
+	if !column("revert_probe") || !column("revert_oneway") || owner() != LedgerOwner {
+		t.Fatalf("refused revert changed the ledger: probe=%v oneway=%v owner=%q", column("revert_probe"), column("revert_oneway"), owner())
+	}
+	if err := VerifySealed(ctx, appDB); err != nil {
+		t.Fatalf("VerifySealed after a refused revert: %v", err)
+	}
+
+	if err := RevertSealed(ctx, admin, appRole, spec, []int{1}); err != nil {
+		t.Fatalf("RevertSealed: %v", err)
+	}
+	if column("revert_probe") || !column("revert_oneway") {
+		t.Fatalf("after revert: probe=%v oneway=%v", column("revert_probe"), column("revert_oneway"))
+	}
+	if got := owner(); got != LedgerOwner {
+		t.Fatalf("trust_ledger owner after RevertSealed: %q", got)
+	}
+	if err := SealLedgers(ctx, admin, appRole); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifySealed(ctx, appDB); err != nil {
+		t.Fatalf("VerifySealed after RevertSealed: %v", err)
 	}
 	assertAppCannotMutateLedgers(t, ctx, appDB, appRole)
 }

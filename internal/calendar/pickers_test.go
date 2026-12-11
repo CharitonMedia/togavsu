@@ -64,8 +64,8 @@ func TestAvailableDatesMatterPicker(t *testing.T) {
 	if err != nil || len(hits) != 1 || hits[0].ID != open.ID || !strings.Contains(hits[0].Label, "Smith v. Jones") {
 		t.Fatalf("staff hits: %v %+v", err, hits)
 	}
-	// The admin is not on the wall either.
-	if hits, _ := f.svc.SearchMatters(f.ctx, f.admin, "smith"); len(hits) != 1 {
+	// The admin is not on the wall, and no wall keeps out a signed-in admin.
+	if hits, _ := f.svc.SearchMatters(f.ctx, f.admin, "smith"); len(hits) != 2 {
 		t.Fatalf("admin hits: %+v", hits)
 	}
 	// The attorney on the wall sees both.

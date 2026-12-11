@@ -36,7 +36,7 @@ Two-factor reset returns a single-use enrollment token. The old secret stays act
 
 Roles are admin, attorney, staff, accountant, and client. The service layer checks them on every call, HTTP and MCP alike.
 
-A matter wall hides the matter from anyone off the wall, admins included. Walls are checked one matter at a time. For an off-wall caller:
+A matter wall hides the matter from anyone off the wall except an admin. No wall keeps an admin out, on the wall or not ([decision](../decisions/2026-12-11-admins-pass-walls.md)). A module's own token has no user and stays outside every wall. Walls are checked one matter at a time. For an off-wall caller who isn't an admin:
 
 - A direct read returns `not_found`, the same body as a missing row.
 - Lists, search, widgets, reports, notifications, and sidebar badge counts leave the matter out. Badge counts drop it before counting. Module event delivery is under [Events](#events).
@@ -44,7 +44,7 @@ A matter wall hides the matter from anyone off the wall, admins included. Walls 
 - A write that names the matter returns `not_found` before anything happens. That includes an AI call (no provider call, no log row) and a matter-scoped storage move (no bytes copied).
 - A conflict record with no matter isn't walled and stays visible.
 
-Replacing a wall's membership runs the same check first. An off-wall admin, or a module acting for one, can't clear the wall or add themselves; the wall stays as it was and no event goes out. An open matter with no wall can get its first one.
+Replacing a wall's membership is admin-only, and any admin may do it, on the wall or not. An open matter with no wall can get its first one.
 
 `x-togavsu-access.access_inherits` marks the operations that take their access from another record, and names it:
 
@@ -227,7 +227,7 @@ A quarantined version needs confirmation: `confirm=true` on the query for a vers
 
 ### Invoice drafts
 
-A draft takes exactly one selector: `matter_id`, `matter_ids`, or `from_date` with `to_date`. A date range covers only the matters the caller may bill; a walled matter is left out, for admins too. Naming a matter the caller can't see returns `not_found` and drafts nothing. No selector, two selectors, or a reversed range returns `validation`.
+A draft takes exactly one selector: `matter_id`, `matter_ids`, or `from_date` with `to_date`. A date range covers only the matters the caller may bill; a walled matter is left out unless the caller is on its wall or is an admin. Naming a matter the caller can't see returns `not_found` and drafts nothing. No selector, two selectors, or a reversed range returns `validation`.
 
 `updateInvoiceDraft` changes lines, fee-item selection, line descriptions, line amounts, and the adjustment. The invoice must be `draft`.
 
@@ -306,7 +306,7 @@ The core checks scope and walls again when a queued event comes due. If the modu
 
 The body carries `id`, `action`, `record_type`, `record_id`, `matter_id` when there is one, `occurred_at`, and `module`; read the record through the API, where access applies. `trust.flag_raised` adds the balance fields under [Below-zero flag](#below-zero-flag). The OpenAPI document also says an attorney-only conflict record holds a delivery back; the running core makes no such check.
 
-Delivery history, `GET /api/v1/webhook-deliveries`, is admin-only and pages newest first. It leaves out a delivery about a matter the admin is walled from and any core event the module couldn't read now.
+Delivery history, `GET /api/v1/webhook-deliveries`, is admin-only and pages newest first. It leaves out a delivery about a matter the admin can't read (a missing one; no wall keeps an admin out) and any core event the module couldn't read now.
 
 Failed deliveries retry on `api.webhook_attempts` over `api.webhook_window_hours` (8 attempts over 24 hours by default).
 

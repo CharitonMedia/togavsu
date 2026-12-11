@@ -87,11 +87,11 @@ func TestEventsFeedAndAppend(t *testing.T) {
 	if r := x.staff.do("POST", "/api/v1/events", ev(open, "intake.answer_saved", "")); r.code != http.StatusBadRequest {
 		t.Fatalf("an empty summary: %d %s", r.code, r.body)
 	}
-	for who, c := range map[string]*client{"staff": x.staff, "admin": x.admin} {
-		if r := c.do("POST", "/api/v1/events", ev(walled, "intake.answer_saved", "Behind the wall")); r.code != http.StatusNotFound {
-			t.Fatalf("%s wrote to a walled matter it is not on: %d %s", who, r.code, r.body)
-		}
+	if r := x.staff.do("POST", "/api/v1/events", ev(walled, "intake.answer_saved", "Behind the wall")); r.code != http.StatusNotFound {
+		t.Fatalf("staff wrote to a walled matter it is not on: %d %s", r.code, r.body)
 	}
+	// No wall keeps out a signed-in admin.
+	adminRow := x.admin.must(http.StatusCreated, "POST", "/api/v1/events", ev(walled, "intake.answer_saved", "Admin past the wall"))
 	missing, _ := domain.NewID()
 	if r := x.staff.do("POST", "/api/v1/events", ev(string(missing), "intake.answer_saved", "No such matter")); r.code != http.StatusNotFound {
 		t.Fatalf("a missing matter: %d %s", r.code, r.body)
@@ -156,8 +156,8 @@ func TestEventsFeedAndAppend(t *testing.T) {
 	if !staffFeed[str(t, made.json, "id")] || staffFeed[str(t, hidden.json, "id")] || !attyFeed[str(t, hidden.json, "id")] {
 		t.Fatalf("feed walls: staff %v atty %v", staffFeed, attyFeed)
 	}
-	if r := x.admin.must(http.StatusOK, "GET", "/api/v1/events?limit=200", nil); feedIDs(t, r)[str(t, hidden.json, "id")] {
-		t.Fatal("admin saw a walled matter's event")
+	if r := feedIDs(t, x.admin.must(http.StatusOK, "GET", "/api/v1/events?limit=200", nil)); !r[str(t, hidden.json, "id")] || !r[str(t, adminRow.json, "id")] || staffFeed[str(t, adminRow.json, "id")] {
+		t.Fatalf("admin feed should carry the walled matter's events, staff's none: admin %v", r)
 	}
 	if r := x.staff.do("GET", "/api/v1/events?matter_id="+walled, nil); r.code != http.StatusNotFound {
 		t.Fatalf("staff filtered to a walled matter: %d %s", r.code, r.body)

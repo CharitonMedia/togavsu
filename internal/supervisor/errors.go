@@ -19,6 +19,7 @@ var (
 	ErrBusy                     = errors.New("another supervisor operation is running")
 	ErrReleaseIndexUnconfigured = errors.New("release index is not configured")
 	ErrMigratorUnconfigured     = errors.New("migrator is not configured")
+	ErrBackupUnconfigured       = errors.New("pre-update backup is not configured")
 	ErrNoCore                   = errors.New("no core container is running")
 	ErrUnsafePath               = errors.New("archive path is unsafe")
 	ErrBadRequest               = errors.New("bad request")
@@ -29,10 +30,30 @@ var (
 	// ErrRemoteUncertain means the wait for a destination ended while the
 	// remote work may still be running. A blocked filesystem call is not
 	// cancelled; the operation stays tracked until that call returns.
-	ErrRemoteUncertain     = fmt.Errorf("%w: remote operation outcome is uncertain", ErrDestination)
-	ErrPreserveWrites      = errors.New("pre-update snapshot was kept so later commits stay in place")
-	ErrRestoreCleanup      = errors.New("restored database is live and the previous database was not dropped")
-	ErrProxyUnreconciled   = errors.New("caddy kept the new upstream and it could not be rolled back")
+	ErrRemoteUncertain = fmt.Errorf("%w: remote operation outcome is uncertain", ErrDestination)
+	// ErrMigrationNotReversible means a migration the update applied has no down
+	// section, so it can't be undone in place and the pre-update backup is restored.
+	ErrMigrationNotReversible = errors.New("migration has no down section")
+	// ErrRevertCleanup means migrate-down's one-shot container couldn't be removed,
+	// whatever the undo did. On its own it means the undo committed and stands.
+	ErrRevertCleanup = errors.New("migrate-down container not removed")
+	// ErrRevertAfterCommit means migrate-down reported its undo committed and then
+	// exited with an error (the ledger check after it, say). The undo stands.
+	ErrRevertAfterCommit = errors.New("migrate-down failed after its undo committed")
+	// ErrMigrationNotJournaled means core migrate's report couldn't be written to the
+	// update journal. The update stops and undoes the changes while it still has them.
+	ErrMigrationNotJournaled = errors.New("migration result not written to the update journal")
+	// ErrUpdateJournal means the update journal couldn't be written before an undo,
+	// so nothing was undone. The update never falls back to a backup restore on it.
+	ErrUpdateJournal = errors.New("update journal not written")
+	// ErrRevertFailed means migrate-down didn't start or exited with an error, so
+	// nothing was undone.
+	ErrRevertFailed      = errors.New("migrate-down failed")
+	ErrRestoreCleanup    = errors.New("restored database is live and the previous database was not dropped")
+	ErrProxyUnreconciled = errors.New("caddy kept the new upstream and it could not be rolled back")
+	// ErrSwitchNotApplied means Caddy never took the new upstream: the switch was
+	// refused before or by /load, so the new core answered no requests.
+	ErrSwitchNotApplied    = errors.New("caddy did not take the new upstream")
 	ErrCleanupUnreconciled = errors.New("aborted update container was not stopped and removed")
 	ErrMigrationUnknown    = errors.New("migration outcome is unknown")
 	ErrProxyUnknown        = errors.New("caddy upstream is not one managed container")

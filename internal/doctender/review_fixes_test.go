@@ -59,8 +59,8 @@ func leaks(s string) []string {
 }
 
 // Codex P1: a matter-matching suggestion names a matter, so it is shown only to a
-// reviewer who may read that matter, and never goes into mail, summaries or spend for
-// a walled matter.
+// reviewer who may read that matter (an admin always may), and never goes into mail,
+// summaries or spend for anyone walled out of it.
 func TestMatterSuggestionRespectsWalls(t *testing.T) {
 	e := newEnv(t)
 	// The walled matter (2026-0002, client Casey Sample): attorney and staff are on the
@@ -95,8 +95,17 @@ func TestMatterSuggestionRespectsWalls(t *testing.T) {
 		t.Fatalf("attorney on the wall lost the on-matter item: %v", err)
 	}
 
-	// Walled-out reviewers (an admin and an attorney) never learn the walled matter.
-	for _, p := range []domain.Principal{e.admin, e.outsider} {
+	// No wall keeps out a signed-in admin: the admin, off the wall, sees the suggestion
+	// and the on-matter item.
+	if got, err := e.svc.Exception(e.ctx, e.admin, lex[0].ID); err != nil || got.BestAnswer["matter_id"] != string(e.walled) {
+		t.Fatalf("admin off the wall: %v %+v", err, got.BestAnswer)
+	}
+	if _, err := e.svc.Exception(e.ctx, e.admin, oex[0].ID); err != nil {
+		t.Fatalf("admin off the wall lost the on-matter item: %v", err)
+	}
+
+	// A walled-out reviewer (an attorney) never learns the walled matter.
+	for _, p := range []domain.Principal{e.outsider} {
 		items, _, err := e.svc.Exceptions(e.ctx, p, ExceptionQuery{Status: "open"})
 		if err != nil {
 			t.Fatal(err)
@@ -144,21 +153,19 @@ func TestMatterSuggestionRespectsWalls(t *testing.T) {
 		}
 	}
 	// The HTML item page renders the same redacted item.
-	row := (&Handler{Svc: e.svc}).row(httptest.NewRequest("GET", "/doc-tender/review", nil), e.admin, mustException(t, e, e.admin, lex[0].ID))
+	row := (&Handler{Svc: e.svc}).row(httptest.NewRequest("GET", "/doc-tender/review", nil), e.outsider, mustException(t, e, e.outsider, lex[0].ID))
 	if l := leaks(row.BestJSON); l != nil || strings.Contains(row.BestJSON, string(e.walled)) {
 		t.Fatalf("item page leaks %v: %s", l, row.BestJSON)
 	}
 
-	// The daily notice to admins carries nothing about the walled matter.
+	// The daily notice goes to the admins; the copy for anyone else carries nothing
+	// about the walled matter.
 	if err := e.svc.FlushExceptionMail(e.ctx); err != nil {
 		t.Fatal(err)
 	}
 	mail := strings.Join(e.mail.all(), "\n")
 	if !strings.Contains(mail, "need attention") && !strings.Contains(mail, "needs attention") {
 		t.Fatalf("no exception mail: %q", mail)
-	}
-	if l := leaks(mail); l != nil {
-		t.Fatalf("mail leaks %v:\n%s", l, mail)
 	}
 	_, notice, err := e.svc.DailyNotice(e.ctx, "")
 	if err != nil {
@@ -176,7 +183,7 @@ func TestMatterSuggestionRespectsWalls(t *testing.T) {
 	for _, c := range []struct {
 		p    domain.Principal
 		want bool
-	}{{e.admin, false}, {e.attorney, true}} {
+	}{{e.admin, true}, {e.outsider, false}, {e.attorney, true}} {
 		rows, err := e.svc.Spend(e.ctx, c.p, SpendQuery{})
 		if err != nil {
 			t.Fatal(err)

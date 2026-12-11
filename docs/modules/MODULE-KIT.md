@@ -1601,6 +1601,17 @@ spaces, dashes or brackets match. A walled matter is left out for a caller outsi
 wall, so a module's own token can get a contact back with no matter; never treat that
 contact as unmatched to the walled matter. In coretest, `c.LookupPhone(module, e164)`.
 
+### Payment plan reads
+
+With `payments:read`, a module's own token can read one plan:
+`GET /api/v1/payment-plans/{plan_id}`. Use it on `payments.plan_offered` and
+`payments.plan_occurrence_failed` to find the payer (`payer_contact_id`, any contact on
+the matter) and to check the status is still `offered`, `active` or `past_due` before
+sending a notice. The answer holds only `id`, `matter_id`, `payer_contact_id` and
+`status`; amounts, dates, invoices and the authorization record need a viewer. A plan on
+a walled matter answers `not_found`. Listing plans still needs a viewer. In coretest,
+`c.ModulePaymentPlan(module, id)` returns a `coretest.PaymentPlan` with those four fields.
+
 ### File share links
 
 Ask for `files:share` next to `files:read`. `modulekit.GetFileShareLink(ctx, client,
