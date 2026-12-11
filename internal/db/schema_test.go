@@ -43,6 +43,13 @@ func openCoreDB(t *testing.T) *sql.DB {
 
 func openPostgres(t *testing.T, searchPath string) *sql.DB {
 	t.Helper()
+	return openPostgresKey(t, t.Name(), searchPath)
+}
+
+// openPostgresKey is openPostgres for a fresh database named from key, so one test can
+// hold several.
+func openPostgresKey(t *testing.T, key, searchPath string) *sql.DB {
+	t.Helper()
 	admin, err := OpenPostgres(testAdminDSN, "")
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +58,7 @@ func openPostgres(t *testing.T, searchPath string) *sql.DB {
 	if err := admin.PingContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	name := dbName(t)
+	name := dbNameKey(key)
 	if _, err := admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +95,11 @@ func openPostgresNamed(t *testing.T, name, searchPath string) *sql.DB {
 
 func dbName(t *testing.T) string {
 	t.Helper()
-	sum := sha256.Sum256([]byte(t.Name()))
+	return dbNameKey(t.Name())
+}
+
+func dbNameKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
 	return "t" + hex.EncodeToString(sum[:8])
 }
 
