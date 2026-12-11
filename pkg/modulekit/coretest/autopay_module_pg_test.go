@@ -1016,8 +1016,10 @@ func TestAutopayModuleSetsAsideChargesItDoesntHold(t *testing.T) {
 
 // TestAutopayModuleDepositOncePerTransaction: a module transaction is recorded as one
 // trust deposit whichever path sees it first. A transaction set aside on another charge
-// and then reported for the charge Togavsu holds (or the other way round) pays the held
-// charge from the deposit already recorded, never a second one.
+// and then reported for the charge Togavsu holds records no second deposit and doesn't pay
+// the held charge from the first charge's set-aside money: the held charge is flagged
+// transaction_conflict. One reported for the held charge and then set aside on another
+// records no second deposit either.
 func TestAutopayModuleDepositOncePerTransaction(t *testing.T) {
 	c, pp := planModuleFixture(t)
 	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-once")
@@ -1042,7 +1044,7 @@ func TestAutopayModuleDepositOncePerTransaction(t *testing.T) {
 		t.Fatalf("deposits after the set-aside push: %d", n)
 	}
 	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv2, second.ID, second.ScheduledFor, "synthetic-shared-tx", second.AmountCents)
-	if ch := chargeOf(t, c, autopay, second.ID); ch["status"] != "paid" || ch["lawpay_transaction_id"] != "synthetic-shared-tx" {
+	if ch := chargeOf(t, c, autopay, second.ID); ch["status"] != "scheduled" || ch["attention_code"] != "transaction_conflict" || ch["payment_id"] != nil {
 		t.Fatalf("held charge after its event: %v", ch)
 	}
 	if n := deposits("synthetic-shared-tx"); n != 1 {
