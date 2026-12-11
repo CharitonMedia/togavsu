@@ -1399,3 +1399,52 @@ func TestRestoreRunningBeforeARestartHoldsTheSlot(t *testing.T) {
 		t.Fatalf("restores started: %v", got)
 	}
 }
+
+// A countdown set when its answer can't be written down still answers a retry in
+// this process with that first answer, runs nothing again, and is written down once
+// the file takes writes again.
+func TestRestoreKeyAnswerKeptWhenTheFileFails(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	keys := &restoreKeys{file: b.keys.file}
+	p := domain.Principal{UserID: domain.ID(f.me)}
+	body := []byte(`{"backup_id":"x"}`)
+	block := keys.file + ".tmp"
+	status, _, err := keys.do(context.Background(), b, p, "createRestore", "k-unsaved", body, func(string) (int, any, error) {
+		// The pending mark is down; now the file stops taking writes.
+		if err := os.MkdirAll(filepath.Join(block, "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return http.StatusAccepted, map[string]any{"id": "restore-1"}, nil
+	}, func(string) (int, any, bool, error) { return 0, nil, false, nil })
+	if err != nil || status != http.StatusAccepted {
+		t.Fatalf("first request: %d %v", status, err)
+	}
+	var again atomic.Int32
+	retry := func(k *restoreKeys) (int, any) {
+		status, out, err := k.do(context.Background(), b, p, "createRestore", "k-unsaved", body, func(string) (int, any, error) {
+			again.Add(1)
+			return http.StatusConflict, nil, domain.Conflict("a restore is already set")
+		}, func(string) (int, any, bool, error) {
+			again.Add(1)
+			return 0, nil, false, nil
+		})
+		if err != nil {
+			t.Fatalf("retry: %v", err)
+		}
+		return status, out
+	}
+	if got, out := retry(keys); got != http.StatusAccepted || out.(map[string]any)["id"] != "restore-1" || again.Load() != 0 {
+		t.Fatalf("retry while the file fails: %d %v, ran again %d times", got, out, again.Load())
+	}
+	if err := os.RemoveAll(block); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := retry(keys); got != http.StatusAccepted || again.Load() != 0 {
+		t.Fatalf("retry once the file takes writes: %d, ran again %d times", got, again.Load())
+	}
+	// A new process reads the answer from the file.
+	if got, _ := retry(&restoreKeys{file: keys.file}); got != http.StatusAccepted || again.Load() != 0 {
+		t.Fatalf("retry after a restart: %d, ran again %d times", got, again.Load())
+	}
+}

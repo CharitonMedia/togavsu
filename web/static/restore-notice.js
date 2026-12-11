@@ -432,8 +432,11 @@
       if (moved && toSignIn(moved) && !/\/(?:logout|portal\/sign-out)(?:[?#]|$)/.test(action)) { showSignIn(); return null; }
       if (moved) { window.location.assign(moved); return null; }
       if (r.redirected) { window.location.assign(r.url); return null; }
+      // A connection that drops while the answer is read leaves the save's outcome
+      // unknown, the same as one that drops before Togavsu answers.
+      var unread = function () { return lostAnswer(); };
       var disposition = (r.headers && r.headers.get && r.headers.get("Content-Disposition")) || "";
-      if (/^\s*attachment/i.test(disposition)) return r.blob().then(function (b) { saveFile(b, disposition); });
+      if (/^\s*attachment/i.test(disposition)) return r.blob().then(function (b) { saveFile(b, disposition); }, unread);
       var type = (r.headers && r.headers.get && r.headers.get("Content-Type")) || "";
       return r.text().then(function (t) {
         stopPage();
@@ -447,7 +450,7 @@
         document.close();
         var pre = document.getElementById("restore-answer");
         if (pre) pre.textContent = t;
-      });
+      }, unread);
     }, function () { return lostAnswer(); }).then(done, done);
   }
   // The window's submit listener runs after every other one, so a handler that stops

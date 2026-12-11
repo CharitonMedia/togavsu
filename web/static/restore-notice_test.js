@@ -96,7 +96,8 @@ function load(opts) {
     status: x.status, redirected: !!x.redirected, url: x.url || url,
     headers: { get: (k) => ((x.headers || {})[k.toLowerCase()] || null) },
     json: () => (x.body === "html" ? Promise.reject(new Error("not json")) : Promise.resolve(x.body)),
-    text: () => Promise.resolve(x.text || ""),
+    text: () => (x.text === "drop" ? Promise.reject(new Error("connection dropped")) : Promise.resolve(x.text || "")),
+    blob: () => (x.text === "drop" ? Promise.reject(new Error("connection dropped")) : Promise.resolve(x.text || "")),
   });
   function fetch(url, init) {
     page.requests.push({ url, init, at: t.now });
@@ -688,6 +689,18 @@ test("a save that gets no answer at all keeps the page", async () => {
   // When Togavsu answers again, the box stays and says to check first.
   await p.advance(10000);
   assert.ok(p.overlay() && /check before you send it again/.test(p.overlay().textContent), "the box says to check before sending again");
+});
+
+test("a save whose answer drops while it is read keeps the page", async () => {
+  for (const headers of [{ "content-type": "text/html" }, { "content-disposition": "attachment; filename=\"a.pdf\"" }]) {
+    const p = load({ respond: (now, url, init) => (isPost(init) ? { status: 200, headers, text: "drop" } : { status: 200, body: { state: "none" } }) });
+    await p.flush();
+    const f = form(p, { method: "post" });
+    p.doc.dispatch("submit", { target: f });
+    await p.flush();
+    assert.deepStrictEqual(p.doc.written, []);
+    assert.ok(p.overlay() && /may have saved/.test(p.overlay().textContent), "the box says the save may have gone through");
+  }
 });
 
 test("a save Togavsu answers with a page shows that page", async () => {

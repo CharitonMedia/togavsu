@@ -38,6 +38,10 @@ type restoreKeys struct {
 	loaded bool
 	seen   map[string]*restoreKeyed
 	run    chan struct{} // one keyed request at a time in this process
+	// unsaved holds the keys whose last change the file may not have, nil for one
+	// taken out. Each load lays them over what the file holds, so a retry in this
+	// process gets the first answer even when writing it down failed.
+	unsaved map[string]*restoreKeyed
 }
 
 // runSlot is the one place a keyed request runs in this process.
@@ -113,6 +117,7 @@ func (k *restoreKeys) load() error {
 	raw, err := os.ReadFile(k.file)
 	if errors.Is(err, os.ErrNotExist) {
 		k.loaded = true
+		k.overlay()
 		return nil
 	}
 	if err != nil {
@@ -134,7 +139,26 @@ func (k *restoreKeys) load() error {
 		}
 		k.seen[s.ID] = e
 	}
+	k.overlay()
 	return nil
+}
+
+// overlay lays the changes the file missed over the keys just read, and tries once
+// more to write them down. Callers hold mu.
+func (k *restoreKeys) overlay() {
+	if len(k.unsaved) == 0 {
+		return
+	}
+	for id, e := range k.unsaved {
+		if e == nil {
+			delete(k.seen, id)
+		} else {
+			k.seen[id] = e
+		}
+	}
+	if err := k.save(); err != nil {
+		log.Printf("backups: restore Idempotency-Key answers still not kept past a restart: %v", err)
+	}
 }
 
 // save writes every key to the file, whole, through a temporary file so a crash
@@ -166,7 +190,11 @@ func (k *restoreKeys) save() error {
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, k.file)
+	if err := os.Rename(tmp, k.file); err != nil {
+		return err
+	}
+	k.unsaved = nil
+	return nil
 }
 
 type restoreKeyed struct {
@@ -272,9 +300,19 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 			e.ok, e.status, e.body, e.at = true, status, out, b.now()
 		}
 		// The write is made or refused either way; a file that can't be written can't
-		// undo it, and a pending key it leaves is asked about after a restart.
+		// undo it. This process keeps the outcome and lays it over the file on each
+		// later request, so a retry here gets the first answer and never runs it again;
+		// a pending key the file keeps is asked about after a restart.
 		if serr := k.save(); serr != nil {
 			log.Printf("backups: restore Idempotency-Key %q was not kept past a restart: %v", key, serr)
+			if k.unsaved == nil {
+				k.unsaved = map[string]*restoreKeyed{}
+			}
+			if _, kept := k.seen[id]; kept {
+				k.unsaved[id] = e
+			} else {
+				k.unsaved[id] = nil
+			}
 		}
 		close(e.done)
 		return err
@@ -292,6 +330,7 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 		for at, e := range k.seen {
 			if (e.ok || e.orphan) && !e.at.Add(keep).After(now) {
 				delete(k.seen, at)
+				delete(k.unsaved, at)
 			}
 		}
 		e, found := k.seen[id]
