@@ -51,9 +51,11 @@ type Quiescer struct {
 	// it: zero means five minutes, and a positive value may only shorten that.
 	Tolerance time.Duration
 
-	secret   string
-	mu       sync.Mutex
-	quiet    bool
+	secret string
+	mu     sync.Mutex
+	quiet  bool
+	// backup is the backup the module is quiet for, when the call named one.
+	backup   string
 	inflight int
 	changed  chan struct{}
 }
@@ -111,7 +113,14 @@ func (q *Quiescer) Begin(ctx context.Context) (done func(), err error) {
 // Quiesce stops new writes and waits for every write in flight to finish. If ctx ends
 // first, the module goes back to normal and Quiesce returns ctx.Err().
 func (q *Quiescer) Quiesce(ctx context.Context) error {
+	return q.quiesceFor(ctx, "")
+}
+
+// quiesceFor is Quiesce for the named backup. A later resume naming another backup
+// leaves the module quiet.
+func (q *Quiescer) quiesceFor(ctx context.Context, backup string) error {
 	q.mu.Lock()
+	q.backup = backup
 	if !q.quiet {
 		q.quiet = true
 		q.broadcast()
@@ -122,7 +131,7 @@ func (q *Quiescer) Quiesce(ctx context.Context) error {
 		select {
 		case <-ch:
 		case <-ctx.Done():
-			q.Resume()
+			q.resumeFor(backup)
 			return ctx.Err()
 		}
 		q.mu.Lock()
@@ -133,17 +142,32 @@ func (q *Quiescer) Quiesce(ctx context.Context) error {
 
 // Resume lets held and new writes run again. Resuming when not quiet does nothing.
 func (q *Quiescer) Resume() {
+	q.resumeFor("")
+}
+
+// resumeFor resumes the module unless it is quiet for a backup other than the one
+// named, so a late resume from an earlier backup can't let writes run while a later
+// backup copies the module's files. An empty name resumes whatever the module is
+// quiet for. It reports whether the module is quiet after the call.
+func (q *Quiescer) resumeFor(backup string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.quiet && backup != "" && q.backup != "" && backup != q.backup {
+		return true
+	}
 	if q.quiet {
 		q.quiet = false
+		q.backup = ""
 		q.broadcast()
 	}
+	return false
 }
 
 // Handler serves the quiesce path: it checks the core's signature (401 if bad), reads
 // the action (400 if unknown or the body is not JSON), and answers 200 with
-// {"quiet":true} once quiet or {"quiet":false} after a resume. A quiesce call whose
+// {"quiet":true} once quiet or {"quiet":false} after a resume. A resume naming a
+// backup other than the one the module is quiet for leaves it quiet and answers
+// {"quiet":true}; a resume naming no backup always resumes. A quiesce call whose
 // context ends first returns the module to normal and answers 503.
 func (q *Quiescer) Handler() http.Handler {
 	return http.HandlerFunc(q.serve)
@@ -176,14 +200,13 @@ func (q *Quiescer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch req.Action {
 	case QuiesceAction:
-		if err := q.Quiesce(r.Context()); err != nil {
+		if err := q.quiesceFor(r.Context(), req.Backup); err != nil {
 			answer(w, http.StatusServiceUnavailable, false)
 			return
 		}
 		answer(w, http.StatusOK, true)
 	case ResumeAction:
-		q.Resume()
-		answer(w, http.StatusOK, false)
+		answer(w, http.StatusOK, q.resumeFor(req.Backup))
 	default:
 		http.Error(w, "unknown quiesce action", http.StatusBadRequest)
 	}

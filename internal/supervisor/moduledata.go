@@ -162,6 +162,9 @@ type RestoredModuleData struct {
 	Module   string
 	Path     string
 	Unusable string
+	// NotQuiet is why the module hadn't finished its in-flight work when the
+	// backup copied it (ManifestModuleData.NotQuiet).
+	NotQuiet string
 }
 
 func moduleDataName(module string) string { return "modules/" + module + "/data.tar" }
@@ -190,7 +193,7 @@ func checkManifestModuleData(work string, entries []ManifestModuleData) ([]Resto
 		if err != nil || got != e.SHA256 {
 			return nil, ErrChecksum
 		}
-		r := RestoredModuleData{Module: e.Module, Path: p}
+		r := RestoredModuleData{Module: e.Module, Path: p, NotQuiet: e.NotQuiet}
 		if err := checkModuleDataTar(p); err != nil {
 			r.Unusable = err.Error()
 		}
@@ -701,10 +704,12 @@ func (d *DockerRuntime) HoldModules(ctx context.Context, modules []string) (func
 		}
 		h.marker = marker
 		for _, id := range running {
+			// Counted before the call: Docker may stop it and lose the answer, and the
+			// release's start of a container that runs changes nothing.
+			h.stopped = append(h.stopped, id)
 			if err := d.Stop(ctx, id); err != nil && !errors.Is(err, errDockerNotModified) {
 				return fail(fmt.Errorf("stop module %s: %w", module, err))
 			}
-			h.stopped = append(h.stopped, id)
 		}
 	}
 	return release, nil

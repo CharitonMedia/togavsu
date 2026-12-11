@@ -246,3 +246,24 @@ func TestValidateQuiesce(t *testing.T) {
 		}
 	}
 }
+
+// A module that answers with a redirect has failed; the signed call goes nowhere
+// else.
+func TestQuiesceFollowsNoRedirect(t *testing.T) {
+	elsewhere := &quiesceModule{t: t, secret: "secret-x"}
+	other := quiesceServer(t, elsewhere)
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/quiesce", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirect.Close)
+	followed := false
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { followed = true; return nil }}
+	got := modules.SendQuiesce(context.Background(), c, time.Now, modules.QuiesceActionQuiesce, "bk1",
+		[]modules.QuiesceTarget{{Module: "docs", URL: redirect.URL + "/quiesce", Secret: "secret-x"}})
+	if len(got) != 1 || got[0].State != modules.QuiesceFailed || !strings.Contains(got[0].Error, "307") {
+		t.Fatalf("results: %+v", got)
+	}
+	if elsewhere.calls.Load() != 0 || followed {
+		t.Fatal("the call followed the redirect")
+	}
+}

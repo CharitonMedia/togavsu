@@ -76,7 +76,7 @@ func (o *Operations) releaseModulesAfterFiles(rec RestoreRecord) RestoreRecord {
 	slog.Error("restore: modules not marked stopped", "restore", rec.ID, "err", err)
 	rec.ModuleData = append(append([]string(nil), rec.ModuleData...), "not marked stopped after the restore, though they stay stopped: "+Scrub(err.Error()))
 	rec.ModuleDataFailed = true
-	o.noteModuleData(rec, p.k.safety, true)
+	o.noteModuleData(rec, p.k.safety, true, false)
 	return rec
 }
 
@@ -187,7 +187,7 @@ func (o *Operations) keepModuleData(id string, payload RestorePayload, safety st
 				cleanup()
 				return err
 			}
-			kept = append(kept, RestoredModuleData{Module: e.Module, Path: dest, Unusable: e.Unusable})
+			kept = append(kept, RestoredModuleData{Module: e.Module, Path: dest, Unusable: e.Unusable, NotQuiet: e.NotQuiet})
 		}
 		k.entries = kept
 		k.cleanup = cleanup
@@ -329,7 +329,7 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 				sort.Strings(rec.ModulesStopped)
 			}
 		}
-		o.noteModuleData(rec, item.ModuleDataSafety, true)
+		o.noteModuleData(rec, item.ModuleDataSafety, true, false)
 		return rec
 	}
 	defer kept.cleanup()
@@ -344,7 +344,7 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	// stay as they were, and the modules stay stopped like every module a restore
 	// stopped.
 	var lines []string
-	failed := false
+	failed, warned := false, false
 	inBackup := map[string]bool{}
 	// Every module the restore stopped stays stopped until an admin starts it. A
 	// module whose files didn't go back, or whose installed version isn't the one
@@ -394,24 +394,36 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 		}
 		slog.Info("restore: module data put back", "restore", rec.ID, "module", e.Module)
 		have, backed := kept.installed[e.Module], kept.versions[e.Module]
+		var line string
 		switch {
 		case !kept.listed:
-			lines = append(lines, e.Module+": put back from the backup")
+			line = e.Module + ": put back from the backup"
 		case have == "":
-			lines = append(lines, e.Module+": put back from the backup; it isn't installed here, so install it to use them")
+			line = e.Module + ": put back from the backup; it isn't installed here, so install it to use them"
 		case backed != "" && backed != have:
 			failed = true
 			down[e.Module] = true
-			lines = append(lines, e.Module+": put back from the backup, and stopped: the backup holds version "+backed+" and version "+have+" is installed. Install version "+backed+" to run it.")
+			line = e.Module + ": put back from the backup, and stopped: the backup holds version " + backed + " and version " + have + " is installed. Install version " + backed + " to run it."
 			slog.Warn("restore: module stopped; installed version differs from the backup's", "restore", rec.ID, "module", e.Module, "backup", backed, "installed", have)
 		case kept.heldAtBackup[e.Module]:
 			failed = true
 			down[e.Module] = true
-			lines = append(lines, e.Module+": put back from the backup, and stopped: it was stopped when this backup was taken because its files and records didn't match. Restore a backup from before then, or start it once its files are right.")
+			line = e.Module + ": put back from the backup, and stopped: it was stopped when this backup was taken because its files and records didn't match. Restore a backup from before then, or start it once its files are right."
 			slog.Warn("restore: module stopped; it was held when the backup was taken", "restore", rec.ID, "module", e.Module)
 		default:
-			lines = append(lines, e.Module+": put back from the backup")
+			line = e.Module + ": put back from the backup"
 		}
+		// The backup copied this module before it finished its in-flight work, so
+		// a record it had just saved may have no file yet.
+		if e.NotQuiet != "" {
+			warned = true
+			if !strings.HasSuffix(line, ".") {
+				line += "."
+			}
+			line += " It hadn't finished its work when the backup was taken, so a file that goes with one of its last records may be missing: " + Scrub(e.NotQuiet)
+			slog.Warn("restore: module data was copied before the module finished its work", "restore", rec.ID, "module", e.Module, "reason", e.NotQuiet)
+		}
+		lines = append(lines, line)
 	}
 	// A rollback removes each volume the restore it undoes created, since the
 	// safety backup it puts back was taken before that volume existed.
@@ -498,7 +510,7 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	if saved, err := o.persist(rec, phase, clearModuleData); err == nil {
 		rec = saved
 	}
-	o.noteModuleData(rec, kept.safety, failed)
+	o.noteModuleData(rec, kept.safety, failed, warned)
 	return rec
 }
 
@@ -516,14 +528,15 @@ func importOne(ctx context.Context, md ModuleData, e RestoredModuleData) error {
 
 // noteModuleData emails the admins the modules the restore left stopped, with each
 // module's line, and how to start them. failed marks a restore whose module files
-// didn't all go back as asked.
-func (o *Operations) noteModuleData(rec RestoreRecord, safety string, failed bool) {
-	if o.Outbox == nil || (!failed && len(rec.ModulesStopped) == 0) {
+// didn't all go back as asked; warned, one whose backup copied a module before it
+// finished its work.
+func (o *Operations) noteModuleData(rec RestoreRecord, safety string, failed, warned bool) {
+	if o.Outbox == nil || (!failed && !warned && len(rec.ModulesStopped) == 0) {
 		return
 	}
 	subject := "Restore finished: start these modules"
 	body := "The backup's database was restored."
-	if failed {
+	if failed || warned {
 		subject = "Restore needs attention: module files"
 		body += " Some modules need attention."
 	}

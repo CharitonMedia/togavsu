@@ -84,6 +84,9 @@ type Store struct {
 	// the module committed is copied with the file that goes with it. A module that
 	// doesn't answer quiet is still paused and copied; the manifest names it.
 	Quiesce ModuleQuiesce
+	// quiesceGate keeps the startup resume off the modules while a backup has
+	// them quiet.
+	quiesceGate quiesceGate
 	// DumpSnapshot, when set, takes the dump's database snapshot while the modules
 	// are held still and returns the dump that reads from it. The modules run again
 	// once their volumes are copied, before the dump starts, so a paused module that

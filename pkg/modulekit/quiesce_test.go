@@ -75,7 +75,12 @@ func newWriteModule() *writeModule {
 
 func quiesceRequest(t *testing.T, ctx context.Context, url, secret, action string, sign func(string, time.Time, []byte) http.Header) *http.Request {
 	t.Helper()
-	body, err := json.Marshal(modulekit.QuiesceRequest{Action: action, Backup: "bk-1"})
+	return quiesceRequestFor(t, ctx, url, secret, action, "bk-1", sign)
+}
+
+func quiesceRequestFor(t *testing.T, ctx context.Context, url, secret, action, backup string, sign func(string, time.Time, []byte) http.Header) *http.Request {
+	t.Helper()
+	body, err := json.Marshal(modulekit.QuiesceRequest{Action: action, Backup: backup})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,5 +299,31 @@ func TestQuiesceRejectsBadCalls(t *testing.T) {
 	}
 	if m.q.Quiet() {
 		t.Fatal("a refused call made the module quiet")
+	}
+}
+
+// A resume left over from an earlier backup must not let writes run while a later
+// backup copies the files; a resume naming no backup always resumes.
+func TestQuiesceIgnoresAResumeForAnotherBackup(t *testing.T) {
+	m := newWriteModule()
+	call := func(action, backup string) (int, bool) {
+		rec := httptest.NewRecorder()
+		m.handler.ServeHTTP(rec, quiesceRequestFor(t, context.Background(), "http://module/quiesce", quiesceSecret, action, backup, nil))
+		var a modulekit.QuiesceAnswer
+		_ = json.Unmarshal(rec.Body.Bytes(), &a)
+		return rec.Code, a.Quiet
+	}
+	if code, quiet := call(modulekit.QuiesceAction, "bk-2"); code != http.StatusOK || !quiet {
+		t.Fatalf("quiesce %d %v", code, quiet)
+	}
+	if code, quiet := call(modulekit.ResumeAction, "bk-1"); code != http.StatusOK || !quiet || !m.q.Quiet() {
+		t.Fatalf("a stale resume let the module write: %d %v", code, quiet)
+	}
+	if code, quiet := call(modulekit.ResumeAction, "bk-2"); code != http.StatusOK || quiet || m.q.Quiet() {
+		t.Fatalf("resume for its backup %d %v", code, quiet)
+	}
+	call(modulekit.QuiesceAction, "bk-3")
+	if code, quiet := call(modulekit.ResumeAction, ""); code != http.StatusOK || quiet || m.q.Quiet() {
+		t.Fatalf("resume naming no backup %d %v", code, quiet)
 	}
 }

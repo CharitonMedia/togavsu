@@ -183,13 +183,15 @@ func (s *Service) quiesceTarget(ctx context.Context, id string) quiesceTarget {
 }
 
 // sendQuiesce calls every target at once and returns their results in order. The
-// client is a copy of base with no time limit, and no deadline is added to ctx.
+// client is a copy of base with no time limit, and no deadline is added to ctx. It
+// follows no redirect, so the signed body only ever reaches the module's address.
 func sendQuiesce(ctx context.Context, base *http.Client, now func() time.Time, action, backup string, targets []quiesceTarget) []QuiesceResult {
 	if base == nil {
 		base = http.DefaultClient
 	}
 	c := *base
 	c.Timeout = time.Duration(zero)
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	body, _ := json.Marshal(quiesceBody{Action: action, Backup: backup})
 	done := QuiesceQuiet
 	if action == QuiesceActionResume {

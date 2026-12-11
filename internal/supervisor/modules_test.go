@@ -59,6 +59,9 @@ type fakeContainer struct {
 	networks map[string]any
 	// failStart makes start answer 500.
 	failStart bool
+	// lateStop makes stop stop the container and then answer 500, as when Docker's
+	// answer is lost after it acted.
+	lateStop bool
 	// logs are the lines GET .../logs returns, as stdout frames, or as plain text
 	// when tty is set.
 	logs []string
@@ -324,6 +327,10 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			c.state = "exited"
+			if c.lateStop {
+				http.Error(w, "answer lost", http.StatusInternalServerError)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.Error(w, "unexpected", http.StatusMethodNotAllowed)
@@ -821,6 +828,24 @@ func TestHoldModulesStopsUntilRelease(t *testing.T) {
 	}
 	if _, ok := engine.containers[marker.id]; ok {
 		t.Fatal("marker left behind")
+	}
+}
+
+// A stop Docker carried out but answered as failed still counts as this hold's: the
+// failed hold starts the module again rather than leave it down with no marker.
+func TestHoldModulesStartsAModuleWhoseStopAnsweredLate(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	c.lateStop = true
+	if _, err := rt.HoldModules(context.Background(), []string{"matter-clock"}); err == nil || !strings.Contains(err.Error(), "stop module matter-clock") {
+		t.Fatalf("hold %v", err)
+	}
+	if c.state != "running" {
+		t.Fatalf("module %s after the failed hold", c.state)
+	}
+	for id, h := range engine.containers {
+		if h.labels["togavsu.role"] == "module-data-helper" {
+			t.Fatalf("marker %s left behind", id)
+		}
 	}
 }
 

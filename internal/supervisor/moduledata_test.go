@@ -247,7 +247,17 @@ func moduleDataOps(t *testing.T, vols map[string][]byte, withData bool) (*Operat
 // restore left stopped when the backup was taken.
 func moduleDataOpsHeld(t *testing.T, vols map[string][]byte, withData bool, held map[string]bool) (*Operations, *dataRuntime, string, *[]string) {
 	t.Helper()
+	return moduleDataOpsWith(t, vols, withData, held, nil)
+}
+
+// moduleDataOpsWith is moduleDataOpsHeld with setup run on the store before the
+// backup is taken.
+func moduleDataOpsWith(t *testing.T, vols map[string][]byte, withData bool, held map[string]bool, setup func(*Store)) (*Operations, *dataRuntime, string, *[]string) {
+	t.Helper()
 	store := testStore(t)
+	if setup != nil {
+		setup(store)
+	}
 	order := &[]string{}
 	rt := &dataRuntime{scriptRuntime: &scriptRuntime{order: order, cores: []ContainerInfo{{ID: "core-1", Name: "core", Image: "img"}}}, vols: vols, held: held}
 	if withData {

@@ -440,7 +440,11 @@ waits for writes in flight again and answers 200.
 
 After the copy the core posts `{"action": "resume", "backup": "<backup id>"}`. Let writes
 run again and answer 200 with `{"quiet":false}`. A `resume` when not quiet also answers
-200. A bad signature gets 401; an unknown action or a body that is not JSON gets 400.
+200. The resume can come late, after the next backup's `quiesce`, so check its backup:
+a `resume` naming a backup other than the one your last `quiesce` named leaves the
+module quiet and answers 200 with `{"quiet":true}`. A `resume` with an empty backup
+always resumes; the supervisor sends one when it starts, for a module it left quiet. A
+bad signature gets 401; an unknown action or a body that is not JSON gets 400.
 
 Set no time limit on any of this. The core decides how long it waits and ends the
 request when it stops.

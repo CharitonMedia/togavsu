@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -96,6 +97,14 @@ func (c CoreQuiesce) Quiesce(ctx context.Context, action, backup string, modules
 	return out.Modules, nil
 }
 
+// quiesceGate counts the backups between their quiesce and their resume. The
+// startup resume names no backup, so a module takes it whatever it is quiet for; it
+// is only sent while the count is zero, and the gate is held while it is in flight.
+type quiesceGate struct {
+	mu   sync.Mutex
+	open int
+}
+
 // quiesceModules asks the core to quiesce the modules whose volumes this backup
 // copies and returns why each one that didn't answer quiet isn't, keyed by module.
 // A module the core skipped (not running) has nothing in flight. A failed call
@@ -105,6 +114,9 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 	if s.Quiesce == nil || len(mods) == 0 {
 		return notQuiet
 	}
+	s.quiesceGate.mu.Lock()
+	s.quiesceGate.open++
+	s.quiesceGate.mu.Unlock()
 	results, err := s.Quiesce.Quiesce(ctx, quiesceAction, backup, mods)
 	if err != nil {
 		for _, m := range mods {
@@ -133,25 +145,26 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 	return notQuiet
 }
 
-// resumeModules tells the core to let the modules write again. A call that fails is
-// tried again until it goes through, since a module left quiet holds every write.
-// The tries after the first wait their turn behind any later backup, so one never
-// resumes modules a later backup has quiesced.
+// resumeModules tells the core, in the background, to let the modules write again,
+// and tries until the call goes through, since a module left quiet holds every
+// write. The backup doesn't wait on it and holds no lock for it. The resume names
+// the backup, and a module ignores a resume for a backup other than the one it is
+// quiet for, so a late resume never lets writes run during a later backup's copy.
 func (s *Store) resumeModules(ctx context.Context, backup string, mods []string) {
 	if s.Quiesce == nil || len(mods) == 0 {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
-	if left, _ := s.tryResume(ctx, backup, mods); len(left) > 0 {
-		go s.resumeUntilDone(ctx, backup, left)
-	}
+	s.quiesceGate.mu.Lock()
+	s.quiesceGate.open--
+	s.quiesceGate.mu.Unlock()
+	go s.resumeUntilDone(context.WithoutCancel(ctx), backup, mods)
 }
 
 // ResumeModules tells the core to resume every module that declares a quiesce path,
 // so a module a stopped supervisor left quiet writes again. It tries until the core
 // answers, since the core may start after the supervisor, or until ctx ends. A module
 // that isn't running when the core asks has restarted, and a restarted module isn't
-// quiet.
+// quiet. It waits while a backup has modules quiet; that backup resumes them.
 func (s *Store) ResumeModules(ctx context.Context) {
 	if s.Quiesce == nil {
 		return
@@ -163,16 +176,22 @@ func (s *Store) resumeUntilDone(ctx context.Context, backup string, mods []strin
 	all := len(mods) == 0
 	wait := time.Second
 	for ctx.Err() == nil {
-		held, err := takeLocks(storeLock(s))
-		if err != nil {
-			return
-		}
-		left, answered := s.tryResume(ctx, backup, mods)
-		held.release()
-		if all && answered || !all && len(left) == 0 {
-			return
-		}
-		if !all {
+		if all {
+			s.quiesceGate.mu.Lock()
+			if s.quiesceGate.open == 0 {
+				_, answered := s.tryResume(ctx, backup, mods)
+				s.quiesceGate.mu.Unlock()
+				if answered {
+					return
+				}
+			} else {
+				s.quiesceGate.mu.Unlock()
+			}
+		} else {
+			left, _ := s.tryResume(ctx, backup, mods)
+			if len(left) == 0 {
+				return
+			}
 			mods = left
 		}
 		select {

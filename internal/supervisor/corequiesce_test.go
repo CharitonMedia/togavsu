@@ -28,9 +28,14 @@ type fakeQuiesce struct {
 	callErr error
 	// resumeErrs fails this many resume calls before one goes through.
 	resumeErrs int
+	// resumeHold, when set, holds every resume call until it is closed.
+	resumeHold chan struct{}
 }
 
 func (f *fakeQuiesce) Quiesce(_ context.Context, action, backup string, modules []string) ([]QuiesceResult, error) {
+	if action == resumeAction && f.resumeHold != nil {
+		<-f.resumeHold
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	call := action + ":" + strings.Join(modules, ",")
@@ -89,7 +94,13 @@ func TestBackupQuiescesModulesBeforeThePauseAndResumesAfter(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "quiesce:docs,intake|freeze:docs,intake|dump|export:docs|export:intake|thaw|resume:docs,intake"
-	if got := strings.Join(rt.events, "|"); got != want {
+	events := func() string {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return strings.Join(rt.events, "|")
+	}
+	waitFor(t, "the resume", func() bool { return strings.HasSuffix(events(), "resume:docs,intake") })
+	if got := events(); got != want {
 		t.Fatalf("events %s, want %s", got, want)
 	}
 }
@@ -272,5 +283,85 @@ func TestCoreQuiesceClient(t *testing.T) {
 	}
 	if _, err := (CoreQuiesce{Upstream: func() string { return srv.URL }, Token: "wrong"}).Quiesce(context.Background(), resumeAction, "", nil); err == nil {
 		t.Fatal("a refused call succeeded")
+	}
+}
+
+// The resume after a backup runs in the background: a core that doesn't answer it
+// holds up neither that backup nor the next one.
+func TestAResumeTheCoreDoesntAnswerHoldsUpNoBackup(t *testing.T) {
+	store := testStore(t)
+	store.ModuleData = &dataRuntime{vols: map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a.txt": "a"})}}
+	q := &fakeQuiesce{resumeHold: make(chan struct{})}
+	store.Quiesce = q
+	done := make(chan error, 1)
+	go func() {
+		for range 2 {
+			if _, err := store.Create(context.Background(), reasonManual); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("a backup waited on the resume")
+	}
+	close(q.resumeHold)
+	waitFor(t, "both resumes", func() bool { return len(q.callList()) == 4 })
+}
+
+// The startup resume names no backup, so it waits while a backup has modules quiet
+// and goes out once that backup has resumed them.
+func TestStartupResumeWaitsOutABackupsQuiet(t *testing.T) {
+	store := testStore(t)
+	q := &fakeQuiesce{}
+	store.Quiesce = q
+	store.quiesceModules(context.Background(), "bk1", []string{"docs"})
+	done := make(chan struct{})
+	go func() {
+		store.ResumeModules(context.Background())
+		close(done)
+	}()
+	time.Sleep(1500 * time.Millisecond)
+	if got := strings.Join(q.callList(), "|"); got != "quiesce:docs" {
+		t.Fatalf("the startup resume went out during the backup: %s", got)
+	}
+	store.resumeModules(context.Background(), "bk1", []string{"docs"})
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the startup resume never went out")
+	}
+	waitFor(t, "both resumes", func() bool { return len(q.callList()) == 3 })
+}
+
+// A restore says which module the backup copied before it finished its work, in
+// the module's line and in a notice to the admins, so a missing file has a reason.
+func TestRestoreNamesAModuleCopiedBeforeItWasQuiet(t *testing.T) {
+	ops, _, id, _ := moduleDataOpsWith(t, map[string][]byte{
+		"docs":   dataTar(t, map[string]string{"togavsu-data/a": "a"}),
+		"intake": dataTar(t, map[string]string{"togavsu-data/b": "b"}),
+	}, true, nil, func(s *Store) {
+		s.Quiesce = &fakeQuiesce{fail: map[string]string{"docs": "module answered 503 Service Unavailable"}}
+	})
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	lines := strings.Join(rec.ModuleData, "\n")
+	if !strings.Contains(lines, "docs: put back from the backup. It hadn't finished its work when the backup was taken, so a file that goes with one of its last records may be missing: module answered 503") {
+		t.Fatalf("lines %s", lines)
+	}
+	if !strings.Contains(lines, "intake: put back from the backup") || strings.Contains(lines, "intake: put back from the backup.") {
+		t.Fatalf("lines %s", lines)
+	}
+	notes, _ := ops.Outbox.List()
+	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" || !strings.Contains(notes[len(notes)-1].Body, "docs: put back from the backup. It hadn't finished its work") {
+		t.Fatalf("notices %+v", notes)
 	}
 }
