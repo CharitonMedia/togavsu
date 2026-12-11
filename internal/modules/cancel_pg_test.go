@@ -54,4 +54,15 @@ func TestPGCanceledUninstallPutsTheModuleBack(t *testing.T) {
 	if n := e.count(`SELECT COUNT(*) FROM core.mail_outbox WHERE kind = $1 AND record_id = 'matter-clock' AND body LIKE '%start its container%'`, modules.AdminNoticeKind); n == 0 {
 		t.Fatal("no email told the admins the module couldn't be put back")
 	}
+
+	// Canceled between turning the login off and ending its sessions: the login
+	// comes back though the lock itself failed.
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer modules.SetAfterNoLogin(func(string) { cancel() })()
+	if _, err := e.svc.Uninstall(ctx, e.admin, "matter-clock", modules.UninstallInput{Data: "delete", Confirmation: "matter-clock"}); err == nil {
+		t.Fatal("an uninstall canceled inside the lock went ahead")
+	}
+	if !login() || !e.schemaExists("matter-clock") {
+		t.Fatal("a cancel inside the lock left the login off")
+	}
 }

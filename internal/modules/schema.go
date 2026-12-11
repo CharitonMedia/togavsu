@@ -372,6 +372,10 @@ func (s *Schemas) now() time.Time {
 	return time.Now().UTC()
 }
 
+// afterNoLogin, set only by tests, runs in Lock between turning the login off and
+// ending the module's sessions.
+var afterNoLogin func(module string)
+
 // Lock turns off the module's login and ends its sessions; the schema stays, so a
 // reinstall picks it up (uninstall with Keep data).
 func (s *Schemas) Lock(ctx context.Context, module string) error {
@@ -381,6 +385,9 @@ func (s *Schemas) Lock(ctx context.Context, module string) error {
 	}
 	if _, err := s.DB.ExecContext(ctx, `ALTER ROLE `+quoteIdent(role)+` NOLOGIN`); err != nil {
 		return err
+	}
+	if afterNoLogin != nil {
+		afterNoLogin(module)
 	}
 	_, err = s.DB.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1`, role)
 	return err

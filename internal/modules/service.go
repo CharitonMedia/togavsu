@@ -1764,23 +1764,25 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, func(), er
 	if err != nil {
 		return Backup{}, nil, err
 	}
-	locked := false
+	// The undo is set up before the login changes: Lock can turn the login off and
+	// then fail (or be canceled) while it ends the module's sessions.
+	var put putBack
+	undo := s.undoStop(ctx, r, &put)
 	if exists && r.DataQuietSince == int64(zero) {
+		put.locked = true
 		if err := s.schemas.Lock(ctx, r.ID); err != nil {
+			undo()
 			return Backup{}, nil, err
 		}
-		locked = true
 	}
 	// A disabled module's container is stopped too: a disable whose stop failed may
 	// have left it running. A module with no container is already stopped.
-	stopped := false
 	if s.d.Runtime != nil {
 		if err = s.stopWhenFree(ctx, r.ID); err != nil {
 			err = fmt.Errorf("stop the module: %w", err)
 		}
-		stopped = err == nil
+		put.stopped = err == nil
 	}
-	undo := s.undoStop(ctx, r, locked, stopped)
 	var b Backup
 	if err == nil {
 		b, err = s.d.Backups.Create(ctx, "before deleting module "+r.ID+" data")
@@ -1798,24 +1800,28 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, func(), er
 	return b, undo, nil
 }
 
-// undoStop returns the step that puts back what an uninstall changed before it was
-// saved: it unlocks the login it locked and starts the container it stopped, for a
-// module that is enabled. The step runs on a context cut loose from the request, so
-// a canceled request still gets the module back; it has no time limit. A step that
-// fails is logged and emailed to the admins.
-func (s *Service) undoStop(ctx context.Context, r modRow, locked, stopped bool) func() {
+// putBack is what an uninstall changed before it was saved: the login it locked
+// (or began to lock) and the container it stopped.
+type putBack struct{ locked, stopped bool }
+
+// undoStop returns the step that puts back what put records, for a module that is
+// enabled: it unlocks the login and starts the container. The step reads put when it
+// runs, so it can be set up before the changes it undoes. It runs on a context cut
+// loose from the request, so a canceled request still gets the module back; it has
+// no time limit. A step that fails is logged and emailed to the admins.
+func (s *Service) undoStop(ctx context.Context, r modRow, put *putBack) func() {
 	ctx = context.WithoutCancel(ctx)
 	return func() {
 		if !r.Enabled {
 			return
 		}
 		var failed []string
-		if locked {
+		if put.locked {
 			if err := s.schemas.Unlock(ctx, r.ID); err != nil {
 				failed = append(failed, "unlock its database login: "+err.Error())
 			}
 		}
-		if stopped {
+		if put.stopped {
 			if err := s.redeploy(ctx, r); err != nil {
 				failed = append(failed, "start its container: "+err.Error())
 			}
@@ -1918,7 +1924,7 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 				if serr := s.stopWhenFree(ctx, id); serr != nil {
 					err = fmt.Errorf("the module's container couldn't be confirmed stopped: %w", serr)
 				} else {
-					undo = s.undoStop(ctx, r, false, true)
+					undo = s.undoStop(ctx, r, &putBack{stopped: true})
 				}
 			}
 			if err != nil {
