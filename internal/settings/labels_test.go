@@ -20,7 +20,6 @@ var expectedLabels = map[string]string{
 	"payments.autopay_default_cap_cents":  "Default autopay limit",
 	"payments.autopay_authorization_text": "Autopay authorization text",
 	"payments.autopay_apply_to_invoice":   "Apply autopay to the invoice",
-	"payments.autopay_lawpay_retry_days":  "LawPay retry window",
 
 	"lawpay.consult_fee_cents":                             "Consultation fee",
 	"lawpay.hosted_fields_url":                             "LawPay hosted fields script",

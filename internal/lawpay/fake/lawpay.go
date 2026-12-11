@@ -79,7 +79,8 @@ func NewLawPay() *LawPay {
 // then the answer is lost and the caller gets ErrNetwork. A repeat with the same
 // idempotency key then gets the first answer. "list_network" fails only the next
 // ListOccurrences and "cancel_network" only the next CancelScheduled, as if 8am never
-// saw it.
+// saw it. "cancel_still_active" and "cancel_other_id" answer the next CancelScheduled
+// without cancelling (see CancelScheduled).
 func (f *LawPay) Script(outcomes ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
