@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
@@ -453,6 +454,11 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 	}
 	if t.Name != "downloadBackup" {
 		rec.requested = requested
+	}
+	if requested != nil && (t.Name == "downloadFileVersion" || t.Name == "downloadFileRendition") {
+		// A file already read whole and matched on this core sends only the
+		// range, straight from storage (files.WithRange).
+		inner = inner.WithContext(files.WithRange(inner.Context(), requested.first, requested.last))
 	}
 	if t.Name == "createFileArchive" {
 		rec.digest = sha256.New()

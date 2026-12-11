@@ -85,3 +85,22 @@ func TestMCPWebhookRepliesKeepTextAndJSON(t *testing.T) {
 		}
 	}
 }
+
+// When the handler sends only the range asked for, as a file already checked
+// on this core does, the recorder keeps those bytes as they are.
+func TestMCPRecorderKeepsAServedPart(t *testing.T) {
+	var tool tool
+	tool.Transfer.Result.Encoding = "base64"
+	rec := newToolRecorder(tool)
+	rec.requested = &byteRange{first: 4, last: 7}
+	rec.Header().Set("Content-Type", "application/octet-stream")
+	rec.Header().Set("Content-Length", "4")
+	rec.Header().Set("Content-Range", "bytes 4-7/20")
+	rec.WriteHeader(http.StatusPartialContent)
+	if _, err := rec.WriteString("efgh"); err != nil {
+		t.Fatal(err)
+	}
+	if rec.requested != nil || string(rec.data) != "efgh" || rec.incomplete() {
+		t.Fatalf("served part: requested %v, data %q, incomplete %v", rec.requested, rec.data, rec.incomplete())
+	}
+}

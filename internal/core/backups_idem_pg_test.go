@@ -102,17 +102,28 @@ func TestBackupUploadKeyedIntentDecidedUnderTheLock(t *testing.T) {
 		t.Fatalf("replay: %d %s, intents %d", r.Code, r.Body, count("requested"))
 	}
 
-	// The stored answer expires after the request starts and before its
-	// locked check: the key is free, so the request publishes, and its
-	// intent is committed first.
-	uploadIdemLocked = func(context.Context) {
+	// A retry that finds the stored answer replays it even if the answer
+	// expires while the body streams: it was found live, and it never changes.
+	expire := func(context.Context) {
 		if _, err := super.ExecContext(ctx, `UPDATE core_idempotency SET created_at = 1 WHERE idem_key = $1`, key); err != nil {
 			t.Error(err)
 		}
 	}
+	uploadReplaying = expire
+	t.Cleanup(func() { uploadReplaying = nil })
+	if r := send(); r.Code != http.StatusCreated || str(t, r.JSON, "upload_token") != token || count("requested") != 1 {
+		t.Fatalf("replay during expiry: %d %s, intents %d", r.Code, r.Body, count("requested"))
+	}
+	uploadReplaying = nil
+
+	// The stored answer has expired before the request: the key is free, so
+	// the request publishes under the key's lock, and its intent is
+	// committed first.
+	var locked bool
+	uploadIdemLocked = func(context.Context) { locked = true }
 	r := send()
-	if r.Code != http.StatusCreated || r.JSON["complete"] != true || str(t, r.JSON, "upload_token") == token {
-		t.Fatalf("after expiry: %d %s", r.Code, r.Body)
+	if r.Code != http.StatusCreated || r.JSON["complete"] != true || str(t, r.JSON, "upload_token") == token || !locked {
+		t.Fatalf("after expiry: %d %s, locked %v", r.Code, r.Body, locked)
 	}
 	if count("requested") != 2 || count("uploaded") != 2 || !paired() {
 		t.Fatalf("after expiry: intents %d, outcomes %d, paired %v", count("requested"), count("uploaded"), paired())
@@ -121,7 +132,7 @@ func TestBackupUploadKeyedIntentDecidedUnderTheLock(t *testing.T) {
 
 // A whole upload with an Idempotency-Key is staged once in the uploads folder
 // and published by renaming that file, so a restore upload never needs room for
-// two archives. A keyed retry replays the answer and leaves no staged body.
+// two archives. A keyed retry replays the answer and stages nothing.
 func TestBackupUploadKeyedWholeKeepsOneCopy(t *testing.T) {
 	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
 	supSrv := httptest.NewServer(sup.handler(t))
@@ -169,11 +180,68 @@ func TestBackupUploadKeyedWholeKeepsOneCopy(t *testing.T) {
 	if again.Code != http.StatusCreated || str(t, again.JSON, "upload_token") != token {
 		t.Fatalf("keyed retry: %d %s", again.Code, again.Body)
 	}
-	if left, _ := filepath.Glob(filepath.Join(app.backups.uploads, incomingPrefix+"*")); len(left) > 0 || len(staged) != 2 {
-		t.Fatalf("staged bodies left %v after %d requests", left, len(staged))
+	if left, _ := filepath.Glob(filepath.Join(app.backups.uploads, incomingPrefix+"*")); len(left) > 0 || len(staged) != 1 {
+		t.Fatalf("staged bodies left %v, %d staged for two requests", left, len(staged))
 	}
 	archives, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*.tgbk"))
 	if len(archives) != 1 {
 		t.Fatalf("uploads folder holds %v, want one archive", archives)
+	}
+}
+
+// A keyed retry of a whole upload that already committed is checked as it
+// streams and never written to disk, so a volume with room for one archive
+// still gives the caller its original token. Different bytes under the same
+// key are refused, and nothing is staged for them either.
+func TestBackupUploadKeyedReplayStagesNothing(t *testing.T) {
+	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
+	supSrv := httptest.NewServer(sup.handler(t))
+	defer supSrv.Close()
+	app, _, _, bot := backupBot(t, supSrv.URL)
+	body := []byte("a whole archive whose first answer was lost")
+	send := func(b []byte) testkit.Resp {
+		return bot.kit().Raw("POST", "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000ee", b,
+			"Content-Type", "application/octet-stream", "Idempotency-Key", "whole-lost-reply")
+	}
+	first := send(body)
+	if first.Code != http.StatusCreated || first.JSON["complete"] != true {
+		t.Fatalf("keyed whole upload: %d %s", first.Code, first.Body)
+	}
+	token := str(t, first.JSON, "upload_token")
+
+	var staged int
+	uploadStaged = func(string) { staged++ }
+	t.Cleanup(func() { uploadStaged = nil })
+	var replayed int
+	uploadReplaying = func(context.Context) {
+		replayed++
+		// Nothing new may appear in the uploads folder while the body streams.
+		if left, _ := filepath.Glob(filepath.Join(app.backups.uploads, incomingPrefix+"*")); len(left) > 0 {
+			t.Errorf("staged files during a replay: %v", left)
+		}
+	}
+	t.Cleanup(func() { uploadReplaying = nil })
+	before, _ := os.ReadDir(app.backups.uploads)
+
+	again := send(body)
+	if again.Code != http.StatusCreated || str(t, again.JSON, "upload_token") != token || again.JSON["complete"] != true {
+		t.Fatalf("keyed retry: %d %s", again.Code, again.Body)
+	}
+	if staged != 0 || replayed != 1 {
+		t.Fatalf("keyed retry staged %d bodies, replayed %d times", staged, replayed)
+	}
+	if after, _ := os.ReadDir(app.backups.uploads); len(after) != len(before) {
+		t.Fatalf("uploads folder went from %d to %d entries", len(before), len(after))
+	}
+
+	other := send([]byte("different bytes under the same key"))
+	if other.Code != http.StatusConflict || other.JSON["code"] != "idempotency_conflict" {
+		t.Fatalf("key reused with other bytes: %d %s", other.Code, other.Body)
+	}
+	if staged != 0 || replayed != 2 {
+		t.Fatalf("refused retry staged %d bodies, replayed %d times", staged, replayed)
+	}
+	if after, _ := os.ReadDir(app.backups.uploads); len(after) != len(before) {
+		t.Fatalf("uploads folder went from %d to %d entries after a refusal", len(before), len(after))
 	}
 }

@@ -19,8 +19,10 @@ var errResponseTooLarge = errors.New("mcp: response is over the binary limit")
 func (t tool) takesRange() bool { return slices.Contains(t.Transfer.Headers, "Range") }
 
 // toolRecorder keeps the bytes sent back to the caller. For an ordinary file
-// range, it consumes the full verified stream but retains only the requested
-// bytes. A ZIP range also counts and hashes the complete generated ZIP.
+// range, the files service sends only the range once it has checked that
+// stored object whole on this core. Otherwise the recorder consumes the full
+// verified stream and keeps only the requested bytes. A ZIP range also counts
+// and hashes the complete generated ZIP.
 type toolRecorder struct {
 	*httptest.ResponseRecorder
 	data         []byte
@@ -49,6 +51,13 @@ func (c *toolRecorder) WriteHeader(status int) {
 		}
 		if n, err := strconv.ParseInt(c.Header().Get("Content-Length"), 10, 64); err == nil && n >= 0 {
 			c.declaredSize = n
+		}
+		if c.requested != nil && status == http.StatusPartialContent {
+			// The handler sent only the range asked for, so nothing is left
+			// to pick out of the stream.
+			if part, _, ok := parseContentRange(c.Header().Get("Content-Range")); ok && part.first == c.requested.first {
+				c.requested = nil
+			}
 		}
 	}
 	c.ResponseRecorder.WriteHeader(status)

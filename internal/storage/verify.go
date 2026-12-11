@@ -24,6 +24,8 @@ type Verified struct {
 	err      error
 	// OnMismatch runs once when the check fails, before Read returns the error.
 	OnMismatch func(err error)
+	// OnMatch runs once when the read reaches the end and the object matched.
+	OnMatch func()
 }
 
 // OpenVerified reads key from b and verifies it against size and sha (lowercase hex).
@@ -58,6 +60,10 @@ func (v *Verified) Read(p []byte) (int, error) {
 			return 0, v.fail(fmt.Errorf("%w: read %d bytes, expected %d", ErrIntegrity, v.n, v.wantSize))
 		}
 		v.done = true
+		if v.OnMatch != nil {
+			v.OnMatch()
+			v.OnMatch = nil
+		}
 		return n, io.EOF
 	}
 	if err != nil {

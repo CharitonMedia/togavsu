@@ -134,6 +134,10 @@ type Service struct {
 	afterMoveItem func(done int)
 	// beforeMoveCommit lets a test act between a move's copy and its record change.
 	beforeMoveCommit func(object domain.ID)
+	// checked lists stored objects already read whole and matched (openPart).
+	checked checkedObjects
+	// readBytes, when a test sets it, gets the count of each read from storage.
+	readBytes func(n int)
 }
 
 type cached struct {
@@ -496,10 +500,19 @@ func (s *Service) at(ctx context.Context, loc location) (storage.Backend, error)
 	if !loc.known {
 		sealed = sealsNew(row)
 	}
+	raw = s.counted(raw)
 	if !sealed {
 		return raw, nil
 	}
 	return storage.NewSealed(raw, s.blobKey)
+}
+
+// counted wraps b so a test sees each read from storage.
+func (s *Service) counted(b storage.Backend) storage.Backend {
+	if s.readBytes == nil {
+		return b
+	}
+	return countingBackend{Backend: b, read: s.readBytes}
 }
 
 // defaultBackend is the row marked default. EnsureLocalDisk creates the first one on a
@@ -633,14 +646,22 @@ func (s *Service) open(ctx context.Context, o object) (*storage.Verified, error)
 	if err != nil {
 		return nil, err
 	}
+	k := checkedFor(o, loc)
 	v, err := storage.OpenVerified(ctx, b, loc.Key, o.Size, o.SHA)
 	if err != nil {
 		if errors.Is(err, storage.ErrIntegrity) || errors.Is(err, storage.ErrNotFound) {
+			s.checked.forget(k)
 			s.alert(context.WithoutCancel(ctx), loc.Backend, o, err)
 		}
 		return nil, err
 	}
-	v.OnMismatch = func(err error) { s.alert(context.WithoutCancel(ctx), loc.Backend, o, err) }
+	v.OnMismatch = func(err error) {
+		s.checked.forget(k)
+		s.alert(context.WithoutCancel(ctx), loc.Backend, o, err)
+	}
+	// A read that reaches the end and matches lets later ranges of this
+	// stored object skip the rest of it (openPart).
+	v.OnMatch = func() { s.checked.add(k) }
 	return v, nil
 }
 

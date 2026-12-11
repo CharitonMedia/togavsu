@@ -106,7 +106,7 @@ func idemCheck(ctx context.Context, tx audit.Querier, p domain.Principal, op, ke
 	switch {
 	case err == nil && domain.FromUnixMicro(at).Add(keep).After(time.Now().UTC()):
 		if stored != idemHash(body) {
-			return idemResult{}, false, &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"}
+			return idemResult{}, false, idemConflict()
 		}
 		return idemResult{Status: status, Body: json.RawMessage(response)}, true, nil
 	case err == nil:
@@ -147,39 +147,52 @@ func (a *App) editorIdem(ctx context.Context, p domain.Principal, op, key string
 // idempotency_conflict when it was stored for a different body. idempotentTx still
 // decides under its lock; this only spares a repeat the work before it.
 func (a *App) idemStored(ctx context.Context, p domain.Principal, op, key string, body []byte) (idemResult, bool, error) {
+	hash, res, found, err := a.idemLookup(ctx, p, op, key)
+	if err != nil || !found {
+		return idemResult{}, false, err
+	}
+	if hash != idemHash(body) {
+		return idemResult{}, false, idemConflict()
+	}
+	return res, true, nil
+}
+
+// idemLookup reads the stored answer for the caller, op and key, and the hash of
+// the request it answered, without a transaction or lock. found is false when no
+// answer is inside api.idempotency_retention_hours. A stored answer never changes
+// while it is kept, so a caller may hash a large body as it streams and compare it
+// with hash afterward, without keeping the body.
+func (a *App) idemLookup(ctx context.Context, p domain.Principal, op, key string) (hash string, res idemResult, found bool, err error) {
 	if key == "" {
-		return idemResult{}, false, nil
+		return "", idemResult{}, false, nil
 	}
 	if len(key) > domain.IdempotencyKeyMaxChars {
-		return idemResult{}, false, domain.Invalid("Idempotency-Key", "an Idempotency-Key is at most 200 characters")
+		return "", idemResult{}, false, domain.Invalid("Idempotency-Key", "an Idempotency-Key is at most 200 characters")
 	}
-	var stored, response string
+	var response string
 	var status int
 	var at int64
-	err := a.Pool.QueryRowContext(ctx, `SELECT request_hash, status, response, created_at FROM core_idempotency WHERE actor = $1 AND operation = $2 AND idem_key = $3`,
-		idempotencyActor(p), op, key).Scan(&stored, &status, &response, &at)
+	err = a.Pool.QueryRowContext(ctx, `SELECT request_hash, status, response, created_at FROM core_idempotency WHERE actor = $1 AND operation = $2 AND idem_key = $3`,
+		idempotencyActor(p), op, key).Scan(&hash, &status, &response, &at)
 	if errors.Is(err, sql.ErrNoRows) {
-		return idemResult{}, false, nil
+		return "", idemResult{}, false, nil
 	}
 	if err != nil {
-		return idemResult{}, false, err
+		return "", idemResult{}, false, err
 	}
-	hours, err := a.intSetting(ctx, "api.idempotency_retention_hours")
+	keep, err := a.idemKeep(ctx)
 	if err != nil {
-		return idemResult{}, false, err
-	}
-	keep, err := time.ParseDuration(strconv.Itoa(hours) + "h")
-	if err != nil {
-		return idemResult{}, false, err
+		return "", idemResult{}, false, err
 	}
 	if !domain.FromUnixMicro(at).Add(keep).After(time.Now().UTC()) {
-		return idemResult{}, false, nil
+		return "", idemResult{}, false, nil
 	}
-	sum := sha256.Sum256(body)
-	if stored != hex.EncodeToString(sum[:]) {
-		return idemResult{}, false, &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"}
-	}
-	return idemResult{Status: status, Body: json.RawMessage(response)}, true, nil
+	return hash, idemResult{Status: status, Body: json.RawMessage(response)}, true, nil
+}
+
+// idemConflict is the refusal for a key reused with a different body.
+func idemConflict() error {
+	return &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"}
 }
 
 // intSetting reads an integer setting through the registry.

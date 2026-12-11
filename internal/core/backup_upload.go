@@ -150,6 +150,19 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 		b.uploadWhole(w, r, p, chunk.BackupID)
 		return
 	}
+	if key != "" {
+		// A retry of a request that already has its answer is checked as it
+		// streams and never saved, so it needs no room on disk.
+		hash, res, found, err := b.app.idemLookup(r.Context(), p, "createBackupUpload", key)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if found {
+			b.replayUpload(w, r, chunk, ranged, limit, hash, res)
+			return
+		}
+	}
 	// Hash the body without holding a transaction or keeping a large chunk in
 	// memory. The body is staged in the uploads folder, so a part that starts
 	// at byte 0, such as a whole upload, becomes the upload's part by a rename
@@ -172,37 +185,13 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 	if uploadStaged != nil {
 		uploadStaged(in.Name())
 	}
-	h := sha256.New()
-	n, readErr := io.Copy(io.MultiWriter(in, h), http.MaxBytesReader(w, r.Body, limit))
-	chunk.SHA256 = hex.EncodeToString(h.Sum(nil))
-	var bodyErr error
-	switch {
-	case readErr != nil:
-		var tooLong *http.MaxBytesError
-		if errors.As(readErr, &tooLong) {
-			bodyErr = domain.Invalid("body", fmt.Sprintf("the upload exceeds the allowed size of %d bytes", limit))
-		} else {
-			bodyErr = domain.Invalid("body", "the archive upload did not finish")
-		}
-	case ranged && n != limit:
-		bodyErr = domain.Invalid("body", fmt.Sprintf("the chunk has %d bytes but Content-Range says %d", n, limit))
-	case n == 0:
-		bodyErr = domain.Invalid("body", "the archive is empty")
-	}
-	if !ranged {
-		chunk.Total, chunk.End = n, n-1
-	}
+	bodyErr := readUploadBody(w, r, in, &chunk, ranged, limit)
 	if _, err := in.Seek(0, io.SeekStart); err != nil {
 		writeErr(w, err)
 		return
 	}
 	ctx := r.Context()
-	// Include the range, token, and archive name so a key cannot replay a
-	// write to a different offset or upload, even if its bytes are identical.
-	fingerprint, _ := json.Marshal(struct {
-		uploadChunk
-		Ranged, Invalid bool
-	}{chunk, ranged, bodyErr != nil})
+	fingerprint := uploadFingerprint(chunk, ranged, bodyErr != nil)
 	// Cleanup takes its own connections, so it runs before this request
 	// holds one for its transaction.
 	if chunk.Token == "" && ranged && bodyErr == nil {
@@ -261,6 +250,64 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, res.Status, res.Body)
 }
+
+// readUploadBody copies the request body to dst and hashes it as it streams. It
+// fills in the chunk's SHA-256, and for a whole upload its size, and returns
+// what is wrong with the body, if anything.
+func readUploadBody(w http.ResponseWriter, r *http.Request, dst io.Writer, chunk *uploadChunk, ranged bool, limit int64) error {
+	h := sha256.New()
+	n, readErr := io.Copy(io.MultiWriter(dst, h), http.MaxBytesReader(w, r.Body, limit))
+	chunk.SHA256 = hex.EncodeToString(h.Sum(nil))
+	if !ranged {
+		chunk.Total, chunk.End = n, n-1
+	}
+	switch {
+	case readErr != nil:
+		var tooLong *http.MaxBytesError
+		if errors.As(readErr, &tooLong) {
+			return domain.Invalid("body", fmt.Sprintf("the upload exceeds the allowed size of %d bytes", limit))
+		}
+		return domain.Invalid("body", "the archive upload did not finish")
+	case ranged && n != limit:
+		return domain.Invalid("body", fmt.Sprintf("the chunk has %d bytes but Content-Range says %d", n, limit))
+	case n == int64(len("")):
+		return domain.Invalid("body", "the archive is empty")
+	}
+	return nil
+}
+
+// uploadFingerprint is the request an Idempotency-Key answers. It includes the
+// range, token, and archive name so a key cannot replay a write to a different
+// offset or upload, even if its bytes are identical.
+func uploadFingerprint(chunk uploadChunk, ranged, invalid bool) []byte {
+	fingerprint, _ := json.Marshal(struct {
+		uploadChunk
+		Ranged, Invalid bool
+	}{chunk, ranged, invalid})
+	return fingerprint
+}
+
+// replayUpload answers a keyed request whose key already has a stored answer.
+// It hashes the body as it streams and keeps none of it, so a retry of a whole
+// archive needs no room for a second copy while the first is still on disk.
+// The same request gets the stored answer; any other gets idempotency_conflict.
+// The answer was found before the body was read, and a stored answer never
+// changes while it is kept, so one that expires meanwhile still replays.
+func (b *backups) replayUpload(w http.ResponseWriter, r *http.Request, chunk uploadChunk, ranged bool, limit int64, hash string, res idemResult) {
+	if uploadReplaying != nil {
+		uploadReplaying(r.Context())
+	}
+	bodyErr := readUploadBody(w, r, io.Discard, &chunk, ranged, limit)
+	if idemHash(uploadFingerprint(chunk, ranged, bodyErr != nil)) != hash {
+		writeErr(w, idemConflict())
+		return
+	}
+	writeJSON(w, res.Status, res.Body)
+}
+
+// uploadReplaying, when a test sets it, runs when a keyed request will replay a
+// stored answer, before it reads the body.
+var uploadReplaying func(ctx context.Context)
 
 // A whole upload without a key can stream directly to its part, as the
 // restore form does. The only copy on disk becomes the published archive.
