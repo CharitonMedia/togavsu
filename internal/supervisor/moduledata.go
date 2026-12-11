@@ -1141,6 +1141,12 @@ func (d *DockerRuntime) runVolumeStep(ctx context.Context, module, vol, step, st
 // settleStates puts back the files of each import, by the state folder its marker
 // names, that a supervisor which died partway left half done.
 func (d *DockerRuntime) settleStates(ctx context.Context, module string, states []string) error {
+	if len(states) == 0 {
+		return nil
+	}
+	if err := d.endVolumeHelpers(ctx, module); err != nil {
+		return err
+	}
 	for _, st := range states {
 		if !validModuleState(st) {
 			continue
@@ -1324,7 +1330,37 @@ func (d *DockerRuntime) SettleModuleState(ctx context.Context, module, st string
 		}
 		return err
 	}
+	if err := d.endVolumeHelpers(ctx, module); err != nil {
+		return err
+	}
 	return d.runVolumeStep(ctx, module, name, "settle", st)
+}
+
+// endVolumeHelpers ends every helper a supervisor that died left running on the
+// module's volume, so none still moves files while settle puts them back. A step
+// or copy helper is removed; a marker is stopped and kept, since its labels name
+// the modules to start again and the hold.
+func (d *DockerRuntime) endVolumeHelpers(ctx context.Context, module string) error {
+	name := d.ModuleVolumeName(module)
+	helpers, err := d.listByLabel(ctx, "togavsu.helper.module="+module, "")
+	if err != nil {
+		return err
+	}
+	for _, h := range helpers {
+		if h.Labels["togavsu.role"] != "module-data-helper" || h.Labels[helperVolume] != name {
+			continue
+		}
+		_, restart := h.Labels[helperRestart]
+		if restart || h.Labels[helperHeld] != "" {
+			err = d.Stop(ctx, h.ID)
+		} else {
+			err = d.Remove(ctx, h.ID)
+		}
+		if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, errDockerNotModified) {
+			return fmt.Errorf("end module %s helper %s: %w", module, h.ID, err)
+		}
+	}
+	return nil
 }
 
 func (d *DockerRuntime) RemoveModuleVolume(ctx context.Context, module string) error {

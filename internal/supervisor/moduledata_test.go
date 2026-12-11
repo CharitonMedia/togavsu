@@ -40,6 +40,8 @@ type dataRuntime struct {
 	versions map[string]string
 	// shared counts holders of the lifecycle lock.
 	shared int
+	// failList is what listing the module volumes returns.
+	failList error
 }
 
 func (r *dataRuntime) ShareModules() func() {
@@ -149,6 +151,9 @@ func (r *dataRuntime) HeldModules(context.Context) (map[string]bool, error) {
 func (r *dataRuntime) ListModuleVolumes(context.Context) ([]ModuleVolume, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.failList != nil {
+		return nil, r.failList
+	}
 	var out []ModuleVolume
 	for m := range r.vols {
 		out = append(out, ModuleVolume{Module: m, Volume: "togavsu_mod_" + m + "_data"})
@@ -1010,6 +1015,16 @@ func TestRestoreTouchedModulesFollowsTheJournal(t *testing.T) {
 // files rolls back to the safety backup, which was taken before that volume
 // existed, so the rollback removes it and a later install starts from nothing.
 func TestFilesRollbackRemovesAVolumeTheRestoreCreated(t *testing.T) {
+	filesRollbackRemovesCreatedVolume(t, false)
+}
+
+// When the restore can't list the volumes it records every module it writes,
+// and the rollback still removes only the one its safety backup has no copy of.
+func TestFilesRollbackRemovesACreatedVolumeWhenListingFailed(t *testing.T) {
+	filesRollbackRemovesCreatedVolume(t, true)
+}
+
+func filesRollbackRemovesCreatedVolume(t *testing.T, listFails bool) {
 	store := testStore(t)
 	store.FileBytes = func(_ context.Context, w io.Writer) error {
 		_, err := w.Write(fileExport(t, syntheticObjects, nil))
@@ -1030,13 +1045,27 @@ func TestFilesRollbackRemovesAVolumeTheRestoreCreated(t *testing.T) {
 	state := t.TempDir()
 	ops := &Operations{
 		Store: store, Gate: &Gate{}, Now: store.Now,
-		Passphrase:   func() (string, error) { return store.Passphrase, nil },
-		ApplyDump:    func(context.Context, io.Reader) error { *order = append(*order, "dump"); return nil },
+		Passphrase: func() (string, error) { return store.Passphrase, nil },
+		ApplyDump: func(context.Context, io.Reader) error {
+			*order = append(*order, "dump")
+			// Only the first restore's listing fails; the rollback lists again.
+			if listFails && len(rt.importLog) == 0 {
+				rt.mu.Lock()
+				rt.failList = errors.New("docker listing failed")
+				rt.mu.Unlock()
+			}
+			return nil
+		},
 		RestoreFiles: func(context.Context, string) error { return errors.New("backend write failed") },
 		Runtime:      rt,
 		Journal:      OpenJournal(filepath.Join(state, "restore-journal.jsonl")),
 		Ledger:       OpenLedger(filepath.Join(state, "ledger.jsonl")),
 		Outbox:       OpenOutbox(filepath.Join(state, "outbox.jsonl")),
+	}
+	rt.onImport = func(string) {
+		rt.mu.Lock()
+		rt.failList = nil
+		rt.mu.Unlock()
 	}
 	rec, err := ops.Restore(context.Background(), meta.ID)
 	if err == nil || rec.Status != "failed" || rec.Error != "files_rolled_back" {
@@ -1051,7 +1080,11 @@ func TestFilesRollbackRemovesAVolumeTheRestoreCreated(t *testing.T) {
 	if !bytes.Equal(rt.vols["docs"], docs) {
 		t.Fatal("the rollback changed a volume the safety backup holds")
 	}
-	if item, ok := ops.journalItem(rec.ID); !ok || strings.Join(item.ModuleVolumesAdded, ",") != "intake" {
+	wantAdded := "intake"
+	if listFails {
+		wantAdded = "docs,intake"
+	}
+	if item, ok := ops.journalItem(rec.ID); !ok || strings.Join(item.ModuleVolumesAdded, ",") != wantAdded {
 		t.Fatalf("the restore's record doesn't name the volume it created: %+v", item)
 	}
 	notes, _ := ops.Outbox.List()

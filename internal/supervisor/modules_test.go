@@ -1311,6 +1311,15 @@ func TestStartupPutsBackAModuleSwapFromTheRestoreRecord(t *testing.T) {
 	// record, though the helper is gone.
 	delete(engine.containers, left[0].id)
 	delete(engine.stepPath, "settle")
+	// The swap helper the dead supervisor started is still running; it ends
+	// before settle moves anything.
+	engine.containers["left-step"] = &fakeContainer{id: "left-step", state: "running", files: map[string]*tar.Header{}, data: map[string]string{},
+		labels: map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": "matter-clock", helperVolume: rt.ModuleVolumeName("matter-clock")}}
+	settledAfter := false
+	engine.onCreate = func(map[string]string) {
+		_, still := engine.containers["left-step"]
+		settledAfter = !still
+	}
 	dir := t.TempDir()
 	j := OpenJournal(filepath.Join(dir, "restore-journal.jsonl"))
 	rec := journalRecord{Record: RestoreRecord{ID: "r1", Status: "completed"}, Phase: phaseCompleted,
@@ -1322,6 +1331,9 @@ func TestStartupPutsBackAModuleSwapFromTheRestoreRecord(t *testing.T) {
 	o.recoverModules(context.Background())
 	if got := readTree(t, vol); !sameTree(got, swapOriginals) {
 		t.Fatalf("files after the next start %s", treeNames(got))
+	}
+	if !settledAfter {
+		t.Fatal("settle ran while the dead supervisor's swap helper was still there")
 	}
 	checkLeftovers(t, vol)
 	got, _, err := j.Latest("r1")

@@ -351,23 +351,24 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	// the backup's files and rows came from, also gets the reason on its line, since
 	// starting it as it is would run it against rows its files or code don't match.
 	down := map[string]bool{}
-	// A volume this restore creates goes to its record before the write that
+	// A volume this restore may create goes to its record before the write that
 	// creates it, so a rollback to the safety backup, which has no copy of it,
-	// removes it. A module whose volume can't be listed isn't counted as new.
-	existing, listedVols := map[string]bool{}, false
+	// removes it. When the volumes can't be listed every module written is
+	// recorded: the rollback removes only a volume its safety backup has no copy
+	// of, and that backup copied every volume there was.
+	existing := map[string]bool{}
 	if md != nil {
 		if vols, err := md.ListModuleVolumes(ctx); err == nil {
-			listedVols = true
 			for _, v := range vols {
 				existing[v.Module] = true
 			}
 		} else {
-			slog.Warn("restore: module volumes not listed; a volume this restore creates won't be removed by a rollback", "restore", rec.ID, "err", err)
+			slog.Warn("restore: module volumes not listed; every module written is recorded as new", "restore", rec.ID, "err", err)
 		}
 	}
 	for _, e := range kept.entries {
 		inBackup[e.Module] = true
-		if e.Unusable == "" && listedVols && !existing[e.Module] {
+		if e.Unusable == "" && !existing[e.Module] {
 			if err := o.saveModuleVolumeAdded(rec.ID, e.Module); err != nil {
 				failed = true
 				down[e.Module] = true
