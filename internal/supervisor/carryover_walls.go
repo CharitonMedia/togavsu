@@ -35,11 +35,11 @@ func carryWallVersion(rows []string) string {
 }
 
 // carryItemMatters are the matters whose walls decide who may bring the item back: the
-// matter it names, the matter it had before (or the other side of a link), and the
-// matter it belongs to now.
-func carryItemMatters(it CarryItem, now string) []string {
+// matter it names, the matter it had before (or the other side of a link), and every
+// matter it belongs to now (carryMattersNow).
+func carryItemMatters(it CarryItem, nows []string) []string {
 	var out []string
-	for _, m := range []string{it.MatterID, it.MatterFrom, now} {
+	for _, m := range append([]string{it.MatterID, it.MatterFrom}, nows...) {
 		if m != "" && !slices.Contains(out, m) {
 			out = append(out, m)
 		}

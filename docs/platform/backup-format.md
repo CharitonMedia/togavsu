@@ -59,7 +59,7 @@ The supervisor reads `files/bytes.tar` from the core's `GET /internal/v1/file-by
 
 Each version or rendition is copied once per archive; they never change. The core sends an `X-Togavsu-Export: complete` trailer after the last byte. The backup fails on a stream without that trailer, on a redirect, or on a body that isn't `application/x-tar`.
 
-The safety backup a restore takes while the core is stopped has no `file_bytes`. It doesn't need them: a restore never deletes stored file bytes, and the files that rollback point names are still in storage.
+The safety backup a restore takes while the core is stopped has no `file_bytes`. It doesn't need them: a restore never deletes stored file bytes, and the files that rollback point names are still in storage. A carry-over that writes back a file version saved after the restored backup checks its bytes through the core first, and when they are gone takes them from the file export of another backup on this computer that holds them ([interfaces](interfaces.md), carry-over bring-back).
 
 ### Field key
 

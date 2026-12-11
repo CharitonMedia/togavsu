@@ -233,6 +233,7 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 			Backups:  store,
 			DB:       supervisor.PsqlCarry{Bin: "psql", URL: carryURL, App: carryApp},
 			FieldKey: supervisor.DatabaseFieldKey("psql", carryURL, cfg.FieldKey),
+			Objects:  coreFiles,
 			Runtime:  docker,
 			Outbox:   outbox,
 			Gate:     ops.Gate,

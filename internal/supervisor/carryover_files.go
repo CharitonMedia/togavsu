@@ -15,21 +15,23 @@ import (
 // AES-GCM under a key the core derives from the field key it runs with
 // (internal/storage Sealed, internal/files Service.blobKey).
 //
-// Carry-over brings back rows, never bytes: the safety backup a restore takes skips the
-// file export (Store.Create), so it holds no file contents. Nothing removes the bytes of
-// an object the restored database doesn't list either: a restore writes only the objects
-// the archive holds, each under its id, and the core has no sweep of unlisted objects.
-// So the bytes of a version saved after the backup are still where staff saved them,
-// sealed under the field key the core used before the restore. That is the key the
-// safety backup carries in its manifest.
+// The safety backup a restore takes skips the file export (Store.Create: the core is
+// stopped then), so it holds no file contents. Nothing removes the bytes of an object the
+// restored database doesn't list either: a restore writes only the objects the archive
+// holds, each under its id, and the core has no sweep of unlisted objects. So the bytes
+// of a version saved after the backup are normally still where staff saved them, sealed
+// under the field key the core used before the restore. That is the key the safety
+// backup carries in its manifest.
 //
-// The supervisor can't read those bytes: the local disk store is the core's volume, and
-// the cores are stopped while a bring-back writes. What it can check is the key. When
-// the field key the core uses now is the safety backup's, the bytes open as they did
-// before the restore. When it isn't (the restore adopted an archive's key from another
-// computer), or either key can't be read, an object whose bytes may be sealed is refused:
-// written back, it would point the core at contents it couldn't open, and the job would
-// still report it as brought back.
+// This file checks the key. When the field key the core uses now is the safety backup's,
+// the bytes open as they did before the restore. When it isn't (the restore adopted an
+// archive's key from another computer), or either key can't be read, an object whose
+// bytes may be sealed is refused: written back, it would point the core at contents it
+// couldn't open, and the job would still report it as brought back.
+//
+// Whether the bytes are there at all, with the size and SHA-256 the row records, is asked
+// of the running core, and missing bytes are put back from a backup that holds them
+// before the rows are written (carryover_bytes.go).
 
 // carryFileObjects are the tables whose rows point to stored bytes, with the column
 // that holds the object id.

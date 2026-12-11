@@ -20,10 +20,10 @@ import (
 // When a companion can't come (it waits, it was refused, it was left out, it is walled or
 // it conflicts without force), the version waits with it, with a reason that says why.
 //
-// The supervisor can't read the bytes themselves (carryover_files.go). What it can check
-// is that something says where they are: a version or rendition with no location row in
-// the set and none on the live database is refused, since the core would read it from a
-// home nothing vouches for.
+// Something must also say where the bytes are: a version or rendition with no location
+// row in the set and none on the live database is refused, since the core would read it
+// from a home nothing vouches for. Whether the bytes are there, at that location, is
+// checked through the running core (carryover_bytes.go).
 
 const (
 	carryLocationTable   = "core.file_object_locations"
@@ -182,13 +182,13 @@ func carryRawColumn(cols, row []string, col string) (string, bool) {
 func carryWithCompanions(chosen []*carryEval, evals []carryEval, seen, skipped map[string]bool, ready func(*carryEval) bool) []*carryEval {
 	comps := carryCompanions(evals)
 	for _, e := range slices.Clone(chosen) {
-		on := carryItemMatters(e.item, e.matterNow)
+		on := carryItemMatters(e.item, e.mattersNow)
 		for _, d := range comps[e] {
 			k := d.item.Key
 			if seen[k] || d.status == CarryApplied || d.status == CarryLeftOut || skipped[k] || !ready(d) {
 				continue
 			}
-			if !carryMattersWithin(carryItemMatters(d.item, d.matterNow), on) {
+			if !carryMattersWithin(carryItemMatters(d.item, d.mattersNow), on) {
 				continue
 			}
 			chosen = append(chosen, d)

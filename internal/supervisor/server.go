@@ -445,7 +445,21 @@ func decode(r *http.Request, dest any) error {
 	if r.Body == nil {
 		return nil
 	}
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	return decodeFrom(io.LimitReader(r.Body, 1<<20), dest)
+}
+
+// decodeAll reads a request body with no size cap. The carry-over routes use it: the
+// core sends them every key it skips, which grows with the list, and only the core,
+// holding the supervisor token, can call them.
+func decodeAll(r *http.Request, dest any) error {
+	if r.Body == nil {
+		return nil
+	}
+	return decodeFrom(r.Body, dest)
+}
+
+func decodeFrom(body io.Reader, dest any) error {
+	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dest); err != nil && !errors.Is(err, io.EOF) {
 		return ErrBadRequest

@@ -98,6 +98,11 @@ type supCarryItem struct {
 	// MatterNow is the matter the live record names now, when staff moved it after the
 	// restore; its wall applies too.
 	MatterNow string `json:"matter_now,omitempty"`
+	// MattersNow comes from the supervisor: every matter the live record belongs to now
+	// beyond MatterID, sorted, MatterNow among them (a link whose two files moved to two
+	// other matters is on both). carryWalled applies each one's wall and carryAllowed
+	// sends them back in expect; shownCarry clears it, so it never leaves the core.
+	MattersNow []string `json:"matters_now,omitempty"`
 	// Needs are the keys of other new work the record comes back with.
 	Needs        []string      `json:"needs,omitempty"`
 	Label        string        `json:"label"`
@@ -228,7 +233,7 @@ func (b *backups) listCarryovers(w http.ResponseWriter, r *http.Request) {
 	var got struct {
 		Carryovers []supCarry `json:"carryovers"`
 	}
-	if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers", "", nil, &got); err != nil {
+	if err := b.callAll(r.Context(), http.MethodGet, "/v1/carryovers", "", nil, &got); err != nil {
 		// A supervisor from before carry-over has no such route; it holds no lists.
 		var se *supError
 		if !errors.As(err, &se) || se.Status != http.StatusNotFound {
@@ -242,7 +247,7 @@ func (b *backups) listCarryovers(w http.ResponseWriter, r *http.Request) {
 		// matters walled from p doesn't show in them.
 		// One set that can't be read doesn't keep the others from the list.
 		var d supCarryDetail
-		if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+c.ID, "", nil, &d); err != nil {
+		if err := b.callAll(r.Context(), http.MethodGet, "/v1/carryovers/"+c.ID, "", nil, &d); err != nil {
 			entry, ok, show := carryUnopened(c, err)
 			if !ok {
 				fail(w, err)
@@ -268,7 +273,7 @@ func (b *backups) getCarryover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var d supCarryDetail
-	if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
+	if err := b.callAll(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
 		fail(w, err)
 		return
 	}
@@ -290,12 +295,12 @@ func (b *backups) getCarryoverJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var got supCarryJob
-	if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+id+"/jobs/"+job, "", nil, &got); err != nil {
+	if err := b.callAll(r.Context(), http.MethodGet, "/v1/carryovers/"+id+"/jobs/"+job, "", nil, &got); err != nil {
 		fail(w, err)
 		return
 	}
 	var d supCarryDetail
-	if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
+	if err := b.callAll(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
 		fail(w, err)
 		return
 	}
@@ -372,7 +377,7 @@ func (b *backups) bringBackCarryover(w http.ResponseWriter, r *http.Request) {
 		"expect": expect.matters, "expect_walls": expect.walls})
 	// The job stops Togavsu and writes the records back, so the request is audited first.
 	if err := b.audited(r.Context(), p, "bring back carry-over "+id, func() error {
-		return b.call(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/bring-back", "application/json", body, &job)
+		return b.callAll(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/bring-back", "application/json", body, &job)
 	}, func(ctx context.Context) error {
 		return b.record(ctx, p, "carryover", id, "bring_back", job.ID+": "+value)
 	}); err != nil {
@@ -416,7 +421,7 @@ func (b *backups) leaveOutCarryover(w http.ResponseWriter, r *http.Request) {
 	var d supCarryDetail
 	body := jsonBody(map[string]any{"items": in.Items, "skip": skip, "all": in.All, "undo": in.Undo, "by": string(p.UserID)})
 	if err := b.audited(r.Context(), p, what+" carry-over "+id, func() error {
-		return b.call(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/leave-out", "application/json", body, &d)
+		return b.callAll(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/leave-out", "application/json", body, &d)
 	}, func(ctx context.Context) error {
 		return b.record(ctx, p, "carryover", id, field, carryAudit(in.Items, in.All))
 	}); err != nil {
@@ -436,7 +441,7 @@ func (b *backups) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var d supCarryDetail
-	if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
+	if err := b.callAll(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
 		fail(w, err)
 		return
 	}
@@ -453,7 +458,7 @@ func (b *backups) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := b.audited(r.Context(), p, "delete carry-over "+id, func() error {
-		return b.call(r.Context(), http.MethodDelete, "/v1/carryovers/"+id, "", nil, nil)
+		return b.callAll(r.Context(), http.MethodDelete, "/v1/carryovers/"+id, "", nil, nil)
 	}, func(ctx context.Context) error {
 		return b.record(ctx, p, "carryover", id, "deleted", "true")
 	}); err != nil {
@@ -524,6 +529,7 @@ func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarry
 	for i := range d.Items {
 		it := &d.Items[i]
 		it.WallUser = ""
+		it.MattersNow = nil
 		it.Label = CarryLabel(it.Table, it.Kind)
 		if m, ok := names[domain.ID(it.MatterID)]; ok {
 			it.MatterName, it.MatterNumber = m.Name, m.Number
@@ -532,12 +538,26 @@ func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarry
 	return d
 }
 
-// carryExpect is what carryAllowed checked the walls against: by key, the matter_now
-// each item showed, and by matter, the wall version the detail named. A bring-back
-// sends both, and the supervisor refuses work on a record or wall that changed since.
+// carryExpect is what carryAllowed checked the walls against: by key, every matter each
+// item showed it belongs to now (carryNowsOf, joined by commas), and by matter, the wall
+// version the detail named. A bring-back sends both, and the supervisor refuses work on
+// a record or wall that changed since.
 type carryExpect struct {
 	matters map[string]string
 	walls   map[string]string
+}
+
+// carryNowsOf is every matter an item's live record belongs to now, sorted with no
+// repeats: matters_now, or matter_now alone from a supervisor that sends no list.
+func carryNowsOf(it supCarryItem) []string {
+	var out []string
+	for _, m := range append([]string{it.MatterNow}, it.MattersNow...) {
+		if m != "" && !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // carryAllowed applies matter walls to a bring-back or leave-out request before it goes
@@ -547,7 +567,7 @@ type carryExpect struct {
 // against. It writes the answer and returns false when the request stops here.
 func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.Principal, id string, items []string, all bool, what string) ([]string, func(supCarryJob) supCarryJob, carryExpect, bool) {
 	var d supCarryDetail
-	if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
+	if err := b.callAll(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
 		fail(w, err)
 		return nil, nil, carryExpect{}, false
 	}
@@ -557,8 +577,8 @@ func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.
 	// against the versions it reads when the items are chosen.
 	expect := carryExpect{matters: make(map[string]string, len(d.Items)), walls: d.WallVersions}
 	for _, it := range d.Items {
-		if it.MatterNow != "" {
-			expect.matters[it.Key] = it.MatterNow
+		if nows := carryNowsOf(it); len(nows) > 0 {
+			expect.matters[it.Key] = strings.Join(nows, ",")
 		}
 	}
 	if len(walled) == 0 {
@@ -640,10 +660,11 @@ func carryWalledProblem(w http.ResponseWriter, msg string, items []string) {
 // to working the saved wall out: the rows now, less the wall rows the saved work deleted,
 // plus those it added. The wall rows of a matter are on that matter, so only someone
 // both walls let in can bring a wall row back. An item that also names a second matter
-// (matter_from: the matter before a move, or the other side of a link) or a matter the
-// live record names now (matter_now) is walled when any of them is. A history or mirror
-// row (history_rows) is walled when any matter it is on is, the matters of its record
-// included, so a row whose record isn't listed is checked too. Items with no matter
+// (matter_from: the matter before a move, or the other side of a link) or matters the
+// live record belongs to now (matter_now, and every one in matters_now, as when both
+// files of a link moved to two other matters) is walled when any of them is. A history
+// or mirror row (history_rows) is walled when any matter it is on is, the matters of
+// its record included, so a row whose record isn't listed is checked too. Items with no matter
 // are never walled. Work on a walled matter that no admin is on waits in the list;
 // nothing here removes it.
 func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarryDetail) map[string]bool {
@@ -658,7 +679,7 @@ func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarr
 		return walls[m]
 	}
 	for _, it := range d.Items {
-		for _, m := range []string{it.MatterFrom, it.MatterNow} {
+		for _, m := range append([]string{it.MatterFrom}, carryNowsOf(it)...) {
 			if m != "" {
 				at(m)
 			}
@@ -711,7 +732,7 @@ func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarr
 		}
 	}
 	for _, it := range d.Items {
-		if hidden[it.MatterID] || hidden[it.MatterFrom] || hidden[it.MatterNow] {
+		if hidden[it.MatterID] || hidden[it.MatterFrom] || slices.ContainsFunc(carryNowsOf(it), func(m string) bool { return hidden[m] }) {
 			out[it.Key] = true
 		}
 	}

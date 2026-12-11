@@ -70,13 +70,14 @@ func (h *handlers) postCarryBringBack(w http.ResponseWriter, r *http.Request) {
 		All   bool     `json:"all"`
 		Force bool     `json:"force"`
 		By    string   `json:"by"`
-		// Expect is the matter_now, by key, of the list the caller checked walls on.
+		// Expect is the matters_now, by key and joined by commas, of the list the caller
+		// checked walls on (the matter_now alone when there is one).
 		Expect map[string]string `json:"expect"`
 		// ExpectWalls is that list's wall_versions. Absent, the job checks the walls
 		// against the versions it reads when choosing.
 		ExpectWalls map[string]string `json:"expect_walls"`
 	}
-	if err := decode(r, &body); err != nil {
+	if err := decodeAll(r, &body); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -130,7 +131,7 @@ func (h *handlers) postCarryLeaveOut(w http.ResponseWriter, r *http.Request) {
 		Undo  bool     `json:"undo"`
 		By    string   `json:"by"`
 	}
-	if err := decode(r, &body); err != nil {
+	if err := decodeAll(r, &body); err != nil {
 		writeErr(w, err)
 		return
 	}

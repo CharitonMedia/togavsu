@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -841,7 +842,9 @@ func buildCarryApply(rels map[string]carryRel, items []CarryItem, forced map[str
 		quoted[i] = rels[name].quoted()
 	}
 	s.mark("")
-	s.add("LOCK TABLE " + strings.Join(quoted, ", ") + " IN EXCLUSIVE MODE;\n")
+	// NOWAIT: a module holding one of these tables in an open transaction fails the
+	// write at once (nothing written) instead of keeping the cores stopped behind it.
+	s.add("LOCK TABLE " + strings.Join(quoted, ", ") + " IN EXCLUSIVE MODE NOWAIT;\n")
 	if err := carryCheck(s, &plan, rels, items, forced); err != nil {
 		return plan, err
 	}
@@ -1087,12 +1090,46 @@ func carryCheck(s *carryScript, plan *carryApplyPlan, rels map[string]carryRel, 
 	return nil
 }
 
+// carryDerived are the core tables that only project other rows, which the core fills
+// again from the rows they copy: the billing report projections (billing_unbilled and
+// billing_aging, one row per billing record, dropped with it by ON DELETE CASCADE), the
+// version counters of those projections, the trust balance cache (RebuildBalances writes
+// it from the ledger) and the Files search text (written from a file's newest Markdown
+// copy). Carry-over leaves them out (carrySkip), so a carried delete can never choose
+// their rows, and a row there that points at a deleted row is cleanup the foreign key
+// was made to do, not work staff saved. The other tables carrySkip leaves out are not
+// on this list: sessions, sign-in secrets, edit locks, saved requests, outboxes,
+// delivery cursors and the trust balance checks still owed record something that
+// happened, which nothing rebuilds, so a delete that one of their rows points at is still
+// refused. Matched on the schema-qualified name.
+var carryDerived = []string{
+	"core.billing_aging",
+	"core.billing_projection_versions",
+	"core.billing_unbilled",
+	"core.file_search_text",
+	"core.trust_balance_cache",
+}
+
+// carryDerivedSQL is carryDerived as a SQL text array.
+func carryDerivedSQL() string {
+	quoted := make([]string, len(carryDerived))
+	for i, t := range carryDerived {
+		quoted[i] = carryLiteral(t)
+	}
+	return "ARRAY[" + strings.Join(quoted, ", ") + "]::text[]"
+}
+
 // carryRefCheck writes the check, run just before a delete, that no row in any table
 // points through a foreign key (whatever its ON DELETE action) at a row the delete
 // removes. Deletes run children first, so a child the job deletes too is gone by then;
-// in a table that points at itself, a row the same delete removes doesn't count. The
-// foreign keys are read from the catalog inside the transaction. A row that points
-// there raises carryPointedMessage, so nothing is written and nothing cascades.
+// in a table that points at itself, a row the same delete removes doesn't count. A
+// derived table's row (carryDerived) doesn't count when its foreign key cleans it up
+// (ON DELETE CASCADE or SET NULL): replaying the delete of a billable time entry that
+// no invoice bills yet drops its billing_unbilled row as the core's delete does. A
+// derived row whose key would stop the delete (RESTRICT, NO ACTION, SET DEFAULT) still
+// counts. The foreign keys and their actions are read from the catalog inside the
+// transaction. A row that points there raises carryPointedMessage, so nothing is
+// written and nothing cascades.
 func carryRefCheck(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) {
 	var match, self []string
 	if g.cols != nil {
@@ -1127,6 +1164,7 @@ func carryRefCheck(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) {
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE con.contype = 'f' AND con.confrelid = %[1]s::regclass
+      AND NOT (con.confdeltype IN ('c', 'n') AND n.nspname || '.' || c.relname = ANY (%[7]s))
   LOOP
     EXECUTE 'SELECT EXISTS (SELECT 1 FROM ' || carry_f.child || ' AS carry_c JOIN ' || %[2]s || ' AS carry_t ON ' || carry_f.cond
       || ' JOIN pg_temp.%[3]s AS carry_d ON ' || %[4]s
@@ -1136,7 +1174,7 @@ func carryRefCheck(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) {
     END IF;
   END LOOP;
 END $carry$;
-`, carryLiteral(r.quoted()), carryLiteral(r.only()), tmp, carryLiteral(strings.Join(match, " AND ")), carryLiteral(selfSQL), carryPointedMessage))
+`, carryLiteral(r.quoted()), carryLiteral(r.only()), tmp, carryLiteral(strings.Join(match, " AND ")), carryLiteral(selfSQL), carryPointedMessage, carryDerivedSQL()))
 }
 
 // carryTakenMessage is the fixed text the apply script raises when an append-only row
@@ -1395,8 +1433,19 @@ func (p PsqlCarry) Apply(ctx context.Context, job string, items []CarryItem, for
 	if err == nil {
 		return nil
 	}
+	if strings.Contains(stderr, carryLockBusyMessage) {
+		err = errors.Join(ErrCarryLockBusy, err)
+	}
 	return fmt.Errorf("carry-over apply%s: psql: %w: %s", plan.where(stderr), err, carryPsqlError(stderr))
 }
+
+// ErrCarryLockBusy is a write that found a table it writes held by another open
+// transaction, such as a module's. Nothing was written; the job may try again.
+var ErrCarryLockBusy = errors.New("a table was in use by another writer")
+
+// carryLockBusyMessage is the text PostgreSQL gives when LOCK TABLE ... NOWAIT finds
+// the table held (SQLSTATE 55P03).
+const carryLockBusyMessage = "could not obtain lock on relation"
 
 // Committed reports whether job's write committed: its row is in carryCommitTable.
 func (p PsqlCarry) Committed(ctx context.Context, job string) (bool, error) {
@@ -1436,6 +1485,9 @@ func carryPsqlError(stderr string) string {
 	}
 	if strings.Contains(msg, carryChangedMessage) {
 		return "a record changed while Togavsu was bringing records back, so nothing was written"
+	}
+	if strings.Contains(msg, carryLockBusyMessage) {
+		return "a module was writing to the same records at that moment, so nothing was written"
 	}
 	if strings.Contains(msg, carryPointedMessage) {
 		return "a record saved after the restore still points to one being removed, so nothing was written"

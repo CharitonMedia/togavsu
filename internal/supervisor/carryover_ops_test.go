@@ -38,6 +38,9 @@ type fakeCarryDB struct {
 	lostAnswer error
 	// committedErr makes Committed fail, as an unreachable database does.
 	committedErr error
+	// applyHook, when set, runs first in Apply; an error it returns is Apply's, with
+	// nothing written.
+	applyHook func() error
 }
 
 func (f *fakeCarryDB) step(s string) {
@@ -143,6 +146,11 @@ func (f *fakeCarryDB) Apply(_ context.Context, job string, items []CarryItem, fo
 	defer f.mu.Unlock()
 	f.step("apply")
 	f.forced = append(f.forced, forced)
+	if f.applyHook != nil {
+		if err := f.applyHook(); err != nil {
+			return err
+		}
+	}
 	if f.applyErr != nil {
 		return f.applyErr
 	}
@@ -964,5 +972,85 @@ func TestCarryRecoverMarksCommittedRunningJob(t *testing.T) {
 	got, _ := c.Job(carryTestSet, id)
 	if got.Status != "completed" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestCarryRecoverRunningJobUnreadableRecord(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
+	rt.states = map[string]string{"core-1": "exited"}
+	job := CarryJob{ID: "job-20261211T020000Z-0000000000000003", SetID: carryTestSet, Status: "running",
+		Items: []string{"pending"}, Stopped: []string{"core-1"}, By: "u1"}
+	if err := c.Store.PutJob(carryTestSet, job); err != nil {
+		t.Fatal(err)
+	}
+	db.commits = map[string]bool{job.ID: true}
+	db.committedErr = errors.New("psql: could not connect to server")
+	if err := c.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !containsStep(*order, "restart:core-1") {
+		t.Fatalf("stopped core not started: %v", *order)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "running" || !got.Unconfirmed {
+		t.Fatalf("recovery recorded an outcome it couldn't check: %+v", got)
+	}
+	if err := c.Delete(t.Context(), carryTestSet); !errors.Is(err, ErrBusy) {
+		t.Fatalf("list deleted while its write is unchecked: %v", err)
+	}
+	db.mu.Lock()
+	db.committedErr = nil
+	db.mu.Unlock()
+	if _, err := c.LeaveOut(t.Context(), carryTestSet, []string{"skip"}, nil, false, true, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := c.Store.State(carryTestSet)
+	if st.Marks["pending"].State != CarryApplied {
+		t.Fatalf("%+v", st.Marks["pending"])
+	}
+}
+
+func TestCarryApplyRetriesBusyLocks(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		busy   int
+		status string
+	}{
+		{"frees up", 2, "completed"},
+		{"stays busy", carryLockTries, "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, db, rt, order := testCarryover(t)
+			var pauses int
+			c.pause = func(time.Duration) { pauses++ }
+			left := tc.busy
+			db.applyHook = func() error {
+				if left > 0 {
+					left--
+					return ErrCarryLockBusy
+				}
+				return nil
+			}
+			job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Wait(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := c.Job(carryTestSet, job.ID)
+			if got.Status != tc.status {
+				t.Fatalf("%+v", got)
+			}
+			if tc.status == "failed" && !strings.Contains(got.Error, "Nothing was written") {
+				t.Fatalf("%+v", got)
+			}
+			if pauses != min(tc.busy, carryLockTries-1) {
+				t.Fatalf("paused %d times", pauses)
+			}
+			if !containsStep(*order, "restart:core-1") || rt.states["core-1"] != "running" {
+				t.Fatalf("core not restarted: %v", *order)
+			}
+		})
 	}
 }

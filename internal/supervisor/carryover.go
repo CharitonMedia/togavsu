@@ -116,7 +116,9 @@ type CarryItem struct {
 	History bool `json:"history,omitempty"`
 	// Mirror marks a row of a table the core keeps as a copy of a practice or billing
 	// record (core.matters, core.invoices, ...). A mirror row is History too: it is not
-	// listed, and it comes back with the record it copies (see CarryMirrorOf).
+	// listed, and it comes back with the record it copies (see CarryMirrorOf). A trust
+	// write's replay record (core.trust_idempotency) is a mirror too: it comes back with
+	// the rows that write created (carryover_idem.go).
 	Mirror bool `json:"mirror,omitempty"`
 	// WallUser is the user a matter wall row lets in, for a practice_records "wall" row,
 	// so the core can apply the wall the saved work had before it brings that work back.
@@ -296,7 +298,6 @@ var carrySkip = map[string]bool{
 	"api_tokens":                  true,
 	"core_idempotency":            true,
 	"calendar_idempotency":        true,
-	"trust_idempotency":           true,
 	"trust_balance_cache":         true,
 	"trust_balance_checks":        true,
 	"billing_aging":               true,
@@ -325,10 +326,9 @@ func CarrySkipped(table string) bool {
 
 // CarryHistory reports whether a table's rows come back with the records they describe
 // rather than being listed as work: the history tables (audit_log, events) and the
-// mirror tables.
+// mirror tables, trust_idempotency's replay records included.
 func CarryHistory(table string) bool {
-	_, mirror := carryMirrors[table]
-	return table == "core.audit_log" || table == "core.events" || mirror
+	return table == "core.audit_log" || table == "core.events" || CarryMirror(table)
 }
 
 // carryMirrors are the core tables that copy practice and billing records, by table: the
@@ -351,8 +351,11 @@ var carryMirrors = map[string]string{
 	"core.invoice_lines":    "invoice_id",
 }
 
-// CarryMirror reports whether a table copies practice or billing records.
+// CarryMirror reports whether a table copies practice or billing records, or keeps the
+// replay records of trust writes (core.trust_idempotency, carryover_idem.go). A replay
+// record holds a copy of the answer to the write it records, so like a copy of a record
+// it is not listed and comes back only with that write.
 func CarryMirror(table string) bool {
 	_, ok := carryMirrors[table]
-	return ok
+	return ok || table == carryIdemTable
 }

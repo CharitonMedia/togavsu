@@ -31,7 +31,11 @@ type Carryover struct {
 	// Backups. A carried file version, rendition or location is refused unless that key
 	// is the one FieldKey returns (carryover_files.go).
 	SafetyFieldKey func(ctx context.Context, safetyID string) ([]byte, error)
-	Outbox         *Outbox
+	// Objects asks the running core whether the stored bytes of a carried file version
+	// or rendition are there and read back whole, and puts them back from a backup that
+	// holds them (carryover_bytes.go). Nil checks nothing.
+	Objects CarryObjects
+	Outbox  *Outbox
 	// Gate is the supervisor's operation gate. A bring-back holds it from the moment
 	// the core stops until the core is healthy again.
 	Gate *Gate
@@ -48,6 +52,10 @@ type Carryover struct {
 	restarts atomic.Bool
 	// safetyKeys holds the SHA-256 of each safety backup's field key once read.
 	safetyKeys sync.Map
+	// lostBytes names the objects a bring-back found missing and no backup holds.
+	lostBytes sync.Map
+	// pause waits between tries of a write whose tables were in use; tests replace it.
+	pause func(time.Duration)
 }
 
 // CarryCounts counts a set's items (history rows aside) by status.
@@ -88,6 +96,12 @@ type CarryItemView struct {
 	// MatterNow is the matter the live record names now, when that isn't MatterID: staff
 	// moved it after the restore. The core applies its wall too.
 	MatterNow string `json:"matter_now,omitempty"`
+	// MattersNow is every matter the record belongs to now beyond MatterID, sorted:
+	// MatterNow, and for a row that takes its matter from more than one parent (a link
+	// whose two files moved to two other matters) each other matter they lead to. The
+	// core applies every one's wall, sends them back joined by commas in expect, and
+	// doesn't pass them on.
+	MattersNow []string `json:"matters_now,omitempty"`
 	// Needs are the keys of other new work the record can't come back without, not
 	// brought back yet, such as a file's new version. A bring-back names them too.
 	Needs        []string   `json:"needs,omitempty"`
@@ -324,11 +338,12 @@ type carryEval struct {
 	status string
 	reason string
 	mark   *CarryMark
-	// live is the live row read for it, found whether there was one, and matterNow the
-	// matter that row names. Set only for items read live.
-	live      []string
-	found     bool
-	matterNow string
+	// live is the live row read for it, found whether there was one, and mattersNow
+	// every matter the record belongs to now beyond MatterID (carryMattersNow). Set only
+	// for items read live.
+	live       []string
+	found      bool
+	mattersNow []string
 }
 
 // carryHistoryOf is the record id a history or mirror row goes with: core.audit_log's
@@ -396,20 +411,23 @@ func carryHistoryMatters(evals []carryEval) map[string][]string {
 		if id == "" {
 			continue
 		}
-		byRecord[id] = append(byRecord[id], carryItemMatters(e.item, e.matterNow)...)
+		byRecord[id] = append(byRecord[id], carryItemMatters(e.item, e.mattersNow)...)
 		if e.item.History && carryHistoryEntity(e.item) == "matter" {
 			byRecord[id] = append(byRecord[id], id)
 		}
 	}
+	// A trust write's replay record is on the matters of every row that write created
+	// (carryover_idem.go).
+	covers, _ := carryIdemCovers(evals)
 	out := map[string][]string{}
 	for i := range evals {
 		e := &evals[i]
 		if !e.item.History {
 			continue
 		}
-		ms := carryItemMatters(e.item, e.matterNow)
-		if of[i] != "" {
-			ms = append(ms, byRecord[of[i]]...)
+		ms := carryItemMatters(e.item, e.mattersNow)
+		for _, id := range carryHistoryRecords(e, covers) {
+			ms = append(ms, byRecord[id]...)
 		}
 		out[e.item.Key] = carryUniq(ms)
 	}
@@ -422,7 +440,7 @@ func carryEvalMatters(e *carryEval, hm map[string][]string) []string {
 	if e.item.History {
 		return hm[e.item.Key]
 	}
-	return carryItemMatters(e.item, e.matterNow)
+	return carryItemMatters(e.item, e.mattersNow)
 }
 
 // carryMissing lists the saved columns that hold a value and that the live table lacks,
@@ -535,8 +553,8 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 			return nil, err
 		}
 		// A record that takes its matter from a parent belongs now to the matter that
-		// parent has now: staff may have moved it after the restore. That matter is
-		// matterNow, so the core's walls and expect check cover it.
+		// parent has now: staff may have moved it after the restore. Every such matter
+		// is in mattersNow, so the core's walls and expect check cover each one.
 		nows, err := carryMattersNow(ctx, c.DB, schema, probe, rows)
 		if err != nil {
 			return nil, err
@@ -545,7 +563,7 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 			e := &evals[probeAt[j]]
 			row, found := rows[it.Key]
 			e.live, e.found = row, found
-			e.matterNow = nows[it.Key]
+			e.mattersNow = nows[it.Key]
 			if reason := carryConflict(it, schema[it.Table], row, found); reason != "" {
 				e.base, e.reason = CarryConflict, reason
 			}
@@ -568,6 +586,11 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 	if err := c.carryCompanionsCheck(ctx, schema, evals); err != nil {
 		return nil, err
 	}
+	// Its bytes must be in storage, with the size its row records (carryover_bytes.go).
+	c.carryBytesCheck(ctx, set.ID, evals)
+	// A trust write comes back only with the replay record that answers its client's
+	// retry (carryover_idem.go).
+	carryIdemCheck(evals)
 	return evals, nil
 }
 
@@ -744,12 +767,13 @@ func carryDetailOf(set CarrySet, st CarryState, evals []carryEval) CarryDetail {
 		}
 		it := e.item
 		carryCount(&d.Counts, e.status)
-		now := e.matterNow
-		if now == it.MatterID {
-			now = ""
+		now := ""
+		if len(e.mattersNow) > 0 {
+			now = e.mattersNow[0]
 		}
 		d.Items = append(d.Items, CarryItemView{Key: it.Key, Table: it.Table, Kind: it.Kind, RecordID: it.RecordID,
-			MatterID: it.MatterID, MatterFrom: it.MatterFrom, MatterNow: now, WallUser: it.WallUser, Op: it.Op, Fields: it.Fields,
+			MatterID: it.MatterID, MatterFrom: it.MatterFrom, MatterNow: now, MattersNow: carryUniq(e.mattersNow),
+			WallUser: it.WallUser, Op: it.Op, Fields: it.Fields,
 			Needs:  carryNeedsMissing([]*carryEval{e}, need, map[string]bool{it.Key: true}),
 			Status: e.status, Reason: e.reason, HistoryCount: hist[it.RecordID], Mark: e.mark})
 	}
@@ -800,8 +824,9 @@ func (c *Carryover) BringBack(ctx context.Context, id string, keys, skip []strin
 }
 
 // BringBackChecked is BringBack for a caller that checked matter walls on the list it
-// read: expect holds, by key, the matter_now that list showed ("" for none). A chosen
-// item whose live record names another matter now moved after the caller checked it,
+// read: expect holds, by key, the matters_now that list showed, joined by commas
+// (carryNowsKey: the matter_now alone when there is one, "" for none). A chosen item
+// whose record belongs to another set of matters now moved after the caller checked it,
 // so the request is refused. Nil expect checks nothing.
 func (c *Carryover) BringBackChecked(ctx context.Context, id string, keys, skip []string, all, force bool, by string, expect map[string]string) (CarryJob, error) {
 	return c.BringBackGuarded(ctx, id, keys, skip, all, force, by, expect, nil)
@@ -913,11 +938,9 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	if expect != nil {
 		var moved []string
 		for _, e := range chosen {
-			now := e.matterNow
-			if now == e.item.MatterID {
-				now = ""
-			}
-			if now != expect[e.item.Key] {
+			// Every matter the record belongs to now is compared, so a link whose second
+			// file moved since the list was read is caught as well as its first.
+			if carryNowsKey(e.mattersNow) != expect[e.item.Key] {
 				moved = append(moved, e.item.Key)
 			}
 		}
@@ -941,23 +964,28 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 			held[e.item.RecordID] = true
 		}
 	}
+	// A trust write's replay record goes with every row that write created
+	// (carryover_idem.go); carryNeeds keeps those rows together, so it comes once, in
+	// the job that writes them.
+	covers, _ := carryIdemCovers(evals)
 	for i := range evals {
 		e := &evals[i]
 		if !e.item.History || seen[e.item.Key] {
 			continue
 		}
 		// A mirror row changed after the restore only when its record was, so it comes
-		// with force as its record does.
+		// with force as its record does. A replay record whose key a client used again
+		// after the restore holds its write in conflict too (carryIdemCheck).
 		if e.status != CarryPending && !(e.item.Mirror && force && e.status == CarryConflict) {
 			continue
 		}
 		// The core skips a row on a matter walled from the admin, and every row of a
 		// skipped item's record, whether that record is listed or not.
-		of := carryHistoryOf(e.item)
-		if skipped[e.item.Key] || skippedRecords[of] {
+		of := carryHistoryRecords(e, covers)
+		if skipped[e.item.Key] || slices.ContainsFunc(of, func(r string) bool { return skippedRecords[r] }) {
 			continue
 		}
-		if records[of] || (all && !held[of]) {
+		if carryHistoryComes(of, records, held, all) {
 			chosen = append(chosen, e)
 			seen[e.item.Key] = true
 		}
@@ -999,7 +1027,9 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 // current_version_id has none, so without this a file could come back pointing at a
 // version that isn't there. A file version or rendition also needs the added or changed
 // rows that point back to it, where its bytes are stored and its quarantine marks
-// (carryCompanions), so it never comes back without them.
+// (carryCompanions), so it never comes back without them. The rows one trust write
+// created need each other, so they come back in one job with the replay record that
+// answers that write's retry (carryIdemNeeds).
 func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 	added := map[string][]*carryEval{}
 	for i := range evals {
@@ -1009,6 +1039,7 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 		}
 	}
 	out := carryCompanions(evals)
+	carryIdemNeeds(evals, out)
 	if len(added) == 0 {
 		return out
 	}
@@ -1121,11 +1152,12 @@ type carryLive struct {
 	found bool
 }
 
-// carryGuard is what a job's items were chosen against: by key, the matter each record
-// belonged to then (matterNow, "" for none), and by matter, the wall version of every
-// matter in play. recheck compares both again once the cores have stopped.
+// carryGuard is what a job's items were chosen against: by key, every matter each
+// record belonged to then beyond MatterID (mattersNow, none for none), and by matter, the
+// wall version of every matter in play. recheck compares both again once the cores have
+// stopped.
 type carryGuard struct {
-	nows  map[string]string
+	nows  map[string][]string
 	walls map[string]string
 }
 
@@ -1133,10 +1165,10 @@ type carryGuard struct {
 // mirror rows included (hm, from carryHistoryMatters), and refuses the items on a matter
 // whose version differs from expectWalls (nil checks nothing).
 func (c *Carryover) guardOf(ctx context.Context, chosen []*carryEval, hm map[string][]string, expectWalls map[string]string) (carryGuard, error) {
-	g := carryGuard{nows: make(map[string]string, len(chosen)), walls: map[string]string{}}
+	g := carryGuard{nows: make(map[string][]string, len(chosen)), walls: map[string]string{}}
 	var matters []string
 	for _, e := range chosen {
-		g.nows[e.item.Key] = e.matterNow
+		g.nows[e.item.Key] = e.mattersNow
 		matters = append(matters, carryEvalMatters(e, hm)...)
 	}
 	if matters = carryUniq(matters); len(matters) > 0 {
@@ -1184,8 +1216,11 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	}
 	var stopErr, checkErr, applyErr, markErr error
 	unconfirmed, wrote := false, false
+	// The stored bytes of the files it writes are checked, and put back from a backup
+	// when missing, while the core still runs (carryover_bytes.go).
+	checkErr = c.carryBytesReady(ctx, job.SetID, items)
 	var cores []ContainerInfo
-	if c.Runtime != nil {
+	if checkErr == nil && c.Runtime != nil {
 		list, err := c.Runtime.ListAllCores(ctx)
 		if err != nil {
 			stopErr = err
@@ -1203,7 +1238,7 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	}
 	if stopErr != nil {
 		job.Stopped = nil
-	} else {
+	} else if checkErr == nil {
 		// The ids are saved before any stop, so a supervisor that restarts mid-job
 		// starts them again. Without that record nothing is stopped.
 		if err := put(); err != nil {
@@ -1227,12 +1262,19 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 			}
 		}
 	}
-	if stopErr == nil {
+	if stopErr == nil && checkErr == nil {
 		checkErr = c.recheck(ctx, items, forced, guard)
 	}
 	if stopErr == nil && checkErr == nil {
 		applyErr = c.DB.Apply(ctx, job.ID, items, forced)
-		if applyErr != nil {
+		// A module mid-transaction on a table the write needs fails the lock at once;
+		// the write is tried again after a short pause, then the job fails with nothing
+		// written and the cores start again.
+		for try := 1; errors.Is(applyErr, ErrCarryLockBusy) && try < carryLockTries; try++ {
+			c.sleep(carryLockPause)
+			applyErr = c.DB.Apply(ctx, job.ID, items, forced)
+		}
+		if applyErr != nil && !errors.Is(applyErr, ErrCarryLockBusy) {
 			// The write is one transaction that records the job last, so an error the
 			// connection gave after the commit is settled by reading that record.
 			done, cerr := c.committed(ctx, job.ID)
@@ -1312,6 +1354,21 @@ func (c *Carryover) committed(ctx context.Context, job string) (bool, error) {
 	return false, err
 }
 
+func (c *Carryover) sleep(d time.Duration) {
+	if c.pause != nil {
+		c.pause(d)
+		return
+	}
+	time.Sleep(d)
+}
+
+// carryLockTries is how many times a write that found its tables in use is tried, and
+// carryLockPause the wait between tries.
+const (
+	carryLockTries = 5
+	carryLockPause = 2 * time.Second
+)
+
 // carryCommitReads is how many times a lost write's commit record is read before the
 // job is left unconfirmed.
 const carryCommitReads = 3
@@ -1365,9 +1422,9 @@ func (c *Carryover) settleJob(ctx context.Context, job CarryJob) error {
 // saved over since the admin chose it: an item not in forced must still read as the
 // restore left it, and a forced one as it read when it was chosen, so a record staff
 // moved to a walled matter in that moment is never written over. It then follows each
-// record's parents again and fails when any record belongs to another matter now than
-// when it was chosen (staff moved a parent, such as a file, without touching the record
-// itself), and reads the walls again and fails when the wall of any matter in play
+// record's parents again and fails when any record belongs to other matters now than
+// when it was chosen, every one of them compared (staff moved a parent, such as a file,
+// without touching the record itself), and reads the walls again and fails when the wall of any matter in play
 // reads another version than guard holds. It is the early check: modules keep their
 // database logins while the cores are stopped, so Apply locks the tables and checks the
 // rows again inside its write.
@@ -1410,12 +1467,14 @@ func (c *Carryover) recheck(ctx context.Context, items []CarryItem, forced map[s
 		matters = append(matters, m)
 	}
 	for _, it := range probe {
+		// Every matter the record belongs to now, so a second parent moved in that moment
+		// is caught as well as the first.
 		now := nows[it.Key]
-		if now != guard.nows[it.Key] {
+		if !carrySameNows(now, guard.nows[it.Key]) {
 			moved++
 		}
 		matters = append(matters, carryItemMatters(it, now)...)
-		matters = append(matters, guard.nows[it.Key])
+		matters = append(matters, guard.nows[it.Key]...)
 	}
 	if moved > 0 {
 		return fmt.Errorf("Staff moved %s to another matter while Togavsu was getting ready to bring them back. Open the list again: it shows what changed", plural(moved, "of these records", "of these records"))
@@ -1581,7 +1640,7 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 	// The write is one transaction that records the job in its last statement, so the
 	// job either committed every item or none.
 	written := 0
-	done, err := c.DB.Committed(ctx, job.ID)
+	done, err := c.committed(ctx, job.ID)
 	if err == nil && done {
 		written = len(job.Items)
 	}
@@ -1589,10 +1648,14 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 	var subject, body string
 	switch {
 	case err != nil:
-		job.Status = "interrupted"
-		job.Error = "The supervisor restarted during this bring-back, and Togavsu couldn't check what was written. Cause: " + Scrub(err.Error())
-		subject = "Bringing back saved work was interrupted"
-		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". Togavsu couldn't check what was written, so look at that carry-over on the Backups tab. Cause: " + Scrub(err.Error())
+		// The commit record can't be read yet: the job stays open, unconfirmed, and
+		// the next change to its list or the next start reads the record again.
+		job.Status = "running"
+		job.Unconfirmed = true
+		job.Finished = time.Time{}
+		job.Error = "The supervisor restarted during this bring-back, and Togavsu couldn't yet check whether the records went in. It checks again before the next change to this list and when the supervisor starts. Cause: " + Scrub(err.Error())
+		subject = "Bringing back saved work needs a check"
+		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". Togavsu couldn't yet check what was written; it checks again before that list changes. Cause: " + Scrub(err.Error())
 	case written > 0:
 		job.Status = "completed"
 		job.Applied = written

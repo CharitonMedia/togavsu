@@ -18,8 +18,10 @@ import (
 // its matter from the rows it points to. CarryDiff works that out from the dumps, so
 // MatterID is the matter the parents had when the safety backup was taken. Staff may
 // move a parent to another matter after the restore; the record would then come back on
-// that matter. evaluate follows the same links through the live rows and reports that
-// matter as MatterNow, so the core's walls and its expect check cover it.
+// that matter. evaluate follows the same links through the live rows and reports every
+// such matter: the first as MatterNow, all of them as MattersNow, so the core's walls
+// and its expect check cover each one. A link row whose two files moved to two other
+// matters is on both.
 
 // CarryLookup asks for the live rows of Table whose Column holds one of Values. Each
 // value is a raw COPY text field, as the dump and Rows write it.
@@ -187,26 +189,29 @@ func carryLiveMatters(ctx context.Context, db CarryDB, tables map[string]CarryLi
 	return out, nil
 }
 
-// carryLiveMatterNow is the matter the item would belong to through its parents in the
-// live database, when that is neither MatterID nor MatterFrom (whose walls the core
-// checks already), or "". ms are the matters carryLiveMatters found for its rows.
-func carryLiveMatterNow(it CarryItem, ms []string) string {
+// carryLiveMattersNow adds to have, in order and with no repeats, every matter in ms the
+// item would belong to through its parents in the live database that is neither
+// MatterID nor MatterFrom (whose walls the core checks already). ms are the matters
+// carryLiveMatters found for one of its rows.
+func carryLiveMattersNow(it CarryItem, have, ms []string) []string {
 	for _, m := range ms {
-		if m != it.MatterID && m != it.MatterFrom {
-			return m
+		if m != "" && m != it.MatterID && m != it.MatterFrom && !slices.Contains(have, m) {
+			have = append(have, m)
 		}
 	}
-	return ""
+	return have
 }
 
-// carryMattersNow is, by item key, the matter each item's record belongs to in the live
-// database now: the matter its live row names, or else, for a row that takes its matter
-// from its parents, the first matter they lead to that is neither MatterID nor MatterFrom.
-// An item with neither is "". rows are the live rows Rows read for items. evaluate lists
-// the result as matter_now; recheck works it out again once the cores have stopped, so a
-// parent staff moved in the moment before is caught.
-func carryMattersNow(ctx context.Context, db CarryDB, schema map[string]CarryLiveTable, items []CarryItem, rows map[string][]string) (map[string]string, error) {
-	out := make(map[string]string, len(items))
+// carryMattersNow is, by item key, every matter each item's record belongs to in the
+// live database now, beyond MatterID: first the matter its live row names, when that
+// isn't MatterID, then, for a row that takes its matter from its parents, every matter
+// they lead to that is neither MatterID nor MatterFrom. A link whose two files staff
+// moved to two other matters is on both, so every one of their walls is checked. An item
+// with none has no entry. rows are the live rows Rows read for items. evaluate lists the
+// first as matter_now and all of them as matters_now; recheck works them out again once
+// the cores have stopped, so a parent staff moved in the moment before is caught.
+func carryMattersNow(ctx context.Context, db CarryDB, schema map[string]CarryLiveTable, items []CarryItem, rows map[string][]string) (map[string][]string, error) {
+	out := make(map[string][]string, len(items))
 	var starts []carryLiveStart
 	var startAt []int
 	for i, it := range items {
@@ -214,7 +219,9 @@ func carryMattersNow(ctx context.Context, db CarryDB, schema map[string]CarryLiv
 		if found {
 			// Rows answers in the item's column order, not the live table's.
 			cols, _ := carryRowOf(it)
-			out[it.Key] = carryRowMatter(it.Table, carryRowVal(cols, row), it.RecordID)
+			if m := carryRowMatter(it.Table, carryRowVal(cols, row), it.RecordID); m != "" && m != it.MatterID {
+				out[it.Key] = []string{m}
+			}
 		}
 		for _, s := range carryParentRows(it, row, found) {
 			starts = append(starts, s)
@@ -230,14 +237,22 @@ func carryMattersNow(ctx context.Context, db CarryDB, schema map[string]CarryLiv
 	}
 	for k, m := range ms {
 		it := items[startAt[k]]
-		if now := out[it.Key]; now != "" && now != it.MatterID {
-			continue
-		}
-		if now := carryLiveMatterNow(it, m); now != "" {
+		if now := carryLiveMattersNow(it, out[it.Key], m); len(now) > 0 {
 			out[it.Key] = now
 		}
 	}
 	return out, nil
+}
+
+// carryNowsKey is the matters an item belongs to now, sorted and joined by commas, as
+// the core sends them back in expect: "" for none, the one matter for one.
+func carryNowsKey(nows []string) string {
+	return strings.Join(carryUniq(nows), ",")
+}
+
+// carrySameNows reports whether two lists of matters now hold the same matters.
+func carrySameNows(a, b []string) bool {
+	return slices.Equal(carryUniq(a), carryUniq(b))
 }
 
 // carryLiveFKSQL lists every live foreign key as one JSON array, ordered by table and

@@ -140,7 +140,7 @@ func TestCarryApplyScript(t *testing.T) {
 	want := []string{
 		carrySession + "BEGIN;\n",
 		// Every table written, and every table that points at one deleted from, is locked.
-		`LOCK TABLE "app"."child", "app"."nokey", "app"."parent", "core"."audit_log" IN EXCLUSIVE MODE;`,
+		`LOCK TABLE "app"."child", "app"."nokey", "app"."parent", "core"."audit_log" IN EXCLUSIVE MODE NOWAIT;`,
 		// Each item is checked inside the write: the changed row still reads as restored.
 		`CREATE TEMP TABLE carry_check_2 ON COMMIT DROP AS SELECT "id" AS carry_v0, "name" AS carry_v1 FROM "app"."parent" WITH NO DATA;`,
 		"COPY pg_temp.carry_check_2 (carry_v0, carry_v1) FROM STDIN;\n1\tone\n\\.\n",
