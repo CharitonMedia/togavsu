@@ -1160,3 +1160,51 @@ func recordFromLedger(t *testing.T, path, id string) (RestoreRecord, bool) {
 	}
 	return rec, ok
 }
+
+// A lookup by request id finds a restore the journal holds but the ledger never got,
+// as when the ledger append failed while the restore was still running. The whole
+// list, read from the ledger, doesn't have it.
+func TestRestoreLookupByRequestReadsTheJournal(t *testing.T) {
+	dir := t.TempDir()
+	ops := &Operations{
+		Store:   testStore(t),
+		Gate:    &Gate{},
+		Journal: OpenJournal(filepath.Join(dir, "restore-journal.jsonl")),
+		Ledger:  OpenLedger(filepath.Join(dir, "ledger.jsonl")),
+	}
+	running := RestoreRecord{ID: "restore-20261211T120000Z-00000000000000aa", BackupID: "20261211T110000Z-0123456789abcdef",
+		Status: "running", Started: time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC), Request: "req-journal-only"}
+	if err := ops.Journal.Put(journalRecord{Record: running, Phase: phaseApplying}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewMux("local-token", ops, nil))
+	defer srv.Close()
+	get := func(q string) (int, []RestoreRecord) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/restores"+q, nil)
+		req.Header.Set("Authorization", "Bearer local-token")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var got struct {
+			Restores []RestoreRecord `json:"restores"`
+		}
+		_ = json.NewDecoder(res.Body).Decode(&got)
+		return res.StatusCode, got.Restores
+	}
+	if code, list := get(""); code != http.StatusOK || len(list) != 0 {
+		t.Fatalf("whole list: %d %+v", code, list)
+	}
+	code, list := get("?request=req-journal-only")
+	if code != http.StatusOK || len(list) != 1 || list[0].ID != running.ID || list[0].Status != "running" {
+		t.Fatalf("lookup by request: %d %+v", code, list)
+	}
+	if code, list := get("?request=req-unknown"); code != http.StatusOK || len(list) != 0 {
+		t.Fatalf("unknown request: %d %+v", code, list)
+	}
+	if code, _ := get("?request=not%20an%20id"); code != http.StatusBadRequest {
+		t.Fatalf("malformed request id: %d", code)
+	}
+}

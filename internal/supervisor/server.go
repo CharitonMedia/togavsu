@@ -420,8 +420,28 @@ func (h *handlers) getRestore(w http.ResponseWriter, r *http.Request) {
 }
 
 // listRestores is the latest record of every restore in the ledger, newest
-// first.
-func (h *handlers) listRestores(w http.ResponseWriter, _ *http.Request) {
+// first. With ?request=<id> it is the one restore that request id admitted, found
+// in memory, the journal, or the ledger, so a restore still running whose ledger
+// line was never written is found too; none answers an empty list.
+func (h *handlers) listRestores(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("request") {
+		request := r.URL.Query().Get("request")
+		if !restoreRequestID.MatchString(request) {
+			writeErr(w, fmtBad("request"))
+			return
+		}
+		rec, ok, err := h.ops.RestoreByRequest(request)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		out := []RestoreRecord{}
+		if ok {
+			out = append(out, rec)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"restores": out})
+		return
+	}
 	events, err := h.events("restore")
 	if err != nil {
 		writeErr(w, err)

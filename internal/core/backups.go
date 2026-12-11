@@ -14,6 +14,7 @@ import (
 	"log"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1418,7 +1419,10 @@ func admitUnsure(err error) bool {
 	return !errors.As(err, &fe) && !errors.As(err, &ae)
 }
 
-// restoreByRequest finds the restore the supervisor took under request id req.
+// restoreByRequest finds the restore the supervisor took under request id req. The
+// supervisor looks it up in memory and its journal as well as its ledger, so a
+// restore still running whose ledger line was never written is found. A supervisor
+// that ignores ?request= answers its whole list, which is filtered here.
 func (b *backups) restoreByRequest(ctx context.Context, req string) (supRestore, bool, error) {
 	if req == "" {
 		return supRestore{}, false, nil
@@ -1426,7 +1430,7 @@ func (b *backups) restoreByRequest(ctx context.Context, req string) (supRestore,
 	var got struct {
 		Restores []supRestore `json:"restores"`
 	}
-	if err := b.call(ctx, http.MethodGet, "/v1/restores", "", nil, &got); err != nil {
+	if err := b.call(ctx, http.MethodGet, "/v1/restores?request="+url.QueryEscape(req), "", nil, &got); err != nil {
 		return supRestore{}, false, err
 	}
 	for _, rec := range got.Restores {

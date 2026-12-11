@@ -36,14 +36,18 @@ type countdownSupervisor struct {
 	refuse   bool     // POST /v1/restores answers 409
 	listErr  bool     // GET /v1/restores answers 500
 	list     []map[string]any
-	listed   int           // GET /v1/restores calls
-	lose     bool          // POST /v1/restores takes the restore and lists it, then answers 502
-	noList   bool          // GET /v1/restores (the whole list) answers 500
-	stall    chan struct{} // GET /v1/restores waits on it before answering
-	reqIDs   []string
-	askedBy  []string // Togavsu-Restore-By and Togavsu-Restore-Scheduled-At of each POST, joined by "|"
-	archive  []byte   // GET /v1/backups/{heldBackup}/archive; nil answers 404
-	damaged  bool     // the archive route answers 422 invalid_backup, as a stored file off its checksum does
+	listed   int  // GET /v1/restores calls
+	lose     bool // POST /v1/restores takes the restore and lists it, then answers 502
+	noList   bool // GET /v1/restores (the whole list) answers 500
+	// journalOnly leaves restores out of the whole list, as a ledger that missed
+	// their line does; GET /v1/restores?request= still finds them in the journal.
+	journalOnly bool
+	byRequest   []string      // the request ids asked for with ?request=
+	stall       chan struct{} // GET /v1/restores waits on it before answering
+	reqIDs      []string
+	askedBy     []string // Togavsu-Restore-By and Togavsu-Restore-Scheduled-At of each POST, joined by "|"
+	archive     []byte   // GET /v1/backups/{heldBackup}/archive; nil answers 404
+	damaged     bool     // the archive route answers 422 invalid_backup, as a stored file off its checksum does
 }
 
 func (f *countdownSupervisor) handler() http.Handler {
@@ -140,6 +144,21 @@ func (f *countdownSupervisor) handler() http.Handler {
 			return
 		}
 		list := f.list
+		if list == nil {
+			list = []map[string]any{}
+		}
+		if q := r.URL.Query(); q.Has("request") {
+			f.byRequest = append(f.byRequest, q.Get("request"))
+			var found []map[string]any
+			for _, rec := range list {
+				if rec["request"] == q.Get("request") {
+					found = append(found, rec)
+				}
+			}
+			list = found
+		} else if f.journalOnly {
+			list = nil
+		}
 		if list == nil {
 			list = []map[string]any{}
 		}
@@ -1693,4 +1712,32 @@ func TestRestoreCountdownChecksAStoredBackupFirst(t *testing.T) {
 	f.sup.archive = testArchive(t, heldBackup, f.passOK, testDumpSum)
 	f.sup.mu.Unlock()
 	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", set)
+}
+
+// A restore the supervisor took whose answer was lost, and whose ledger line was
+// never written, is still found: the core asks by request id, which the supervisor
+// answers from its journal too.
+func TestRestoreAnswerLostIsFoundInTheJournal(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.sup.mu.Lock()
+	f.sup.lose, f.sup.journalOnly = true, true
+	f.sup.mu.Unlock()
+	now := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0}
+	r := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "journal-1")
+	if r.code != http.StatusCreated || r.json["id"] != "restore-20261112T090200Z-00000000000000bb" {
+		t.Fatalf("a restore found only in the journal: %d %s", r.code, r.body)
+	}
+	f.sup.mu.Lock()
+	sent, asked := append([]string(nil), f.sup.reqIDs...), append([]string(nil), f.sup.byRequest...)
+	f.sup.mu.Unlock()
+	if len(sent) != 1 || len(asked) == 0 || asked[0] != sent[0] {
+		t.Fatalf("the lookup asked for %v; the restore was sent as %v", asked, sent)
+	}
+	if got := f.sup.asked(); len(got) != 1 {
+		t.Fatalf("restores started: %v", got)
+	}
+	// The found restore holds the slot, so no countdown can be set over it.
+	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}); r.code != http.StatusConflict {
+		t.Fatalf("a countdown set while the found restore runs: %d %s", r.code, r.body)
+	}
 }
