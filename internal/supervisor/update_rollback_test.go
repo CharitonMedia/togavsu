@@ -185,11 +185,10 @@ func TestNotReversibleMigrationRestoresBackup(t *testing.T) {
 	}
 }
 
-// When Togavsu can't tell whether the undo finished, it may still be running or
-// have done part of its work. A backup loaded under it could leave the database
-// matching neither version, so nothing is restored and the admin is told which
-// backup to restore.
-func TestUnknownUndoOutcomeDoesNotRestore(t *testing.T) {
+// When Togavsu can't tell whether the undo finished, the new core never started, so
+// the pre-update backup is restored. The restore swaps the whole database in and
+// ends every session on the old one, so the undo can't change it afterwards.
+func TestUnknownUndoOutcomeRestoresTheBackup(t *testing.T) {
 	for name, revErr := range map[string]error{
 		"undo outcome unknown":                 fmt.Errorf("%w: migrate-down exited 137 without reporting", ErrMigrationUnknown),
 		"undo outcome unknown, container left": errors.Join(fmt.Errorf("%w: lost", ErrMigrationUnknown), fmt.Errorf("%w: remove failed", ErrRevertCleanup)),
@@ -199,14 +198,14 @@ func TestUnknownUndoOutcomeDoesNotRestore(t *testing.T) {
 			rev := &scriptReverter{order: &order, err: revErr}
 			up, _ := unstartedUpdater(t, &order, rev)
 			got, err := up.Apply(context.Background(), true)
-			if err == nil || got.Reason != "start" || got.Rollback != "preserved_writes" || got.Restored {
+			if err == nil || got.Reason != "start" || got.Rollback != "backup_restored" || !got.Restored {
 				t.Fatalf("result %+v %v", got, err)
 			}
-			if !(stepIndex(order, "revert:") >= 0) || containsStep(order, "restore") {
+			if !(stepIndex(order, "revert:") >= 0) || stepIndex(order, "restore") < stepIndex(order, "revert:") {
 				t.Fatalf("order %v", order)
 			}
 			notes := mailed(t, up)
-			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: undo outcome unknown") || !strings.Contains(notes[0], "restore backup "+got.BackupID) {
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: pre-update backup restored") || !strings.Contains(notes[0], "couldn't tell whether undoing") || !strings.Contains(notes[0], "restored backup "+got.BackupID) {
 				t.Fatalf("notes %q", notes)
 			}
 		})
@@ -309,12 +308,13 @@ func TestNoUndoAndNoBackupPreservesWrites(t *testing.T) {
 }
 
 // A supervisor that stopped while it was undoing an update removes the one-shot
-// container when it starts again and tells the admin.
+// container when it starts again. It can't tell whether the undo finished, and the
+// new core never started, so it restores the pre-update backup and tells the admin.
 func TestRecoverCleansUpInterruptedRevert(t *testing.T) {
 	var order []string
 	up, rt := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order})
 	rt.removed = map[string]bool{}
-	if err := up.Journal.Put(updateIntent{ID: "op1", Status: "failed", Phase: "failed", RevertName: "togavsu-migrate-abc", BackupID: "op1"}); err != nil {
+	if err := up.Journal.Put(updateIntent{ID: "op1", Status: "failed", Phase: "failed", RevertName: "togavsu-migrate-abc", BackupID: "op1", RollbackPending: true, RollbackStarted: true, RollbackApplied: []int{3000}, RollbackReason: "start", RollbackImage: testReleaseImage}); err != nil {
 		t.Fatal(err)
 	}
 	// A terminal record with a revert in flight must still count as incomplete.
@@ -326,7 +326,7 @@ func TestRecoverCleansUpInterruptedRevert(t *testing.T) {
 	if err := up.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !containsStep(order, "remove:togavsu-migrate-abc") {
+	if !containsStep(order, "remove:togavsu-migrate-abc") || stepIndex(order, "restore") < stepIndex(order, "remove:togavsu-migrate-abc") || stepIndex(order, "revert:") >= 0 {
 		t.Fatalf("order %v", order)
 	}
 	got, _, _ := up.Journal.Latest("op1")
@@ -334,7 +334,7 @@ func TestRecoverCleansUpInterruptedRevert(t *testing.T) {
 		t.Fatalf("journal %+v", got)
 	}
 	notes := mailed(t, up)
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update needs attention: undoing it was interrupted") {
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: pre-update backup restored") || !strings.Contains(notes[0], "supervisor stopped while that undo ran") {
 		t.Fatalf("notes %q", notes)
 	}
 }
@@ -772,13 +772,20 @@ func (f funcReverter) Revert(ctx context.Context, image, name string, versions [
 }
 
 // A held rollback marks itself started before it changes the database, and a
-// supervisor that stops after that point emails the admin once instead of running
-// it again: a second undo would fail on versions already undone.
+// supervisor that stops after that point never runs the undo again: a second undo
+// would fail on versions already undone. The new core never started, so unless the
+// undo is known to have committed, it restores the pre-update backup.
 func TestInterruptedHeldRollbackIsNotRunAgain(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		revert string
-	}{{"undo cut short", "togavsu-migrate-abc"}, {"started, no undo container", ""}} {
+		name    string
+		revert  string
+		undone  bool
+		restore string
+	}{
+		{"undo cut short", "togavsu-migrate-abc", false, "supervisor stopped while that undo ran"},
+		{"started, outcome not recorded", "", false, "couldn't confirm that undoing"},
+		{"undo committed", "", true, ""},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var order []string
 			up, rt := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order})
@@ -787,21 +794,27 @@ func TestInterruptedHeldRollbackIsNotRunAgain(t *testing.T) {
 				order = append(order, "restore")
 				return nil
 			}
-			if err := up.Journal.Put(updateIntent{ID: "op1", Status: "failed", Phase: "failed", BackupID: "op1", RevertName: tc.revert, RollbackPending: true, RollbackStarted: true, RollbackApplied: []int{3000, 3001}, RollbackReason: "health", RollbackImage: "togavsu-core:2.0.0"}); err != nil {
+			if err := up.Journal.Put(updateIntent{ID: "op1", Status: "failed", Phase: "failed", BackupID: "op1", RevertName: tc.revert, RevertUndone: tc.undone, RollbackPending: true, RollbackStarted: true, RollbackApplied: []int{3000, 3001}, RollbackReason: "health", RollbackImage: "togavsu-core:2.0.0"}); err != nil {
 				t.Fatal(err)
 			}
 			if err := up.Recover(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			if (stepIndex(order, "revert:") >= 0) || containsStep(order, "restore") {
-				t.Fatalf("rollback ran again: %v", order)
+			if stepIndex(order, "revert:") >= 0 || containsStep(order, "restore") != (tc.restore != "") {
+				t.Fatalf("order %v", order)
 			}
 			got, _, _ := up.Journal.Latest("op1")
 			if got.RollbackPending || got.RollbackStarted || got.RevertName != "" || !got.terminal() {
 				t.Fatalf("journal %+v", got)
 			}
 			notes := mailed(t, up)
-			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update needs attention: undoing it was interrupted") {
+			if tc.restore == "" {
+				if len(notes) != 0 {
+					t.Fatalf("notes %q", notes)
+				}
+				return
+			}
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: pre-update backup restored") || !strings.Contains(notes[0], tc.restore) {
 				t.Fatalf("notes %q", notes)
 			}
 		})
@@ -828,10 +841,11 @@ func TestInterruptedHeldRollbackIsNotRunAgain(t *testing.T) {
 	})
 }
 
-// A held rollback can run long after the pre-update backup was taken. When its undo
-// fails, Togavsu leaves the changes in place and emails the admin which backup to
-// restore; restoring it is the admin's call.
-func TestHeldRollbackWhoseUndoFailsDoesNotRestore(t *testing.T) {
+// A held rollback whose new core never started puts the database back like any
+// other failure before that point: when its undo fails, can't run or has no list,
+// the pre-update backup is restored. Only once the new core may have started is
+// going back the admin's call.
+func TestHeldRollbackWhoseUndoFailsRestoresTheBackup(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		err     error
@@ -850,15 +864,15 @@ func TestHeldRollbackWhoseUndoFailsDoesNotRestore(t *testing.T) {
 			if err := up.Recover(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			if containsStep(order, "restore") {
-				t.Fatalf("held rollback restored the backup: %v", order)
+			if !containsStep(order, "restore") {
+				t.Fatalf("held rollback left the changes: %v", order)
 			}
 			got, _, _ := up.Journal.Latest("op1")
 			if got.RollbackPending || !got.terminal() {
 				t.Fatalf("journal %+v", got)
 			}
 			notes := mailed(t, up)
-			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database changes not undone") || !strings.Contains(notes[0], "restore backup op1") {
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: pre-update backup restored") || !strings.Contains(notes[0], "restored backup op1") {
 				t.Fatalf("notes %q", notes)
 			}
 		})
@@ -866,9 +880,10 @@ func TestHeldRollbackWhoseUndoFailsDoesNotRestore(t *testing.T) {
 }
 
 // When core migrate's outcome can't be read, the changes may or may not have gone
-// in. Togavsu undoes and restores nothing, and the admin email names the
-// pre-update backup to restore.
-func TestUnknownMigrateOutcomeNamesTheBackup(t *testing.T) {
+// in, and the new core never started. Togavsu can't undo an unknown list, so once
+// the migrate container is gone it restores the pre-update backup, and both emails
+// say so.
+func TestUnknownMigrateOutcomeRestoresTheBackup(t *testing.T) {
 	var order []string
 	rev := &scriptReverter{order: &order}
 	up, _ := rollbackUpdater(t, &order, nil, rev)
@@ -880,14 +895,18 @@ func TestUnknownMigrateOutcomeNamesTheBackup(t *testing.T) {
 		t.Fatalf("got %+v %v", got, err)
 	}
 	notes := mailed(t, up)
-	if len(notes) != 1 || !strings.Contains(notes[0], "may have gone in") || !strings.Contains(notes[0], "restore backup "+got.BackupID) {
+	if len(notes) != 1 || !strings.Contains(notes[0], "may have gone in") || !strings.Contains(notes[0], "restores backup "+got.BackupID) {
 		t.Fatalf("notes %q", notes)
 	}
 	if err := up.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if (stepIndex(order, "revert:") >= 0) || restored {
-		t.Fatalf("unknown outcome was undone or restored: order %v restored %v", order, restored)
+	if stepIndex(order, "revert:") >= 0 || !restored {
+		t.Fatalf("unknown outcome: order %v restored %v", order, restored)
+	}
+	notes = mailed(t, up)
+	if len(notes) != 2 || !strings.HasPrefix(notes[1], "Update undone: pre-update backup restored") {
+		t.Fatalf("notes %q", notes)
 	}
 	after, _, _ := up.Journal.Latest(got.BackupID)
 	if after.RollbackPending || !after.terminal() {
@@ -1293,37 +1312,34 @@ func TestJournalFailureRestoresTheBackup(t *testing.T) {
 
 // A supervisor that stopped after core migrate started, or lost Docker's reply
 // while it ran, and so never journaled its report, reads the report from the saved
-// migrate log on restart. After a lost reply the admin already has the email that
-// the outcome is unknown, so a missing log sends no second one.
+// migrate log on restart. When the log has no complete report, the versions that
+// went in aren't known and the new core never started, so the pre-update backup is
+// restored.
 func TestRestartReadsTheSavedMigrateLog(t *testing.T) {
 	type testCase struct {
 		name, phase string
 		logs        string
 		reverted    bool
+		restored    bool
 		mail        string
 		noticeSent  bool
 	}
-	const unknownMail = "Update needs attention: database changes may have gone in"
+	const restoredMail = "Update undone: pre-update backup restored"
 	var cases []testCase
 	for _, phase := range []string{"migration_starting", "migration_unknown"} {
 		sent := phase == "migration_unknown"
-		noLog := unknownMail
-		if sent {
-			// The admin already has the email about the unknown outcome.
-			noLog = ""
-		}
 		cases = append(cases,
-			testCase{phase + ": changes went in", phase, "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n2026-01-02T02:30:01Z migrate-report=done\n", true, "Update undone: database changes reversed", sent},
-			testCase{phase + ": nothing changed", phase, "2026-01-02T02:30:01Z migrated=false\n", false, "", sent},
-			testCase{phase + ": no saved log", phase, "", false, noLog, sent},
+			testCase{phase + ": changes went in", phase, "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n2026-01-02T02:30:01Z migrate-report=done\n", true, false, "Update undone: database changes reversed", sent},
+			testCase{phase + ": nothing changed", phase, "2026-01-02T02:30:01Z migrated=false\n", false, false, "", sent},
+			testCase{phase + ": no saved log", phase, "", false, true, restoredMail, sent},
 			// Stopped between core migrate's writes: the versions aren't certain, so
-			// nothing is undone.
-			testCase{phase + ": report cut off", phase, "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n", false, noLog, sent},
+			// the backup is restored.
+			testCase{phase + ": report cut off", phase, "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n", false, true, restoredMail, sent},
 		)
 	}
 	// The supervisor stopped after journaling migration_unknown and before the email
-	// went out, so Recover sends it.
-	cases = append(cases, testCase{"migration_unknown: email not sent", "migration_unknown", "", false, unknownMail, false})
+	// about it went out; the restore email covers it.
+	cases = append(cases, testCase{"migration_unknown: email not sent", "migration_unknown", "", false, true, restoredMail, false})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var order []string
@@ -1339,7 +1355,7 @@ func TestRestartReadsTheSavedMigrateLog(t *testing.T) {
 			if err := up.Recover(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			if got := stepIndex(order, "revert:") >= 0; got != tc.reverted || containsStep(order, "restore") {
+			if got := stepIndex(order, "revert:") >= 0; got != tc.reverted || containsStep(order, "restore") != tc.restored {
 				t.Fatalf("order %v", order)
 			}
 			if tc.reverted && (!slices.Equal(rev.versions, []int{3000, 3001}) || rev.image != testReleaseImage) {
@@ -1356,7 +1372,7 @@ func TestRestartReadsTheSavedMigrateLog(t *testing.T) {
 				}
 				return
 			}
-			if len(notes) != 1 || !strings.HasPrefix(notes[0], tc.mail) || (!tc.reverted && !strings.Contains(notes[0], "restore backup op1")) {
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], tc.mail) || (tc.restored && !strings.Contains(notes[0], "restored backup op1")) {
 				t.Fatalf("notes %q", notes)
 			}
 		})

@@ -129,8 +129,9 @@ func (r *snapshotReverter) Revert(_ context.Context, _, name string, _ []int) er
 }
 
 // The undo that runs right away because core migrate's report couldn't be journaled
-// is journaled as begun before it runs. A supervisor killed partway emails the admin
-// on restart and doesn't run the same undo again.
+// is journaled as begun before it runs. A supervisor killed partway doesn't run the
+// same undo again on restart; the new core never started, so it restores the
+// pre-update backup and emails the admin.
 func TestImmediateUndoIsJournaledAsBegun(t *testing.T) {
 	var order []string
 	up, _ := rollbackUpdater(t, &order, nil, nil)
@@ -158,7 +159,7 @@ func TestImmediateUndoIsJournaledAsBegun(t *testing.T) {
 	if stepIndex(after, "revert:") >= 0 && !strings.HasPrefix(after[stepIndex(after, "revert:")], "revert:"+seen.RevertName) {
 		t.Fatalf("order %v", after)
 	}
-	if containsStep(after, "restore") {
+	if !containsStep(after, "restore") {
 		t.Fatalf("order %v", after)
 	}
 	for _, step := range after {
@@ -167,7 +168,7 @@ func TestImmediateUndoIsJournaledAsBegun(t *testing.T) {
 		}
 	}
 	notes := mailed(t, next)
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update needs attention: undoing it was interrupted") {
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: pre-update backup restored") {
 		t.Fatalf("notes %q", notes)
 	}
 }
