@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -930,7 +931,9 @@ func TestBackupUploadAuditsAPartSavedBeforeACrash(t *testing.T) {
 	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
 	supSrv := httptest.NewServer(sup.handler(t))
 	defer supSrv.Close()
-	app, dsn, _, bot := backupBot(t, supSrv.URL)
+	app, dsn, admin, bot := backupBot(t, supSrv.URL)
+	other := newClient(t, bot.base)
+	other.bearer = str(t, admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "second backup bot", "scopes": []string{"backups:admin"}}).json, "secret")
 	super, err := db.OpenPostgres(dsn, "core")
 	if err != nil {
 		t.Fatal(err)
@@ -943,51 +946,107 @@ func TestBackupUploadAuditsAPartSavedBeforeACrash(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	count := func(value string) int {
+	// sender is the provenance of each received row with value, one per row.
+	sender := func(value string) []string {
 		t.Helper()
-		var n int
-		if err := super.QueryRowContext(ctx, `SELECT count(*) FROM audit_log WHERE entity = 'backup_upload' AND field = 'received' AND new_value = $1`, value).Scan(&n); err != nil {
+		rows, err := super.QueryContext(ctx, `SELECT reason FROM audit_log WHERE entity = 'backup_upload' AND field = 'received' AND new_value = $1`, value)
+		if err != nil {
 			t.Fatal(err)
 		}
-		return n
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var reason string
+			if err := rows.Scan(&reason); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, reason)
+		}
+		return out
 	}
+	refuse := func() {
+		exec(`CREATE FUNCTION test_refuse_received() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN IF NEW.entity = 'backup_upload' AND NEW.field = 'received' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END $$`)
+		exec(`CREATE TRIGGER test_refuse_received BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION test_refuse_received()`)
+	}
+	allow := func() {
+		exec(`DROP TRIGGER test_refuse_received ON audit_log`)
+		exec(`DROP FUNCTION test_refuse_received()`)
+	}
+
 	first := sendBackupPart(bot, "", "bytes 0-2/9", "abc")
 	if first.Code != http.StatusCreated {
 		t.Fatalf("first part: %d %s", first.Code, first.Body)
 	}
 	token := str(t, first.JSON, "upload_token")
 	state := filepath.Join(app.backups.uploads, token+".part.json")
+	botSender := sender("bytes 0 to 2 of 9")
+	if len(botSender) != 1 || botSender[0] == "" {
+		t.Fatalf("first part's row: %v", botSender)
+	}
 
-	exec(`CREATE FUNCTION test_refuse_received() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN IF NEW.entity = 'backup_upload' AND NEW.field = 'received' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END $$`)
-	exec(`CREATE TRIGGER test_refuse_received BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION test_refuse_received()`)
+	refuse()
 	if r := sendBackupPart(bot, token, "bytes 3-5/9", "def"); r.Code == http.StatusOK {
 		t.Fatalf("part with its row refused: %d %s", r.Code, r.Body)
 	}
-	exec(`DROP TRIGGER test_refuse_received ON audit_log`)
+	allow()
 	meta, err := readChunkMeta(state)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The offset moved on disk, and the part is still listed as unaudited.
-	if meta.Offset != int64(len("abcdef")) || !reflect.DeepEqual(meta.Unaudited, []string{"bytes 3 to 5 of 9"}) {
-		t.Fatalf("saved state after the refused row: offset %d, unaudited %v", meta.Offset, meta.Unaudited)
+	// The offset moved on disk, and the part is still pending with its sender.
+	if meta.Offset != int64(len("abcdef")) || len(meta.Pending) != 1 || meta.Pending[0].Note != "bytes 3 to 5 of 9" || meta.Pending[0].By.TokenID.IsZero() {
+		t.Fatalf("saved state after the refused row: offset %d, pending %+v", meta.Offset, meta.Pending)
 	}
-	if n := count("bytes 3 to 5 of 9"); n != 0 {
+	if n := len(sender("bytes 3 to 5 of 9")); n != 0 {
 		t.Fatalf("refused row committed %d times", n)
 	}
 
-	// Sending the same part again replays the saved offset and writes the row.
-	if r := sendBackupPart(bot, token, "bytes 3-5/9", "def"); r.Code != http.StatusOK || r.JSON["next_offset"] != float64(len("abcdef")) {
-		t.Fatalf("part retry: %d %s", r.Code, r.Body)
-	}
-	if r := sendBackupPart(bot, token, "bytes 6-8/9", "ghi"); r.Code != http.StatusOK || r.JSON["complete"] != true {
+	// Another bot sends the next part. The pending row is written under the
+	// bot that sent the part, not the one whose request wrote it.
+	if r := sendBackupPart(other, token, "bytes 6-8/9", "ghi"); r.Code != http.StatusOK || r.JSON["complete"] != true {
 		t.Fatalf("last part: %d %s", r.Code, r.Body)
 	}
+	if got := sender("bytes 3 to 5 of 9"); !reflect.DeepEqual(got, botSender) {
+		t.Fatalf("recovered row's sender %v, want %v", got, botSender)
+	}
+	if got := sender("bytes 6 to 8 of 9"); len(got) != 1 || got[0] == botSender[0] {
+		t.Fatalf("second bot's row: %v", got)
+	}
 	for _, value := range []string{"bytes 0 to 2 of 9", "bytes 3 to 5 of 9", "bytes 6 to 8 of 9"} {
-		if n := count(value); n != 1 {
+		if n := len(sender(value)); n != 1 {
 			t.Fatalf("%q has %d rows", value, n)
 		}
+	}
+
+	// A failed request writes its part's row itself once its transaction ends.
+	second := sendBackupPart(bot, "", "bytes 0-2/6", "abc")
+	if second.Code != http.StatusCreated {
+		t.Fatalf("second upload: %d %s", second.Code, second.Body)
+	}
+	token2 := str(t, second.JSON, "upload_token")
+	exec(`CREATE FUNCTION test_fail_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.entity = 'backup_upload' AND NEW.field = 'received' AND NEW.new_value = 'bytes 3 to 5 of 6' THEN
+			RAISE EXCEPTION 'synthetic late failure'; END IF; RETURN NEW; END $$`)
+	exec(`CREATE CONSTRAINT TRIGGER test_fail_commit AFTER INSERT ON audit_log DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_fail_commit()`)
+	r := sendBackupPart(bot, token2, "bytes 3-5/6", "def")
+	exec(`DROP TRIGGER test_fail_commit ON audit_log`)
+	exec(`DROP FUNCTION test_fail_commit()`)
+	if r.Code == http.StatusOK {
+		t.Fatalf("part whose commit failed: %d %s", r.Code, r.Body)
+	}
+	// The deferred trigger refused the recovery's commit too; the part is
+	// still pending, so cleanup writes it, under its sender, before it
+	// deletes the upload.
+	if n := len(sender("bytes 3 to 5 of 6")); n != 0 {
+		t.Fatalf("row committed %d times after a failed commit", n)
+	}
+	app.backups.sweepIdleChunks(ctx, time.Now().Add(time.Hour))
+	if got := sender("bytes 3 to 5 of 6"); !reflect.DeepEqual(got, botSender) {
+		t.Fatalf("swept row's sender %v, want %v", got, botSender)
+	}
+	if _, err := os.Stat(filepath.Join(app.backups.uploads, token2+".part.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("swept upload's state: %v", err)
 	}
 }
 

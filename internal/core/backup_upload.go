@@ -61,10 +61,34 @@ type chunkMeta struct {
 	LastSHA  string `json:"last_sha256,omitempty"`
 	LastFrom int64  `json:"last_from,omitempty"`
 	Checksum string `json:"checksum,omitempty"`
-	// Unaudited lists received parts whose audit rows may not have
-	// committed. It is saved with the offset, so a part is never counted
-	// on disk without a way to write its row later.
-	Unaudited []string `json:"unaudited,omitempty"`
+	// Pending lists received parts whose audit rows may not have committed,
+	// each with who sent it. It is saved with the offset, so a part is never
+	// counted on disk without a way to write its row, under its sender, later.
+	Pending []pendingPart `json:"pending_parts,omitempty"`
+}
+
+// pendingPart is a received part whose audit row may not have committed yet.
+type pendingPart struct {
+	Note string     `json:"note"`
+	By   partSender `json:"by"`
+}
+
+// partSender keeps the parts of a principal that its audit row records, so a
+// row written by a later request or by cleanup still names the part's sender.
+type partSender struct {
+	UserID   domain.ID          `json:"user_id,omitempty"`
+	Roles    []domain.Role      `json:"roles,omitempty"`
+	Source   domain.ActorSource `json:"source,omitempty"`
+	TokenID  domain.ID          `json:"token_id,omitempty"`
+	ModuleID string             `json:"module_id,omitempty"`
+}
+
+func senderOf(p domain.Principal) partSender {
+	return partSender{UserID: p.UserID, Roles: p.Roles, Source: p.Source, TokenID: p.TokenID, ModuleID: p.ModuleID}
+}
+
+func (s partSender) principal() domain.Principal {
+	return domain.Principal{UserID: s.UserID, Roles: s.Roles, Source: s.Source, TokenID: s.TokenID, ModuleID: s.ModuleID}
 }
 
 func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
@@ -169,7 +193,7 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	// Let the write finish if the caller disconnects. Canceling the SQL
 	// transaction during a file write would release its advisory lock early.
-	var finished string
+	var finished, touched string
 	pending := &uploadNotes{}
 	txCtx := context.WithValue(withUploadNotes(ctx, pending), plannedAuditKey{}, planned)
 	res, _, err := b.app.idempotentTx(context.WithoutCancel(txCtx), p, "createBackupUpload", key, fingerprint, func(ctx context.Context) (idemResult, error) {
@@ -177,6 +201,7 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 			return idemResult{}, bodyErr
 		}
 		reply, status, err := b.writeUploadChunk(ctx, p, chunk, in)
+		touched = reply.Token
 		if err == nil && reply.Complete {
 			finished = reply.Token
 		}
@@ -184,6 +209,8 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		b.saveUploadNotes(context.WithoutCancel(ctx), p, pending)
+		// A part saved before the rollback gets its row now, under the lock.
+		b.recoverReceived(context.WithoutCancel(ctx), touched)
 		writeErr(w, err)
 		return
 	}
@@ -392,6 +419,9 @@ func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c up
 	if !locked {
 		return reply, 0, domain.Conflict("another chunk of this upload is being written; send this one again when it finishes")
 	}
+	// From here, a failed request still names its upload, so its saved parts
+	// can be audited once the transaction ends.
+	reply.Token = c.Token
 
 	base := filepath.Join(b.uploads, c.Token)
 	part, state := base+".part", base+".part.json"
@@ -410,7 +440,7 @@ func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c up
 		if c.Total != meta.Total {
 			return reply, 0, domain.Invalid("Content-Range", fmt.Sprintf("the total must stay %d, as the first chunk said", meta.Total))
 		}
-		if err := b.auditReceived(ctx, p, &meta); err != nil {
+		if _, err := b.auditReceived(ctx, &meta); err != nil {
 			return reply, 0, err
 		}
 	}
@@ -441,21 +471,19 @@ func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c up
 	switch {
 	case c.Start == meta.Offset:
 		// Each accepted part moves the saved offset, so each one is audited.
-		// The offset and the part's pending row are saved together. The row
-		// commits with the answer. If the transaction rolls back, it is saved
-		// after it ends; if the core stops first, the next request on this
-		// upload, or cleanup, writes it. A replayed part writes no row.
+		// The offset and the part's pending row, with its sender, are saved
+		// together. The row commits with the answer. If the transaction rolls
+		// back, or the core stops first, a later transaction that holds this
+		// upload's lock writes it: the failed request's own recovery, the next
+		// request on this upload, or cleanup. A replayed part writes no row.
 		if err := writeChunk(part, c, in); err != nil {
 			return reply, 0, err
 		}
 		received := fmt.Sprintf("bytes %d to %d of %d", c.Start, c.End, c.Total)
 		meta.Offset, meta.LastFrom, meta.LastSHA = c.End+1, c.Start, c.SHA256
-		meta.Unaudited = append(meta.Unaudited, received)
+		meta.Pending = append(meta.Pending, pendingPart{Note: received, By: senderOf(p)})
 		if err := saveChunkMeta(state, meta); err != nil {
 			return reply, 0, err
-		}
-		if n, ok := ctx.Value(uploadNotesKey{}).(*uploadNotes); ok {
-			n.rows = append(n.rows, uploadNote{meta.AuditID, "received", received})
 		}
 		if err := b.record(ctx, p, "backup_upload", meta.AuditID, "received", received); err != nil {
 			return reply, 0, err
@@ -496,34 +524,61 @@ func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c up
 	return reply, status, nil
 }
 
-// auditReceived writes the rows of received parts that an earlier request
-// saved on disk but whose rows never committed. A row this request can see
-// has committed, since this transaction has written none yet, so its note is
-// dropped and the shorter list is saved with the next offset.
-func (b *backups) auditReceived(ctx context.Context, p domain.Principal, meta *chunkMeta) error {
-	if len(meta.Unaudited) == 0 {
-		return nil
+// auditReceived writes, under each part's sender, the rows of received parts
+// that an earlier request saved on disk but whose rows never committed. The
+// caller holds the upload's lock, so no other request writes these rows at the
+// same time. A row this transaction can see before it writes any has committed,
+// so that part leaves the list. A part whose row it writes stays listed until a
+// later transaction sees the row: if this one rolls back, nothing is lost. It
+// reports whether it wrote any.
+func (b *backups) auditReceived(ctx context.Context, meta *chunkMeta) (bool, error) {
+	if len(meta.Pending) == 0 {
+		return false, nil
 	}
 	rows, err := b.app.Audit.Rows(ctx, audit.RowQuery{Entity: "backup_upload", EntityID: domain.ID(meta.AuditID), Field: "received"})
 	if err != nil {
-		return err
+		return false, err
 	}
 	seen := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		seen[row.NewValue] = true
 	}
-	missing := meta.Unaudited[:0]
-	for _, note := range meta.Unaudited {
-		if seen[note] {
+	wrote := false
+	waiting := meta.Pending[:0]
+	for _, part := range meta.Pending {
+		if seen[part.Note] {
 			continue
 		}
-		if err := b.record(ctx, p, "backup_upload", meta.AuditID, "received", note); err != nil {
+		if err := b.record(ctx, part.By.principal(), "backup_upload", meta.AuditID, "received", part.Note); err != nil {
+			return wrote, err
+		}
+		wrote = true
+		waiting = append(waiting, part)
+	}
+	meta.Pending = waiting
+	return wrote, nil
+}
+
+// recoverReceived writes the rows of parts that a failed request saved before
+// its transaction rolled back. It takes the upload's lock in a new transaction;
+// if another request holds it, that request writes them.
+func (b *backups) recoverReceived(ctx context.Context, token string) {
+	if token == "" {
+		return
+	}
+	state := filepath.Join(b.uploads, token+".part.json")
+	_ = audit.WithTx(ctx, b.app.Pool, func(ctx context.Context) error {
+		locked, err := b.tryUploadLock(ctx, token)
+		if err != nil || !locked {
 			return err
 		}
-		missing = append(missing, note)
-	}
-	meta.Unaudited = missing
-	return nil
+		meta, err := readChunkMeta(state)
+		if err != nil {
+			return nil
+		}
+		_, err = b.auditReceived(ctx, &meta)
+		return err
+	})
 }
 
 func uploadOffsetConflict(offset int64) error {
@@ -707,52 +762,66 @@ func (b *backups) sweepIdleChunks(ctx context.Context, cutoff time.Time) {
 		if ctx.Err() != nil {
 			return
 		}
-		_ = audit.WithTx(context.WithoutCancel(ctx), b.app.Pool, func(ctx context.Context) error {
-			locked, err := b.tryUploadLock(ctx, token)
-			if err != nil || !locked {
+		// A pass that writes a part's row keeps the upload's files until that
+		// row has committed, so a second pass deletes them.
+		for range []struct{}{{}, {}} {
+			wrote := false
+			err := audit.WithTx(context.WithoutCancel(ctx), b.app.Pool, func(ctx context.Context) error {
+				locked, err := b.tryUploadLock(ctx, token)
+				if err != nil || !locked {
+					return err
+				}
+				wrote, err = b.sweepIdleUpload(ctx, state, cutoff)
 				return err
+			})
+			if err != nil || !wrote {
+				break
 			}
-			return b.sweepIdleUpload(ctx, state, cutoff)
-		})
+		}
 	}
 }
 
-func (b *backups) sweepIdleUpload(ctx context.Context, state string, cutoff time.Time) error {
+// sweepIdleUpload removes an idle upload's files. If it has to write rows for
+// parts on disk first, it writes them, keeps the files and reports true; the
+// files go in a later transaction, once those rows have committed.
+func (b *backups) sweepIdleUpload(ctx context.Context, state string, cutoff time.Time) (bool, error) {
 	info, err := os.Stat(state)
 	if err != nil || info.ModTime().After(cutoff) {
-		return err
+		return false, err
 	}
 	base := strings.TrimSuffix(state, ".part.json")
 	if info, err := os.Stat(base + ".part"); err == nil && info.ModTime().After(cutoff) {
-		return nil
+		return false, nil
 	}
 	meta, err := readChunkMeta(state)
 	if err != nil {
-		return err
+		return false, err
 	}
-	// Rows for parts already on disk outlast the part itself.
-	if err := b.auditReceived(ctx, systemPrincipal(), &meta); err != nil {
-		return err
+	// Rows for parts already on disk outlast the part itself, under the
+	// sender each part was saved with.
+	wrote, err := b.auditReceived(ctx, &meta)
+	if err != nil || wrote {
+		return wrote, err
 	}
 	if meta.AuditID != "" && meta.Offset == meta.Total {
 		done, err := b.uploadAudited(ctx, meta.AuditID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if done {
-			return os.Remove(state)
+			return false, os.Remove(state)
 		}
 		// Keep the restore gate if cleanup cannot remove a pending archive.
 		if err := os.Remove(base + uploadedArchiveSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return false, err
 		}
 		if err := syncUploadDir(filepath.Dir(base)); err != nil {
-			return err
+			return false, err
 		}
 		_ = os.Remove(base + ".id")
 		_ = os.Remove(base + ".id.tmp")
 	}
 	_ = os.Remove(base + ".part")
 	_ = os.Remove(state + ".tmp")
-	return os.Remove(state)
+	return false, os.Remove(state)
 }

@@ -654,8 +654,51 @@ func (s *Service) readAll(ctx context.Context, o object) ([]byte, error) {
 	return io.ReadAll(v)
 }
 
+// heldAlerts keeps storage alerts raised while a caller's transaction holds a
+// database connection. Sending one then would wait on a second connection for
+// the admin lookup and write into a transaction that may already be over.
+type heldAlerts struct {
+	mu      sync.Mutex
+	pending []func()
+	sent    bool
+}
+
+type heldAlertsKey struct{}
+
+// HoldAlerts returns ctx, under which a storage alert waits, and send, which
+// sends the alerts held so far. Call send once the transaction has ended;
+// an alert raised after that, such as a mismatch found while the file streams,
+// goes out at once. Every alert goes out apart from the caller's transaction.
+func HoldAlerts(ctx context.Context) (held context.Context, send func()) {
+	h := &heldAlerts{}
+	return context.WithValue(ctx, heldAlertsKey{}, h), func() {
+		h.mu.Lock()
+		pending := h.pending
+		h.pending, h.sent = nil, true
+		h.mu.Unlock()
+		for _, fn := range pending {
+			fn()
+		}
+	}
+}
+
 // alert stores the storage alert and emails the admins. It never hides the file.
+// It runs apart from any transaction in ctx, and waits under HoldAlerts.
 func (s *Service) alert(ctx context.Context, backend domain.ID, o object, cause error) {
+	ctx = audit.Detach(context.WithoutCancel(ctx))
+	if h, ok := ctx.Value(heldAlertsKey{}).(*heldAlerts); ok {
+		h.mu.Lock()
+		if !h.sent {
+			h.pending = append(h.pending, func() { s.sendAlert(ctx, backend, o, cause) })
+			h.mu.Unlock()
+			return
+		}
+		h.mu.Unlock()
+	}
+	s.sendAlert(ctx, backend, o, cause)
+}
+
+func (s *Service) sendAlert(ctx context.Context, backend domain.ID, o object, cause error) {
 	detail := fmt.Sprintf("%s %s of file %s failed its check on backend %s: %v", o.Kind, o.ID, o.FileID, backend, cause)
 	emailed := false
 	if s.mail != nil {

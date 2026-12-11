@@ -192,7 +192,11 @@ func (a *App) openFileShare(ctx context.Context, token string, limit *shareLimit
 	}
 	var dl *files.Download
 	var openErr error
-	err := audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
+	// A storage alert raised while the link is taken waits until the
+	// transaction has ended, so it never waits on a second connection.
+	held, sendAlerts := files.HoldAlerts(ctx)
+	defer sendAlerts()
+	err := audit.WithTx(held, a.Pool, func(ctx context.Context) error {
 		row, err := a.shareRow(ctx, token, true)
 		if err != nil {
 			return err

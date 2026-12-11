@@ -112,7 +112,7 @@ func TestSweepKeepsFreshPartFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := (&backups{}).sweepIdleUpload(context.Background(), state, cutoff); err != nil {
+		if _, err := (&backups{}).sweepIdleUpload(context.Background(), state, cutoff); err != nil {
 			t.Fatal(err)
 		}
 		for _, path := range []string{state, part} {
