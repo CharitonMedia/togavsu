@@ -304,7 +304,12 @@ func (s *Service) chargeAttention(ctx context.Context, c AutopayCharge) string {
 		return text
 	}
 	if c.AttentionCode == attentionConflict {
-		text := "The payment module reported this charge paid with a transaction that Togavsu already recorded, as a trust deposit on another matter or for another autopay charge, so Togavsu recorded nothing more for it here. The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked."
+		if processorOf(c.Processor) == BuiltinLawPay {
+			// Only a LawPay read that finds the transaction already recorded as a payment
+			// that isn't this charge's trust deposit flags a LawPay charge (flagReusedPayment).
+			return "LawPay reported this charge paid with a transaction that Togavsu already holds as another LawPay payment, one that isn't this charge's completed trust deposit (it may be pending, failed, reversed, refunded, in the operating account, or for another matter, client or amount), so Togavsu didn't mark the charge paid and recorded nothing for it. The invoice gets no new autopay charge until this is checked. Reconcile that payment with LawPay, then mark the charge as checked. LawPay collected it, so the check marks the charge paid and autopay never charges this invoice again; apply the money to the invoice by hand."
+		}
+		text := "The payment module reported this charge paid with a transaction that Togavsu already recorded, as a trust deposit on another matter, for another autopay charge, or as another payment that isn't this charge's completed trust deposit, so Togavsu didn't mark the charge paid and recorded nothing more for it here. The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked."
 		if scheduleMayRun(c) {
 			text += " That transaction doesn't show this schedule ran, so Togavsu then asks the payment module to cancel the old schedule and finishes the check only once the module confirms it won't run."
 		}
@@ -976,6 +981,12 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 		// recorded.
 		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionConflict, charge: cc.Charge})
 	}
+	var rc *reuseConflict
+	if errors.As(err, &rc) {
+		// The transaction is already recorded as a payment that isn't this charge's trust
+		// deposit; nothing was recorded, and the charge isn't marked paid.
+		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionConflict, reuse: rc.Why})
+	}
 	if errors.Is(err, errChargeNotOwn) {
 		// The charge changed after it was read; nothing was recorded.
 		if c, err = s.chargeRow(ctx, c.ID, false); err != nil || c == nil {
@@ -1108,9 +1119,12 @@ type aside struct {
 	// mismatch is the expected and reported amount and due date, for attentionMismatch.
 	mismatch string
 	// charge is the other autopay charge on this matter that already holds the
-	// transaction, for attentionConflict. When it is empty the transaction is deposited
-	// on another matter.
+	// transaction, for attentionConflict. When it and reuse are empty the transaction is
+	// deposited on another matter.
 	charge domain.ID
+	// reuse, for attentionConflict, says how the payment already recorded with the
+	// transaction differs from this charge's trust deposit (reusedDepositMisfit).
+	reuse string
 }
 
 // setAsideCharge records an occurrence event that doesn't count toward an autopay charge
@@ -1178,6 +1192,10 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 			// The other matter may be behind a wall this charge's readers are outside, so
 			// the audit row, the log and the email never name it.
 			note = "The payment module reported charge " + c.ScheduledID + " paid with transaction " + transaction + ", already recorded on another matter; nothing was recorded and it was set aside"
+			if why.reuse != "" {
+				note = "The payment module reported charge " + c.ScheduledID + " paid with transaction " + transaction + ", already recorded as a payment that " + why.reuse +
+					"; it isn't this charge's trust deposit, so nothing was recorded and it was set aside"
+			}
 			if !why.charge.IsZero() {
 				note = "The payment module reported charge " + c.ScheduledID + " paid with transaction " + transaction + ", already recorded on autopay charge " + string(why.charge) + "; nothing more was recorded and it was set aside"
 			}
@@ -1189,6 +1207,12 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 		// The transaction is already deposited on another matter: nothing was recorded, and
 		// the event is set aside as a conflict instead.
 		return s.setAsideCharge(ctx, module, event, eventID, c, adopt, call, in, aside{code: attentionConflict})
+	}
+	var rc *reuseConflict
+	if errors.As(err, &rc) && why.code != attentionConflict {
+		// The transaction is already recorded as a payment that isn't a trust deposit for
+		// this money: nothing was recorded, and the event is set aside as a conflict instead.
+		return s.setAsideCharge(ctx, module, event, eventID, c, adopt, call, in, aside{code: attentionConflict, reuse: rc.Why})
 	}
 	if errors.Is(err, errEventRepeat) {
 		return nil
@@ -1219,6 +1243,20 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 			text += " Since the module reported money for this charge, autopay won't charge this invoice again after the check; apply the deposit by hand."
 		}
 	case attentionConflict:
+		if why.reuse != "" {
+			logText = name + " reported charge " + c.ScheduledID + " for invoice " + inv.Number + " paid with transaction " + tx + ", which Togavsu already holds as a payment that " + why.reuse +
+				". It isn't this charge's trust deposit, so the charge wasn't marked paid, nothing more was recorded, and it was set aside for staff to check."
+			text = name + " reported the autopay charge for invoice " + inv.Number + " paid, with a transaction Togavsu already holds as a " + name + " payment. That payment " + why.reuse +
+				", so it isn't this charge's trust deposit. Togavsu didn't mark the charge paid, recorded nothing more for it and applied nothing to invoice " + inv.Number +
+				". The invoice gets no new autopay charge until this is checked. Reconcile that payment with the payment module, then mark the charge as checked on the autopay page."
+			if strings.Contains(why.reuse, "pending") {
+				text += " The pending payment posts its own trust deposit if the payment module completes it; apply it to the invoice by hand if it belongs there."
+			}
+			if scheduleMayRun(AutopayCharge{AttentionCode: attentionConflict, Status: c.Status, Processor: c.Processor}) {
+				text += checkedCancelText
+			}
+			break
+		}
 		if !why.charge.IsZero() {
 			held := "another autopay charge on this matter"
 			if oc, err := s.chargeRow(ctx, why.charge, false); err == nil && oc != nil {
@@ -1258,19 +1296,116 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 	return nil
 }
 
-// autopayPaymentByReference is the module's payment on matter with that transaction id, if
-// any, so money is recorded once whatever it was recorded for.
-func (s *Service) autopayPaymentByReference(t *txn, matter domain.ID, module, transaction string) (Payment, error) {
-	pays, _, err := findOf[Payment](t.ctx, s.d.Store, kindPayment, Where{MatterID: matter})
-	if err != nil {
-		return Payment{}, err
+// autopayPaymentsByReference are the payments, on any matter, that processor recorded with
+// transaction as their reference: money already recorded another way than an autopay
+// deposit (invoice_autopay_deposits), such as a portal payment the module reported. It
+// reads every matter, so a transaction recorded on another matter is never deposited here
+// a second time.
+func (s *Service) autopayPaymentsByReference(t *txn, processor, transaction string) ([]Payment, error) {
+	if pg, ok := s.d.Store.(*Postgres); ok {
+		rows, err := audit.Conn(t.ctx, pg.pool).QueryContext(t.ctx, `SELECT id FROM billing_records WHERE kind = $1
+ AND body::jsonb->>'Source' = $2 AND body::jsonb->>'ReferenceNumber' = $3 ORDER BY id`, kindPayment, processor, transaction)
+		if err != nil {
+			return nil, err
+		}
+		ids, err := scanIDs(rows)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]Payment, 0, len(ids))
+		for _, id := range ids {
+			p, err := s.payment(t.ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, p)
+		}
+		return out, nil
 	}
+	pays, _, err := findOf[Payment](t.ctx, s.d.Store, kindPayment, Where{})
+	if err != nil {
+		return nil, err
+	}
+	var out []Payment
 	for _, p := range pays {
-		if p.Source == module && p.ReferenceNumber == transaction {
-			return p, nil
+		if p.Source == processor && p.ReferenceNumber == transaction {
+			out = append(out, p)
 		}
 	}
-	return Payment{}, nil
+	return out, nil
+}
+
+// reuseConflict: the processor's transaction is already recorded as a payment that isn't
+// this charge's trust deposit (reusedDepositMisfit), so the charge isn't marked paid with
+// it, nothing is posted or applied, and the charge is flagged transaction_conflict for
+// staff to reconcile.
+type reuseConflict struct {
+	// Why says, in plain words that name no other matter, how the payment differs: it
+	// "is still pending with the processor", "went to the operating account", and so on.
+	Why string
+}
+
+func (e *reuseConflict) Error() string {
+	return "billing: the processor transaction is already recorded as a payment that " + e.Why
+}
+
+// reusedDepositMisfit says why pay, a payment already recorded with the processor's
+// transaction, isn't the trust deposit of the charge in is recorded for, or "" when it is:
+// a completed trust deposit on the autopay's matter, for its client and for the amount
+// charged, with its trust ledger entry posted, no refund, no payment plan, and held by
+// nothing else in autopay (no other transaction's deposit, no charge and no autopay
+// source). The other matter is never named, and nothing about a payment on another matter
+// is read past that fact.
+func (s *Service) reusedDepositMisfit(t *txn, ap InvoiceAutopay, in paidCharge, pay Payment) (string, error) {
+	switch {
+	case pay.MatterID != ap.MatterID:
+		return "is recorded on another matter", nil
+	case pay.ContactID != ap.ContactID:
+		return "is recorded for another client on this matter", nil
+	case pay.Status == PayPending:
+		return "is still pending with the processor", nil
+	case pay.Status == PayFailed:
+		return "failed", nil
+	case pay.Status == PayReversed:
+		return "was reversed", nil
+	case pay.Status != PayCompleted:
+		return "isn't completed", nil
+	case pay.Destination != DestTrust:
+		return "went to the operating account, not to trust", nil
+	case pay.AmountCents != in.AmountCents:
+		return "is for " + dollars(pay.AmountCents) + ", not the " + dollars(in.AmountCents) + " charged", nil
+	case pay.TrustEntryID.IsZero():
+		return "has no trust ledger entry posted", nil
+	case pay.RefundedCents > 0 || pay.RefundStartedAt != nil || pay.RefundedAt != nil:
+		return "was refunded, in part or in full", nil
+	case !pay.PlanID.IsZero():
+		return "belongs to a payment plan", nil
+	}
+	pending, err := s.refundedPending(t.ctx, pay.ID)
+	if err != nil {
+		return "", err
+	}
+	if pending > 0 {
+		return "has a refund pending", nil
+	}
+	var held string
+	err = s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT CASE
+ WHEN EXISTS (SELECT 1 FROM invoice_autopay_deposits WHERE payment_id = $1) THEN 'deposit'
+ WHEN EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE payment_id = $1) THEN 'charge'
+ WHEN EXISTS (SELECT 1 FROM invoice_autopay WHERE source_payment_id = $1) THEN 'source'
+ ELSE '' END`, string(pay.ID)).Scan(&held)
+	if err != nil {
+		return "", err
+	}
+	switch held {
+	case "deposit":
+		return "is already recorded as the deposit of another transaction", nil
+	case "charge":
+		return "is already recorded for another autopay charge", nil
+	case "source":
+		return "is the payment that turned an autopay on", nil
+	}
+	return "", nil
 }
 
 // sendAutopayAttention emails and notifies the matter's responsible attorney and admins,
@@ -1573,6 +1708,15 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 			// One a stop or a sync already cancelled with its module (cancelledFlagged) gets
 			// no second cancel, and the invoice may now be scheduled again.
 			why += "; nothing was recorded for the transaction it reported"
+		}
+		if row.AttentionCode == attentionConflict && processorOf(row.Processor) == BuiltinLawPay && (row.Status == AutopayChargeScheduled || row.Status == AutopayChargeFailed) {
+			// LawPay reported the charge paid with a transaction already held as a payment
+			// that isn't its trust deposit (flagReusedPayment). LawPay collected it, so the
+			// charge is marked paid: the reads stop and autopay never schedules the invoice
+			// again, so that money is never charged a second time. Staff reconcile the
+			// payment and apply the money by hand.
+			row.Status = AutopayChargePaid
+			why = "Staff checked a charge LawPay reported paid with a transaction Togavsu already holds as a payment that isn't this charge's trust deposit. LawPay collected it, so the charge is marked paid, nothing is recorded or applied for it here, and autopay schedules nothing more for the invoice"
 		}
 		if row.AttentionCode == attentionMismatch && row.Status != AutopayChargeScheduled {
 			// A mismatch a stop or a sync already cancelled with its module (cancelledFlagged)

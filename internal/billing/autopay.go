@@ -1085,8 +1085,14 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 	}
 	var dc *depositConflict
 	var cc *chargeConflict
-	if errors.Is(err, errChargeNotOwn) || in.Mark != nil && (errors.As(err, &dc) || errors.As(err, &cc)) {
+	var rc *reuseConflict
+	if errors.Is(err, errChargeNotOwn) || in.Mark != nil && (errors.As(err, &dc) || errors.As(err, &cc) || errors.As(err, &rc)) {
 		return err
+	}
+	if errors.As(err, &rc) {
+		// A LawPay read: the transaction is already recorded as a payment that isn't this
+		// charge's trust deposit. Nothing was recorded; the charge is flagged for staff.
+		return s.flagReusedPayment(ctx, c, ap, in, rc)
 	}
 	if err != nil {
 		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-POST", "Autopay charge "+string(c.ID)+" was paid by "+s.autopayProcessorName(ctx, c.Processor)+" transaction "+in.TransactionID+" but could not be recorded: "+err.Error(), "", "")
@@ -1101,6 +1107,52 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 	if err := s.finishApplication(ctx, c.ID); err != nil && in.Mark == nil {
 		return err
 	}
+	return nil
+}
+
+// flagReusedPayment flags a LawPay charge transaction_conflict when LawPay reports it paid
+// with a transaction Togavsu already holds as a payment that isn't the charge's trust
+// deposit (*reuseConflict). The charge isn't marked paid and nothing is posted or applied.
+// The flag is set once, with an audit row, and staff inside the wall are told once after
+// it commits; each later read that finds the same payment changes nothing. A pending
+// payment posts its own trust deposit when LawPay completes it, and the next read then
+// records the charge paid with it and clears the flag, if it is then this charge's deposit.
+// A charge staff mark checked is marked paid (MarkAutopayChargeChecked).
+func (s *Service) flagReusedPayment(ctx context.Context, c AutopayCharge, ap InvoiceAutopay, in paidCharge, rc *reuseConflict) error {
+	flagged := false
+	err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		row, err := s.chargeRow(t.ctx, c.ID, true)
+		if err != nil || row == nil || row.AttentionCode == attentionConflict || row.Status != AutopayChargeScheduled && row.Status != AutopayChargeFailed {
+			return err
+		}
+		before := *row
+		row.AttentionCode, row.UpdatedAt = attentionConflict, s.now()
+		if err := s.updateCharge(t.ctx, *row); err != nil {
+			return err
+		}
+		flagged = true
+		return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), "LawPay reported charge "+c.ScheduledID+" paid with transaction "+in.TransactionID+
+			", already recorded as a payment that "+rc.Why+"; the charge wasn't marked paid, nothing was recorded and it was flagged for staff")
+	})
+	if err != nil || !flagged {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx)
+	number := string(c.InvoiceID)
+	if inv, err := s.invoice(ctx, c.InvoiceID); err == nil {
+		number = inv.Number
+	}
+	name := s.autopayProcessorName(ctx, c.Processor)
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-ASIDE", name+" reported charge "+c.ScheduledID+" for invoice "+number+" paid with transaction "+in.TransactionID+
+		", which Togavsu already holds as a payment that "+rc.Why+". It isn't this charge's trust deposit, so the charge wasn't marked paid and was flagged for staff to check.", "", "")
+	text := name + " reported the autopay charge for invoice " + number + " paid, with a transaction Togavsu already holds as a " + name + " payment. That payment " + rc.Why +
+		", so it isn't this charge's trust deposit. Togavsu didn't mark the charge paid, recorded nothing more for it and applied nothing to invoice " + number +
+		". The invoice gets no new autopay charge until this is checked. Reconcile that payment with " + name + "."
+	if strings.Contains(rc.Why, "pending") {
+		text += " If " + name + " completes it as this charge's trust deposit first, Togavsu records the charge paid with it on its next read and clears this flag."
+	}
+	text += " Then mark the charge as checked on the autopay page. " + name + " collected it, so the check marks the charge paid and autopay never charges this invoice again; apply the money to the invoice by hand."
+	s.sendAutopayAttention(ctx, ap, "Check an autopay charge with "+name, text+"\nScheduled charge id: "+c.ScheduledID+"\nTransaction id: "+in.TransactionID)
 	return nil
 }
 
@@ -1175,6 +1227,9 @@ func (s *Service) clearApplyPending(ctx context.Context, t *txn, id domain.ID) e
 // for the same transaction wait for each other). A transaction already deposited on this
 // matter returns that deposit instead of a second one; one already deposited on another
 // matter answers *depositConflict and records nothing, so the caller sets the event aside.
+// One already recorded as some other payment from the same processor is reused only when
+// it is this charge's trust deposit; otherwise it answers *reuseConflict and records
+// nothing.
 func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Payment, error) {
 	if in.TransactionID != "" {
 		if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "autopay-deposit:"+in.Source+":"+in.TransactionID); err != nil {
@@ -1191,14 +1246,29 @@ func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Paym
 		case !errors.Is(err, sql.ErrNoRows):
 			return Payment{}, err
 		}
-		// A payment on this matter from the same processor with the same reference, recorded
-		// another way, is the same money.
-		existing, err := s.autopayPaymentByReference(t, ap.MatterID, in.Source, in.TransactionID)
+		// A payment from the same processor with the same reference, recorded another way, is
+		// the same money. It counts as this deposit only when it is one: a completed trust
+		// deposit on this matter for this client and amount, posted to the trust ledger and
+		// held by nothing else (reusedDepositMisfit). Anything else answers *reuseConflict,
+		// so nothing is posted, saved or applied and the caller flags the charge. A pending
+		// payment is left as it is: it posts its own trust deposit when its processor
+		// completes it, and only then can a later report of the transaction count it.
+		found, err := s.autopayPaymentsByReference(t, in.Source, in.TransactionID)
 		if err != nil {
 			return Payment{}, err
 		}
-		if !existing.ID.IsZero() {
-			return existing, s.saveAutopayDeposit(t, in, ap.MatterID, existing.ID)
+		if len(found) > 1 {
+			return Payment{}, &reuseConflict{Why: "is recorded more than once"}
+		}
+		if len(found) == 1 {
+			why, err := s.reusedDepositMisfit(t, ap, in, found[0])
+			if err != nil {
+				return Payment{}, err
+			}
+			if why != "" {
+				return Payment{}, &reuseConflict{Why: why}
+			}
+			return found[0], s.saveAutopayDeposit(t, in, ap.MatterID, found[0].ID)
 		}
 	}
 	pay, err := s.buildPayment(t.ctx, t.p, PaymentInput{ContactID: ap.ContactID, MatterID: ap.MatterID, AmountCents: in.AmountCents, Destination: DestTrust,
