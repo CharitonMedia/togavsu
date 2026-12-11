@@ -89,7 +89,7 @@ If the signature check, a migration, or the health check fails, the update stops
 
 **A failed migration isn't undone for you.** The supervisor keeps every change made after its pre-update backup. It doesn't replay that backup. If a migration fails, restore the pre-update backup yourself (see Restore a backup). Togavsu can't roll back a failed migration on its own.
 
-Administrative > Updates sets the window and has **Pause automatic updates**. The supervisor reads them before each scheduled update, in the firm's time zone, so a change needs no restart. Starting an update now and reading the update history are API calls; see [Six jobs that run only through the API](#six-jobs-that-run-only-through-the-api). An update an admin starts runs right away, even outside the window or while updates are paused. Nothing else updates outside the window.
+Administrative > Updates sets the window and has **Pause automatic updates**. The supervisor reads them before each scheduled update, in the firm's time zone, so a change needs no restart. The same tab has **Update now** and the update history. An update an admin starts runs right away, even outside the window or while updates are paused. Nothing else updates outside the window.
 
 The nightly update replaces only the core. To update the supervisor, Caddy, and Postgres, follow the four steps under Module network limits on existing installs, below. Those containers restart for a moment. The firm's data stays in its volumes.
 
@@ -138,7 +138,7 @@ On the 1st of each month, by default, the supervisor restores the newest backup 
 
 Administrative > Backups and logs sets the backup time, the test-restore day, and how long local copies stay. The supervisor reads them before each run, in the firm's time zone, so a change needs no restart. **Log retention** there removes old files from the supervisor's log folder. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs to that folder, so they're kept as long as the setting says. If the save fails or takes more than 10 seconds, no file is kept and the removal goes ahead. Logs of containers still running stay in Docker, under the server's own logging settings.
 
-The backup API calls are in [Six jobs that run only through the API](#six-jobs-that-run-only-through-the-api). A destination gets a copy of every automatic backup and keeps its own retention. It can be a local or network path, S3-compatible storage, or SFTP.
+The same tab has **Back up now**, a **Download** link on each backup, and **Backup destinations**. A destination gets a copy of every automatic backup and keeps its own retention. It can be a local or network path, S3-compatible storage, or SFTP.
 
 **Keep at least one copy off this computer.** A dead disk takes every backup stored on it.
 
@@ -146,9 +146,9 @@ Module data volumes aren't in any backup yet.
 
 Each backup carries the field encryption key, sealed with the backup passphrase. That key locks the firm's saved secrets, such as the mail server password, AI provider keys, storage backend credentials, module secrets, and two-factor sign-in, so a restore on another computer opens them with no extra step.
 
-## Six jobs that run only through the API
+## Backup and update jobs through the API
 
-These have no screen in the alpha. Make a token under Administrative > Agents and API with the scope listed. Send it in an `Authorization: Bearer <token>` header, to `https://<your address>` plus the path shown. The update and backup calls also work over `/mcp`, downloading and uploading a backup file included. Over `/mcp` the file moves in parts: download with a `Range` header and upload with `Content-Range` (see [docs/api/mcp.md](../api/mcp.md#raw-files)).
+Each of these has a screen under Administrative, and an agent or script can do the same through the API. Make a token under Administrative > Agents and API with the scope listed. Send it in an `Authorization: Bearer <token>` header, to `https://<your address>` plus the path shown. The update and backup calls also work over `/mcp`, downloading and uploading a backup file included. Over `/mcp` the file moves in parts: download with a `Range` header and upload with `Content-Range` (see [docs/api/mcp.md](../api/mcp.md#raw-files)).
 
 | Job | Call | Scope |
 |---|---|---|
@@ -161,7 +161,11 @@ These have no screen in the alpha. Make a token under Administrative > Agents an
 
 ## Restore a backup
 
-A restore interrupts everyone. Tell staff before you start; Togavsu doesn't warn them for you. Restores run only through the API, since the dashboard has no restore screen.
+A restore interrupts everyone. Tell staff before you start; Togavsu doesn't warn them for you.
+
+In the dashboard, open Administrative > Backups and logs > **Restore a backup**. Pick a backup on this server or choose a downloaded backup file, enter the backup passphrase, tick the box, and click **Restore**.
+
+Through the API:
 
 1. Find the backup. `GET /api/v1/backups` lists the ones this install holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`. The answer holds an `upload_token`. A large file can go in parts, each with a `Content-Range` header; the restore takes the token once `complete` is `true`.
 2. Start the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase.

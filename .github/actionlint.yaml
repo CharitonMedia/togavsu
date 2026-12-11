@@ -1,0 +1,5 @@
+# Labels of the self-hosted runners these workflows use.
+self-hosted-runner:
+  labels:
+    - codex-render-1
+    - togavsu-lawlab
