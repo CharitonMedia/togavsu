@@ -95,11 +95,19 @@
       if (keep && !listed) { sel.add(option(keep, keepText, true)); }
       rows.forEach(function (r) { sel.add(option(r.value, r.text, r.value === keep)); });
     }
+    // scripted is true while pickFirst sends its change event, so the picker can tell its
+    // pick from one the user makes by hand.
+    var scripted = false;
     function pickFirst() {
       for (var i = 0; i < sel.options.length; i++) {
         if (sel.options[i].value !== "" && sel.options[i].getAttribute("data-hit") !== null) {
           sel.selectedIndex = i;
-          sel.dispatchEvent(new Event("change", { bubbles: true }));
+          scripted = true;
+          try {
+            sel.dispatchEvent(new Event("change", { bubbles: true }));
+          } finally {
+            scripted = false;
+          }
           sel.focus();
           return;
         }
@@ -167,6 +175,15 @@
           status.textContent = "Search isn't working right now. Pick from the list.";
         });
     }
+
+    // A matter the user picks from the list by hand is their latest choice, so an Enter
+    // still waiting for a lookup no longer picks when the answer comes. The answer still
+    // draws its matches, keeping the matter picked.
+    function pickedByHand() {
+      if (!scripted) { pickWhenDone = false; }
+    }
+    sel.addEventListener("input", pickedByHand);
+    sel.addEventListener("change", pickedByHand);
 
     // The search box is not a form field: its change event must not reach forms that send
     // on change (timer cards), or they would send and redraw before a match is picked.

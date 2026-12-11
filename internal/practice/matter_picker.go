@@ -68,7 +68,7 @@ func (s *Service) PickerMatters(ctx context.Context, p domain.Principal) (Matter
 		}
 		l.Choices = append(l.Choices, MatterChoice{ID: m.ID, Label: matterLabel(*m)})
 	}
-	s.eachPickerMatter(ctx, p, nil, func(m *domain.Matter) bool {
+	s.eachPickerMatter(ctx, p, nil, nil, func(m *domain.Matter) bool {
 		add(&out.Readable, m)
 		if pickableMatter(*m) {
 			add(&out.Pickable, m)
@@ -79,9 +79,11 @@ func (s *Service) PickerMatters(ctx context.Context, p domain.Principal) (Matter
 }
 
 // eachPickerMatter calls yield with each matter p can read that keep passes (nil keeps
-// every one), in PickerMatters' list order, until yield returns false. keep runs before
-// the wall check, so a cheap text test spares the walls of matters that don't match.
-func (s *Service) eachPickerMatter(ctx context.Context, p domain.Principal, keep func(*domain.Matter) bool, yield func(*domain.Matter) bool) {
+// every one), in PickerMatters' list order, until yield returns false. The matters lead
+// passes (nil leads none) come ahead of the rest, each group in list order, so a caller
+// that stops early keeps them. keep runs before the wall check, so a cheap text test
+// spares the walls of matters that don't match.
+func (s *Service) eachPickerMatter(ctx context.Context, p domain.Principal, keep, lead func(*domain.Matter) bool, yield func(*domain.Matter) bool) {
 	all := s.db.Matters()
 	idx := make([]int, 0, len(all))
 	for i := range all {
@@ -93,7 +95,15 @@ func (s *Service) eachPickerMatter(ctx context.Context, p domain.Principal, keep
 	if ClientOnly(p) {
 		order = clientMatterOrder
 	}
-	sort.Slice(idx, func(i, j int) bool { return order(&all[idx[i]], &all[idx[j]]) })
+	sort.Slice(idx, func(i, j int) bool {
+		a, b := &all[idx[i]], &all[idx[j]]
+		if lead != nil {
+			if la, lb := lead(a), lead(b); la != lb {
+				return la
+			}
+		}
+		return order(a, b)
+	})
 	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
 	if b, ok := s.batchWallsFor(ctx, p); ok {
 		visible = func(id domain.ID) bool { return s.visibleIn(ctx, b, p, id) }
@@ -127,10 +137,14 @@ type MatterLookup struct {
 }
 
 // LookupMatters finds the matters p can read whose number, name or client's name holds
-// text, case aside, for the matter pickers' search box. It runs the same checks as
-// PickerMatters: the matter list gate, each matter's walls and role, and, when pickable
-// is set, the pickable filter that leaves out closed, archived and no-go matters. Hits
-// come in PickerMatters' list order and stop at api.max_page_size. Empty text matches
+// text, or whose number or id is text, case aside, for the matter pickers' search box.
+// It runs the same checks as PickerMatters: the matter list gate, each matter's walls and
+// role, and, when pickable is set, the pickable filter that leaves out closed, archived
+// and no-go matters. A matter whose number or id is the whole text comes first, then the
+// rest in PickerMatters' list order, and hits stop at api.max_page_size; so a newer
+// matter that names an older one's number never pushes the older one past the cap, and
+// the picker, which has no id box while search works, can still reach any matter by its
+// number or id. Empty text matches
 // every matter, so it gives the picker's own starting list. A client-only principal is
 // refused: the pickers are staff screens, and, as with search (PRD 8.10), a client gets
 // no lookup, nor a client name beyond the MatterClient fields.
@@ -143,14 +157,20 @@ func (s *Service) LookupMatters(ctx context.Context, p domain.Principal, text st
 		return MatterLookup{}, err
 	}
 	max := s.intSetting(ctx, "api.max_page_size", domain.APIMaxPageSize)
-	q := appendLower(nil, strings.TrimSpace(text))
+	raw := strings.TrimSpace(text)
+	q := appendLower(nil, raw)
 	clients := s.clientNameMatters(q)
+	// exact is a matter whose number or id is the whole text. Empty text names none, so
+	// the starting list keeps its order.
+	exact := func(m *domain.Matter) bool {
+		return raw != "" && (strings.EqualFold(m.Number, raw) || strings.EqualFold(string(m.ID), raw))
+	}
 	var hay []byte
 	keep := func(m *domain.Matter) bool {
 		if pickable && !pickableMatter(*m) {
 			return false
 		}
-		if len(q) == 0 || clients[m.ID] {
+		if len(q) == 0 || clients[m.ID] || exact(m) {
 			return true
 		}
 		hay = appendLower(hay[:0], m.Number)
@@ -158,7 +178,7 @@ func (s *Service) LookupMatters(ctx context.Context, p domain.Principal, text st
 		return bytes.Contains(hay, q)
 	}
 	out := MatterLookup{Hits: []MatterHit{}}
-	s.eachPickerMatter(ctx, p, keep, func(m *domain.Matter) bool {
+	s.eachPickerMatter(ctx, p, keep, exact, func(m *domain.Matter) bool {
 		if len(out.Hits) == max {
 			out.More = true
 			return false

@@ -4,7 +4,8 @@
 // the picker's own field, clearing the box brings the starting list back with the choice
 // kept, a full list's matter id box becomes a select with the same name, a failed
 // lookup puts that matter id box back, and neither a reply for text the user has since
-// changed nor a failed lookup leaves a match that Enter can pick.
+// changed nor a failed lookup leaves a match that Enter can pick, and an Enter waiting
+// for a lookup never replaces a matter the user has since picked by hand.
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -136,6 +137,20 @@ selD.appendChild(opt("m-d2", "2026-0102 · Second"));
 let changesD = 0;
 selD.addEventListener("change", () => { changesD++; });
 
+// A select picker for a pick by hand while an Enter waits for a lookup: the hand pick
+// stands when the answer comes.
+const wrapE = body.appendChild(new El("span"));
+wrapE.className = "matter-pick";
+wrapE.setAttribute("data-matter-lookup", "/api/v1/matters/lookup?pickable=true");
+const selE = wrapE.appendChild(new El("select"));
+selE.setAttribute("id", "card-matter");
+selE.setAttribute("name", "matter_id");
+selE.appendChild(opt("", "Select matter", true));
+selE.appendChild(opt("m-e1", "2026-0201 · Card one"));
+selE.appendChild(opt("m-e2", "2026-0202 · Card two"));
+let changesE = 0;
+selE.addEventListener("change", () => { changesE++; });
+
 const asked = [];
 const timers = [];
 const ctx = {
@@ -265,6 +280,37 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
   key(boxD, "Enter");
   if (selD.value !== "m-two" || changesD !== 1) fail("Enter after a failed lookup picked " + selD.value);
   if (boxD.parentNode !== wrapD) fail("a failed lookup on a list that isn't capped took the search box away");
+
+  // Enter while a lookup is on its way, then a pick by hand from the list before the
+  // answer comes: the hand pick is the user's latest choice, so the answer draws its
+  // matches but neither replaces that pick nor sends another change event.
+  const boxE = wrapE.querySelectorAll("input").find((e) => e.className === "matter-pick-q");
+  const pickByHand = (s, value) => {
+    const i = s.options.findIndex((o) => o.value === value);
+    if (i < 0) fail("no " + value + " to pick by hand");
+    s.selectedIndex = i;
+    s.dispatchEvent({ type: "input" });
+    s.dispatchEvent({ type: "change" });
+  };
+  boxE.value = "old";
+  boxE.dispatchEvent({ type: "input" });
+  timers[timers.length - 1]();
+  key(boxE, "Enter");
+  pickByHand(selE, "m-e2");
+  if (selE.value !== "m-e2" || changesE !== 1) fail("the pick by hand didn't take: " + selE.value);
+  await flush(); await flush();
+  if (!selE.options.some((o) => o.value === "m-old" && o.hasAttribute("data-hit"))) fail("the answer after a pick by hand drew no matches");
+  if (selE.value !== "m-e2" || changesE !== 1) fail("the waiting Enter replaced the pick by hand with " + selE.value + " (" + changesE + " change events)");
+  // The same with Enter before the wait ran, which starts the lookup at once.
+  boxE.value = "two";
+  boxE.dispatchEvent({ type: "input" });
+  key(boxE, "Enter");
+  pickByHand(selE, "m-old2");
+  await flush(); await flush();
+  if (selE.value !== "m-old2" || changesE !== 2) fail("an early Enter replaced the pick by hand with " + selE.value + " (" + changesE + " change events)");
+  // A new Enter after that is a new choice, and picks the first match as always.
+  key(boxE, "Enter");
+  if (selE.value !== "m-two" || changesE !== 3) fail("Enter after a pick by hand didn't pick the first match: " + selE.value);
 
   const boxes = body.querySelectorAll("input").length;
   ctx.TogavsuMatterPick.scan(doc);

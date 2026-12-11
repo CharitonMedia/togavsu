@@ -631,8 +631,8 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 // matterLookupJSON is GET /api/v1/matters/lookup: the matters the caller can read whose
-// number, name or client's name holds q, for the matter pickers' search box and for
-// agents. pickable=true leaves out the matters the pickers' pickable list leaves out.
+// number, name or client's name holds q, or whose number or id is q (those come first),
+// for the matter pickers' search box and for agents. pickable=true leaves out the matters the pickers' pickable list leaves out.
 // The practice service checks the gate, walls and roles.
 func (h *Handler) matterLookupJSON(w http.ResponseWriter, r *http.Request) {
 	p, err := h.principal(r)

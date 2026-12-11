@@ -132,6 +132,13 @@ func TestLookupMattersFindsPastCapWithPickerChecks(t *testing.T) {
 	if got, err = f.svc.LookupMatters(ctx, f.staff, "trust", false); err != nil || len(got.Hits) != 0 {
 		t.Fatalf("the walled matter reached staff off the wall: %+v %v", got, err)
 	}
+	// Its id finds it for those on the wall and no one else.
+	if got, err = f.svc.LookupMatters(ctx, f.staff, string(f.walled.ID), false); err != nil || len(got.Hits) != 0 {
+		t.Fatalf("the walled matter's id reached staff off the wall: %+v %v", got, err)
+	}
+	if got, err = f.svc.LookupMatters(ctx, f.attorney, string(f.walled.ID), false); err != nil || len(got.Hits) != 1 || got.Hits[0].ID != f.walled.ID {
+		t.Fatalf("the attorney on the wall can't find the walled matter by id: %+v %v", got, err)
+	}
 	if got, err = f.svc.LookupMatters(ctx, f.attorney, "trust", true); err != nil || !hitIDs(got)[f.walled.ID] {
 		t.Fatalf("the attorney on the wall can't find the walled matter: %+v %v", got, err)
 	}
@@ -274,5 +281,42 @@ func TestLookupMattersClientWithNoPrimaryIsStable(t *testing.T) {
 		if got.Hits[0].Client != "Zed Zeller" {
 			t.Fatalf("lookup %d shows client %q, want the client added first, Zed Zeller", i, got.Hits[0].Client)
 		}
+	}
+}
+
+// With the cap at 1, a newer matter whose name holds an older matter's number comes first
+// in list order; the older matter's number, or its id, still finds the older matter,
+// because a matter whose number or id is the whole text comes ahead of text matches.
+func TestLookupMattersExactNumberBeatsNewerTextMatch(t *testing.T) {
+	svc, _ := newSvc(t)
+	ctx := context.Background()
+	admin, staff := person(tid(1), domain.RoleAdmin), person(tid(3), domain.RoleStaff)
+	area := makeArea(t, svc, admin, "Probate")
+	older := makeMatter(t, svc, staff, area, "Hartwell estate", staff.UserID)
+	newer := makeMatter(t, svc, staff, area, "Follow-up to "+older.Number, staff.UserID)
+	if _, err := svc.settings.Set(ctx, "api.max_page_size", "1", admin); err != nil {
+		t.Fatal(err)
+	}
+	// The newer matter leads the list, so without the exact match first it would take the
+	// only place.
+	start, err := svc.LookupMatters(ctx, staff, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(start.Hits) != 1 || start.Hits[0].ID != newer.ID {
+		t.Fatalf("the newer matter should lead the list: %+v", start)
+	}
+	for _, q := range []string{older.Number, strings.ToLower(older.Number), " " + older.Number + " ", string(older.ID)} {
+		got, err := svc.LookupMatters(ctx, staff, q, true)
+		if err != nil {
+			t.Fatal(q, err)
+		}
+		if len(got.Hits) != 1 || got.Hits[0].ID != older.ID {
+			t.Fatalf("%q found %+v, want the older matter %s", q, got, older.ID)
+		}
+	}
+	// The newer matter's number is in no other matter, so it finds the newer one.
+	if got, err := svc.LookupMatters(ctx, staff, newer.Number, true); err != nil || len(got.Hits) != 1 || got.Hits[0].ID != newer.ID {
+		t.Fatalf("newer number: %+v %v", got, err)
 	}
 }

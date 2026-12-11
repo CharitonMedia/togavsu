@@ -12628,7 +12628,7 @@
       "get": {
         "operationId": "lookupMatters",
         "summary": "Find matters to pick",
-        "description": "The matters the caller can read whose number, name or client's name holds q, case aside: what the matter pickers search as you type. Walls and roles apply as for listMatter. With pickable=true, closed, archived and conflict no-go matters are left out, as forms that create or assign leave them out. Hits come open first, then newest opened, and stop at api.max_page_size; more is true when matches were left out. An empty q returns the first matters in that order. A client gets no lookup.",
+        "description": "The matters the caller can read whose number, name or client's name holds q, or whose number or matter_id is q, case aside: what the matter pickers search as you type. Walls and roles apply as for listMatter. With pickable=true, closed, archived and conflict no-go matters are left out, as forms that create or assign leave them out. A matter whose number or matter_id is the whole of q comes first; the other hits come open first, then newest opened. Hits stop at api.max_page_size; more is true when matches were left out. An empty q returns the first matters in that order. A client gets no lookup.",
         "tags": [
           "Matters"
         ],
