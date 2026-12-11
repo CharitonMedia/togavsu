@@ -180,7 +180,9 @@ func (f *fakeCarry) routes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, f.detail())
 	})
 	mux.HandleFunc("DELETE /v1/carryovers/{id}", func(w http.ResponseWriter, r *http.Request) {
-		note(r, nil)
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		note(r, body)
 		if !known(w, r) {
 			return
 		}
@@ -438,6 +440,10 @@ func TestCarryoversAPI(t *testing.T) {
 	if last = bodies[len(bodies)-1]; last["undo"] != true || last["by"] != string(me) {
 		t.Fatalf("undo body: %v", last)
 	}
+	// A leave-out carries the matters and wall versions the walls were checked against.
+	if walls, ok := last["expect_walls"].(map[string]any); !ok || walls[carry.open] != "wallver-open" || last["expect"] == nil {
+		t.Fatalf("leave-out guard: %v", last)
+	}
 	a := auditFields(t, admin, "carryover", carrySetA)
 	if !strings.Contains(a, `"field":"left_out"`) || !strings.Contains(a, `"field":"kept"`) {
 		t.Fatalf("leave out not audited: %s", a)
@@ -452,6 +458,14 @@ func TestCarryoversAPI(t *testing.T) {
 	carry.leftOut[carryWalled] = true
 	carry.mu.Unlock()
 	admin.must(http.StatusNoContent, "DELETE", "/api/v1/carryovers/"+carrySetA, nil)
+	// A delete carries the guard too, so the supervisor refuses it when a record moved
+	// or a wall changed after the walls were checked.
+	_, bodies = carry.seen()
+	if last = bodies[len(bodies)-1]; last["expect"] == nil {
+		t.Fatalf("delete guard: %v", last)
+	} else if walls, ok := last["expect_walls"].(map[string]any); !ok || walls[carry.walled] != "wallver-walled" {
+		t.Fatalf("delete guard: %v", last)
+	}
 	if a := auditFields(t, admin, "carryover", carrySetA); !strings.Contains(a, `"field":"deleted"`) {
 		t.Fatalf("delete not audited: %s", a)
 	}

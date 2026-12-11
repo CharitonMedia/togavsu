@@ -5604,9 +5604,11 @@ def _carryovers(api: Contract) -> None:
         "retention removes that backup. operation_in_progress while a bring-back runs, and while a finished one still "
         "has module logins turned off, a core down, or an outcome Togavsu hasn't read yet. forbidden while the list holds "
         "work on a matter walled from the caller that is neither brought back nor left out. A list Togavsu can't open "
-        "(unreadable on listCarryover) stays until it opens again, because its walls can't be checked."
+        "(unreadable on listCarryover) stays until it opens again, because its walls can't be checked. "
+        "carryover_not_ready, naming no items, when staff moved a record on the list to another matter or changed "
+        "a wall on one of its matters after the walls were checked; open the list again and retry."
     )
-    paths["/api/v1/carryovers/{carryover_id}"]["delete"]["x-togavsu-error-codes"] = ["operation_in_progress"]
+    paths["/api/v1/carryovers/{carryover_id}"]["delete"]["x-togavsu-error-codes"] = ["carryover_not_ready", "operation_in_progress"]
     api.add(
         "post",
         "/api/v1/carryovers/{carryover_id}/bring-back",
@@ -5650,7 +5652,9 @@ def _carryovers(api: Contract) -> None:
         description=(
             "Marks the named items, or every item not brought back, as left out, or with undo takes that mark away. "
             "Nothing is deleted; a left-out item can still be brought back. Matter walls apply as on bringBackCarryover. "
-            "Returns the list with its items."
+            "A named or chosen item whose record staff moved to another matter, or whose matter's wall changed, after "
+            "the walls were checked is carryover_not_ready, with items listing those keys, and nothing is marked; open "
+            "the list again and retry. Returns the list with its items."
         ),
         tag="Backups",
         features=["carryovers"],

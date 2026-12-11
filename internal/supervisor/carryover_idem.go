@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -33,20 +34,52 @@ import (
 // row per member). The replay record goes with all of them, so each of those rows needs
 // the others (carryIdemNeeds) and a bring-back takes them in one job or none.
 //
-// A replay record whose key a client used again after the restore conflicts: the live
-// database holds the answer to that newer request, which wrote new rows. Bringing the
-// saved write back too would record the request twice, so the write it answers is held as
-// a conflict, and comes back, with its replay record replacing the newer one, only with
-// force (carryIdemCheck).
+// A replay record whose key a client used again after the restore is refused, and so is
+// every row the write it answers created: the live database holds the answer to that
+// newer request, and the rows the newer request wrote. Bringing the saved write back
+// would record the request twice (a withdrawal retried after the restore would leave the
+// balance with the withdrawal in it twice), and its replay record would replace the newer
+// answer, so the next retry of the newer request would write it a third time. Force
+// can't change that, in the list or inside the write (carryIdemCheck, carryIdemForced).
+// This holds for a replay record whose rows were there before the backup too, since it
+// would still replace the newer answer.
 
 const carryIdemTable = "core.trust_idempotency"
 
 const (
-	carryIdemRetried    = "The client sent this request again after the restore with the same Idempotency-Key, and the trust service wrote it again then. Bringing this back would record the request twice. Bring it back with force only if both should stand; its replay record then replaces the newer one."
-	carryIdemRowRetried = "A client used this Idempotency-Key again after the restore, so the live database holds the answer to that newer request. It comes back, replacing that answer, only with force and with the trust write it answers."
+	// carryIdemRetried refuses a row of a money-moving trust write whose key a client
+	// used again after the restore; carryIdemRewritten refuses a row of any other.
+	carryIdemRetried    = "The client sent this same request again after the restore, with the same Idempotency-Key, and the trust service posted it again then; that posting is live. Bringing this one back would post the same request twice, so it can't come back, with force or without."
+	carryIdemRewritten  = "The client sent this same request again after the restore, with the same Idempotency-Key, and the trust service wrote it again then; that write is live. Bringing this one back would record the same request twice, so it can't come back, with force or without."
+	carryIdemRowRetried = "A client sent the request this replay record answers again after the restore, with the same Idempotency-Key, so the live database holds the answer to that newer request. This replay record can't replace it, with force or without, and the trust write it answers stays out with it."
 	carryIdemUnknown    = "Togavsu can't tell which trust write this replay record answers, so it can't bring it back with that write. It waits for an update that knows its operation."
 	carryIdemHeld       = "The replay record that stops the client's retry of this request from writing it again can't come back with it. "
+	// carryIdemForcedMsg stops a write handed a replay record to write over a live one.
+	carryIdemForcedMsg = "a trust replay record is never written over a live one, since the trust write it answers would then be recorded twice"
 )
+
+// carryIdemMoves reports whether an operation moves money: it posts a trust ledger entry.
+func carryIdemMoves(op string) bool {
+	switch {
+	case op == "trust.post", op == "trust.post_bulk":
+		return true
+	case strings.HasPrefix(op, "trust.reverse:"), strings.HasPrefix(op, "trust.flat_fee:"):
+		return true
+	}
+	return false
+}
+
+// carryIdemForced refuses a write that would replace a live replay record. evaluate
+// refuses such a record, so a bring-back never chooses it; this is the same rule checked
+// again inside the write, before anything runs.
+func carryIdemForced(items []CarryItem, forced map[string]carryLive) error {
+	for _, it := range items {
+		if _, ok := forced[it.Key]; ok && carryIdemRow(it) {
+			return fmt.Errorf("carry-over apply: %s item %s: %s: %w", it.Table, it.Key, carryIdemForcedMsg, ErrBadRequest)
+		}
+	}
+	return nil
+}
 
 // carryIdemRef is one place a replay record's response names the rows its write created:
 // the ids at path, found in table either as the row's record id (column "") or in
@@ -263,13 +296,18 @@ func carryHasEval(list []*carryEval, e *carryEval) bool {
 }
 
 // carryIdemCheck runs after evaluate has every status. A replay record Togavsu can't
-// place waits. The rows a replay record's write created share what keeps the record
-// back: they wait or are refused with it, and they conflict, needing force, when a client
-// used its key again after the restore. A row the admin left out keeps that status, but
-// its base changes too, so naming it can't bring it back without its replay record.
+// place waits. A replay record whose key a client used again after the restore (its key
+// is live, so it reads as a conflict) is refused, and so is every row its write created,
+// with a reason that says the request was made again and its write is live. Force never
+// brings a refused item back. Otherwise the rows a replay record's write created share
+// what keeps the record back: they wait or are refused with it. A row the admin left out
+// keeps that status, but its base changes too, so naming it can't bring it back without
+// its replay record.
 func carryIdemCheck(evals []carryEval) {
 	covers, unknown := carryIdemCovers(evals)
+	placed := map[*carryEval]bool{}
 	for _, r := range unknown {
+		placed[r] = true
 		if r.status == CarryApplied || r.base != CarryPending && r.base != CarryConflict {
 			continue
 		}
@@ -278,24 +316,42 @@ func carryIdemCheck(evals []carryEval) {
 			r.status = CarryWaiting
 		}
 	}
+	// Every replay record whose key is live, whether or not the set holds the rows its
+	// write created: written back, it would replace the newer answer either way.
+	retried := map[*carryEval]bool{}
+	for i := range evals {
+		r := &evals[i]
+		if !carryIdemRow(r.item) || placed[r] || r.status == CarryApplied || r.base != CarryConflict {
+			continue
+		}
+		retried[r] = true
+		r.base, r.reason = CarryRefused, carryIdemRowRetried
+		if r.status != CarryLeftOut {
+			r.status = CarryRefused
+		}
+	}
 	for r, rows := range covers {
 		if r.status == CarryApplied {
 			continue
 		}
-		if r.base == CarryConflict {
-			r.reason = carryIdemRowRetried
-		}
 		for _, d := range rows {
-			if d.status == CarryApplied || d.base != CarryPending && d.base != CarryConflict {
+			if d.status == CarryApplied {
 				continue
 			}
-			switch r.base {
-			case CarryWaiting, CarryRefused:
-				d.base, d.reason = r.base, carryIdemHeld+r.reason
-			case CarryConflict:
-				if d.base == CarryPending {
-					d.base, d.reason = CarryConflict, carryIdemRetried
+			switch {
+			case retried[r]:
+				// Refused whatever else keeps it back, unless it is refused already.
+				if d.base == CarryRefused {
+					continue
 				}
+				d.base, d.reason = CarryRefused, carryIdemRewritten
+				if carryIdemMoves(carryRowVal(r.item.SavedColumns, r.item.Saved)("operation")) {
+					d.reason = carryIdemRetried
+				}
+			case d.base != CarryPending && d.base != CarryConflict:
+				continue
+			case r.base == CarryWaiting, r.base == CarryRefused:
+				d.base, d.reason = r.base, carryIdemHeld+r.reason
 			default:
 				continue
 			}

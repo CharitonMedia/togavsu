@@ -29,18 +29,36 @@ import (
 //
 // Every write is atomic (temp file, fsync, rename, directory fsync). Nothing here
 // removes a set except Delete, which only an admin request calls. A change of the
-// backup passphrase seals the sets again (carryover_store_passphrase.go).
+// backup passphrase seals the sets again, and keyring.json keeps the passphrases sets
+// are sealed with, sealed with the installer field key, so a change made while the
+// supervisor was stopped is recovered after a restart (carryover_store_passphrase.go).
 type CarryStore struct {
 	// Dir is the carry-over directory, CarryDir(Store.Dir).
 	Dir string
 	// Passphrase returns the backup passphrase that seals each set.
 	Passphrase func() (string, error)
-	mu         sync.Mutex
+	// Key is the installer field key (Config.FieldKey). The key ring keeps each backup
+	// passphrase sets were sealed with, sealed with Key, so a set sealed before a change
+	// made while the supervisor was stopped still opens after a restart. Without a
+	// 32-byte key the ring keeps no passphrase, only check values.
+	Key []byte
+	// Outbox gets one notice for each set the store can't open with any passphrase it
+	// holds. Nil sends none; the warning is still logged.
+	Outbox *Outbox
+	mu     sync.Mutex
 	// rot is held for writing while sets are sealed again after a passphrase change,
 	// and for reading while a set is sealed or opened. known is the passphrase the sets
-	// are sealed with, in memory only.
-	rot   sync.RWMutex
-	known string
+	// are sealed with, in memory only; knownID is its check value in the key ring, and
+	// held says the ring file records it. ring is the key ring once read; it changes
+	// only while rot is held for writing.
+	rot     sync.RWMutex
+	known   string
+	knownID string
+	held    bool
+	ring    *carryRing
+	// notified holds the ids of sets already reported as sealed with a passphrase the
+	// store no longer holds, so each is reported once while the supervisor runs.
+	notified sync.Map
 	// failFinish, set only by tests, makes FinishJob fail before it writes.
 	failFinish func() error
 }
@@ -64,6 +82,9 @@ type CarryMeta struct {
 	// keys of mirror rows, so the list can leave their marks out of its counts.
 	History     int      `json:"history"`
 	HistoryKeys []string `json:"history_keys,omitempty"`
+	// KeyID is the key ring's check value for the backup passphrase the rows are sealed
+	// with (carryover_store_passphrase.go). Empty for a set saved before it was kept.
+	KeyID string `json:"key_id,omitempty"`
 }
 
 // CarryState is what the admin did with a set: item marks by key, and bring-back jobs
@@ -150,6 +171,8 @@ func (s *CarryStore) Save(set CarrySet) error {
 	if err := Encrypt(&sealed, bytes.NewReader(plain), s.sealKey(pass)); err != nil {
 		return err
 	}
+	head := carryMetaOf(set)
+	head.KeyID = s.sealID(pass)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
@@ -159,11 +182,12 @@ func (s *CarryStore) Save(set CarrySet) error {
 		return err
 	}
 	meta, _ := s.path(set.ID, ".meta.json")
-	return writeFileAtomic(meta, mustJSON(carryMetaOf(set)), 0o600)
+	return writeFileAtomic(meta, mustJSON(head), 0o600)
 }
 
-// Load returns a set's rows and state. A set that doesn't open with the backup
-// passphrase is ErrCarryUnreadable.
+// Load returns a set's rows and state. A set that opens only with an earlier backup
+// passphrase from the key ring is sealed again with the current one. A set that opens
+// with no passphrase the store holds is ErrCarryUnreadable, and the admin gets a notice.
 func (s *CarryStore) Load(id string) (CarrySet, CarryState, error) {
 	rows, err := s.path(id, ".tgco")
 	if err != nil {
@@ -184,22 +208,12 @@ func (s *CarryStore) Load(id string) (CarrySet, CarryState, error) {
 		if err != nil {
 			return CarrySet{}, CarryState{}, err
 		}
-		var plain bytes.Buffer
-		err := Decrypt(&plain, bytes.NewReader(raw), s.sealKey(pass))
-		if errors.Is(err, ErrDecrypt) && s.sealKey(pass) != pass {
-			// Sealing again after a change failed partway; this set may be sealed
-			// with the current passphrase already.
-			plain.Reset()
-			err = Decrypt(&plain, bytes.NewReader(raw), pass)
-		}
-		if errors.Is(err, ErrDecrypt) {
-			return CarrySet{}, CarryState{}, ErrCarryUnreadable
-		}
+		plain, err := s.openRows(id, raw, pass)
 		if err != nil {
 			return CarrySet{}, CarryState{}, err
 		}
 		var set CarrySet
-		if err := json.Unmarshal(plain.Bytes(), &set); err != nil {
+		if err := json.Unmarshal(plain, &set); err != nil {
 			return CarrySet{}, CarryState{}, err
 		}
 		if set.ID != id {

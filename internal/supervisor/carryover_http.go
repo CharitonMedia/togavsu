@@ -130,12 +130,16 @@ func (h *handlers) postCarryLeaveOut(w http.ResponseWriter, r *http.Request) {
 		All   bool     `json:"all"`
 		Undo  bool     `json:"undo"`
 		By    string   `json:"by"`
+		// Expect and ExpectWalls are what the core checked walls on, as with a
+		// bring-back. Both are required: a request without them is refused.
+		Expect      map[string]string `json:"expect"`
+		ExpectWalls map[string]string `json:"expect_walls"`
 	}
 	if err := decodeAll(r, &body); err != nil {
 		writeErr(w, err)
 		return
 	}
-	d, err := c.LeaveOut(r.Context(), r.PathValue("id"), body.Items, body.Skip, body.All, body.Undo, body.By)
+	d, err := c.LeaveOutGuarded(r.Context(), r.PathValue("id"), body.Items, body.Skip, body.All, body.Undo, body.By, body.Expect, body.ExpectWalls)
 	if err != nil {
 		writeCarryErr(w, err)
 		return
@@ -149,8 +153,18 @@ func (h *handlers) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, ErrNotFound)
 		return
 	}
-	if err := c.Delete(r.Context(), r.PathValue("id")); err != nil {
+	// The body carries what the core checked walls on, as a bring-back does. Both
+	// fields are required: a request without them is refused.
+	var body struct {
+		Expect      map[string]string `json:"expect"`
+		ExpectWalls map[string]string `json:"expect_walls"`
+	}
+	if err := decodeAll(r, &body); err != nil {
 		writeErr(w, err)
+		return
+	}
+	if err := c.DeleteGuarded(r.Context(), r.PathValue("id"), body.Expect, body.ExpectWalls); err != nil {
+		writeCarryErr(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

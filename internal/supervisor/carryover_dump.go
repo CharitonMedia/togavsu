@@ -1131,6 +1131,9 @@ type carryMatterGraph struct {
 	sides [2]CarryData
 	links map[string][]carryLink
 	index map[carryGraphIndex]map[string][]string
+	// subjects lists, per side, the tables a history row's subject is looked for in
+	// (carrySubjectTables), once the first subject is looked up.
+	subjects *[2][]string
 }
 
 type carryGraphIndex struct {
@@ -1168,28 +1171,37 @@ func (r *carryMatterGraph) linksOf(table string) []carryLink {
 // other side, with its columns.
 func (r *carryMatterGraph) parent(side int, table, col, v string) ([]string, []string) {
 	for _, s := range []int{side, 1 - side} {
-		t := r.sides[s][table]
-		if t == nil {
-			continue
+		if row, cols := r.rowOn(s, table, col, v); row != nil {
+			return row, cols
 		}
-		k := carryGraphIndex{s, table, col}
-		idx, ok := r.index[k]
-		if !ok {
-			idx = map[string][]string{}
-			if ci, has := carryIndex(t.Columns)[col]; has {
-				for _, row := range t.Rows {
-					if row[ci] != CarryNull {
-						if _, dup := idx[row[ci]]; !dup {
-							idx[row[ci]] = row
-						}
+	}
+	return nil, nil
+}
+
+// rowOn returns the first row of table on side alone whose col holds the raw value v,
+// with its columns.
+func (r *carryMatterGraph) rowOn(side int, table, col, v string) ([]string, []string) {
+	t := r.sides[side][table]
+	if t == nil {
+		return nil, nil
+	}
+	k := carryGraphIndex{side, table, col}
+	idx, ok := r.index[k]
+	if !ok {
+		idx = map[string][]string{}
+		if ci, has := carryIndex(t.Columns)[col]; has {
+			for _, row := range t.Rows {
+				if ci < len(row) && row[ci] != CarryNull {
+					if _, dup := idx[row[ci]]; !dup {
+						idx[row[ci]] = row
 					}
 				}
 			}
-			r.index[k] = idx
 		}
-		if row, ok := idx[v]; ok {
-			return row, t.Columns
-		}
+		r.index[k] = idx
+	}
+	if row, ok := idx[v]; ok {
+		return row, t.Columns
 	}
 	return nil, nil
 }
@@ -1282,6 +1294,13 @@ func carryRelate(items []CarryItem, saved, restored CarryData) {
 			}
 			all = append(all, carryRowMatter(it.Table, carryRowVal(cols, row), it.RecordID))
 			all = append(all, r.matters(side, it.Table, cols, row)...)
+		}
+		// An audit log or timeline row is on the matters of the record it describes and
+		// of that record's parents, read from the saved and the restored data, whether or
+		// not that record changed (carryover_subject.go).
+		if ms, found := r.subjectMatters(*it); found {
+			it.SubjectFound = true
+			all = append(all, ms...)
 		}
 		it.Matters = nil
 		for _, m := range all {

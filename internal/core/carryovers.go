@@ -424,7 +424,7 @@ func (b *backups) leaveOutCarryover(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, "validation_failed", msg)
 		return
 	}
-	skip, _, _, ok := b.carryAllowed(w, r, p, id, in.Items, in.All, "leave out")
+	skip, _, expect, ok := b.carryAllowed(w, r, p, id, in.Items, in.All, "leave out")
 	if !ok {
 		return
 	}
@@ -433,7 +433,7 @@ func (b *backups) leaveOutCarryover(w http.ResponseWriter, r *http.Request) {
 		field, what = "kept", "undo leave out"
 	}
 	var d supCarryDetail
-	body := jsonBody(map[string]any{"items": in.Items, "skip": skip, "all": in.All, "undo": in.Undo, "by": string(p.UserID)})
+	body := jsonBody(carryLeaveOutRequest(in.Items, skip, in.All, in.Undo, string(p.UserID), expect))
 	if err := b.audited(r.Context(), p, what+" carry-over "+id, func() error {
 		return b.callAll(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/leave-out", "application/json", body, &d)
 	}, func(ctx context.Context) error {
@@ -464,12 +464,18 @@ func (b *backups) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 		carryWalledProblem(w, "Some of this work is on matters walled from you. An admin on those walls brings it back or leaves it out before the list can be deleted.", []string{})
 		return
 	}
+	body := jsonBody(carryDeleteRequest(d))
 	if err := b.audited(r.Context(), p, "delete carry-over "+id, func() error {
-		return b.callAll(r.Context(), http.MethodDelete, "/v1/carryovers/"+id, "", nil, nil)
+		return b.callAll(r.Context(), http.MethodDelete, "/v1/carryovers/"+id, "application/json", body, nil)
 	}, func(ctx context.Context) error {
 		return b.record(ctx, p, "carryover", id, "deleted", "true")
 	}); err != nil {
-		fail(w, err)
+		var se *supError
+		if errors.As(err, &se) && se.Code == "carryover_not_ready" {
+			// The keys of work p may not see stay out of the answer.
+			se.Items = nil
+		}
+		carryFail(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -582,6 +588,50 @@ type carryExpect struct {
 	walls   map[string]string
 }
 
+// carryExpectOf is what the walls are checked against on d: by key, every matter each
+// item belongs to now, and d's wall versions.
+func carryExpectOf(d supCarryDetail) carryExpect {
+	expect := carryExpect{matters: make(map[string]string, len(d.Items)), walls: d.WallVersions}
+	for _, it := range d.Items {
+		if nows := carryNowsOf(it); len(nows) > 0 {
+			expect.matters[it.Key] = strings.Join(nows, ",")
+		}
+	}
+	return expect
+}
+
+// guard is expect and expect_walls for a leave-out or a delete. The supervisor refuses
+// either one without both, so neither is ever nil: a detail with no wall versions (no
+// item is on a matter) sends an empty object.
+func (e carryExpect) guard() (map[string]string, map[string]string) {
+	matters, walls := e.matters, e.walls
+	if matters == nil {
+		matters = map[string]string{}
+	}
+	if walls == nil {
+		walls = map[string]string{}
+	}
+	return matters, walls
+}
+
+// carryLeaveOutRequest is the supervisor's leave-out body. expect and expect_walls are
+// what the walls were checked against, as with a bring-back; the supervisor refuses the
+// leave-out when a picked record moved or a wall changed since.
+func carryLeaveOutRequest(items, skip []string, all, undo bool, by string, expect carryExpect) map[string]any {
+	matters, walls := expect.guard()
+	return map[string]any{"items": items, "skip": skip, "all": all, "undo": undo, "by": by,
+		"expect": matters, "expect_walls": walls}
+}
+
+// carryDeleteRequest is the supervisor's delete body for the list d, which the walls
+// were checked on. expect and expect_walls are built from d as for a bring-back; the
+// supervisor checks them for every item and history or mirror row not brought back, and
+// refuses the delete when a record moved or a wall changed since.
+func carryDeleteRequest(d supCarryDetail) map[string]any {
+	matters, walls := carryExpectOf(d).guard()
+	return map[string]any{"expect": matters, "expect_walls": walls}
+}
+
 // carryNowsOf is every matter an item's live record belongs to now, sorted with no
 // repeats: matters_now, or matter_now alone from a supervisor that sends no list.
 func carryNowsOf(it supCarryItem) []string {
@@ -610,12 +660,7 @@ func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.
 	shown := func(j supCarryJob) supCarryJob { return carryJobShown(j, d, walled) }
 	// A supervisor that names no wall versions gets none back; it then checks the walls
 	// against the versions it reads when the items are chosen.
-	expect := carryExpect{matters: make(map[string]string, len(d.Items)), walls: d.WallVersions}
-	for _, it := range d.Items {
-		if nows := carryNowsOf(it); len(nows) > 0 {
-			expect.matters[it.Key] = strings.Join(nows, ",")
-		}
-	}
+	expect := carryExpectOf(d)
 	if len(walled) == 0 {
 		return nil, shown, expect, true
 	}

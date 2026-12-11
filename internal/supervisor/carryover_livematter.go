@@ -215,8 +215,12 @@ func carryLiveMattersNow(it CarryItem, have, ms []string) []string {
 // moved to two other matters is on both, so every one of their walls is checked. An item
 // with none has no entry. rows are the live rows Rows read for items. evaluate lists the
 // first as matter_now and all of them as matters_now; recheck works them out again once
-// the cores have stopped, so a parent staff moved in the moment before is caught.
-func carryMattersNow(ctx context.Context, db CarryDB, schema map[string]CarryLiveTable, items []CarryItem, rows map[string][]string) (map[string][]string, error) {
+// the cores have stopped, so a parent staff moved in the moment before is caught. An
+// audit log or timeline row is also on the matters its subject, the record it
+// describes, is on now and those that record's parents lead to (carrySubjectsNow), even
+// when that record isn't among items; found lists by key the history rows whose subject
+// the live database holds.
+func carryMattersNow(ctx context.Context, db CarryDB, schema map[string]CarryLiveTable, items []CarryItem, rows map[string][]string) (map[string][]string, map[string]bool, error) {
 	out := make(map[string][]string, len(items))
 	var starts []carryLiveStart
 	var startAt []int
@@ -234,12 +238,28 @@ func carryMattersNow(ctx context.Context, db CarryDB, schema map[string]CarryLiv
 			startAt = append(startAt, i)
 		}
 	}
+	// A history row's subject: the matter its live row names, then its parents.
+	subs, subAt, subFound, err := carrySubjectsNow(ctx, db, schema, items)
+	if err != nil {
+		return nil, nil, err
+	}
+	for k, s := range subs {
+		it := items[subAt[k]]
+		val := carryRowVal(s.cols, s.row)
+		if m := carryRowMatter(s.table, val, val("id")); m != "" {
+			if now := carryLiveMattersNow(it, out[it.Key], []string{m}); len(now) > 0 {
+				out[it.Key] = now
+			}
+		}
+		starts = append(starts, s)
+		startAt = append(startAt, subAt[k])
+	}
 	if len(starts) == 0 {
-		return out, nil
+		return out, subFound, nil
 	}
 	ms, err := carryLiveMatters(ctx, db, schema, starts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for k, m := range ms {
 		it := items[startAt[k]]
@@ -247,7 +267,7 @@ func carryMattersNow(ctx context.Context, db CarryDB, schema map[string]CarryLiv
 			out[it.Key] = now
 		}
 	}
-	return out, nil
+	return out, subFound, nil
 }
 
 // carryNowsKey is the matters an item belongs to now, sorted and joined by commas, as

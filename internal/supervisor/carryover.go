@@ -131,6 +131,13 @@ type CarryItem struct {
 	// walls of all of them apply. Nil for a set saved before it was kept; MatterID and
 	// MatterFrom stand for it then (carryItemMatters).
 	Matters []string `json:"matters,omitempty"`
+	// SubjectFound is set on an audit log or timeline row whose subject (the record its
+	// entity or record type and id name, such as a file version) was found in the saved
+	// or the restored data. Matters then holds that record's matters and those its
+	// parents reach, even when the record itself didn't change (carryRelate). False for
+	// a set saved before it was kept; evaluate looks the subject up live then
+	// (carrySubjectsNow).
+	SubjectFound bool `json:"subject_found,omitempty"`
 	// KeyColumns are the table's primary key columns (empty: the whole row is the key).
 	KeyColumns []string `json:"key_columns,omitempty"`
 	// SavedColumns and Saved are the row as staff left it (from the safety backup). Nil

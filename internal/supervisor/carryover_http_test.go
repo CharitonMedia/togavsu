@@ -109,23 +109,24 @@ func TestCarryoverHTTP(t *testing.T) {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 
-	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/leave-out", `{"items":["same"],"by":"u2"}`)
+	guard := carryTestGuardJSON(t, c)
+	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/leave-out", `{"items":["same"],"by":"u2",`+guard+`}`)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 	if err := json.Unmarshal(body, &detail); err != nil || detail.Counts.LeftOut != 2 {
 		t.Fatalf("%s %v", body, err)
 	}
-	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/leave-out", `{"items":["pending"]}`)
+	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/leave-out", `{"items":["pending"],`+guard+`}`)
 	if res.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("left out an applied item: %d %s", res.StatusCode, body)
 	}
 
-	res, body = authJSON(t, srv.URL, http.MethodDelete, base, "")
+	res, body = authJSON(t, srv.URL, http.MethodDelete, base, `{`+carryTestGuardJSON(t, c)+`}`)
 	if res.StatusCode != http.StatusNoContent || len(body) != 0 {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
-	res, _ = authJSON(t, srv.URL, http.MethodDelete, base, "")
+	res, _ = authJSON(t, srv.URL, http.MethodDelete, base, `{"expect":{},"expect_walls":{}}`)
 	if res.StatusCode != http.StatusNotFound {
 		t.Fatalf("second delete %d", res.StatusCode)
 	}

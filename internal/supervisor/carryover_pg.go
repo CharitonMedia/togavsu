@@ -763,6 +763,11 @@ type carryWriteGroup struct {
 // session role on a table, and Apply runs it logged in as the core's role.
 func buildCarryApply(rels map[string]carryRel, items []CarryItem, forced map[string]carryLive, app string) (carryApplyPlan, error) {
 	plan := carryApplyPlan{script: &carryScript{}, copies: map[string][]string{}}
+	// A trust replay record is only ever written where no live row holds its key, so its
+	// check below is always the absent one (carryover_idem.go).
+	if err := carryIdemForced(items, forced); err != nil {
+		return plan, err
+	}
 	type tableWork struct {
 		rel     carryRel
 		upserts []*carryWriteGroup

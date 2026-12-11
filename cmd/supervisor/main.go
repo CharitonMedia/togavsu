@@ -234,7 +234,8 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 		slog.Warn("carry-over is off: work saved after a restored backup won't be listed", "error", err)
 	} else {
 		ops.Carryover = &supervisor.Carryover{
-			Store:    &supervisor.CarryStore{Dir: supervisor.CarryDir(cfg.BackupDir), Passphrase: cfg.ReloadPassphrase},
+			Store: &supervisor.CarryStore{Dir: supervisor.CarryDir(cfg.BackupDir), Passphrase: cfg.ReloadPassphrase,
+				Key: cfg.FieldKey, Outbox: outbox},
 			Backups:  store,
 			DB:       supervisor.PsqlCarry{Bin: "psql", URL: carryURL, App: carryApp, AppURL: carryAppURL},
 			FieldKey: supervisor.DatabaseFieldKey("psql", carryURL, cfg.FieldKey),

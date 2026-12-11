@@ -3,6 +3,7 @@ package supervisor
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -73,7 +74,7 @@ func TestCarryIdemDetail(t *testing.T) {
 	if got := st["bulk-a"].Needs; len(got) != 1 || got[0] != "bulk-b" {
 		t.Fatalf("bulk-a needs %v", got)
 	}
-	if r := st["retried"]; r.Status != CarryConflict || r.Reason != carryIdemRetried {
+	if r := st["retried"]; r.Status != CarryRefused || r.Reason != carryIdemRetried {
 		t.Fatalf("retried %+v", r)
 	}
 	rows := map[string]CarryHistoryView{}
@@ -83,7 +84,7 @@ func TestCarryIdemDetail(t *testing.T) {
 	if h := rows["i1"]; !h.Mirror || h.Status != CarryPending || !slices.Contains(h.Matters, "m1") {
 		t.Fatalf("i1 %+v", h)
 	}
-	if rows["i3"].Status != CarryConflict || rows["future"].Status != CarryWaiting {
+	if rows["i3"].Status != CarryRefused || rows["future"].Status != CarryWaiting {
 		t.Fatalf("i3 %+v future %+v", rows["i3"], rows["future"])
 	}
 }
@@ -126,27 +127,19 @@ func TestCarryIdemComesWithItsWrite(t *testing.T) {
 	}
 }
 
-func TestCarryIdemRetriedNeedsForce(t *testing.T) {
+// A write whose key a client used again after the restore is refused, with force too.
+func TestCarryIdemRetriedRefusedWithForce(t *testing.T) {
 	c, db, _, _ := testCarryoverWith(t, carryIdemFixture)
 	ctx := t.Context()
-	_, err := c.BringBack(ctx, carryTestSet, []string{"retried"}, nil, false, false, "u1")
-	var refusal *CarryRefusal
-	if !errors.As(err, &refusal) || strings.Join(refusal.Items, ",") != "retried" {
-		t.Fatalf("without force: %v", err)
+	for _, force := range []bool{false, true} {
+		_, err := c.BringBack(ctx, carryTestSet, []string{"retried"}, nil, false, force, "u1")
+		var refusal *CarryRefusal
+		if !errors.As(err, &refusal) || strings.Join(refusal.Items, ",") != "retried" {
+			t.Fatalf("force %v: %v", force, err)
+		}
 	}
-	job, err := c.BringBack(ctx, carryTestSet, []string{"retried"}, nil, false, true, "u1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(job.Items, ",") != "retried,i3" {
-		t.Fatalf("items %v", job.Items)
-	}
-	// The newer answer the replay record replaces is checked again inside the write.
-	if was, ok := db.forced[0]["i3"]; !ok || !was.found || was.row[4] != `{"entry":{"id":"l99"}}` {
-		t.Fatalf("forced %+v", db.forced[0])
+	if len(db.applied) != 0 {
+		t.Fatalf("applied %+v", db.applied)
 	}
 }
 
@@ -165,8 +158,8 @@ func TestCarryIdemBringBackAll(t *testing.T) {
 			t.Fatalf("%s missing from %v", k, job.Items)
 		}
 	}
-	// The retried write and its replay record wait for force; an operation Togavsu
-	// doesn't know waits too.
+	// The retried write and its replay record are refused; an operation Togavsu doesn't
+	// know waits.
 	for _, k := range []string{"retried", "i3", "future"} {
 		if slices.Contains(job.Items, k) {
 			t.Fatalf("%s in %v", k, job.Items)
@@ -210,5 +203,186 @@ func TestCarryIdemCoversByColumn(t *testing.T) {
 	}
 	if got := carryIdemRecords(covers[&evals[4]]); strings.Join(got, ",") != "r3" {
 		t.Fatalf("unmatch covers %v", got)
+	}
+}
+
+// carryIdemWithdrawalFixture adds a withdrawal a client sent again after the restore with
+// the same Idempotency-Key: the saved work holds the first posting (entry l13 for -100
+// and its details row) and its replay record i4; the live database holds the replay
+// record of the retry, which answers with the newer entry l98, already in the balance.
+// old-reused is a replay record whose entry was there before the backup, its key used
+// again after the restore too.
+func carryIdemWithdrawalFixture(set *CarrySet, db *fakeCarryDB) {
+	withdrawal := carryIdemLedger("withdrawal", "l13")
+	withdrawal.Saved = []string{"l13", "-100"}
+	set.Items = append(set.Items,
+		withdrawal,
+		CarryItem{Key: "withdrawal-detail", Table: "core.trust_ledger_details", RecordID: "d13", MatterID: "m1", Op: CarryAdded,
+			KeyColumns: []string{"id"}, SavedColumns: []string{"id", "ledger_id"}, Saved: []string{"d13", "l13"}},
+		carryIdemItem("i4", "trust.post", `{"entry":{"id":"l13"}}`),
+		carryIdemItem("old-reused", "trust.post", `{"entry":{"id":"l-before-2"}}`),
+	)
+	db.schema["core.trust_ledger_details"] = CarryLiveTable{Columns: []string{"id", "ledger_id"}, Key: []string{"id"}, AppendOnly: true}
+	db.rows["i4"] = []string{"u1", "trust.post", "i4", "hash", `{"entry":{"id":"l98"}}`, "2"}
+	db.rows["old-reused"] = []string{"u1", "trust.post", "old-reused", "hash", `{"entry":{"id":"l97"}}`, "2"}
+}
+
+// carryIdemBalance is the trust balance the live ledger holds: the retry's entry l98
+// (-100), and every ledger row a job wrote.
+func carryIdemBalance(t *testing.T, set CarrySet, db *fakeCarryDB) int {
+	t.Helper()
+	total := -100
+	for _, it := range set.Items {
+		row, ok := db.rows[it.Key]
+		if it.Table != "core.trust_ledger" || !ok {
+			continue
+		}
+		n, err := strconv.Atoi(carryRowVal(it.SavedColumns, row)("amount"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += n
+	}
+	return total
+}
+
+func TestCarryIdemWithdrawalRetriedAfterRestore(t *testing.T) {
+	var set CarrySet
+	c, db, _, _ := testCarryoverWith(t, func(s *CarrySet, db *fakeCarryDB) {
+		carryIdemFixture(s, db)
+		carryIdemWithdrawalFixture(s, db)
+		set = *s
+	})
+	ctx := t.Context()
+	d, err := c.Detail(ctx, carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The list shows the withdrawal and every ledger row tied to it refused.
+	st := carryStatuses(d)
+	for _, k := range []string{"withdrawal", "withdrawal-detail"} {
+		if r := st[k]; r.Status != CarryRefused || r.Reason != carryIdemRetried {
+			t.Fatalf("%s %+v", k, r)
+		}
+	}
+	rows := map[string]CarryHistoryView{}
+	for _, h := range d.HistoryRows {
+		rows[h.Key] = h
+	}
+	for _, k := range []string{"i4", "old-reused"} {
+		if h := rows[k]; h.Status != CarryRefused {
+			t.Fatalf("%s %+v", k, h)
+		}
+	}
+	// An unrelated replay key still carries.
+	if st["post"].Status != CarryPending || rows["i1"].Status != CarryPending {
+		t.Fatalf("post %+v i1 %+v", st["post"], rows["i1"])
+	}
+	before := carryIdemBalance(t, set, db)
+	// Force can't bring the withdrawal back, named alone or with its details row.
+	for _, keys := range [][]string{{"withdrawal"}, {"withdrawal", "withdrawal-detail"}} {
+		_, err := c.BringBack(ctx, carryTestSet, keys, nil, false, true, "u1")
+		var refusal *CarryRefusal
+		if !errors.As(err, &refusal) || strings.Join(refusal.Items, ",") != strings.Join(keys, ",") {
+			t.Fatalf("force %v: %v", keys, err)
+		}
+	}
+	// Bring back all, with force, leaves both postings' rows and replay records out.
+	job, err := c.BringBack(ctx, carryTestSet, nil, nil, true, true, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"withdrawal", "withdrawal-detail", "i4", "old-reused", "retried", "i3"} {
+		if slices.Contains(job.Items, k) {
+			t.Fatalf("%s in %v", k, job.Items)
+		}
+	}
+	for _, k := range []string{"post", "i1"} {
+		if !slices.Contains(job.Items, k) {
+			t.Fatalf("%s missing from %v", k, job.Items)
+		}
+	}
+	for k, want := range map[string]string{"i4": `{"entry":{"id":"l98"}}`, "old-reused": `{"entry":{"id":"l97"}}`} {
+		if got := db.rows[k][4]; got != want {
+			t.Fatalf("%s live answer replaced: %s", k, got)
+		}
+	}
+	if _, ok := db.rows["withdrawal"]; ok {
+		t.Fatal("the first withdrawal was posted again")
+	}
+	// The only change to the balance is the unrelated writes that came back (post and
+	// the bulk post, 5 each); the withdrawal is in it once.
+	if after := carryIdemBalance(t, set, db); after != before+15 {
+		t.Fatalf("balance %d, was %d", after, before)
+	}
+}
+
+// With only the retried withdrawal in the set, a forced bring-back of everything leaves
+// the balance as it was.
+func TestCarryIdemWithdrawalBalanceUnchanged(t *testing.T) {
+	var set CarrySet
+	c, db, _, _ := testCarryoverWith(t, func(s *CarrySet, db *fakeCarryDB) {
+		db.schema[carryIdemTable] = CarryLiveTable{Columns: carryIdemCols, Key: []string{"actor_id", "operation", "idem_key"}}
+		carryIdemWithdrawalFixture(s, db)
+		set = *s
+	})
+	before := carryIdemBalance(t, set, db)
+	got := carryJobOf(t, c, nil, nil, true, true)
+	if got.Status != "completed" {
+		t.Fatalf("%+v", got)
+	}
+	for _, batch := range db.applied {
+		for _, it := range batch {
+			if it.Table == "core.trust_ledger" || it.Table == "core.trust_ledger_details" || it.Table == carryIdemTable {
+				t.Fatalf("wrote %s %s", it.Table, it.Key)
+			}
+		}
+	}
+	if after := carryIdemBalance(t, set, db); after != before {
+		t.Fatalf("balance %d, was %d", after, before)
+	}
+}
+
+// A replay record whose key a client uses in the moment before the write fails the job
+// inside the write, and nothing is written.
+func TestCarryIdemKeyUsedBeforeWrite(t *testing.T) {
+	c, db, _, _ := testCarryoverWith(t, carryIdemFixture)
+	db.onRows = func(f *fakeCarryDB, n int) {
+		if n == 2 {
+			f.rows["i1"] = []string{"u1", "trust.post", "i1", "hash", `{"entry":{"id":"l96"}}`, "2"}
+		}
+	}
+	got := carryJobOf(t, c, []string{"post"}, nil, false, false)
+	if got.Status != "failed" || got.Applied != 0 || len(db.applied) != 0 {
+		t.Fatalf("%+v applied %+v", got, db.applied)
+	}
+	d, err := c.Detail(t.Context(), carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := carryStatuses(d)["post"]; r.Status != CarryRefused || r.Reason != carryIdemRetried {
+		t.Fatalf("post %+v", r)
+	}
+}
+
+// A replay record handed to the write as forced is refused there, before anything runs.
+func TestCarryIdemForcedRefusedInWrite(t *testing.T) {
+	it := carryIdemItem("i9", "trust.post", `{"entry":{"id":"l9"}}`)
+	forced := map[string]carryLive{"i9": {row: []string{"u1", "trust.post", "i9", "hash", `{"entry":{"id":"l99"}}`, "2"}, found: true}}
+	rels := map[string]carryRel{carryIdemTable: {Schema: "core", Name: "trust_idempotency", Kind: "r",
+		Columns: []carryCol{{Name: "actor_id"}, {Name: "operation"}, {Name: "idem_key"}, {Name: "request_hash"}, {Name: "response"}, {Name: "created_at"}},
+		Key:     []string{"actor_id", "operation", "idem_key"}}}
+	if _, err := buildCarryApply(rels, []CarryItem{it}, forced, ""); !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), carryIdemForcedMsg) {
+		t.Fatalf("apply: %v", err)
+	}
+	if _, err := buildCarryApply(rels, []CarryItem{it}, nil, ""); err != nil {
+		t.Fatalf("not forced: %v", err)
+	}
+	c, _, _, _ := testCarryoverWith(t, carryIdemFixture)
+	if err := c.recheck(t.Context(), []CarryItem{it}, forced, carryGuard{}); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("recheck: %v", err)
 	}
 }
