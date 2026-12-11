@@ -46,7 +46,8 @@ const OfflineQueueJS = `(function(){
   var unpublished = new Set();
   var liveOnly;
   var watchedOwners = new Set();
-  var resetSync = new WeakMap();
+  var requestSlots = new WeakMap();
+  var xhrHeaders = new WeakMap();
   var owner;
   var waitingFor;
   var warnedLegacy;
@@ -64,15 +65,15 @@ const OfflineQueueJS = `(function(){
   var sending = Promise.resolve();
   var flushing;
   var flushAgain = false;
-  var getHTMXHeaders;
-  function registerHeaderReader(){
-    if (!getHTMXHeaders && window.htmx && window.htmx.defineExtension) {
+  var htmxAPI;
+  function registerHTMX(){
+    if (!htmxAPI && window.htmx && window.htmx.defineExtension) {
       window.htmx.defineExtension("togavsu-forms-autosave", {
-        init:function(api){ getHTMXHeaders = api.getHeaders; }
+        init:function(api){ htmxAPI = api; }
       });
     }
   }
-  registerHeaderReader();
+  registerHTMX();
   function queueId(){
     return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + "-" + sequence++;
   }
@@ -128,7 +129,15 @@ const OfflineQueueJS = `(function(){
       var id = key.slice(ENTRY_PREFIX.length);
       if (entries.has(id) || present.has(DONE_PREFIX + id)) continue;
       var item = readEntry(key);
-      if (item && item.id === id && Number.isFinite(item.at)) entries.set(id, item);
+      if (item && item.id === id && Number.isFinite(item.at)) {
+        var removed = Object.keys(item.headers || {}).filter(function(name){ return isCredentialHeader(name); });
+        if (removed.length) {
+          for (var name of removed) delete item.headers[name];
+          try { localStorage.setItem(key, JSON.stringify(item)); }
+          catch (e) { /* Use the filtered headers even when cleanup cannot write. */ }
+        }
+        entries.set(id, item);
+      }
     }
     return Array.from(entries.values()).sort(function(a,b){
       return order(a.id) - order(b.id) || a.at - b.at || a.id.localeCompare(b.id);
@@ -427,10 +436,10 @@ const OfflineQueueJS = `(function(){
     return el && el.value ? el.value : (window.TOGAVSU_PUBLIC_CSRF || "");
   }
   function replayToken(form){
-    registerHeaderReader();
-    if (getHTMXHeaders) {
+    registerHTMX();
+    if (htmxAPI && htmxAPI.getHeaders) {
       try {
-        var fresh = header(getHTMXHeaders(form, form), "x-csrf-token");
+        var fresh = header(htmxAPI.getHeaders(form, form), "x-csrf-token");
         if (fresh) return fresh;
       } catch (e) { /* Fall back if the page's header expression fails. */ }
       return csrfToken(form);
@@ -484,6 +493,25 @@ const OfflineQueueJS = `(function(){
     return typeof item.body === "string" &&
       contentType(item.headers).split(";")[0].trim() === "application/x-www-form-urlencoded";
   }
+  function responseID(form){
+    registerHTMX();
+    if (htmxAPI && htmxAPI.getInputValues && htmxAPI.getExpressionVars && htmxAPI.filterValues) {
+      var values = htmxAPI.getInputValues(form, "post").formData;
+      var extra = htmxAPI.getExpressionVars(form);
+      if (Object.hasOwn(extra, "response_id")) {
+        var response = extra.response_id;
+        values.delete("response_id");
+        if (Array.isArray(response)) {
+          for (var value of response) values.append("response_id", value);
+        } else {
+          values.append("response_id", typeof response === "object" ? JSON.stringify(response) : response);
+        }
+      }
+      return htmxAPI.filterValues(values, form).getAll("response_id");
+    }
+    var input = form.querySelector("input[name=response_id]");
+    return input ? [input.value] : [];
+  }
   function findForm(item, params){
     if (!document.querySelectorAll) return null;
     var matches = Array.from(document.querySelectorAll("form[hx-post]")).filter(function(form){
@@ -494,36 +522,56 @@ const OfflineQueueJS = `(function(){
     if (posted.length && new Set(posted).size !== 1) return null;
     if (!(typeof id === "string" && id) && !(Array.isArray(id) && id[0] && id[1])) return null;
     matches = matches.filter(function(form){
-      var input = form.querySelector("input[name=response_id]");
-      var response = form.getAttribute("data-response-id") || (input && input.value);
-      if (posted[0] && response && posted[0] !== response) return false;
-      return JSON.stringify(id) === JSON.stringify(formIdentity(form, input && input.value));
+      var response;
+      try { response = responseID(form); }
+      catch (e) { return false; }
+      if (posted[0] && response.some(function(value){ return value !== posted[0]; })) return false;
+      var declared = form.getAttribute("data-response-id");
+      if (posted[0] && declared && posted[0] !== declared) return false;
+      return JSON.stringify(id) === JSON.stringify(formIdentity(form, response.length ? response : ""));
     });
     return matches.length === 1 ? matches[0] : null;
   }
-  function makeEntry(url, body, headers, formId, withCredentials){
+  function makeEntry(url, body, headers, formId, withCredentials, credentials){
     // Reserve room for a rejection status even if storage reaches quota.
-    var entry = {id:queueId(), url:saveURL(url), body:body, headers:headers||{}, at:Date.now(), heldStatus:null};
+    var entry = {id:queueId(), url:saveURL(url), body:body, headers:replayHeaders(headers, false, credentials), at:Date.now(), heldStatus:null};
     if (formId) entry.formId = formId;
     if (withCredentials !== undefined) entry.withCredentials = withCredentials;
     return entry;
   }
-  function enqueue(url, body, headers, formId){
-    var entry = makeEntry(url, body, headers, formId);
+  function enqueue(url, body, headers, formId, credentials){
+    var entry = makeEntry(url, body, headers, formId, undefined, credentials);
     return withQueue(function(){ return queueEntry(entry); });
   }
   function queueEntry(entry, form){
     pendingPositions.push({entry:entry, form:form});
     return placePending();
   }
-  function replayHeaders(headers, offline){
+  function isCredentialHeader(name, credentials){
+    var key = name.toLowerCase();
+    var base = key.replace(/-uri-autoencoded$/, "");
+    return /^(authorization|cookie2?|proxy-authorization)$/.test(base) ||
+      (credentials && (credentials.has(key) || credentials.has(base)));
+  }
+  function credentialHeaders(form){
+    var names = [];
+    for (var node = form; node && node.getAttribute; node = node.parentElement) {
+      var list = node.getAttribute("data-autosave-credential-headers");
+      if (list) names.push.apply(names, list.split(/[\s,]+/));
+    }
+    return names;
+  }
+  function replayHeaders(headers, offline, credentials){
     var saved = Object.create(null);
+    var privateNames = new Set();
+    for (var name of credentials || []) privateNames.add(name.toLowerCase());
     for (var name of Object.keys(headers || {})) {
       if ((offline && /^x-togavsu-forms-offline(-uri-autoencoded)?$/i.test(name)) ||
+          isCredentialHeader(name, privateNames) ||
           headers[name] == null || /^(proxy-|sec-)/i.test(name) ||
           /^(accept-charset|accept-encoding|access-control-request-headers|access-control-request-method|connection|content-length|cookie2?|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|user-agent|via)$/i.test(name)) continue;
       var value = String(headers[name]);
-      if (/[\u0000\r\n\u0100-\uFFFF]/.test(value)) {
+      if (offline && /[\u0000\r\n\u0100-\uFFFF]/.test(value)) {
         // HTMX uses the same escape when XHR cannot set the raw header value.
         value = encodeURIComponent(value);
         saved[name + "-URI-AutoEncoded"] = "true";
@@ -534,9 +582,10 @@ const OfflineQueueJS = `(function(){
   }
   function saveResult(url, status, responseURL, redirected, getHeader){
     if (redirected || (responseURL && saveURL(responseURL) !== saveURL(url))) return {status:0, redirected:true};
+    var ack = getHeader("X-Togavsu-Autosave");
     return {
       status:status,
-      saved:status >= 200 && status < 300 && getHeader("X-Togavsu-Autosave") === "saved",
+      saved:(status === 204 && ack === null && !!responseURL) || (status >= 200 && status < 300 && ack === "saved"),
       retryAfter:getHeader("Retry-After")
     };
   }
@@ -580,10 +629,14 @@ const OfflineQueueJS = `(function(){
       });
       var result = saveResult(item.url, res.status, res.url, res.redirected || res.type === "opaqueredirect",
         function(name){ return res.headers.get(name); });
-      // Wait for the response to finish. A broken body cannot undo its status.
       if (res.body) {
-        try { await res.arrayBuffer(); }
-        catch (e) {}
+        if (result.saved) {
+          // The acknowledgment settles this save even if the body never ends.
+          Promise.resolve().then(function(){ return res.body.cancel(); }).catch(function(){});
+        } else {
+          try { await res.arrayBuffer(); }
+          catch (e) { /* A broken body cannot undo the status. */ }
+        }
       }
       return result;
     } catch (e) { return {status:0}; }
@@ -688,6 +741,7 @@ const OfflineQueueJS = `(function(){
       var result = useXHR ? await transmit() : await post(head, form, params);
       var status = result.status;
       if (!result.saved && !rejected(status)) {
+        if (useXHR && status >= 400 && !result.reported) notifyFailure(form, status);
         await deferRetry(head, result.retryAfter, form);
         return;
       }
@@ -695,7 +749,7 @@ const OfflineQueueJS = `(function(){
       var completed = new Promise(function(release){
         finished = {
           item:head, status:result.saved ? 0 : status, form:form,
-          notify:!useXHR || (status >= 300 && status < 400 && !result.reported), release:release
+          notify:!useXHR || !result.reported, release:release
         };
       });
       // Keep the send turn until other tabs can see the terminal result.
@@ -773,13 +827,10 @@ const OfflineQueueJS = `(function(){
     return request && String(request.verb).toLowerCase() === "post" && supportsAutosave(form) &&
       typeof path === "string" && saveURL(path) === saveURL(form.getAttribute("hx-post"));
   }
-  document.addEventListener("htmx:confirm", function(e){
-    var request = e.detail;
-    var form = request && request.elt;
-    if (e.defaultPrevented || !matchesAutosave(request, request && request.path)) return;
+  function reserveRequestSlot(form){
     // HTMX fires confirm after the debounce and before consulting hx-sync.
     // Give each trigger a request slot so HTMX encodes its current body now.
-    if (resetSync.has(form)) resetSync.get(form)();
+    if (requestSlots.has(form)) requestSlots.get(form).restore();
     var slot = document.createElement("span");
     slot.hidden = true;
     slot.id = "togavsu-autosave-" + queueId();
@@ -788,28 +839,74 @@ const OfflineQueueJS = `(function(){
     form.appendChild(slot);
     form.setAttribute("hx-sync", selector);
     function restore(){
-      if (resetSync.get(form) !== restore) return;
-      resetSync.delete(form);
+      if (requestSlots.get(form)?.elt !== slot) return;
+      requestSlots.delete(form);
       if (form.getAttribute("hx-sync") === selector) {
         if (previous === null) form.removeAttribute("hx-sync");
         else form.setAttribute("hx-sync", previous);
       }
       slot.remove();
     }
-    resetSync.set(form, restore);
+    requestSlots.set(form, {elt:slot, restore:restore});
     Promise.resolve().then(restore);
+  }
+  document.addEventListener("htmx:confirm", function(e){
+    var request = e.detail;
+    if (!matchesAutosave(request, request && request.path) || !request.issueRequest) return;
+    var issue = request.issueRequest;
+    var issued = false;
+    var continuation;
+    Promise.resolve().then(function(){
+      if (!e.defaultPrevented) issued = true;
+    });
+    request.issueRequest = function(skipConfirmation){
+      if (issued) return continuation;
+      issued = true;
+      e.preventDefault();
+      reserveRequestSlot(request.elt);
+      continuation = issue.call(this, skipConfirmation);
+      return continuation;
+    };
+  }, true);
+  document.addEventListener("htmx:confirm", function(e){
+    var request = e.detail;
+    if (!e.defaultPrevented && matchesAutosave(request, request && request.path)) reserveRequestSlot(request.elt);
   });
+  function captureXHRHeaders(xhr, initial){
+    var headers = Object.assign(Object.create(null), initial);
+    var names = new Map(Object.keys(headers).map(function(name){ return [name.toLowerCase(), name]; }));
+    var set = xhr.setRequestHeader;
+    xhr.setRequestHeader = function(name, value){
+      set.call(this, name, value);
+      var key = String(name).toLowerCase();
+      var original = names.get(key);
+      value = String(value).replace(/^[\t\r\n ]+|[\t\r\n ]+$/g, "");
+      if (original) headers[original] += ", " + value;
+      else {
+        names.set(key, name);
+        headers[name] = value;
+      }
+    };
+    xhrHeaders.set(xhr, headers);
+  }
   document.addEventListener("htmx:configRequest", function(e){
     var request = e.detail;
     if (!request) return;
     var elt = request.elt;
-    if (resetSync.has(elt)) resetSync.get(elt)();
+    var slot = requestSlots.get(elt);
+    if (slot) slot.restore();
     if (!matchesAutosave(request, request.path) ||
         contentType(request.headers).split(";")[0].trim() !== "application/x-www-form-urlencoded") return;
     var url = elt.getAttribute("hx-post");
     var params = request.parameters;
     var headers = request.headers;
     if (!url || !params) return;
+    registerHTMX();
+    // The slot's XHR exists before HTMX opens it or sets any headers.
+    if (slot && htmxAPI && htmxAPI.getInternalData) {
+      var xhr = htmxAPI.getInternalData(slot.elt).xhr;
+      if (xhr) captureXHRHeaders(xhr);
+    }
     // Whole-form post: strip empty masked controls so they never overwrite sealed data;
     // strip file inputs entirely (answers come from the upload endpoint only).
     var root = elt;
@@ -838,9 +935,16 @@ const OfflineQueueJS = `(function(){
         if (!params.csrf) params.csrf = csrf;
       }
       request._togavsuURL = url;
-      request._togavsuFormId = formIdentity(elt, params.response_id);
     } catch (err) {}
   });
+  document.addEventListener("htmx:beforeRequest", function(e){
+    var detail = e.detail;
+    var request = detail && detail.requestConfig;
+    var path = detail && detail.pathInfo ? detail.pathInfo.finalRequestPath : request && request.path;
+    if (request && request._togavsuURL && matchesAutosave(request, path) && !xhrHeaders.has(detail.xhr)) {
+      captureXHRHeaders(detail.xhr, replayHeaders(request.headers));
+    }
+  }, true);
   document.addEventListener("htmx:beforeSend", function(e){
     var detail = e.detail;
     var request = detail && detail.requestConfig;
@@ -849,14 +953,19 @@ const OfflineQueueJS = `(function(){
     var xhr = detail.xhr;
     var send = xhr.send.bind(xhr);
     xhr.send = function(body){
-      var entry = makeEntry(path, body, replayHeaders(request.headers), request._togavsuFormId, !!xhr.withCredentials);
-      if (typeof body !== "string" || !isWholeForm(entry)) return send(body);
+      if (typeof body !== "string") return send(body);
+      var posted = new URLSearchParams(body).getAll("response_id");
+      var credentials = credentialHeaders(request.elt);
+      var entry = makeEntry(path, body, xhrHeaders.get(xhr), formIdentity(request.elt, posted.length ? posted : ""),
+        !!xhr.withCredentials, credentials);
+      if (!isWholeForm(entry)) return send(body);
       var started = false;
       function transmit(){
         return new Promise(function(resolve){
           if (xhr.readyState !== 1) { resolve({status:0}); return; }
           var response;
           var reported = false;
+          var responseHeader = xhr.getResponseHeader;
           function responseError(e){
             if (e.detail && e.detail.xhr === xhr) reported = true;
           }
@@ -864,11 +973,16 @@ const OfflineQueueJS = `(function(){
             if (!e.detail || e.detail.xhr !== xhr) return;
             captureStatus();
             // Navigation can discard a draft that only lives in this tab.
-            if (response && (response.redirected || (!response.saved && xhr.status >= 200 && xhr.status < 300))) {
-              e.preventDefault();
+            if (response && !response.saved) {
+              xhr.getResponseHeader = function(name){
+                if (/^hx-(redirect|refresh|location)$/i.test(name)) return null;
+                return responseHeader.call(this, name);
+              };
+              if (response.redirected || (xhr.status >= 200 && xhr.status < 300)) e.preventDefault();
             }
           }
           function cleanup(){
+            xhr.getResponseHeader = responseHeader;
             request.elt.removeEventListener("htmx:responseError", responseError, true);
             request.elt.removeEventListener("htmx:beforeOnLoad", beforeOnLoad, true);
             xhr.removeEventListener("readystatechange", captureStatus);
@@ -1079,19 +1193,28 @@ func (p AutosavePatch) Apply(dst *Answers) {
 
 const autosaveMaxBytes = 1 << 20
 
-// DecodeAutosave reads a JSON AutosavePatch from r. Body is limited to maxBytes
+// DecodeAutosave reads exactly one JSON AutosavePatch object from r. Body is limited to maxBytes
 // (1 MiB when maxBytes <= 0).
 func DecodeAutosave(r io.Reader, maxBytes int64) (AutosavePatch, error) {
 	if maxBytes <= 0 {
 		maxBytes = autosaveMaxBytes
 	}
-	dec := json.NewDecoder(io.LimitReader(r, maxBytes))
+	dec := json.NewDecoder(http.MaxBytesReader(nil, io.NopCloser(r), maxBytes))
 	dec.UseNumber()
-	var p AutosavePatch
+	var p *AutosavePatch
 	if err := dec.Decode(&p); err != nil {
 		return AutosavePatch{}, err
 	}
-	return p, nil
+	if p == nil {
+		return AutosavePatch{}, errors.New("expected an autosave object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		if err == nil {
+			err = errors.New("unexpected content after autosave object")
+		}
+		return AutosavePatch{}, err
+	}
+	return *p, nil
 }
 
 // AutosaveFunc loads current answers, applies a patch, and persists them.
@@ -1101,6 +1224,10 @@ type AutosaveFunc func(r *http.Request, patch AutosavePatch) (Answers, error)
 // ErrAutosaveRejected marks a save that cannot succeed on retry. Wrap it to
 // return HTTP 422 from AutosaveHandler or AutosaveHandlerForm.
 var ErrAutosaveRejected = errors.New("autosave rejected")
+
+// ErrAutosaveTransient marks a save error that can succeed on retry. Wrap it to
+// return HTTP 503 from AutosaveHandler or AutosaveHandlerForm.
+var ErrAutosaveTransient = errors.New("transient autosave failure")
 
 // AutosaveHandler returns an http.Handler that decodes the whole-form autosave shape
 // (JSON or application/x-www-form-urlencoded), calls save, and answers 204 (or 200 with
@@ -1139,9 +1266,12 @@ func AutosaveHandlerForm(form Form, save AutosaveFunc) http.Handler {
 		patch.form = form
 		answers, err := save(r, patch)
 		if err != nil {
-			status := http.StatusServiceUnavailable
-			if errors.Is(err, ErrAutosaveRejected) {
+			status := http.StatusBadRequest
+			switch {
+			case errors.Is(err, ErrAutosaveRejected):
 				status = http.StatusUnprocessableEntity
+			case errors.Is(err, ErrAutosaveTransient):
+				status = http.StatusServiceUnavailable
 			}
 			http.Error(w, "save failed", status)
 			return
@@ -1162,7 +1292,7 @@ func applyFormsOpaqueCORS(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Access-Control-Allow-Origin", "null")
 	w.Header().Set("Access-Control-Allow-Credentials", "true")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-Match, If-Unmodified-Since, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, HX-Boosted, HX-History-Restore-Request, X-Togavsu-Forms-Offline")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-Match, If-None-Match, If-Modified-Since, If-Unmodified-Since, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, HX-Boosted, HX-History-Restore-Request, X-Togavsu-Forms-Offline")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, OPTIONS")
 	w.Header().Add("Access-Control-Expose-Headers", "Retry-After, X-Togavsu-Autosave")
 	w.Header().Add("Vary", "Origin")

@@ -209,6 +209,7 @@ function browser(opaque, storage = sharedStorage()) {
         readyState: 1,
         status: 0,
         withCredentials: !!requestConfig.withCredentials,
+        setRequestHeader() {},
         getResponseHeader(name) { return this.responseHeaders?.get(name) ?? null; },
         abort() {
           this.readyState = 0;
@@ -233,7 +234,9 @@ function browser(opaque, storage = sharedStorage()) {
           });
         },
       });
-      listeners["htmx:beforeSend"]({ detail: { xhr, requestConfig } });
+      const event = { detail: { xhr, requestConfig } };
+      listeners["htmx:beforeRequest"](event);
+      listeners["htmx:beforeSend"](event);
       const body = new URLSearchParams();
       for (const [name, parameter] of Object.entries(requestConfig.parameters)) {
         for (const value of [].concat(parameter)) body.append(name, value);
@@ -986,6 +989,7 @@ async function invalidReplayDoesNotBlockNextDraft() {
   const b = browser(false);
   await b.api.enqueue("https://[", "field=Invalid");
   await b.api.enqueue("/save", "field=InvalidHeader", { "Bad Header": "invalid" });
+  await b.api.enqueue("/save", "field=InvalidHeaderValue", { "X-Invalid": "\uD800" });
   await b.api.enqueue("/save", "field=Redirect");
   await b.api.enqueue("/save", "field=Valid");
   b.fetch(async (url, { body }) => body === "field=Redirect" ? { status: 304 } : saved);
@@ -993,7 +997,7 @@ async function invalidReplayDoesNotBlockNextDraft() {
   assert.deepEqual(b.calls, ["field=Redirect", "field=Valid"]);
   const held = await b.api.heldDrafts();
   assert.deepEqual(Array.from(held, ({ body, heldStatus }) => [body, heldStatus]),
-    [["field=Invalid", 400], ["field=InvalidHeader", 400], ["field=Redirect", 304]]);
+    [["field=Invalid", 400], ["field=InvalidHeader", 400], ["field=InvalidHeaderValue", 400], ["field=Redirect", 304]]);
 }
 
 async function stalledReplayLetsOtherFormsQueue(storage, opaque = false) {
@@ -1429,13 +1433,63 @@ async function interruptedResponseKeepsItsStatus(live) {
   }
   await b.api.enqueue("/save", "name=New");
   b.fetch(async () => ({
-    ...saved, body: true,
-    async arrayBuffer() { throw new Error("response body connection closed"); },
+    ...saved,
+    body: { async cancel() { throw new Error("response body connection closed"); } },
   }));
   await b.api.flush();
   await b.advance(1000);
   assert.deepEqual(b.liveCalls, live ? [old] : []);
   assert.deepEqual(b.calls, live ? ["name=New"] : [old, "name=New"]);
+  assert.deepEqual(b.queue(), []);
+}
+
+async function acknowledgmentReleasesReplayWithOpenBody() {
+  const storage = sharedStorage();
+  const first = browser(false, storage);
+  const next = browser(false, storage);
+  await first.api.enqueue("/save", "name=Old");
+  const cancellation = deferred();
+  let cancelled = 0;
+  let drained = 0;
+  first.fetch(async () => ({
+    ...saved, status: 200,
+    body: { cancel() { cancelled++; return cancellation.promise; } },
+    arrayBuffer() { drained++; return cancellation.promise; },
+  }));
+  await first.api.flush();
+  await next.api.enqueue("/save", "name=New");
+  await next.api.flush();
+  cancellation.resolve();
+  assert.equal(cancelled, 1);
+  assert.equal(drained, 0);
+  assert.deepEqual(first.calls, ["name=Old"]);
+  assert.deepEqual(next.calls, ["name=New"]);
+  assert.deepEqual(next.queue(), []);
+}
+
+async function enqueueDropsCredentialHeaders() {
+  const b = browser(false);
+  const credentials = {
+    authorization: "auth", Cookie: "cookie", "Proxy-Authorization": "proxy",
+    "X-Session": "session", "X-Session-URI-AutoEncoded": "true", "X-Other-URI-AutoEncoded": "other",
+  };
+  await b.api.enqueue("/save", "name=Offline", { ...credentials, "If-Match": '"1"' }, "a",
+    ["x-session", "x-other-uri-autoencoded"]);
+  assert.deepEqual(b.queue()[0].headers, { "If-Match": '"1"' });
+  // Earlier per-entry drafts can carry authorization headers. Strip those on load, too.
+  const entry = b.queue()[0];
+  for (const [key, value] of b.storage.values) {
+    if (JSON.parse(value).id === entry.id) b.storage.values.set(key, JSON.stringify({
+      ...entry, headers: { ...entry.headers, Authorization: "prior-auth" },
+    }));
+  }
+  b.fetch(async (url, { headers }) => {
+    assert.deepEqual(b.queue()[0].headers, { "If-Match": '"1"' });
+    assert.equal(headers.Authorization, undefined);
+    assert.equal(headers["If-Match"], '"1"');
+    return saved;
+  });
+  await b.api.flush();
   assert.deepEqual(b.queue(), []);
 }
 
@@ -1614,6 +1668,7 @@ async function publicProxyRejectionIsHeld(baseURI) {
   storage.baseURI = baseURI;
   const b = browser(true, storage);
   const old = "name=" + "x".repeat(32);
+  const removed = "name=Removed";
   const newer = "name=New";
   const statuses = [];
   const exposed = [];
@@ -1641,14 +1696,15 @@ async function publicProxyRejectionIsHeld(baseURI) {
     return response;
   });
   await b.api.enqueue("/p/forms/save", old);
+  await b.api.enqueue("/p/forms/removed", removed, { "If-Match": '"1"' });
   await b.api.enqueue("/m/forms/save", newer);
   await b.api.flush();
-  assert.deepEqual(statuses, [413, 204]);
-  assert.deepEqual(exposed, ["Retry-After, X-Togavsu-Autosave", "Retry-After, X-Togavsu-Autosave"]);
-  assert.deepEqual(b.calls, [old, newer]);
-  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[old, 413]]);
+  assert.deepEqual(statuses, [413, 404, 204]);
+  assert.deepEqual(exposed, Array(3).fill("Retry-After, X-Togavsu-Autosave"));
+  assert.deepEqual(b.calls, [old, removed, newer]);
+  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[old, 413], [removed, 404]]);
   await b.advance(1000);
-  assert.deepEqual(b.calls, [old, newer], "the proxy exposes the acknowledgment for the successful save");
+  assert.deepEqual(b.calls, [old, removed, newer], "the legacy 204 settled the save");
 }
 
 async function main() {
@@ -1683,14 +1739,17 @@ async function main() {
     offlineKeepsSaveInFlight(true), offlineKeepsSaveInFlight(false), previousPerEntryDraftKeepsItsPlace(),
     retriesWithoutNewEdits(true, "75"), retriesWithoutNewEdits(false, "date"), retriesWithoutNewEdits(false),
     interruptedResponseKeepsItsStatus(true), interruptedResponseKeepsItsStatus(false),
+    acknowledgmentReleasesReplayWithOpenBody(), enqueueDropsCredentialHeaders(),
     unsuccessfulAcknowledgmentKeepsDraft(true, { status: 200, url: "https://forms.example.test/sign-in" }),
     unsuccessfulAcknowledgmentKeepsDraft(true, { ...saved, url: "https://forms.example.test/other-save" }),
-    unsuccessfulAcknowledgmentKeepsDraft(true, { status: 204, url: "https://forms.example.test/save" }),
+    unsuccessfulAcknowledgmentKeepsDraft(true, { status: 204, url: "https://forms.example.test/sign-in" }),
     unsuccessfulAcknowledgmentKeepsDraft(false, { status: 200, url: "https://forms.example.test/sign-in" }),
     unsuccessfulAcknowledgmentKeepsDraft(false, { ...saved, url: "https://forms.example.test/other-save" }),
     unsuccessfulAcknowledgmentKeepsDraft(false, { ...saved, redirected: true, url: "https://forms.example.test/save" }),
     unsuccessfulAcknowledgmentKeepsDraft(false, { status: 0, type: "opaqueredirect" }),
-    unsuccessfulAcknowledgmentKeepsDraft(false, { status: 204, url: "https://forms.example.test/save" }),
+    unsuccessfulAcknowledgmentKeepsDraft(false, { status: 204, redirected: true, url: "https://forms.example.test/save" }),
+    unsuccessfulAcknowledgmentKeepsDraft(false, { status: 204 }),
+    unsuccessfulAcknowledgmentKeepsDraft(false, { status: 204, url: "https://forms.example.test/save", headers: new Headers({ "X-Togavsu-Autosave": "pending" }) }),
     quotaDoesNotShortenRetryAfter(sharedStorage(), true),
     quotaDoesNotShortenRetryAfter(sharedStorage(), true, true),
     quotaDoesNotShortenRetryAfter(storageWithIndexedDB(), false), replayKeepsCredentialPolicy(),

@@ -164,6 +164,27 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 	}
 	moduleID := r.PathValue("module_id")
+
+	// Rate-limit preflights too. Answer them before checking the public route,
+	// so a removed route can return a readable rejection to the actual POST.
+	rate, err := h.Svc.intSetting(r.Context(), publicPageRateKey)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if rate <= 0 {
+		rate = domain.PublicPageRatePerMin
+	}
+	ip := clientIP(r)
+	if wait, ok := h.Svc.publicHits().allow(ip+"/"+moduleID, rate, h.Svc.now(), time.Minute); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
+		fail(domain.RateLimited())
+		return
+	}
+	if answerOpaqueOriginCORS(w, r) {
+		return
+	}
+
 	in, err := h.Svc.Installed(r.Context(), moduleID)
 	if err != nil || !in.Enabled || h.Svc.d.Runtime == nil {
 		fail(domain.NotFound("module"))
@@ -183,27 +204,6 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if !in.Manifest.PublicPagePath(rel) {
 		fail(domain.NotFound("page"))
-		return
-	}
-
-	// Rate before body read and before OPTIONS preflight (CORE-32 abuse protection).
-	rate, err := h.Svc.intSetting(r.Context(), publicPageRateKey)
-	if err != nil {
-		fail(err)
-		return
-	}
-	if rate <= 0 {
-		rate = domain.PublicPageRatePerMin
-	}
-	ip := clientIP(r)
-	if wait, ok := h.Svc.publicHits().allow(ip+"/"+moduleID, rate, h.Svc.now(), time.Minute); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
-		fail(domain.RateLimited())
-		return
-	}
-
-	// Opaque-origin HTMX/fetch preflight (CSP sandbox without allow-same-origin).
-	if answerOpaqueOriginCORS(w, r) {
 		return
 	}
 

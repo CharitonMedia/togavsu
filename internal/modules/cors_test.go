@@ -46,7 +46,7 @@ func corsTestRoutes(upstream string) http.Handler {
 
 func TestOpaqueOriginProxyPreflight(t *testing.T) {
 	routes := corsTestRoutes("http://unused.example.test")
-	requested := []string{"content-type", "x-csrf-token", "hx-request", "if-match", "if-unmodified-since", "x-togavsu-forms-offline"}
+	requested := []string{"content-type", "x-csrf-token", "hx-request", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "x-togavsu-forms-offline"}
 	for _, path := range []string{"/p/forms/save", "/m/forms/save"} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodOptions, path, nil)
@@ -69,7 +69,25 @@ func TestOpaqueOriginProxyPreflight(t *testing.T) {
 	}
 }
 
-func TestPublicProxyOversizeReplayIsHeld(t *testing.T) {
+func TestRemovedPublicRoutePreflightIsRateLimited(t *testing.T) {
+	routes := corsTestRoutes("http://unused.example.test")
+	for i := 0; i <= 60; i++ {
+		req := httptest.NewRequest(http.MethodOptions, "/p/forms/removed", nil)
+		req.Header.Set("Origin", "null")
+		req.Header.Set("Access-Control-Request-Method", "POST")
+		res := httptest.NewRecorder()
+		routes.ServeHTTP(res, req)
+		want := http.StatusNoContent
+		if i == 60 {
+			want = http.StatusTooManyRequests
+		}
+		if res.Code != want || res.Header().Get("Access-Control-Allow-Origin") != "null" {
+			t.Fatalf("preflight %d: status %d, want %d, headers %v", i+1, res.Code, want, res.Header())
+		}
+	}
+}
+
+func TestPublicProxyRejectedReplaysAreHeld(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not available for public proxy replay check")
@@ -78,7 +96,7 @@ func TestPublicProxyOversizeReplayIsHeld(t *testing.T) {
 		if r.Method != http.MethodPost || r.URL.Path != "/save" || r.Header.Get("X-Togavsu-Forms-Offline") != "1" {
 			t.Errorf("unexpected proxied replay: %s %s, offline %q", r.Method, r.URL.Path, r.Header.Get("X-Togavsu-Forms-Offline"))
 		}
-		w.Header().Set("X-Togavsu-Autosave", "saved")
+		// Older modulekit endpoints acknowledge the save with a bare 204.
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer upstream.Close()

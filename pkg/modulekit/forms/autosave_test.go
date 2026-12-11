@@ -1,7 +1,6 @@
 package forms
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,7 +71,8 @@ func TestAutosaveHandler(t *testing.T) {
 		want int
 	}{
 		{`{`, nil, http.StatusBadRequest},
-		{body, context.DeadlineExceeded, http.StatusServiceUnavailable},
+		{body, errors.New("invalid response"), http.StatusBadRequest},
+		{body, fmt.Errorf("storage unavailable: %w", ErrAutosaveTransient), http.StatusServiceUnavailable},
 		{body, fmt.Errorf("invalid response: %w", ErrAutosaveRejected), http.StatusUnprocessableEntity},
 	} {
 		hFail := AutosaveHandler(func(*http.Request, AutosavePatch) (Answers, error) {
@@ -89,6 +89,40 @@ func TestAutosaveHandler(t *testing.T) {
 		if got := rec.Header().Get("X-Togavsu-Autosave"); got != "" {
 			t.Fatalf("save error %v: acknowledgment = %q", test.err, got)
 		}
+	}
+}
+
+func TestAutosaveHandlerRequiresOneJSONObject(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{"object with whitespace", `{"field":"name","value":"Avery"}` + " \n\t", http.StatusNoContent},
+		{"two objects", `{"field":"name","value":"Avery"} {}`, http.StatusBadRequest},
+		{"trailing text", `{"field":"name","value":"Avery"} garbage`, http.StatusBadRequest},
+		{"trailing null", `{"field":"name","value":"Avery"} null`, http.StatusBadRequest},
+		{"null", `null`, http.StatusBadRequest},
+		{"array", `[]`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			h := AutosaveHandler(func(*http.Request, AutosavePatch) (Answers, error) {
+				calls++
+				return nil, nil
+			})
+			req := httptest.NewRequest(http.MethodPost, "/save", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			res := httptest.NewRecorder()
+			h.ServeHTTP(res, req)
+			wantCalls := 0
+			if tc.want == http.StatusNoContent {
+				wantCalls = 1
+			}
+			if res.Code != tc.want || calls != wantCalls {
+				t.Fatalf("status = %d, calls = %d, want %d and %d", res.Code, calls, tc.want, wantCalls)
+			}
+		})
 	}
 }
 
@@ -287,7 +321,8 @@ func TestAutosaveHandlerOpaqueCORS(t *testing.T) {
 	req := httptest.NewRequest(http.MethodOptions, "/autosave", nil)
 	req.Header.Set("Origin", "null")
 	req.Header.Set("Access-Control-Request-Method", "POST")
-	req.Header.Set("Access-Control-Request-Headers", "x-csrf-token,hx-request,if-match,if-unmodified-since")
+	requested := []string{"x-csrf-token", "hx-request", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since"}
+	req.Header.Set("Access-Control-Request-Headers", strings.Join(requested, ","))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
@@ -303,7 +338,7 @@ func TestAutosaveHandlerOpaqueCORS(t *testing.T) {
 		t.Fatalf("exposed response headers = %q", got)
 	}
 	headers := strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers"))
-	for _, name := range []string{"x-csrf-token", "hx-request", "if-match", "if-unmodified-since"} {
+	for _, name := range requested {
 		if !strings.Contains(headers, name) {
 			t.Errorf("Allow-Headers = %q, missing %q", headers, name)
 		}
@@ -370,7 +405,7 @@ func TestOfflineReplayMaskedClearInRepeatingRow(t *testing.T) {
 		}
 		posted = append(posted, rows[0]["masked"])
 		if len(posted) <= 2 {
-			return nil, context.DeadlineExceeded
+			return nil, fmt.Errorf("storage unavailable: %w", ErrAutosaveTransient)
 		}
 		if !patch.Offline {
 			return nil, errors.New("expected an offline replay")

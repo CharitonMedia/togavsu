@@ -17,20 +17,29 @@ class BrowserEvent {
 
 class EventTarget {
   listeners = new Map();
-  addEventListener(type, listener, { once } = {}) {
+  addEventListener(type, listener, options = {}) {
     if (!this.listeners.has(type)) this.listeners.set(type, new Map());
-    this.listeners.get(type).set(listener, once);
+    this.listeners.get(type).set(listener, { capture: options === true || !!options.capture, once: options.once });
   }
   removeEventListener(type, listener) { this.listeners.get(type)?.delete(listener); }
-  dispatchEvent(event) {
-    event.target ??= this;
+  runListeners(event, capture) {
     const listeners = this.listeners.get(event.type);
-    for (const [listener, once] of listeners ?? []) {
+    for (const [listener, options] of listeners ?? []) {
+      if (options.capture !== capture) continue;
+      const { once } = options;
       if (once) listeners.delete(listener);
       listener.call(this, event);
     }
-    this["on" + event.type]?.(event);
-    if (event.bubbles) this.parentNode?.dispatchEvent(event);
+    if (!capture) this["on" + event.type]?.(event);
+  }
+  dispatchEvent(event) {
+    event.target = this;
+    const ancestors = [];
+    for (let parent = this.parentNode; parent; parent = parent.parentNode) ancestors.push(parent);
+    for (let i = ancestors.length - 1; i >= 0; i--) ancestors[i].runListeners(event, true);
+    this.runListeners(event, true);
+    this.runListeners(event, false);
+    if (event.bubbles) for (const target of ancestors) target.runListeners(event, false);
     return !event.defaultPrevented;
   }
 }
@@ -96,7 +105,7 @@ class FormData {
   }
   append(key, value) {
     if (!this.values.has(key)) this.values.set(key, []);
-    this.values.get(key).push(value);
+    this.values.get(key).push(String(value));
   }
   has(key) { return this.values.has(key); }
   getAll(key) { return this.values.get(key) ?? []; }
@@ -134,14 +143,18 @@ async function checkScriptOrder(inlineQueueFirst) {
   document.body.appendChild(form);
 
   const sent = [];
+  const replayedHeaders = [];
   const opened = [];
   const requests = [];
   let live;
   class XMLHttpRequest extends EventTarget {
     headers = {};
     upload = new EventTarget();
-    open(verb, url) { this.readyState = 1; opened.push({ verb, url }); }
-    setRequestHeader(key, value) { this.headers[key.toLowerCase()] = value; }
+    open(verb, url) { this.readyState = 1; this.url = url; opened.push({ verb, url }); }
+    setRequestHeader(key, value) {
+      key = key.toLowerCase();
+      this.headers[key] = this.headers[key] === undefined ? value : `${this.headers[key]}, ${value}`;
+    }
     getResponseHeader(name) { return this.responseHeaders?.get(name) ?? null; }
     overrideMimeType() {}
     send(body) {
@@ -158,6 +171,7 @@ async function checkScriptOrder(inlineQueueFirst) {
       live = undefined;
       this.readyState = 4;
       this.status = status;
+      this.responseURL = new URL(this.url, document.baseURI).href;
       this.responseHeaders = headers;
       this.dispatchEvent(new BrowserEvent("load"));
       this.dispatchEvent(new BrowserEvent("loadend"));
@@ -196,10 +210,11 @@ async function checkScriptOrder(inlineQueueFirst) {
     fetch: async (url, { body, headers }) => {
       assert.equal(live, undefined, "replay waits for the live HTMX request");
       sent.push({ body, csrf: headers["X-CSRF-Token"] });
+      replayedHeaders.push(new Headers(headers));
       return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "saved" }) };
     },
     console: { ...console, error(message) {
-      if (!/^(htmx:(afterRequest|sendAbort|responseError),|Response Status Error Code 304 from \/save,)/.test(message)) console.error(message);
+      if (!/^(htmx:(afterRequest|sendAbort|responseError),|Response Status Error Code (304|503) from \/save,)/.test(message)) console.error(message);
     } },
   };
   vm.createContext(globals);
@@ -208,6 +223,17 @@ async function checkScriptOrder(inlineQueueFirst) {
   window.htmx = globals.htmx;
   if (!inlineQueueFirst) vm.runInContext(queue, globals);
   window.htmx.process(form);
+  document.body.setAttribute("data-autosave-credential-headers", "X-Module-Session");
+  function setPageHeaders(event) {
+    const { xhr } = event.detail;
+    xhr.setRequestHeader("If-Match", '"current"');
+    xhr.setRequestHeader("if-match", '"other"');
+    xhr.setRequestHeader("Authorization", "request-auth");
+    xhr.setRequestHeader("Cookie", "request-cookie");
+    xhr.setRequestHeader("Proxy-Authorization", "request-proxy-auth");
+    xhr.setRequestHeader("x-module-session", "request-session");
+  }
+  form.addEventListener("htmx:beforeRequest", setPageHeaders);
 
   async function debounce(type, input) {
     input.dispatchEvent(new BrowserEvent(type, { bubbles: true, cancelable: true }));
@@ -217,8 +243,16 @@ async function checkScriptOrder(inlineQueueFirst) {
   }
   await debounce("input", name);
   assert.ok(live, "first debounced edit began a live HTMX request");
+  let resume;
+  function confirmLater(event) {
+    event.preventDefault();
+    resume = event.detail.issueRequest;
+  }
+  form.addEventListener("htmx:confirm", confirmLater);
   masked.value = "__clear__";
   await debounce("change", masked);
+  await resume(true);
+  form.removeEventListener("htmx:confirm", confirmLater);
   masked.value = "";
   name.value = "last";
   await debounce("input", name);
@@ -229,17 +263,50 @@ async function checkScriptOrder(inlineQueueFirst) {
     .map(([, value]) => JSON.parse(value))
     .filter((entry) => entry.body);
   assert.deepEqual(drafts.map(({ body }) => body), ["name=first&masked=__clear__", "name=last"]);
+  for (const { headers } of drafts) {
+    const captured = new Headers(headers);
+    assert.equal(captured.get("If-Match"), '"current", "other"');
+    for (const key of ["Authorization", "Cookie", "Proxy-Authorization", "X-Module-Session"]) {
+      assert.equal(captured.has(key), false, `${key} belongs only on the live XHR`);
+    }
+  }
   assert.equal(form.getAttribute("hx-sync"), null);
-  live.succeed();
+  assert.equal(live.headers.authorization, "request-auth");
+  live.respond(204, new Headers());
   await window.TogavsuFormsOffline.flush();
   assert.deepEqual(sent, [
     { body: "name=first", csrf: "header-only" },
     { body: "name=first&masked=__clear__", csrf: "header-only" },
     { body: "name=last", csrf: "header-only" },
   ]);
+  assert.equal(replayedHeaders.length, 2, "the legacy response completes the live save");
+  for (const headers of replayedHeaders) {
+    assert.equal(headers.get("If-Match"), '"current", "other"');
+    for (const key of ["Authorization", "Cookie", "Proxy-Authorization", "X-Module-Session"]) {
+      assert.equal(headers.has(key), false);
+    }
+  }
+  await resume(true);
+  await window.TogavsuFormsOffline.flush();
+  assert.equal(sent.length, 3, "the same continuation cannot send a finished edit twice");
+  form.removeEventListener("htmx:beforeRequest", setPageHeaders);
+
+  globals.navigator.onLine = false;
+  form.setAttribute("hx-request", '{"noHeaders":true}');
+  name.value = "without HTMX headers";
+  await debounce("input", name);
+  const withoutHeaders = Array.from(values.values(), JSON.parse).find((entry) => entry.body);
+  assert.deepEqual(withoutHeaders.headers, {}, "capture uses the XHR headers even when HTMX skips its configured headers");
+  globals.navigator.onLine = true;
+  await window.TogavsuFormsOffline.flush();
+  assert.equal(replayedHeaders.at(-1).has("HX-Request"), false);
+  form.removeAttribute("hx-request");
 
   globals.navigator.onLine = false;
   rejectStorage = true;
+  form.removeAttribute("data-autosave-id");
+  form.id = "screen-1";
+  document.body.setAttribute("data-hx-vals", '{"response_id":"response-a"}');
   name.value = "quota edit";
   await debounce("input", name);
   const alert = form.querySelector("[data-autosave-storage-error]");
@@ -250,8 +317,9 @@ async function checkScriptOrder(inlineQueueFirst) {
   globals.navigator.onLine = true;
   rejectStorage = false;
   await window.TogavsuFormsOffline.flush();
-  assert.deepEqual(sent.at(-1), { body: "name=quota%20edit", csrf: "new-header" });
+  assert.deepEqual(sent.at(-1), { body: "name=quota%20edit&response_id=response-a", csrf: "new-header" });
   assert.equal(form.querySelector("[data-autosave-storage-error]"), null);
+  document.body.removeAttribute("data-hx-vals");
 
   globals.navigator.onLine = false;
   for (const [verb, url] of [["PATCH", "/other"], ["PATCH", "/save"], ["POST", "/other"]]) {
@@ -283,11 +351,31 @@ async function checkScriptOrder(inlineQueueFirst) {
   assert.deepEqual(Array.from(held, ({ heldStatus }) => heldStatus), [304, 304]);
 
   window.htmx.config.location = location;
+  let refreshes = 0;
+  location.reload = () => { refreshes++; };
+  const navigationHeaders = new Headers({
+    "HX-Redirect": "https://forms.example.test/sign-in", "HX-Refresh": "true", "HX-Location": "/sign-in",
+  });
   name.value = "unsaved";
   const request = window.htmx.ajax("POST", "/save", { source: form });
   await new Promise(setImmediate);
-  live.respond(200, new Headers({ "HX-Redirect": "https://forms.example.test/sign-in" }));
+  const requestsBefore = opened.length;
+  if (inlineQueueFirst) {
+    form.addEventListener("htmx:beforeSwap", ({ detail: { xhr } }) => {
+      for (const header of navigationHeaders.keys()) assert.equal(xhr.getResponseHeader(header), null);
+    });
+    rejectStorage = true;
+  }
+  live.respond(inlineQueueFirst ? 503 : 200, navigationHeaders);
   await request;
+  if (inlineQueueFirst) {
+    assert.deepEqual(errors, [304, 304, 503]);
+    assert.ok(Array.from(values.values(), (value) => JSON.parse(value)).every(({ body }) => body !== "name=unsaved"),
+      "the 503 arrived when the draft could only live in memory");
+    rejectStorage = false;
+  }
+  assert.equal(opened.length, requestsBefore, "HX-Location cannot send another XHR");
+  assert.equal(refreshes, 0, "HX-Refresh cannot reload the page");
   await window.TogavsuFormsOffline.flush();
   assert.equal(location.href, document.baseURI, "an unacknowledged save cannot navigate away");
   assert.ok(Array.from(values.values(), (value) => JSON.parse(value)).some(({ body, heldStatus }) =>
