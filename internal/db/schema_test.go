@@ -111,7 +111,9 @@ func actor() domain.Principal {
 // laterRangeTables are tables outside PRD section 5. Each lives in its task's migration range.
 var laterRangeTables = map[string]bool{"practice_records": true, "core_file_share_links": true, "trust_ledger_details": true,
 	"bank_statement_imports": true, "bank_statement_lines": true, "bank_csv_mappings": true, "trust_matches": true,
-	"bank_import_uploads": true, "trust_reconciliation_signoffs": true}
+	"bank_import_uploads": true, "trust_reconciliation_signoffs": true,
+	"invoice_autopay": true, "invoice_autopay_charges": true, "invoice_autopay_module_calls": true,
+	"invoice_autopay_module_events": true, "invoice_autopay_sync": true, "invoice_autopay_deposits": true}
 
 func TestSchemaContract(t *testing.T) {
 	sqlText, err := SchemaSQL()
@@ -456,7 +458,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2240: "b3-pln-autopay", 2241: "b3-pln-autopay", 2242: "b3-pln-autopay", 2243: "b3-pln-autopay", 2244: "b3-pln-autopay", 2245: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -467,11 +469,46 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 8 {
+	if len(want) != 0 || len(ms) != 14 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
 		t.Fatal("unallocated version accepted")
+	}
+}
+
+// The autopay block (2240-2245) ships in internal/db/migrations, so a program or package
+// test that applies db.Embedded() alone, with no billing tables, gets every autopay table
+// and the attention codes 2243 adds.
+func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
+	ctx := context.Background()
+	pool := openCoreDB(t)
+	var billing sql.NullString
+	if err := pool.QueryRowContext(ctx, `SELECT to_regclass('core.billing_records')::text`).Scan(&billing); err != nil || billing.Valid {
+		t.Fatalf("billing_records exists without billing's migrations: %v %v", billing, err)
+	}
+	for _, table := range []string{"invoice_autopay", "invoice_autopay_charges", "invoice_autopay_module_calls",
+		"invoice_autopay_module_events", "invoice_autopay_sync", "invoice_autopay_deposits"} {
+		var got sql.NullString
+		if err := pool.QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "core."+table).Scan(&got); err != nil || !got.Valid {
+			t.Fatalf("core.%s missing after db.Embedded(): %v", table, err)
+		}
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO invoice_autopay (id, matter_id, contact_id, client_user_id, source_charge_id, cap_cents, authorization_text, authorized_at, status, created_at, updated_at)
+		VALUES ('ap', 'm', 'c', 'u', 'src', 100, 'I authorize', now(), 'active', now(), now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, scheduled_for, status, attention, created_at, updated_at)
+		VALUES ('ch', 'ap', 'inv', 'm', 'sch', 100, '2026-12-11', 'failed', 'transaction_conflict', now(), now())`); err != nil {
+		t.Fatal(err)
+	}
+	var version int64
+	if err := pool.QueryRowContext(ctx, `INSERT INTO invoice_autopay_sync (invoice_id, created_at, updated_at) VALUES ('inv', now(), now()) RETURNING version`).Scan(&version); err != nil || version < 1 {
+		t.Fatal(version, err)
+	}
+	var n int
+	if err := pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM invoice_autopay_deposits`).Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
 	}
 }
 
@@ -810,7 +847,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2240, 2241, 2242, 2243, 2244, 2245, 2280, 2290, 2291, 2300}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {
