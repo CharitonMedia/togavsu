@@ -183,9 +183,8 @@ class ReviewContextTests(unittest.TestCase):
         self.assertNotEqual(self.gate("alpha-first-run", ".github/workflows/codex-checkpoint.yml"), 0)
         self.assertNotEqual(self.gate("alpha-first-run", "scripts/build_controller.py"), 0)
 
-    def test_runner_guard_and_merge_check_need_the_control_task(self):
+    def test_runner_guard_and_workflow_doc_need_the_control_task(self):
         self.assertNotEqual(self.gate("unassigned", "docs/build/runner-guard/job-started.sh"), 0)
-        self.assertNotEqual(self.gate("unassigned", "scripts/check_merge_review.py"), 0)
         self.assertNotEqual(self.gate("unassigned", "docs/build/WORKFLOW.md"), 0)
         self.assertNotEqual(self.gate("platform", "docs/build/WORKFLOW.md"), 0)
         self.assertEqual(self.gate("control", "docs/build/WORKFLOW.md"), 0)

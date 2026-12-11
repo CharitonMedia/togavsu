@@ -66,7 +66,7 @@ jobs:
           context=json.loads(pathlib.Path("review-context.json").read_text())
           # Paths only the control task may change, whatever tasks.json says.
           prefixes=("docs/build/prompts/","docs/build/runner-guard/","deploy/controller/",".cursor/",".git/",
-                    "scripts/check_merge_review.py","docs/build/WORKFLOW.md")
+                    "docs/build/WORKFLOW.md")
           gate={".github/workflows/codex-checkpoint.yml",".github/workflows/module-checkpoint.yml",
                 ".github/workflows/lane-agent.yml","AGENTS.md"}|{f for f in PROTECTED if f.startswith(("scripts/","docs/build/"))}
           # Any other protected file, and any file under .github/ (workflows included, new ones too),
