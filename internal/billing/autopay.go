@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/CharitonMedia/togavsu/internal/access"
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -1225,6 +1227,13 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		lost = !s.autopayPayerStands(ap)
 		row.ApplyPending = !lost && s.setting(t.ctx, "payments.autopay_apply_to_invoice") == "true"
 		if err := s.updateCharge(t.ctx, *row); err != nil {
+			// A payment is the deposit of at most one charge (invoice_autopay_charges_payment):
+			// one another charge already holds rolls the whole recording back, and the charge is
+			// flagged like any other reused payment that isn't its deposit.
+			var pg *pgconn.PgError
+			if errors.As(err, &pg) && pg.Code == pgUniqueViolation && pg.ConstraintName == "invoice_autopay_charges_payment" {
+				return &reuseConflict{Why: "is already recorded for another autopay charge"}
+			}
 			return err
 		}
 		recorded = true

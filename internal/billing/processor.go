@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -589,20 +591,38 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 		}
 		if prior, err := s.payment(t.ctx, grant.PaymentID); err == nil {
 			if prior.Status != row.Status || prior.Method != row.Method || prior.ReferenceNumber != row.ReferenceNumber {
-				return domain.Conflict("this authorization already recorded a different payment")
+				return domain.Conflict(errGrantOtherPayment)
 			}
 			out = prior
+			return nil
+		}
+		// A grant that reused an autopay deposit recorded no payment of its own; the deposit
+		// it bound (invoice_autopay_grant_payments) is its payment. A repeat of the same
+		// transaction returns it; any other report is a second payment and is refused.
+		if bound, err := s.grantBoundPayment(t, grant.ID); err != nil || bound != nil {
+			if bound == nil {
+				return err
+			}
+			if bound.Source != row.Source || bound.ReferenceNumber != row.ReferenceNumber {
+				return domain.Conflict(errGrantOtherPayment)
+			}
+			out, reused = *bound, true
 			return nil
 		}
 		// The processor's transaction may already be an autopay trust deposit, recorded from
 		// an occurrence the module reported first. Under the lock both paths share on the
 		// transaction, that deposit is this payment when it is the same money; otherwise the
-		// report is refused and nothing is recorded (grantDepositConflict).
+		// report is refused and nothing is recorded (grantDepositConflict). A reused deposit
+		// is bound to the grant in this transaction, so the grant records nothing more.
 		if dep, err := s.grantTransactionDeposit(t, grant, row); err != nil || dep != nil {
-			if dep != nil {
-				out, reused = *dep, true
+			if dep == nil {
+				return err
 			}
-			return err
+			if err := s.claimGrantPayment(t, grant.ID, dep.ID); err != nil {
+				return err
+			}
+			out, reused = *dep, true
+			return nil
 		}
 		if gone && row.Status != PayCompleted {
 			return errCheckoutClientGone()
@@ -612,6 +632,9 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 			// Money already collected: kept where the module sent it, applied to nothing.
 			out.InvoiceID = ""
 			t.aside = out.ID
+		}
+		if err := s.claimGrantPayment(t, grant.ID, out.ID); err != nil {
+			return err
 		}
 		if err := s.insertPayment(t, &out); err != nil {
 			return err
@@ -650,6 +673,56 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	s.autopayFromProcessor(ctx, grant, out)
 	return out, nil
 }
+
+// errGrantOtherPayment answers a second, different payment reported under a grant that
+// already recorded one.
+const errGrantOtherPayment = "this authorization already recorded a different payment"
+
+// grantBoundPayment is the autopay deposit initialization id reused and bound as its
+// payment (invoice_autopay_grant_payments), read in t under the initialization's lock, or
+// nil when it bound none or bound its own reserved payment.
+func (s *Service) grantBoundPayment(t *txn, id domain.ID) (*Payment, error) {
+	if !s.autopayOn() {
+		return nil, nil
+	}
+	var payment string
+	err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT payment_id FROM invoice_autopay_grant_payments WHERE initialization_id = $1`, string(id)).Scan(&payment)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	pay, err := s.payment(t.ctx, domain.ID(payment))
+	if err != nil {
+		return nil, err
+	}
+	return &pay, nil
+}
+
+// claimGrantPayment binds payment to initialization id in t, in the transaction that posts
+// or reuses it. The table's primary key holds one payment per initialization and its
+// unique payment id one initialization per payment, also across core processes, so a
+// second payment under the grant, or a deposit another grant already reused, fails here
+// and the whole recording rolls back. Either failure is a conflict, never a server error.
+func (s *Service) claimGrantPayment(t *txn, id, payment domain.ID) error {
+	if !s.autopayOn() {
+		return nil
+	}
+	_, err := s.apConn(t.ctx).ExecContext(t.ctx, `INSERT INTO invoice_autopay_grant_payments (initialization_id, payment_id, created_at) VALUES ($1,$2,$3)`,
+		string(id), string(payment), s.now())
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) || pg.Code != pgUniqueViolation {
+		return err
+	}
+	if pg.ConstraintName == "invoice_autopay_grant_payments_payment" {
+		return domain.Conflict("this processor transaction is already recorded as the payment of another authorization")
+	}
+	return domain.Conflict(errGrantOtherPayment)
+}
+
+// pgUniqueViolation is Postgres's unique_violation error code.
+const pgUniqueViolation = "23505"
 
 // grantDepositConflict: the processor reported, under a grant, a transaction already
 // recorded as an autopay trust deposit that isn't the same money as the reported payment.
