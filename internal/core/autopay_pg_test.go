@@ -1211,10 +1211,25 @@ func TestAutopayBankAccountOnThePortalPayPage(t *testing.T) {
 // returns lets those inserts through again, as the test's cleanup does.
 func (r *autopayRig) refuseInserts(t *testing.T, table, when string) func() {
 	t.Helper()
+	return r.refuse(t, "INSERT", table, when)
+}
+
+// refuseUpdates is refuseInserts for updates: the database refuses every update of the core
+// table whose new row matches when.
+func (r *autopayRig) refuseUpdates(t *testing.T, table, when string) func() {
+	t.Helper()
+	return r.refuse(t, "UPDATE", table, when)
+}
+
+func (r *autopayRig) refuse(t *testing.T, op, table, when string) func() {
+	t.Helper()
 	trigger := "synthetic_refuse_" + table
+	if op != "INSERT" {
+		trigger = "synthetic_refuse_" + strings.ToLower(op) + "_" + table
+	}
 	for _, q := range []string{
-		`CREATE OR REPLACE FUNCTION core.synthetic_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic refused insert'; END $$`,
-		`CREATE TRIGGER ` + trigger + ` BEFORE INSERT ON core.` + table + ` FOR EACH ROW WHEN (` + when + `) EXECUTE FUNCTION core.synthetic_refuse()`,
+		`CREATE OR REPLACE FUNCTION core.synthetic_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic refused write'; END $$`,
+		`CREATE TRIGGER ` + trigger + ` BEFORE ` + op + ` ON core.` + table + ` FOR EACH ROW WHEN (` + when + `) EXECUTE FUNCTION core.synthetic_refuse()`,
 	} {
 		if _, err := r.f.app.Pool.Exec(q); err != nil {
 			t.Fatal(err)
@@ -1322,5 +1337,163 @@ func TestAutopayScheduleUnknownCommitsWithItsHold(t *testing.T) {
 	if r.lawPayCalls(inv, "waiting") != 0 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id=$1 AND outcome='outcome_unknown'`, inv) != 1 ||
 		r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND attention='schedule_unknown' AND status='cancelled'`, inv) != 1 {
 		t.Fatal("the next read didn't answer the call and hold the invoice")
+	}
+}
+
+// TestAutopayWriteDuringASyncIsCompared: a payment commits while the sync of a sent
+// invoice has read the invoice but not yet saved its schedule call. The sync schedules the
+// balance it read, but the payment's write keeps the invoice's work saved, so the next
+// read compares the charge with the new balance and moves it.
+func TestAutopayWriteDuringASyncIsCompared(t *testing.T) {
+	r := newAutopayRig(t)
+	// The send's own work is left for the timed read, so the read's sync is the only one.
+	billing.StopAutopaySyncForTest(true)
+	t.Cleanup(func() { billing.StopAutopaySyncForTest(false) })
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	billing.StopAutopaySyncForTest(false)
+
+	var once sync.Once
+	paid := 0
+	billing.OnAutopayInvoiceReadForTest(func(id domain.ID) {
+		if string(id) != inv {
+			return
+		}
+		once.Do(func() {
+			// The payment's own after-commit work waits behind this sync in production; here it
+			// is stopped, as a crash would, so only the saved row can finish the work.
+			billing.StopAutopaySyncForTest(true)
+			defer billing.StopAutopaySyncForTest(false)
+			paid = r.f.admin.do("POST", "/api/v1/payments", map[string]any{"contact_id": r.contact, "matter_id": r.matter, "amount_cents": 25000,
+				"destination": "operating", "method": "check", "invoice_id": inv}).code
+		})
+	})
+	t.Cleanup(func() { billing.OnAutopayInvoiceReadForTest(nil) })
+	r.poll(t)
+	billing.OnAutopayInvoiceReadForTest(nil)
+	if paid != http.StatusCreated {
+		t.Fatalf("payment during the sync: %d", paid)
+	}
+	_, first, _, stale := r.charge(t, inv)
+	if stale != 75000 {
+		t.Fatalf("the sync scheduled %d", stale)
+	}
+
+	r.poll(t)
+	_, second, status, amount := r.charge(t, inv)
+	rec, _ := r.g.GetScheduled(context.Background(), second)
+	if second == first || status != "scheduled" || amount != 50000 || rec.AmountCents != 50000 || rec.Schedule.Start != due {
+		t.Fatalf("after the next read: charge %s %s %d, LawPay %+v", second, status, amount, rec)
+	}
+	if old, _ := r.g.GetScheduled(context.Background(), first); old.Status != adapters.RecurringCancelled {
+		t.Fatalf("the stale charge at LawPay: %s", old.Status)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync`) != 0 {
+		t.Fatal("finished work was left to do again")
+	}
+}
+
+// TestAutopayCancelKeepsItsWorkUntilReplaced: a write-off moves the invoice's charge and
+// LawPay never sees the cancel. The invoice's work stays saved while the cancel waits. The
+// next read confirms the cancel, then saving the replacement fails, as a crash there would;
+// the work is still saved, and the read after that schedules the new balance.
+func TestAutopayCancelKeepsItsWorkUntilReplaced(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	_, first, _, _ := r.charge(t, inv)
+
+	r.g.Script("cancel_network")
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/write-off", map[string]any{"amount_cents": 25000, "reason": "Synthetic courtesy credit"})
+	if r.lawPayCancels(inv, "waiting") != 1 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync WHERE invoice_id=$1`, inv) != 1 {
+		t.Errorf("after an unclear cancel: waiting cancels %d, saved work %d", r.lawPayCancels(inv, "waiting"),
+			r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync WHERE invoice_id=$1`, inv))
+	}
+
+	allow := r.refuseInserts(t, "invoice_autopay_module_calls", "NEW.operation = 'schedule_invoice'")
+	_ = r.f.app.Billing.PollAutopay(context.Background())
+	if rec, _ := r.g.GetScheduled(context.Background(), first); rec.Status != adapters.RecurringCancelled || r.lawPayCancels(inv, "answered") != 1 {
+		t.Fatalf("the retried cancel: %s", rec.Status)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled'`, inv) != 0 {
+		t.Fatal("a new charge was recorded while its call couldn't be saved")
+	}
+
+	allow()
+	r.poll(t)
+	_, second, status, amount := r.charge(t, inv)
+	rec, _ := r.g.GetScheduled(context.Background(), second)
+	if second == first || status != "scheduled" || amount != 50000 || rec.AmountCents != 50000 || rec.Schedule.Start != due {
+		t.Fatalf("after the read: %s %s %d %+v", second, status, amount, rec)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync`) != 0 {
+		t.Fatal("finished work was left to do again")
+	}
+}
+
+// TestAutopayTickFinishesWorkBeforeThePollInterval: the minute tick finishes saved autopay
+// work and sends a waiting cancel again on every tick, though LawPay's charges are read
+// only every payments.plan_poll_minutes.
+func TestAutopayTickFinishesWorkBeforeThePollInterval(t *testing.T) {
+	r := newAutopayRig(t)
+	ctx := context.Background()
+	paid, _ := r.invoice(t, r.matter, 25, 300_00)
+	_, sid, _, _ := r.charge(t, paid)
+	// The first tick reads, so the next read waits for the 60-minute interval.
+	if err := r.f.app.Billing.PollAutopayIfDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	r.g.Script("cancel_network")
+	r.payByHand(paid)
+	if r.lawPayCancels(paid, "waiting") != 1 {
+		t.Fatal("the unclear cancel wasn't kept")
+	}
+	billing.StopAutopaySyncForTest(true)
+	t.Cleanup(func() { billing.StopAutopaySyncForTest(false) })
+	sent, due := r.invoice(t, r.matter, 10, 300_00)
+	billing.StopAutopaySyncForTest(false)
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1`, sent) != 0 {
+		t.Fatal("the send was worked before the crash")
+	}
+
+	if err := r.f.app.Billing.PollAutopayIfDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := r.g.GetScheduled(ctx, sid); rec.Status != adapters.RecurringCancelled || r.lawPayCancels(paid, "waiting") != 0 {
+		t.Fatalf("the waiting cancel on the next tick: %s", rec.Status)
+	}
+	_, nsid, status, amount := r.charge(t, sent)
+	if rec, _ := r.g.GetScheduled(ctx, nsid); status != "scheduled" || amount != 30000 || rec.Schedule.Start != due {
+		t.Fatalf("the saved send on the next tick: %s %d %+v", status, amount, rec)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync`) != 0 {
+		t.Fatal("finished work was left to do again")
+	}
+}
+
+// TestAutopayLawPayCancelAnswerCommitsWithItsFlag: LawPay refuses a cancel, and saving the
+// charge's staff flag fails. The cancel's answer is saved only with the flag, so the
+// cancel stays waiting and the next read sends it again.
+func TestAutopayLawPayCancelAnswerCommitsWithItsFlag(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, _ := r.invoice(t, r.matter, 25, 300_00)
+	_, sid, _, _ := r.charge(t, inv)
+
+	allow := r.refuseUpdates(t, "invoice_autopay_charges", "NEW.attention = 'cancel_unknown'")
+	r.g.Script("invalid")
+	r.payByHand(inv)
+	if r.lawPayCancels(inv, "waiting") != 1 || r.lawPayCancels(inv, "answered") != 0 {
+		t.Fatalf("after a failed flag write: waiting cancels %d, answered %d", r.lawPayCancels(inv, "waiting"), r.lawPayCancels(inv, "answered"))
+	}
+	if _, _, status, _ := r.charge(t, inv); status != "scheduled" {
+		t.Fatalf("charge after a failed flag write: %s", status)
+	}
+
+	allow()
+	r.poll(t)
+	if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("the cancel sent again: %s", rec.Status)
+	}
+	if _, _, status, _ := r.charge(t, inv); status != "cancelled" || r.lawPayCancels(inv, "waiting") != 0 {
+		t.Fatalf("after the read: charge %s, waiting cancels %d", status, r.lawPayCancels(inv, "waiting"))
 	}
 }

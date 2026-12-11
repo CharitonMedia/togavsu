@@ -540,18 +540,25 @@ func (s *Service) cancelOnModuleCharge(ctx context.Context, c AutopayCharge, rea
 			return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), reason)
 		})
 	}
-	if err := s.answerCall(ctx, call.RequestID, code); err != nil {
-		return err
-	}
 	switch code {
 	case "already_charged":
+		if err := s.answerCall(ctx, call.RequestID, code); err != nil {
+			return err
+		}
 		return errAutopayAlreadyCharged
 	case "not_found", "outcome_unknown":
 		mark := attentionCancelNotFound
 		if code == "outcome_unknown" {
 			mark = attentionCancelUnknown
 		}
-		if err := s.setChargeAttention(ctx, c.ID, mark, "The payment module answered "+code+" to a cancel"); err != nil {
+		// The answer and the staff flag commit together, so a failed flag write leaves the
+		// cancel waiting to be sent again instead of a live charge with no flag.
+		if err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+			if err := s.answerCall(t.ctx, call.RequestID, code); err != nil {
+				return err
+			}
+			return s.setChargeAttentionIn(t, c.ID, mark, "The payment module answered "+code+" to a cancel")
+		}); err != nil {
 			return err
 		}
 		c.AttentionCode = mark
@@ -559,24 +566,27 @@ func (s *Service) cancelOnModuleCharge(ctx context.Context, c AutopayCharge, rea
 		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+": "+msg, "", "")
 		return &PaymentError{Message: msg, Code: "autopay_cancel_failed", HTTPStatus: http.StatusBadGateway}
 	}
+	if err := s.answerCall(ctx, call.RequestID, code); err != nil {
+		return err
+	}
 	err = planCallError(name, code, message)
 	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" could not be cancelled: "+err.Error(), "", "")
 	return err
 }
 
-func (s *Service) setChargeAttention(ctx context.Context, id domain.ID, code, why string) error {
-	return s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
-		row, err := s.chargeRow(t.ctx, id, true)
-		if err != nil || row == nil || row.Status != AutopayChargeScheduled || row.AttentionCode == code {
-			return err
-		}
-		before := *row
-		row.AttentionCode, row.UpdatedAt = code, s.now()
-		if err := s.updateCharge(t.ctx, *row); err != nil {
-			return err
-		}
-		return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), why)
-	})
+// setChargeAttentionIn flags a scheduled charge for staff to check, in t, so the flag
+// commits with the call answer that calls for it.
+func (s *Service) setChargeAttentionIn(t *txn, id domain.ID, code, why string) error {
+	row, err := s.chargeRow(t.ctx, id, true)
+	if err != nil || row == nil || row.Status != AutopayChargeScheduled || row.AttentionCode == code {
+		return err
+	}
+	before := *row
+	row.AttentionCode, row.UpdatedAt = code, s.now()
+	if err := s.updateCharge(t.ctx, *row); err != nil {
+		return err
+	}
+	return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), why)
 }
 
 // retryAutopayCalls finishes the autopay's schedule_invoice calls that got no answer.
@@ -622,8 +632,8 @@ func (s *Service) cancelWaiting(ctx context.Context, c AutopayCharge) (bool, err
 }
 
 // retryModuleCalls sends again every stored call that got no clear answer, to a module or
-// a LawPay schedule or cancel, with its own request_id. The minute tick runs it with the LawPay
-// poll.
+// a LawPay schedule or cancel, with its own request_id, through the invoice's sync. The
+// minute tick runs it on every tick, whatever payments.plan_poll_minutes says.
 func (s *Service) retryModuleCalls(ctx context.Context) error {
 	if !s.autopayOn() {
 		return nil
@@ -644,7 +654,9 @@ func (s *Service) retryModuleCalls(ctx context.Context) error {
 		if !s.callModuleReady(ctx, id) {
 			continue
 		}
-		if err := s.syncInvoice(ctx, id, false); err != nil && firstErr == nil {
+		// The work is saved first, so a cancel confirmed here and a crash before its
+		// replacement is scheduled leave the row for the next tick.
+		if err := s.syncSaved(ctx, id); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

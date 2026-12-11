@@ -929,3 +929,41 @@ func TestAutopayModuleAbandonCommitsWithItsHold(t *testing.T) {
 		t.Fatalf("the invoice was scheduled again while the first call's outcome was unknown: %+v", pp.ScheduledInvoices())
 	}
 }
+
+// TestAutopayModuleCancelAnswerCommitsWithItsFlag: the module answers outcome_unknown to a
+// stop's cancel, and saving the charge's staff flag fails. The answer is saved only with
+// the flag, so the cancel stays waiting and autopay stays on; the next stop sends it again
+// with its request_id, and its answer and flag are saved together.
+func TestAutopayModuleCancelAnswerCommitsWithItsFlag(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-flag")
+	invoice, _ := sendModuleInvoice(t, c, 10)
+
+	allow := c.RefuseUpdates("invoice_autopay_charges", "NEW.attention = 'cancel_unknown'")
+	pp.FailNext("cancel_scheduled", "outcome_unknown")
+	if stop := c.Client.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil); stop.Code < 400 {
+		t.Fatalf("stop with a failed flag write: %d %s", stop.Code, stop.Body)
+	}
+	waiting := `SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id = $1 AND operation = 'cancel_scheduled' AND status = 'waiting'`
+	answered := `SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id = $1 AND operation = 'cancel_scheduled' AND status = 'answered' AND outcome = 'outcome_unknown'`
+	if c.Count(waiting, invoice) != 1 || c.Count(answered, invoice) != 0 {
+		t.Fatalf("after a failed flag write: waiting %d, answered %d", c.Count(waiting, invoice), c.Count(answered, invoice))
+	}
+	if ch := autopayCharge(t, c, autopay, invoice); ch["status"] != "scheduled" || ch["attention_code"] != nil {
+		t.Fatalf("charge after a failed flag write: %v", ch)
+	}
+
+	allow()
+	if stop := c.Client.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil); stop.Code != http.StatusBadGateway || stop.JSON["code"] != "autopay_cancel_failed" {
+		t.Fatalf("second stop: %d %s", stop.Code, stop.Body)
+	}
+	if c.Count(waiting, invoice) != 0 || c.Count(answered, invoice) != 1 {
+		t.Fatalf("after the second stop: waiting %d, answered %d", c.Count(waiting, invoice), c.Count(answered, invoice))
+	}
+	if ch := autopayCharge(t, c, autopay, invoice); ch["status"] != "scheduled" || ch["attention_code"] != "cancel_unknown" {
+		t.Fatalf("charge after the second stop: %v", ch)
+	}
+	if got := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopay, nil); got.JSON["status"] != "active" {
+		t.Fatalf("autopay after an unclear cancel: %s", got.Body)
+	}
+}

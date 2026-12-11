@@ -227,9 +227,11 @@ func sentInvoices(t *txn) map[domain.ID]bool {
 
 // queueAutopaySync saves, in the billing write's own transaction, an invoice_autopay_sync
 // row for each invoice t changed that autopay may need to act on: one with a scheduled
-// charge or a call that got no answer, or one t sent on a matter with an active autopay.
-// afterCommit works the rows after the commit and the minute tick finishes any a crash
-// left, so the change and the work it calls for commit together.
+// charge or a call that got no answer, one that already has a row (a sync may be working
+// it now), or one t sent on a matter with an active autopay. An existing row gets a new
+// seq, so a sync that read the invoice before this write commits keeps the row and the
+// invoice is compared again. afterCommit works the rows after the commit and the minute
+// tick finishes any a crash left, so the change and the work it calls for commit together.
 func (s *Service) queueAutopaySync(t *txn) error {
 	if !s.autopayOn() || inAutopay(t.ctx) || len(t.mirror) == 0 {
 		return nil
@@ -241,6 +243,7 @@ func (s *Service) queueAutopaySync(t *txn) error {
 SELECT $1, $2 OR EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND status = 'scheduled'), 1, $4, $4
 WHERE EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND status = 'scheduled')
  OR EXISTS (SELECT 1 FROM invoice_autopay_module_calls WHERE invoice_id = $1 AND status = 'waiting')
+ OR EXISTS (SELECT 1 FROM invoice_autopay_sync WHERE invoice_id = $1)
  OR ($2 AND EXISTS (SELECT 1 FROM invoice_autopay WHERE matter_id = $3 AND status = 'active'))
 ON CONFLICT (invoice_id) DO UPDATE SET sent = invoice_autopay_sync.sent OR EXCLUDED.sent, seq = invoice_autopay_sync.seq + 1, updated_at = EXCLUDED.updated_at`,
 			string(id), sent[id], string(inv.MatterID), now); err != nil {
@@ -276,10 +279,29 @@ var autopaySyncStopped atomic.Bool
 // left.
 func StopAutopaySyncForTest(stop bool) { autopaySyncStopped.Store(stop) }
 
+// autopayInvoiceRead runs right after a sync reads the invoice and before it saves any
+// call, so a test can commit a billing write at that point. Tests set it with
+// OnAutopayInvoiceReadForTest.
+var autopayInvoiceRead atomic.Pointer[func(domain.ID)]
+
+// OnAutopayInvoiceReadForTest sets (or, with nil, clears) a func that each invoice sync
+// runs after it reads the invoice and before it saves a schedule or cancel call.
+func OnAutopayInvoiceReadForTest(f func(invoice domain.ID)) {
+	if f == nil {
+		autopayInvoiceRead.Store(nil)
+		return
+	}
+	autopayInvoiceRead.Store(&f)
+}
+
 // runAutopaySync works the invoice's invoice_autopay_sync row, if any, and deletes it once
 // the invoice is settled: the sync finished, the processor gave a clear answer that was
-// recorded, or a call that got no answer is stored for the minute tick to send again. A
-// row left by any other failure is tried again by the minute tick. Callers hold autopayMu.
+// recorded, or a schedule call that got no answer is stored for the minute tick to send
+// again. A cancel that got no answer keeps the row: the charge it cancels may still need
+// its replacement, so the row stays until the cancel is confirmed and the replacement is
+// scheduled. A row left by any other failure is tried again by the minute tick, and a
+// write that commits while the sync runs gives the row a new seq, so it stays for the
+// next sync. Callers hold autopayMu.
 func (s *Service) runAutopaySync(ctx context.Context, id domain.ID) error {
 	var sent bool
 	var seq int64
@@ -300,6 +322,10 @@ func (s *Service) runAutopaySync(ctx context.Context, id domain.ID) error {
 			}
 		}
 	}
+	cancel, cerr := s.waitingCall(ctx, `operation = 'cancel_scheduled' AND invoice_id = $1`, id)
+	if cerr != nil || cancel != nil {
+		return errors.Join(err, cerr)
+	}
 	if _, derr := s.apConn(ctx).ExecContext(ctx, `DELETE FROM invoice_autopay_sync WHERE invoice_id = $1 AND seq = $2`, id, seq); derr != nil && err == nil {
 		err = derr
 	}
@@ -307,7 +333,8 @@ func (s *Service) runAutopaySync(ctx context.Context, id domain.ID) error {
 }
 
 // finishAutopaySyncs works every invoice_autopay_sync row a crash or a failure left. The
-// minute tick runs it before sending calls again.
+// minute tick runs it before sending calls again. A row whose invoice has a call waiting
+// for a module that can't be reached now stays for a later tick.
 func (s *Service) finishAutopaySyncs(ctx context.Context) error {
 	if !s.autopayOn() {
 		return nil
@@ -325,6 +352,9 @@ func (s *Service) finishAutopaySyncs(ctx context.Context) error {
 	defer s.autopayMu.Unlock()
 	var first error
 	for _, id := range ids {
+		if !s.callModuleReady(ctx, id) {
+			continue
+		}
 		if err := s.runAutopaySync(ctx, id); err != nil {
 			log.Printf("autopay: invoice %s: %v", id, err)
 			if first == nil {
@@ -336,7 +366,9 @@ func (s *Service) finishAutopaySyncs(ctx context.Context) error {
 }
 
 // syncMatter re-checks every invoice on matter that has a scheduled charge, or a module
-// call that got no answer, so the charges follow a new autopay source.
+// call that got no answer, so the charges follow a new autopay source. Each invoice's
+// work is saved as an invoice_autopay_sync row first, so a cancel confirmed before a
+// crash still gets its replacement from the minute tick.
 func (s *Service) syncMatter(ctx context.Context, matter domain.ID) {
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	s.autopayMu.Lock()
@@ -356,10 +388,21 @@ func (s *Service) syncMatter(ctx context.Context, matter domain.ID) {
 		return
 	}
 	for _, id := range ids {
-		if err := s.syncInvoice(ctx, id, false); err != nil {
+		if err := s.syncSaved(ctx, id); err != nil {
 			log.Printf("autopay: invoice %s: %v", id, err)
 		}
 	}
+}
+
+// syncSaved saves an invoice_autopay_sync row for the invoice, unless one is there, then
+// works it, so the work stays saved until the invoice is settled. Callers hold autopayMu.
+func (s *Service) syncSaved(ctx context.Context, id domain.ID) error {
+	if _, err := s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay_sync (invoice_id, sent, seq, created_at, updated_at)
+SELECT $1, EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND status = 'scheduled'), 1, $2, $2
+ON CONFLICT (invoice_id) DO NOTHING`, string(id), s.now()); err != nil {
+		return err
+	}
+	return s.runAutopaySync(ctx, id)
 }
 
 // syncInvoice compares what the processor should hold for the invoice with the charge it
@@ -413,6 +456,9 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 	inv, err := s.invoice(ctx, id)
 	if err != nil {
 		return err
+	}
+	if f := autopayInvoiceRead.Load(); f != nil {
+		(*f)(id)
 	}
 	var ap *InvoiceAutopay
 	if inv.Open() {
@@ -640,11 +686,15 @@ func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, rea
 	if refused {
 		outcome = "refused:" + lp.Code
 	}
-	if err := s.answerCall(ctx, call.RequestID, outcome); err != nil {
-		return err
-	}
-	if err := s.setChargeAttention(ctx, c.ID, attentionCancelUnknown, "LawPay didn't confirm a cancel"); err != nil {
-		return err
+	// The answer and the staff flag commit together, so a failed flag write leaves the
+	// cancel waiting to be sent again instead of a live charge with no flag.
+	if werr := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		if err := s.answerCall(t.ctx, call.RequestID, outcome); err != nil {
+			return err
+		}
+		return s.setChargeAttentionIn(t, c.ID, attentionCancelUnknown, "LawPay didn't confirm a cancel")
+	}); werr != nil {
+		return werr
 	}
 	c.AttentionCode = attentionCancelUnknown
 	msg := s.chargeAttention(ctx, c)
@@ -660,9 +710,11 @@ func autopayKeyFor(parts ...string) string {
 
 // PollAutopayIfDue reads the LawPay charges whose date has come (or comes tomorrow, in
 // case LawPay's day starts before the firm's) from LawPay, paced by
-// payments.plan_poll_minutes (PRD 5.6), and sends again any schedule call to LawPay or
-// call to a payment module that got no clear answer, with its same request_id. The core's minute tick calls it. Until
-// payments.plan_poll_minutes is in the registry, each tick reads.
+// payments.plan_poll_minutes (PRD 5.6). On every call, whatever that pace, it finishes the
+// autopay work billing writes left, sends again any schedule or cancel call to LawPay or
+// call to a payment module that got no clear answer, with its same request_id, and
+// applies paid charges still waiting to be applied. The core's minute tick calls it.
+// Until payments.plan_poll_minutes is in the registry, each tick reads.
 func (s *Service) PollAutopayIfDue(ctx context.Context) error {
 	if !s.autopayOn() {
 		return nil
@@ -674,11 +726,11 @@ func (s *Service) PollAutopayIfDue(ctx context.Context) error {
 		s.autopayPolled = s.now()
 	}
 	s.autopayPollMu.Unlock()
-	if !due {
-		return nil
+	var err error
+	if due {
+		by := addDays(s.today(ctx), autopayOne)
+		err = s.pollCharges(ctx, func(c AutopayCharge) bool { return c.ScheduledFor <= by })
 	}
-	by := addDays(s.today(ctx), autopayOne)
-	err := s.pollCharges(ctx, func(c AutopayCharge) bool { return c.ScheduledFor <= by })
 	if serr := s.finishAutopaySyncs(ctx); err == nil {
 		err = serr
 	}
