@@ -423,9 +423,10 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery, sweepEve
 	})
 	// Calendar sync pulls every calendar.sync_poll_minutes (batch 3 PRD 6.2).
 	spawn(&wg, func() { d.CalSync.Run(ctx, log.Printf) })
-	// Backup copies kept for an older supervisor are cleared every hour.
+	// Unfinished backup uploads and copies kept for an older supervisor are
+	// cleared every hour.
 	if a.backups != nil {
-		spawn(&wg, func() { tick(ctx, sweepEvery, func() { a.backups.sweepLegacyCopies(ctx) }) })
+		spawn(&wg, func() { tick(ctx, sweepEvery, func() { a.backups.sweepHourly(ctx) }) })
 	}
 	wg.Wait()
 }

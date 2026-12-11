@@ -137,6 +137,21 @@ func TestBackupFilesMoveOverMCPInParts(t *testing.T) {
 		"headers": map[string]any{"Range": fmt.Sprintf("bytes=%d-", len(held))}})); !isErr || out["status"] != float64(http.StatusRequestedRangeNotSatisfiable) || out["code"] != "range_not_satisfiable" {
 		t.Fatalf("range past the end: %v", out)
 	}
+	// REST passes the supervisor's size along with a range past the end.
+	pastEnd, err := http.NewRequest(http.MethodGet, bot.base+"/api/v1/backups/"+heldID+"/download", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pastEnd.Header.Set("Authorization", "Bearer "+bot.bearer)
+	pastEnd.Header.Set("Range", fmt.Sprintf("bytes=%d-", len(held)))
+	if res, err := bot.http.Do(pastEnd); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusRequestedRangeNotSatisfiable || res.Header.Get("Content-Range") != fmt.Sprintf("bytes */%d", len(held)) {
+			t.Fatalf("REST range past the end: %d, Content-Range %q", res.StatusCode, res.Header.Get("Content-Range"))
+		}
+	}
 	if isErr, out := mcpResult(t, mcpCall(bot, "downloadBackup", map[string]any{"path": map[string]any{"backup_id": heldID},
 		"headers": map[string]any{"Range": "bytes=0-1,4-5"}})); !isErr || out["status"] != float64(http.StatusBadRequest) {
 		t.Fatalf("two ranges: %v", out)
@@ -972,6 +987,36 @@ func TestBackupUploadAuditsAPartSavedBeforeACrash(t *testing.T) {
 	for _, value := range []string{"bytes 0 to 2 of 9", "bytes 3 to 5 of 9", "bytes 6 to 8 of 9"} {
 		if n := count(value); n != 1 {
 			t.Fatalf("%q has %d rows", value, n)
+		}
+	}
+}
+
+// TestBackupUploadSweptHourly clears an unfinished upload on the hourly
+// sweep, with no new upload to start the cleanup.
+func TestBackupUploadSweptHourly(t *testing.T) {
+	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
+	supSrv := httptest.NewServer(sup.handler(t))
+	defer supSrv.Close()
+	app, _, _, bot := backupBot(t, supSrv.URL)
+	first := sendBackupPart(bot, "", "bytes 0-2/6", "abc")
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first part: %d %s", first.Code, first.Body)
+	}
+	base := filepath.Join(app.backups.uploads, str(t, first.JSON, "upload_token"))
+	app.backups.sweepHourly(context.Background())
+	if _, err := os.Stat(base + ".part"); err != nil {
+		t.Fatalf("a fresh upload was swept: %v", err)
+	}
+	old := time.Now().Add(-25 * time.Hour)
+	for _, name := range []string{base + ".part", base + ".part.json"} {
+		if err := os.Chtimes(name, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app.backups.sweepHourly(context.Background())
+	for _, name := range []string{base + ".part", base + ".part.json"} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Fatalf("%s outlived the hourly sweep: %v", filepath.Base(name), err)
 		}
 	}
 }

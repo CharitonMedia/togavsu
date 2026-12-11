@@ -149,6 +149,9 @@ type supError struct {
 	Status  int
 	Code    string `json:"error"`
 	Message string `json:"message"`
+	// ContentRange is the supervisor's Content-Range on a 416, which
+	// carries the archive's size.
+	ContentRange string `json:"-"`
 }
 
 func (e *supError) Error() string {
@@ -196,7 +199,7 @@ func (b *backups) send(ctx context.Context, method, path, ctype string, body io.
 	}
 	if res.StatusCode >= http.StatusMultipleChoices {
 		defer res.Body.Close()
-		e := &supError{Status: res.StatusCode}
+		e := &supError{Status: res.StatusCode, ContentRange: res.Header.Get("Content-Range")}
 		_ = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(e)
 		return nil, e
 	}
@@ -504,7 +507,14 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 	res, err := b.send(r.Context(), http.MethodGet, "/v1/backups/"+id+"/archive", "", nil, hdr)
 	var se *supError
 	if errors.As(err, &se) && se.Status == http.StatusRequestedRangeNotSatisfiable {
-		problem(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", se.Message)
+		if se.ContentRange != "" {
+			w.Header().Set("Content-Range", se.ContentRange)
+		}
+		message := se.Message
+		if message == "" {
+			message = "the range starts past the end of the archive"
+		}
+		problem(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", message)
 		return
 	}
 	if err != nil {

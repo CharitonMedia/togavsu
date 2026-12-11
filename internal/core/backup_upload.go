@@ -290,8 +290,15 @@ type plannedAuditKey struct{}
 // uses. A request that won't publish records nothing: a stored answer replays, or
 // the upload is gone or already published.
 func (b *backups) recordUploadIntent(ctx context.Context, p domain.Principal, chunk uploadChunk, key string, fingerprint []byte) (string, error) {
-	if _, stored, err := b.app.idemStored(ctx, p, "createBackupUpload", key, fingerprint); err != nil || stored {
-		return "", nil // the transaction replays the answer or refuses the key
+	_, stored, err := b.app.idemStored(ctx, p, "createBackupUpload", key, fingerprint)
+	var api *domain.APIError
+	switch {
+	case errors.As(err, &api):
+		return "", nil // the transaction refuses the key the same way
+	case err != nil:
+		return "", err // publishing waits until the intent can be saved
+	case stored:
+		return "", nil // the transaction replays the answer
 	}
 	var id string
 	if chunk.Token != "" {
@@ -672,6 +679,13 @@ func (b *backups) uploadReady(ctx context.Context, base string) (bool, error) {
 
 // sweepChunks leaves busy uploads alone. The offset and age are read under the
 // same database lock the writer takes, even when two cores share the folder.
+// sweepHourly clears unfinished uploads and kept copies past their time,
+// even when no new upload starts.
+func (b *backups) sweepHourly(ctx context.Context) {
+	b.sweepChunks(ctx)
+	b.sweepLegacyCopies(ctx)
+}
+
 func (b *backups) sweepChunks(ctx context.Context) {
 	hours, err := b.app.intSetting(ctx, "backups.unfinished_upload_hours")
 	if err != nil {
