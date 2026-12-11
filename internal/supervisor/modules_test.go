@@ -27,8 +27,12 @@ type fakeEngine struct {
 	order      []string
 	failPut    bool
 	failLogs   bool
-	next       int
-	volumes    map[string]map[string]string
+	// failStep makes a module data helper running this step of the swap script
+	// exit 1; steps records each step a helper ran.
+	failStep string
+	steps    []string
+	next     int
+	volumes  map[string]map[string]string
 }
 
 type fakeContainer struct {
@@ -79,7 +83,7 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		name := r.URL.Query().Get("name")
 		for _, c := range e.containers {
-			if c.name == name {
+			if name != "" && c.name == name {
 				http.Error(w, "name in use", http.StatusConflict)
 				return
 			}
@@ -149,6 +153,14 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			vols = append(vols, map[string]any{"Name": name, "Labels": labels})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"Volumes": vols})
+	case r.Method == http.MethodGet && strings.HasPrefix(p, "/volumes/"):
+		name := strings.TrimPrefix(p, "/volumes/")
+		labels, ok := e.volumes[name]
+		if !ok {
+			http.Error(w, "no such volume", http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Labels": labels})
 	case r.Method == http.MethodDelete && strings.HasPrefix(p, "/volumes/"):
 		name := strings.TrimPrefix(p, "/volumes/")
 		if _, ok := e.volumes[name]; !ok {
@@ -187,6 +199,9 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			delete(e.containers, id)
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPut && action == "archive":
+			if c.labels["togavsu.role"] == "module-data-helper" {
+				e.steps = append(e.steps, "put:"+r.URL.Query().Get("path"))
+			}
 			if e.failPut {
 				http.Error(w, "read-only", http.StatusInternalServerError)
 				return
@@ -237,6 +252,14 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && action == "wait":
 			c.state = "exited"
+			if ep, ok := c.body["Entrypoint"].([]any); ok && len(ep) == 5 {
+				step, _ := ep[4].(string)
+				e.steps = append(e.steps, step)
+				if step == e.failStep {
+					_, _ = w.Write([]byte(`{"StatusCode":1}`))
+					return
+				}
+			}
 			_, _ = w.Write([]byte(`{"StatusCode":0}`))
 		case r.Method == http.MethodPost && action == "start" && c.failStart:
 			http.Error(w, "cannot start", http.StatusInternalServerError)
@@ -248,7 +271,7 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.state = "running"
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && action == "stop":
-			if c.state != "running" {
+			if c.state != "running" && c.state != "restarting" {
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
@@ -637,8 +660,11 @@ func TestRecoverModuleDataUndoesAnInterruptedCopy(t *testing.T) {
 		files: map[string]*tar.Header{}, data: map[string]string{}, state: "exited", networks: map[string]any{"other_modules": map[string]any{}}}
 	engine.containers["op"] = &fakeContainer{id: "op", labels: map[string]string{"togavsu.module": "intake"},
 		files: map[string]*tar.Header{}, data: map[string]string{}, state: "paused", networks: map[string]any{"other_modules": map[string]any{}}}
-	if err := rt.RecoverModuleData(context.Background()); err != nil {
+	if err := rt.RecoverModuleData(context.Background(), false); err != nil {
 		t.Fatal(err)
+	}
+	if got := strings.Join(engine.steps, ","); got != "settle" {
+		t.Fatalf("steps %s; the volume a restore was writing is settled first", got)
 	}
 	if c.state != "running" || engine.containers["m2"].state != "running" {
 		t.Fatalf("stopped %s, paused %s", c.state, engine.containers["m2"].state)
@@ -672,7 +698,7 @@ func TestHoldModulesStopsUntilRelease(t *testing.T) {
 	if marker == nil || marker.labels[helperRestart] != "m1" || marker.labels[helperVolume] != "togavsu_mod_matter-clock_data" {
 		t.Fatalf("no crash marker naming the held module: %+v", marker)
 	}
-	if err := release(context.Background()); err != nil {
+	if err := release(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if c.state != "running" {
@@ -680,5 +706,235 @@ func TestHoldModulesStopsUntilRelease(t *testing.T) {
 	}
 	if _, ok := engine.containers[marker.id]; ok {
 		t.Fatal("marker left behind")
+	}
+}
+
+// A write that fails partway leaves the module's files as they were: the copy goes
+// to a stage first, which is discarded, and the module starts again.
+func TestModuleImportKeepsTheFilesWhenTheWriteFails(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	engine.failPut = true
+	err := rt.ImportModuleVolume(context.Background(), "matter-clock", bytes.NewReader(nil))
+	if err == nil || !strings.Contains(err.Error(), "write module matter-clock volume") {
+		t.Fatalf("import %v", err)
+	}
+	if got := strings.Join(engine.steps, ","); got != "prepare,put:"+moduleStage+",discard" {
+		t.Fatalf("steps %s; the live files must not be touched", got)
+	}
+	if c.state != "running" {
+		t.Fatalf("module %s; its files are untouched, so it runs again", c.state)
+	}
+	for id, h := range engine.containers {
+		if h.labels["togavsu.role"] == "module-data-helper" {
+			t.Fatalf("helper %s left behind", id)
+		}
+	}
+}
+
+// A swap that fails leaves the files uncertain, so the module stays stopped.
+func TestModuleImportLeavesAModuleStoppedWhenTheSwapFails(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	engine.failStep = "swap"
+	err := rt.ImportModuleVolume(context.Background(), "matter-clock", bytes.NewReader(nil))
+	if err == nil || !strings.Contains(err.Error(), "swap in module matter-clock files") {
+		t.Fatalf("import %v", err)
+	}
+	if c.state == "running" {
+		t.Fatal("module started on files a failed swap left uncertain")
+	}
+}
+
+// A good import writes the copy to the stage and then swaps it in.
+func TestModuleImportStagesTheCopyBeforeTheSwap(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	if err := rt.ImportModuleVolume(context.Background(), "matter-clock", bytes.NewReader(dataTar(t, map[string]string{"togavsu-data/a": "a"}))); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(engine.steps, ","); got != "prepare,put:"+moduleStage+",swap" {
+		t.Fatalf("steps %s", got)
+	}
+	if c.state != "running" {
+		t.Fatalf("module %s", c.state)
+	}
+}
+
+// A hold's release leaves the modules it is told to keep down stopped behind a held
+// marker: the next supervisor start doesn't run them, and the next restore's hold
+// takes them in and starts them once their files are back.
+func TestHoldModulesKeepsTheNamedModulesStopped(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	release, err := rt.HoldModules(context.Background(), []string{"matter-clock"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := release(context.Background(), map[string]bool{"matter-clock": true}); err != nil {
+		t.Fatal(err)
+	}
+	if c.state == "running" {
+		t.Fatal("a module kept down was started")
+	}
+	held := helpersOf(engine)
+	if len(held) != 1 || held[0].labels[helperHeld] != "m1" || held[0].labels[helperRestart] != "" {
+		t.Fatalf("markers %+v", held)
+	}
+	if err := rt.RecoverModuleData(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if c.state == "running" || len(helpersOf(engine)) != 1 {
+		t.Fatal("recovery started a module the restore kept down")
+	}
+	again, err := rt.HoldModules(context.Background(), []string{"matter-clock"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if c.state != "running" {
+		t.Fatalf("module %s after a restore put its files back", c.state)
+	}
+	if left := helpersOf(engine); len(left) != 0 {
+		t.Fatalf("markers left behind: %+v", left)
+	}
+}
+
+func helpersOf(engine *fakeEngine) []*fakeContainer {
+	var out []*fakeContainer
+	for _, h := range engine.containers {
+		if h.labels["togavsu.role"] == "module-data-helper" {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func restartMarker(id, module, ids string) *fakeContainer {
+	return &fakeContainer{id: id, labels: map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": module,
+		helperVolume: "togavsu_mod_" + module + "_data", helperRestart: ids},
+		files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: map[string]any{}}
+}
+
+// A restore the journal can't settle, or one whose files didn't go back, leaves the
+// modules it stopped stopped, behind a held marker.
+func TestRecoverModuleDataKeepsModulesDownWhileTheRestoreIsUnsettled(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	c.state = "exited"
+	engine.containers["h1"] = restartMarker("h1", "matter-clock", "m1")
+	if err := rt.RecoverModuleData(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if c.state == "running" {
+		t.Fatal("module started against a database the restore left unsettled")
+	}
+	left := helpersOf(engine)
+	if len(left) != 1 || left[0].labels[helperHeld] != "m1" {
+		t.Fatalf("markers %+v", left)
+	}
+}
+
+// A volume whose half-done swap can't be undone keeps its module stopped and the
+// restart marker in place for the next start.
+func TestRecoverModuleDataKeepsAModuleStoppedWhenItsFilesCantBeSettled(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	c.state = "exited"
+	engine.failStep = "settle"
+	engine.containers["h1"] = restartMarker("h1", "matter-clock", "m1")
+	if err := rt.RecoverModuleData(context.Background(), false); err == nil {
+		t.Fatal("unsettled files not reported")
+	}
+	if c.state == "running" {
+		t.Fatal("module started on files a half-done swap left")
+	}
+	if _, ok := engine.containers["h1"]; !ok {
+		t.Fatal("restart marker removed")
+	}
+}
+
+// A module that won't start keeps its restart marker, so the next start tries again.
+func TestRecoverModuleDataKeepsTheRestartIntentWhenAStartFails(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	c.state = "exited"
+	c.failStart = true
+	engine.containers["h1"] = restartMarker("h1", "matter-clock", "m1")
+	if err := rt.RecoverModuleData(context.Background(), false); err == nil {
+		t.Fatal("failed start not reported")
+	}
+	if _, ok := engine.containers["h1"]; !ok {
+		t.Fatal("restart marker removed after a failed start")
+	}
+}
+
+// Docker can't pause a container it is restarting, so a backup stops it for the
+// copy and starts it with the thaw.
+func TestFreezeModulesStopsARestartingModule(t *testing.T) {
+	rt, _, c := moduleEngine(t)
+	c.state = "restarting"
+	thaw, err := rt.FreezeModules(context.Background(), []string{"matter-clock"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.state != "exited" {
+		t.Fatalf("state %s during the copy", c.state)
+	}
+	thaw()
+	if c.state != "running" {
+		t.Fatalf("state %s after the thaw", c.state)
+	}
+}
+
+// A copy of a volume that is gone fails instead of binding a new, empty one.
+func TestExportModuleVolumeRefusesAMissingVolume(t *testing.T) {
+	rt, engine, _ := moduleEngine(t)
+	err := rt.ExportModuleVolume(context.Background(), ModuleVolume{Module: "matter-clock", Volume: "togavsu_mod_matter-clock_data"}, io.Discard)
+	if err == nil {
+		t.Fatal("copied a volume that isn't there")
+	}
+	if len(engine.volumes) != 0 || len(helpersOf(engine)) != 0 {
+		t.Fatalf("volumes %v", engine.volumes)
+	}
+}
+
+// Installs, removals, starts and stops are refused while a backup or restore shares
+// the module lifecycle lock.
+func TestModuleChangesWaitForABackupOrRestore(t *testing.T) {
+	rt, _, _ := moduleEngine(t)
+	done := rt.ShareModules()
+	again := rt.ShareModules() // a safety backup inside a restore
+	if _, ok := rt.TryChangeModules(); ok {
+		t.Fatal("module change allowed during a backup")
+	}
+	again()
+	done()
+	change, ok := rt.TryChangeModules()
+	if !ok {
+		t.Fatal("module change refused after the backup")
+	}
+	change()
+}
+
+// The module routes refuse as busy while a backup or restore works on module
+// volumes, and work again once it is done.
+func TestModuleRoutesAreBusyDuringABackup(t *testing.T) {
+	engine := newFakeEngine()
+	docker := httptest.NewServer(engine)
+	t.Cleanup(docker.Close)
+	rt := &DockerRuntime{Client: docker.Client(), BaseURL: docker.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
+	srv := httptest.NewServer(NewMux("local-token", &Operations{Runtime: rt}, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	t.Cleanup(srv.Close)
+	done := rt.ShareModules()
+	for _, r := range []struct{ method, path, body string }{
+		{http.MethodPut, "/v1/modules/matter-clock", clockDeployment("synthetic-token")},
+		{http.MethodDelete, "/v1/modules/matter-clock", ""},
+		{http.MethodDelete, "/v1/modules/matter-clock/data", ""},
+		{http.MethodPost, "/v1/modules/matter-clock/start", ""},
+		{http.MethodPost, "/v1/modules/matter-clock/stop", ""},
+	} {
+		if res, raw := authJSON(t, srv.URL, r.method, r.path, r.body); res.StatusCode != http.StatusConflict {
+			t.Fatalf("%s %s during a backup: %d %s", r.method, r.path, res.StatusCode, raw)
+		}
+	}
+	done()
+	if res, raw := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock", ""); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete after the backup %d %s", res.StatusCode, raw)
 	}
 }

@@ -82,6 +82,21 @@ func (h *handlers) listUpdates(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"updates": events})
 }
 
+// changeModules takes the module lifecycle lock for one install, removal, start
+// or stop, refusing as busy while a backup or restore works on module volumes.
+func (h *handlers) changeModules(w http.ResponseWriter) (func(), bool) {
+	c, ok := h.ops.Runtime.(interface{ TryChangeModules() (func(), bool) })
+	if !ok {
+		return func() {}, true
+	}
+	done, ok := c.TryChangeModules()
+	if !ok {
+		writeErr(w, ErrBusy)
+		return nil, false
+	}
+	return done, true
+}
+
 func (h *handlers) module(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
@@ -89,6 +104,11 @@ func (h *handlers) module(action string) http.HandlerFunc {
 			writeErr(w, ErrNotFound)
 			return
 		}
+		done, ok := h.changeModules(w)
+		if !ok {
+			return
+		}
+		defer done()
 		var err error
 		if action == "start" {
 			err = h.ops.Runtime.StartModule(r.Context(), name)
@@ -126,6 +146,11 @@ func (h *handlers) putModule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	done, ok := h.changeModules(w)
+	if !ok {
+		return
+	}
+	defer done()
 	if err := rt.DeployModule(r.Context(), dep); err != nil {
 		writeErr(w, err)
 		return
@@ -139,6 +164,11 @@ func (h *handlers) deleteModule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, ErrNotFound)
 		return
 	}
+	done, ok := h.changeModules(w)
+	if !ok {
+		return
+	}
+	defer done()
 	if err := rt.RemoveModule(r.Context(), r.PathValue("name")); err != nil {
 		writeErr(w, err)
 		return
@@ -154,6 +184,11 @@ func (h *handlers) deleteModuleData(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, ErrNotFound)
 		return
 	}
+	done, ok := h.changeModules(w)
+	if !ok {
+		return
+	}
+	defer done()
 	if err := md.RemoveModuleVolume(r.Context(), r.PathValue("name")); err != nil {
 		writeErr(w, err)
 		return

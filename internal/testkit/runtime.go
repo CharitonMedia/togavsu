@@ -36,6 +36,9 @@ type Module struct {
 type Runtime struct {
 	// Default builds the server of a module with no handler of its own.
 	Default func(Module) http.Handler
+	// StopFail, when set, is the error of Stop and Remove, which then leave the
+	// module running. Set it only while no module call is running.
+	StopFail error
 
 	coreURL func() string
 	dsn     string
@@ -123,6 +126,9 @@ func (f *Runtime) Deploy(_ context.Context, d modules.Deployment) error {
 func (f *Runtime) Stop(_ context.Context, module string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.StopFail != nil {
+		return f.StopFail
+	}
 	f.stopped = append(f.stopped, module)
 	if s := f.servers[module]; s != nil {
 		s.Close()
@@ -234,6 +240,9 @@ type Backups struct {
 	Fail error
 	// During runs inside Create, before the archive is recorded.
 	During func()
+	// ModuleData, when set, names the modules whose data volumes each new archive
+	// holds a copy of.
+	ModuleData []string
 
 	mu   sync.Mutex
 	made []modules.Backup
@@ -267,7 +276,8 @@ func (b *Backups) Create(_ context.Context, _ string) (modules.Backup, error) {
 	if err != nil {
 		return modules.Backup{}, err
 	}
-	bk := modules.Backup{ID: string(id), CreatedAt: time.Now().UTC(), SHA256: "synthetic-sha", Bytes: int64(one)}
+	bk := modules.Backup{ID: string(id), CreatedAt: time.Now().UTC(), SHA256: "synthetic-sha", Bytes: int64(one),
+		ModuleData: append([]string(nil), b.ModuleData...)}
 	b.made = append(b.made, bk)
 	return bk, nil
 }

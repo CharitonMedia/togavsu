@@ -255,6 +255,10 @@ func TestSupervisorClient(t *testing.T) {
 			return
 		}
 		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.URL.Path == "/v1/modules/gone/stop" {
+			http.Error(w, "no such module container", http.StatusNotFound)
+			return
+		}
 		if r.URL.Path == "/v1/backups" {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"id":"b1","sha256":"abc","bytes":10,"created_at":"2026-11-11T00:00:00Z"}`)
@@ -278,11 +282,15 @@ func TestSupervisorClient(t *testing.T) {
 	if err := s.Stop(ctx, "matter-clock"); err != nil {
 		t.Fatal(err)
 	}
+	// A module with no container is already stopped.
+	if err := s.Stop(ctx, "gone"); err != nil {
+		t.Fatalf("stop with no container: %v", err)
+	}
 	b, err := s.Create(ctx, "before deleting module data")
 	if err != nil || b.ID != "b1" || b.SHA256 != "abc" {
 		t.Fatalf("backup: %+v %v", b, err)
 	}
-	want := "PUT /v1/modules/matter-clock,POST /v1/modules/matter-clock/start,POST /v1/modules/matter-clock/stop,POST /v1/backups"
+	want := "PUT /v1/modules/matter-clock,POST /v1/modules/matter-clock/start,POST /v1/modules/matter-clock/stop,POST /v1/modules/gone/stop,POST /v1/backups"
 	if got := strings.Join(calls, ","); got != want {
 		t.Fatalf("calls %s", got)
 	}

@@ -54,6 +54,9 @@ type BackupMeta struct {
 	// Source is empty for an archive this installation wrote. An archive
 	// brought in for a restore is "upload" or "destination:<id>".
 	Source string `json:"source,omitempty"`
+	// ModuleData names each module whose data volume the archive holds a copy of,
+	// so the core can tell whether a backup covers a module's files.
+	ModuleData []string `json:"module_data,omitempty"`
 }
 
 // Store writes encrypted backups under Dir.
@@ -180,10 +183,15 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	}
 	// Each module with a data volume is held still from before the dump's snapshot
 	// until its volume is copied, so the archive's module files match its module rows.
+	// Module installs, removals, starts and stops wait out the same span, so the
+	// volumes listed are the ones installed when the snapshot is taken.
 	var vols []ModuleVolume
+	var versions map[string]string
 	thaw := func() {}
 	defer func() { thaw() }()
 	if s.ModuleData != nil {
+		unshare := s.ModuleData.ShareModules()
+		thaw = unshare
 		vols, err = s.ModuleData.ListModuleVolumes(ctx)
 		if err != nil {
 			return BackupMeta{}, fmt.Errorf("module data: %w", err)
@@ -192,9 +200,22 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 		for _, v := range vols {
 			mods = append(mods, v.Module)
 		}
-		thaw, err = s.ModuleData.FreezeModules(ctx, mods)
+		// Each module's version goes in the manifest, so a restore can keep a module
+		// stopped whose installed version isn't the one these files came from.
+		versions, err = s.ModuleData.ModuleVersions(ctx, mods)
 		if err != nil {
 			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+		unfreeze, err := s.ModuleData.FreezeModules(ctx, mods)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+		var once sync.Once
+		thaw = func() {
+			once.Do(func() {
+				unfreeze()
+				unshare()
+			})
 		}
 	}
 	dump := s.Dump
@@ -295,6 +316,10 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 		FileBytes:    fileBytes,
 		ModuleData:   moduleData,
 	}
+	if s.ModuleData != nil {
+		man.ModuleVersions = versions
+		man.ModulesListed = true
+	}
 	if s.FieldKey != nil {
 		key, err := s.FieldKey(ctx)
 		if err != nil {
@@ -351,6 +376,9 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	}
 	meta := BackupMeta{ID: id, CreatedAt: now, Reason: reason, SHA256: sum, Bytes: info.Size(),
 		CreatedBy: actorFrom(ctx), Files: fileBytes != nil, FieldKey: man.FieldKey != nil}
+	for _, e := range moduleData {
+		meta.ModuleData = append(meta.ModuleData, e.Module)
+	}
 	if err := s.publishStep("metadata"); err != nil {
 		return BackupMeta{}, err
 	}

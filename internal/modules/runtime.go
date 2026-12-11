@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -58,6 +59,8 @@ type Backup struct {
 	// archive this installation wrote and "upload" or "destination:<id>" otherwise.
 	Deleting bool   `json:"deleting,omitempty"`
 	Source   string `json:"source,omitempty"`
+	// ModuleData names each module whose data volume the archive holds a copy of.
+	ModuleData []string `json:"module_data,omitempty"`
 }
 
 // Backups makes and finds full backups (database with every module schema).
@@ -154,7 +157,11 @@ func (s *Supervisor) call(ctx context.Context, method, path string, body, out an
 	defer resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, limits().ProxyBodyBytes))
-		return fmt.Errorf("modules: supervisor %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
+		err := fmt.Errorf("modules: supervisor %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
+		if resp.StatusCode == http.StatusNotFound {
+			err = fmt.Errorf("%w: %w", errSupervisorNotFound, err)
+		}
+		return err
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
@@ -172,9 +179,16 @@ func (s *Supervisor) Deploy(ctx context.Context, d Deployment) error {
 	return s.call(ctx, http.MethodPost, "/v1/modules/"+url.PathEscape(d.Module)+"/start", nil, nil)
 }
 
-// Stop stops the module container.
+// errSupervisorNotFound marks a supervisor answer of 404.
+var errSupervisorNotFound = errors.New("not found")
+
+// Stop stops the module container. A module with no container is stopped.
 func (s *Supervisor) Stop(ctx context.Context, module string) error {
-	return s.call(ctx, http.MethodPost, "/v1/modules/"+url.PathEscape(module)+"/stop", nil, nil)
+	err := s.call(ctx, http.MethodPost, "/v1/modules/"+url.PathEscape(module)+"/stop", nil, nil)
+	if errors.Is(err, errSupervisorNotFound) {
+		return nil
+	}
+	return err
 }
 
 // Remove deletes the module container (DELETE /v1/modules/{name}).

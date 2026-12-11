@@ -171,7 +171,7 @@ Through the API:
 
 The supervisor checks the file and takes a safety backup of the current state. Then it restores the database, the file bytes, and each module's data folder, and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work.
 
-The restore's status lists each module's data folder under `module_data`. A module installed after the backup keeps its folder as it is. If a module's folder can't be put back, the rest of the restore still finishes, the status says which module, and every admin gets an email naming the safety backup that holds the folder from before the restore. Run the restore again once the module is fixed.
+The restore's status lists each module's data folder under `module_data`. A module installed after the backup keeps its folder as it is and stays stopped, because the restored database doesn't have it; install it again to use it. A module whose installed version differs from the backup's gets its folder back and stays stopped until you install the backup's version. If a module's folder can't be put back, the rest of the restore still finishes, the status says which module, and every admin gets an email naming the safety backup that holds the folder from before the restore. Run the restore again once the module is fixed.
 
 To move Togavsu to a new computer, install it there ([Install](#install)), finish first-run setup with a throwaway admin, and restore the latest backup from the old computer. The restored firm's users, settings, and files replace the throwaway setup.
 

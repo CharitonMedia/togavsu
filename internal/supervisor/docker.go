@@ -70,6 +70,9 @@ type DockerRuntime struct {
 
 	helperMu       sync.Mutex
 	helperResolved string
+	// lifecycle keeps module installs, removals, starts and stops apart from a
+	// backup's or restore's work on module volumes (ShareModules).
+	lifecycle sync.RWMutex
 }
 
 // CoreEnv is the process environment shared by Compose and by containers

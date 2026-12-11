@@ -30,6 +30,44 @@ type dataRuntime struct {
 	onImport func(module string)
 	// failRelease is what the restore's release of held modules returns.
 	failRelease error
+	// keptStopped is what the release was told to leave down.
+	keptStopped map[string]bool
+	// versions is each module's installed version.
+	versions map[string]string
+	// shared counts holders of the lifecycle lock.
+	shared int
+}
+
+func (r *dataRuntime) ShareModules() func() {
+	r.mu.Lock()
+	r.shared++
+	r.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			r.shared--
+			r.mu.Unlock()
+		})
+	}
+}
+
+func (r *dataRuntime) ModuleVersions(_ context.Context, modules []string) (map[string]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// Every module is version 1.0.0 unless versions says otherwise; "" is a module
+	// with no container.
+	out := map[string]string{}
+	for _, m := range modules {
+		v, ok := r.versions[m]
+		if !ok {
+			v = "1.0.0"
+		}
+		if v != "" {
+			out[m] = v
+		}
+	}
+	return out, nil
 }
 
 func (r *dataRuntime) FreezeModules(_ context.Context, modules []string) (func(), error) {
@@ -46,7 +84,7 @@ func (r *dataRuntime) FreezeModules(_ context.Context, modules []string) (func()
 	}, nil
 }
 
-func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(context.Context) error, error) {
+func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(context.Context, map[string]bool) error, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.events = append(r.events, "hold:"+strings.Join(modules, ","))
@@ -54,10 +92,11 @@ func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(con
 		r.add("hold:" + strings.Join(modules, ","))
 	}
 	var once sync.Once
-	return func(context.Context) error {
+	return func(_ context.Context, keepStopped map[string]bool) error {
 		once.Do(func() {
 			r.mu.Lock()
 			r.events = append(r.events, "release")
+			r.keptStopped = keepStopped
 			if r.scriptRuntime != nil {
 				r.add("release")
 			}
@@ -229,9 +268,22 @@ func TestRestorePutsModuleDataBackWithTheDatabase(t *testing.T) {
 	if h, r := strings.Index(got, "hold:docs"), strings.Index(got, "release"); h < 0 || h > strings.Index(got, "dump") || r < strings.Index(got, "module-data:docs") {
 		t.Fatalf("the module ran between the swap and its files going back: %s", got)
 	}
-	want := []string{"docs: put back from the backup", "intake: kept as it was; the backup has no files for it"}
+	// The module installed after the backup keeps its files and stays stopped: the
+	// restored database has no record of it.
+	want := []string{"docs: put back from the backup", "intake: kept as it was, and stopped: it was installed after this backup, so the restored database doesn't have it. Install it again to use it."}
 	if strings.Join(rec.ModuleData, "|") != strings.Join(want, "|") {
 		t.Fatalf("module data lines %q", rec.ModuleData)
+	}
+	if !rt.keptStopped["intake"] || rt.keptStopped["docs"] {
+		t.Fatalf("kept stopped %v", rt.keptStopped)
+	}
+	// Both modules stop before the safety backup copies them.
+	events := strings.Join(rt.events, ",")
+	if !strings.Contains(events, "hold:docs,intake,freeze:docs,intake,export:docs,export:intake,thaw,release") {
+		t.Fatalf("the safety backup ran with modules still writing: %s", events)
+	}
+	if rt.shared != 0 {
+		t.Fatalf("module lifecycle lock still held %d times", rt.shared)
 	}
 	// The safety backup taken before the swap holds the files the restore replaced.
 	if strings.Count(strings.Join(rt.exported, ","), "docs") != 2 {
@@ -239,6 +291,25 @@ func TestRestorePutsModuleDataBackWithTheDatabase(t *testing.T) {
 	}
 	if item, ok := ops.journalItem(rec.ID); !ok || item.ModuleData != "" {
 		t.Fatalf("journal still says module data is pending: %+v", item)
+	}
+}
+
+// A backup's files go back, but a module whose installed version isn't the one the
+// backup was taken with stays stopped, so newer code never runs on older rows and
+// files.
+func TestRestoreKeepsAModuleOfAnotherVersionStopped(t *testing.T) {
+	ops, rt, id, order := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
+	rt.versions = map[string]string{"docs": "2.0.0"}
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v (order %v)", rec, err, *order)
+	}
+	want := "docs: put back from the backup, and stopped: the backup holds version 1.0.0 and version 2.0.0 is installed. Install version 1.0.0 to run it."
+	if strings.Join(rec.ModuleData, "|") != want || !rec.ModuleDataFailed {
+		t.Fatalf("lines %q", rec.ModuleData)
+	}
+	if !rt.keptStopped["docs"] {
+		t.Fatalf("kept stopped %v", rt.keptStopped)
 	}
 }
 
@@ -271,8 +342,11 @@ func TestRestoreReportsAModuleWhoseFilesDidNotGoBack(t *testing.T) {
 		t.Fatalf("restore %+v %v", rec, err)
 	}
 	lines := strings.Join(rec.ModuleData, "\n")
-	if !strings.Contains(lines, "docs: not put back: volume busy") || !strings.Contains(lines, "intake: put back from the backup") {
+	if !strings.Contains(lines, "docs: not put back, and stopped: volume busy") || !strings.Contains(lines, "intake: put back from the backup") {
 		t.Fatalf("lines %q", rec.ModuleData)
+	}
+	if !rt.keptStopped["docs"] || rt.keptStopped["intake"] {
+		t.Fatalf("left down %v; want docs only", rt.keptStopped)
 	}
 	notes, _ := ops.Outbox.List()
 	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" || !strings.Contains(notes[len(notes)-1].Body, "taken just before this restore") {
@@ -337,7 +411,9 @@ func TestBackupLeavesOutEntriesARestoreCantWrite(t *testing.T) {
 }
 
 // An archive whose module copy can't go back (written before the backup-time check)
-// still restores the database and the other modules; that module is named.
+// still restores the database and the other modules; that module is named, and it
+// is held down through the swap and stays stopped after, so it never runs against
+// the restored rows with files that don't match them.
 func TestRestoreNamesAModuleWhoseCopyCantGoBack(t *testing.T) {
 	for name, raw := range unsafeModuleTars(t) {
 		t.Run(name, func(t *testing.T) {
@@ -351,11 +427,17 @@ func TestRestoreNamesAModuleWhoseCopyCantGoBack(t *testing.T) {
 				t.Fatalf("restore %+v %v (order %v)", rec, err, *order)
 			}
 			lines := strings.Join(rec.ModuleData, "\n")
-			if !strings.Contains(lines, "docs: not put back: the backup's copy can't be written back") || !strings.Contains(lines, "intake: put back from the backup") {
+			if !strings.Contains(lines, "docs: not put back, and stopped: the backup's copy can't be written back") || !strings.Contains(lines, "intake: put back from the backup") {
 				t.Fatalf("lines %q", rec.ModuleData)
 			}
-			if !bytes.Equal(rt.vols["docs"], current) || strings.Contains(strings.Join(*order, ","), "hold:docs") {
-				t.Fatalf("an unusable copy touched the module: %v", *order)
+			if !bytes.Equal(rt.vols["docs"], current) {
+				t.Fatalf("an unusable copy touched the module's files: %v", *order)
+			}
+			if s := strings.Join(*order, ","); !strings.Contains(s, "hold:docs") || strings.Index(s, "hold:docs") > strings.Index(s, "dump") {
+				t.Fatalf("module not held through the swap: %v", s)
+			}
+			if !rt.keptStopped["docs"] || rt.keptStopped["intake"] {
+				t.Fatalf("left down %v; want docs only", rt.keptStopped)
 			}
 			notes, _ := ops.Outbox.List()
 			if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" {
@@ -590,7 +672,10 @@ func openRestoreWithModuleSpool(t *testing.T, committed bool) (*Operations, *dat
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ops.keepModuleData(context.Background(), rec.ID, []RestoredModuleData{{Module: "docs", Path: src}}, "safety-backup"); err != nil {
+	if err := ops.holdModules(context.Background(), rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.keepModuleData(rec.ID, RestorePayload{ModuleData: []RestoredModuleData{{Module: "docs", Path: src}}}, "safety-backup"); err != nil {
 		t.Fatal(err)
 	}
 	rec.Recovery = "catalog_unobserved"
@@ -634,4 +719,72 @@ func TestOpenRestoreBeforeAConfirmedSwapKeepsModulesStopped(t *testing.T) {
 	if len(next.ModuleData) != 1 || !strings.Contains(next.ModuleData[0], "couldn't confirm the database swap") {
 		t.Fatalf("lines %q", next.ModuleData)
 	}
+}
+
+// Links inside the data folder are kept; a link that leaves the folder, a hard link
+// to something that isn't an earlier file, and an entry written through a link are
+// left out at backup time and refused at restore time.
+func TestModuleDataTarLinks(t *testing.T) {
+	type entry struct {
+		flag         byte
+		name, target string
+	}
+	build := func(es ...entry) []byte {
+		var b bytes.Buffer
+		tw := tar.NewWriter(&b)
+		_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: moduleDataRoot + "/", Mode: 0o700})
+		_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: moduleDataRoot + "/a.txt", Mode: 0o600, Size: 1})
+		_, _ = tw.Write([]byte("a"))
+		for _, e := range es {
+			_ = tw.WriteHeader(&tar.Header{Typeflag: e.flag, Name: moduleDataRoot + "/" + e.name, Linkname: e.target, Mode: 0o600})
+		}
+		_ = tw.Close()
+		return b.Bytes()
+	}
+	check := func(raw []byte) error {
+		f := filepath.Join(t.TempDir(), "data.tar")
+		if err := os.WriteFile(f, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return checkModuleDataTar(f)
+	}
+	good := build(entry{tar.TypeSymlink, "link", "a.txt"}, entry{tar.TypeLink, "hard", moduleDataRoot + "/a.txt"},
+		entry{tar.TypeSymlink, "sub/up", "../a.txt"})
+	var out bytes.Buffer
+	if skipped, err := filterModuleDataTar(bytes.NewReader(good), &out); err != nil || len(skipped) != 0 {
+		t.Fatalf("links inside the folder: skipped %v, %v", skipped, err)
+	}
+	if err := check(out.Bytes()); err != nil {
+		t.Fatalf("links inside the folder refused at restore: %v", err)
+	}
+	bad := map[string]entry{
+		"absolute link":          {tar.TypeSymlink, "abs", "/etc/passwd"},
+		"link out of the folder": {tar.TypeSymlink, "out", "../../etc/passwd"},
+		"hard link outside":      {tar.TypeLink, "hard", "etc/passwd"},
+		"hard link to nothing":   {tar.TypeLink, "hard", moduleDataRoot + "/missing"},
+	}
+	for name, e := range bad {
+		t.Run(name, func(t *testing.T) {
+			raw := build(e)
+			var out bytes.Buffer
+			skipped, err := filterModuleDataTar(bytes.NewReader(raw), &out)
+			if err != nil || len(skipped) != 1 {
+				t.Fatalf("backup kept it: skipped %v, %v", skipped, err)
+			}
+			if err := check(raw); !errors.Is(err, ErrUnsafePath) {
+				t.Fatalf("restore accepted it: %v", err)
+			}
+		})
+	}
+	t.Run("written through a link", func(t *testing.T) {
+		raw := build(entry{tar.TypeSymlink, "dir", "."}, entry{tar.TypeReg, "dir/x", ""})
+		var out bytes.Buffer
+		skipped, err := filterModuleDataTar(bytes.NewReader(raw), &out)
+		if err != nil || len(skipped) != 1 || skipped[0] != moduleDataRoot+"/dir/x" {
+			t.Fatalf("backup kept it: skipped %v, %v", skipped, err)
+		}
+		if err := check(raw); !errors.Is(err, ErrUnsafePath) {
+			t.Fatalf("restore accepted it: %v", err)
+		}
+	})
 }

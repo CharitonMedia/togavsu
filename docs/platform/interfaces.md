@@ -26,7 +26,7 @@ The core image serves the product on port 8080 and defines a Docker health check
 
 ## Modules
 
-`POST /v1/modules/{name}/start` and `/stop`. `{name}` matches `[a-z0-9][a-z0-9-]{0,62}`. The supervisor starts or stops the container labeled `togavsu.module=<name>`. It does not create module containers; the modules assignment owns that.
+`POST /v1/modules/{name}/start` and `/stop`. `{name}` matches `[a-z0-9][a-z0-9-]{0,62}`. The supervisor starts or stops the container labeled `togavsu.module=<name>`. It does not create module containers; the modules assignment owns that. While a backup or restore runs, these routes and the module deploy and delete routes answer 409 `operation_in_progress`.
 
 `DELETE /v1/modules/{name}/data` removes the module's data volume (see [backup format](backup-format.md#module-data)). It answers 204, also when there is no volume. The core calls it when an admin uninstalls a module with `data=delete`.
 

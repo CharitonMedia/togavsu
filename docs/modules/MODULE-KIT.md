@@ -401,6 +401,11 @@ dump reads from, copies the folder, and lets the container run again before the 
 starts. A restore stops it before the database swap and starts it again once the folder
 is written, so your files and your rows always come from the same moment.
 
+Keep links inside the folder. A link that points outside it, or a file written through a
+link, is left out of the backup. A restore keeps your module stopped when the installed
+version differs from the backup's, so new code never runs against old files; the admin
+installs the backup's version to run it.
+
 ## Network access
 
 Declare the internet addresses the module uses in `togavsu-module.yaml`:

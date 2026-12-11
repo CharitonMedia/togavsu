@@ -1255,13 +1255,18 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	}); err != nil {
 		return View{}, err
 	}
-	if errs := s.bringDown(ctx, id, false); len(errs) > 0 {
+	errs := s.bringDown(ctx, id, false)
+	if len(errs) > 0 {
 		log.Printf("modules: disable %s: %s", id, strings.Join(errs, "; "))
 	}
 	// Lock the login so the stopped module can't write; Enable unlocks it with a new
-	// password. From here a backup holds all of the module's data (Delete data, PRD 9.9).
+	// password. From here a backup holds all of the module's data (Delete data, PRD 9.9),
+	// unless the container didn't stop: then it may still write its data folder, so
+	// no earlier backup can stand in for one taken at delete time.
 	if err := s.schemas.Lock(ctx, id); err != nil {
 		log.Printf("modules: disable %s: lock login: %v", id, err)
+	} else if containerFailed(errs) {
+		log.Printf("modules: disable %s: the container may still be running; a delete takes a new backup", id)
 	} else {
 		r.DataQuietSince = s.now().UnixMicro()
 		if err := s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) }); err != nil {
@@ -1614,6 +1619,34 @@ func backupHolds(b Backup, quietSince int64) error {
 	return nil
 }
 
+// containerFailed reports a bringDown error from stopping or removing the container.
+func containerFailed(errs []string) bool {
+	for _, e := range errs {
+		if strings.HasPrefix(e, "container: ") {
+			return true
+		}
+	}
+	return false
+}
+
+// backupHasFiles reports why b can't stand in for a backup of a module that keeps a
+// data folder: the archive must hold a copy of the module's data volume.
+func (s *Service) backupHasFiles(ctx context.Context, r modRow, b Backup) error {
+	pkg, err := s.loadPackage(ctx, r.PackageID)
+	if err != nil {
+		return err
+	}
+	if pkg.Manifest.Container.DataDir == "" {
+		return nil
+	}
+	for _, m := range b.ModuleData {
+		if m == r.ID {
+			return nil
+		}
+	}
+	return errors.New("the backup has no copy of the module's files")
+}
+
 // freshBackup locks the module's login and stops its container, so nothing writes
 // its rows or its data folder between the backup and the delete, and takes a full
 // backup. If the backup fails, the login is unlocked again and the module starts
@@ -1630,12 +1663,14 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, error) {
 		}
 		locked = true
 	}
+	// A disabled module's container is stopped too: a disable whose stop failed may
+	// have left it running. A module with no container is already stopped.
 	stopped := false
-	if r.Enabled && s.d.Runtime != nil {
+	if s.d.Runtime != nil {
 		if err = s.d.Runtime.Stop(ctx, r.ID); err != nil {
 			err = fmt.Errorf("stop the module: %w", err)
 		}
-		stopped = err == nil
+		stopped = err == nil && r.Enabled
 	}
 	var b Backup
 	if err == nil {
@@ -1720,6 +1755,15 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			if err == nil {
 				err = backupHolds(b, r.DataQuietSince)
 			}
+			if err == nil {
+				err = s.backupHasFiles(ctx, r, b)
+			}
+			// The backup holds the module's data only if nothing writes it after.
+			if err == nil && s.d.Runtime != nil {
+				if serr := s.d.Runtime.Stop(ctx, id); serr != nil {
+					err = fmt.Errorf("the module's container couldn't be confirmed stopped: %w", serr)
+				}
+			}
 			if err != nil {
 				return View{}, domain.Conflict("that backup can't be used, so the module data wasn't deleted: " + err.Error() +
 					". Leave the backup empty and Togavsu takes a new one")
@@ -1745,6 +1789,11 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	}
 	if errs := s.bringDown(ctx, id, true); len(errs) > 0 {
 		log.Printf("modules: uninstall %s: %s", id, strings.Join(errs, "; "))
+		// Data goes only once the container is gone: one that still runs can write
+		// files the backup doesn't hold, and holds the data volume open.
+		if in.Data == "delete" && containerFailed(errs) {
+			return View{}, domain.Conflict("the module's container couldn't be removed, so its data wasn't deleted. Try the uninstall again")
+		}
 	}
 	if exists, err := s.schemas.SchemaExists(ctx, id); err != nil {
 		return View{}, err

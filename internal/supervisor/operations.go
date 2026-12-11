@@ -122,6 +122,9 @@ type RestoreRecord struct {
 	// ModuleData has one line per module data volume: put back from the backup,
 	// not put back and why, or kept as it was because the backup had none for it.
 	ModuleData []string `json:"module_data,omitempty"`
+	// ModuleDataFailed is true when a module's files didn't go back or a module
+	// was left stopped (ModuleData says which).
+	ModuleDataFailed bool `json:"module_data_failed,omitempty"`
 }
 
 // Catalog reads live database names. An error means the catalog was not
@@ -684,6 +687,11 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 	if err != nil {
 		return o.closeStopped(rec, stopped, err, "journal_unpersisted")
 	}
+	// Modules with a data volume stop before the safety backup and stay stopped
+	// until their files are back, so the safety backup holds every write they made.
+	if err := o.holdModules(opCtx, rec.ID); err != nil {
+		return o.closeStopped(rec, stopped, err, "")
+	}
 	safety, err := o.Store.Create(opCtx, reasonSafety)
 	if err != nil {
 		return o.closeStopped(rec, stopped, err, "")
@@ -711,8 +719,8 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 		// Module data volumes were checked with the archive; they are spooled here so
 		// they can be written after the swap, once the database they match is live.
 		moduleData := len(payload.ModuleData) > 0 && o.moduleData() != nil
-		if moduleData {
-			if err := o.keepModuleData(ctx, rec.ID, payload.ModuleData, safety.ID); err != nil {
+		if o.moduleData() != nil {
+			if err := o.keepModuleData(rec.ID, payload, safety.ID); err != nil {
 				return err
 			}
 		}
@@ -1514,6 +1522,12 @@ func (o *Operations) admit(ctx context.Context) error {
 }
 
 func (o *Operations) recoverLocked(ctx context.Context) error {
+	err := o.recoverJournal(ctx)
+	o.recoverModules(ctx)
+	return err
+}
+
+func (o *Operations) recoverJournal(ctx context.Context) error {
 	var errs []error
 	if catalog, ok := o.Catalog.(interface {
 		Reconcile(context.Context) error
@@ -2288,6 +2302,10 @@ func (o *Operations) rollBackFiles(rec RestoreRecord, safetyID string, ferr erro
 	saved.Reenter = nil // the previous database is live again
 	if again, err := o.persist(saved, phaseFailed, nil); err == nil {
 		saved = again
+	}
+	if done.ModuleDataFailed {
+		notify("Restore needs attention: rollback left module files out", "The stored files couldn't be restored, so Togavsu put the database back from the safety backup taken just before the restore (restore "+opID+"). Some module files from the safety backup didn't go back; the module files notice lists them, and those modules stay stopped. Cause: ")
+		return saved, ferr
 	}
 	notify("Restore rolled back", "The stored files couldn't be restored, so Togavsu put the database back from the safety backup taken just before the restore. Existing data is back in place; changes made after the restored core started are not kept. Cause: ")
 	return saved, ferr
