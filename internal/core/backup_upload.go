@@ -217,6 +217,9 @@ func (b *backups) uploadWhole(w http.ResponseWriter, r *http.Request, p domain.P
 	// The intent is saved before the transaction, so it holds even if the
 	// core stops between the rename and its commit.
 	if err := b.record(context.WithoutCancel(ctx), p, "backup_upload", meta.AuditID, "requested", fmt.Sprintf("%d bytes", size)); err != nil {
+		// Nothing was published, and nobody holds the token, so the bytes go.
+		_ = os.Remove(base + ".part")
+		_ = os.Remove(base + ".part.json")
 		writeErr(w, err)
 		return
 	}
@@ -423,8 +426,19 @@ func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c up
 	}
 	switch {
 	case c.Start == meta.Offset:
+		// Each accepted part moves the saved offset, so each one is audited.
+		// The row commits with the answer. If the transaction rolls back after
+		// the bytes are written, the same row is saved after it ends, since the
+		// offset has moved either way. A replayed part writes no row.
+		received := fmt.Sprintf("bytes %d to %d of %d", c.Start, c.End, c.Total)
+		if err := b.record(ctx, p, "backup_upload", meta.AuditID, "received", received); err != nil {
+			return reply, 0, err
+		}
 		if err := writeChunk(part, c, in); err != nil {
 			return reply, 0, err
+		}
+		if n, ok := ctx.Value(uploadNotesKey{}).(*uploadNotes); ok {
+			n.rows = append(n.rows, uploadNote{meta.AuditID, "received", received})
 		}
 		meta.Offset, meta.LastFrom, meta.LastSHA = c.End+1, c.Start, c.SHA256
 		if err := saveChunkMeta(state, meta); err != nil {

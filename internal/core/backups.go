@@ -472,7 +472,7 @@ func (b *backups) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A copy kept for an older supervisor goes with its backup.
-	_ = os.Remove(b.legacyCopyPath(id))
+	dropKeptCopy(b.legacyCopyPath(id))
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -27,6 +27,60 @@ import (
 
 var legacyCopyLocks sync.Map
 
+// checkedCopy is a kept copy whose SHA-256 matched the supervisor's record. A
+// copy is hashed again before it is used whenever its size or time changed, or
+// the core restarted, so a copy damaged on disk is never served.
+type checkedCopy struct {
+	size int64
+	mod  time.Time
+	sum  string
+}
+
+var legacyCopyChecked sync.Map
+
+// copyMatches reports whether the copy at path holds the backup meta describes:
+// the same size and, when the supervisor gives one, the same SHA-256.
+func copyMatches(path string, meta supBackup) bool {
+	st, err := os.Stat(path)
+	if err != nil || st.Size() != meta.Bytes {
+		return false
+	}
+	if meta.SHA256 == "" {
+		return true
+	}
+	if v, ok := legacyCopyChecked.Load(path); ok {
+		c := v.(checkedCopy)
+		if c.size == st.Size() && c.mod.Equal(st.ModTime()) && c.sum == meta.SHA256 {
+			return true
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	digest := sha256.New()
+	if _, err := io.Copy(digest, f); err != nil || hex.EncodeToString(digest.Sum(nil)) != meta.SHA256 {
+		legacyCopyChecked.Delete(path)
+		return false
+	}
+	noteCheckedCopy(path, meta.SHA256)
+	return true
+}
+
+// noteCheckedCopy remembers that the copy at path, as it stands now, matched sum.
+func noteCheckedCopy(path, sum string) {
+	if st, err := os.Stat(path); err == nil && sum != "" {
+		legacyCopyChecked.Store(path, checkedCopy{size: st.Size(), mod: st.ModTime(), sum: sum})
+	}
+}
+
+// dropKeptCopy removes a copy and forgets that it was checked.
+func dropKeptCopy(path string) {
+	legacyCopyChecked.Delete(path)
+	_ = os.Remove(path)
+}
+
 func (b *backups) legacyCopyDir() string { return filepath.Join(b.uploads, "downloads") }
 
 func (b *backups) legacyCopyPath(id string) string {
@@ -37,19 +91,19 @@ func (b *backups) legacyCopyPath(id string) string {
 // reports false when there is no usable copy, so the caller asks the supervisor.
 func (b *backups) serveKeptCopy(w http.ResponseWriter, r *http.Request, p domain.Principal, id string, requested byteRange) bool {
 	path := b.legacyCopyPath(id)
-	st, err := os.Stat(path)
-	if err != nil {
+	if _, err := os.Stat(path); err != nil {
 		return false
 	}
-	// The supervisor still decides whether the backup exists and how big it is.
+	// The supervisor still decides whether the backup exists, how big it is,
+	// and what its SHA-256 is. A copy that differs is fetched again.
 	var meta supBackup
 	if err := b.call(r.Context(), http.MethodGet, "/v1/backups/"+id, "", nil, &meta); err != nil {
-		_ = os.Remove(path)
+		dropKeptCopy(path)
 		fail(w, err)
 		return true
 	}
-	if st.Size() != meta.Bytes {
-		_ = os.Remove(path)
+	if !copyMatches(path, meta) {
+		dropKeptCopy(path)
 		return false
 	}
 	b.serveCopyRange(w, r, p, id, path, requested)
@@ -64,9 +118,10 @@ func (b *backups) keepLegacyCopy(ctx context.Context, id string, meta supBackup,
 	mu := lock.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
-	if st, err := os.Stat(path); err == nil && st.Size() == meta.Bytes {
+	if copyMatches(path, meta) {
 		return path, nil // Another request finished the copy while this one waited.
 	}
+	dropKeptCopy(path)
 	if err := os.MkdirAll(b.legacyCopyDir(), 0o700); err != nil {
 		return "", err
 	}
@@ -87,6 +142,7 @@ func (b *backups) keepLegacyCopy(ctx context.Context, id string, meta supBackup,
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return "", err
 	}
+	noteCheckedCopy(path, meta.SHA256)
 	return path, syncUploadDir(b.legacyCopyDir())
 }
 
@@ -118,7 +174,11 @@ func (b *backups) serveCopyRange(w http.ResponseWriter, r *http.Request, p domai
 		return
 	}
 	now := time.Now()
-	_ = os.Chtimes(path, now, now)
+	v, checked := legacyCopyChecked.Load(path)
+	if os.Chtimes(path, now, now) == nil && checked {
+		// Marking the copy as used isn't a change to its bytes.
+		noteCheckedCopy(path, v.(checkedCopy).sum)
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+id+`.tgbk"`)
 	w.Header().Set("Accept-Ranges", "bytes")
@@ -130,7 +190,7 @@ func (b *backups) serveCopyRange(w http.ResponseWriter, r *http.Request, p domai
 		panic(http.ErrAbortHandler)
 	}
 	if part.first+part.length() == size {
-		_ = os.Remove(path)
+		dropKeptCopy(path)
 	}
 }
 
@@ -149,7 +209,7 @@ func (b *backups) sweepLegacyCopies(ctx context.Context) {
 	names, _ := filepath.Glob(filepath.Join(b.legacyCopyDir(), "*"))
 	for _, name := range names {
 		if st, err := os.Stat(name); err == nil && st.ModTime().Before(cutoff) {
-			_ = os.Remove(name)
+			dropKeptCopy(name)
 		}
 	}
 }

@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -81,6 +83,27 @@ func TestMCPFileDownloadsAreCappedAndReadInParts(t *testing.T) {
 	checkParts("downloadFileVersion", versionArgs(large), data)
 
 	fileID, versionID := str(t, large, "id"), str(t, large, "current_version_id")
+
+	// A share link to a file over the limit is refused over /mcp before the
+	// link is used, so it still downloads outside /mcp.
+	linkURL, err := url.Parse(str(t, d.atty.must(http.StatusOK, "GET", "/api/v1/files/"+fileID+"/share-link", nil).json, "url"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shareToken := strings.TrimPrefix(linkURL.Path, shareLinkPath)
+	shareArgs := map[string]any{"path": map[string]any{"share_token": shareToken}}
+	if isErr, out := mcpResult(t, mcpCall(d.atty, "downloadFileShareLink", shareArgs)); !isErr || out["code"] != "response_too_large" || out["body_base64"] != nil {
+		t.Fatalf("share link over the limit on /mcp: %v", out)
+	}
+	res, err := http.Get(d.srv.URL + linkURL.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err != nil || res.StatusCode != http.StatusOK || !bytes.Equal(shared, data) {
+		t.Fatalf("share link after a refused /mcp call: %d, %d bytes, %v", res.StatusCode, len(shared), err)
+	}
 	entry := map[string]any{"file_id": fileID, "version_id": versionID, "path": "exhibit.bin"}
 	archiveArgs := map[string]any{"entries": []any{entry}}
 	zip := d.atty.must(http.StatusOK, "POST", "/api/v1/file-archives", archiveArgs)

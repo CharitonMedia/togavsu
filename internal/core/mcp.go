@@ -433,6 +433,15 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 	if t.Name == "getInvoicePdf" {
 		inner.Header.Set("Accept", "application/pdf")
 	}
+	if t.Name == "downloadFileShareLink" {
+		// Opening a share link uses it up. A file too big for /mcp is refused
+		// before that, so the link still works outside /mcp.
+		if info, err := a.peekFileShare(r.Context(), params.Arguments.Path["share_token"]); err == nil && info.Size > mcpBinaryLimit {
+			toolProblem(w, req.ID, http.StatusRequestEntityTooLarge, "response_too_large",
+				"This file is over the 16 MiB limit for /mcp. The link was not used, so it still works outside /mcp.")
+			return
+		}
+	}
 	rec := newToolRecorder(t)
 	var requested *byteRange
 	if t.takesRange() && inner.Header.Get("Range") != "" {

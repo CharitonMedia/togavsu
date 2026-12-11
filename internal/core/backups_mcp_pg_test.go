@@ -432,6 +432,38 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 			t.Fatalf("kept copy stayed after the last range (%s): %v", encoding, err)
 		}
 	}
+	// A kept copy that no longer matches the backup's SHA-256 is never served,
+	// even at the same size. The core reads the archive again.
+	mode.Store("old-large-stream")
+	read.Store(0)
+	archives.Store(0)
+	if isErr, out := rangeCall("bytes=0-9"); isErr {
+		t.Fatalf("range that keeps a copy: %v", out)
+	}
+	damaged, err := os.OpenFile(kept, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := damaged.WriteAt([]byte{held[20] ^ 0xff}, 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := damaged.Close(); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(kept, later, later); err != nil {
+		t.Fatal(err)
+	}
+	isErr, out = rangeCall("bytes=20-29")
+	if isErr || out["body_base64"] != base64.StdEncoding.EncodeToString(held[20:30]) {
+		t.Fatalf("range after the kept copy was damaged: %v", out)
+	}
+	if requests := archives.Load(); requests != 2 {
+		t.Fatalf("a damaged copy was served: the archive was read %d times", requests)
+	}
+	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", mcpBinaryLimit)); isErr {
+		t.Fatalf("last range after a damaged copy: %v", out)
+	}
 	// A range past the end is refused before any copy is saved.
 	mode.Store("old-large-stream")
 	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", len(held))); !isErr || out["code"] != "range_not_satisfiable" {
@@ -762,6 +794,12 @@ func TestBackupUploadFinishesWithOneConnection(t *testing.T) {
 	if r := sendBackupPart(bot, token, "bytes 3-5/6", "def"); r.Code != http.StatusOK || r.JSON["complete"] != true {
 		t.Fatalf("last part: %d %s", r.Code, r.Body)
 	}
+	// The failed try moved the offset, so its part was audited. The retry that
+	// finished moved nothing, so each part has one row.
+	if rows := auditFields(t, admin, "backup_upload", meta.AuditID); strings.Count(rows, `"field":"received"`) != 2 ||
+		!strings.Contains(rows, `"new_value":"bytes 3 to 5 of 6"`) {
+		t.Fatalf("parts audited once each: %s", rows)
+	}
 
 	// A keyed chunk and a whole upload finish too.
 	keyed := bot.kit().Raw("POST", "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000cc", []byte("ghi"),
@@ -782,7 +820,7 @@ func TestBackupUploadSavesIntentBeforePublishing(t *testing.T) {
 	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
 	supSrv := httptest.NewServer(sup.handler(t))
 	defer supSrv.Close()
-	_, dsn, _, bot := backupBot(t, supSrv.URL)
+	app, dsn, _, bot := backupBot(t, supSrv.URL)
 	super, err := db.OpenPostgres(dsn, "core")
 	if err != nil {
 		t.Fatal(err)
@@ -832,5 +870,39 @@ func TestBackupUploadSavesIntentBeforePublishing(t *testing.T) {
 	// A replay of a stored answer publishes nothing, so it saves no intent.
 	if r := keyed(); r.Code != http.StatusCreated || count("requested") != 3 {
 		t.Fatalf("keyed replay: %d %s, intents %d", r.Code, r.Body, count("requested"))
+	}
+	// Each part that moved an offset is audited once: two chunked parts and the
+	// keyed one. The replay moved nothing, so it adds no row.
+	if n := count("received"); n != 3 {
+		t.Fatalf("received rows: %d", n)
+	}
+
+	// A whole upload whose intent can't be saved leaves no bytes behind.
+	exec := func(q string) {
+		t.Helper()
+		if _, err := super.ExecContext(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE OR REPLACE FUNCTION test_refuse_upload_intent() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.entity = 'backup_upload' AND NEW.field = 'requested' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END $$`)
+	exec(`CREATE TRIGGER test_refuse_upload_intent BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION test_refuse_upload_intent()`)
+	defer exec(`DROP TRIGGER IF EXISTS test_refuse_upload_intent ON audit_log`)
+	staged := func() []string {
+		t.Helper()
+		names, err := filepath.Glob(filepath.Join(app.backups.uploads, "*.part*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	before := staged()
+	refused := bot.kit().Raw("POST", "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000cc", []byte("mno"),
+		"Content-Type", "application/octet-stream")
+	if refused.Code < http.StatusInternalServerError {
+		t.Fatalf("whole upload with the intent refused: %d %s", refused.Code, refused.Body)
+	}
+	if after := staged(); len(after) != len(before) {
+		t.Fatalf("a refused whole upload left its bytes: before %v, after %v", before, after)
 	}
 }
