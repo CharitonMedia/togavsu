@@ -257,6 +257,7 @@ func (c *Core) GetPaymentPlan(who *User, id string) PaymentPlan {
 
 // ModulePaymentPlan reads plan id with module's own token, outside every wall, the way a
 // texting module finds a plan's payer and checks its status before sending a plan notice.
+// The answer holds only the plan's id, matter, payer and status; Raw shows what came back.
 // module needs payments:read; a plan on a walled matter fails the test.
 func (c *Core) ModulePaymentPlan(module, id string) PaymentPlan {
 	c.T.Helper()

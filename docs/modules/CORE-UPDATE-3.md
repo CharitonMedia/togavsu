@@ -93,8 +93,10 @@ show a known sender without learning anything about the walled matter.
 with `payments:read`, the same way `getInvoice` and `getContact` do. A texting module
 uses it on `payments.plan_offered` and `payments.plan_occurrence_failed` to find the
 plan's payer (`payer_contact_id`, any contact on the matter) and to check that the plan
-is still `offered`, `active` or `past_due` before it sends a notice. The answer is the
-one staff get, with no card or bank details. The module's own token sits outside every
+is still `offered`, `active` or `past_due` before it sends a notice. The answer holds
+only `id`, `matter_id`, `payer_contact_id` and `status`: no amounts, dates, linked
+invoices, authorization record or LawPay ids. A module that calls with a viewer gets
+what the viewer may read. The module's own token sits outside every
 wall, so a plan on a walled matter answers `not_found`; an event about a walled matter
 never reaches the module anyway. A module without `payments:read` gets 403. Listing
 plans and a plan's occurrences still need a viewer (`scope_denied` otherwise). In

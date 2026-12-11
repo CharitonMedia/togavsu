@@ -290,7 +290,7 @@ func (a *App) getPlanJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, plan)
+	writeJSON(w, http.StatusOK, billing.PlanFor(p, plan))
 }
 
 func (a *App) updatePlanJSON(w http.ResponseWriter, r *http.Request) {

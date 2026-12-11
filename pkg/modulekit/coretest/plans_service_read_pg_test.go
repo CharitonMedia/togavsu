@@ -11,9 +11,10 @@ import (
 
 // TestPLNModuleReadsPlanAsItself: a module with payments:read reads one payment plan with
 // its own token, as a texting module does before it sends a plan notice. It gets the
-// payer the staff picked, who need not be the client, and the plan's current status, in
-// the same answer staff get and nothing more. A plan on a walled matter answers not_found,
-// a module without payments:read is refused, and listing plans stays viewer-only.
+// payer the staff picked, who need not be the client, and the plan's current status, and
+// nothing else: no amounts, dates, invoices, authorization record or LawPay ids, over REST
+// or MCP. A plan on a walled matter answers not_found, a module without payments:read is
+// refused, and listing plans stays viewer-only.
 func TestPLNModuleReadsPlanAsItself(t *testing.T) {
 	c := coretest.New(t)
 	c.EnablePaymentPlans()
@@ -23,6 +24,7 @@ func TestPLNModuleReadsPlanAsItself(t *testing.T) {
 		install2d(t, c, id, scopes, "")
 	}
 	first := time.Now().AddDate(0, 0, 10).Format(time.DateOnly)
+	notice := []string{"id", "matter_id", "payer_contact_id", "status"}
 
 	// The client's own plan: the module sees it offered, then active once authorized.
 	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 100000, 10000, 3, "month", first)
@@ -30,13 +32,20 @@ func TestPLNModuleReadsPlanAsItself(t *testing.T) {
 	if got.ID != plan.ID || got.PayerContactID != c.ClientContact || got.Status != "offered" {
 		t.Fatalf("module read offered plan: %+v", got)
 	}
-	staff := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/payment-plans/"+plan.ID, nil).JSON
-	if !sameKeys(got.Raw, staff) {
-		t.Fatalf("module answer keys differ from staff answer: module %v staff %v", keys(got.Raw), keys(staff))
+	if !slices.Equal(keys(got.Raw), notice) {
+		t.Fatalf("module read of an offered plan: %v", keys(got.Raw))
 	}
 	c.AuthorizePaymentPlan(c.Client, plan.ID)
-	if got := c.ModulePaymentPlan(texter, plan.ID); got.Status != "active" {
-		t.Fatalf("module re-read after authorize: %+v", got)
+	got = c.ModulePaymentPlan(texter, plan.ID)
+	if got.Status != "active" || !slices.Equal(keys(got.Raw), notice) {
+		t.Fatalf("module re-read after authorize: %v", got.Raw)
+	}
+	// Staff still read the whole plan, authorization record included.
+	staff := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/payment-plans/"+plan.ID, nil).JSON
+	for _, k := range []string{"total_cents", "installments", "invoice_ids", "authorized_ip", "authorization_text"} {
+		if _, ok := staff[k]; !ok {
+			t.Fatalf("staff read lost %s: %v", k, keys(staff))
+		}
 	}
 
 	// A payer who isn't the client: another contact on the matter.
@@ -54,8 +63,12 @@ func TestPLNModuleReadsPlanAsItself(t *testing.T) {
 
 	// MCP parity: the same read as a tool.
 	out := toolResult2d(t, c.ModuleClient(texter), "getPaymentPlan", map[string]any{"path": map[string]string{"plan_id": paid.ID}}, false)
-	if out["payer_contact_id"] != payer {
+	if out["payer_contact_id"] != payer || out["status"] != "offered" || !slices.Equal(keys(out), notice) {
 		t.Fatalf("MCP plan read: %v", out)
+	}
+	out = toolResult2d(t, c.ModuleClient(texter), "getPaymentPlan", map[string]any{"path": map[string]string{"plan_id": plan.ID}}, false)
+	if out["status"] != "active" || !slices.Equal(keys(out), notice) {
+		t.Fatalf("MCP read of an authorized plan: %v", out)
 	}
 
 	// Walls: the module's own token sits outside every wall.
@@ -84,5 +97,3 @@ func keys(m map[string]any) []string {
 	slices.Sort(out)
 	return out
 }
-
-func sameKeys(a, b map[string]any) bool { return slices.Equal(keys(a), keys(b)) }
