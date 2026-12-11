@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 
@@ -157,10 +158,12 @@ func checkSealed(ctx context.Context, t *testing.T, admin *sql.DB, dbs []*sql.DB
 // server reach the writer roles one at a time. What does race them is the audit and AI
 // log installers, which create the same writer roles at core start in other databases.
 // Here the owner already exists and is hardened, as a finished seal leaves it, and every
-// round starts with no writer roles. A session in another database creates both writer
-// roles the way those installers do and holds its transaction open until a seal is
-// waiting on its new rows, so that seal's CREATE ROLE fails as a duplicate once the
-// installer commits, and the script's handler has to absorb it. The script runs against
+// round starts with no writer roles. A session in another database creates writer roles
+// the way those installers do and holds its transaction open until a seal is waiting on
+// its new rows, so that seal's CREATE ROLE fails as a duplicate once the installer
+// commits, and the script's handler has to absorb it. Rounds take turns: one holds both
+// writers, the next has the audit writer committed and holds only the AI writer, so the
+// duplicate path runs for each. The script runs against
 // role names nobody else uses.
 func TestPostgresScriptConcurrentWritersFromHardenedOwner(t *testing.T) {
 	raw := os.Getenv("TOGAVSU_TEST_DATABASE_URL")
@@ -268,7 +271,13 @@ func TestPostgresScriptConcurrentWritersFromHardenedOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	const n = 4
-	for round := range 5 {
+	// Each case lists the writer tables whose roles the installer holds uncommitted. The
+	// first holds both, so a seal blocks on the audit writer. The second commits the audit
+	// writer first and holds only the AI writer, so a seal blocks on that one and its
+	// duplicate create runs too.
+	cases := [][]string{{"audit_log", "ai_call_log"}, {"ai_call_log"}}
+	for round := range 10 {
+		held := cases[round%len(cases)]
 		for _, w := range writers {
 			var present bool
 			if err := admin.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)", w).Scan(&present); err != nil {
@@ -278,18 +287,25 @@ func TestPostgresScriptConcurrentWritersFromHardenedOwner(t *testing.T) {
 				t.Fatalf("round %d: writer %s exists before the seals start", round, w)
 			}
 		}
+		for table, w := range writers {
+			if !slices.Contains(held, table) {
+				if _, err := admin.ExecContext(ctx, createRoleSQL(w)); err != nil {
+					t.Fatalf("round %d: create %s: %v", round, w, err)
+				}
+			}
+		}
 		dbs := make([]*sql.DB, n)
 		roundNames := make([]string, n)
 		for i := range n {
 			roundNames[i] = fmt.Sprintf("seal_wrace_%s_%d_%d", suffix, round, i)
 			dbs[i] = newDatabase(roundNames[i])
 		}
-		// The installer's transaction creates both writer roles and stays open.
+		// The installer's transaction creates the held writer roles and stays open.
 		installer, err := admin.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, table := range []string{"audit_log", "ai_call_log"} {
+		for _, table := range held {
 			if _, err := installer.ExecContext(ctx, createRoleSQL(writers[table])); err != nil {
 				_ = installer.Rollback()
 				t.Fatalf("round %d: installer creates %s: %v", round, writers[table], err)
