@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -33,6 +34,21 @@ type moduleTool struct {
 	Summary    string
 	PathParams []string
 	Body       string // "json", "form" or "" for none
+	// Query lists the query parameters the module documents, with their schemas.
+	Query []toolParam
+	// BodySchema is the request body's JSON schema, with the module's shared
+	// schemas carried along under $defs; nil when the module gave none.
+	BodySchema map[string]any
+	// Idempotent is true when the operation takes an Idempotency-Key header.
+	Idempotent bool
+}
+
+// toolParam is one query parameter of a module tool.
+type toolParam struct {
+	Name        string
+	Required    bool
+	Description string
+	Schema      map[string]any
 }
 
 type moduleToolEntry struct {
@@ -163,7 +179,10 @@ func (a *App) toolsOf(ctx context.Context, in *modules.Installed) []moduleTool {
 	if name == "" {
 		name = in.ID
 	}
-	tools := parseModuleTools(in.ID, name, rec.Body.Bytes())
+	tools, ok := parseModuleTools(in.ID, name, rec.Body.Bytes())
+	if !ok {
+		return nil // not cached: a document that doesn't parse is read again next time
+	}
 	c.mu.Lock()
 	if c.byModule == nil {
 		c.byModule = map[string]moduleToolEntry{}
@@ -174,20 +193,110 @@ func (a *App) toolsOf(ctx context.Context, in *modules.Installed) []moduleTool {
 }
 
 type openapiParam struct {
-	Name string `json:"name"`
-	In   string `json:"in"`
+	Ref         string         `json:"$ref"`
+	Name        string         `json:"name"`
+	In          string         `json:"in"`
+	Required    bool           `json:"required"`
+	Description string         `json:"description"`
+	Schema      map[string]any `json:"schema"`
+}
+
+// openapiComponents is the part of a module's document that $refs point into.
+type openapiComponents struct {
+	Schemas    map[string]any          `json:"schemas"`
+	Parameters map[string]openapiParam `json:"parameters"`
+}
+
+// resolveParam follows one "#/components/parameters/{name}" reference.
+func (c openapiComponents) resolveParam(p openapiParam) (openapiParam, bool) {
+	if p.Ref == "" {
+		return p, true
+	}
+	name, ok := strings.CutPrefix(p.Ref, "#/components/parameters/")
+	if !ok {
+		return p, false
+	}
+	got, ok := c.Parameters[name]
+	return got, ok && got.Ref == ""
+}
+
+const componentSchemaRef = "#/components/schemas/"
+
+// toolSchema copies a schema for an MCP inputSchema. References to the module's
+// shared schemas point at $defs instead, and every schema they reach rides along
+// there, so a client sees the whole shape without the module's document.
+func (c openapiComponents) toolSchema(schema map[string]any) map[string]any {
+	if schema == nil {
+		return nil
+	}
+	defs := map[string]any{}
+	var walk func(v any) any
+	walk = func(v any) any {
+		switch x := v.(type) {
+		case map[string]any:
+			out := make(map[string]any, len(x))
+			for k, val := range x {
+				if ref, ok := val.(string); k == "$ref" && ok {
+					if name, found := strings.CutPrefix(ref, componentSchemaRef); found {
+						if _, have := defs[name]; !have {
+							defs[name] = nil // copied below
+						}
+						out[k] = "#/$defs/" + name
+						continue
+					}
+				}
+				out[k] = walk(val)
+			}
+			return out
+		case []any:
+			out := make([]any, len(x))
+			for i, val := range x {
+				out[i] = walk(val)
+			}
+			return out
+		default:
+			return v
+		}
+	}
+	root, _ := walk(schema).(map[string]any)
+	for {
+		name, waiting := "", false
+		for n, d := range defs {
+			if d == nil {
+				name, waiting = n, true
+				break
+			}
+		}
+		if !waiting {
+			break
+		}
+		def, ok := c.Schemas[name]
+		if !ok || def == nil {
+			def = map[string]any{}
+		}
+		defs[name] = walk(def)
+	}
+	if len(defs) > 0 {
+		root["$defs"] = defs
+	}
+	return root
 }
 
 // parseModuleTools reads a module's OpenAPI document. An operation is a tool when it
 // has an operationId and takes the context token: a webhook, a device grant or an
 // unauthenticated route is not something a person does on a screen.
-func parseModuleTools(module, moduleName string, raw []byte) []moduleTool {
+//
+// ok is false when the document isn't an OpenAPI object, so a module that answers
+// with something broken is read again later instead of listing no tools for good.
+func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool, ok bool) {
 	var doc struct {
-		Security []map[string][]string                 `json:"security"`
-		Paths    map[string]map[string]json.RawMessage `json:"paths"`
+		OpenAPI    string                                `json:"openapi"`
+		Security   []map[string][]string                 `json:"security"`
+		Paths      map[string]map[string]json.RawMessage `json:"paths"`
+		Components openapiComponents                     `json:"components"`
 	}
-	if json.Unmarshal(raw, &doc) != nil {
-		return nil
+	if json.Unmarshal(raw, &doc) != nil || doc.OpenAPI == "" {
+		return nil, false
 	}
 	var out []moduleTool
 	seen := map[string]bool{}
@@ -212,7 +321,9 @@ func parseModuleTools(module, moduleName string, raw []byte) []moduleTool {
 				Security    *[]map[string][]string `json:"security"`
 				Parameters  []openapiParam         `json:"parameters"`
 				RequestBody *struct {
-					Content map[string]json.RawMessage `json:"content"`
+					Content map[string]struct {
+						Schema map[string]any `json:"schema"`
+					} `json:"content"`
 				} `json:"requestBody"`
 			}
 			if json.Unmarshal(rawOp, &op) != nil || op.OperationID == "" {
@@ -230,18 +341,37 @@ func parseModuleTools(module, moduleName string, raw []byte) []moduleTool {
 				t.Summary = op.Description
 			}
 			if op.RequestBody != nil {
-				switch {
-				case op.RequestBody.Content["application/json"] != nil:
-					t.Body = "json"
-				case op.RequestBody.Content["application/x-www-form-urlencoded"] != nil:
-					t.Body = "form"
-				default:
+				if c, has := op.RequestBody.Content["application/json"]; has {
+					t.Body, t.BodySchema = "json", doc.Components.toolSchema(c.Schema)
+				} else if c, has := op.RequestBody.Content["application/x-www-form-urlencoded"]; has {
+					t.Body, t.BodySchema = "form", doc.Components.toolSchema(c.Schema)
+				} else {
 					continue // a file upload form; the module's JSON routes cover the rest
 				}
 			}
-			for _, p := range append(shared, op.Parameters...) {
-				if p.In == "path" && !containsString(t.PathParams, p.Name) {
+			// Operation parameters override shared ones with the same name and place.
+			params := map[string]openapiParam{}
+			var order []string
+			for _, raw := range append(append([]openapiParam{}, shared...), op.Parameters...) {
+				p, found := doc.Components.resolveParam(raw)
+				if !found || p.Name == "" {
+					continue
+				}
+				key := p.In + "\x00" + p.Name
+				if _, dup := params[key]; !dup {
+					order = append(order, key)
+				}
+				params[key] = p
+			}
+			for _, key := range order {
+				p := params[key]
+				switch {
+				case p.In == "path" && !containsString(t.PathParams, p.Name):
 					t.PathParams = append(t.PathParams, p.Name)
+				case p.In == "query":
+					t.Query = append(t.Query, toolParam{Name: p.Name, Required: p.Required, Description: p.Description, Schema: doc.Components.toolSchema(p.Schema)})
+				case p.In == "header" && strings.EqualFold(p.Name, "Idempotency-Key"):
+					t.Idempotent = true
 				}
 			}
 			for _, seg := range strings.Split(path, "/") {
@@ -259,7 +389,7 @@ func parseModuleTools(module, moduleName string, raw []byte) []moduleTool {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	return out, true
 }
 
 func takesContextToken(security []map[string][]string) bool {
@@ -294,27 +424,65 @@ func (a *App) listModuleTools(ctx context.Context) []map[string]any {
 		for _, p := range t.PathParams {
 			pathProps[p] = map[string]any{"type": "string"}
 		}
-		required := t.PathParams
-		if required == nil {
-			required = []string{}
+		pathRequired := t.PathParams
+		if pathRequired == nil {
+			pathRequired = []string{}
 		}
 		properties := map[string]any{
-			"path":  map[string]any{"type": "object", "properties": pathProps, "required": required},
-			"query": map[string]any{"type": "object"},
+			"path": map[string]any{"type": "object", "properties": pathProps, "required": pathRequired, "additionalProperties": false},
 			"matter_id": map[string]any{"type": "string",
 				"description": "The matter this call is about, when the module's screen is opened from a matter. You must be able to see the matter."},
 		}
+		var required []string
+		if len(t.PathParams) > 0 {
+			required = append(required, "path")
+		}
+		queryProps := map[string]any{}
+		var queryRequired []string
+		for _, q := range t.Query {
+			prop := q.Schema
+			if prop == nil {
+				prop = map[string]any{"type": "string"}
+			}
+			if q.Description != "" {
+				if _, has := prop["description"]; !has {
+					prop["description"] = q.Description
+				}
+			}
+			queryProps[q.Name] = prop
+			if q.Required {
+				queryRequired = append(queryRequired, q.Name)
+			}
+		}
+		query := map[string]any{"type": "object", "properties": queryProps}
+		if len(queryRequired) > 0 {
+			query["required"] = queryRequired
+			required = append(required, "query")
+		}
+		properties["query"] = query
 		if t.Body != "" {
-			properties["body"] = map[string]any{"type": "object"}
+			body := t.BodySchema
+			if body == nil {
+				body = map[string]any{"type": "object"}
+			}
+			properties["body"] = body
+		}
+		if t.Idempotent {
+			properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars,
+				"description": "Send the same key when you repeat this call, so the module does the work only once."}
 		}
 		description := t.ModuleName + ": " + t.Summary
 		if t.Summary == "" {
 			description = t.ModuleName + ": " + t.Method + " /m/" + t.Module + t.Path
 		}
+		schema := map[string]any{"type": "object", "properties": properties}
+		if len(required) > 0 {
+			schema["required"] = required
+		}
 		out = append(out, map[string]any{
 			"name":        t.Name,
 			"description": description,
-			"inputSchema": map[string]any{"type": "object", "properties": properties},
+			"inputSchema": schema,
 		})
 	}
 	return out
@@ -330,7 +498,9 @@ func (a *App) findModuleTool(ctx context.Context, name string) (moduleTool, bool
 	if err != nil || !in.Enabled {
 		return moduleTool{}, false
 	}
-	for _, t := range a.toolsOf(ctx, in) {
+	c, cancel := context.WithTimeout(ctx, a.moduleToolWait(ctx))
+	defer cancel()
+	for _, t := range a.toolsOf(c, in) {
 		if t.Name == name {
 			return t, true
 		}
@@ -339,10 +509,18 @@ func (a *App) findModuleTool(ctx context.Context, name string) (moduleTool, bool
 }
 
 type moduleArgs struct {
-	Path     map[string]string `json:"path"`
-	Query    map[string]any    `json:"query"`
-	Body     json.RawMessage   `json:"body"`
-	MatterID string            `json:"matter_id"`
+	Path           map[string]string `json:"path"`
+	Query          map[string]any    `json:"query"`
+	Body           json.RawMessage   `json:"body"`
+	MatterID       string            `json:"matter_id"`
+	IdempotencyKey string            `json:"idempotency_key"`
+}
+
+// safePathArg reports whether v can stand as one path segment all the way to the
+// module. The module proxy hands the module the decoded path, so an escaped slash or
+// a dot segment would land on a different route than the one the tool names.
+func safePathArg(v string) bool {
+	return v != "" && v != "." && v != ".." && !strings.ContainsAny(v, "/\\?#")
 }
 
 // callModuleTool runs a module tool for the /mcp caller: a context token issued
@@ -361,7 +539,23 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing path argument {" + p + "}"})
 			return
 		}
+		if !safePathArg(v) {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "path argument {" + p + "} can't hold a slash, a backslash, ? or #, or be . or .."})
+			return
+		}
 		path = strings.ReplaceAll(path, "{"+p+"}", url.PathEscape(v))
+	}
+	idemKey := args.IdempotencyKey
+	if idemKey == "" {
+		idemKey = r.Header.Get("Idempotency-Key")
+	}
+	if args.IdempotencyKey != "" && !t.Idempotent {
+		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is not allowed for this operation"})
+		return
+	}
+	if len(idemKey) > domain.IdempotencyKeyMaxChars {
+		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is too long"})
+		return
 	}
 	q := url.Values{}
 	for k, v := range args.Query {
@@ -439,11 +633,17 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	if ctype != "" {
 		call.Header.Set("Content-Type", ctype)
 	}
+	if idemKey != "" {
+		call.Header.Set("Idempotency-Key", idemKey)
+	}
 	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
 	a.serveModule(rec, call)
 	if rec.aborted {
-		rpcReply(w, req.ID, toolResult(http.StatusBadGateway, "application/json",
-			[]byte(`{"code":"module_unavailable","status":502,"message":"The module stopped partway through its answer. Try the call again."}`)), nil)
+		msg := `{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The module stopped partway through its answer, so this call may or may not have done its work. Check before you call it again."}`
+		if idemKey != "" {
+			msg = `{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The module stopped partway through its answer, so this call may or may not have done its work. Calling again with the same idempotency key does it at most once."}`
+		}
+		rpcReply(w, req.ID, toolResult(http.StatusBadGateway, "application/json", []byte(msg)), nil)
 		return
 	}
 	if rec.over {

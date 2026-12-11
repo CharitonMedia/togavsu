@@ -26,13 +26,20 @@ const moduleToolsSpec = `{
   "components": {"securitySchemes": {
     "contextToken": {"type": "apiKey", "in": "header", "name": "X-Togavsu-Context-Token"},
     "signature": {"type": "apiKey", "in": "header", "name": "X-Togavsu-Signature"},
-    "deviceGrant": {"type": "apiKey", "in": "header", "name": "X-Togavsu-Device-Grant"}}},
+    "deviceGrant": {"type": "apiKey", "in": "header", "name": "X-Togavsu-Device-Grant"}},
+    "parameters": {"Limit": {"name": "limit", "in": "query", "description": "Most notes to return", "schema": {"type": "integer"}}},
+    "schemas": {
+      "Note": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "tags": {"type": "array", "items": {"$ref": "#/components/schemas/Tag"}}}},
+      "Tag": {"type": "string"},
+      "Unused": {"type": "string"}}},
   "paths": {
     "/api/openapi.json": {"get": {"operationId": "getOpenAPI", "security": []}},
     "/api/notes": {
-      "get": {"operationId": "listNotes", "summary": "List the viewer's notes"},
+      "get": {"operationId": "listNotes", "summary": "List the viewer's notes",
+        "parameters": [{"$ref": "#/components/parameters/Limit"}, {"name": "folder", "in": "query", "required": true, "schema": {"type": "string"}}]},
       "post": {"operationId": "createNote", "summary": "Add a note",
-        "requestBody": {"content": {"application/json": {"schema": {"type": "object"}}}}}},
+        "parameters": [{"name": "Idempotency-Key", "in": "header", "schema": {"type": "string"}}],
+        "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Note"}}}}}},
     "/api/notes/{id}/pin": {"post": {"operationId": "pinNote", "summary": "Pin a note",
       "parameters": [{"name": "id", "in": "path", "required": true}],
       "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object"}}}}}},
@@ -50,8 +57,8 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	x := newExt(t)
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
 	type seen struct {
-		method, path, query, ctype, body, viewer string
-		matter                                   any
+		method, path, query, ctype, body, viewer, idem string
+		matter                                         any
 	}
 	var mu sync.Mutex
 	var calls []seen
@@ -100,7 +107,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		viewer, _ := who["viewer_user_id"].(string)
 		mu.Lock()
-		calls = append(calls, seen{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Content-Type"), string(body), viewer, who["matter_id"]})
+		calls = append(calls, seen{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Content-Type"), string(body), viewer, r.Header.Get("Idempotency-Key"), who["matter_id"]})
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"viewer": viewer, "path": r.URL.Path})
@@ -135,6 +142,40 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		t.Fatal("tools/list dropped the core tools")
 	}
 
+	// The listing carries what the module's document says a call needs: query
+	// parameters, the body's shape with its shared schemas, a required path, and an
+	// idempotency key where the operation takes one.
+	schemas := map[string]map[string]any{}
+	for _, tool := range list.json["result"].(map[string]any)["tools"].([]any) {
+		tool := tool.(map[string]any)
+		schemas[tool["name"].(string)] = tool["inputSchema"].(map[string]any)
+	}
+	props := func(name string) map[string]any { return schemas[name]["properties"].(map[string]any) }
+	listQuery := props("matter-clock__listNotes")["query"].(map[string]any)
+	if q := listQuery["properties"].(map[string]any); q["limit"].(map[string]any)["type"] != "integer" || q["limit"].(map[string]any)["description"] != "Most notes to return" || q["folder"] == nil {
+		t.Fatalf("listNotes query schema: %v", listQuery)
+	}
+	if req, _ := json.Marshal(listQuery["required"]); string(req) != `["folder"]` {
+		t.Fatalf("listNotes required query: %s", req)
+	}
+	if req, _ := json.Marshal(schemas["matter-clock__listNotes"]["required"]); string(req) != `["query"]` {
+		t.Fatalf("listNotes required arguments: %s", req)
+	}
+	body := props("matter-clock__createNote")["body"].(map[string]any)
+	defs, _ := body["$defs"].(map[string]any)
+	if body["$ref"] != "#/$defs/Note" || defs["Note"] == nil || defs["Tag"] == nil || defs["Unused"] != nil {
+		t.Fatalf("createNote body schema: %v", body)
+	}
+	if raw, _ := json.Marshal(defs["Note"]); !strings.Contains(string(raw), `"#/$defs/Tag"`) {
+		t.Fatalf("createNote nested schema: %s", raw)
+	}
+	if props("matter-clock__createNote")["idempotency_key"] == nil || props("matter-clock__listNotes")["idempotency_key"] != nil {
+		t.Fatal("idempotency_key should be offered only where the operation takes one")
+	}
+	if req, _ := json.Marshal(schemas["matter-clock__pinNote"]["required"]); string(req) != `["path"]` {
+		t.Fatalf("pinNote required arguments: %s", req)
+	}
+
 	// A read runs as the viewer.
 	isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{"limit": 5}}))
 	if isErr || out["viewer"] != x.staffID {
@@ -150,6 +191,26 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	if c := last(); c.method != "POST" || c.ctype != "application/json" || c.body != `{"text":"call the clerk"}` {
 		t.Fatalf("createNote reached the module as %+v", c)
+	}
+	// An idempotency key goes to the module, so a repeated write is done once.
+	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "file it"}, "idempotency_key": "note-7"})); isErr {
+		t.Fatalf("createNote with a key: %v", out)
+	}
+	if c := last(); c.idem != "note-7" {
+		t.Fatalf("the module saw Idempotency-Key %q", c.idem)
+	}
+	if r := mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"idempotency_key": "k"}); !strings.Contains(r.body, "idempotency_key is not allowed") {
+		t.Fatalf("idempotency_key on an operation that takes none: %s", r.body)
+	}
+	// A path argument that would change the route stops before the module.
+	before := count()
+	for _, bad := range []string{"a/b", "a%2Fb", "..", `a\b`} {
+		if r := mcpCall(x.staff, "matter-clock__pinNote", map[string]any{"path": map[string]any{"id": bad}}); bad != "a%2Fb" && !strings.Contains(r.body, "can't hold a slash") {
+			t.Fatalf("path argument %q: %s", bad, r.body)
+		}
+	}
+	if c := last(); count() != before+1 || c.path != "/api/notes/a%2Fb/pin" {
+		t.Fatalf("path arguments reached the module as %+v (%d calls)", c, count()-before)
 	}
 	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__pinNote", map[string]any{"path": map[string]any{"id": "n 1"}, "body": map[string]any{"pinned": true}})); isErr {
 		t.Fatalf("pinNote: %v", out)
@@ -172,7 +233,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if c := last(); c.matter != open {
 		t.Fatalf("module saw matter %v, want %s", c.matter, open)
 	}
-	before := count()
+	before = count()
 	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"matter_id": walled})); !isErr || out["code"] != "not_found" {
 		t.Fatalf("walled matter over MCP: %v %v", isErr, out)
 	}
@@ -215,6 +276,14 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if took := time.Since(start); took > 10*time.Second {
 		t.Fatalf("tools/list waited %v on a stalled module", took)
 	}
+	// A call that has to read the stalled module's document gives up the same way.
+	start = time.Now()
+	if r := mcpCall(x.staff, "matter-clock__listNotes", nil); !strings.Contains(r.body, "unknown tool") {
+		t.Fatalf("call on a stalled module: %s", r.body)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("tools/call waited %v on a stalled module", took)
+	}
 	stall.Store(false)
 	stallBody.Store(true)
 	list = x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 5, "method": "tools/list"})
@@ -249,4 +318,17 @@ func moduleToolOut(t *testing.T, call resp) (bool, map[string]any) {
 	}
 	structured, _ := result["structuredContent"].(map[string]any)
 	return result["isError"] == true, structured
+}
+
+// A document that isn't OpenAPI is not a module with no tools: it isn't cached, so a
+// module that answers with something broken is read again later.
+func TestParseModuleToolsTellsBrokenFromEmpty(t *testing.T) {
+	for _, raw := range []string{"", "[]", `{"paths":{}}`, `{"openapi":`} {
+		if _, ok := parseModuleTools("m", "M", []byte(raw)); ok {
+			t.Fatalf("%q parsed as a document", raw)
+		}
+	}
+	if tools, ok := parseModuleTools("m", "M", []byte(`{"openapi":"3.1.0","paths":{}}`)); !ok || len(tools) != 0 {
+		t.Fatalf("an empty document: %v %v", tools, ok)
+	}
 }
