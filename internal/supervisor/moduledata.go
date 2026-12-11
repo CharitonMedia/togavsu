@@ -53,11 +53,13 @@ type ModuleData interface {
 	// database dump until its volume is copied, so its files match its rows.
 	FreezeModules(ctx context.Context, modules []string) (thaw func(), err error)
 	// HoldModules stops the running containers of the named modules and returns a
-	// release that starts them again, apart from the modules in keepStopped. A
-	// restore holds a module down from before the database swap until its volume is
-	// written, so the module never runs against restored rows with files from
-	// before the restore; a module whose files didn't go back stays down.
-	HoldModules(ctx context.Context, modules []string) (release func(ctx context.Context, keepStopped map[string]bool) error, err error)
+	// release that decides, module by module, what runs afterwards (HoldOutcome;
+	// modules outcome doesn't name get rest). A module is decided once; HoldLeave
+	// decides nothing, so a later call can. A restore holds a module down from
+	// before the database swap until its volume is written and the restore's files
+	// are in, so the module never runs against restored rows with files from
+	// before the restore, and never writes rows a rollback would drop.
+	HoldModules(ctx context.Context, modules []string) (release func(ctx context.Context, outcome map[string]HoldOutcome, rest HoldOutcome) error, err error)
 	// ExportModuleVolume writes the volume's contents to w as a tar whose top
 	// folder is togavsu-data. A running module is paused for the copy.
 	ExportModuleVolume(ctx context.Context, v ModuleVolume, w io.Writer) error
@@ -76,7 +78,28 @@ type ModuleData interface {
 	// ModuleVersions returns the installed version of each named module that has a
 	// container, read from the container's togavsu.module.version label.
 	ModuleVersions(ctx context.Context, modules []string) (map[string]string, error)
+	// HeldModules returns the modules a restore left stopped because their files
+	// and rows didn't match. A backup records them, so restoring it stops them again.
+	HeldModules(ctx context.Context) (map[string]bool, error)
 }
+
+// HoldOutcome is what a hold's release does with one module.
+type HoldOutcome int
+
+const (
+	// HoldResume starts the containers this hold stopped. Containers an earlier
+	// restore left stopped stay stopped.
+	HoldResume HoldOutcome = iota
+	// HoldKeep leaves every container of the module stopped and marks them held,
+	// so the supervisor's next start leaves them stopped too.
+	HoldKeep
+	// HoldSettled starts the module, containers an earlier restore left stopped
+	// included: the restore put back files and rows that match.
+	HoldSettled
+	// HoldLeave decides nothing yet: what this hold stopped stays stopped with its
+	// restart marker, which the supervisor's next start acts on.
+	HoldLeave
+)
 
 // ShareModules takes the lifecycle lock shared. A lifecycle change takes it alone
 // with TryChangeModules and never waits, so a backup inside a restore can share it
@@ -342,7 +365,33 @@ func (d *DockerRuntime) ensureModuleVolume(ctx context.Context, module string) (
 	if err := d.call(ctx, http.MethodPost, dockerAPI+"/volumes/create", body, nil); err != nil {
 		return "", fmt.Errorf("create module volume: %w", err)
 	}
+	// Docker answers a create for a name that is taken with the volume already there,
+	// labels and all. One this installation didn't make for this module isn't used.
+	if err := d.checkModuleVolume(ctx, name, module); err != nil {
+		return "", err
+	}
 	return name, nil
+}
+
+// errForeignVolume marks a volume with a module volume's name that this
+// installation didn't make for that module.
+var errForeignVolume = errors.New("a volume with that name exists and isn't this module's data volume")
+
+// checkModuleVolume confirms the volume name carries the labels this installation
+// gives module's data volume, so a deploy, a backup copy and a delete all work on
+// the same volume and never on one another program made. It returns ErrNotFound
+// when there is no such volume.
+func (d *DockerRuntime) checkModuleVolume(ctx context.Context, name, module string) error {
+	var got struct {
+		Labels map[string]string `json:"Labels"`
+	}
+	if err := d.call(ctx, http.MethodGet, dockerAPI+"/volumes/"+url.PathEscape(name), nil, &got); err != nil {
+		return err
+	}
+	if got.Labels["togavsu.role"] != "module-data" || got.Labels["togavsu.module"] != module {
+		return fmt.Errorf("module %s volume %s: %w", module, name, errForeignVolume)
+	}
+	return nil
 }
 
 func (d *DockerRuntime) ListModuleVolumes(ctx context.Context) ([]ModuleVolume, error) {
@@ -431,54 +480,79 @@ func (d *DockerRuntime) FreezeModules(ctx context.Context, modules []string) (fu
 	return thaw, nil
 }
 
-func (d *DockerRuntime) HoldModules(ctx context.Context, modules []string) (func(context.Context, map[string]bool) error, error) {
+func (d *DockerRuntime) HoldModules(ctx context.Context, modules []string) (func(context.Context, map[string]HoldOutcome, HoldOutcome) error, error) {
 	type hold struct {
 		module, marker string
-		stopped        []string
-		// held are the markers of an earlier restore that left this module down;
-		// they go once this hold's release decides what runs.
-		held []string
+		// stopped are the containers this hold stopped; prior are the containers
+		// an earlier restore left stopped, named by its held markers.
+		stopped, prior []string
+		held           []string
+		decided        bool
 	}
 	var holds []*hold
-	var once sync.Once
-	var released error
-	release := func(ctx context.Context, keepStopped map[string]bool) error {
-		once.Do(func() {
-			var errs []error
-			for _, h := range holds {
-				if keepStopped[h.module] {
-					// The module stays down until a restore puts its files back or the
-					// admin starts it; the held marker says so to later restores and to
-					// the supervisor's next start.
-					if len(h.stopped) > 0 {
-						if _, err := d.markHeld(ctx, h.module, h.stopped); err != nil {
-							errs = append(errs, fmt.Errorf("mark module %s stopped: %w", h.module, err))
-							continue
-						}
-					}
-				} else {
-					started := true
-					for _, id := range h.stopped {
-						if err := d.Start(ctx, id); err != nil && !errors.Is(err, errDockerNotModified) && !errors.Is(err, ErrNotFound) {
-							errs = append(errs, fmt.Errorf("start module %s: %w", h.module, err))
-							started = false
-						}
-					}
-					if !started {
-						// The marker keeps the restart intent for the next start.
+	var mu sync.Mutex
+	start := func(ctx context.Context, h *hold, ids []string) error {
+		var errs []error
+		for _, id := range ids {
+			if err := d.Start(ctx, id); err != nil && !errors.Is(err, errDockerNotModified) && !errors.Is(err, ErrNotFound) {
+				errs = append(errs, fmt.Errorf("start module %s: %w", h.module, err))
+			}
+		}
+		return errors.Join(errs...)
+	}
+	release := func(ctx context.Context, outcome map[string]HoldOutcome, rest HoldOutcome) error {
+		mu.Lock()
+		defer mu.Unlock()
+		var errs []error
+		for _, h := range holds {
+			out, named := outcome[h.module]
+			if !named {
+				out = rest
+			}
+			if h.decided || out == HoldLeave {
+				continue
+			}
+			switch out {
+			case HoldKeep:
+				// The module stays down until a restore puts back files and rows that
+				// match, or the admin starts it; the held marker says so to later
+				// restores and to the supervisor's next start.
+				if len(h.stopped) > 0 {
+					ids := append(append([]string(nil), h.prior...), h.stopped...)
+					if _, err := d.markHeld(ctx, h.module, ids); err != nil {
+						errs = append(errs, fmt.Errorf("mark module %s stopped: %w", h.module, err))
 						continue
 					}
+					for _, id := range h.held {
+						d.removeHelper(ctx, id)
+					}
+				}
+			case HoldSettled:
+				if err := start(ctx, h, append(append([]string(nil), h.stopped...), h.prior...)); err != nil {
+					// The markers keep the restart intent for the next start.
+					errs = append(errs, err)
+					continue
 				}
 				for _, id := range h.held {
 					d.removeHelper(ctx, id)
 				}
-				if h.marker != "" {
-					d.removeHelper(ctx, h.marker)
+			default:
+				// Only what this hold stopped starts; an earlier hold stays.
+				if err := start(ctx, h, h.stopped); err != nil {
+					errs = append(errs, err)
+					continue
 				}
 			}
-			released = errors.Join(errs...)
-		})
-		return released
+			h.decided = true
+			if h.marker != "" {
+				d.removeHelper(ctx, h.marker)
+			}
+		}
+		return errors.Join(errs...)
+	}
+	fail := func(err error) (func(context.Context, map[string]HoldOutcome, HoldOutcome) error, error) {
+		_ = release(context.WithoutCancel(ctx), nil, HoldResume)
+		return nil, err
 	}
 	held, err := d.heldMarkers(ctx)
 	if err != nil {
@@ -486,51 +560,44 @@ func (d *DockerRuntime) HoldModules(ctx context.Context, modules []string) (func
 	}
 	for _, module := range modules {
 		if err := safeModule(module); err != nil {
-			_ = release(context.WithoutCancel(ctx), nil)
-			return nil, err
+			return fail(err)
 		}
 		running, err := d.runningModuleContainers(ctx, module)
 		if err != nil {
-			_ = release(context.WithoutCancel(ctx), nil)
-			return nil, err
+			return fail(err)
 		}
-		// A module an earlier restore left down comes into this hold, so this
-		// restore starts it once its files are back.
 		h := &hold{module: module}
-		toStart := append([]string(nil), running...)
 		for _, m := range held[module] {
 			h.held = append(h.held, m.ID)
-			for _, id := range strings.Split(m.Labels[helperHeld], ",") {
-				if id != "" && !contains(toStart, id) {
-					toStart = append(toStart, id)
+			for _, id := range splitIDs(m.Labels[helperHeld]) {
+				if !contains(h.prior, id) && !contains(running, id) {
+					h.prior = append(h.prior, id)
 				}
 			}
 		}
-		if len(toStart) == 0 {
+		if len(running) == 0 && len(h.prior) == 0 {
+			continue
+		}
+		mu.Lock()
+		holds = append(holds, h)
+		mu.Unlock()
+		if len(running) == 0 {
 			continue
 		}
 		vol, err := d.ensureModuleVolume(ctx, module)
 		if err != nil {
-			_ = release(context.WithoutCancel(ctx), nil)
-			return nil, err
+			return fail(err)
 		}
 		// The marker names the containers this hold stops, so a supervisor that
 		// dies before the release starts them again (RecoverModuleData).
-		marker, err := d.moduleDataHelper(ctx, module, vol, true, nil, map[string]string{helperRestart: strings.Join(toStart, ",")})
+		marker, err := d.moduleDataHelper(ctx, module, vol, true, nil, map[string]string{helperRestart: strings.Join(running, ",")})
 		if err != nil {
-			_ = release(context.WithoutCancel(ctx), nil)
-			return nil, err
+			return fail(err)
 		}
 		h.marker = marker
-		holds = append(holds, h)
-		for _, id := range toStart {
-			if !contains(running, id) {
-				h.stopped = append(h.stopped, id)
-				continue
-			}
+		for _, id := range running {
 			if err := d.Stop(ctx, id); err != nil && !errors.Is(err, errDockerNotModified) {
-				_ = release(context.WithoutCancel(ctx), nil)
-				return nil, fmt.Errorf("stop module %s: %w", module, err)
+				return fail(fmt.Errorf("stop module %s: %w", module, err))
 			}
 			h.stopped = append(h.stopped, id)
 		}
@@ -538,10 +605,25 @@ func (d *DockerRuntime) HoldModules(ctx context.Context, modules []string) (func
 	return release, nil
 }
 
+// HeldModules returns the modules with a held marker.
+func (d *DockerRuntime) HeldModules(ctx context.Context) (map[string]bool, error) {
+	held, err := d.heldMarkers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for m, markers := range held {
+		if len(markers) > 0 {
+			out[m] = true
+		}
+	}
+	return out, nil
+}
+
 // helperHeld labels a marker for module containers a restore left stopped because
 // their files didn't go back or don't match the restored module. The supervisor's
-// next start leaves them stopped; the next restore takes them into its hold and
-// starts them once their files are back.
+// next start leaves them stopped, and so does a later restore, unless it puts back
+// files and rows that match (HoldSettled). An admin's start clears the marker.
 const helperHeld = "togavsu.helper.held"
 
 // markHeld leaves a held marker on the module's volume for the containers ids.
@@ -764,7 +846,10 @@ func (d *DockerRuntime) ExportModuleVolume(ctx context.Context, v ModuleVolume, 
 	}
 	// The volume must still be there: binding a missing one would create an empty
 	// volume without its labels and copy nothing.
-	if err := d.call(ctx, http.MethodGet, dockerAPI+"/volumes/"+url.PathEscape(v.Volume), nil, nil); err != nil {
+	if v.Volume != d.ModuleVolumeName(v.Module) {
+		return fmt.Errorf("module %s volume %s: %w", v.Module, v.Volume, errForeignVolume)
+	}
+	if err := d.checkModuleVolume(ctx, v.Volume, v.Module); err != nil {
 		return fmt.Errorf("module %s volume: %w", v.Module, err)
 	}
 	found, err := d.list(ctx, map[string][]string{"label": {"togavsu.module=" + v.Module}}, false)
@@ -808,18 +893,29 @@ func (d *DockerRuntime) ExportModuleVolume(ctx context.Context, v ModuleVolume, 
 //   - settle puts back the files of a swap a supervisor that died partway left
 //     half done and removes any stage.
 //   - prepare settles, then makes an empty stage.
-//   - swap moves the current files aside, moves the staged copy in, and removes
-//     what it moved aside. A move that fails puts the current files back.
-//   - discard removes the stage.
+//   - swap moves the current files aside, marks that they are all aside, moves
+//     the staged copy in, and removes what it moved aside. A move that fails puts
+//     the current files back.
+//
+// The marker .togavsu-restore-in tells settle and a failed swap which half the
+// swap reached, and holds the folder's owner and mode from before. Without it, the files outside the swap's own entries are current
+// files that weren't moved yet, so putting back only moves the aside ones back.
+// With it, every file outside those entries came from the stage and is removed
+// first; the marker goes before the aside files move back, so a putting back cut
+// short by a crash never removes a current file on its next try.
 const moduleSwapScript = `set -u
 cd ` + ModuleDataMount + ` || exit 1
-new=.togavsu-restore-new old=.togavsu-restore-old done=.togavsu-restore-done
-own() { case "$1" in "$new"|"$old"|"$done") return 0;; esac; return 1; }
+new=.togavsu-restore-new old=.togavsu-restore-old done=.togavsu-restore-done in=.togavsu-restore-in
+own() { case "$1" in "$new"|"$old"|"$done"|"$in") return 0;; esac; return 1; }
 undo() {
-  for f in * .[!.]* ..?*; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    own "$f" || rm -rf -- "$f" || return 1
-  done
+  if [ -e "$in" ]; then
+    for f in * .[!.]* ..?*; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      own "$f" || rm -rf -- "$f" || return 1
+    done
+    if read -r ug md < "$in"; then chown "$ug" . && chmod "$md" . || return 1; fi
+    rm -f -- "$in" || return 1
+  fi
   for f in "$old"/* "$old"/.[!.]* "$old"/..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     mv -- "$f" . || return 1
@@ -829,7 +925,7 @@ undo() {
 settle() {
   rm -rf -- "$done" || return 1
   if [ -d "$old" ]; then undo || return 1; fi
-  rm -rf -- "$new"
+  rm -f -- "$in" && rm -rf -- "$new"
 }
 case "$1" in
 settle)
@@ -837,19 +933,21 @@ settle)
 prepare)
   settle && mkdir -m 700 -- "$new" ;;
 swap)
-  [ -d "$new/togavsu-data" ] && [ ! -e "$old" ] || exit 1
+  [ -d "$new/togavsu-data" ] && [ ! -e "$old" ] && [ ! -e "$in" ] || exit 1
   mkdir -m 700 -- "$old" || exit 1
   for f in * .[!.]* ..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     own "$f" && continue
     mv -- "$f" "$old/" || { undo; exit 1; }
   done
+  stat -c '%u:%g %a' . > "$in" || { undo; exit 1; }
   for f in "$new"/togavsu-data/* "$new"/togavsu-data/.[!.]* "$new"/togavsu-data/..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     mv -- "$f" . || { undo; exit 1; }
   done
   chown "$(stat -c %u:%g "$new/togavsu-data")" . && chmod "$(stat -c %a "$new/togavsu-data")" . || { undo; exit 1; }
-  mv -- "$old" "$done" && rm -rf -- "$new" "$done" ;;
+  mv -- "$old" "$done" || { undo; exit 1; }
+  rm -rf -- "$in" "$new" "$done" ;;
 discard)
   rm -rf -- "$new" ;;
 *) exit 2 ;;
@@ -940,7 +1038,27 @@ func (d *DockerRuntime) RemoveModuleVolume(ctx context.Context, module string) e
 	if err := safeModule(module); err != nil {
 		return err
 	}
-	err := d.call(ctx, http.MethodDelete, dockerAPI+"/volumes/"+url.PathEscape(d.ModuleVolumeName(module)), nil, nil)
+	name := d.ModuleVolumeName(module)
+	if err := d.checkModuleVolume(ctx, name, module); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	// A module a restore left stopped has a marker helper that mounts the volume,
+	// and Docker won't remove a volume in use. The module is going, so its markers go.
+	helpers, err := d.listByLabel(ctx, "togavsu.role=module-data-helper", "")
+	if err != nil {
+		return err
+	}
+	for _, h := range helpers {
+		if h.Labels["togavsu.helper.module"] == module && h.Labels[helperVolume] == name {
+			if err := d.Remove(ctx, h.ID); err != nil && !errors.Is(err, ErrNotFound) {
+				return fmt.Errorf("remove module %s helper: %w", module, err)
+			}
+		}
+	}
+	err = d.call(ctx, http.MethodDelete, dockerAPI+"/volumes/"+url.PathEscape(name), nil, nil)
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}

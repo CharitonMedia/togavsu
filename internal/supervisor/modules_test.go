@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -698,7 +699,7 @@ func TestHoldModulesStopsUntilRelease(t *testing.T) {
 	if marker == nil || marker.labels[helperRestart] != "m1" || marker.labels[helperVolume] != "togavsu_mod_matter-clock_data" {
 		t.Fatalf("no crash marker naming the held module: %+v", marker)
 	}
-	if err := release(context.Background(), nil); err != nil {
+	if err := release(context.Background(), nil, HoldResume); err != nil {
 		t.Fatal(err)
 	}
 	if c.state != "running" {
@@ -759,15 +760,16 @@ func TestModuleImportStagesTheCopyBeforeTheSwap(t *testing.T) {
 }
 
 // A hold's release leaves the modules it is told to keep down stopped behind a held
-// marker: the next supervisor start doesn't run them, and the next restore's hold
-// takes them in and starts them once their files are back.
+// marker: the next supervisor start doesn't run them. A later hold that only
+// resumes leaves them stopped, a later hold that decides nothing yet leaves them
+// too, and only one whose restore put back matching files and rows starts them.
 func TestHoldModulesKeepsTheNamedModulesStopped(t *testing.T) {
 	rt, engine, c := moduleEngine(t)
 	release, err := rt.HoldModules(context.Background(), []string{"matter-clock"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := release(context.Background(), map[string]bool{"matter-clock": true}); err != nil {
+	if err := release(context.Background(), map[string]HoldOutcome{"matter-clock": HoldKeep}, HoldResume); err != nil {
 		t.Fatal(err)
 	}
 	if c.state == "running" {
@@ -777,17 +779,35 @@ func TestHoldModulesKeepsTheNamedModulesStopped(t *testing.T) {
 	if len(held) != 1 || held[0].labels[helperHeld] != "m1" || held[0].labels[helperRestart] != "" {
 		t.Fatalf("markers %+v", held)
 	}
+	if h, err := rt.HeldModules(context.Background()); err != nil || !h["matter-clock"] {
+		t.Fatalf("held modules %v %v", h, err)
+	}
 	if err := rt.RecoverModuleData(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
 	if c.state == "running" || len(helpersOf(engine)) != 1 {
 		t.Fatal("recovery started a module the restore kept down")
 	}
+	// A restore that fails before its swap, or puts back nothing for this module,
+	// resumes only what it stopped itself.
 	again, err := rt.HoldModules(context.Background(), []string{"matter-clock"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := again(context.Background(), nil); err != nil {
+	if err := again(context.Background(), nil, HoldLeave); err != nil {
+		t.Fatal(err)
+	}
+	if err := again(context.Background(), nil, HoldResume); err != nil {
+		t.Fatal(err)
+	}
+	if c.state == "running" || len(helpersOf(engine)) != 1 {
+		t.Fatal("a later restore started a module an earlier one kept down")
+	}
+	settled, err := rt.HoldModules(context.Background(), []string{"matter-clock"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := settled(context.Background(), map[string]HoldOutcome{"matter-clock": HoldSettled}, HoldResume); err != nil {
 		t.Fatal(err)
 	}
 	if c.state != "running" {
@@ -891,6 +911,63 @@ func TestExportModuleVolumeRefusesAMissingVolume(t *testing.T) {
 	}
 	if len(engine.volumes) != 0 || len(helpersOf(engine)) != 0 {
 		t.Fatalf("volumes %v", engine.volumes)
+	}
+}
+
+// A volume with the module's data volume name that this installation didn't make
+// (no module data labels, or another module's) is never written, copied or deleted.
+func TestModuleVolumeRefusesAVolumeItDidntMake(t *testing.T) {
+	ctx := context.Background()
+	for name, labels := range map[string]map[string]string{
+		"unlabeled":      nil,
+		"another module": {"togavsu.role": "module-data", "togavsu.module": "docs"},
+	} {
+		rt, engine, c := moduleEngine(t)
+		vol := rt.ModuleVolumeName("matter-clock")
+		engine.volumes = map[string]map[string]string{vol: labels}
+		if err := rt.ImportModuleVolume(ctx, "matter-clock", bytes.NewReader(nil)); !errors.Is(err, errForeignVolume) {
+			t.Fatalf("%s: import %v", name, err)
+		}
+		if err := rt.ExportModuleVolume(ctx, ModuleVolume{Module: "matter-clock", Volume: vol}, io.Discard); !errors.Is(err, errForeignVolume) {
+			t.Fatalf("%s: export %v", name, err)
+		}
+		if err := rt.RemoveModuleVolume(ctx, "matter-clock"); !errors.Is(err, errForeignVolume) {
+			t.Fatalf("%s: remove %v", name, err)
+		}
+		if _, ok := engine.volumes[vol]; !ok || c.state != "running" || len(helpersOf(engine)) != 0 {
+			t.Fatalf("%s: volumes %v state %s helpers %d", name, engine.volumes, c.state, len(helpersOf(engine)))
+		}
+	}
+}
+
+// A copy names the volume it reads; one that isn't the module's data volume is refused.
+func TestExportModuleVolumeRefusesAnotherVolumeName(t *testing.T) {
+	rt, engine, _ := moduleEngine(t)
+	engine.volumes = map[string]map[string]string{"pgdata": {"togavsu.role": "module-data", "togavsu.module": "matter-clock"}}
+	if err := rt.ExportModuleVolume(context.Background(), ModuleVolume{Module: "matter-clock", Volume: "pgdata"}, io.Discard); err == nil {
+		t.Fatal("copied a volume by another name")
+	}
+}
+
+// Deleting the data volume of a module a restore left stopped removes its held
+// marker first, since the marker mounts the volume.
+func TestRemoveModuleVolumeRemovesHeldMarkers(t *testing.T) {
+	rt, engine, _ := moduleEngine(t)
+	release, err := rt.HoldModules(context.Background(), []string{"matter-clock"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := release(context.Background(), map[string]HoldOutcome{"matter-clock": HoldKeep}, HoldResume); err != nil {
+		t.Fatal(err)
+	}
+	if len(helpersOf(engine)) != 1 {
+		t.Fatalf("markers %d", len(helpersOf(engine)))
+	}
+	if err := rt.RemoveModuleVolume(context.Background(), "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	if len(helpersOf(engine)) != 0 || len(engine.volumes) != 0 {
+		t.Fatalf("helpers %d volumes %v", len(helpersOf(engine)), engine.volumes)
 	}
 }
 

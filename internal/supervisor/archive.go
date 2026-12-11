@@ -50,6 +50,9 @@ type Manifest struct {
 	// an archive from an older supervisor has neither.
 	ModuleVersions map[string]string `json:"module_versions,omitempty"`
 	ModulesListed  bool              `json:"modules_listed,omitempty"`
+	// ModulesHeld names the modules a restore had left stopped, with files and rows
+	// that didn't match, when the backup was taken.
+	ModulesHeld []string `json:"modules_held,omitempty"`
 }
 
 // ManifestFieldKey is the field key sealed for the archive: AES-256-GCM under

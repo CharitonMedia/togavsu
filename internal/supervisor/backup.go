@@ -187,6 +187,7 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	// volumes listed are the ones installed when the snapshot is taken.
 	var vols []ModuleVolume
 	var versions map[string]string
+	var held []string
 	thaw := func() {}
 	defer func() { thaw() }()
 	if s.ModuleData != nil {
@@ -206,6 +207,16 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 		if err != nil {
 			return BackupMeta{}, fmt.Errorf("module data: %w", err)
 		}
+		// A module a restore left stopped goes back stopped when this backup is
+		// restored, since its files and rows didn't match when it was taken.
+		heldNow, err := s.ModuleData.HeldModules(ctx)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+		for m := range heldNow {
+			held = append(held, m)
+		}
+		sort.Strings(held)
 		unfreeze, err := s.ModuleData.FreezeModules(ctx, mods)
 		if err != nil {
 			return BackupMeta{}, fmt.Errorf("module data: %w", err)
@@ -319,6 +330,7 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	if s.ModuleData != nil {
 		man.ModuleVersions = versions
 		man.ModulesListed = true
+		man.ModulesHeld = held
 	}
 	if s.FieldKey != nil {
 		key, err := s.FieldKey(ctx)

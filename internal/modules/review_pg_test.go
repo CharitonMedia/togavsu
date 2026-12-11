@@ -265,6 +265,16 @@ func TestPGUninstallNeedsTheModuleFiles(t *testing.T) {
 		t.Fatal("a refused delete removed the module data")
 	}
 	e.rt.StopFail = nil
+	// The volume can't be removed (a helper still mounts it, say): nothing is
+	// deleted, and the same backup still works on the next try.
+	e.rt.RemoveDataFail = errors.New("synthetic: volume in use")
+	if r := del(withFiles.ID); r.code != http.StatusConflict {
+		t.Fatalf("delete went ahead without removing the volume: %d %s", r.code, r.body)
+	}
+	if !e.schemaExists("matter-clock") {
+		t.Fatal("a failed volume removal dropped the schema first")
+	}
+	e.rt.RemoveDataFail = nil
 	if r := del(withFiles.ID); r.code != http.StatusOK {
 		t.Fatalf("a backup with the module's files was refused: %d %s", r.code, r.body)
 	}

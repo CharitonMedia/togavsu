@@ -1678,6 +1678,9 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, error) {
 		if err == nil && (b.ID == "" || b.SHA256 == "") {
 			err = errors.New("the backup is incomplete")
 		}
+		if err == nil {
+			err = s.backupHasFiles(ctx, r, b)
+		}
 	}
 	if err != nil {
 		if locked && r.Enabled {
@@ -1795,6 +1798,14 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			return View{}, domain.Conflict("the module's container couldn't be removed, so its data wasn't deleted. Try the uninstall again")
 		}
 	}
+	// The module's data volume, if it had one, is in the same backup as its schema.
+	// It goes before the schema: if the volume can't be removed, nothing is deleted
+	// yet, and the uninstall can be tried again against the same backup.
+	if rm, ok := s.d.Runtime.(DataRemover); ok && in.Data == "delete" {
+		if err := rm.RemoveData(ctx, id); err != nil {
+			return View{}, domain.Conflict("the module's files couldn't be deleted, so its data was kept: " + err.Error() + ". Try the uninstall again")
+		}
+	}
 	if exists, err := s.schemas.SchemaExists(ctx, id); err != nil {
 		return View{}, err
 	} else if exists {
@@ -1806,12 +1817,6 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			r.SchemaState, r.DataQuietSince = "locked", s.now().UnixMicro()
 		}
 		if err != nil {
-			return View{}, err
-		}
-	}
-	// The module's data volume, if it had one, is in the same backup as its schema.
-	if rm, ok := s.d.Runtime.(DataRemover); ok && in.Data == "delete" {
-		if err := rm.RemoveData(ctx, id); err != nil {
 			return View{}, err
 		}
 	}

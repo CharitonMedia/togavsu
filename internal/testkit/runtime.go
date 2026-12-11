@@ -39,6 +39,8 @@ type Runtime struct {
 	// StopFail, when set, is the error of Stop and Remove, which then leave the
 	// module running. Set it only while no module call is running.
 	StopFail error
+	// RemoveDataFail, when set, is RemoveData's error, which then keeps the volume.
+	RemoveDataFail error
 
 	coreURL func() string
 	dsn     string
@@ -145,6 +147,9 @@ func (f *Runtime) Remove(ctx context.Context, module string) error { return f.St
 func (f *Runtime) RemoveData(_ context.Context, module string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.RemoveDataFail != nil {
+		return f.RemoveDataFail
+	}
 	f.dataRemoved = append(f.dataRemoved, module)
 	return nil
 }

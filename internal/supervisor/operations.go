@@ -125,6 +125,8 @@ type RestoreRecord struct {
 	// ModuleDataFailed is true when a module's files didn't go back or a module
 	// was left stopped (ModuleData says which).
 	ModuleDataFailed bool `json:"module_data_failed,omitempty"`
+	// ModulesStopped names the modules the restore left stopped.
+	ModulesStopped []string `json:"modules_stopped,omitempty"`
 }
 
 // Catalog reads live database names. An error means the catalog was not
@@ -167,6 +169,9 @@ type Operations struct {
 	files map[string]keptFiles
 	// moduleSpool holds a restore's checked module data until it is written.
 	moduleSpool map[string]keptModuleData
+	// moduleWaiting holds a restore's modules from when their files are written
+	// until the restore's file import is done.
+	moduleWaiting map[string]modulesAfterFiles
 	// moduleImporting counts restores writing module data; the core stays held
 	// until each is done, so no module writes into a volume about to be replaced.
 	moduleImporting int
@@ -846,6 +851,9 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 	// doesn't come back healthy leaves the restore pending, which must not leave
 	// the modules running on the files from before.
 	rec = o.importModuleData(rec)
+	// The modules the restore didn't keep stopped start only once the file import
+	// is done; a restore left pending leaves them to the next recovery.
+	defer o.leaveModulesWaiting(rec.ID)
 	if startErr := o.restoreWriters(rec, stopped); startErr != nil {
 		if o.Outbox != nil {
 			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: core not healthy", "The backup's data was restored, but the core didn't come back healthy. The restore stays open. Togavsu tries again the next time the supervisor starts. Cause: "+Scrub(startErr.Error()))
@@ -856,6 +864,7 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 	if done {
 		return rec, ferr
 	}
+	rec = o.startModulesAfterFiles(rec, nil, false)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Finished = o.now().UTC()
@@ -924,6 +933,7 @@ func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, e
 	// The swap replaced the database, so the module volumes go back before
 	// anything that can leave the restore pending.
 	rec = o.importModuleData(rec)
+	defer o.leaveModulesWaiting(rec.ID)
 	if startErr := o.restoreWriters(rec, stopped); startErr != nil {
 		return o.keepPending(rec, phaseApplied, writerRecoveryReason(startErr), startErr)
 	}
@@ -939,6 +949,7 @@ func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, e
 	if done {
 		return rec, ferr
 	}
+	rec = o.startModulesAfterFiles(rec, nil, false)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Finished = o.now().UTC()
@@ -1692,6 +1703,7 @@ func (o *Operations) recoverOne(ctx context.Context, item journalRecord) error {
 			return nil
 		}
 		rec = o.importModuleData(rec)
+		rec = o.startModulesAfterFiles(rec, nil, false)
 		rec.Status = "completed"
 		rec.Recovery = ""
 		rec.Finished = o.now().UTC()
@@ -1801,6 +1813,7 @@ func (o *Operations) recoverCommitted(item journalRecord) error {
 		return nil
 	}
 	rec = o.importModuleData(rec)
+	rec = o.startModulesAfterFiles(rec, nil, false)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Cleanup = ""
@@ -2294,6 +2307,15 @@ func (o *Operations) rollBackFiles(rec RestoreRecord, safetyID string, ferr erro
 		return saved, errors.Join(ferr, err)
 	}
 	done, rerr := o.executeRestore(rb)
+	// The modules this restore left waiting go with the rollback's outcome: those
+	// whose safety copy didn't go back stay stopped, and if the rollback failed,
+	// all of them do, since their files may not match the database that is live.
+	rolledBack := rerr == nil && done.Status == "completed"
+	keep := map[string]bool{}
+	for _, m := range done.ModulesStopped {
+		keep[m] = true
+	}
+	o.startModulesAfterFiles(rec, keep, !rolledBack)
 	if rerr != nil || done.Status != "completed" {
 		notify("Restore needs attention: files not restored", "The database was restored and the core is running. The stored files were not restored, and putting the previous database back failed (restore "+opID+"). Cause: ")
 		return saved, errors.Join(ferr, rerr)

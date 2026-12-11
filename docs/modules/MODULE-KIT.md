@@ -381,8 +381,14 @@ c.Install(signed)
 ## Keeping files on disk
 
 A module's container loses anything it writes when the supervisor replaces it, as an
-update does. Keep records in your schema. For files that have to live on disk,
-name one folder in the manifest:
+update does. Keep records in your schema. Firm files (anything a person at the firm or
+a client would open, such as a document, a scan, an attachment or a recording) go
+through the core's Files API (`publishFile`, `files:write`), never into a module folder.
+The core applies matter walls and attorney-only rules to those files, keeps their
+versions and audits who opened them; a module folder has none of that. The data folder
+is for the module's private working state: a cache, an index, a queue, a sync cursor,
+something the module can rebuild or that no one reads directly. Name one folder in the
+manifest:
 
 ```yaml
 container:
@@ -398,13 +404,16 @@ most 200 characters, and outside the system folders (`/proc`, `/sys`, `/dev`, `/
 
 During a backup the supervisor pauses the container, takes the database snapshot the
 dump reads from, copies the folder, and lets the container run again before the dump
-starts. A restore stops it before the database swap and starts it again once the folder
-is written, so your files and your rows always come from the same moment.
+starts. A restore stops it before its safety backup, writes the folder after the
+database swap, and starts it again only once the restore's firm files are back too, so
+your files and your rows always come from the same moment.
 
 Keep links inside the folder. A link that points outside it, or a file written through a
 link, is left out of the backup. A restore keeps your module stopped when the installed
 version differs from the backup's, so new code never runs against old files; the admin
-installs the backup's version to run it.
+installs the backup's version to run it. A module that was stopped when the backup was
+taken, because an earlier restore couldn't match its files to its rows, stays stopped
+after a restore of that backup too.
 
 ## Network access
 

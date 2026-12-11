@@ -30,8 +30,12 @@ type dataRuntime struct {
 	onImport func(module string)
 	// failRelease is what the restore's release of held modules returns.
 	failRelease error
-	// keptStopped is what the release was told to leave down.
+	// keptStopped is what the release was told to leave down; settled is what it
+	// was told to start with any earlier hold cleared.
 	keptStopped map[string]bool
+	settled     map[string]bool
+	// held are the modules an earlier restore left stopped.
+	held map[string]bool
 	// versions is each module's installed version.
 	versions map[string]string
 	// shared counts holders of the lifecycle lock.
@@ -84,26 +88,58 @@ func (r *dataRuntime) FreezeModules(_ context.Context, modules []string) (func()
 	}, nil
 }
 
-func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(context.Context, map[string]bool) error, error) {
+func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(context.Context, map[string]HoldOutcome, HoldOutcome) error, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.events = append(r.events, "hold:"+strings.Join(modules, ","))
 	if r.scriptRuntime != nil {
 		r.add("hold:" + strings.Join(modules, ","))
 	}
-	var once sync.Once
-	return func(_ context.Context, keepStopped map[string]bool) error {
-		once.Do(func() {
-			r.mu.Lock()
+	decided := map[string]bool{}
+	return func(_ context.Context, outcome map[string]HoldOutcome, rest HoldOutcome) error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.keptStopped == nil {
+			r.keptStopped = map[string]bool{}
+		}
+		if r.settled == nil {
+			r.settled = map[string]bool{}
+		}
+		for _, m := range modules {
+			out, ok := outcome[m]
+			if !ok {
+				out = rest
+			}
+			if decided[m] || out == HoldLeave {
+				continue
+			}
+			decided[m] = true
+			switch out {
+			case HoldKeep:
+				r.keptStopped[m] = true
+			case HoldSettled:
+				r.settled[m] = true
+			}
+		}
+		if rest != HoldLeave {
 			r.events = append(r.events, "release")
-			r.keptStopped = keepStopped
 			if r.scriptRuntime != nil {
 				r.add("release")
 			}
-			r.mu.Unlock()
-		})
-		return r.failRelease
+			return r.failRelease
+		}
+		return nil
 	}, nil
+}
+
+func (r *dataRuntime) HeldModules(context.Context) (map[string]bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]bool{}
+	for m := range r.held {
+		out[m] = true
+	}
+	return out, nil
 }
 
 func (r *dataRuntime) ListModuleVolumes(context.Context) ([]ModuleVolume, error) {
@@ -188,9 +224,16 @@ func dataTar(t *testing.T, files map[string]string) []byte {
 
 func moduleDataOps(t *testing.T, vols map[string][]byte, withData bool) (*Operations, *dataRuntime, string, *[]string) {
 	t.Helper()
+	return moduleDataOpsHeld(t, vols, withData, nil)
+}
+
+// moduleDataOpsHeld is moduleDataOps with held naming the modules an earlier
+// restore left stopped when the backup was taken.
+func moduleDataOpsHeld(t *testing.T, vols map[string][]byte, withData bool, held map[string]bool) (*Operations, *dataRuntime, string, *[]string) {
+	t.Helper()
 	store := testStore(t)
 	order := &[]string{}
-	rt := &dataRuntime{scriptRuntime: &scriptRuntime{order: order, cores: []ContainerInfo{{ID: "core-1", Name: "core", Image: "img"}}}, vols: vols}
+	rt := &dataRuntime{scriptRuntime: &scriptRuntime{order: order, cores: []ContainerInfo{{ID: "core-1", Name: "core", Image: "img"}}}, vols: vols, held: held}
 	if withData {
 		store.ModuleData = rt
 	}
@@ -506,8 +549,9 @@ func TestRestoreAfterASupervisorRestartSaysModuleFilesWerentPutBack(t *testing.T
 }
 
 // A core that doesn't come back after the swap leaves the restore pending; the
-// module files still go back and the modules start, so none runs on the files from
-// before against the restored rows.
+// module files still go back, and the modules stay stopped with their restart
+// markers until the next recovery, so none runs on the files from before against
+// the restored rows or before the restore's files are in.
 func TestRestoreWithAnUnhealthyCoreStillPutsModuleFilesBack(t *testing.T) {
 	before := dataTar(t, map[string]string{"togavsu-data/a": "from the backup"})
 	ops, rt, id, order := moduleDataOps(t, map[string][]byte{"docs": before}, true)
@@ -521,8 +565,8 @@ func TestRestoreWithAnUnhealthyCoreStillPutsModuleFilesBack(t *testing.T) {
 		t.Fatal("docs module files are not the backup's")
 	}
 	got := strings.Join(*order, ",")
-	if !strings.Contains(got, "module-data:docs,release") {
-		t.Fatalf("module not written and started again: %s", got)
+	if !strings.Contains(got, "module-data:docs") || strings.Contains(got, "release") {
+		t.Fatalf("module not written, or started before the restore finished: %s", got)
 	}
 	if item, ok := ops.journalItem(rec.ID); !ok || item.ModuleData != "" || strings.Join(item.Record.ModuleData, "|") != "docs: put back from the backup" {
 		t.Fatalf("journal %+v", item)
@@ -690,7 +734,7 @@ func TestOpenRestoreAfterACommittedSwapPutsModuleFilesBack(t *testing.T) {
 	if !bytes.Equal(rt.vols["docs"], backup) {
 		t.Fatal("docs module files are not the backup's")
 	}
-	if s := strings.Join(*order, ","); !strings.Contains(s, "hold:docs,module-data:docs,release") {
+	if s := strings.Join(*order, ","); !strings.Contains(s, "hold:docs,module-data:docs") || strings.Contains(s, "release") {
 		t.Fatalf("order %s", s)
 	}
 	if strings.Join(got.ModuleData, "|") != "docs: put back from the backup" || got.Status != "running" {
@@ -787,4 +831,84 @@ func TestModuleDataTarLinks(t *testing.T) {
 			t.Fatalf("restore accepted it: %v", err)
 		}
 	})
+}
+
+// A module held stopped when the backup was taken (its files and records didn't
+// match) comes back stopped, named in the record, rather than started on them.
+func TestRestoreKeepsAModuleHeldAtBackupStopped(t *testing.T) {
+	ops, rt, id, _ := moduleDataOpsHeld(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true, map[string]bool{"docs": true})
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if !rt.keptStopped["docs"] || rt.settled["docs"] {
+		t.Fatalf("kept %v settled %v", rt.keptStopped, rt.settled)
+	}
+	if strings.Join(rec.ModulesStopped, ",") != "docs" || !strings.Contains(strings.Join(rec.ModuleData, "\n"), "docs: put back from the backup, and stopped: it was stopped when this backup was taken") {
+		t.Fatalf("record %+v", rec)
+	}
+}
+
+// A module an earlier restore left stopped starts once a later restore puts back
+// files that match, and its stopped mark is cleared.
+func TestRestoreClearsAnEarlierHoldOnModulesItPutsBack(t *testing.T) {
+	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
+	rt.held = map[string]bool{"docs": true}
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if !rt.settled["docs"] || rt.keptStopped["docs"] || len(rec.ModulesStopped) != 0 {
+		t.Fatalf("kept %v settled %v record %+v", rt.keptStopped, rt.settled, rec)
+	}
+}
+
+// The modules a restore left waiting for its file import start with their own
+// outcome, except those a rollback names, which stay stopped; a rollback that
+// failed leaves them all stopped.
+func TestModulesAfterFilesFollowTheRollback(t *testing.T) {
+	type call struct {
+		outcome map[string]HoldOutcome
+		rest    HoldOutcome
+	}
+	for _, tc := range []struct {
+		name     string
+		keep     map[string]bool
+		keepAll  bool
+		wantDocs HoldOutcome
+		wantRest HoldOutcome
+	}{
+		{"files in", nil, false, HoldSettled, HoldResume},
+		{"rollback kept docs", map[string]bool{"docs": true}, false, HoldKeep, HoldResume},
+		{"rollback failed", nil, true, HoldKeep, HoldKeep},
+	} {
+		ops := &Operations{}
+		var got []call
+		unshared := 0
+		k := keptModuleData{
+			release: func(_ context.Context, outcome map[string]HoldOutcome, rest HoldOutcome) error {
+				got = append(got, call{outcome, rest})
+				return nil
+			},
+			unshare: func() { unshared++ },
+		}
+		ops.waitForFiles("r1", k, map[string]HoldOutcome{"docs": HoldSettled})
+		ops.startModulesAfterFiles(RestoreRecord{ID: "r1"}, tc.keep, tc.keepAll)
+		if len(got) != 1 || unshared != 1 {
+			t.Fatalf("%s: calls %v unshared %d", tc.name, got, unshared)
+		}
+		docs, ok := got[0].outcome["docs"]
+		if !ok {
+			docs = got[0].rest
+		}
+		if docs != tc.wantDocs || got[0].rest != tc.wantRest {
+			t.Fatalf("%s: %+v", tc.name, got[0])
+		}
+		// A second call, as from a deferred leave, decides nothing more.
+		ops.startModulesAfterFiles(RestoreRecord{ID: "r1"}, nil, false)
+		ops.leaveModulesWaiting("r1")
+		if len(got) != 1 || unshared != 1 {
+			t.Fatalf("%s: decided twice", tc.name)
+		}
+	}
 }
