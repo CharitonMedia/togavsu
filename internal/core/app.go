@@ -396,6 +396,8 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		allowed, err := app.Billing.PaymentEventReadable(ctx, p, ev)
 		return allowed && err == nil
 	})
+	// Autopay audit rows keep their matter's wall in the audit log.
+	app.Practice.SetAuditMatter(app.Billing.AutopayAuditMatter)
 	// CORE-05: absolute links and delivery through the system mail router.
 	app.Trust.FirmDomain = cfg.Domain
 	app.Billing.PortalLink = app.invoicePortalLink

@@ -457,6 +457,58 @@ func TestAutopayPLN14APIAndMCP(t *testing.T) {
 	}
 }
 
+// TestAutopayAuditKeepsTheWall: the autopay authorization and its charges are written to
+// the shared audit ledger with the client's IP and cap. The audit API and the MCP audit
+// tool show them to an admin on the matter's wall and hide them from an admin outside it.
+func TestAutopayAuditKeepsTheWall(t *testing.T) {
+	r := newAutopayRig(t)
+	f := r.f
+	inv, _ := r.invoice(t, r.matter, 25, 300_00)
+	chargeID, _, _, _ := r.charge(t, inv)
+	ctx := context.Background()
+	for _, id := range []string{r.autopayID, chargeID} {
+		if f.count(`SELECT count(*) FROM core.audit_log WHERE entity_id = $1`, id) == 0 {
+			t.Fatalf("no audit row for %s", id)
+		}
+	}
+	reads := func() map[string]string {
+		out := map[string]string{
+			"autopay API": f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=invoice_autopay&entity_id="+r.autopayID, nil).body,
+			"charge API":  f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=invoice_autopay_charge&entity_id="+chargeID, nil).body,
+			"whole API":   f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body,
+		}
+		call := mcpCall(f.admin, "listAuditLog", map[string]any{})
+		if strings.Contains(call.body, `"isError":true`) {
+			t.Fatalf("MCP audit log: %s", call.body)
+		}
+		out["MCP"] = call.body
+		return out
+	}
+
+	// On the wall: the admin sees both records.
+	if err := f.app.Practice.SetWall(ctx, domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.adminID), domain.ID(f.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	for where, body := range reads() {
+		// Each charge row names its autopay; the autopay's own rows don't name the charge.
+		if !strings.Contains(body, r.autopayID) || (where != "autopay API" && !strings.Contains(body, chargeID)) {
+			t.Fatalf("admin on the wall misses the autopay audit rows at %s: %.600s", where, body)
+		}
+	}
+
+	// Outside the wall: neither record, nor the authorization words, reaches the admin.
+	if err := f.app.Practice.SetWall(ctx, domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	for where, body := range reads() {
+		for _, secret := range []string{r.autopayID, chargeID, "up to the limit I set per invoice"} {
+			if strings.Contains(body, secret) {
+				t.Fatalf("admin outside the wall reads %s at %s: %.600s", secret, where, body)
+			}
+		}
+	}
+}
+
 // autopayFormFields returns what a browser sends for the form posting to action.
 func autopayFormFields(t *testing.T, page, action string) url.Values {
 	t.Helper()

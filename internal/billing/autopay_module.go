@@ -158,7 +158,9 @@ var autopaySourceMu sync.Mutex
 // autopayFromProcessor turns on the autopay a client asked for with a processor payment,
 // once the module records that payment completed with its own charge id as the
 // reference_number. It runs once per payment; a failure leaves the payment as it is and
-// is logged for the firm.
+// is logged for the firm. The client is checked again first (autopayClientAccess): a
+// client walled out or taken off the matter since the checkout opened gets no autopay,
+// though the payment that came back is kept.
 func (s *Service) autopayFromProcessor(ctx context.Context, grant ProcessorInit, pay Payment) {
 	if grant.Autopay == nil || !s.autopayOn() || pay.Status != PayCompleted || pay.ReferenceNumber == "" {
 		return
@@ -180,12 +182,37 @@ func (s *Service) autopayFromProcessor(ctx context.Context, grant ProcessorInit,
 		fail("autopay is no longer offered with this payment module")
 		return
 	}
+	if err := s.autopayClientAccess(ctx, grant); err != nil {
+		fail("the client who asked for it can no longer pay on this matter")
+		return
+	}
 	capCents := grant.Autopay.CapCents
 	ask := autopayAsk{On: true, CapCents: &capCents, Text: grant.Autopay.AuthorizationText, IP: grant.Autopay.AuthorizedIP}
 	if _, err := s.turnOnAutopay(ctx, grant.Autopay.ClientUserID, ask, grant.ContactID, grant.MatterID,
 		autopaySource{Processor: grant.ProcessorModuleID, ChargeID: pay.ReferenceNumber, PaymentID: pay.ID}); err != nil {
 		fail(err.Error())
 	}
+}
+
+// autopayClientAccess checks the client who ticked the autopay box as a new pay page
+// submission would be checked (clientPaymentAccess): still an active client, the matter
+// still shared with them and inside any wall around it, and still linked to the bound
+// contact, a party on the matter.
+func (s *Service) autopayClientAccess(ctx context.Context, grant ProcessorInit) error {
+	denied := domain.Forbidden("the client can no longer pay on this matter")
+	user, err := s.d.Practice.User(ctx, grant.Autopay.ClientUserID)
+	if err != nil || !user.Active {
+		return denied
+	}
+	roles, err := domain.ParseRoles(user.Roles)
+	if err != nil {
+		return denied
+	}
+	p := domain.Principal{UserID: user.ID, Roles: roles, Source: domain.SourceModule, ModuleID: grant.ProcessorModuleID}
+	if !ClientOnly(p) {
+		return denied
+	}
+	return s.clientPaymentAccess(ctx, p, grant.MatterID, grant.ContactID)
 }
 
 // errAutopayAlreadyCharged is cancel_scheduled's already_charged: nothing was cancelled and

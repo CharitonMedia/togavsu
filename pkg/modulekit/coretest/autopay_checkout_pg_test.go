@@ -272,6 +272,29 @@ func TestAutopayModuleCheckoutReplayWall(t *testing.T) {
 	}
 }
 
+// TestAutopayModuleCheckoutWalledBeforePayment: a client walled out of the matter after
+// the module's page opened still pays there, and the module's charge is recorded as the
+// trust deposit, so no money goes missing. The standing autopay is not turned on, and the
+// firm's payment error log says why.
+func TestAutopayModuleCheckoutWalledBeforePayment(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	start := c.Client.Must(http.StatusCreated, "POST", "/api/v1/payments/processor-initializations", autopayCheckoutBody(t, c))
+
+	c.Wall(c.Open, c.Attorney)
+	if r := pp.Pay(start, "synthetic-walled-charge"); r.Code != http.StatusCreated {
+		t.Fatalf("module payment after the wall: %d %s", r.Code, r.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE id = $1 AND reference_number = 'synthetic-walled-charge' AND status = 'completed' AND destination = 'trust'`, start.JSON["payment_id"]); n != 1 {
+		t.Fatalf("the walled client's payment was not recorded: %d", n)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.invoice_autopay`); n != 0 {
+		t.Fatalf("autopay turned on for a client walled out of the matter: %d", n)
+	}
+	if n := c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'payment_error_log' AND body LIKE '%synthetic-walled-charge%'`); n != 1 {
+		t.Fatalf("payment error log rows for the refused autopay: %d", n)
+	}
+}
+
 // TestAutopayModuleCheckoutConcurrentKey: first submissions with one Idempotency-Key sent
 // at the same moment make one initialization, one grant and one call to the module. The
 // others get a conflict while that call still waits; once it is answered, a replay

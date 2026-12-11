@@ -40,6 +40,8 @@ const (
 	EventAutopayChargeChecked = "invoice_autopay.charge_checked"
 	// AutopayChargeRecord is the record type of those events.
 	AutopayChargeRecord = "invoice_autopay_charge"
+	// AutopayRecord is the record and audit entity type of an autopay authorization.
+	AutopayRecord = "invoice_autopay"
 )
 
 // autopayOne counts what PRD 5.7 fixes at one: one occurrence per scheduled charge, one
@@ -184,7 +186,7 @@ func (s *Service) turnOnAutopay(ctx context.Context, client domain.ID, in autopa
 			if err := s.updateAutopay(t.ctx, old); err != nil {
 				return err
 			}
-			if err := t.diff("invoice_autopay", old.ID, autopayAudit(before), autopayAudit(old), "Replaced by autopay "+string(id)); err != nil {
+			if err := t.diff(AutopayRecord, old.ID, autopayAudit(before), autopayAudit(old), "Replaced by autopay "+string(id)); err != nil {
 				return err
 			}
 			replaced = true
@@ -192,7 +194,7 @@ func (s *Service) turnOnAutopay(ctx context.Context, client domain.ID, in autopa
 		if err := s.insertAutopay(t.ctx, row); err != nil {
 			return err
 		}
-		return t.created("invoice_autopay", id, autopayAudit(row), "Client turned on invoice autopay with "+s.autopayProcessorName(ctx, row.Processor)+" charge "+src.ChargeID)
+		return t.created(AutopayRecord, id, autopayAudit(row), "Client turned on invoice autopay with "+s.autopayProcessorName(ctx, row.Processor)+" charge "+src.ChargeID)
 	})
 	if err != nil {
 		return "", err
@@ -1315,10 +1317,10 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 		if err := s.updateAutopay(t.ctx, row); err != nil {
 			return err
 		}
-		if err := t.diff("invoice_autopay", row.ID, autopayAudit(before), autopayAudit(row), "Autopay turned off"); err != nil {
+		if err := t.diff(AutopayRecord, row.ID, autopayAudit(before), autopayAudit(row), "Autopay turned off"); err != nil {
 			return err
 		}
-		return t.event(EventAutopayStopped, "invoice_autopay", row.ID, row.MatterID, "Invoice autopay turned off", false)
+		return t.event(EventAutopayStopped, AutopayRecord, row.ID, row.MatterID, "Invoice autopay turned off", false)
 	})
 	if err != nil {
 		return InvoiceAutopay{}, err
