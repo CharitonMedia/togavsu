@@ -1542,7 +1542,7 @@ SCHEMAS = _register(
                 "matter_id": _uuid(),
                 "scheduled_id": {"type": "string", "description": "The processor's id for the scheduled charge."},
                 "processor": {"type": "string", "description": "Where the charge is scheduled: lawpay, or the id of the payment module that schedule_invoice went to (payment.plans.v1). Every call and event for the charge goes there."},
-                "attention_code": _enum(["cancel_not_found", "cancel_unknown", "schedule_unknown", "set_aside"], "Set while staff need to check the charge with its payment module: the module didn't know it when asked to cancel it, or couldn't say whether it ran (nothing more is scheduled for the invoice until staff mark it checked), or a schedule the processor got no clear answer for may be held there (a cancelled row; nothing is scheduled for the invoice until staff mark it checked), or the module reported it paid or failed while Togavsu didn't hold it as scheduled for the autopay, so the event was set aside: any money is a trust deposit on the matter, not applied to the invoice."),
+                "attention_code": _enum(["cancel_not_found", "cancel_unknown", "schedule_unknown", "set_aside"], "Set while staff need to check the charge with its payment module: the module didn't know it when asked to cancel it, or couldn't say whether it ran (nothing more is scheduled for the invoice until staff mark it checked), or a schedule the processor got no clear answer for may be held there (a cancelled row; nothing is scheduled for the invoice until staff mark it checked, and nothing after that unless they report the processor confirmed it won't run), or the module reported it paid or failed while Togavsu didn't hold it as scheduled for the autopay, so the event was set aside: any money is a trust deposit on the matter, not applied to the invoice."),
                 "attention": {"type": "string", "description": "What staff need to know about the charge, in plain words, such as its payment module being unreachable."},
                 "amount_cents": _cents(),
                 "scheduled_for": _date("The day the processor charges it: the invoice's due date, or the next day when that had passed."),
@@ -1555,6 +1555,13 @@ SCHEMAS = _register(
             },
             ["id", "autopay_id", "invoice_id", "invoice_number", "matter_id", "scheduled_id", "processor", "amount_cents", "scheduled_for", "status", "created_at", "updated_at"],
             "One invoice charge made from an autopay. Togavsu never asks for a failed charge again; a retry the processor makes by itself that collects is recorded once as paid.",
+        ),
+        "InvoiceAutopayChargeCheck": _obj(
+            {
+                "outcome": _enum(["collected", "not_charged"], "Required when the charge's attention_code is schedule_unknown, and ignored otherwise: what the processor did with the schedule whose outcome was unknown. collected: it charged it; the charge is marked paid and autopay never schedules the invoice again, so staff apply the payment they recorded by hand. not_charged: it confirmed the charge won't run, so the invoice may be scheduled again."),
+            },
+            None,
+            "What staff found when they checked an autopay charge flagged for them. The body may be empty for any flag other than schedule_unknown.",
         ),
         "InvoiceAutopay": _obj(
             {

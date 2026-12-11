@@ -6717,8 +6717,11 @@ def _invoice_autopay(api: Contract) -> None:
         summary="Mark an autopay charge as checked",
         description=(
             "Records that staff checked, with its payment module, a scheduled charge the module couldn't cancel (attention_code "
-            "cancel_not_found or cancel_unknown), a schedule whose outcome was unknown (schedule_unknown, after which the "
-            "invoice may be scheduled again) or a charge set aside (set_aside). A charge the module didn't know is marked cancelled; a charge whose fate the "
+            "cancel_not_found or cancel_unknown), a schedule whose outcome was unknown (schedule_unknown) or a charge set aside "
+            "(set_aside). A schedule_unknown charge needs outcome, what the processor did, or the answer is 400 validation on "
+            "field outcome: collected marks the charge paid, and autopay never schedules its invoice again, so a payment staff "
+            "recorded by hand is never charged twice; not_charged lets the invoice be scheduled again. Other flags need no body. "
+            "A charge the module didn't know is marked cancelled; a charge whose fate the "
             "module couldn't tell stays scheduled and the invoice is compared with it again, so it may be cancelled and "
             "scheduled anew. The module's occurrence event for the charge, when one comes, is still recorded. A charge set "
             "aside (attention_code set_aside) keeps its status, and the money recorded for it stays a trust deposit; only the "
@@ -6728,6 +6731,7 @@ def _invoice_autopay(api: Contract) -> None:
         features=["payments"],
         roles=DIRECTORY,
         scopes=["payments:write"],
+        body="InvoiceAutopayChargeCheck",
         response="InvoiceAutopay",
         events=["invoice_autopay.charge_checked"],
         extra_access={**WALL, "module_delegation": "delegated_viewer"},

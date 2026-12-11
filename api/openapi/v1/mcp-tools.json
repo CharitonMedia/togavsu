@@ -22828,6 +22828,10 @@
           "Authorization",
           "Host"
         ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
         "result": {
           "encoding": "json",
           "media_type": "application/json"
@@ -22836,7 +22840,8 @@
           "path",
           "query",
           "idempotency_key",
-          "context_token"
+          "context_token",
+          "body"
         ]
       }
     },
