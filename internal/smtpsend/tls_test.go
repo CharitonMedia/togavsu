@@ -89,8 +89,6 @@ func TestImplicitTLSPicksByPortAndSetting(t *testing.T) {
 		{domain.MailSecurityAuto, "465", true},
 		{domain.MailSecurityAuto, "587", false},
 		{domain.MailSecurityAuto, "25", false},
-		{"", "465", true},
-		{"", "587", false},
 		{domain.MailSecuritySTARTTLS, "465", false},
 		{domain.MailSecurityImplicitTLS, "587", true},
 	} {
@@ -101,6 +99,12 @@ func TestImplicitTLSPicksByPortAndSetting(t *testing.T) {
 	}
 	if _, err := ImplicitTLS("ssl", "465"); err == nil {
 		t.Error("an unknown mail.smtp_security value was accepted")
+	}
+	// A saved blank is an error, not auto.
+	for _, blank := range []string{"", "  ", "\t"} {
+		if _, err := ImplicitTLS(blank, "465"); !errors.Is(err, ErrSecurityBlank) {
+			t.Errorf("ImplicitTLS(%q) err = %v, want ErrSecurityBlank", blank, err)
+		}
 	}
 }
 
@@ -159,9 +163,10 @@ func TestSendHonorsExplicitSTARTTLSOn465(t *testing.T) {
 	}
 }
 
-// Port 587 on auto, and an install that predates the setting, still use STARTTLS.
+// Port 587 on auto still uses STARTTLS. An install with no saved value reads auto from
+// the settings registry; a saved blank is refused (see TestImplicitTLSPicksByPortAndSetting).
 func TestSend587StillUsesSTARTTLS(t *testing.T) {
-	for _, security := range []string{domain.MailSecurityAuto, ""} {
+	for _, security := range []string{domain.MailSecurityAuto} {
 		cert, pool := testCert(t)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {

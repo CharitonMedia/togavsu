@@ -107186,7 +107186,7 @@
         "starttls",
         "implicit_tls"
       ],
-      "help": "How Togavsu encrypts outgoing mail. auto picks implicit TLS on port 465 and STARTTLS on any other port. Pick starttls or implicit_tls if your mail server needs the other one. An install that sent on port 465 before this setting came in is set to starttls, as it sent before."
+      "help": "How Togavsu encrypts outgoing mail. auto picks implicit TLS on port 465 and STARTTLS on any other port. Pick starttls or implicit_tls if your mail server needs the other one. An install that sent on port 465 before this setting came in is set to starttls, as it sent before. If the saved value is blank, which only a direct database edit can do, system mail waits and a No-Go refund doesn't start, each with an error naming this setting, until you pick a value."
     },
     {
       "key": "mail.smtp_starttls",

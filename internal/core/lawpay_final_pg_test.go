@@ -19,7 +19,7 @@ import (
 )
 
 func TestFinalNoGoGuardsAndRepeat(t *testing.T) {
-	for _, scenario := range []string{"no_email", "no_mail", "bad_mail_security", "mark_write_failure", "email_failure", "seal_failure", "reversal_failure"} {
+	for _, scenario := range []string{"no_email", "no_mail", "bad_mail_security", "blank_mail_security", "mark_write_failure", "email_failure", "seal_failure", "reversal_failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			f, g := pmsCore(t)
 			ctx := context.Background()
@@ -53,6 +53,12 @@ func TestFinalNoGoGuardsAndRepeat(t *testing.T) {
 				if _, err := su.Exec(`UPDATE core.settings SET value = 'bogus' WHERE key = 'mail.smtp_security'`); err != nil {
 					t.Fatal(err)
 				}
+			case "blank_mail_security":
+				// The settings page can't save a blank; a direct database edit can.
+				f.admin.must(200, "PATCH", "/api/v1/settings/mail.smtp_security", map[string]any{"value": "implicit_tls"})
+				if _, err := su.Exec(`UPDATE core.settings SET value = '' WHERE key = 'mail.smtp_security'`); err != nil {
+					t.Fatal(err)
+				}
 			case "email_failure":
 				f.smtp.setReject(true)
 			case "mark_write_failure":
@@ -69,7 +75,10 @@ func TestFinalNoGoGuardsAndRepeat(t *testing.T) {
 			}
 			before := f.count(`SELECT count(*) FROM core.practice_records WHERE kind='review'`)
 			hit, err := f.app.Practice.DecideConflict(ctx, p, hitID, practice.DecisionNoGo, "private attorney explanation")
-			if scenario == "no_email" || scenario == "no_mail" || scenario == "bad_mail_security" {
+			if scenario == "blank_mail_security" && (err == nil || !strings.Contains(err.Error(), "mail.smtp_security") || !strings.Contains(err.Error(), "saved blank")) {
+				t.Fatalf("a saved blank Mail encryption setting gave %v, want the saved blank error", err)
+			}
+			if scenario == "no_email" || scenario == "no_mail" || scenario == "bad_mail_security" || scenario == "blank_mail_security" {
 				if err == nil || g.RefundCalls != 0 || f.count(`SELECT count(*) FROM core.practice_records WHERE kind='review'`) != before || f.count(`SELECT count(*) FROM core.conflict_audit_records`) != 0 || f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment' AND body::jsonb->>'refund_started_at' IS NOT NULL`) != 0 {
 					t.Fatalf("preflight changed state: %+v %v refunds=%d", hit, err, g.RefundCalls)
 				}

@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/smtp"
 	"strconv"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/bootstrap"
 	"github.com/CharitonMedia/togavsu/internal/demo"
@@ -41,17 +42,26 @@ var dialContext = (&net.Dialer{}).DialContext
 // rootCAs verifies the server's certificate; nil is the system roots. Only tests set it.
 var rootCAs *x509.CertPool
 
+// ErrSecurityBlank is returned when mail.smtp_security is saved blank (empty or only
+// spaces). The settings page can't save a blank, so one came from a direct database
+// edit. It is not read as auto: mail waits, and a No-Go refund doesn't start, until an
+// admin picks a value. A setting with no saved row reads as its default, auto.
+var ErrSecurityBlank = errors.New("Mail encryption (mail.smtp_security) is saved blank; pick auto, starttls or implicit_tls under Administrative > Notifications and mail")
+
 // ImplicitTLS reports whether a send to port with the mail.smtp_security value security
-// starts TLS on connect (SMTPS) instead of upgrading with STARTTLS. auto, or empty for
-// an install that predates the setting, is implicit TLS on port 465 and STARTTLS on any
-// other port, so installs on 587 or 25 keep STARTTLS.
+// starts TLS on connect (SMTPS) instead of upgrading with STARTTLS. auto is implicit TLS
+// on port 465 and STARTTLS on any other port, so installs on 587 or 25 keep STARTTLS. A
+// blank value returns ErrSecurityBlank.
 func ImplicitTLS(security, port string) (bool, error) {
+	if strings.TrimSpace(security) == "" {
+		return false, ErrSecurityBlank
+	}
 	switch security {
 	case domain.MailSecurityImplicitTLS:
 		return true, nil
 	case domain.MailSecuritySTARTTLS:
 		return false, nil
-	case domain.MailSecurityAuto, "":
+	case domain.MailSecurityAuto:
 		n, err := strconv.Atoi(port)
 		return err == nil && n == domain.ModuleSMTPSPort, nil
 	}
