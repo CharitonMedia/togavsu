@@ -676,6 +676,13 @@ const (
 	pln13HookToken     = "synthetic-hook-pln13-token"
 )
 
+// pln13Refusal is a LawPay error answer with code that echoes, in its message, the
+// typed card number, bank account and routing number and both Hosted Fields tokens.
+func pln13Refusal(status int, code string) *adapters.LawPayError {
+	return &adapters.LawPayError{HTTPStatus: status, Code: code, Message: "Declined card " + pln13CardNumber + " bank account " + pln13BankAccount +
+		" routing " + pln13RoutingNumber + " tokens " + fake.CardToken + " " + fake.BankToken}
+}
+
 // rawInbox records the raw body of every module event delivered to it.
 type rawInbox struct {
 	mu     sync.Mutex
@@ -891,9 +898,36 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 					t.Fatalf("%s pay %d %s", gw.name, res.code, res.body)
 				}
 			}
+			// LawPay refuses the charge with an error answer that echoes the typed numbers and
+			// both Hosted Fields tokens: in its message under a code Togavsu knows, in a code
+			// Togavsu doesn't know, and in a 5xx answer. Only the known code (or "unknown") and
+			// the HTTP status are kept, and the browser gets the fixed words for the code.
+			for _, rf := range []struct {
+				name string
+				e    *adapters.LawPayError
+				want int
+				says string
+			}{
+				{"refused words", pln13Refusal(http.StatusPaymentRequired, "card_declined"), http.StatusUnprocessableEntity, "The card or bank account was declined. No charge was made."},
+				{"refused code", pln13Refusal(http.StatusUnprocessableEntity, "card_"+pln13CardNumber+"_"+fake.CardToken), http.StatusUnprocessableEntity, "LawPay refused the request. No charge was made."},
+				{"refused outage", pln13Refusal(http.StatusServiceUnavailable, pln13BankAccount+" "+pln13RoutingNumber), http.StatusBadGateway, "contact the firm"},
+			} {
+				rfInit := see("response pay/init "+rf.name, c.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": matter}))
+				rfBody := maps.Clone(body)
+				rfBody["session_token"] = str(t, rfInit.json, "session_token")
+				g.RefuseNext("Charge", rf.e)
+				res := see("response pay "+rf.name, c.do("POST", "/api/v1/portal/pay", rfBody, append([]string{"Idempotency-Key", "pln13-pay-" + rf.name}, browser...)...))
+				if res.code != rf.want || !strings.Contains(res.body, rf.says) {
+					t.Fatalf("%s pay %d %s", rf.name, res.code, res.body)
+				}
+			}
 			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'matter_id'=$1
-				AND body::jsonb->>'error_code' LIKE 'PAY-LP-%'`, matter); n != 2 {
-				t.Fatalf("the declined and unconfirmed charges logged %d payment errors; want 2", n)
+				AND body::jsonb->>'error_code' LIKE 'PAY-LP-%'`, matter); n != 5 {
+				t.Fatalf("the declined, unconfirmed and refused charges logged %d payment errors; want 5", n)
+			}
+			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'matter_id'=$1
+				AND body::jsonb->>'error_code' = 'PAY-LP-unknown'`, matter); n != 2 {
+				t.Fatalf("the refusals with a code Togavsu doesn't know logged %d PAY-LP-unknown errors; want 2", n)
 			}
 			// A deposit whose autopay can't be saved: the charge goes through, the autopay
 			// write is refused, and the failure is logged. The browser's user agent and
@@ -921,6 +955,14 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 			}
 			r := &autopayRig{f: f, g: g, matter: matter, contact: contact, client: c, autopayID: autopayID, sourceTx: str(t, res.json, "lawpay_transaction_id")}
 
+			// LawPay refuses an invoice's schedule with an answer that echoes the same values:
+			// the call keeps only refused: and the known code, and the log and the
+			// failed-charge emails quote none of LawPay's words.
+			g.RefuseNext("ScheduleFromCharge", pln13Refusal(http.StatusUnprocessableEntity, "invalid_request"))
+			refusedInvoice, _ := r.invoice(t, matter, 3, 300_00)
+			if f.count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id=$1 AND outcome='refused:invalid_request'`, refusedInvoice) != 1 {
+				t.Fatal("the refused schedule call wasn't answered refused:invalid_request")
+			}
 			paid, due := r.invoice(t, matter, 25, 300_00)
 			failed, _ := r.invoice(t, matter, 10, 300_00)
 			mails := len(f.smtp.messages())
@@ -968,6 +1010,12 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 			see("response client autopay", c.must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopayID, nil))
 			see("response client autopay list", c.must(http.StatusOK, "GET", "/api/v1/invoice-autopay", nil))
 			see("page client /portal", c.must(http.StatusOK, "GET", "/portal", nil))
+			// LawPay refuses the stop's cancel of the failed charge's retries with the same
+			// kind of answer: the stop is refused, and the next one goes through.
+			g.RefuseNext("CancelScheduled", pln13Refusal(http.StatusUnprocessableEntity, "card_"+pln13BankAccount))
+			if res := see("response stop refused", f.atty.do("POST", "/api/v1/invoice-autopay/"+autopayID+"/stop", nil)); res.code != http.StatusConflict {
+				t.Fatalf("stop with a refused cancel %d %s", res.code, res.body)
+			}
 			see("response stop", f.atty.must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopayID+"/stop", nil))
 			see("response stopped", f.admin.must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopayID, nil))
 

@@ -354,16 +354,35 @@ func (s *Service) activePayReplenishment(ctx context.Context, p domain.Principal
 	return id, nil
 }
 
+// knownTxStatus is a LawPay transaction status Togavsu knows, or "unknown", so a status
+// that quotes anything else isn't logged.
+func knownTxStatus(status string) string {
+	switch status {
+	case "COMPLETED", "AUTHORIZED", "SETTLED", "PENDING", "DECLINED", "FAILED", "VOIDED", "REFUNDED", "":
+		return status
+	}
+	return adapters.UnknownCode
+}
+
+// lawPayRefusal logs LawPay's error answer to a charge or a plan's setup and returns the
+// error the browser gets. Only the error's known code (adapters.SafeCode) and its HTTP
+// status are kept, and the browser gets the fixed sentence for that code: LawPay's own
+// words can quote what the client typed or the Hosted Fields token, so they are never
+// logged, stored or shown (PLN-13). refused is what a 4xx answer means for the payment.
+func (s *Service) lawPayRefusal(ctx context.Context, matter domain.ID, lp *adapters.LawPayError, refused string) *PaymentError {
+	code := lp.SafeCode()
+	s.logPaymentError(ctx, matter, "PAY-LP-"+clip(code, domain.LawPayErrorCodeChars), fmt.Sprintf("LawPay answered HTTP %d with error code %s.", lp.HTTPStatus, code))
+	if lp.HTTPStatus >= http.StatusInternalServerError {
+		return &PaymentError{Message: "LawPay had a problem and didn't confirm the payment. Please contact the firm before you try again.", Code: code, HTTPStatus: http.StatusBadGateway}
+	}
+	return &PaymentError{Message: lp.SafeMessage() + " " + refused, Code: code, HTTPStatus: http.StatusUnprocessableEntity}
+}
+
 func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err error, expected domain.Cents, matter domain.ID) error {
 	if err != nil {
 		var lp *adapters.LawPayError
 		if errors.As(err, &lp) {
-			s.logPaymentError(ctx, matter, "PAY-LP-"+clip(lp.Code, domain.LawPayErrorCodeChars), fmt.Sprintf("LawPay %d: %s", lp.HTTPStatus, lp.Message))
-			status := http.StatusUnprocessableEntity
-			if lp.HTTPStatus >= http.StatusInternalServerError {
-				status = http.StatusBadGateway
-			}
-			return &PaymentError{Message: lp.Message, Code: lp.Code, HTTPStatus: status}
+			return s.lawPayRefusal(ctx, matter, lp, "No charge was made.")
 		}
 		s.logPaymentError(ctx, matter, "PAY-LP-EXC", err.Error())
 		return &PaymentError{Message: "The payment hit an error. Togavsu couldn't confirm whether the card was charged.", HTTPStatus: http.StatusInternalServerError}
@@ -373,7 +392,7 @@ func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err 
 		return &PaymentError{Message: "Card " + strings.ToLower(tx.Status) + ". No charge was made.", Code: "charge_" + strings.ToLower(tx.Status), HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	if tx.ID == "" || tx.Status != "COMPLETED" && tx.Status != "AUTHORIZED" || tx.AmountCents != int64(expected) {
-		s.logPaymentError(ctx, matter, "PAY-CHRG-UNKNOWN", "LawPay did not confirm charge: transaction="+tx.ID+" status="+tx.Status)
+		s.logPaymentError(ctx, matter, "PAY-CHRG-UNKNOWN", "LawPay did not confirm charge: transaction="+tx.ID+" status="+knownTxStatus(tx.Status))
 		return &PaymentError{Message: "Payment outcome is not confirmed. Please contact the firm before attempting another payment.", Code: "payment_outcome_unknown", TransactionID: tx.ID, HTTPStatus: http.StatusBadGateway}
 	}
 	return nil

@@ -138,7 +138,8 @@ func (s *Service) moduleReady(ctx context.Context, plan PaymentPlan) error {
 }
 
 // planCallError is a provider's refusal or a call that got no answer, as a plain error.
-func planCallError(name, code, message string) error {
+func planCallError(name, code string) error {
+	code = safeModuleCode(code)
 	switch code {
 	case "already_active":
 		return &PaymentError{Message: "The payment module says this plan is already set up. Check the plan with the payment module before you try again.", Code: code, HTTPStatus: http.StatusConflict}
@@ -147,23 +148,44 @@ func planCallError(name, code, message string) error {
 	case "not_found":
 		return &PaymentError{Message: "The payment module doesn't know this plan. Check the plan with the payment module.", Code: code, HTTPStatus: http.StatusConflict}
 	case "declined":
-		return &PaymentError{Message: "The payment module declined it: " + strings.TrimSuffix(message, ".") + ".", Code: "card_declined", HTTPStatus: http.StatusUnprocessableEntity}
+		return &PaymentError{Message: "The payment module declined it.", Code: "card_declined", HTTPStatus: http.StatusUnprocessableEntity}
 	case "unavailable", "":
 		return &PaymentError{Message: name + " didn't answer. Nothing changed in Togavsu. Try again in a few minutes.", Code: "module_unavailable", HTTPStatus: http.StatusBadGateway}
 	}
-	if message == "" {
-		message = "it refused the request (" + code + ")"
+	return &PaymentError{Message: name + " didn't do it: it refused the request (" + code + ").", Code: "module_refused", HTTPStatus: http.StatusBadGateway}
+}
+
+// moduleErrorCodes are the payment.plans.v1 error codes Togavsu knows: the shared ones
+// every contract has and the ones this contract adds.
+var moduleErrorCodes = map[string]bool{
+	"invalid_input": true, "not_found": true, "not_allowed": true, "unavailable": true, "unsupported": true,
+	"already_active": true, "plan_ended": true, "declined": true, "source_unusable": true, "already_scheduled": true,
+	"already_charged": true, "outcome_unknown": true,
+}
+
+// moduleUnknownCode stands for any error code a module answers that Togavsu doesn't know.
+const moduleUnknownCode = "unknown"
+
+// safeModuleCode is code when Togavsu knows it, and moduleUnknownCode otherwise. A
+// module's error code is its own text, so one Togavsu doesn't know could carry anything,
+// such as words its processor echoed from what the client typed (PLN-13); it is never
+// stored, logged or shown. An empty code stays empty.
+func safeModuleCode(code string) string {
+	if code == "" || moduleErrorCodes[code] {
+		return code
 	}
-	return &PaymentError{Message: name + " didn't do it: " + strings.TrimSuffix(message, ".") + ".", Code: "module_refused", HTTPStatus: http.StatusBadGateway}
+	return moduleUnknownCode
 }
 
 // planAnswer is payment.plans.v1's response envelope.
 type planAnswer struct {
 	OK     bool            `json:"ok"`
 	Result json.RawMessage `json:"result"`
-	Error  *struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
+	// Error keeps only the code: the module's message is its own words, which could quote
+	// what the processor echoed from the client's card or bank account (PLN-13), so it is
+	// never read.
+	Error *struct {
+		Code string `json:"code"`
 	} `json:"error"`
 }
 
@@ -230,15 +252,15 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$7)`, request, string(plan.ID), plan.Processor, ope
 		return nil, &PaymentError{Message: moduleUnreachable(name), Code: "module_unreachable", HTTPStatus: http.StatusConflict}
 	case err != nil:
 		logPlan("plan %s %s: %v", plan.ID, operation, err)
-		return nil, planCallError(name, "unavailable", "")
+		return nil, planCallError(name, "unavailable")
 	}
 	var answer planAnswer
 	if status != http.StatusOK || json.Unmarshal(raw, &answer) != nil || (answer.OK && len(answer.Result) == 0) || (!answer.OK && answer.Error == nil) {
 		logPlan("plan %s %s: unreadable answer, HTTP %d", plan.ID, operation, status)
-		return nil, planCallError(name, "unavailable", "")
+		return nil, planCallError(name, "unavailable")
 	}
 	if !answer.OK && answer.Error.Code == "unavailable" {
-		return nil, planCallError(name, "unavailable", "")
+		return nil, planCallError(name, "unavailable")
 	}
 	var session struct {
 		SessionID string `json:"session_id"`
@@ -251,7 +273,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$7)`, request, string(plan.ID), plan.Processor, ope
 		return nil, err
 	}
 	if !answer.OK {
-		return nil, planCallError(name, answer.Error.Code, answer.Error.Message)
+		return nil, planCallError(name, answer.Error.Code)
 	}
 	return answer.Result, nil
 }
@@ -265,7 +287,7 @@ type sessionResult struct {
 func readSession(name string, raw json.RawMessage) (sessionResult, error) {
 	var out sessionResult
 	if json.Unmarshal(raw, &out) != nil || out.SessionID == "" || !strings.HasPrefix(out.AuthorizationURL, "https://") {
-		return sessionResult{}, planCallError(name, "unavailable", "")
+		return sessionResult{}, planCallError(name, "unavailable")
 	}
 	return out, nil
 }
@@ -647,8 +669,9 @@ type planFinished struct {
 		AmountCents   int64  `json:"amount_cents"`
 		PaidAt        string `json:"paid_at"`
 	} `json:"down_payment"`
-	Reason     *string `json:"reason"`
-	FinishedAt string  `json:"finished_at"`
+	// The event's reason is the module's own words, which could quote what its processor
+	// echoed from the client's card or bank account (PLN-13), so it is never read.
+	FinishedAt string `json:"finished_at"`
 }
 
 // ModuleOccurrence is plan.occurrence_paid's and plan.occurrence_failed's data.
@@ -666,7 +689,8 @@ type ModuleOccurrence struct {
 	TransactionID        *string `json:"transaction_id"`
 	PaidAt               *string `json:"paid_at"`
 	FailedAt             *string `json:"failed_at"`
-	Reason               *string `json:"reason"`
+	// The event's reason is the module's own words, which could quote what its processor
+	// echoed from the client's card or bank account (PLN-13), so it is never read.
 }
 
 func optString(p *string) string {
@@ -709,6 +733,9 @@ func (s *Service) RecordModulePlanEvent(ctx context.Context, module, event, even
 		}
 		if optString(in.PlanID) == "" || in.ProviderOccurrenceID == "" || in.DueOn == "" || in.AmountCents < int64(planZero) {
 			return domain.Invalid("data", "a plan occurrence needs plan_id, provider_occurrence_id, due_on and amount_cents")
+		}
+		if !isDate(in.DueOn) {
+			return domain.Invalid("due_on", "due_on is a date such as 2026-01-31")
 		}
 		if event == EventModulePlanPaid && optString(in.TransactionID) == "" {
 			return domain.Invalid("transaction_id", "a paid occurrence names its transaction")
@@ -888,7 +915,7 @@ func (s *Service) recordFinished(t *txn, plan PaymentPlan, in planFinished) (aft
 		if in.DownPayment != nil {
 			tx = in.DownPayment.TransactionID
 		}
-		return func(ctx context.Context) { s.sendModuleSetupFailed(ctx, plan, tx, optString(in.Reason)) }, false, nil
+		return func(ctx context.Context) { s.sendModuleSetupFailed(ctx, plan, tx) }, false, nil
 	case opCreatePlan + "/outcome_unknown":
 		if err := recordDown(); err != nil {
 			return nil, false, err
@@ -901,7 +928,7 @@ func (s *Service) recordFinished(t *txn, plan PaymentPlan, in planFinished) (aft
 		}
 		plan.AttentionCode = attentionAuthorization
 		return func(ctx context.Context) {
-			s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-UNKNOWN", fmt.Sprintf("Plan %s: the payment module couldn't say whether the plan was set up: %s", plan.ID, optString(in.Reason)))
+			s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-UNKNOWN", fmt.Sprintf("Plan %s: the payment module couldn't say whether the plan was set up.", plan.ID))
 			s.sendModuleAttention(ctx, plan, "Check a payment plan with the payment module on "+s.planMatterNumber(ctx, plan),
 				"The payment module couldn't say whether this payment plan was set up. Togavsu keeps it offered and records any installment the module reports. Check the plan with the payment module, then mark it as checked on the plan page so the client can try again.")
 		}, false, nil
@@ -926,7 +953,7 @@ func (s *Service) recordFinished(t *txn, plan PaymentPlan, in planFinished) (aft
 		}
 		t.audit(RecordPlan, plan.ID, "payment_method", "", "change not confirmed by the payment module", "")
 		return func(ctx context.Context) {
-			s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-METHOD-UNKNOWN", fmt.Sprintf("Plan %s card change not confirmed by the payment module: %s", plan.ID, optString(in.Reason)))
+			s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-METHOD-UNKNOWN", fmt.Sprintf("Plan %s card change not confirmed by the payment module.", plan.ID))
 			s.sendModuleAttention(ctx, plan, "Check a plan's card change with the payment module on "+s.planMatterNumber(ctx, plan),
 				"The payment module couldn't say whether the client's new card or bank account was saved. The plan stays as it was in Togavsu and still counts the old one. Check with the payment module, then mark the plan as checked so the client can try again.")
 		}, false, nil
@@ -1055,14 +1082,11 @@ func (s *Service) planPaymentByReference(t *txn, plan PaymentPlan, transaction s
 
 // sendModuleSetupFailed tells the firm the module charged the down payment but set up no
 // installments. Nothing is charged again.
-func (s *Service) sendModuleSetupFailed(ctx context.Context, plan PaymentPlan, transaction, reason string) {
+func (s *Service) sendModuleSetupFailed(ctx context.Context, plan PaymentPlan, transaction string) {
 	if transaction == "" {
 		transaction = "none"
 	}
 	text := "The payment module charged the down payment but didn't set up the installments, so the plan is marked setup failed. Togavsu recorded the down payment and won't charge again. Contact the client to agree what happens next."
-	if reason != "" {
-		text += "\nThe module said: " + reason
-	}
 	s.sendModuleAttention(ctx, plan, "Payment plan set up failed", text+"\nDown payment transaction id: "+transaction)
 }
 

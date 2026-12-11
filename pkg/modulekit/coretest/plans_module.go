@@ -54,9 +54,9 @@ type fakePlan struct {
 }
 
 type planScript struct {
-	operation, code string
-	lose            bool
-	result          map[string]any
+	operation, code, message string
+	lose                     bool
+	result                   map[string]any
 }
 
 // PlanProcessor is a deterministic in-process payment.plans.v1 provider. It checks the
@@ -125,6 +125,15 @@ func (p *PlanProcessor) FailNext(operation, code string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.scripts = append(p.scripts, planScript{operation: operation, code: code})
+}
+
+// FailNextSaying is FailNext with message as the error's message, in place of the
+// synthetic sentence FailNext answers with. code is sent as given too, so a test can answer
+// with a code the contract doesn't have, or with words a processor echoed (PLN-13).
+func (p *PlanProcessor) FailNextSaying(operation, code, message string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.scripts = append(p.scripts, planScript{operation: operation, code: code, message: message})
 }
 
 // AnswerNext answers the next call of operation with result, as is, and does nothing. The
@@ -307,7 +316,7 @@ func (p *PlanProcessor) Handler(m Module) http.Handler {
 			}
 			p.scripts = append(p.scripts[:i], p.scripts[i+one:]...)
 			if s.code != "" || s.result != nil {
-				p.answer(w, env.RequestID, s.result, s.code)
+				p.answerSaying(w, env.RequestID, s.result, s.code, s.message)
 				return
 			}
 			lose = s.lose
@@ -326,9 +335,18 @@ func (p *PlanProcessor) Handler(m Module) http.Handler {
 
 // answer builds the response envelope, keeps it for request_id and writes it when w is set.
 func (p *PlanProcessor) answer(w http.ResponseWriter, request string, result map[string]any, code string) []byte {
+	return p.answerSaying(w, request, result, code, "")
+}
+
+// answerSaying is answer with message as an error's message; empty is the synthetic
+// sentence.
+func (p *PlanProcessor) answerSaying(w http.ResponseWriter, request string, result map[string]any, code, message string) []byte {
 	var out []byte
 	if code != "" {
-		out, _ = json.Marshal(map[string]any{"ok": false, "error": map[string]string{"code": code, "message": "Synthetic processor answered " + code + "."}})
+		if message == "" {
+			message = "Synthetic processor answered " + code + "."
+		}
+		out, _ = json.Marshal(map[string]any{"ok": false, "error": map[string]string{"code": code, "message": message}})
 	} else {
 		out, _ = json.Marshal(map[string]any{"ok": true, "result": result})
 	}
@@ -620,6 +638,13 @@ type PlanDownPayment struct {
 // It returns the core's answer and the pushed envelope, so a test can push it again.
 func (p *PlanProcessor) Finish(session, outcome string, down *PlanDownPayment) (Resp, modulekit.BindingContractEvent) {
 	p.core.T.Helper()
+	return p.FinishSaying(session, outcome, down, "")
+}
+
+// FinishSaying is Finish with the module's own reason for an outcome that starts no
+// plan; an empty reason is a synthetic sentence. The core keeps none of its words.
+func (p *PlanProcessor) FinishSaying(session, outcome string, down *PlanDownPayment, said string) (Resp, modulekit.BindingContractEvent) {
+	p.core.T.Helper()
 	p.mu.Lock()
 	var s *PlanSession
 	for i := range p.sessions {
@@ -642,6 +667,9 @@ func (p *PlanProcessor) Finish(session, outcome string, down *PlanDownPayment) (
 	var reason any
 	if recurring == nil {
 		reason = "Synthetic processor reported " + outcome + "."
+		if said != "" {
+			reason = said
+		}
 	}
 	data := map[string]any{"session_id": s.ID, "plan_id": s.PlanID, "operation": s.Operation, "outcome": outcome,
 		"recurring_id": recurring, "down_payment": down, "reason": reason, "finished_at": time.Now().UTC().Format(time.RFC3339)}

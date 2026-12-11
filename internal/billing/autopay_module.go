@@ -494,41 +494,43 @@ func (s *Service) answerCall(ctx context.Context, request, outcome string) error
 }
 
 // sendAutopayCall sends a stored call. It returns the module's result, or the error code
-// the module answered with. A call that got no answer, or answered unavailable, returns
-// an error and stays waiting, so the next try sends the same request_id. ok checks a
-// result; one it refuses counts as no answer.
-func (s *Service) sendAutopayCall(ctx context.Context, c autopayCall, input any, ok func(json.RawMessage) bool) (json.RawMessage, string, string, error) {
+// the module answered with, as safeModuleCode reads it: the module's message is never read
+// and a code Togavsu doesn't know is "unknown", so neither can carry the module's words
+// into a table, a log, an email or an answer (PLN-13). A call that got no answer, or
+// answered unavailable, returns an error and stays waiting, so the next try sends the same
+// request_id. ok checks a result; one it refuses counts as no answer.
+func (s *Service) sendAutopayCall(ctx context.Context, c autopayCall, input any, ok func(json.RawMessage) bool) (json.RawMessage, string, error) {
 	name := s.autopayProcessorName(ctx, c.Module)
 	if !s.autopayProcessorReady(ctx, c.Module) {
-		return nil, "", "", errAutopayUnreachable(name)
+		return nil, "", errAutopayUnreachable(name)
 	}
 	if s.plans.CallProvider == nil {
-		return nil, "", "", domain.Conflict(PlansNeedProcessor)
+		return nil, "", domain.Conflict(PlansNeedProcessor)
 	}
 	body, err := json.Marshal(map[string]any{"request_id": c.RequestID, "input": input})
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", err
 	}
 	status, raw, err := s.plans.CallProvider(ctx, c.Module, c.Operation, body)
 	switch {
 	case errors.Is(err, ErrModuleUnreachable):
-		return nil, "", "", errAutopayUnreachable(name)
+		return nil, "", errAutopayUnreachable(name)
 	case err != nil:
 		logPlan("autopay %s %s: %v", c.AutopayID, c.Operation, err)
-		return nil, "", "", planCallError(name, "unavailable", "")
+		return nil, "", planCallError(name, "unavailable")
 	}
 	var answer planAnswer
 	if status != http.StatusOK || json.Unmarshal(raw, &answer) != nil || (answer.OK && !ok(answer.Result)) || (!answer.OK && (answer.Error == nil || answer.Error.Code == "")) {
 		logPlan("autopay %s %s: unreadable answer, HTTP %d", c.AutopayID, c.Operation, status)
-		return nil, "", "", planCallError(name, "unavailable", "")
+		return nil, "", planCallError(name, "unavailable")
 	}
 	if !answer.OK {
 		if answer.Error.Code == "unavailable" {
-			return nil, "", "", planCallError(name, "unavailable", "")
+			return nil, "", planCallError(name, "unavailable")
 		}
-		return nil, answer.Error.Code, answer.Error.Message, nil
+		return nil, safeModuleCode(answer.Error.Code), nil
 	}
-	return answer.Result, "", "", nil
+	return answer.Result, "", nil
 }
 
 // scheduleCharge asks the autopay's processor to charge the invoice's balance on start
@@ -721,7 +723,7 @@ func (s *Service) finishScheduleCall(ctx context.Context, call autopayCall) (boo
 	}
 	input := map[string]any{"autopay_id": ap.ID, "invoice_id": inv.ID, "matter_id": inv.MatterID, "source_charge_id": ap.SourceChargeID,
 		"amount_cents": call.AmountCents, "scheduled_for": call.ScheduledFor}
-	raw, code, message, err := s.sendAutopayCall(ctx, call, input, func(raw json.RawMessage) bool {
+	raw, code, err := s.sendAutopayCall(ctx, call, input, func(raw json.RawMessage) bool {
 		return json.Unmarshal(raw, &result) == nil && result.ScheduledID != "" && result.Status == AutopayChargeScheduled
 	})
 	if err != nil {
@@ -741,7 +743,7 @@ func (s *Service) finishScheduleCall(ctx context.Context, call autopayCall) (boo
 		case "already_scheduled":
 			msg += "it already holds a charge for this invoice that Togavsu has no record of. Check it with the payment module."
 		default:
-			msg += strings.TrimSuffix(firstNonEmpty(message, "it refused the request ("+code+")"), ".") + "."
+			msg += "it refused the request (" + code + ")."
 		}
 		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": "+msg)
 		return false, &PaymentError{Message: msg, Code: "module_refused", HTTPStatus: http.StatusBadGateway}
@@ -880,13 +882,6 @@ func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap 
 	return err
 }
 
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
 // cancelOnModuleCharge asks the charge's module to cancel it (cancel_scheduled). A charge
 // the module doesn't know, or whose fate it can't tell, stays scheduled and is shown to
 // staff to check; nothing more is scheduled for its invoice until they mark it checked. A
@@ -917,7 +912,7 @@ func (s *Service) cancelOnModuleCharge(ctx context.Context, c AutopayCharge, rea
 		ScheduledID string `json:"scheduled_id"`
 		Status      string `json:"status"`
 	}
-	raw, code, message, err := s.sendAutopayCall(ctx, *call, map[string]any{"scheduled_id": c.ScheduledID}, func(raw json.RawMessage) bool {
+	raw, code, err := s.sendAutopayCall(ctx, *call, map[string]any{"scheduled_id": c.ScheduledID}, func(raw json.RawMessage) bool {
 		// The answer counts only for the charge asked about: one naming another scheduled id,
 		// or none, leaves the call waiting, so the invoice isn't freed for a new schedule
 		// while this charge may still be live.
@@ -991,7 +986,7 @@ func (s *Service) cancelOnModuleCharge(ctx context.Context, c AutopayCharge, rea
 	if err := s.answerCall(ctx, call.RequestID, code); err != nil {
 		return err
 	}
-	err = planCallError(name, code, message)
+	err = planCallError(name, code)
 	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" could not be cancelled: "+err.Error())
 	return err
 }
@@ -1025,7 +1020,7 @@ func (s *Service) stopModuleRetries(ctx context.Context, c AutopayCharge, reason
 		ScheduledID string `json:"scheduled_id"`
 		Status      string `json:"status"`
 	}
-	raw, code, message, err := s.sendAutopayCall(ctx, *call, map[string]any{"scheduled_id": c.ScheduledID}, func(raw json.RawMessage) bool {
+	raw, code, err := s.sendAutopayCall(ctx, *call, map[string]any{"scheduled_id": c.ScheduledID}, func(raw json.RawMessage) bool {
 		return json.Unmarshal(raw, &result) == nil && result.Status == AutopayChargeCancelled && result.ScheduledID == c.ScheduledID
 	})
 	switch {
@@ -1042,7 +1037,7 @@ func (s *Service) stopModuleRetries(ctx context.Context, c AutopayCharge, reason
 	}
 	outcome, said := outcomeUnknown, ""
 	if err == nil {
-		outcome, said = code, code+": "+message
+		outcome, said = code, "it answered "+code
 	} else {
 		said = err.Error()
 	}
@@ -1179,6 +1174,9 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 	if optString(in.AutopayID) == "" || optString(in.InvoiceID) == "" || optString(in.ScheduledID) == "" || in.ProviderOccurrenceID == "" || in.DueOn == "" || in.AmountCents <= int64(planZero) {
 		return domain.Invalid("data", "an autopay occurrence needs autopay_id, invoice_id, scheduled_id, provider_occurrence_id, due_on and amount_cents over zero")
 	}
+	if !isDate(in.DueOn) {
+		return domain.Invalid("due_on", "due_on is a date such as 2026-01-31")
+	}
 	if optString(in.PlanID) != "" || optString(in.RecurringID) != "" {
 		return domain.Invalid("data", "an autopay occurrence has plan_id and recurring_id null")
 	}
@@ -1247,11 +1245,9 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 	}
 	mark := func(t *txn) error { return s.markAutopayEvent(t, module, eventID, event, c.ID, false) }
 	if event == EventModulePlanFailed {
-		reason := "The payment module reported the charge failed."
-		if r := strings.TrimSpace(optString(in.Reason)); r != "" {
-			reason = "The payment module reported the charge failed: " + strings.TrimSuffix(r, ".") + "."
-		}
-		err = s.recordChargeFailed(ctx, *c, reason, mark)
+		// The module's reason is its own words, which could quote what the processor echoed
+		// from the client's card or bank account (PLN-13), so only this fixed sentence is kept.
+		err = s.recordChargeFailed(ctx, *c, moduleChargeFailed, mark)
 	} else {
 		var ap InvoiceAutopay
 		if ap, err = s.autopayRow(ctx, c.AutopayID, false); err != nil {
@@ -1317,6 +1313,17 @@ func (s *Service) occurrenceScheduleCall(ctx context.Context, module string, in 
 	return err
 }
 
+// isDate reports whether s is a date such as 2026-01-31. A module's due_on that isn't one
+// is refused, so its text is never stored, logged or quoted.
+func isDate(s string) bool {
+	_, err := time.Parse(time.DateOnly, s)
+	return err == nil
+}
+
+// moduleChargeFailed is the failure reason a failed module charge keeps. It is fixed
+// words, never the module's own reason, which may echo card or bank details.
+const moduleChargeFailed = "The payment module reported the charge failed."
+
 // occurrenceMismatch says, in words, how an occurrence the module reports for a charge the
 // core holds as scheduled (or failed, for the processor's own retry) differs from the
 // stored schedule: its amount or its due date. It is empty when both match, or when the
@@ -1328,12 +1335,15 @@ func occurrenceMismatch(c AutopayCharge, in ModuleOccurrence) string {
 	due := in.DueOn
 	if d, err := time.Parse(time.DateOnly, strings.TrimSpace(in.DueOn)); err == nil {
 		due = d.Format(time.DateOnly)
+	} else {
+		// Only a date is ever quoted back: anything else the module sent is its own text.
+		due = "a date Togavsu can't read"
 	}
 	if domain.Cents(in.AmountCents) == c.AmountCents && due == c.ScheduledFor {
 		return ""
 	}
 	return "Togavsu holds this charge as " + dollars(c.AmountCents) + " due " + c.ScheduledFor + "; the payment module reported " +
-		dollars(domain.Cents(in.AmountCents)) + " due " + in.DueOn + "."
+		dollars(domain.Cents(in.AmountCents)) + " due " + due + "."
 }
 
 func firstErr(err, otherwise error) error {
@@ -2336,10 +2346,10 @@ func (s *Service) cancelCheckedSchedule(ctx context.Context, c AutopayCharge) (s
 		ScheduledID string `json:"scheduled_id"`
 		Status      string `json:"status"`
 	}
-	raw, code, message, err := s.sendAutopayCall(ctx, *call, map[string]any{"scheduled_id": c.ScheduledID}, func(raw json.RawMessage) bool {
+	raw, code, err := s.sendAutopayCall(ctx, *call, map[string]any{"scheduled_id": c.ScheduledID}, func(raw json.RawMessage) bool {
 		return json.Unmarshal(raw, &result) == nil && result.Status == AutopayChargeCancelled && result.ScheduledID == c.ScheduledID
 	})
-	outcome, said := code, code+": "+message
+	outcome, said := code, "it answered "+code
 	switch {
 	case err != nil:
 		outcome, said = outcomeUnknown, err.Error()

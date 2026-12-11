@@ -807,10 +807,10 @@ func (s *Service) finishLawPaySchedule(ctx context.Context, call autopayCall) (b
 			"; Togavsu asks again with the same idempotency key on the next read: "+err.Error())
 		return false, err
 	}
-	if err := s.answerCall(ctx, call.RequestID, "refused:"+lp.Code); err != nil {
+	if err := s.answerCall(ctx, call.RequestID, "refused:"+lp.SafeCode()); err != nil {
 		return false, err
 	}
-	s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": LawPay didn't schedule invoice "+inv.Number+": "+lp.Message)
+	s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": LawPay didn't schedule invoice "+inv.Number+": "+lp.SafeMessage()+" ("+lp.Error()+")")
 	if !holds {
 		return true, nil
 	}
@@ -904,7 +904,7 @@ func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, rea
 	}
 	outcome := outcomeUnknown
 	if refused {
-		outcome = "refused:" + lp.Code
+		outcome = "refused:" + lp.SafeCode()
 	}
 	// The answer and the staff flag commit together, so a failed flag write leaves the
 	// cancel waiting to be sent again instead of a live charge with no flag.
@@ -931,7 +931,7 @@ func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, rea
 func (s *Service) failedCancelUnconfirmed(ctx context.Context, c AutopayCharge, request string, refused bool, lp *adapters.LawPayError, err error) error {
 	outcome := outcomeUnknown
 	if refused {
-		outcome = "refused:" + lp.Code
+		outcome = "refused:" + lp.SafeCode()
 	}
 	if aerr := s.answerCall(ctx, request, outcome); aerr != nil {
 		return aerr

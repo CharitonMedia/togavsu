@@ -210,18 +210,14 @@ const maxIPChars = len("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255")
 func planReader(p domain.Principal) domain.Principal { return p }
 
 // recurringError maps a CreateRecurring or UpdateRecurringMethod answer the way the pay
-// page maps a charge: LawPay's own refusal is shown, anything unclear is
-// payment_outcome_unknown and nothing else happens.
+// page maps a charge: LawPay's refusal is shown in the fixed words for its code (never
+// LawPay's own, PLN-13), anything unclear is payment_outcome_unknown and nothing else
+// happens.
 func (s *Service) recurringError(ctx context.Context, err error, id string, matter domain.ID) error {
 	if err != nil {
 		var lp *adapters.LawPayError
 		if errors.As(err, &lp) {
-			s.logPaymentError(ctx, matter, "PAY-LP-"+clip(lp.Code, domain.LawPayErrorCodeChars), fmt.Sprintf("LawPay %d: %s", lp.HTTPStatus, lp.Message))
-			status := http.StatusUnprocessableEntity
-			if lp.HTTPStatus >= http.StatusInternalServerError {
-				status = http.StatusBadGateway
-			}
-			return &PaymentError{Message: lp.Message, Code: lp.Code, HTTPStatus: status}
+			return s.lawPayRefusal(ctx, matter, lp, "Nothing was charged or changed.")
 		}
 		s.logPaymentError(ctx, matter, "PAY-LP-EXC", err.Error())
 		return &PaymentError{Message: "Togavsu couldn't confirm whether LawPay set up the plan. Please contact the firm before you try again.", Code: "payment_outcome_unknown", HTTPStatus: http.StatusBadGateway}
@@ -430,7 +426,7 @@ func (s *Service) CancelPlan(ctx context.Context, p domain.Principal, id domain.
 		if err != nil {
 			var lp *adapters.LawPayError
 			if errors.As(err, &lp) {
-				return PaymentPlan{}, &PaymentError{Message: "LawPay didn't cancel the plan: " + lp.Message, Code: lp.Code, HTTPStatus: http.StatusBadGateway}
+				return PaymentPlan{}, &PaymentError{Message: "LawPay didn't cancel the plan: " + lp.SafeMessage() + " The plan is still running. Check the plan in LawPay.", Code: lp.SafeCode(), HTTPStatus: http.StatusBadGateway}
 			}
 			return PaymentPlan{}, &PaymentError{Message: "Togavsu couldn't reach LawPay to cancel the plan. The plan is still running. Try again in a few minutes.", Code: "lawpay_unavailable", HTTPStatus: http.StatusBadGateway}
 		}
