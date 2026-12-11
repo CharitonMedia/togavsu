@@ -25,7 +25,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-013 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, module-core | 3 | pending |
 | AC-014 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 4 | pending |
 | AC-015 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, marketplace, integrate-extensions | 5 | pending |
-| AC-016 | 7 | none | platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api | 3 | pending |
+| AC-016 | 7 | none | platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api, update-rollback | 3 | pending |
 | AC-017 | 7 | none | integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-perf | 3 | pending |
 | AC-018 | 7 | none | platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 6 | pending |
 | AC-019 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
@@ -1317,13 +1317,13 @@ An overnight update swaps the core with no failed requests during a load test; a
 Phases in scope: 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: platform, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, release-module-api.
-Implementing domains: platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api.
-Pending dependencies: platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api.
+Responsible domains: platform, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, release-module-api, update-rollback.
+Implementing domains: platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api, update-rollback.
+Pending dependencies: platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api, update-rollback.
 Legacy Doc Tender failures: none.
 Status: pending.
 
-The load test runs during a signed swap. A bad signature or a failed health check keeps the old version. A migration that ran before a failed health check restores the backup.
+The load test runs during a signed swap. A bad signature or a failed health check keeps the old version. A failure before the new core starts undoes the update's database changes or restores the pre-update backup. Once the new core has started it may have written firm data, so a failed health check leaves those changes in place and emails the admin which backup to restore (decision 2026-12-11-failed-update-after-start).
 
 ### Positive
 
@@ -1361,7 +1361,7 @@ Arrange: Candidate whose signature is valid and whose health check fails after m
 
 Action: Run the updater.
 
-Expect: The candidate is refused.; The old version serves health.; The pre-update backup is restored.
+Expect: The candidate is refused.; The old version serves health.; The update's database changes stay in place, and the admin is emailed which pre-update backup to restore.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 

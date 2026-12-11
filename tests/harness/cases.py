@@ -690,7 +690,7 @@ SPECS = {
         "recheck_phases": [],
         "extra_dependencies": ["platform"],
         "legacy_failures": [],
-        "note": "The load test runs during a signed swap. A bad signature or a failed health check keeps the old version. A migration that ran before a failed health check restores the backup.",
+        "note": "The load test runs during a signed swap. A bad signature or a failed health check keeps the old version. A failure before the new core starts undoes the update's database changes or restores the pre-update backup. Once the new core has started it may have written firm data, so a failed health check leaves those changes in place and emails the admin which backup to restore (decision 2026-12-11-failed-update-after-start).",
         "positive": [
             _c("P1", 7, "e2e", "Signed swap under load drops no requests",
                "Synthetic stack on the old signed image. Load against page and API routes.",
@@ -710,7 +710,7 @@ SPECS = {
                "Run the updater.",
                ["The candidate is refused.",
                 "The old version serves health.",
-                "The pre-update backup is restored."],
+                "The update's database changes stay in place, and the admin is emailed which pre-update backup to restore."],
                _EVIDENCE),
         ],
     },
