@@ -10,11 +10,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -336,4 +338,80 @@ price: %q
 		}
 	}
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": market.URL})
+}
+
+// TestRestoreOutageInBrowser runs qc/restore-outage.mjs in headless Chrome: a staff
+// member's typed profile survives a save pressed while Togavsu is down and a save whose
+// answer never came, and the page recovers when Togavsu answers again. A proxy in front
+// of the core stands in for Caddy: while it is down it answers as the Caddyfile's
+// handle_errors does. It runs only with TOGAVSU_UI_QC_NODE_MODULES set (tests/ui/run.sh).
+func TestRestoreOutageInBrowser(t *testing.T) {
+	mods := os.Getenv("TOGAVSU_UI_QC_NODE_MODULES")
+	if mods == "" {
+		t.Skip("TOGAVSU_UI_QC_NODE_MODULES is not set")
+	}
+	e := newEnv(t)
+	target, _ := url.Parse(e.srv.URL)
+	pass := httputil.NewSingleHostReverseProxy(target)
+	var mu sync.Mutex
+	mode := "up"
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__qc/mode" {
+			to := r.URL.Query().Get("to")
+			if to != "up" && to != "down" && to != "save" {
+				http.Error(w, "unknown mode", http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			mode = to
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		mu.Lock()
+		m := mode
+		mu.Unlock()
+		if m == "down" || (m == "save" && r.Method != http.MethodGet && r.Method != http.MethodHead) {
+			// The Caddyfile's handle_errors answer for a 502/503/504 from the core.
+			w.Header().Set("Togavsu-Unavailable", "1")
+			w.Header().Set("Retry-After", "10")
+			w.Header().Set("Cache-Control", "no-store")
+			if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/mcp") {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"code":"unavailable","message":"Togavsu is restarting or restoring a backup. Try again in a minute."}`)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `<!doctype html><title>Togavsu is unavailable</title><p>Togavsu is restarting or restoring a backup.</p>`)
+			return
+		}
+		pass.ServeHTTP(w, r)
+	}))
+	t.Cleanup(proxy.Close)
+
+	var cookies []map[string]string
+	for _, ck := range e.staff.http.Jar.Cookies(target) {
+		if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+			cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+		}
+	}
+	const phone, phone2 = "+1 (314) 555-0199", "+1 (314) 555-0177"
+	raw, _ := json.Marshal(map[string]any{"base": proxy.URL, "cookies": cookies, "phone": phone, "phone2": phone2})
+	planFile := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(planFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node", "qc/restore-outage.mjs", planFile)
+	cmd.Env = append(os.Environ(), "QC_NODE_MODULES="+mods)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("restore outage browser case failed: %v", err)
+	}
+	// The second save reached the core: the profile holds the second phone.
+	me := e.staff.must(http.StatusOK, "GET", "/api/v1/me", nil)
+	if !strings.Contains(me.body, "555-0177") {
+		t.Fatalf("the saved profile does not hold the second phone: %s", me.body)
+	}
 }
