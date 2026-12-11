@@ -80,3 +80,56 @@ SELECT kind, $2, (body::jsonb || jsonb_build_object('ID', $2::text, 'Status', 'p
 		t.Fatal("a read after the check recorded or flagged the charge again")
 	}
 }
+
+// TestAutopayLawPayReusedPaymentInAnotherTrustAccount: LawPay reports a scheduled charge
+// paid with a transaction Togavsu already holds as a completed LawPay trust deposit on the
+// matter, for the charge's client and amount, but in another trust account than the one
+// the autopay's source payment went to. It isn't the charge's deposit: the read doesn't
+// mark the charge paid, posts and applies nothing (an application would draw from the
+// other account) and saves no autopay deposit; it flags the charge transaction_conflict
+// and emails staff why.
+func TestAutopayLawPayReusedPaymentInAnotherTrustAccount(t *testing.T) {
+	r := newAutopayRig(t)
+	r.f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.autopay_apply_to_invoice", map[string]any{"value": true})
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	charge, sid, _, _ := r.charge(t, inv)
+	r.reach(t, due)
+	occ, err := r.g.ListOccurrences(context.Background(), sid)
+	if err != nil || len(occ) != 1 || occ[0].TransactionID == "" {
+		t.Fatalf("occurrences: %+v %v", occ, err)
+	}
+	tx := occ[0].TransactionID
+	other := str(t, r.f.admin.must(http.StatusCreated, "POST", "/api/v1/trust-accounts", map[string]any{"bank": "Synthetic Bank", "name": "Second IOLTA", "iolta": true, "last_four": "5353"}).json, "id")
+	// The same LawPay transaction, already recorded as a completed trust deposit on the
+	// matter for the charge's amount, in the second trust account: a copy of the source
+	// deposit with the account changed.
+	var source string
+	if err := r.f.app.Pool.QueryRow(`SELECT source_payment_id FROM core.invoice_autopay WHERE id=$1`, r.autopayID).Scan(&source); err != nil || source == "" {
+		t.Fatalf("source payment: %q %v", source, err)
+	}
+	copied := "synthetic-other-account-" + charge
+	if _, err := r.f.app.Pool.Exec(`INSERT INTO core.billing_records (kind, id, body, matter_id, user_id, on_date, invoice_id, indexed, head, status, due_on)
+SELECT kind, $2, (body::jsonb || jsonb_build_object('ID', $2::text, 'Status', 'completed', 'ReferenceNumber', $3::text, 'trust_account_id', $4::text, 'AmountCents', 75000))::text,
+ matter_id, user_id, on_date, invoice_id, indexed, head, 'completed', due_on FROM core.billing_records WHERE kind='payment' AND id=$1`, source, copied, tx, other); err != nil {
+		t.Fatal(err)
+	}
+	mails := len(r.f.smtp.to(attyEmail))
+	r.poll(t)
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='scheduled' AND attention='transaction_conflict' AND payment_id='' AND lawpay_transaction_id=''`, charge) != 1 {
+		var status, attention, payment string
+		_ = r.f.app.Pool.QueryRow(`SELECT status, attention, payment_id FROM core.invoice_autopay_charges WHERE id=$1`, charge).Scan(&status, &attention, &payment)
+		t.Fatalf("a deposit in another trust account marked the charge: status %q, attention %q, payment %q", status, attention, payment)
+	}
+	var balance int64
+	if err := r.f.app.Pool.QueryRow(`SELECT balance_due_cents FROM core.invoices WHERE id=$1`, inv).Scan(&balance); err != nil {
+		t.Fatal(err)
+	}
+	if balance != 75000 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_deposits WHERE transaction_id=$1`, tx) != 0 ||
+		r.f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment' AND body::jsonb->>'ReferenceNumber' = $1`, tx) != 1 {
+		t.Fatalf("money was recorded or applied for the deposit in another trust account: balance %d", balance)
+	}
+	got := unfold(r.f.smtp.to(attyEmail))[mails:]
+	if len(got) != 1 || !mailWith(got, "another trust account") || !mailWith(got, "isn't this charge's trust deposit") {
+		t.Fatalf("staff email for the flagged charge: %d %q", len(got), got)
+	}
+}
