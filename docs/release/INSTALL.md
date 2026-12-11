@@ -173,6 +173,8 @@ Through the API:
 
 The supervisor checks the file and takes a safety backup of the current state. Then it restores the database and the file bytes and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work. Module data volumes stay as they are, since no backup holds them.
 
+Work staff saved after that backup isn't lost. While the restore runs, the supervisor collects every record that differs from the backup and lists it under Administrative > Backups and logs > **Work saved after a restore**, grouped by matter. Bring records back one at a time or all at once, or leave them out. The list stays until you delete it. Through the API it is `GET /api/v1/carryovers`, with `bring-back` and `leave-out` under each list.
+
 To move Togavsu to a new computer, install it there ([Install](#install)), finish first-run setup with a throwaway admin, and restore the latest backup from the old computer. The restored firm's users, settings, and files replace the throwaway setup.
 
 The backup carries the key to the firm's saved secrets (the mail server password, AI provider keys, storage backend credentials, module secrets, and two-factor sign-in), so they keep working on the new computer. A backup made before Togavsu started carrying that key still restores there, but those secrets won't open. The restore's status (`reenter` in `GET /api/v1/restores/{restore_id}`) and the restore notice list each one to enter again under Administrative, and users listed under two-factor sign-in set it up again. Make a fresh backup on the old computer right before you move and none of this comes up.

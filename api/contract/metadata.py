@@ -384,6 +384,8 @@ CORE_EXTENSION_EXCLUSIONS = {
     "Backup": ("backups", _OPERATIONS),
     "BackupDestination": ("backup destinations", _OPERATIONS),
     "Restore": ("restores", _OPERATIONS),
+    "Carryover": ("carry-over lists", _OPERATIONS),
+    "CarryoverJob": ("carry-over jobs", _OPERATIONS),
     "UpdateRecord": ("updates", _OPERATIONS),
     "Widget": (
         "home widgets",
@@ -1012,6 +1014,12 @@ EVENT_EXEMPTIONS = {
     "deleteCalendarAccount": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
     "saveCalendarLink": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",
     "deleteCalendarLink": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",
+    "bringBackCarryover": (
+        "Writes audit rows only. The records it brings back are written by the supervisor while Togavsu is "
+        "stopped, with the history rows saved about them, so no new event is emitted."
+    ),
+    "leaveOutCarryover": "Writes audit rows only. Leaving an item out changes no firm record.",
+    "deleteCarryover": "Writes audit rows only. The list is supervisor bookkeeping; the records stay in the safety backup.",
     "syncCalendarLink": (
         "Writes an audit row for the sync. Each event the sync adds, changes, or removes in Togavsu emits its own "
         "calendar_event action. When only Google's Workspace audit log names who made a change, a "
