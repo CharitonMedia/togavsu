@@ -474,6 +474,11 @@
       var type = (r.headers && r.headers.get && r.headers.get("Content-Type")) || "";
       return r.text().then(function (t) {
         stopPage();
+        // A native submit shows its answer as a new entry at the address that answered,
+        // so Back returns to the form and the address names the answer's page.
+        try {
+          if (window.history && window.history.pushState && r.url) window.history.pushState(null, "", r.url);
+        } catch (e) { /* the address can't be set; the answer still shows */ }
         document.open();
         if (/html/i.test(type)) {
           document.write(t);

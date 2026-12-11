@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -419,8 +420,8 @@ func (h *handlers) getRestore(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rec)
 }
 
-// listRestores is the latest record of every restore in the ledger, newest
-// first. With ?request=<id> it is the one restore that request id admitted, found
+// listRestores is the latest record of every restore in the ledger, memory or
+// journal, newest first. With ?request=<id> it is the one restore that request id admitted, found
 // in memory, the journal, or the ledger, so a restore still running whose ledger
 // line was never written is found too; none answers an empty list.
 func (h *handlers) listRestores(w http.ResponseWriter, r *http.Request) {
@@ -464,6 +465,17 @@ func (h *handlers) listRestores(w http.ResponseWriter, r *http.Request) {
 			rec = recordFromEvent(events[i])
 		}
 		out = append(out, rec)
+	}
+	// A restore whose ledger line was never written is still listed, from memory or
+	// the journal, so a core that restarted sees it running or finished.
+	more, err := h.ops.UnledgeredRestores(seen)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if len(more) > 0 {
+		out = append(out, more...)
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Started.After(out[j].Started) })
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"restores": out})
 }

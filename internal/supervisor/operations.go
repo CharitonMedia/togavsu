@@ -574,6 +574,36 @@ func (o *Operations) RestoreByRequest(request string) (RestoreRecord, bool, erro
 	return RestoreRecord{}, false, nil
 }
 
+// UnledgeredRestores returns the restores in memory or the journal that have no
+// line in the ledger, as when a ledger append failed while the restore ran.
+func (o *Operations) UnledgeredRestores(ledgered map[string]bool) ([]RestoreRecord, error) {
+	out := []RestoreRecord{}
+	seen := map[string]bool{}
+	o.jobsMu.Lock()
+	for id, rec := range o.jobs {
+		if !ledgered[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, rec)
+		}
+	}
+	o.jobsMu.Unlock()
+	if o.Journal != nil {
+		all, err := o.Journal.All()
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range all {
+			id := rec.Record.ID
+			if id == "" || ledgered[id] || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, rec.Record)
+		}
+	}
+	return out, nil
+}
+
 func recordFromEvent(ev Event) RestoreRecord {
 	rec := RestoreRecord{
 		ID:       ev.Fields["id"],

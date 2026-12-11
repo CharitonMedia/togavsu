@@ -1161,10 +1161,10 @@ func recordFromLedger(t *testing.T, path, id string) (RestoreRecord, bool) {
 	return rec, ok
 }
 
-// A lookup by request id finds a restore the journal holds but the ledger never got,
-// as when the ledger append failed while the restore was still running. The whole
-// list, read from the ledger, doesn't have it.
-func TestRestoreLookupByRequestReadsTheJournal(t *testing.T) {
+// A restore the journal holds but the ledger never got, as when the ledger append
+// failed while the restore was still running, is found by its request id and is on
+// the whole list, so a core that restarted still sees it.
+func TestRestoreListReadsTheJournal(t *testing.T) {
 	dir := t.TempDir()
 	ops := &Operations{
 		Store:   testStore(t),
@@ -1194,7 +1194,7 @@ func TestRestoreLookupByRequestReadsTheJournal(t *testing.T) {
 		_ = json.NewDecoder(res.Body).Decode(&got)
 		return res.StatusCode, got.Restores
 	}
-	if code, list := get(""); code != http.StatusOK || len(list) != 0 {
+	if code, list := get(""); code != http.StatusOK || len(list) != 1 || list[0].ID != running.ID || list[0].Status != "running" {
 		t.Fatalf("whole list: %d %+v", code, list)
 	}
 	code, list := get("?request=req-journal-only")

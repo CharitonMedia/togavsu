@@ -95,7 +95,7 @@ function load(opts) {
     static now() { return t.now; }
   }
 
-  const page = { requests: [], respond: () => ({ status: 200, body: { state: "none" } }), reloaded: 0, assigned: [] };
+  const page = { requests: [], respond: () => ({ status: 200, body: { state: "none" } }), reloaded: 0, assigned: [], pushed: [] };
   const answer = (url, x) => ({
     status: x.status, redirected: !!x.redirected, url: x.url || url,
     headers: { get: (k) => ((x.headers || {})[k.toLowerCase()] || null) },
@@ -115,6 +115,7 @@ function load(opts) {
     localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)) },
     location: { href: "https://firm.example/matters/1", reload() { page.reloaded++; }, assign(u) { page.assigned.push(u); } },
     addEventListener(type, fn) { (winListeners[type] = winListeners[type] || []).push(fn); },
+    history: { pushState(state, title, u) { page.pushed.push(u); } },
   };
   class FormData {
     constructor(f, by) { this.list = (f.fields || []).slice(); if (by && by.name) this.list.push([by.name, by.value || ""]); }
@@ -749,6 +750,18 @@ test("a save Togavsu answers with a page shows that page", async () => {
   await p.flush();
   assert.deepStrictEqual(p.doc.written, ["open", "<p>Fix the date</p>", "close"]);
   assert.strictEqual(p.overlay(), null);
+});
+
+test("a save answered with a page from another address shows it there, as a new entry", async () => {
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 200, url: "https://firm.example/trust/bank/acct-1/import", headers: { "content-type": "text/html; charset=utf-8" }, text: "<p>Map the columns</p>" }
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post", action: "https://firm.example/trust/bank/acct-1/import" });
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.deepStrictEqual(p.doc.written, ["open", "<p>Map the columns</p>", "close"]);
+  assert.deepStrictEqual(p.pushed, ["https://firm.example/trust/bank/acct-1/import"], "the answer gets its own history entry at its address");
 });
 
 test("a save's answer that takes the page's place stops the old page's timers", async () => {

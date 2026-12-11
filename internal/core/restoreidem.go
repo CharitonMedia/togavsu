@@ -186,15 +186,43 @@ func (k *restoreKeys) save() error {
 	if err := os.MkdirAll(filepath.Dir(k.file), 0o700); err != nil {
 		return err
 	}
-	tmp := k.file + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, k.file); err != nil {
+	if err := writeDurable(k.file, raw); err != nil {
 		return err
 	}
 	k.unsaved = nil
 	return nil
+}
+
+// writeDurable replaces path with raw so that it survives a host crash: the new file
+// is synced before it is renamed into place, and the folder after. A pending key must
+// be on disk before its restore goes to the supervisor, or a crash could lose the
+// request id and a retry could send the restore again under a new one.
+func writeDurable(path string, raw []byte) error {
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 type restoreKeyed struct {

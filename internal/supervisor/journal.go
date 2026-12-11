@@ -243,6 +243,19 @@ func (j *Journal) ByRequest(request string) (journalRecord, bool, error) {
 	return journalRecord{}, false, nil
 }
 
+// All returns the latest record of every restore in the journal.
+func (j *Journal) All() ([]journalRecord, error) {
+	all, err := j.read()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]journalRecord, 0, len(all))
+	for _, rec := range all {
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
 func (j *Journal) Incomplete() ([]journalRecord, error) {
 	all, err := j.read()
 	if err != nil {
