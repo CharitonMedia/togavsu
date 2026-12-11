@@ -121,7 +121,7 @@ Enter the SMTP server for system mail: host, port, username, password, and From 
 
 An install that sent mail on port 465 before this setting came in is set to **starttls** on upgrade, so its mail keeps going out as it did.
 
-The settings page can't save **Mail encryption** blank. If a direct database edit leaves it blank, Togavsu doesn't read that as auto: system mail waits in the queue and a No-Go refund doesn't start, each with an error naming mail.smtp_security, until you pick a value here. With no value saved at all, it uses auto.
+The settings page can't save **Mail encryption** blank. If a direct database edit leaves it blank, Togavsu doesn't read that as auto: system mail waits in the queue and a No-Go refund doesn't start, each with an error naming mail.smtp_security, until you pick a value here. The page shows that blank as **Not set, pick one**, and saving other settings on this tab leaves it blank; picking a mode or **Reset to default** fixes it. With no value saved at all, it uses auto.
 
 **Require STARTTLS** is on by default and applies only when the connection uses STARTTLS. With it on, mail to a server that doesn't offer STARTTLS waits in the queue with an error instead of going out. Implicit TLS is always encrypted, so the checkbox doesn't apply there. Togavsu sends the username and password only over an encrypted connection, so a server with no encryption works only as a relay with no username, and only with the checkbox off.
 
