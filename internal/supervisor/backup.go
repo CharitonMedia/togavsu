@@ -2060,7 +2060,12 @@ func (s *Store) decryptLocked(rc io.Reader, id, passphrase string) (RestorePaylo
 		cleanupWork()
 		return fail(untarErr)
 	}
-	raw, err := os.ReadFile(filepath.Join(work, "manifest.json"))
+	mpath := filepath.Join(work, "manifest.json")
+	if fi, err := os.Lstat(mpath); err != nil || fi.Size() > maxManifestBytes {
+		cleanupWork()
+		return fail(ErrArchive)
+	}
+	raw, err := os.ReadFile(mpath)
 	if err != nil {
 		cleanupWork()
 		return fail(ErrArchive)

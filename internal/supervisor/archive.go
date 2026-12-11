@@ -18,6 +18,12 @@ import (
 
 const manifestFormat = "togavsu-backup-v1"
 
+// maxManifestBytes bounds an archive's manifest.json, which is read whole into
+// memory. A manifest holds record counts, file checksums and a sealed key, far
+// below this; a larger one is refused as a damaged archive, before a countdown
+// and at the restore alike.
+const maxManifestBytes = 16 << 20
+
 // ManifestFile is one logical file stored by content hash.
 type ManifestFile struct {
 	Name   string `json:"name"`
@@ -300,6 +306,9 @@ func CheckArchive(r io.Reader, id, passphrase string) (Manifest, error) {
 			var body io.Reader = tr
 			var raw bytes.Buffer
 			if name == "manifest.json" {
+				if hdr.Size > maxManifestBytes {
+					return man, ErrArchive
+				}
 				body = io.TeeReader(tr, &raw)
 			}
 			h := sha256.New()

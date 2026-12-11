@@ -89,6 +89,9 @@ func TestCheckArchiveMatchesTheRestoreChecks(t *testing.T) {
 		"other format":     {repack(t, archive, pass, editManifest(func(m *Manifest) { m.Format = "something-else" })), pass, ErrArchive},
 		"other backup":     {repack(t, archive, pass, editManifest(func(m *Manifest) { m.ID = "20250101T000000Z-0123456789abcdef" })), pass, ErrArchive},
 		"no manifest":      {repack(t, archive, pass, func(e map[string][]byte) { delete(e, "manifest.json") }), pass, ErrArchive},
+		"manifest too large": {repack(t, archive, pass, func(e map[string][]byte) {
+			e["manifest.json"] = append(e["manifest.json"], bytes.Repeat([]byte(" "), maxManifestBytes)...)
+		}), pass, ErrArchive},
 		"stored file lost": {repack(t, archive, pass, editManifest(func(m *Manifest) {
 			m.Files = append(m.Files, ManifestFile{Name: "a.txt", SHA256: "0000000000000000000000000000000000000000000000000000000000000000"})
 		})), pass, ErrChecksum},
