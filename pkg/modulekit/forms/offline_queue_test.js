@@ -178,6 +178,26 @@ async function main() {
   ]);
   await dupes.api.flush();
   assert.deepEqual(dupes.calls, ["other", "last"]);
+  // JSON bodies can be partial patches, so each one stays queued and replays in order,
+  // in new queues and in legacy ones.
+  const json = { "Content-Type": "application/json" };
+  const partial = browser(false);
+  partial.api.enqueue("/save", '{"field":"name","value":"Avery"}', json);
+  partial.api.enqueue("/save", '{"field":"email","value":"a@example.com"}', json);
+  partial.api.enqueue("/save", "whole-1");
+  partial.api.enqueue("/save", "whole-2");
+  assert.deepEqual(partial.queue().map((item) => item.body),
+    ['{"field":"name","value":"Avery"}', '{"field":"email","value":"a@example.com"}', "whole-2"]);
+  await partial.api.flush();
+  assert.deepEqual(partial.calls,
+    ['{"field":"name","value":"Avery"}', '{"field":"email","value":"a@example.com"}', "whole-2"]);
+  const legacyJSON = browser(false);
+  legacyJSON.seed([
+    { url: "/save", body: "p1", headers: json, at: 1 },
+    { url: "/save", body: "p2", headers: json, at: 2 },
+  ]);
+  await legacyJSON.api.flush();
+  assert.deepEqual(legacyJSON.calls, ["p1", "p2"]);
   console.log("offline_queue_test.js: ok (localStorage and opaque-origin fallback)");
 }
 let completed = false;

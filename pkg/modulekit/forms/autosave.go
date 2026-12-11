@@ -54,24 +54,38 @@ const OfflineQueueJS = `(function(){
     var el = document.querySelector("input[name=csrf]");
     return el && el.value ? el.value : (window.TOGAVSU_PUBLIC_CSRF || "");
   }
+  function contentType(headers){
+    headers = headers || {};
+    return String(headers["Content-Type"] || headers["content-type"] || "application/x-www-form-urlencoded").toLowerCase();
+  }
+  // Urlencoded autosaves carry every control in the form, so a newer one replaces an
+  // older one for the same URL. JSON bodies may be partial patches; keep each in order.
+  function wholeForm(item){
+    return contentType(item.headers).indexOf("application/x-www-form-urlencoded") === 0;
+  }
   function enqueue(url, body, headers){
-    // Each autosave contains the whole form, so keep only the latest copy per URL.
-    var q = load().filter(function(item){ return item.url !== url; });
-    q.push({id:queueId(), url:url, body:body, headers:headers||{}, at:Date.now()});
+    var entry = {id:queueId(), url:url, body:body, headers:headers||{}, at:Date.now()};
+    var q = load();
+    if (wholeForm(entry)) {
+      q = q.filter(function(item){ return item.url !== url || !wholeForm(item); });
+    }
+    q.push(entry);
     save(q);
   }
   async function replay(){
     if (!navigator.onLine) return;
     var q = load();
     if (!q.length) return;
-    // Give old entries IDs before awaiting fetch and keep the last copy per URL.
+    // Give old entries IDs before awaiting fetch and keep the last whole-form copy per URL.
     var migrated = false;
     var seen = new Set();
     var newest = [];
     for (var j=q.length-1;j>=0;j--){
       var entry = q[j];
-      if (seen.has(entry.url)) { migrated = true; continue; }
-      seen.add(entry.url);
+      if (wholeForm(entry)) {
+        if (seen.has(entry.url)) { migrated = true; continue; }
+        seen.add(entry.url);
+      }
       if (!entry.id) { entry.id = queueId(); migrated = true; }
       newest.push(entry);
     }
