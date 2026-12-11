@@ -53,14 +53,72 @@ type Transaction struct {
 	RecurringChargeID                                            string
 }
 
-// LawPayError is a non-2xx LawPay answer: LawPay's message and code, and the HTTP status.
+// LawPayError is a non-2xx LawPay answer: its error code and the HTTP status. LawPay's
+// own words in an error can quote what the client typed or the Hosted Fields token
+// (PLN-13), so the live adapter keeps none of them: Code is one of the codes Togavsu knows
+// (lawPayCodes) or UnknownCode, and Message is the fixed sentence for that code. A fake or
+// a test can still put anything in either field, so callers read them only through
+// SafeCode and SafeMessage, and Error never quotes them.
 type LawPayError struct {
 	Message, Code string
 	HTTPStatus    int
 }
 
+// UnknownCode stands for any error code Togavsu doesn't know.
+const UnknownCode = "unknown"
+
+// lawPayCodes are the LawPay error codes Togavsu knows, each with the plain words staff and
+// clients see for it. Any other code is UnknownCode.
+var lawPayCodes = map[string]string{
+	"card_declined":        "The card or bank account was declined.",
+	"card_expired":         "The card has expired.",
+	"insufficient_funds":   "The card or bank account doesn't have enough money.",
+	"invalid_request":      "LawPay refused the request as invalid.",
+	"not_found":            "LawPay has no record of it.",
+	"refund_failed":        "LawPay couldn't process the refund.",
+	"idempotency_conflict": "LawPay already has this request with other details.",
+	"unauthorized":         "LawPay refused the firm's LawPay key.",
+	UnknownCode:            "LawPay refused the request.",
+}
+
+// SafeCode is code when Togavsu knows it, and UnknownCode otherwise, so a code that
+// quotes anything else is never stored or shown.
+func SafeCode(code string) string {
+	if _, ok := lawPayCodes[code]; ok {
+		return code
+	}
+	return UnknownCode
+}
+
+// SafeCode is the error's code when Togavsu knows it, and UnknownCode otherwise.
+func (e *LawPayError) SafeCode() string { return SafeCode(e.Code) }
+
+// SafeMessage is the fixed sentence for the error's code, never LawPay's own words.
+func (e *LawPayError) SafeMessage() string { return lawPayCodes[e.SafeCode()] }
+
+// Error names the HTTP status and the safe code only, so a log line or a stored error
+// built from it can't carry LawPay's words.
 func (e *LawPayError) Error() string {
-	return e.Message
+	return "LawPay answered HTTP " + strconv.Itoa(e.HTTPStatus) + " (" + e.SafeCode() + ")"
+}
+
+// errorFrom reads a non-2xx answer's body for its first error code and keeps nothing
+// else: no message and no part of the body.
+func errorFrom(status int, raw []byte) *LawPayError {
+	var e struct {
+		Messages []struct {
+			Code string `json:"code"`
+		} `json:"messages"`
+	}
+	le := &LawPayError{HTTPStatus: status, Code: UnknownCode}
+	if json.Unmarshal(raw, &e) == nil {
+		for _, m := range e.Messages {
+			le.Code = SafeCode(m.Code)
+			break
+		}
+	}
+	le.Message = le.SafeMessage()
+	return le
 }
 
 // LawPayHTTP is the live adapter: Basic auth with the secret key and an empty password,
@@ -150,19 +208,7 @@ func (l *LawPayHTTP) requestKey(ctx context.Context, method, path, key string, b
 		raw = []byte("{}")
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		var e struct {
-			Messages []struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			} `json:"messages"`
-		}
-		var compact bytes.Buffer
-		json.Compact(&compact, raw)
-		le := &LawPayError{HTTPStatus: resp.StatusCode, Code: "unknown", Message: compact.String()}
-		if json.Unmarshal(raw, &e) == nil && len(e.Messages) > 0 {
-			le.Code, le.Message = e.Messages[0].Code, e.Messages[0].Message
-		}
-		return le
+		return errorFrom(resp.StatusCode, raw)
 	}
 	return json.Unmarshal(raw, result)
 }

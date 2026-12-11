@@ -145,7 +145,8 @@ func TestAutopayModuleSchedulesAndRecords(t *testing.T) {
 		t.Fatalf("failed event: %d %s", r.Code, r.Body)
 	}
 	ch = autopayCharge(t, c, autopay, second)
-	if ch["status"] != "failed" || !strings.Contains(ch["failure_reason"].(string), "Synthetic card expired") {
+	// The core keeps fixed words, never the module's own reason (PLN-13).
+	if ch["status"] != "failed" || ch["failure_reason"] != "The payment module reported the charge failed." {
 		t.Fatalf("charge after the failed event: %v", ch)
 	}
 	inv := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoices/"+second, nil)

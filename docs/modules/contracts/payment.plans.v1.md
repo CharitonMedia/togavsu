@@ -231,7 +231,8 @@ records nothing, so the provider retries any push that didn't get 204 with the s
   "..." } | null, "reason": string|null, "finished_at": "..." }`, sent once for each session a create_plan or
   update_method opened. `recurring_id` is set for `active` and `updated` and null otherwise. `down_payment` is set
   whenever a down payment was charged, including `setup_failed`, and null otherwise. `reason` is plain words for
-  staff when the outcome isn't `active` or `updated`. Outcomes:
+  staff when the outcome isn't `active` or `updated`. Togavsu's core doesn't keep, log or show `reason`, since a
+  processor's words can repeat what the payer typed, such as a card or bank account number (PLN-13). Outcomes:
   - `active` (create_plan): the schedule is set up.
   - `setup_failed` (create_plan): the down payment was charged but no schedule exists. The provider doesn't
     charge again.
@@ -257,7 +258,8 @@ fields. `kind` is `plan` for a plan installment, with `plan_id` and `recurring_i
   "...", "due_on": "<date>", "amount_cents": integer, "attempts": integer, "transaction_id": "...", "paid_at":
   "..." }`.
 - **plan.occurrence_failed:** the same fields, with `transaction_id` null when no transaction exists,
-  `"failed_at": "..."` in place of `paid_at`, and `"reason": "<plain words for staff>"`. The consumer never asks
+  `"failed_at": "..."` in place of `paid_at`, and `"reason": "<plain words for staff>"`. Togavsu's core doesn't keep
+  `reason` either; a failed charge or installment shows its own fixed words. The consumer never asks
   the provider to retry; a retry the processor makes on its own arrives as a later event for the same
   `provider_occurrence_id`. A failed autopay charge stays failed and its invoice stays open. Once the provider
   answers a cancel_scheduled for a failed autopay charge as `cancelled` (see above), the processor makes no

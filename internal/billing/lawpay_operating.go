@@ -148,8 +148,11 @@ func (s *Service) IntakePayment(ctx context.Context, p domain.Principal, id doma
 }
 
 // ReportIntakeWriteFailure accepts only a receipt owned by the calling module.
-// The amount and LawPay transaction come from core, never the failure report.
-func (s *Service) ReportIntakeWriteFailure(ctx context.Context, p domain.Principal, id domain.ID, message string) error {
+// The amount and LawPay transaction come from core, never the failure report. The
+// module's message is its own words, which could quote LawPay's or what the client typed
+// (PLN-13), so it is never logged or stored: the log says only that the module reported
+// the write failed.
+func (s *Service) ReportIntakeWriteFailure(ctx context.Context, p domain.Principal, id domain.ID, _ string) error {
 	row, err := s.IntakePayment(ctx, p, id)
 	if err != nil {
 		return err
@@ -159,11 +162,11 @@ func (s *Service) ReportIntakeWriteFailure(ctx context.Context, p domain.Princip
 	}
 	if !row.MatterID.IsZero() {
 		log.Printf("LawPay module operating write failed: transaction=%s amount=%d", row.TransactionID, row.AmountCents)
-		s.logPaymentError(ctx, row.MatterID, "PAY-DB-POST", fmt.Sprintf("Module operating write failed: transaction=%s amount=%d: %s", row.TransactionID, row.AmountCents, clip(message, domain.PaymentErrorMessageMaxChars)))
+		s.logPaymentError(ctx, row.MatterID, "PAY-DB-POST", fmt.Sprintf("Module operating write failed: transaction=%s amount=%d: the module reported its write failed", row.TransactionID, row.AmountCents))
 		s.sendMissedChargeEmail(ctx, row.ContactID, row.MatterID, row.AmountCents, DestOperating, row.TransactionID)
 		return intakeFailureError(row.TransactionID)
 	}
-	return s.intakeWriteFailure(ctx, row.ContactID, row.IntakeReference, row.AmountCents, row.TransactionID, clip(message, domain.PaymentErrorMessageMaxChars))
+	return s.intakeWriteFailure(ctx, row.ContactID, row.IntakeReference, row.AmountCents, row.TransactionID, "the module reported its write failed")
 }
 
 func (s *Service) intakeWriteFailure(ctx context.Context, contact domain.ID, reference string, amount domain.Cents, transaction, message string) error {

@@ -312,6 +312,9 @@ func (f *LawPay) CreateRecurring(_ context.Context, r adapters.RecurringRequest)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.count("CreateRecurring")
+	if err := f.refusal("CreateRecurring"); err != nil {
+		return adapters.Recurring{}, err
+	}
 	if res, ok, err := f.replay("CreateRecurring", r.IdempotencyKey, r); ok || err != nil {
 		out, _ := res.(adapters.Recurring)
 		return out, err
@@ -356,6 +359,9 @@ func (f *LawPay) GetRecurring(_ context.Context, id string) (adapters.Recurring,
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.count("GetRecurring")
+	if err := f.refusal("GetRecurring"); err != nil {
+		return adapters.Recurring{}, err
+	}
 	rec, err := f.lookup(id)
 	if err != nil {
 		return adapters.Recurring{}, err
@@ -368,6 +374,9 @@ func (f *LawPay) ListOccurrences(_ context.Context, id string) ([]adapters.Occur
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.count("ListOccurrences")
+	if err := f.refusal("ListOccurrences"); err != nil {
+		return nil, err
+	}
 	if f.take("list_network") != "" {
 		return nil, ErrNetwork
 	}
@@ -385,6 +394,9 @@ func (f *LawPay) ListOccurrences(_ context.Context, id string) ([]adapters.Occur
 // patch runs one PATCH with idempotency and scripted failures.
 func (f *LawPay) patch(call, id, key string, req any, change func(*recurring) error) (adapters.Recurring, error) {
 	f.count(call)
+	if err := f.refusal(call); err != nil {
+		return adapters.Recurring{}, err
+	}
 	if res, ok, err := f.replay(call, key, req); ok || err != nil {
 		out, _ := res.(adapters.Recurring)
 		return out, err
@@ -478,6 +490,9 @@ func (f *LawPay) ScheduleFromCharge(_ context.Context, r adapters.ScheduleReques
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.count("ScheduleFromCharge")
+	if err := f.refusal("ScheduleFromCharge"); err != nil {
+		return adapters.Recurring{}, err
+	}
 	// "network" means 8am never saw the call, so it fails a repeat of an earlier key too.
 	if f.take("network") != "" {
 		return adapters.Recurring{}, ErrNetwork
@@ -513,6 +528,9 @@ func (f *LawPay) GetScheduled(_ context.Context, id string) (adapters.Recurring,
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.count("GetScheduled")
+	if err := f.refusal("GetScheduled"); err != nil {
+		return adapters.Recurring{}, err
+	}
 	rec, err := f.lookup(id)
 	if err != nil {
 		return adapters.Recurring{}, err

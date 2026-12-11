@@ -116,7 +116,7 @@ func (s *Service) startAutopayCheckout(ctx context.Context, p domain.Principal, 
 	input := map[string]any{"initialization_id": row.ID, "payment_id": row.PaymentID, "matter_id": row.MatterID, "contact_id": row.ContactID,
 		"amount_cents": int64(row.AmountCents), "destination": row.Destination, "trust_account_id": row.TrustAccountID, "return_url": back}
 	call := autopayCall{RequestID: row.Checkout.RequestID, Module: row.ProcessorModuleID, Operation: opStartAutopay}
-	raw, code, _, err := s.sendAutopayCall(ctx, call, input, func(raw json.RawMessage) bool {
+	raw, code, err := s.sendAutopayCall(ctx, call, input, func(raw json.RawMessage) bool {
 		_, bad := readSession(name, raw)
 		return bad == nil
 	})

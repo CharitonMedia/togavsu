@@ -285,10 +285,11 @@ func TestRecurringCallsMapProviderErrors(t *testing.T) {
 			body          string
 			code, message string
 		}{
-			{422, `{"messages":[{"code":"card_declined","message":"Synthetic decline"}]}`, "card_declined", "Synthetic decline"},
-			{404, `{"messages":[{"code":"not_found","message":"Not found"}]}`, "not_found", "Not found"},
-			{500, `{"error": "synthetic outage"}`, "unknown", `{"error":"synthetic outage"}`},
-			{502, `<html>bad gateway</html>`, "unknown", `{}`},
+			{422, `{"messages":[{"code":"card_declined","message":"Synthetic decline"}]}`, "card_declined", "The card or bank account was declined."},
+			{404, `{"messages":[{"code":"not_found","message":"Not found"}]}`, "not_found", "LawPay has no record of it."},
+			{422, `{"messages":[{"code":"synthetic_new_code","message":"Synthetic"}]}`, "unknown", "LawPay refused the request."},
+			{500, `{"error": "synthetic outage"}`, "unknown", "LawPay refused the request."},
+			{502, `<html>bad gateway</html>`, "unknown", "LawPay refused the request."},
 		} {
 			t.Run(fmt.Sprintf("%s/%d", name, tc.status), func(t *testing.T) {
 				g, _ := local8am(t, func(seen) (int, string) { return tc.status, tc.body })
@@ -390,6 +391,47 @@ func TestRecurringAnswersCarryNoSecretOrTokenPLN13(t *testing.T) {
 	_, err := gErr.CreateRecurring(ctx, RecurringRequest{AccountID: "a", TokenID: testToken, AmountCents: 1, Schedule: monthly})
 	if err == nil || strings.Contains(err.Error(), testToken) || strings.Contains(err.Error(), testSecret) {
 		t.Fatalf("error %v", err)
+	}
+}
+
+// PLN-13: an error answer from 8am that quotes a card number, a bank account and routing
+// number, or a Hosted Fields token, in its message, its code or anywhere else in its body,
+// leaves none of them in the error: its Error text, its code, its message or its fields.
+// Only a known code and the HTTP status are kept.
+func TestLawPayErrorsKeepNoProviderWordsPLN13(t *testing.T) {
+	const card, account, routing = "4242818175753939", "60718293045", "091300159"
+	typed := "card " + card + " account " + account + " routing " + routing + " token " + testToken
+	for _, tc := range []struct {
+		name, body, code string
+	}{
+		{"message", `{"messages":[{"code":"card_declined","message":"Declined: ` + typed + `"}]}`, "card_declined"},
+		{"code", `{"messages":[{"code":"` + card + `_` + testToken + `","message":"` + typed + `"}]}`, UnknownCode},
+		{"second message", `{"messages":[{"code":"invalid_request","message":"Bad"},{"code":"` + account + `","message":"` + typed + `"}]}`, "invalid_request"},
+		{"other body", `{"error":"` + typed + `","echo":{"number":"` + card + `","routing_number":"` + routing + `"}}`, UnknownCode},
+		{"not json", `Synthetic outage ` + typed, UnknownCode},
+	} {
+		for name, call := range everyCall() {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				g, _ := local8am(t, func(seen) (int, string) { return http.StatusUnprocessableEntity, tc.body })
+				err := call(g)
+				var le *LawPayError
+				if !errors.As(err, &le) || le.HTTPStatus != http.StatusUnprocessableEntity || le.Code != tc.code || le.SafeCode() != tc.code || le.Message != le.SafeMessage() {
+					t.Fatalf("got %#v", err)
+				}
+				dump := fmt.Sprintf("%v %+v %#v %s %s %s", err, le, le, err.Error(), le.Code, le.Message)
+				for _, secret := range []string{card, account, routing, testToken, testSecret} {
+					if strings.Contains(dump, secret) {
+						t.Fatalf("error holds %q: %s", secret, dump)
+					}
+				}
+			})
+		}
+	}
+	// A fake or a test can put anything in the fields; SafeCode, SafeMessage and Error
+	// still quote none of it.
+	forged := &LawPayError{HTTPStatus: http.StatusPaymentRequired, Code: "card_" + card, Message: typed}
+	if forged.SafeCode() != UnknownCode || strings.Contains(forged.Error()+forged.SafeMessage(), card) || strings.Contains(forged.Error()+forged.SafeMessage(), testToken) {
+		t.Fatalf("forged error: %s / %s", forged.Error(), forged.SafeMessage())
 	}
 }
 
