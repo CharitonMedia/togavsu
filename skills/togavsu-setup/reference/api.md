@@ -95,12 +95,13 @@ set_setting mail.smtp_port     <port>
 set_setting mail.smtp_username "$(jq -n --arg v '<user>' '$v')"          # leave '' for a no-sign-in relay
 set_setting mail.smtp_from     "$(jq -n --arg v '<From address>' '$v')"  # may hold spaces: "Firm <x@y>"
 set_setting mail.smtp_starttls true                                       # false only for a no-sign-in relay
+set_setting mail.smtp_security '"auto"'                                   # implicit TLS on 465, STARTTLS elsewhere; or "starttls" / "implicit_tls"
 jq -n --arg p "$SMTP_PW" '{password:$p}' | curl $C "${A[@]}" -X PUT $BASE/api/v1/mail/smtp-password --data-binary @-   # 204
 unset SMTP_PW
 curl $C "${A[@]}" -X POST $BASE/api/v1/mail/test -d '{"to":"<test recipient>"}'   # 202 {"accepted":true}; 400 says why
 ```
 
-A 400 reading "the test message was not sent: unencrypted connection" means a user name is set and the server didn't offer STARTTLS; Togavsu won't send a password unencrypted. "the server does not offer STARTTLS" means `mail.smtp_starttls` is on and the server can't encrypt.
+A 400 reading "the test message was not sent: unencrypted connection" means a user name is set and the server didn't offer STARTTLS; Togavsu won't send a password unencrypted. "the server does not offer STARTTLS" means `mail.smtp_starttls` is on and the server can't encrypt. "couldn't start implicit TLS" means `mail.smtp_security` picked implicit TLS (port 465 on `auto`) and the server didn't answer in TLS or its certificate isn't trusted.
 
 ## AI provider
 

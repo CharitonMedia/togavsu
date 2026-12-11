@@ -17,7 +17,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
-// F-00: all public wall writers must authorize against the current membership.
+// F-00: all public wall writers authorize against the current membership. No wall keeps
+// out a signed-in admin, so any admin, on the wall or not, may change it, directly or
+// through a module acting for them; a module token acting for no one stays outside.
 func TestMatterWallWriters(t *testing.T) {
 	x := newExt(t)
 	inside, insideID := enrollUser(t, x.app, x.srv.URL, x.admin, "Wall Admin", "wall-admin@firm.example", domain.RoleAdmin)
@@ -75,10 +77,11 @@ func TestMatterWallWriters(t *testing.T) {
 		t.Run(transport, func(t *testing.T) {
 			matter, _ := x.matter("Synthetic wall "+transport, "", nil)
 			path := "/api/v1/matters/" + matter + "/wall"
-			// Any administrator can place the first wall, including one that excludes them.
+			// Any administrator can place the first wall, including one that excludes them,
+			// and still reads it afterwards.
 			x.admin.must(http.StatusOK, "PUT", path, body(string(insideID)))
 			wall(t, matter, string(insideID))
-			x.admin.must(http.StatusNotFound, "GET", path, nil)
+			x.admin.must(http.StatusOK, "GET", path, nil)
 			call := func(c *client, token string, ids ...string) resp {
 				if strings.Contains(transport, "MCP") {
 					args := map[string]any{"path": map[string]string{"matter_id": matter}, "body": body(ids...)}
@@ -109,22 +112,27 @@ func TestMatterWallWriters(t *testing.T) {
 			if strings.HasPrefix(transport, "module") {
 				outside, onWall, outToken, onToken = bot, bot, outsideToken, insideToken
 			}
-			for _, ids := range [][]string{{x.adminID}, {}} {
+			if strings.HasPrefix(transport, "module") {
+				// The module acting for no one is outside the wall and changes nothing.
 				before := counts()
-				r := call(outside, outToken, ids...)
-				if r.code != http.StatusNotFound || !strings.Contains(r.body, "not_found") {
-					t.Errorf("off-wall write: %d %s", r.code, r.body)
+				if r := bot.do("PUT", path, body(x.adminID)); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
+					t.Errorf("module write for no one: %d %s", r.code, r.body)
 				}
 				if got := counts(); got != before {
 					t.Errorf("denial changed counts: %v -> %v", before, got)
 				}
 				wall(t, matter, string(insideID))
-				inside.must(http.StatusOK, "GET", path, nil)
 			}
-			if r := call(onWall, onToken, string(insideID), x.adminID); r.code != http.StatusOK {
-				t.Fatalf("replace: %d %s", r.code, r.body)
+			// The admin off the wall replaces it.
+			if r := call(outside, outToken, string(insideID), x.adminID); r.code != http.StatusOK {
+				t.Fatalf("off-wall admin replace: %d %s", r.code, r.body)
 			}
 			wall(t, matter, string(insideID), x.adminID)
+			if r := call(onWall, onToken, string(insideID)); r.code != http.StatusOK {
+				t.Fatalf("replace: %d %s", r.code, r.body)
+			}
+			wall(t, matter, string(insideID))
+			inside.must(http.StatusOK, "GET", path, nil)
 			if r := call(onWall, onToken); r.code != http.StatusOK {
 				t.Fatalf("clear: %d %s", r.code, r.body)
 			}
@@ -152,14 +160,11 @@ func TestMatterWallWriters(t *testing.T) {
 				t.Fatalf("wrong denial: %s", r.loc)
 			}
 		}
-		for _, path := range []string{add, remove} {
-			before := counts()
-			post(x.admin, path, true)
-			if got := counts(); got != before {
-				t.Fatalf("form denial changed counts: %v -> %v", before, got)
-			}
-			wall(t, matter, string(insideID))
-		}
+		// The admin off the wall may add and remove through the account forms.
+		post(x.admin, add, false)
+		wall(t, matter, string(insideID), staffID)
+		post(x.admin, remove, false)
+		wall(t, matter, string(insideID))
 		post(inside, add, false)
 		wall(t, matter, string(insideID), staffID)
 		post(inside, remove, false)
@@ -204,12 +209,12 @@ func TestMatterWallAccountConcurrentChange(t *testing.T) {
 	f := newFin(t)
 	inside, id := enrollUser(t, f.app, f.srv.URL, f.admin, "Second Admin", "second-wall@firm.example", domain.RoleAdmin)
 	staffID := str(t, f.staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
-	for _, mode := range []string{"revoke add", "revoke remove", "preserve member"} {
+	for _, mode := range []string{"add after change", "remove after change", "preserve member"} {
 		t.Run(mode, func(t *testing.T) {
 			matter, _ := f.matter("Concurrent wall "+mode, "", nil)
 			path := "/api/v1/matters/" + matter + "/wall"
 			initial := []string{f.adminID, string(id)}
-			if mode == "revoke remove" {
+			if mode == "remove after change" {
 				initial = append(initial, staffID)
 			}
 			f.admin.must(http.StatusOK, "PUT", path, map[string]any{"user_ids": initial})
@@ -220,13 +225,15 @@ func TestMatterWallAccountConcurrentChange(t *testing.T) {
 			release := func() { releaseOnce.Do(func() { close(store.proceed) }) }
 			defer release()
 			form := "/admin/users/" + staffID + "/walls"
-			if mode == "revoke remove" {
+			if mode == "remove after change" {
 				form += "/" + matter + "/remove"
 			}
 			finished := make(chan resp, 1)
 			go func() { finished <- inside.do("POST", form, url.Values{"matter_id": {matter}, "csrf": {inside.csrf}}) }()
 			<-store.arrived
-			// Commit another writer while the form is paused, before its unit starts.
+			// Commit another writer while the form is paused, before its unit starts. The
+			// second admin drops off the wall, but no wall keeps out a signed-in admin, so
+			// the form still goes through, against the wall as it stands now.
 			latest := []string{f.adminID}
 			if mode == "preserve member" {
 				latest = append(latest, string(id), f.attyID)
@@ -239,18 +246,13 @@ func TestMatterWallAccountConcurrentChange(t *testing.T) {
 			if r.code != http.StatusSeeOther {
 				t.Fatalf("form: %d %s", r.code, r.body)
 			}
-			if mode == "preserve member" {
+			if mode != "remove after change" {
 				latest = append(latest, staffID)
 				if !strings.Contains(r.loc, "notice=") {
 					t.Fatalf("add: %s", r.loc)
 				}
-			} else {
-				u, err := url.Parse(r.loc)
-				if err != nil || u.Query().Get("error") != domain.NotFound("matter").Message {
-					t.Errorf("revoked form: %s", r.loc)
-				}
-				if f.count(`SELECT count(*) FROM audit_log`) != beforeAudit || f.count(`SELECT count(*) FROM events`) != beforeEvents {
-					t.Error("revoked form wrote audit or events")
+				if f.count(`SELECT count(*) FROM audit_log`) == beforeAudit || f.count(`SELECT count(*) FROM events`) == beforeEvents {
+					t.Error("the add wrote no audit or events")
 				}
 			}
 			got := []string{}

@@ -43,6 +43,13 @@ func openCoreDB(t *testing.T) *sql.DB {
 
 func openPostgres(t *testing.T, searchPath string) *sql.DB {
 	t.Helper()
+	return openPostgresKey(t, t.Name(), searchPath)
+}
+
+// openPostgresKey is openPostgres for a fresh database named from key, so one test can
+// hold several.
+func openPostgresKey(t *testing.T, key, searchPath string) *sql.DB {
+	t.Helper()
 	admin, err := OpenPostgres(testAdminDSN, "")
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +58,7 @@ func openPostgres(t *testing.T, searchPath string) *sql.DB {
 	if err := admin.PingContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	name := dbName(t)
+	name := dbNameKey(key)
 	if _, err := admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +95,11 @@ func openPostgresNamed(t *testing.T, name, searchPath string) *sql.DB {
 
 func dbName(t *testing.T) string {
 	t.Helper()
-	sum := sha256.Sum256([]byte(t.Name()))
+	return dbNameKey(t.Name())
+}
+
+func dbNameKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
 	return "t" + hex.EncodeToString(sum[:8])
 }
 
@@ -267,16 +278,32 @@ func TestMovedMigrationIsNotRunTwice(t *testing.T) {
 		{Version: 3, Name: "0003_moved_once", SQL: table},
 		{Version: 4, Name: "0004_edited", SQL: "SELECT 1;\n"},
 	}
-	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: old}); err != nil {
+	renumbered := 0
+	count := func() { renumbered++ }
+	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: old, Renumbered: count}); err != nil {
 		t.Fatal(err)
+	}
+	if renumbered != 0 {
+		t.Fatal("a fresh install was reported as renumbered")
 	}
 	// The renumbered copy would fail if it ran again; the edited one must still run.
 	moved := []Migration{
 		{Version: 30, Name: "0030_moved_once", SQL: table},
 		{Version: 40, Name: "0040_edited", SQL: "CREATE TABLE moved_edited (id TEXT);\n"},
 	}
-	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: moved}); err != nil {
+	// Undoing the applied versions doesn't put the old number back, so the caller
+	// is told the ledger was renumbered.
+	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: moved, Renumbered: count}); err != nil {
 		t.Fatal(err)
+	}
+	if renumbered != 1 {
+		t.Fatalf("renumbered reported %d times", renumbered)
+	}
+	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: moved, Renumbered: count}); err != nil {
+		t.Fatal(err)
+	}
+	if renumbered != 1 {
+		t.Fatal("a run with nothing left to move was reported as renumbered")
 	}
 	var n int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE owner = 'mod_moved' AND version IN (30, 40)`).Scan(&n); err != nil || n != 2 {

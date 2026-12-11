@@ -17,7 +17,7 @@ func TestEventWallsInService(t *testing.T) {
 	hid := f.event(f.attorney, EventInput{Title: "Sealed hearing", Kind: KindCourtDate, MatterID: secret.ID, StartsAt: at(t, "2026-11-12 11:00"), EndsAt: at(t, "2026-11-12 12:00")})
 	free := f.event(f.staff, EventInput{Title: "Office closed", Kind: KindBlock, AllDay: true, StartsAt: at(t, "2026-11-26 00:00"), EndsAt: at(t, "2026-11-26 00:00")})
 
-	for _, p := range []domain.Principal{f.staff, f.admin} {
+	for _, p := range []domain.Principal{f.staff} {
 		rows, err := f.svc.ListEvents(f.ctx, p, EventFilter{})
 		if err != nil {
 			t.Fatal(err)
@@ -50,6 +50,16 @@ func TestEventWallsInService(t *testing.T) {
 	rows, _ := f.svc.ListEvents(f.ctx, f.attorney, EventFilter{})
 	if len(rows) != 3 {
 		t.Fatalf("attorney on the wall sees %d", len(rows))
+	}
+	// No wall keeps out a signed-in admin: the admin, off the wall, lists and reads it.
+	if rows, _ := f.svc.ListEvents(f.ctx, f.admin, EventFilter{}); len(rows) != 3 {
+		t.Fatalf("admin off the wall sees %d", len(rows))
+	}
+	if _, err := f.svc.GetEvent(f.ctx, f.admin, hid.ID); err != nil {
+		t.Fatalf("admin off the wall get: %v", err)
+	}
+	if _, err := f.svc.ListEvents(f.ctx, f.admin, EventFilter{MatterID: secret.ID}); err != nil {
+		t.Fatalf("admin off the wall filter: %v", err)
 	}
 	// A wall added later hides an existing event at once.
 	if err := f.practice.SetWall(f.ctx, f.admin, open.ID, []domain.ID{f.attorney.UserID}); err != nil {

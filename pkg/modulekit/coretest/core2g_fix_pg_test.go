@@ -123,8 +123,10 @@ func TestCoreUpdate2GContactPaymentPumpWalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false)
-	for _, who := range []*coretest.User{c.Admin, c.Attorney} {
-		want := who == c.Attorney
+	// The attorney on the wall and the admin, whom no wall keeps out, see the payment;
+	// staff off the wall do not.
+	for _, who := range []*coretest.User{c.Admin, c.Attorney, c.Staff} {
+		want := who != c.Staff
 		for _, surface := range []string{"/practice/activity", "/api/v1/events?limit=200"} {
 			r := who.Must(200, "GET", surface, nil)
 			if strings.Contains(r.Body, map[bool]string{true: "payment.created", false: paymentID}[surface == "/practice/activity"]) != want {

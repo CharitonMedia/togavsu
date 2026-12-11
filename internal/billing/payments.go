@@ -65,9 +65,26 @@ func (s *Service) Payment(ctx context.Context, p domain.Principal, id domain.ID)
 
 // PaymentEventReadable applies the live payment policy to money event records.
 // Refund IDs differ from payment IDs; never treat a missing parent as visible.
+// A plan event follows the plan's read; an installment event follows its plan.
 func (s *Service) PaymentEventReadable(ctx context.Context, p domain.Principal, ev domain.Event) (bool, error) {
 	id := ev.RecordID
 	switch ev.RecordType {
+	case RecordPlan:
+		plan, err := s.loadPlan(ctx, id)
+		if err != nil {
+			return paymentEventVisibility(err)
+		}
+		return paymentEventVisibility(s.readPlan(ctx, p, plan))
+	case RecordPlanOccurrence:
+		planID, err := s.eventOccurrencePlan(ctx, ev)
+		if err != nil {
+			return paymentEventVisibility(err)
+		}
+		plan, err := s.loadPlan(ctx, planID)
+		if err != nil {
+			return paymentEventVisibility(err)
+		}
+		return paymentEventVisibility(s.readPlan(ctx, p, plan))
 	case "payment":
 	case "payment_refund":
 		row, err := s.refund(ctx, id)
