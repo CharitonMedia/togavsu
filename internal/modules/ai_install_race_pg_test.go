@@ -109,19 +109,49 @@ func TestPostgresInstallAILogConcurrentFromAbsentRole(t *testing.T) {
 			}
 			pools = append(pools, dbs[i])
 		}
-		start := make(chan struct{})
+		// Another start's transaction creates the role and stays open. Each installer's
+		// check doesn't see the uncommitted role, so its CREATE ROLE waits on that row.
+		// Once all of them wait, the commit turns every CREATE into a duplicate that the
+		// installer's handler has to absorb.
+		holder, err := admin.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := holder.ExecContext(ctx, "CREATE ROLE "+role+" NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE"); err != nil {
+			_ = holder.Rollback()
+			t.Fatalf("round %d: hold role: %v", round, err)
+		}
 		errs := make([]error, n)
+		done := make(chan struct{})
 		var wg sync.WaitGroup
 		for i, sqlDB := range dbs {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				<-start
 				errs[i] = installAILogRole(ctx, sqlDB, role)
 			}()
 		}
-		close(start)
-		wg.Wait()
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		for waiting := 0; waiting < n; {
+			select {
+			case <-done:
+				_ = holder.Rollback()
+				t.Fatalf("round %d: the installers ended before all %d waited on the held role: %v", round, n, errs)
+			default:
+			}
+			if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = ANY($1) AND wait_event_type = 'Lock' AND wait_event = 'transactionid'`, roundNames).Scan(&waiting); err != nil {
+				_ = holder.Rollback()
+				t.Fatal(err)
+			}
+		}
+		if err := holder.Commit(); err != nil {
+			t.Fatalf("round %d: commit held role: %v", round, err)
+		}
+		<-done
 		for i, err := range errs {
 			if err != nil {
 				t.Fatalf("round %d, database %d: %v", round, i, err)
