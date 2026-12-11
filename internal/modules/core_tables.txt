@@ -67,6 +67,7 @@ home_working_layouts
 ical_feeds
 invoice_autopay
 invoice_autopay_charges
+invoice_autopay_deposits
 invoice_autopay_module_calls
 invoice_autopay_module_events
 invoice_autopay_sync

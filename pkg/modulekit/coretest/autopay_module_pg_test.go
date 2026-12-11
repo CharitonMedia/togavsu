@@ -929,3 +929,182 @@ func TestAutopayModuleAbandonCommitsWithItsHold(t *testing.T) {
 		t.Fatalf("the invoice was scheduled again while the first call's outcome was unknown: %+v", pp.ScheduledInvoices())
 	}
 }
+
+// attentionMails is the body of each autopay attention email to addr after the first skip,
+// with soft line breaks joined.
+func attentionMails(c *coretest.Core, addr string, skip int) []string {
+	c.DeliverMail()
+	var out []string
+	for _, m := range c.Mail.To(addr)[skip:] {
+		if strings.Contains(m.Data, "Check an autopay charge with the payment module") {
+			out = append(out, strings.NewReplacer("=\r\n", "", "=\n", "", "\r\n", " ", "\n", " ").Replace(m.Data))
+		}
+	}
+	return out
+}
+
+// TestAutopayModuleTransactionOnceAcrossMatters: a processor transaction is deposited
+// once across every matter. The same transaction reported for charges on two matters,
+// with one of them set aside, posts one trust deposit; the second report records nothing,
+// is flagged transaction_conflict on its charge, and staff are told both matters. That
+// holds whichever matter's report comes first and whether the set-aside one comes first.
+func TestAutopayModuleTransactionOnceAcrossMatters(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/payments.autopay_apply_to_invoice", map[string]any{"value": "true"})
+	matterA := c.Open
+	matterB := c.Admin.Must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{"name": "Estate of Synthetic Second", "practice_area_id": c.PracticeArea,
+		"billing_type": "hourly", "responsible_attorney_user_id": c.Attorney.ID}).JSON["id"].(string)
+	c.Admin.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": matterB, "contact_id": c.ClientContact, "role": "client", "primary": true})
+	numberOf := func(m string) string {
+		return c.Attorney.Must(http.StatusOK, "GET", "/api/v1/matters/"+m, nil).JSON["number"].(string)
+	}
+	lastHeld := func() coretest.ScheduledInvoice {
+		held := pp.ScheduledInvoices()
+		return held[len(held)-1]
+	}
+	autopayA := moduleAutopay(t, c, pp, "synthetic-module-charge-a")
+	invA1, _ := sendModuleInvoice(t, c, 10)
+	heldA1 := lastHeld()
+	c.Open = matterB
+	autopayB := moduleAutopay(t, c, pp, "synthetic-module-charge-b")
+	invB, _ := sendModuleInvoice(t, c, 6)
+	heldB := lastHeld()
+	c.Open = matterA
+	if heldA1.InvoiceID != invA1 || heldB.InvoiceID != invB {
+		t.Fatalf("schedules: %+v", pp.ScheduledInvoices())
+	}
+	// The client turns autopay off on matter B, which cancels its charge, so a report for
+	// that charge is set aside.
+	c.Client.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopayB+"/stop", nil)
+	deposits := func(tx, matter string) int {
+		return c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = $1 AND matter_id = $2 AND destination = 'trust' AND status = 'completed'`, tx, matter)
+	}
+	c.DeliverMail()
+	mails := len(c.Mail.To(c.Attorney.Email))
+
+	// Matter A's held charge is paid first; the module then reports the same transaction
+	// for matter B's cancelled charge. Nothing more posts.
+	autopayPush(t, pp, http.StatusNoContent, true, autopayA, invA1, heldA1.ID, heldA1.ScheduledFor, "synthetic-cross-tx-1", heldA1.AmountCents)
+	autopayPush(t, pp, http.StatusNoContent, true, autopayB, invB, heldB.ID, heldB.ScheduledFor, "synthetic-cross-tx-1", heldB.AmountCents)
+	if a, b := deposits("synthetic-cross-tx-1", matterA), deposits("synthetic-cross-tx-1", matterB); a != 1 || b != 0 {
+		t.Fatalf("deposits for a transaction reported on two matters: %d on the held charge's matter, %d on the set-aside one's", a, b)
+	}
+	if ch := chargeOf(t, c, autopayA, heldA1.ID); ch["status"] != "paid" || ch["lawpay_transaction_id"] != "synthetic-cross-tx-1" {
+		t.Fatalf("matter A's charge: %v", ch)
+	}
+	if ch := chargeOf(t, c, autopayB, heldB.ID); ch["status"] != "cancelled" || ch["attention_code"] != "transaction_conflict" || ch["payment_id"] != nil ||
+		!strings.Contains(ch["attention"].(string), "another matter") {
+		t.Fatalf("matter B's charge after the repeat transaction: %v", ch)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.invoice_autopay_module_events WHERE charge_id = $1 AND set_aside`, chargeOf(t, c, autopayB, heldB.ID)["id"]); n != 1 {
+		t.Fatalf("set-aside event rows for matter B's charge: %d", n)
+	}
+	got := attentionMails(c, c.Attorney.Email, mails)
+	if len(got) != 1 || !strings.Contains(got[0], numberOf(matterA)) || !strings.Contains(got[0], numberOf(matterB)) {
+		t.Fatalf("staff email for the conflict names both matters: %q", got)
+	}
+	mails = len(c.Mail.To(c.Attorney.Email))
+
+	// The other way round: set aside on matter B first, then reported for matter A's
+	// next held charge. Nothing posts on matter A, its charge stays scheduled and flagged,
+	// and its invoice isn't paid from it.
+	autopayPush(t, pp, http.StatusNoContent, true, autopayB, invB, heldB.ID, heldB.ScheduledFor, "synthetic-cross-tx-2", heldB.AmountCents)
+	if n := deposits("synthetic-cross-tx-2", matterB); n != 1 {
+		t.Fatalf("set-aside deposit on matter B: %d", n)
+	}
+	invA2, balanceA2 := sendModuleInvoice(t, c, 4)
+	heldA2 := lastHeld()
+	if heldA2.InvoiceID != invA2 {
+		t.Fatalf("matter A's next schedule: %+v", pp.ScheduledInvoices())
+	}
+	autopayPush(t, pp, http.StatusNoContent, true, autopayA, invA2, heldA2.ID, heldA2.ScheduledFor, "synthetic-cross-tx-2", heldA2.AmountCents)
+	if a, b := deposits("synthetic-cross-tx-2", matterA), deposits("synthetic-cross-tx-2", matterB); a != 0 || b != 1 {
+		t.Fatalf("deposits for the second shared transaction: %d on matter A, %d on matter B", a, b)
+	}
+	if ch := chargeOf(t, c, autopayA, heldA2.ID); ch["status"] != "scheduled" || ch["attention_code"] != "transaction_conflict" || ch["payment_id"] != nil {
+		t.Fatalf("matter A's charge after a transaction deposited on matter B: %v", ch)
+	}
+	if inv := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoices/"+invA2, nil); inv.JSON["balance_due_cents"].(float64) != float64(balanceA2) {
+		t.Fatalf("a conflicting transaction was applied: %s", inv.Body)
+	}
+	if got := attentionMails(c, c.Attorney.Email, mails); len(got) < 2 || !strings.Contains(got[len(got)-1], numberOf(matterA)) || !strings.Contains(got[len(got)-1], numberOf(matterB)) {
+		t.Fatalf("staff email for the second conflict names both matters: %q", got)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.invoice_autopay_deposits WHERE transaction_id IN ('synthetic-cross-tx-1', 'synthetic-cross-tx-2')`); n != 2 {
+		t.Fatalf("deposit rows: %d", n)
+	}
+}
+
+// mismatchedOccurrence has the module report the autopay's newest scheduled charge paid
+// with the amount and due date that change gives it, and checks that the occurrence is set
+// aside: the charge stays scheduled and is flagged occurrence_mismatch, its money is one
+// trust deposit that isn't applied to the invoice (with autopay_apply_to_invoice on), a
+// repeat records nothing more, and staff are emailed the expected and reported values.
+// Marking it checked marks the schedule cancelled, since the module reported it ran, and
+// the deposit stays.
+func mismatchedOccurrence(t *testing.T, tx string, change func(held coretest.ScheduledInvoice) (string, int64)) {
+	t.Helper()
+	c, pp := planModuleFixture(t)
+	c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/payments.autopay_apply_to_invoice", map[string]any{"value": "true"})
+	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-match")
+	c.DeliverMail()
+	mails := len(c.Mail.To(c.Attorney.Email))
+	invoice, balance := sendModuleInvoice(t, c, 10)
+	held := pp.ScheduledInvoices()
+	charge := held[len(held)-1]
+	if charge.InvoiceID != invoice {
+		t.Fatalf("schedule: %+v", held)
+	}
+	due, cents := change(charge)
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, invoice, charge.ID, due, tx, cents)
+	ch := chargeOf(t, c, autopay, charge.ID)
+	if ch["status"] != "scheduled" || ch["attention_code"] != "occurrence_mismatch" || ch["payment_id"] != nil || ch["lawpay_transaction_id"] != nil ||
+		!strings.Contains(ch["attention"].(string), "doesn't match the schedule") {
+		t.Fatalf("charge after an occurrence that doesn't match its schedule: %v", ch)
+	}
+	deposits := func() int {
+		return c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = $1 AND amount_cents = $2 AND destination = 'trust' AND status = 'completed'`, tx, cents)
+	}
+	if n := deposits(); n != 1 {
+		t.Fatalf("set-aside deposits: %d", n)
+	}
+	if inv := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoices/"+invoice, nil); inv.JSON["balance_due_cents"].(float64) != float64(balance) {
+		t.Fatalf("an occurrence that doesn't match its schedule was applied: %s", inv.Body)
+	}
+	got := attentionMails(c, c.Attorney.Email, mails)
+	if len(got) != 1 || !strings.Contains(got[0], "didn't count it as the scheduled payment") ||
+		!strings.Contains(got[0], "due "+charge.ScheduledFor+"; the payment module reported") || !strings.Contains(got[0], " due "+due+".") {
+		t.Fatalf("staff email with the expected and reported values: %q", got)
+	}
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, invoice, charge.ID, due, tx, cents)
+	if n := deposits(); n != 1 {
+		t.Fatalf("deposits after a repeat: %d", n)
+	}
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopay+"/charges/"+ch["id"].(string)+"/checked", nil)
+	if ch = chargeOf(t, c, autopay, charge.ID); ch["status"] != "cancelled" || ch["attention_code"] != nil {
+		t.Fatalf("charge after the check: %v", ch)
+	}
+	if n := deposits(); n != 1 {
+		t.Fatalf("deposits after the check: %d", n)
+	}
+}
+
+// TestAutopayModuleOccurrenceAmountMustMatch: an occurrence for a charge the core holds,
+// on its date but for another amount, isn't the scheduled payment the client authorized.
+func TestAutopayModuleOccurrenceAmountMustMatch(t *testing.T) {
+	mismatchedOccurrence(t, "synthetic-mismatch-amount-tx", func(held coretest.ScheduledInvoice) (string, int64) {
+		return held.ScheduledFor, held.AmountCents + 2500
+	})
+}
+
+// TestAutopayModuleOccurrenceDateMustMatch: an occurrence for a charge the core holds,
+// for its amount but due on another date, isn't the scheduled payment either.
+func TestAutopayModuleOccurrenceDateMustMatch(t *testing.T) {
+	mismatchedOccurrence(t, "synthetic-mismatch-date-tx", func(held coretest.ScheduledInvoice) (string, int64) {
+		day, err := time.Parse(time.DateOnly, held.ScheduledFor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return day.AddDate(0, 0, 3).Format(time.DateOnly), held.AmountCents
+	})
+}

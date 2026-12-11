@@ -873,7 +873,8 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 	if errors.Is(err, errEventRepeat) {
 		return nil
 	}
-	if errors.Is(err, errChargeNotOwn) {
+	var dc *depositConflict
+	if errors.Is(err, errChargeNotOwn) || in.Mark != nil && errors.As(err, &dc) {
 		return err
 	}
 	if err != nil {
@@ -951,17 +952,36 @@ func (s *Service) clearApplyPending(ctx context.Context, t *txn, id domain.ID) e
 
 // autopayDeposit records a charge's money as a completed trust deposit on the autopay's
 // matter, where portal payments go. Every autopay path records through here, so one rule
-// keeps the money once: a deposit already recorded from the same processor with the same
-// transaction id is returned instead of a second one, checked under a lock on that pair
-// for the rest of t, so two paths racing for the same transaction can't both insert.
+// keeps the money once: a processor transaction is deposited once across every matter.
+// invoice_autopay_deposits holds each deposit by processor and transaction id (its primary
+// key holds under concurrency, and t also takes a lock on that pair so two paths racing
+// for the same transaction wait for each other). A transaction already deposited on this
+// matter returns that deposit instead of a second one; one already deposited on another
+// matter answers *depositConflict and records nothing, so the caller sets the event aside.
 func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Payment, error) {
 	if in.TransactionID != "" {
 		if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "autopay-deposit:"+in.Source+":"+in.TransactionID); err != nil {
 			return Payment{}, err
 		}
+		var matter, payment string
+		err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT matter_id, payment_id FROM invoice_autopay_deposits WHERE processor = $1 AND transaction_id = $2`,
+			in.Source, in.TransactionID).Scan(&matter, &payment)
+		switch {
+		case err == nil && domain.ID(matter) != ap.MatterID:
+			return Payment{}, &depositConflict{Matter: domain.ID(matter), PaymentID: domain.ID(payment)}
+		case err == nil:
+			return s.payment(t.ctx, domain.ID(payment))
+		case !errors.Is(err, sql.ErrNoRows):
+			return Payment{}, err
+		}
+		// A payment on this matter from the same processor with the same reference, recorded
+		// another way, is the same money.
 		existing, err := s.autopayPaymentByReference(t, ap.MatterID, in.Source, in.TransactionID)
-		if err != nil || !existing.ID.IsZero() {
-			return existing, err
+		if err != nil {
+			return Payment{}, err
+		}
+		if !existing.ID.IsZero() {
+			return existing, s.saveAutopayDeposit(t, in, ap.MatterID, existing.ID)
 		}
 	}
 	pay, err := s.buildPayment(t.ctx, t.p, PaymentInput{ContactID: ap.ContactID, MatterID: ap.MatterID, AmountCents: in.AmountCents, Destination: DestTrust,
@@ -974,7 +994,32 @@ func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Paym
 	if err := s.insertPayment(t, &pay); err != nil {
 		return Payment{}, err
 	}
+	if in.TransactionID != "" {
+		if err := s.saveAutopayDeposit(t, in, ap.MatterID, pay.ID); err != nil {
+			return Payment{}, err
+		}
+	}
 	return pay, nil
+}
+
+// saveAutopayDeposit records, in t, that the processor's transaction is deposited as
+// payment on matter. A second deposit of the same transaction fails on the primary key,
+// so the whole recording rolls back.
+func (s *Service) saveAutopayDeposit(t *txn, in paidCharge, matter, payment domain.ID) error {
+	_, err := s.apConn(t.ctx).ExecContext(t.ctx, `INSERT INTO invoice_autopay_deposits (processor, transaction_id, matter_id, payment_id, created_at) VALUES ($1,$2,$3,$4,$5)`,
+		in.Source, in.TransactionID, string(matter), string(payment), s.now())
+	return err
+}
+
+// depositConflict: the processor's transaction is already deposited on another matter, so
+// nothing is recorded for it again.
+type depositConflict struct {
+	// Matter and PaymentID are the matter and the deposit the transaction is recorded on.
+	Matter, PaymentID domain.ID
+}
+
+func (e *depositConflict) Error() string {
+	return "billing: the processor transaction is already deposited on matter " + string(e.Matter)
 }
 
 // errAlreadyApplied rolls back an application another read already made.
