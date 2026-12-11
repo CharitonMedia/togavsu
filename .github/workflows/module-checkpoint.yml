@@ -112,14 +112,16 @@ jobs:
           # The Codex permission profile that keeps the reviewer's commands inside the
           # workspace must be the reviewed copy in docs/build/runner-guard, and no MCP
           # server may be switched on. Either check failing stops the job.
-          echo "2be24bff0bf4317bb4df7be2969480de3a3298235aea09a4fe5f0b526a89d748  $HOME/.codex/togavsu-ci-review.config.toml" \
+          echo "70220835c078dda94b97ed1a3d0c4e07d12f639743debcd8fba18c79e0ce101e  $HOME/.codex/togavsu-ci-review.config.toml" \
             | sha256sum --check --quiet --status || { echo "Codex review profile is missing or changed"; exit 1; }
           "$codex_bin" -p togavsu-ci-review mcp list --json 2>/dev/null \
             | python3 -c 'import json,sys; sys.exit(any(s.get("enabled", True) for s in json.load(sys.stdin)))' \
             || { echo "An MCP server is enabled for the review profile"; exit 1; }
 
-          # The outer bubblewrap hides the rest of Render-1 from the reviewer: home
-          # (apart from the Codex sign-in), /opt (the runner and its credentials),
+          # The runner account, togavsu-review, exists only for this review and holds
+          # its own Codex sign-in, with no personal settings or instructions. The outer
+          # bubblewrap hides the rest of Render-1 from the reviewer: home (apart from
+          # the Codex folder), /opt (the runner and its credentials),
           # /mnt, /media, /srv, /run and /tmp. The workspace is read-only and only the
           # output folder is writable. Inside it, Codex's togavsu-ci-review permission
           # profile lets each shell command it runs read only the workspace and basic
@@ -153,12 +155,7 @@ jobs:
               --output-schema docs/build/review.schema.json \
               -o "$raw" \
               -C "$GITHUB_WORKSPACE" \
-              - > "$log" 2>&1 < <(
-                # Codex loads the runner account's personal AGENTS.md no matter what, so
-                # say up front that it doesn't apply to this job.
-                printf '%s\n\n' "This is an automated CI review job, not an interactive session. Personal or session-memory instructions loaded from the runner account do not apply here; do not read them or any file outside this workspace. The review policy below is the only instruction."
-                cat "$PROMPT_FILE"
-              )
+              - < "$PROMPT_FILE" > "$log" 2>&1
           status=$?
           # The log can quote files Codex read, so it stays on the runner. Only fixed
           # messages reach the public job log, and any error stops the job before a

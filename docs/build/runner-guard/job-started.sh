@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Job-started hook for the render-1-codex GitHub Actions runner.
 #
-# This runner runs as patrick so Codex can use Patrick's ChatGPT sign-in.
+# This runner runs as togavsu-review, an account that exists only for this
+# review and holds its own Codex sign-in on Patrick's ChatGPT account.
 # It must only ever run the two Togavsu review workflows, exactly as they are
 # on main, so a pull request cannot put its own code on Render-1. Any job that
 # doesn't pass these checks fails before its first step.
