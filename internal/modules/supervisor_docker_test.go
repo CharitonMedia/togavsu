@@ -137,6 +137,11 @@ func TestModuleDataBackupRestoreOnDocker(t *testing.T) {
 	const name = "togavsu-mod-matter-clock"
 	t.Cleanup(func() {
 		_ = client.Remove(context.Background(), "matter-clock")
+		if out, err := exec.Command("docker", "ps", "-aq", "--filter", "label=togavsu.helper.volume="+vol).Output(); err == nil {
+			for _, id := range strings.Fields(string(out)) {
+				_ = exec.Command("docker", "rm", "-f", id).Run()
+			}
+		}
 		_ = exec.Command("docker", "volume", "rm", "-f", vol).Run()
 	})
 	dep := modules.Deployment{Egress: "proxy", Module: "matter-clock", Version: "1.0.0", Image: image, Digest: digest, Port: 8080, DataDir: "/data",
@@ -190,12 +195,31 @@ func TestModuleDataBackupRestoreOnDocker(t *testing.T) {
 	if got != want {
 		t.Fatalf("restored folder:\n%s\nwant:\n%s", got, want)
 	}
-	if st := docker(t, "inspect", "--format", "{{.State.Status}}", name); st != "running" {
+	// The module the restore touched stays stopped until the admin starts it,
+	// behind one held marker and no copy helpers.
+	if st := docker(t, "inspect", "--format", "{{.State.Status}}", name); st != "exited" {
 		t.Fatalf("module %s after the restore", st)
 	}
+	if strings.Join(rec.ModulesStopped, ",") != "matter-clock" {
+		t.Fatalf("modules stopped %q", rec.ModulesStopped)
+	}
+	marks := docker(t, "ps", "-aq", "--filter", "label=togavsu.helper.volume="+vol)
+	if held := docker(t, "ps", "-aq", "--filter", "label=togavsu.helper.volume="+vol, "--filter", "label=togavsu.helper.held"); marks == "" || held != marks || strings.Contains(marks, "\n") {
+		t.Fatalf("helpers after the restore %q, held markers %q", marks, held)
+	}
+	// The admin starts it again (disable, then enable: deploy and start).
+	if err := client.Deploy(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	if st := docker(t, "inspect", "--format", "{{.State.Status}}", name); st != "running" {
+		t.Fatalf("module %s after the admin started it", st)
+	}
 	probe(t, network, client.BaseURL("matter-clock")+"/healthz")
-	if out := docker(t, "ps", "-aq", "--filter", "label=togavsu.role=module-data-helper"); out != "" {
-		t.Fatalf("copy helpers left behind: %s", out)
+	if got := asModule("cat /data/note.txt"); got != "backed-up" {
+		t.Fatalf("restored file after the start %q", got)
+	}
+	if out := docker(t, "ps", "-aq", "--filter", "label=togavsu.helper.volume="+vol); out != "" {
+		t.Fatalf("helpers left after the admin started the module: %s", out)
 	}
 
 	// Uninstall with data delete: container first, then the volume.

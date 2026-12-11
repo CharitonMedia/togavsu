@@ -443,6 +443,51 @@ func holdOwner(ctx context.Context) string {
 	return id
 }
 
+// ModuleStep is where one module's import stands: the state folder in its volume
+// and the step about to run there. A restore saves it to its record on disk before
+// each step, so a supervisor that stops partway reads at its next start which
+// folder to settle, even when the helper that names it is gone.
+type ModuleStep struct {
+	State string `json:"state"`
+	Step  string `json:"step"`
+}
+
+// The steps a ModuleStep names. Settle puts back a half-done swap; done and
+// settled leave nothing in the volume to put back.
+const (
+	moduleStepPrepare = "prepare"
+	moduleStepWrite   = "write"
+	moduleStepSwap    = "swap"
+	moduleStepDiscard = "discard"
+	moduleStepSettle  = "settle"
+	moduleStepDone    = "done"
+	moduleStepSettled = "settled"
+)
+
+// open reports a step a supervisor may have stopped partway through.
+func (s ModuleStep) open() bool {
+	return s.Step != moduleStepDone && s.Step != moduleStepSettled && validModuleState(s.State)
+}
+
+type moduleProgressKey struct{}
+
+// WithModuleProgress has ImportModuleVolume pass each step to save before it runs.
+// A step that can't be saved doesn't run.
+func WithModuleProgress(ctx context.Context, save func(module string, s ModuleStep) error) context.Context {
+	return context.WithValue(ctx, moduleProgressKey{}, save)
+}
+
+func moduleProgress(ctx context.Context, module, st, step string) error {
+	save, _ := ctx.Value(moduleProgressKey{}).(func(string, ModuleStep) error)
+	if save == nil {
+		return nil
+	}
+	if err := save(module, ModuleStep{State: st, Step: step}); err != nil {
+		return fmt.Errorf("save module %s restore step %s: %w", module, step, err)
+	}
+	return nil
+}
+
 // helperVolume labels a module data helper with the volume it mounts. The volume
 // name carries this installation's prefix, so recovery leaves another stack's
 // helpers on the same engine alone.
@@ -688,6 +733,21 @@ func (d *DockerRuntime) markHeld(ctx context.Context, module string, ids []strin
 		return "", err
 	}
 	return d.moduleDataHelper(context.WithoutCancel(ctx), module, vol, true, nil, map[string]string{helperHeld: strings.Join(ids, ",")})
+}
+
+// clearHeld removes module's held markers once the admin has started it.
+func (d *DockerRuntime) clearHeld(ctx context.Context, module string) error {
+	held, err := d.heldMarkers(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, m := range held[module] {
+		if err := d.Remove(ctx, m.ID); err != nil && !errors.Is(err, ErrNotFound) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // heldMarkers returns this installation's held markers by module.
@@ -1126,7 +1186,10 @@ func (d *DockerRuntime) recordedStates(ctx context.Context, module string) ([]st
 // swaps it in only once it is whole, so a write that fails partway (a full disk,
 // an engine error) leaves the module's files as they were. A running module is
 // stopped for the write and started again after it, unless the swap itself failed
-// and left the files uncertain; then it stays stopped.
+// and left the files uncertain; then it stays stopped. A swap that fails is put
+// back at once; when that can't finish, the helper that names the state folder
+// stays, so the supervisor's next start puts it back. Each step is passed to the
+// save WithModuleProgress gives before it runs.
 func (d *DockerRuntime) ImportModuleVolume(ctx context.Context, module string, r io.Reader) (importErr error) {
 	if err := safeModule(module); err != nil {
 		return err
@@ -1154,13 +1217,25 @@ func (d *DockerRuntime) ImportModuleVolume(ctx context.Context, module string, r
 	if err != nil {
 		return err
 	}
-	helper, err := d.moduleDataHelper(ctx, module, vol, false, volumeScript("prepare", st),
-		map[string]string{helperRestart: strings.Join(running, ","), helperState: st})
+	if err := moduleProgress(ctx, module, st, moduleStepPrepare); err != nil {
+		return err
+	}
+	labels := map[string]string{helperRestart: strings.Join(running, ","), helperState: st}
+	if owner := holdOwner(ctx); owner != "" {
+		labels[helperRestore] = owner
+	}
+	helper, err := d.moduleDataHelper(ctx, module, vol, false, volumeScript("prepare", st), labels)
 	if err != nil {
 		return err
 	}
-	// Defers run last first: the modules start, then the helper goes.
-	defer d.removeHelper(ctx, helper)
+	// Defers run last first: the modules start, then the helper goes, unless the
+	// state folder may still hold files moved aside.
+	keepMarker := false
+	defer func() {
+		if !keepMarker {
+			d.removeHelper(ctx, helper)
+		}
+	}()
 	var stopped []string
 	uncertain := false
 	defer func() {
@@ -1183,18 +1258,73 @@ func (d *DockerRuntime) ImportModuleVolume(ctx context.Context, module string, r
 		uncertain = true
 		return fmt.Errorf("prepare module %s volume: %w", module, err)
 	}
-	if err := d.putArchiveStream(ctx, helper, moduleStage(st), r); err != nil {
-		if derr := d.runVolumeStep(context.WithoutCancel(ctx), module, vol, "discard", st); derr != nil {
-			uncertain = true
+	// discard drops the stage of a write that didn't reach the swap; the module's
+	// files were never touched.
+	discard := func(cause error) error {
+		if err := moduleProgress(context.WithoutCancel(ctx), module, st, moduleStepDiscard); err != nil {
+			cause = errors.Join(cause, err)
 		}
-		return fmt.Errorf("write module %s volume: %w", module, err)
+		if err := d.runVolumeStep(context.WithoutCancel(ctx), module, vol, "discard", st); err != nil {
+			uncertain = true
+			return cause
+		}
+		d.saveEnd(ctx, module, st, moduleStepSettled)
+		return cause
+	}
+	if err := moduleProgress(ctx, module, st, moduleStepWrite); err != nil {
+		return discard(err)
+	}
+	if err := d.putArchiveStream(ctx, helper, moduleStage(st), r); err != nil {
+		return discard(fmt.Errorf("write module %s volume: %w", module, err))
+	}
+	if err := moduleProgress(ctx, module, st, moduleStepSwap); err != nil {
+		return discard(err)
 	}
 	if err := d.runVolumeStep(ctx, module, vol, "swap", st); err != nil {
+		// The swap may have stopped after moving some files aside. Settle puts them
+		// back; a swap that finished before the error leaves settle nothing to do.
 		uncertain = true
-		_ = d.runVolumeStep(context.WithoutCancel(ctx), module, vol, "discard", st)
-		return fmt.Errorf("swap in module %s files: %w", module, err)
+		err = fmt.Errorf("swap in module %s files: %w", module, err)
+		if perr := moduleProgress(context.WithoutCancel(ctx), module, st, moduleStepSettle); perr != nil {
+			err = errors.Join(err, perr)
+		}
+		if serr := d.runVolumeStep(context.WithoutCancel(ctx), module, vol, "settle", st); serr != nil {
+			keepMarker = true
+			return errors.Join(err, fmt.Errorf("put back module %s files: %w", module, serr))
+		}
+		d.saveEnd(ctx, module, st, moduleStepSettled)
+		return err
 	}
+	d.saveEnd(ctx, module, st, moduleStepDone)
 	return nil
+}
+
+// saveEnd saves that an import left nothing to put back. One that isn't saved
+// leaves the record at an earlier step, and settling then finds nothing to do.
+func (d *DockerRuntime) saveEnd(ctx context.Context, module, st, step string) {
+	if err := moduleProgress(context.WithoutCancel(ctx), module, st, step); err != nil {
+		slog.Warn("module restore step not saved; the next start checks the folder again", "module", module, "err", err)
+	}
+}
+
+// SettleModuleState puts back what an import into module left half done in the
+// state folder st, as a restore's record names it. A volume that is gone has
+// nothing to put back.
+func (d *DockerRuntime) SettleModuleState(ctx context.Context, module, st string) error {
+	if err := safeModule(module); err != nil {
+		return err
+	}
+	if !validModuleState(st) {
+		return fmt.Errorf("module %s: %q isn't a restore state folder", module, st)
+	}
+	name := d.ModuleVolumeName(module)
+	if err := d.checkModuleVolume(ctx, name, module); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	return d.runVolumeStep(ctx, module, name, "settle", st)
 }
 
 func (d *DockerRuntime) RemoveModuleVolume(ctx context.Context, module string) error {

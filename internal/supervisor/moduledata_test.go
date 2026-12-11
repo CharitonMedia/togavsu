@@ -170,10 +170,17 @@ func (r *dataRuntime) ExportModuleVolume(_ context.Context, v ModuleVolume, w io
 	return err
 }
 
-func (r *dataRuntime) ImportModuleVolume(_ context.Context, module string, in io.Reader) error {
+func (r *dataRuntime) ImportModuleVolume(ctx context.Context, module string, in io.Reader) error {
 	if r.onImport != nil {
 		r.onImport(module)
 	}
+	// The steps go to the restore's record as the Docker runtime saves them.
+	for _, step := range []string{moduleStepPrepare, moduleStepWrite, moduleStepSwap} {
+		if err := moduleProgress(ctx, module, testState, step); err != nil {
+			return err
+		}
+	}
+	defer func() { _ = moduleProgress(ctx, module, testState, moduleStepDone) }()
 	raw, err := io.ReadAll(in)
 	if err != nil {
 		return err
@@ -923,6 +930,26 @@ func TestRestoreKeepsAnEarlierHoldOnModulesItPutsBack(t *testing.T) {
 	notes, _ := ops.Outbox.List()
 	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore finished: start these modules" || !strings.Contains(notes[len(notes)-1].Body, "These modules stay stopped until you start them: docs.") || !strings.Contains(notes[len(notes)-1].Body, "docs: put back from the backup") {
 		t.Fatalf("notices %+v", notes)
+	}
+}
+
+// A restore saves each module's import step to its record on disk, and a finished
+// import leaves nothing for the next start to settle.
+func TestRestoreSavesEachModuleStepToItsRecord(t *testing.T) {
+	ops, _, id, _ := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	item, ok := ops.journalItem(rec.ID)
+	if !ok {
+		t.Fatal("no record")
+	}
+	if s := item.ModuleSteps["docs"]; s.Step != moduleStepDone || s.State != testState {
+		t.Fatalf("step %+v", s)
+	}
+	if open, err := ops.Journal.OpenModuleSteps(); err != nil || len(open) != 0 {
+		t.Fatalf("open steps %v %v", open, err)
 	}
 }
 

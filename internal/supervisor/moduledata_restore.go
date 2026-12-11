@@ -335,6 +335,11 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	defer kept.cleanup()
 	ctx, cancel := context.WithTimeout(context.Background(), o.restoreTimeout())
 	defer cancel()
+	// Each module's state folder and step go to the restore's record on disk before
+	// the step runs, so the supervisor's next start knows which folder to settle.
+	ctx = WithModuleProgress(WithHoldOwner(ctx, rec.ID), func(module string, s ModuleStep) error {
+		return o.saveModuleStep(rec.ID, module, s)
+	})
 	// An archive from an older supervisor says nothing about modules: their files
 	// stay as they were, and the modules stay stopped like every module a restore
 	// stopped.
@@ -524,8 +529,76 @@ func (o *Operations) recoverModules(ctx context.Context) {
 			defer held.release()
 		}
 	}
+	o.settleModuleSteps(ctx)
 	if err := r.RecoverModuleData(ctx, keep); err != nil {
 		slog.Error("module data recovery", "err", err)
+	}
+}
+
+// moduleSettler puts back a half-done module import by the state folder a
+// restore's record names (DockerRuntime.SettleModuleState).
+type moduleSettler interface {
+	SettleModuleState(ctx context.Context, module, st string) error
+}
+
+// saveModuleStep saves module's import step to restore id's record on disk.
+func (o *Operations) saveModuleStep(id, module string, s ModuleStep) error {
+	if o.Journal == nil {
+		return nil
+	}
+	o.journalMu.Lock()
+	defer o.journalMu.Unlock()
+	cur, ok, err := o.Journal.Latest(id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("restore %s has no record", id)
+	}
+	steps := make(map[string]ModuleStep, len(cur.ModuleSteps)+1)
+	for m, v := range cur.ModuleSteps {
+		steps[m] = v
+	}
+	steps[module] = s
+	cur.ModuleSteps = steps
+	return o.Journal.Put(cur)
+}
+
+// settleModuleSteps reads, at startup, each restore record that names a module
+// import a supervisor stopped partway through, and puts back what that import
+// left half done in the module's volume. A module whose folder can't be settled
+// keeps the step open for the next start; the restore that touched it keeps it
+// stopped.
+func (o *Operations) settleModuleSteps(ctx context.Context) {
+	s, ok := o.Runtime.(moduleSettler)
+	if !ok || o.Journal == nil {
+		return
+	}
+	recs, err := o.Journal.OpenModuleSteps()
+	if err != nil {
+		slog.Error("restore: module restore steps not read", "err", err)
+		return
+	}
+	for _, rec := range recs {
+		modules := make([]string, 0, len(rec.ModuleSteps))
+		for m := range rec.ModuleSteps {
+			modules = append(modules, m)
+		}
+		sort.Strings(modules)
+		for _, m := range modules {
+			step := rec.ModuleSteps[m]
+			if !step.open() {
+				continue
+			}
+			if err := s.SettleModuleState(ctx, m, step.State); err != nil {
+				slog.Error("restore: module files a stopped restore left half done not put back; the module stays stopped", "restore", rec.Record.ID, "module", m, "step", step.Step, "err", err)
+				continue
+			}
+			slog.Warn("restore: put back module files a stopped restore left half done", "restore", rec.Record.ID, "module", m, "step", step.Step)
+			if err := o.saveModuleStep(rec.Record.ID, m, ModuleStep{State: step.State, Step: moduleStepSettled}); err != nil {
+				slog.Error("restore: module restore step not saved", "restore", rec.Record.ID, "module", m, "err", err)
+			}
+		}
 	}
 }
 

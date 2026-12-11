@@ -3677,6 +3677,7 @@ SCHEMAS = _register(
                 "interrupts_users": {"type": "boolean", "const": True},
                 "reenter": {"type": "array", "items": {"type": "string"}, "description": "Secrets the admin must enter again, present only when the backup came from another computer and doesn't carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments, or client identifiers sealed with that missing key. Absent when nothing was lost."},
                 "module_data": {"type": "array", "items": {"type": "string"}, "description": "One line per module that keeps its own files: put back from the backup, not put back and why, or kept as it was because the backup has none for it. Absent when no module keeps files."},
+                "modules_stopped": {"type": "array", "items": {"type": "string"}, "description": "The modules the restore left stopped. Each stays stopped until an admin starts it: read its module_data line first, then disable and enable it under Administrative > Modules. Absent when the restore left none stopped."},
             },
             ["status", "interrupts_users"],
             "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place.",

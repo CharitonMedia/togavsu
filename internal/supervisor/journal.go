@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -69,6 +70,11 @@ type journalRecord struct {
 	// have been installed after the backup.
 	ModuleData       string `json:"module_data,omitempty"`
 	ModuleDataSafety string `json:"module_data_safety,omitempty"`
+	// ModuleSteps holds, for each module whose files the restore writes, the
+	// state folder in its volume and the step about to run there, saved before
+	// the step runs. The supervisor's next start settles every folder whose step
+	// isn't done or settled.
+	ModuleSteps map[string]ModuleStep `json:"module_steps,omitempty"`
 }
 
 type containerIntent struct {
@@ -260,6 +266,26 @@ func (j *Journal) Incomplete() ([]journalRecord, error) {
 			out = append(out, rec)
 		}
 	}
+	return out, nil
+}
+
+// OpenModuleSteps returns the restores whose record names a module import a
+// supervisor may have stopped partway through, finished restores included.
+func (j *Journal) OpenModuleSteps() ([]journalRecord, error) {
+	all, err := j.read()
+	if err != nil {
+		return nil, err
+	}
+	var out []journalRecord
+	for _, rec := range all {
+		for _, s := range rec.ModuleSteps {
+			if s.open() {
+				out = append(out, rec)
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Record.ID < out[b].Record.ID })
 	return out, nil
 }
 

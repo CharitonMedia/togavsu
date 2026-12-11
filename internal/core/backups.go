@@ -144,6 +144,9 @@ type supRestore struct {
 	Reenter  []string  `json:"reenter,omitempty"`
 	// ModuleData is the supervisor's line per module data volume.
 	ModuleData []string `json:"module_data,omitempty"`
+	// ModulesStopped names the modules the restore left stopped until an admin
+	// starts them.
+	ModulesStopped []string `json:"modules_stopped,omitempty"`
 }
 
 // supError is a supervisor error answer, passed to the caller with its status.
@@ -903,6 +906,9 @@ func restoreJSON(rec supRestore, by string) map[string]any {
 	}
 	if len(rec.ModuleData) > 0 {
 		out["module_data"] = rec.ModuleData
+	}
+	if len(rec.ModulesStopped) > 0 {
+		out["modules_stopped"] = rec.ModulesStopped
 	}
 	return out
 }

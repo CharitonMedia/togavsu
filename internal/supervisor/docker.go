@@ -615,8 +615,18 @@ func (d *DockerRuntime) Remove(ctx context.Context, id string) error {
 	return d.call(ctx, http.MethodDelete, dockerAPI+"/containers/"+id+"?force=1", nil, nil)
 }
 
+// StartModule starts the module's container: the admin's start, which also ends
+// any hold a restore left on the module, so a later backup doesn't record it as
+// stopped on purpose. A mark that can't be removed now goes at the supervisor's
+// next start, since nothing it names is stopped then.
 func (d *DockerRuntime) StartModule(ctx context.Context, name string) error {
-	return d.module(ctx, name, "start")
+	if err := d.module(ctx, name, "start"); err != nil {
+		return err
+	}
+	if err := d.clearHeld(ctx, name); err != nil {
+		slog.Warn("module started; its stopped mark stays until the supervisor's next start", "module", name, "err", err)
+	}
+	return nil
 }
 
 func (d *DockerRuntime) StopModule(ctx context.Context, name string) error {

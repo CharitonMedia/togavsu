@@ -161,6 +161,9 @@ type Operations struct {
 	RecoveryTimeout time.Duration
 	jobs            map[string]RestoreRecord
 	jobsMu          sync.Mutex
+	// journalMu keeps a restore's record from losing a module step saved while
+	// another write to the same record reads and rewrites it.
+	journalMu sync.Mutex
 	// held lists restores whose terminal record is not published yet; the
 	// value is that record once it exists.
 	held map[string]*RestoreRecord
@@ -2118,10 +2121,12 @@ func (o *Operations) persist(rec RestoreRecord, phase string, mutate func(*journ
 	cur := journalRecord{Record: rec, Phase: phase}
 	var prev journalRecord
 	var ok bool
+	o.journalMu.Lock()
 	if o.Journal != nil {
 		var err error
 		prev, ok, err = o.Journal.Latest(rec.ID)
 		if err != nil {
+			o.journalMu.Unlock()
 			return rec, err
 		}
 		if ok {
@@ -2131,6 +2136,7 @@ func (o *Operations) persist(rec RestoreRecord, phase string, mutate func(*journ
 			cur.FilesSafety = prev.FilesSafety
 			cur.ModuleData = prev.ModuleData
 			cur.ModuleDataSafety = prev.ModuleDataSafety
+			cur.ModuleSteps = prev.ModuleSteps
 		}
 	}
 	cur.Record = rec
@@ -2164,9 +2170,11 @@ func (o *Operations) persist(rec RestoreRecord, phase string, mutate func(*journ
 	rec = cur.Record
 	if o.Journal != nil {
 		if err := o.Journal.Put(cur); err != nil {
+			o.journalMu.Unlock()
 			return rec, err
 		}
 	}
+	o.journalMu.Unlock()
 	o.PutJob(rec)
 	o.recordRestore(rec)
 	return rec, nil

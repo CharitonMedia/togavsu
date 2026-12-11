@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -41,6 +42,11 @@ type fakeEngine struct {
 	steps      []string
 	next       int
 	volumes    map[string]map[string]string
+	// volDir, when set, is a real folder standing for the module volume: archive
+	// uploads under ModuleDataMount land there, and each swap script step runs
+	// against it with sh, with stepPath[step] put first on PATH.
+	volDir   string
+	stepPath map[string]string
 }
 
 type fakeContainer struct {
@@ -232,6 +238,18 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				raw, _ := io.ReadAll(tr)
+				if e.volDir != "" && h.Typeflag == tar.TypeReg {
+					rel := strings.TrimPrefix(r.URL.Query().Get("path"), ModuleDataMount)
+					dst := filepath.Join(e.volDir, rel, h.Name)
+					if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+						http.Error(w, err.Error(), 500)
+						return
+					}
+					if err := os.WriteFile(dst, raw, 0o644); err != nil {
+						http.Error(w, err.Error(), 500)
+						return
+					}
+				}
 				c.files[r.URL.Query().Get("path")+h.Name] = h
 				c.data[r.URL.Query().Get("path")+h.Name] = string(raw)
 			}
@@ -277,6 +295,17 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if step == e.failStep {
 					_, _ = w.Write([]byte(`{"StatusCode":1}`))
 					return
+				}
+				if e.volDir != "" {
+					st, _ := ep[5].(string)
+					cmd := exec.Command("/bin/sh", "-c", swapScriptAt(e.volDir), "module-data", step, st)
+					if bin := e.stepPath[step]; bin != "" {
+						cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+					}
+					if err := cmd.Run(); err != nil {
+						_, _ = w.Write([]byte(`{"StatusCode":1}`))
+						return
+					}
 				}
 			}
 			_, _ = w.Write([]byte(`{"StatusCode":0}`))
@@ -1202,3 +1231,171 @@ func TestModuleRoutesAreBusyDuringABackup(t *testing.T) {
 
 // keepNone starts every module a restore stopped (RecoverModuleData).
 func keepNone(string) bool { return false }
+
+// swapEngine is moduleEngine with a real folder for the module's volume holding
+// the module's current files, and a record of each step the import saves.
+func swapEngine(t *testing.T) (*DockerRuntime, *fakeEngine, string, *[]ModuleStep, context.Context) {
+	t.Helper()
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	rt, engine, _ := moduleEngine(t)
+	vol := filepath.Join(t.TempDir(), "vol")
+	writeTree(t, vol, swapOriginals)
+	engine.volDir = vol
+	engine.stepPath = map[string]string{}
+	var saved []ModuleStep
+	ctx := WithModuleProgress(context.Background(), func(module string, s ModuleStep) error {
+		if module != "matter-clock" {
+			t.Errorf("step saved for %s", module)
+		}
+		saved = append(saved, s)
+		return nil
+	})
+	return rt, engine, vol, &saved, ctx
+}
+
+func stepNames(saved []ModuleStep) string {
+	var out []string
+	for _, s := range saved {
+		out = append(out, s.Step)
+	}
+	return strings.Join(out, ",")
+}
+
+// A swap stopped after its first move puts the module's files back at once, and
+// each step is saved before it runs.
+func TestModuleImportPutsBackASwapStoppedAfterItsFirstMove(t *testing.T) {
+	rt, engine, vol, saved, ctx := swapEngine(t)
+	engine.stepPath["swap"] = fakeMV(t, 2, true)
+	err := rt.ImportModuleVolume(ctx, "matter-clock", bytes.NewReader(dataTar(t, map[string]string{"togavsu-data/a.txt": "backup a"})))
+	if err == nil || !strings.Contains(err.Error(), "swap in module matter-clock files") {
+		t.Fatalf("import %v", err)
+	}
+	if got := readTree(t, vol); !sameTree(got, swapOriginals) {
+		t.Fatalf("files %s", treeNames(got))
+	}
+	checkLeftovers(t, vol)
+	if got := stepNames(*saved); got != "prepare,write,swap,settle,settled" {
+		t.Fatalf("saved steps %s", got)
+	}
+	if left := helpersOf(engine); len(left) != 0 {
+		t.Fatalf("helpers left %+v", left)
+	}
+}
+
+// A swap stopped after its first move whose files can't be put back at once keeps
+// the helper that names its state folder and leaves its step open, and the
+// supervisor's next start puts the files back from the restore's record even
+// when that helper is gone.
+func TestStartupPutsBackAModuleSwapFromTheRestoreRecord(t *testing.T) {
+	rt, engine, vol, saved, ctx := swapEngine(t)
+	engine.stepPath["swap"] = fakeMV(t, 2, true)
+	engine.stepPath["settle"] = fakeMV(t, 1, false)
+	err := rt.ImportModuleVolume(WithHoldOwner(ctx, "r1"), "matter-clock", bytes.NewReader(dataTar(t, map[string]string{"togavsu-data/a.txt": "backup a"})))
+	if err == nil || !strings.Contains(err.Error(), "put back module matter-clock files") {
+		t.Fatalf("import %v", err)
+	}
+	last := (*saved)[len(*saved)-1]
+	if last.Step != moduleStepSettle || !last.open() {
+		t.Fatalf("last saved step %+v", last)
+	}
+	if got := readTree(t, vol); sameTree(withoutState(got), swapOriginals) {
+		t.Fatal("the test's swap moved nothing aside")
+	}
+	left := helpersOf(engine)
+	if len(left) != 1 || left[0].labels[helperState] != last.State || left[0].labels[helperRestore] != "r1" {
+		t.Fatalf("markers %+v", left)
+	}
+	// The supervisor stops here. Its next start finds the step on the restore's
+	// record, though the helper is gone.
+	delete(engine.containers, left[0].id)
+	delete(engine.stepPath, "settle")
+	dir := t.TempDir()
+	j := OpenJournal(filepath.Join(dir, "restore-journal.jsonl"))
+	rec := journalRecord{Record: RestoreRecord{ID: "r1", Status: "completed"}, Phase: phaseCompleted,
+		ModuleSteps: map[string]ModuleStep{"matter-clock": last}}
+	if err := j.Put(rec); err != nil {
+		t.Fatal(err)
+	}
+	o := &Operations{Runtime: rt, Journal: j}
+	o.recoverModules(context.Background())
+	if got := readTree(t, vol); !sameTree(got, swapOriginals) {
+		t.Fatalf("files after the next start %s", treeNames(got))
+	}
+	checkLeftovers(t, vol)
+	got, _, err := j.Latest("r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := got.ModuleSteps["matter-clock"]; s.Step != moduleStepSettled || s.open() {
+		t.Fatalf("step after the next start %+v", s)
+	}
+	if open, err := j.OpenModuleSteps(); err != nil || len(open) != 0 {
+		t.Fatalf("open steps %v %v", open, err)
+	}
+}
+
+// A good import saves each step and ends at done.
+func TestModuleImportSavesEachStepBeforeItRuns(t *testing.T) {
+	rt, _, vol, saved, ctx := swapEngine(t)
+	if err := rt.ImportModuleVolume(ctx, "matter-clock", bytes.NewReader(dataTar(t, map[string]string{"togavsu-data/a.txt": "backup a"}))); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTree(t, vol); !sameTree(got, map[string]string{"a.txt": "backup a"}) {
+		t.Fatalf("files %s", treeNames(got))
+	}
+	if got := stepNames(*saved); got != "prepare,write,swap,done" {
+		t.Fatalf("saved steps %s", got)
+	}
+	for _, s := range *saved {
+		if s.State != (*saved)[0].State || !validModuleState(s.State) {
+			t.Fatalf("steps name folders %+v", *saved)
+		}
+	}
+}
+
+// A step that can't be saved doesn't run: the module's files stay as they were.
+func TestModuleImportStopsWhenAStepCantBeSaved(t *testing.T) {
+	rt, engine, vol, _, _ := swapEngine(t)
+	ctx := WithModuleProgress(context.Background(), func(_ string, s ModuleStep) error {
+		if s.Step == moduleStepSwap {
+			return errors.New("disk full")
+		}
+		return nil
+	})
+	err := rt.ImportModuleVolume(ctx, "matter-clock", bytes.NewReader(dataTar(t, map[string]string{"togavsu-data/a.txt": "backup a"})))
+	if err == nil || !strings.Contains(err.Error(), "save module matter-clock restore step swap") {
+		t.Fatalf("import %v", err)
+	}
+	if got := readTree(t, vol); !sameTree(got, swapOriginals) {
+		t.Fatalf("files %s", treeNames(got))
+	}
+	checkLeftovers(t, vol)
+	for _, s := range engine.steps {
+		if s == "swap" {
+			t.Fatal("swap ran without its step saved")
+		}
+	}
+}
+
+// The admin's start of a module a restore kept stopped ends the hold, so a later
+// backup doesn't record the module as stopped on purpose.
+func TestStartModuleEndsARestoreHold(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	c.state = "exited"
+	engine.containers["h1"] = &fakeContainer{id: "h1", labels: map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": "matter-clock",
+		helperVolume: "togavsu_mod_matter-clock_data", helperHeld: "m1"}, files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: map[string]any{}}
+	if held, err := rt.HeldModules(context.Background()); err != nil || !held["matter-clock"] {
+		t.Fatalf("held %v %v", held, err)
+	}
+	if err := rt.StartModule(context.Background(), "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	if c.state != "running" {
+		t.Fatalf("module %s", c.state)
+	}
+	if held, err := rt.HeldModules(context.Background()); err != nil || len(held) != 0 {
+		t.Fatalf("held after the start %v %v", held, err)
+	}
+}

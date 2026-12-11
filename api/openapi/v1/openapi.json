@@ -97155,6 +97155,13 @@
               "type": "string"
             },
             "description": "One line per module that keeps its own files: put back from the backup, not put back and why, or kept as it was because the backup has none for it. Absent when no module keeps files."
+          },
+          "modules_stopped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The modules the restore left stopped. Each stays stopped until an admin starts it: read its module_data line first, then disable and enable it under Administrative > Modules. Absent when the restore left none stopped."
           }
         },
         "required": [
