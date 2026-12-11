@@ -326,13 +326,14 @@ func (c openapiComponents) toolSchema(schema, defs map[string]any, cache map[str
 			return v
 		}
 	}
-	var queue []string
-	root, _ := walk(schema, &queue).(map[string]any)
-	for len(queue) > 0 {
-		name := queue[0]
-		queue = queue[1:]
+	var refs []string
+	root, _ := walk(schema, &refs).(map[string]any)
+	// add puts a shared schema and everything it reaches into defs; a name already in
+	// defs stops the walk, so a schema that points back at itself ends.
+	var add func(name string)
+	add = func(name string) {
 		if _, have := defs[name]; have {
-			continue
+			return
 		}
 		d, ok := cache[name]
 		if !ok {
@@ -345,7 +346,12 @@ func (c openapiComponents) toolSchema(schema, defs map[string]any, cache map[str
 			cache[name] = d
 		}
 		defs[name] = d.schema
-		queue = append(queue, d.refs...)
+		for _, next := range d.refs {
+			add(next)
+		}
+	}
+	for _, name := range refs {
+		add(name)
 	}
 	return root
 }
@@ -475,7 +481,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 	// Each tool's listing carries the shared schemas it uses, so a document that
 	// reuses a big schema in many operations lists far more than it is. A module whose
 	// listing would pass the same limit as its document lists no tools.
-	listed := 0
+	var listed int
 	for _, t := range out {
 		b, err := json.Marshal(t.listEntry())
 		if err != nil {
