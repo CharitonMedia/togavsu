@@ -44,6 +44,7 @@ func InstallPrivileges(ctx context.Context, sqlDB *sql.DB) error {
 		  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + writerRole + `') THEN
 		    CREATE ROLE ` + writerRole + ` NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
 		  END IF;
+		EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 		END $body$`,
 		`GRANT ` + writerRole + ` TO CURRENT_USER`,
 	}
