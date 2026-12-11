@@ -15,11 +15,17 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/ledgerseal"
+	"github.com/jackc/pgx/v5"
 )
 
 // DumpCommand streams a plain SQL dump. The database URL is passed to the
 // client and scrubbed if the client fails.
 func DumpCommand(bin, databaseURL string) func(context.Context, io.Writer) error {
+	return dumpFrom(bin, databaseURL, "")
+}
+
+// dumpFrom runs pg_dump, reading from snapshot when one is named.
+func dumpFrom(bin, databaseURL, snapshot string) func(context.Context, io.Writer) error {
 	if bin == "" {
 		bin = "pg_dump"
 	}
@@ -29,7 +35,11 @@ func DumpCommand(bin, databaseURL string) func(context.Context, io.Writer) error
 		}
 		ctx, cancel := boundDocker(ctx, databaseIOTimeout)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, bin, "--format=plain", "--clean", "--if-exists", "--no-owner", "--no-privileges", "--dbname", databaseURL)
+		args := []string{"--format=plain", "--clean", "--if-exists", "--no-owner", "--no-privileges"}
+		if snapshot != "" {
+			args = append(args, "--snapshot="+snapshot)
+		}
+		cmd := exec.CommandContext(ctx, bin, append(args, "--dbname", databaseURL)...)
 		cmd.Stdout = w
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -37,6 +47,38 @@ func DumpCommand(bin, databaseURL string) func(context.Context, io.Writer) error
 			return fmt.Errorf("pg_dump: %w: %s", err, Scrub(stderr.String()))
 		}
 		return nil
+	}
+}
+
+// SnapshotDumpCommand is Store.DumpSnapshot for pg_dump. It opens a read-only
+// repeatable-read transaction, exports its snapshot, and returns a dump that reads
+// from that snapshot. Exporting takes no table locks, so a paused module can't
+// stall it. release ends the transaction; the dump has to finish before then.
+func SnapshotDumpCommand(bin, databaseURL string) func(context.Context) (func(context.Context, io.Writer) error, func(), error) {
+	return func(ctx context.Context) (func(context.Context, io.Writer) error, func(), error) {
+		if databaseURL == "" {
+			return nil, nil, fmt.Errorf("DATABASE_URL: %w", ErrBadRequest)
+		}
+		conn, err := pgx.Connect(ctx, databaseURL)
+		if err != nil {
+			return nil, nil, errors.New(Scrub(err.Error()))
+		}
+		release := func() { _ = conn.Close(context.Background()) }
+		tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			release()
+			return nil, nil, errors.New(Scrub(err.Error()))
+		}
+		var id string
+		if err := tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&id); err != nil {
+			release()
+			return nil, nil, errors.New(Scrub(err.Error()))
+		}
+		end := func() {
+			_ = tx.Rollback(context.Background())
+			release()
+		}
+		return dumpFrom(bin, databaseURL, id), end, nil
 	}
 }
 

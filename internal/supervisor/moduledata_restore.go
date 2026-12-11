@@ -115,10 +115,11 @@ func clearModuleData(cur *journalRecord) {
 	cur.ModuleDataSafety = ""
 }
 
-// importModuleData writes each module's data volume from the restored backup, once
-// the database and core files are back, so module files match module records. A
+// importModuleData writes each module's data volume from the restored backup as soon
+// as the swap commits, before the core starts, so module files match module records
+// even when the core doesn't come back and the restore stays pending. A
 // module that fails is reported and the others still go back; the restore itself
-// stays completed, since the database and core files are in place. A module whose
+// goes on, since the database is in place. A module whose
 // volume is here but not in the backup is left as it was.
 func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	item, _ := o.journalItem(rec.ID)
@@ -207,7 +208,7 @@ func (o *Operations) noteModuleData(rec RestoreRecord, safety string, failed boo
 	if !failed || o.Outbox == nil {
 		return
 	}
-	body := "The backup's database and core files were restored. Some module files weren't:\n\n" + strings.Join(rec.ModuleData, "\n")
+	body := "The backup's database was restored. Some module files weren't:\n\n" + strings.Join(rec.ModuleData, "\n")
 	if safety != "" {
 		body += "\n\nBackup " + safety + ", taken just before this restore, holds the module files that were there before."
 	}

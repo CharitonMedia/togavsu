@@ -219,8 +219,9 @@ func TestRestorePutsModuleDataBackWithTheDatabase(t *testing.T) {
 		t.Fatal("a module the backup has no files for was changed")
 	}
 	got := strings.Join(*order, ",")
-	if strings.Index(got, "dump") > strings.Index(got, "module-data:docs") || strings.LastIndex(got, "start") > strings.Index(got, "module-data:docs") {
-		t.Fatalf("module data went back before the database and the core: %s", got)
+	// The swap commits, then the module files go back, then the core starts.
+	if strings.Index(got, "dump") > strings.Index(got, "module-data:docs") || strings.Index(got, "module-data:docs") > strings.LastIndex(got, "restart:core-1") {
+		t.Fatalf("module data did not go back between the swap and the core starting: %s", got)
 	}
 	// The module is down from before the swap until its files are back.
 	if h, r := strings.Index(got, "hold:docs"), strings.Index(got, "release"); h < 0 || h > strings.Index(got, "dump") || r < strings.Index(got, "module-data:docs") {
@@ -381,6 +382,15 @@ func TestBackupFailsWhenAModuleCopyFails(t *testing.T) {
 // files weren't put back and how to get them.
 func TestRestoreAfterASupervisorRestartSaysModuleFilesWerentPutBack(t *testing.T) {
 	ops, rt, id, order := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
+	// The supervisor dies during the swap: the spool is gone, and the core doesn't
+	// come back before the restart.
+	apply := ops.ApplyDump
+	ops.ApplyDump = func(ctx context.Context, r io.Reader) error {
+		ops.jobsMu.Lock()
+		ops.moduleSpool = nil
+		ops.jobsMu.Unlock()
+		return apply(ctx, r)
+	}
 	rt.health = errors.New("core not healthy")
 	rec, err := ops.Restore(context.Background(), id)
 	if err == nil || rec.Status != "running" {
@@ -408,6 +418,30 @@ func TestRestoreAfterASupervisorRestartSaysModuleFilesWerentPutBack(t *testing.T
 	notes, _ := next.Outbox.List()
 	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" {
 		t.Fatalf("notices %+v", notes)
+	}
+}
+
+// A core that doesn't come back after the swap leaves the restore pending; the
+// module files still go back and the modules start, so none runs on the files from
+// before against the restored rows.
+func TestRestoreWithAnUnhealthyCoreStillPutsModuleFilesBack(t *testing.T) {
+	before := dataTar(t, map[string]string{"togavsu-data/a": "from the backup"})
+	ops, rt, id, order := moduleDataOps(t, map[string][]byte{"docs": before}, true)
+	rt.vols["docs"] = dataTar(t, map[string]string{"togavsu-data/a": "written after the backup"})
+	rt.health = errors.New("core not healthy")
+	rec, err := ops.Restore(context.Background(), id)
+	if err == nil || rec.Status != "running" {
+		t.Fatalf("restore %+v %v (order %v)", rec, err, *order)
+	}
+	if !bytes.Equal(rt.vols["docs"], before) {
+		t.Fatal("docs module files are not the backup's")
+	}
+	got := strings.Join(*order, ",")
+	if !strings.Contains(got, "module-data:docs,release") {
+		t.Fatalf("module not written and started again: %s", got)
+	}
+	if item, ok := ops.journalItem(rec.ID); !ok || item.ModuleData != "" || strings.Join(item.Record.ModuleData, "|") != "docs: put back from the backup" {
+		t.Fatalf("journal %+v", item)
 	}
 }
 
@@ -484,5 +518,53 @@ func TestFailedRestoreStartsHeldModulesAgain(t *testing.T) {
 	}
 	if len(rt.importLog) != 0 {
 		t.Fatalf("module files written after a failed restore: %v", rt.importLog)
+	}
+}
+
+// With a dump snapshot, the modules run again before pg_dump starts, so a paused
+// module holding a lock can't stall it, and the dump still reads from the moment
+// the modules were held.
+func TestBackupTakesTheDumpSnapshotWhileModulesAreStill(t *testing.T) {
+	store := testStore(t)
+	rt := &dataRuntime{vols: map[string][]byte{
+		"docs":   dataTar(t, map[string]string{"togavsu-data/a.txt": "a"}),
+		"intake": dataTar(t, map[string]string{"togavsu-data/b.txt": "b"}),
+	}}
+	note := func(e string) {
+		rt.mu.Lock()
+		rt.events = append(rt.events, e)
+		rt.mu.Unlock()
+	}
+	dump := store.Dump
+	store.Dump = func(context.Context, io.Writer) error {
+		t.Error("the dump ran without its snapshot")
+		return nil
+	}
+	store.DumpSnapshot = func(context.Context) (func(context.Context, io.Writer) error, func(), error) {
+		note("snapshot")
+		return func(ctx context.Context, w io.Writer) error {
+			note("dump")
+			return dump(ctx, w)
+		}, func() { note("end") }, nil
+	}
+	store.ModuleData = rt
+	if _, err := store.Create(context.Background(), reasonManual); err != nil {
+		t.Fatal(err)
+	}
+	want := "freeze:docs,intake|snapshot|export:docs|export:intake|thaw|dump|end"
+	if got := strings.Join(rt.events, "|"); got != want {
+		t.Fatalf("events %s, want %s", got, want)
+	}
+}
+
+func TestBackupWithoutModulesSkipsTheDumpSnapshot(t *testing.T) {
+	store := testStore(t)
+	store.DumpSnapshot = func(context.Context) (func(context.Context, io.Writer) error, func(), error) {
+		t.Error("snapshot taken with no module to hold")
+		return nil, nil, errors.New("unexpected")
+	}
+	store.ModuleData = &dataRuntime{vols: map[string][]byte{}}
+	if _, err := store.Create(context.Background(), reasonManual); err != nil {
+		t.Fatal(err)
 	}
 }

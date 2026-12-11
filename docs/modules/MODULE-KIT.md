@@ -396,9 +396,10 @@ most 200 characters, and outside the system folders (`/proc`, `/sys`, `/dev`, `/
 `/etc`, `/bin`, `/sbin`, `/lib*`, `/usr`, `/boot`, `/var/run`). Uninstalling with
 `data=delete` removes the volume; `data=keep` leaves it for a reinstall.
 
-The supervisor pauses the container from just before a backup's database dump until the
-folder is copied. A restore stops it before the database swap and starts it again once
-the folder is written, so your files and your rows always come from the same moment.
+During a backup the supervisor pauses the container, takes the database snapshot the
+dump reads from, copies the folder, and lets the container run again before the dump
+starts. A restore stops it before the database swap and starts it again once the folder
+is written, so your files and your rows always come from the same moment.
 
 ## Network access
 

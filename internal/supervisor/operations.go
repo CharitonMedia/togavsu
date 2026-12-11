@@ -834,6 +834,10 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 }
 
 func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, persistErr error) (RestoreRecord, error) {
+	// Module volumes go back first: the swap has committed, and a core that
+	// doesn't come back healthy leaves the restore pending, which must not leave
+	// the modules running on the files from before.
+	rec = o.importModuleData(rec)
 	if startErr := o.restoreWriters(rec, stopped); startErr != nil {
 		if o.Outbox != nil {
 			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: core not healthy", "The backup's data was restored, but the core didn't come back healthy. The restore stays open. Togavsu tries again the next time the supervisor starts. Cause: "+Scrub(startErr.Error()))
@@ -844,7 +848,6 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 	if done {
 		return rec, ferr
 	}
-	rec = o.importModuleData(rec)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Finished = o.now().UTC()
@@ -910,6 +913,9 @@ func (o *Operations) importFiles(rec RestoreRecord) (RestoreRecord, bool, error)
 func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, err error) (RestoreRecord, error) {
 	rec.Error = "cleanup_pending"
 	rec.Cleanup = "pending"
+	// The swap replaced the database, so the module volumes go back before
+	// anything that can leave the restore pending.
+	rec = o.importModuleData(rec)
 	if startErr := o.restoreWriters(rec, stopped); startErr != nil {
 		return o.keepPending(rec, phaseApplied, writerRecoveryReason(startErr), startErr)
 	}
@@ -925,7 +931,6 @@ func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, e
 	if done {
 		return rec, ferr
 	}
-	rec = o.importModuleData(rec)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Finished = o.now().UTC()

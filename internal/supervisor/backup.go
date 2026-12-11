@@ -73,9 +73,15 @@ type Store struct {
 	// ModuleData, when set, copies every module data volume into the archive,
 	// the safety backup a restore takes included. A failure fails the backup.
 	ModuleData ModuleData
-	Now        func() time.Time
-	Book       *DestinationBook
-	Outbox     *Outbox
+	// DumpSnapshot, when set, takes the dump's database snapshot while the modules
+	// are held still and returns the dump that reads from it. The modules run again
+	// once their volumes are copied, before the dump starts, so a paused module that
+	// holds a table lock can't stall pg_dump. release ends the snapshot. Without it,
+	// Dump runs while the modules are held.
+	DumpSnapshot func(ctx context.Context) (dump func(context.Context, io.Writer) error, release func(), err error)
+	Now          func() time.Time
+	Book         *DestinationBook
+	Outbox       *Outbox
 	// MaxImportBytes bounds an uploaded or destination-fetched archive. Zero
 	// uses DefaultMaxImportBytes.
 	MaxImportBytes int64
@@ -172,8 +178,8 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	if err := os.MkdirAll(filepath.Dir(dumpPath), 0o700); err != nil {
 		return BackupMeta{}, err
 	}
-	// Each module with a data volume is held still from before the dump until its
-	// volume is copied, so the archive's module files match its module rows.
+	// Each module with a data volume is held still from before the dump's snapshot
+	// until its volume is copied, so the archive's module files match its module rows.
 	var vols []ModuleVolume
 	thaw := func() {}
 	defer func() { thaw() }()
@@ -191,11 +197,29 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 			return BackupMeta{}, fmt.Errorf("module data: %w", err)
 		}
 	}
+	dump := s.Dump
+	endSnapshot := func() {}
+	defer func() { endSnapshot() }()
+	var moduleData []ManifestModuleData
+	copied := false
+	if len(vols) > 0 && s.DumpSnapshot != nil {
+		snap, release, err := s.DumpSnapshot(ctx)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("database snapshot: %w", err)
+		}
+		dump, endSnapshot = snap, release
+		moduleData, err = s.storeModuleData(ctx, work, vols)
+		if err != nil {
+			return BackupMeta{}, err
+		}
+		copied = true
+		thaw()
+	}
 	dumpFile, err := os.OpenFile(dumpPath, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return BackupMeta{}, err
 	}
-	if err := s.Dump(ctx, dumpFile); err != nil {
+	if err := dump(ctx, dumpFile); err != nil {
 		dumpFile.Close()
 		return BackupMeta{}, err
 	}
@@ -207,8 +231,9 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 		return BackupMeta{}, err
 	}
 
-	var moduleData []ManifestModuleData
-	if s.ModuleData != nil {
+	endSnapshot()
+	endSnapshot = func() {}
+	if s.ModuleData != nil && !copied {
 		moduleData, err = s.storeModuleData(ctx, work, vols)
 		if err != nil {
 			return BackupMeta{}, err

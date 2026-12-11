@@ -140,6 +140,7 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 	store := &supervisor.Store{
 		Dir:            cfg.BackupDir,
 		Dump:           supervisor.DumpCommand("pg_dump", cfg.DatabaseURL),
+		DumpSnapshot:   supervisor.SnapshotDumpCommand("pg_dump", cfg.DatabaseURL),
 		FileBytes:      coreFiles.Export,
 		FieldKey:       supervisor.DatabaseFieldKey("psql", cfg.DatabaseURL, cfg.FieldKey),
 		Book:           &supervisor.DestinationBook{Path: filepath.Join(cfg.DataDir, "destinations.json"), Key: cfg.FieldKey},
