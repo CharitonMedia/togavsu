@@ -4,16 +4,17 @@ package supervisor
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
 	"testing"
 )
 
-// A transaction a module migration prepared and never finished is in the core database
-// when a restore runs. The restore path rolls it back before the safety backup, so the
-// dump and the swap go through, and its work is gone with the database it was in. A
-// prepared transaction Togavsu didn't start stops the restore with nothing rolled back.
+// Prepared transactions are in the core database when a restore runs: a module
+// migration's, one of a bring-back's steps, and one a module's role prepared under a
+// name of its choosing. The restore path rolls every one back before the safety backup,
+// whatever its name or owner. One prepared after that clear is rolled back by the swap,
+// right before the rename, so the swap goes through, and their work is gone with the
+// database it was in.
 func TestRestoreRollsBackTogavsuPrepared(t *testing.T) {
 	url := os.Getenv("TOGAVSU_TEST_DATABASE_URL")
 	if url == "" {
@@ -32,6 +33,14 @@ func TestRestoreRollsBackTogavsuPrepared(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	const mod = "carry_test_prep_mod"
+	modURL := carryRoleURL(t, url, mod, "carry-test-prep")
+	runMod := func(sql string) {
+		t.Helper()
+		if err := psqlExec(ctx, psql, modURL, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
 	prepared := func() []string {
 		t.Helper()
 		got, err := psqlLines(ctx, psql, url, "SELECT gid FROM pg_prepared_xacts WHERE database = current_database() ORDER BY gid")
@@ -41,17 +50,21 @@ func TestRestoreRollsBackTogavsuPrepared(t *testing.T) {
 		return got
 	}
 	const (
-		mig     = "togavsu-2pc.mig.n1.core.0001.mod_test"
-		carry   = "togavsu-carry-job-1-w1-1"
-		foreign = "external-tool-1"
+		mig      = "togavsu-2pc.mig.n1.core.0001.mod_test"
+		carry    = "togavsu-carry-job-1-w1-1"
+		module   = "mod_billing-xa-7"
+		late     = "mod_billing-xa-8"
+		lookLike = "togavsu-carry"
 	)
 	cleanup := func() {
 		for _, gid := range prepared() {
-			if gid == mig || gid == carry || gid == foreign {
+			switch gid {
+			case mig, carry, module, late, lookLike:
 				_ = psqlExec(ctx, psql, url, "ROLLBACK PREPARED "+carryLiteral(gid))
 			}
 		}
 		_ = apply(ctx, strings.NewReader("DROP SCHEMA IF EXISTS core CASCADE;"))
+		_ = psqlExec(ctx, psql, url, "DROP ROLE IF EXISTS "+mod)
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -63,25 +76,20 @@ INSERT INTO core.synthetic_items VALUES (1, 'alpha'), (2, 'beta');`)
 	if err != nil {
 		t.Fatal(err)
 	}
+	run(`CREATE ROLE ` + mod + ` LOGIN PASSWORD 'carry-test-prep';
+GRANT USAGE ON SCHEMA core TO ` + mod + `;
+GRANT INSERT ON core.synthetic_items TO ` + mod + `;`)
 	clear := ClearPreparedCommand(psql, admin, url)
 
-	// A prepared transaction Togavsu didn't start blocks the restore, and nothing,
-	// Togavsu's own prepared transaction included, is rolled back.
-	run(`BEGIN; INSERT INTO core.synthetic_items VALUES (3, 'module'); PREPARE TRANSACTION '` + mig + `';`)
-	run(`BEGIN; INSERT INTO core.synthetic_items VALUES (4, 'other'); PREPARE TRANSACTION '` + foreign + `';`)
-	if err := clear(ctx); !errors.Is(err, ErrForeignPrepared) {
-		t.Fatalf("err = %v", err)
+	// Togavsu's prepared transactions, a module's under a name of its choosing, and one
+	// whose name only looks like Togavsu's: every one is rolled back.
+	run(`BEGIN; INSERT INTO core.synthetic_items VALUES (3, 'migration'); PREPARE TRANSACTION '` + mig + `';`)
+	run(`BEGIN; INSERT INTO core.synthetic_items VALUES (4, 'carry'); PREPARE TRANSACTION '` + carry + `';`)
+	run(`BEGIN; INSERT INTO core.synthetic_items VALUES (5, 'look-alike'); PREPARE TRANSACTION '` + lookLike + `';`)
+	runMod(`BEGIN; INSERT INTO core.synthetic_items VALUES (6, 'module'); PREPARE TRANSACTION '` + module + `';`)
+	if got := len(prepared()); got != 4 {
+		t.Fatalf("prepared %d, want 4", got)
 	}
-	if got := strings.Join(prepared(), ","); got != foreign+","+mig {
-		t.Fatalf("prepared %s", got)
-	}
-	if err := psqlExec(ctx, psql, url, "ROLLBACK PREPARED '"+foreign+"'"); err != nil {
-		t.Fatal(err)
-	}
-
-	// Togavsu's prepared transactions alone: a migration's, and one of a bring-back's
-	// steps. Both are rolled back, and the restore that follows goes through.
-	run(`BEGIN; INSERT INTO core.synthetic_items VALUES (5, 'carry'); PREPARE TRANSACTION '` + carry + `';`)
 	if err := clear(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +103,10 @@ INSERT INTO core.synthetic_items VALUES (1, 'alpha'), (2, 'beta');`)
 	if safety.ID == "" {
 		t.Fatal("no safety backup")
 	}
+
+	// A module prepares one more after the clear. The swap rolls it back right before
+	// the rename, which Postgres would refuse while it is there.
+	runMod(`BEGIN; INSERT INTO core.synthetic_items VALUES (7, 'late'); PREPARE TRANSACTION '` + late + `';`)
 	err = store.Restore(ctx, backup.ID, "", func(ctx context.Context, p RestorePayload) error {
 		return RestoreIntoCleanDatabase(ctx, psql, admin, url, p.Dump, p.Manifest.RecordCounts)
 	})
@@ -107,6 +119,15 @@ INSERT INTO core.synthetic_items VALUES (1, 'alpha'), (2, 'beta');`)
 	}
 	if strings.Join(names, ",") != "alpha,beta" {
 		t.Fatalf("rows %v", names)
+	}
+	left, err := psqlLines(ctx, psql, admin, "SELECT gid FROM pg_prepared_xacts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gid := range left {
+		if gid == late {
+			t.Fatalf("%s outlived the swap", late)
+		}
 	}
 	// Nothing to roll back is no error.
 	if err := clear(ctx); err != nil {

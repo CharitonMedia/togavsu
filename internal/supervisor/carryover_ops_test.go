@@ -32,6 +32,9 @@ type fakeCarryDB struct {
 	// onRows runs inside the nth call to Rows (from 1), before it answers.
 	onRows    func(f *fakeCarryDB, n int)
 	rowsCalls int
+	// unread names items Rows can't read, by key, with the reason, as a module Togavsu
+	// can't sign in as leaves them: Rows answers the rest with a *CarryUnreadError.
+	unread map[string]string
 	// lostAnswer makes Apply commit and then return this error, as a connection that
 	// drops after COMMIT does.
 	lostAnswer error
@@ -72,6 +75,28 @@ type fakeCarryDB struct {
 	// ends counts EndPrepared calls; endOpen makes that many answer ErrCarryWriteOpen.
 	ends    int
 	endOpen int
+	// endWrites counts EndWrite calls. EndWrite fails with committedErr, as an
+	// unreachable database does; otherwise it ends the write's sessions, so openReads and
+	// endOpen go to zero.
+	endWrites int
+	// onSettle runs inside EndWrite, before it answers.
+	onSettle func(f *fakeCarryDB)
+}
+
+// EndWrite ends the write's sessions: see CarryDB.
+func (f *fakeCarryDB) EndWrite(_ context.Context, job string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.step("end-write")
+	f.endWrites++
+	if f.onSettle != nil {
+		f.onSettle(f)
+	}
+	if f.committedErr != nil {
+		return f.committedErr
+	}
+	f.openReads, f.endOpen = 0, 0
+	return nil
 }
 
 // fakePrepared is a prepared transaction of the fake: the record and items it commits.
@@ -264,10 +289,18 @@ func (f *fakeCarryDB) Rows(_ context.Context, items []CarryItem) (map[string][]s
 		f.onRows(f, f.rowsCalls)
 	}
 	out := map[string][]string{}
+	unread := &CarryUnreadError{}
 	for _, it := range items {
+		if reason, ok := f.unread[it.Key]; ok {
+			unread.add([]CarryItem{it}, reason)
+			continue
+		}
 		if r, ok := f.rows[it.Key]; ok {
 			out[it.Key] = r
 		}
+	}
+	if len(unread.Items) > 0 {
+		return out, unread
 	}
 	return out, nil
 }
@@ -1051,8 +1084,12 @@ func TestCarryApplyLostAnswerUnconfirmedSettles(t *testing.T) {
 	if got.Status != "running" || !got.Unconfirmed || strings.Contains(got.Error, "Nothing was written") {
 		t.Fatalf("lost answer recorded as an outcome: %+v", got)
 	}
-	if !containsStep(*order, "restart:core-1") || rt.states["core-1"] != "running" {
-		t.Fatalf("core not restarted: %v", *order)
+	// The write isn't settled, so the core stays stopped and the job owes its start.
+	if containsStep(*order, "restart:core-1") || rt.states["core-1"] == "running" || !got.Restart || !got.HeldNotice {
+		t.Fatalf("core started before the write settled: %v %+v", *order, got)
+	}
+	if n := carryNoticeCount(t, c, "Togavsu is finishing a bring-back"); n != 1 {
+		t.Fatalf("held notices %d", n)
 	}
 	if release, ok := c.Gate.Try(); !ok {
 		t.Fatal("gate still held")
@@ -1074,23 +1111,36 @@ func TestCarryApplyLostAnswerUnconfirmedSettles(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = c.Job(carryTestSet, job.ID)
-	if got.Status != "completed" || got.Applied != len(got.Items) || got.Unconfirmed {
+	if got.Status != "completed" || got.Applied != len(got.Items) || got.Unconfirmed || !got.Restart {
 		t.Fatalf("%+v", got)
 	}
 	st, _ := c.Store.State(carryTestSet)
 	if st.Marks["pending"].State != CarryApplied || st.Marks["pending"].Job != job.ID {
 		t.Fatalf("%+v", st.Marks["pending"])
 	}
+	// The request records the outcome; the scheduled retry starts the core, after it
+	// settles the write again.
+	*order = nil
+	if err := c.RetryRestarts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if carryStepAt(t, *order, "end-write") > carryStepAt(t, *order, "restart:core-1") || rt.states["core-1"] != "running" {
+		t.Fatalf("order %v", *order)
+	}
+	if n := carryNoticeCount(t, c, "Togavsu is finishing a bring-back"); n != 1 {
+		t.Fatalf("held notices %d", n)
+	}
 }
 
 // A lost answer while the write's session is still open is never read as "not
-// written": the job waits for the session to end, and records the outcome only then.
+// written": the job ends the session first (EndWrite), then reads the commit record, and
+// records the outcome only then; the core starts after that.
 func TestCarryApplyLostAnswerWaitsForSession(t *testing.T) {
-	c, db, _, _ := testCarryover(t)
-	var pauses int
-	c.pause = func(time.Duration) { pauses++ }
+	c, db, rt, order := testCarryover(t)
+	c.pause = func(time.Duration) {}
 	db.lostAnswer = errors.New("psql: server closed the connection unexpectedly")
-	db.openReads = carryCommitReads - 1
+	// Without EndWrite these reads would find the session open every time.
+	db.openReads = 100
 	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
 	if err != nil {
 		t.Fatal(err)
@@ -1099,18 +1149,19 @@ func TestCarryApplyLostAnswerWaitsForSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := c.Job(carryTestSet, job.ID)
-	if got.Status != "completed" || got.Unconfirmed || pauses < carryCommitReads-1 {
-		t.Fatalf("job %+v after %d pauses", got, pauses)
+	if got.Status != "completed" || got.Unconfirmed || got.Restart || db.endWrites == 0 {
+		t.Fatalf("job %+v, %d session ends", got, db.endWrites)
+	}
+	if carryStepAt(t, *order, "end-write") > carryStepAt(t, *order, "restart:core-1") || rt.states["core-1"] != "running" {
+		t.Fatalf("order %v", *order)
 	}
 }
 
-// A session that never ends while the job checks leaves the job unconfirmed, not
-// failed, so the next request or supervisor start settles it.
-func TestCarryApplyLostAnswerSessionStillOpen(t *testing.T) {
-	c, db, _, _ := testCarryover(t)
-	c.pause = func(time.Duration) {}
-	db.lostAnswer = errors.New("psql: server closed the connection unexpectedly")
-	db.openReads = carryCommitReads
+// Every write is settled before the cores start, also one that answered without an
+// error: a write's session that lingers is ended first.
+func TestCarrySettleBeforeStartNormalPath(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
+	db.roles = []string{"mod_a_1234"}
 	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
 	if err != nil {
 		t.Fatal(err)
@@ -1119,8 +1170,97 @@ func TestCarryApplyLostAnswerSessionStillOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := c.Job(carryTestSet, job.ID)
-	if got.Status != "running" || !got.Unconfirmed || strings.Contains(got.Error, "Nothing was written") {
-		t.Fatalf("open session recorded as an outcome: %+v", got)
+	if got.Status != "completed" || got.Restart || len(got.LockedRoles) != 0 || rt.states["core-1"] != "running" {
+		t.Fatalf("%+v", got)
+	}
+	apply := carryStepAt(t, *order, "apply")
+	end := carryStepAt(t, *order, "end-write")
+	on := carryStepAt(t, *order, "logins-on")
+	start := carryStepAt(t, *order, "restart:core-1")
+	if !(apply < end && end < on && on < start) {
+		t.Fatalf("order %v", *order)
+	}
+}
+
+// A failed write is settled before the cores start too.
+func TestCarrySettleBeforeStartFailedWrite(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
+	db.applyErr = errors.New("psql: insert failed")
+	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "failed" || got.Restart || rt.states["core-1"] != "running" {
+		t.Fatalf("%+v", got)
+	}
+	if carryStepAt(t, *order, "apply") > carryStepAt(t, *order, "end-write") || carryStepAt(t, *order, "end-write") > carryStepAt(t, *order, "restart:core-1") {
+		t.Fatalf("order %v", *order)
+	}
+}
+
+// A write that answered but whose sessions can't be confirmed ended, because the
+// database stopped answering right after, is recorded as written; its cores stay
+// stopped and its logins off until the database answers, with one notice.
+func TestCarrySettleHeldAfterWrite(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
+	db.roles = []string{"mod_a_1234"}
+	db.onSettle = func(f *fakeCarryDB) {
+		if f.endWrites == 1 {
+			f.committedErr = errors.New("psql: could not connect to server")
+		}
+	}
+	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "completed" || !got.Restart || len(got.LockedRoles) != 1 || !strings.Contains(got.Error, "stays stopped") {
+		t.Fatalf("%+v", got)
+	}
+	if containsStep(*order, "restart:core-1") || containsStep(*order, "logins-on") || rt.states["core-1"] == "running" {
+		t.Fatalf("started before the write settled: %v", *order)
+	}
+	st, _ := c.Store.State(carryTestSet)
+	if st.Marks["pending"].State != CarryApplied {
+		t.Fatalf("%+v", st.Marks["pending"])
+	}
+	// The database is still down: every scheduled pass keeps the core stopped, and the
+	// admin hears once.
+	for range 3 {
+		*order = nil
+		if err := c.RetryRestarts(t.Context()); err == nil {
+			t.Fatal("retry reported success while the database is down")
+		}
+		if containsStep(*order, "restart:core-1") || containsStep(*order, "logins-on") {
+			t.Fatalf("started while the database is down: %v", *order)
+		}
+	}
+	if n := carryNoticeCount(t, c, "Togavsu is finishing a bring-back"); n != 1 {
+		t.Fatalf("held notices %d", n)
+	}
+	db.mu.Lock()
+	db.committedErr = nil
+	db.mu.Unlock()
+	*order = nil
+	if err := c.RetryRestarts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	end := carryStepAt(t, *order, "end-write")
+	on := carryStepAt(t, *order, "logins-on")
+	start := carryStepAt(t, *order, "restart:core-1")
+	if !(end < on && on < start) || rt.states["core-1"] != "running" {
+		t.Fatalf("order %v", *order)
+	}
+	got, _ = c.Job(carryTestSet, job.ID)
+	if got.Restart || len(got.LockedRoles) != 0 || carryJobOpen(got) {
+		t.Fatalf("%+v", got)
 	}
 }
 
@@ -1212,15 +1352,19 @@ func TestCarryRecoverRunningJobUnreadableRecord(t *testing.T) {
 	}
 	db.commits = map[string]bool{job.ID: true}
 	db.committedErr = errors.New("psql: could not connect to server")
-	if err := c.Recover(t.Context()); err != nil {
-		t.Fatal(err)
+	if err := c.Recover(t.Context()); err == nil {
+		t.Fatal("recovery reported a write it couldn't settle as finished")
 	}
-	if !containsStep(*order, "restart:core-1") {
-		t.Fatalf("stopped core not started: %v", *order)
+	// The write isn't settled, so the core stays stopped at startup.
+	if containsStep(*order, "restart:core-1") || rt.states["core-1"] == "running" {
+		t.Fatalf("stopped core started before the write settled: %v", *order)
 	}
 	got, _ := c.Job(carryTestSet, job.ID)
-	if got.Status != "running" || !got.Unconfirmed {
+	if got.Status != "running" || !got.Unconfirmed || !got.Restart {
 		t.Fatalf("recovery recorded an outcome it couldn't check: %+v", got)
+	}
+	if n := carryNoticeCount(t, c, "Togavsu is finishing a bring-back"); n != 1 {
+		t.Fatalf("held notices %d", n)
 	}
 	if err := c.Delete(t.Context(), carryTestSet); !errors.Is(err, ErrBusy) {
 		t.Fatalf("list deleted while its write is unchecked: %v", err)

@@ -446,7 +446,10 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 	}
 	if len(probe) > 0 {
 		rows, err := c.DB.Rows(ctx, probe)
-		if err != nil {
+		// Items of a module Togavsu can't sign in as are refused, with the items that
+		// need them; the rest are read as usual (carryover_unread.go).
+		var unread *CarryUnreadError
+		if err != nil && !errors.As(err, &unread) {
 			return nil, err
 		}
 		// A row of a table with no key is checked by counting its copies, against the
@@ -459,6 +462,9 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 			if reason := carryConflict(e.item, schema[it.Table], row, found); reason != "" {
 				e.base, e.reason = CarryConflict, reason
 			}
+		}
+		if unread != nil {
+			carryUnreadMark(evals, unread.Items)
 		}
 	}
 	for i := range evals {
@@ -1058,7 +1064,9 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		}
 		return err
 	}
-	var stopErr, checkErr, applyErr, markErr error
+	// held is why the write couldn't be settled, when it couldn't: the cores then stay
+	// stopped and the logins off until it is (carryover_settle.go).
+	var stopErr, checkErr, applyErr, markErr, held error
 	unconfirmed, wrote := false, false
 	// The stored bytes of the files it writes are checked, and put back from a backup
 	// when missing, while the core still runs (carryover_bytes.go).
@@ -1133,17 +1141,18 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 			c.sleep(carryLockPause)
 			applyErr = c.DB.Apply(c.hooked(ctx, &job, put), job.ID, carryUnwritten(job, items), forced)
 		}
-		if applyErr != nil && (!errors.Is(applyErr, ErrCarryLockBusy) || job.Write != nil) {
-			// The write records the job, or each step, last, so an error the connection
-			// gave after a commit is settled by reading that record; a step cut off after
-			// its sessions prepared is committed or rolled back as it was saved.
-			done, cerr := c.outcome(ctx, &job)
-			switch {
-			case cerr != nil:
-				unconfirmed = true
-			case done:
-				applyErr = nil
-			}
+		// Every write is settled before a login goes back on or a core starts
+		// (carryover_settle.go): the sessions of the write still in the database are
+		// ended, a step cut off after its sessions prepared is committed or rolled back as
+		// it was saved, and the commit record, which the write saves last, is read. So an
+		// error the connection gave after a commit is settled by that record too.
+		done, oerr := c.outcome(ctx, &job)
+		switch {
+		case oerr != nil:
+			held = oerr
+			unconfirmed = applyErr != nil
+		case applyErr != nil && done:
+			applyErr = nil
 		}
 		if applyErr == nil {
 			job.Applied = len(items)
@@ -1152,10 +1161,6 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 			job.Applied = len(job.Written)
 		}
 	}
-	// The logins go back on before the cores start, so the modules the cores call can
-	// reach the database again by then.
-	loginErr := c.restoreLogins(ctx, &job, put)
-	startErr := c.startCores(ctx, job.Stopped)
 	job.Finished = c.now().UTC()
 	switch {
 	case stopErr != nil:
@@ -1170,9 +1175,7 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	case unconfirmed:
 		job.Status = "running"
 		job.Unconfirmed = true
-		job.Error = "Togavsu lost touch with the database while writing and couldn't yet check whether the records went in. It keeps checking until the database answers, and checks again before the next change to this list. Cause: " + Scrub(applyErr.Error())
-		// The scheduled retry settles the outcome once the commit record can be read.
-		c.restarts.Store(true)
+		job.Error = "Togavsu lost touch with the database while writing and couldn't yet check whether the records went in. The core stays stopped until it can. It keeps checking until the database answers, and checks again before the next change to this list. Cause: " + Scrub(applyErr.Error())
 	case applyErr != nil && len(job.Written) > 0:
 		job.Status = "failed"
 		job.Error = carryPartialMsg(job) + " Cause: " + Scrub(applyErr.Error())
@@ -1182,46 +1185,78 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	default:
 		job.Status = "completed"
 	}
-	if startErr != nil {
-		if job.Error != "" {
-			job.Error += " "
+	// The cores are owed from here until they are healthy: the mark is saved with the
+	// outcome, before any login goes back on or any core starts, so a supervisor cut off
+	// in between starts them.
+	job.Restart = len(job.Stopped) > 0
+	if held != nil {
+		// The write isn't settled: the logins stay off and the cores stay stopped, and
+		// the scheduled retry settles it once the database answers (tendJob).
+		if !unconfirmed {
+			job.Error = carryWithLine(job.Error, carryHeldMsg+Scrub(held.Error()))
 		}
-		job.Error += "The core didn't come back healthy. Togavsu keeps trying to start it. Cause: " + Scrub(startErr.Error())
-		job.Restart = true
-		c.restarts.Store(true)
+		c.holdCores(&job, held)
 	}
-	if loginErr != nil {
-		// The list stays on the job; the supervisor keeps trying, as it does for Restart.
-		job.Error = strings.TrimSpace(job.Error + " " + carryLoginsMsg + Scrub(loginErr.Error()))
-	}
-	if wrote || (len(job.Written) > 0 && !unconfirmed) {
-		// The job and its marks go in one write (a job that stopped partway marks the
-		// items of the steps that committed). When that fails, the job is kept
-		// unconfirmed so the commit record settles it before the list changes again;
-		// if even that can't be saved, the job still reads as running and the next
-		// supervisor start settles it from the same record.
-		if markErr = c.Store.FinishJob(job.SetID, job, wrote); markErr != nil {
-			c.log().Warn("carry-over: job state not saved", "carryover", job.SetID, "job", job.ID, "error", Scrub(markErr.Error()))
-			job.Status, job.Unconfirmed, job.Applied = "running", true, 0
-			what := "The records were written"
-			if !wrote {
-				what = "Some of the records were written"
-			}
-			job.Error = strings.TrimSpace(what + ", but Togavsu couldn't record that on the Backups tab yet. It keeps trying, and records it before the next change to this list. Cause: " + Scrub(markErr.Error()) + " " + job.Error)
+	markErr = c.recordRun(&job, wrote, unconfirmed, put)
+	var loginErr, startErr error
+	if held == nil {
+		// The logins go back on before the cores start, so the modules the cores call
+		// can reach the database again by then.
+		loginErr = c.restoreLogins(ctx, &job, nil)
+		startErr = c.startJobCores(ctx, &job)
+		var heldStart *carryHeldError
+		switch {
+		case errors.As(startErr, &heldStart):
+			job.Error = carryWithLine(job.Error, carryHeldMsg+Scrub(heldStart.cause.Error()))
+			c.holdCores(&job, heldStart.cause)
+		case startErr != nil:
+			job.Error = carryWithLine(job.Error, "The core didn't come back healthy. Togavsu keeps trying to start it. Cause: "+Scrub(startErr.Error()))
 			c.restarts.Store(true)
-			_ = put()
+		default:
+			job.Restart = false
 		}
-	} else {
+		if loginErr != nil {
+			// The list stays on the job; the supervisor keeps trying, as it does for
+			// Restart.
+			job.Error = carryWithLine(job.Error, carryLoginsMsg+Scrub(loginErr.Error()))
+		}
 		_ = put()
 	}
 	switch {
-	case unconfirmed:
-		c.notify("Bringing back saved work needs a check", "Togavsu wrote "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+" but lost touch with the database before it could confirm the write. "+job.Error)
+	case unconfirmed || (held != nil && job.Status == "completed"):
+		// holdCores told the admin.
 	case job.Status == "failed":
 		c.notify("Bringing back saved work failed", "Togavsu tried to bring back "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
-	case startErr != nil || markErr != nil || loginErr != nil:
+	case startErr != nil || markErr != nil || loginErr != nil || held != nil:
 		c.notify("Saved work is back, but needs attention", "Togavsu brought back "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
 	}
+}
+
+// recordRun saves the outcome run reached, before any login goes back on or any core
+// starts. A job that wrote its items, or some of them in steps, saves its marks with it
+// in one write (FinishJob). When that fails, the job is kept unconfirmed so the commit
+// record settles it before the list changes again; if even that can't be saved, the job
+// still reads as running and the next supervisor start settles it from the same record.
+// It returns the error of that one write.
+func (c *Carryover) recordRun(job *CarryJob, wrote, unconfirmed bool, put func() error) error {
+	if !wrote && (len(job.Written) == 0 || unconfirmed) {
+		_ = put()
+		return nil
+	}
+	markErr := c.Store.FinishJob(job.SetID, *job, wrote)
+	if markErr == nil {
+		return nil
+	}
+	c.log().Warn("carry-over: job state not saved", "carryover", job.SetID, "job", job.ID, "error", Scrub(markErr.Error()))
+	job.Status, job.Unconfirmed, job.Applied = "running", true, 0
+	what := "The records were written"
+	if !wrote {
+		what = "Some of the records were written"
+	}
+	job.Error = strings.TrimSpace(what + ", but Togavsu couldn't record that on the Backups tab yet. It keeps trying, and records it before the next change to this list. Cause: " + Scrub(markErr.Error()) + " " + job.Error)
+	c.restarts.Store(true)
+	_ = put()
+	return markErr
 }
 
 // committed reads the job's commit record, trying again after a pause when the read
@@ -1288,17 +1323,23 @@ func carryUnwritten(job CarryJob, items []CarryItem) []CarryItem {
 	return out
 }
 
-// outcome reads how far job's write got, and reports whether every item is written. A
-// job in one session is settled by its commit record (committed). A job in steps first
-// settles the step it was on (settleStep): what that step prepared is committed when it
-// was saved as committing, else rolled back, and the step counts as written when its
-// record is there. An error leaves the job unconfirmed.
+// outcome settles job's write and reports whether every item is written. It first ends
+// every session of the write still in the database (CarryDB.EndWrite): the caller has
+// the write's psql back, or the supervisor restarted, so nothing more comes through them.
+// Then it settles the step a job in steps was on (settleStep): what that step prepared is
+// committed when it was saved as committing, else rolled back, and the step counts as
+// written when its record is there. A job in one session has anything it prepared rolled
+// back the same way (it never prepares) and is settled by its commit record (committed).
+// An error leaves the write unsettled: the cores stay stopped (carryover_settle.go).
 func (c *Carryover) outcome(ctx context.Context, job *CarryJob) (bool, error) {
-	if !job.Staged && job.Write == nil {
-		return c.committed(ctx, job.ID)
+	if err := c.DB.EndWrite(ctx, job.ID); err != nil {
+		return false, err
 	}
 	if err := c.settleStep(ctx, job); err != nil {
 		return false, err
+	}
+	if !job.Staged {
+		return c.committed(ctx, job.ID)
 	}
 	return carryAllWritten(*job), nil
 }
@@ -1382,9 +1423,10 @@ const (
 const carryCommitReads = 3
 
 // settle finishes the unconfirmed jobs of a set from their commit records. The caller
-// holds the gate. A job whose record still can't be read stays unconfirmed, and the
-// request waits: ErrBusy, as for a running job. A core such a job left down is started
-// by the scheduled retry, not by the request (tendJob).
+// holds the gate. A job whose write still can't be settled stays unconfirmed, and the
+// request waits: ErrBusy, as for a running job. Once a job's outcome is recorded its
+// logins go back on; a core such a job left down is started by the scheduled retry, not
+// by the request (tendJob).
 func (c *Carryover) settle(ctx context.Context, id string) error {
 	st, err := c.Store.State(id)
 	if err != nil {
@@ -1392,27 +1434,31 @@ func (c *Carryover) settle(ctx context.Context, id string) error {
 	}
 	for _, job := range st.Jobs {
 		if job.Status == "running" && job.Unconfirmed {
-			// Logins the job couldn't turn back on go back on first; a list that still
-			// can't stays on the job for the scheduled retry, and the notice says so.
-			loginErr := c.restoreLogins(ctx, &job, c.jobSaver(&job))
-			if err := c.settleJob(ctx, job, loginErr); err != nil {
+			if err := c.settleJob(ctx, &job); err != nil {
 				return err
+			}
+			// The write is settled: the logins go back on now. A list that still can't
+			// stays on the job for the scheduled retry.
+			if lerr := c.restoreLogins(ctx, &job, c.jobSaver(&job)); lerr != nil {
+				job.Error = carryWithLine(job.Error, carryLoginsMsg+Scrub(lerr.Error()))
+				_ = c.jobSaver(&job)()
 			}
 		}
 	}
 	return nil
 }
 
-// settleJob records how an unconfirmed job ended, from its commit record. loginErr is
-// the error of the caller's try to turn the job's logins back on, if any. It starts no
-// core and turns on no login: a job that still has a core down keeps its Restart mark,
-// and one with logins still off keeps its LockedRoles, when its outcome is recorded,
-// and the scheduled retry goes on with them (tendJob). When the record can't be read
-// yet it returns ErrBusy, and the job stays unconfirmed for the next try.
-func (c *Carryover) settleJob(ctx context.Context, job CarryJob, loginErr error) error {
-	done, err := c.outcome(ctx, &job)
+// settleJob settles an unconfirmed job's write (outcome) and records how the job ended,
+// from its commit record, on job and in the state file. It starts no core and turns on
+// no login: a job that still has a core down keeps its Restart mark, and one with
+// logins still off keeps its LockedRoles, and the caller or the scheduled retry goes on
+// with them once the outcome is recorded (tendJob). When the write can't be settled yet
+// it returns ErrBusy, and the job stays unconfirmed, its cores stopped, for the next try.
+func (c *Carryover) settleJob(ctx context.Context, job *CarryJob) error {
+	done, err := c.outcome(ctx, job)
 	if err != nil {
-		c.restarts.Store(true)
+		c.holdCores(job, err)
+		_ = c.jobSaver(job)()
 		return ErrBusy
 	}
 	job.Unconfirmed = false
@@ -1424,7 +1470,7 @@ func (c *Carryover) settleJob(ctx context.Context, job CarryJob, loginErr error)
 		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose result wasn't recorded: " + plural(len(job.Items), "record was", "records were") + " written."
 	} else if len(job.Written) > 0 {
 		job.Status, job.Applied = "failed", len(job.Written)
-		job.Error = carryPartialMsg(job) + " Togavsu lost touch with the database during the write."
+		job.Error = carryPartialMsg(*job) + " Togavsu lost touch with the database during the write."
 		subject = "Bringing back saved work stopped partway"
 		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose result wasn't recorded. " + job.Error
 	} else {
@@ -1437,16 +1483,12 @@ func (c *Carryover) settleJob(ctx context.Context, job CarryJob, loginErr error)
 		job.Error = strings.TrimSpace(job.Error + " " + carryCoreDownMsg)
 		body += " " + carryCoreDownMsg
 	}
-	if loginErr != nil {
-		job.Error = strings.TrimSpace(job.Error + " " + carryLoginsMsg + Scrub(loginErr.Error()))
-		body += " " + carryLoginsMsg + Scrub(loginErr.Error())
-	}
 	if job.Restart || len(job.LockedRoles) > 0 {
 		// The outcome is recorded, but a core or a login is still down: the scheduled
 		// retry keeps working on it.
 		c.restarts.Store(true)
 	}
-	if err := c.Store.FinishJob(job.SetID, job, done); err != nil {
+	if err := c.Store.FinishJob(job.SetID, *job, done); err != nil {
 		c.restarts.Store(true)
 		return err
 	}
@@ -1454,9 +1496,9 @@ func (c *Carryover) settleJob(ctx context.Context, job CarryJob, loginErr error)
 	return nil
 }
 
-// carryCoreDownMsg is the line a settled job gets while a core it stopped still isn't
-// healthy.
-const carryCoreDownMsg = "The core hasn't come back healthy yet. Togavsu keeps trying to start it."
+// carryCoreDownMsg is the line a settled job gets while a core it stopped isn't running
+// and healthy again yet.
+const carryCoreDownMsg = "The core isn't running again yet. Togavsu keeps trying to start it."
 
 // recheck reads the items again once the cores have stopped and fails when any was
 // saved over since the admin chose it: an item not in forced must still read as the
@@ -1551,13 +1593,17 @@ func carryUnread(table, col string) bool {
 	return col == "indexed" && strings.HasSuffix(table, ".billing_records")
 }
 
-// Recover finishes bring-backs a supervisor restart cut off. It starts the cores the
-// job stopped, then reads whether the job's write committed: Apply is one transaction
-// that records the job in its last statement, so either every item was written (the job
-// completed) or none was (it was interrupted). It tells the admin either way. Every other
-// job that left a duty open (logins still off, a core still down, an outcome not yet
-// read) has each duty tried again separately (tendJob), and what still fails is left
-// for the scheduled retry.
+// Recover finishes bring-backs a supervisor restart cut off. It settles the job's write
+// first (outcome): the write's sessions still in the database are ended, a step it was
+// on is committed or rolled back as it was saved, and the commit record says whether the
+// write committed. Apply is one transaction that records the job in its last statement,
+// so either every item was written (the job completed) or none was (it was
+// interrupted); a job in steps keeps the steps that committed. It records that and tells
+// the admin, and only then turns the logins back on and starts the cores the job
+// stopped (recoverJob). A job whose write can't be settled yet keeps its cores stopped.
+// Every other job that left a duty open (logins still off, a core still down, an
+// outcome not yet read) is taken on as the scheduled retry does (tendJob), and what
+// still fails is left for that retry.
 func (c *Carryover) Recover(ctx context.Context) error {
 	if c == nil || c.Store == nil {
 		return nil
@@ -1611,10 +1657,12 @@ func carryOpenWhat(job CarryJob) string {
 	if len(job.LockedRoles) > 0 {
 		parts = append(parts, "the database logins of the modules are still turned off")
 	}
-	if job.Restart {
+	switch {
+	case job.Status == "running" && job.Restart:
+		parts = append(parts, "Togavsu is still checking whether its records went in, and the core it stopped stays stopped until then")
+	case job.Restart:
 		parts = append(parts, "a core it stopped hasn't come back healthy yet")
-	}
-	if job.Status == "running" {
+	case job.Status == "running":
 		parts = append(parts, "Togavsu is still checking whether its records went in")
 	}
 	switch len(parts) {
@@ -1693,53 +1741,64 @@ func carryAnyOpen(entries []CarryEntry) bool {
 
 // carryJobOpen reports a job that left a duty open which tendJob takes on: logins still
 // off, a core still down, or an outcome not yet read. A running job that isn't
-// unconfirmed was cut off by a supervisor restart, and only its logins are taken on
-// here; Recover finishes the rest.
+// unconfirmed was cut off by a supervisor restart; tendJob finishes it as Recover does.
 func carryJobOpen(job CarryJob) bool {
 	unsettled := job.Status == "running" && job.Unconfirmed
 	return len(job.LockedRoles) > 0 || unsettled || (job.Restart && (job.Status != "running" || unsettled))
 }
 
-// tendJob retries the duties a job left open, each separately and whatever the job's
-// outcome reads: it turns back on the logins on LockedRoles, starts the cores on
-// Stopped while Restart is set, and reads the commit record of an unconfirmed job to
-// record its outcome (settleJob). The cores wait for the logins, so the modules they
-// call can reach the database again by then; the outcome waits for neither, and a recorded outcome keeps a core start
-// or a login still owed. A duty that fails stays on the job in the state file, so the
-// scheduled retry and the next supervisor start try it again, and the others go ahead.
-// The caller holds the gate.
+// tendJob retries the duties a job left open, in order: it settles the job's write first
+// (outcome) and, for an unconfirmed job, records its outcome from the commit record
+// (settleJob); only then does it turn back on the logins on LockedRoles, and then start
+// the cores on Stopped while Restart is set (restartJob, which settles again before it
+// starts them). The cores wait for the logins, so the modules they call can reach the
+// database again by then. While the write can't be settled, the logins stay off and the
+// cores stay stopped. A duty that fails stays on the job in the state file, so the
+// scheduled retry and the next supervisor start try it again. A running job that isn't
+// unconfirmed was cut off by a supervisor restart and is finished as Recover does
+// (recoverJob). The caller holds the gate.
 func (c *Carryover) tendJob(ctx context.Context, job CarryJob) error {
-	unsettled := job.Status == "running" && job.Unconfirmed
+	if job.Status == "running" && !job.Unconfirmed {
+		return c.recoverJob(ctx, job)
+	}
+	if job.Status == "running" {
+		if err := c.settleJob(ctx, &job); errors.Is(err, ErrBusy) {
+			return fmt.Errorf("carry-over %s job %s: Togavsu still can't read whether its write finished, so its logins stay off and its cores stay stopped", job.SetID, job.ID)
+		} else if err != nil {
+			return fmt.Errorf("carry-over %s job %s: record its outcome: %w", job.SetID, job.ID, err)
+		}
+	} else if _, err := c.outcome(ctx, &job); err != nil {
+		c.holdCores(&job, err)
+		_ = c.jobSaver(&job)()
+		return fmt.Errorf("carry-over %s job %s: Togavsu can't reach the database to confirm its write ended, so its logins stay off and its cores stay stopped: %w", job.SetID, job.ID, err)
+	}
 	var errs []error
-	var loginErr error
 	if len(job.LockedRoles) > 0 {
-		if loginErr = c.restoreLogins(ctx, &job, c.jobSaver(&job)); loginErr != nil {
+		if loginErr := c.restoreLogins(ctx, &job, c.jobSaver(&job)); loginErr != nil {
 			errs = append(errs, fmt.Errorf("carry-over %s job %s: turn database logins back on: %w", job.SetID, job.ID, loginErr))
+			if !strings.Contains(job.Error, carryLoginsMsg) {
+				job.Error = carryWithLine(job.Error, carryLoginsMsg+Scrub(loginErr.Error()))
+				_ = c.jobSaver(&job)()
+			}
 		} else {
 			c.notify("Database logins are back on", "Togavsu turned the database logins of the modules back on after a bring-back from carry-over "+job.SetID+".")
 		}
 	}
-	if job.Restart && len(job.LockedRoles) == 0 && (job.Status != "running" || unsettled) {
+	if job.Restart && len(job.LockedRoles) == 0 {
 		if err := c.restartJob(ctx, &job); err != nil {
 			errs = append(errs, err)
-		}
-	}
-	if unsettled {
-		if err := c.settleJob(ctx, job, loginErr); errors.Is(err, ErrBusy) {
-			errs = append(errs, fmt.Errorf("carry-over %s job %s: Togavsu still can't read whether its write finished", job.SetID, job.ID))
-		} else if err != nil {
-			errs = append(errs, fmt.Errorf("carry-over %s job %s: record its outcome: %w", job.SetID, job.ID, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// RetryRestarts retries what ended or unconfirmed jobs left open (tendJob): it turns
-// back on the database logins a job couldn't turn on, starts again the cores that didn't
-// come back healthy, and settles the outcome of a job whose write lost its answer, each
-// whatever the others and the job's outcome read. The supervisor calls it on its
-// schedule; it reads the job states only while such a job may exist, and it waits its
-// turn behind other operations.
+// RetryRestarts retries what ended or unconfirmed jobs left open (tendJob): it settles
+// the write of a job whose write lost its answer or couldn't be confirmed ended, and
+// records its outcome; then it turns back on the database logins a job couldn't turn
+// on, and starts again the cores that aren't running and healthy, once the write is
+// settled. The supervisor calls it on its schedule, with no limit on the tries; it reads
+// the job states only while such a job may exist, and it waits its turn behind other
+// operations.
 func (c *Carryover) RetryRestarts(ctx context.Context) error {
 	if c == nil || c.Store == nil || !c.restarts.Load() {
 		return nil
@@ -1758,7 +1817,7 @@ func (c *Carryover) RetryRestarts(ctx context.Context) error {
 	for _, e := range entries {
 		for _, job := range e.State.Jobs {
 			// The gate is held here, so no job is mid-run: a job left running is
-			// unconfirmed, or was cut off and waits for Recover (carryJobOpen).
+			// unconfirmed, or was cut off (carryJobOpen, tendJob).
 			if carryJobOpen(job) {
 				errs = append(errs, c.tendJob(ctx, job))
 			}
@@ -1767,11 +1826,17 @@ func (c *Carryover) RetryRestarts(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// restartJob starts the cores a job stopped, whether or not its outcome is recorded yet.
-// Once they are healthy it clears the job's Restart mark, on job and in the state file,
-// and tells the admin; until then the mark stays and the next try comes on the schedule.
+// restartJob starts the cores a job stopped, once its outcome is recorded and its write
+// settled (startJobCores). Once they are healthy it clears the job's Restart mark, on job
+// and in the state file, and tells the admin; until then the mark stays and the next try
+// comes on the schedule.
 func (c *Carryover) restartJob(ctx context.Context, job *CarryJob) error {
-	if err := c.startCores(ctx, job.Stopped); err != nil {
+	if err := c.startJobCores(ctx, job); err != nil {
+		var held *carryHeldError
+		if errors.As(err, &held) {
+			c.holdCores(job, held.cause)
+			_ = c.jobSaver(job)()
+		}
 		c.restarts.Store(true)
 		return fmt.Errorf("carry-over %s job %s: %w", job.SetID, job.ID, err)
 	}
@@ -1784,39 +1849,42 @@ func (c *Carryover) restartJob(ctx context.Context, job *CarryJob) error {
 	return nil
 }
 
+// recoverJob finishes a job a supervisor restart cut off. It settles the job's write
+// first (outcome), then records the outcome with the cores still owed (Restart), and
+// only then turns the logins back on and starts the cores (startJobCores). The logins go
+// back on before the cores start, since the core's role is among them; a list that can't
+// be turned on stays for the scheduled retry. When the write can't be settled, the job
+// stays running and unconfirmed with its logins off and its cores stopped, and the
+// scheduled retry settles it once the database answers (tendJob).
 func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
-	// The logins the job turned off go back on before its cores start, since the core's
-	// role is among them. A list that can't be turned on stays for the scheduled retry.
-	loginErr := c.restoreLogins(ctx, &job, c.jobSaver(&job))
-	startErr := c.startCores(ctx, job.Stopped)
 	// The write is one transaction that records the job in its last statement, so the
 	// job either committed every item or none. A job in steps committed the items of
 	// the steps it finished; the step it was on is committed when it was saved as
 	// committing, and rolled back otherwise (outcome).
-	written := 0
 	done, err := c.outcome(ctx, &job)
-	if err == nil && done {
+	if err != nil {
+		// The write can't be settled yet: the job stays open, unconfirmed, and the
+		// scheduled retry, the next change to its list or the next start settles it.
+		job.Status = "running"
+		job.Unconfirmed = true
+		job.Finished = time.Time{}
+		job.Error = "The supervisor restarted during this bring-back, and Togavsu couldn't yet check whether the records went in. The core stays stopped until it can. It keeps checking until the database answers, and checks again before the next change to this list. Cause: " + Scrub(err.Error())
+		c.holdCores(&job, err)
+		return errors.Join(err, c.Store.PutJob(job.SetID, job))
+	}
+	written := 0
+	if done {
 		written = len(job.Items)
 	}
 	job.Finished = c.now().UTC()
 	var subject, body string
 	switch {
-	case err == nil && !done && len(job.Written) > 0:
+	case !done && len(job.Written) > 0:
 		job.Status = "interrupted"
 		job.Applied = len(job.Written)
 		job.Error = "The supervisor restarted during this bring-back. " + carryPartialMsg(job)
 		subject = "Bringing back saved work was interrupted"
 		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". " + carryPartialMsg(job)
-	case err != nil:
-		// The commit record can't be read yet: the job stays open, unconfirmed, and
-		// the next change to its list or the next start reads the record again.
-		job.Status = "running"
-		job.Unconfirmed = true
-		job.Finished = time.Time{}
-		job.Error = "The supervisor restarted during this bring-back, and Togavsu couldn't yet check whether the records went in. It keeps checking until the database answers, and checks again before the next change to this list. Cause: " + Scrub(err.Error())
-		subject = "Bringing back saved work needs a check"
-		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". Togavsu couldn't yet check what was written; it keeps checking, and checks again before that list changes. Cause: " + Scrub(err.Error())
-		c.restarts.Store(true)
 	case written > 0:
 		job.Status = "completed"
 		job.Applied = written
@@ -1828,17 +1896,35 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 		subject = "Bringing back saved work was interrupted"
 		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". Nothing was written. Open the Backups tab to bring those records back again."
 	}
-	if startErr != nil {
-		job.Error = strings.TrimSpace(job.Error + " The core didn't come back healthy. Togavsu keeps trying to start it. Cause: " + Scrub(startErr.Error()))
+	// The outcome is recorded with the cores still owed, before any login goes back on
+	// or any core starts, so a supervisor cut off in between starts them (tendJob).
+	job.Restart = len(job.Stopped) > 0
+	_ = c.Store.FinishJob(job.SetID, job, written > 0)
+	loginErr := c.restoreLogins(ctx, &job, nil)
+	startErr := c.startJobCores(ctx, &job)
+	var held *carryHeldError
+	switch {
+	case errors.As(startErr, &held):
+		job.Error = carryWithLine(job.Error, carryHeldMsg+Scrub(held.cause.Error()))
+		c.holdCores(&job, held.cause)
+	case startErr != nil:
+		job.Error = carryWithLine(job.Error, "The core didn't come back healthy. Togavsu keeps trying to start it. Cause: "+Scrub(startErr.Error()))
 		body += " The core didn't come back healthy. Togavsu keeps trying to start it. Cause: " + Scrub(startErr.Error())
-		job.Restart = true
 		c.restarts.Store(true)
+	default:
+		job.Restart = false
 	}
 	if loginErr != nil {
-		job.Error = strings.TrimSpace(job.Error + " " + carryLoginsMsg + Scrub(loginErr.Error()))
+		job.Error = carryWithLine(job.Error, carryLoginsMsg+Scrub(loginErr.Error()))
 		body += " " + carryLoginsMsg + Scrub(loginErr.Error())
 	}
+	// The job is saved again with its marks, so a first save that failed is made up for;
+	// when this one fails too, the job still reads as running and the next start or the
+	// scheduled retry settles it again from the database.
 	perr := c.Store.FinishJob(job.SetID, job, written > 0)
+	if perr != nil {
+		c.restarts.Store(true)
+	}
 	c.notify(subject, body)
 	return errors.Join(loginErr, startErr, perr)
 }

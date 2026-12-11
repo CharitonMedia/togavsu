@@ -116,9 +116,11 @@ type CarryItem struct {
 	History bool `json:"history,omitempty"`
 	// Mirror marks a row of a table the core keeps as a copy of a practice or billing
 	// record (core.matters, core.invoices, ...). A mirror row is History too: it is not
-	// listed, and it comes back with the record it copies (see CarryMirrorOf). A trust
-	// write's replay record (core.trust_idempotency) is a mirror too: it comes back with
-	// the rows that write created (carryover_idem.go).
+	// listed, and it comes back with the record it copies (see CarryMirrorOf). A replay
+	// record (an Idempotency-Key's stored answer: core.trust_idempotency,
+	// core.core_idempotency, core.calendar_idempotency, the stores' replay documents, or
+	// a table shaped like one) is a mirror too: it comes back with the records that
+	// write created or changed (carryover_idem.go).
 	Mirror bool `json:"mirror,omitempty"`
 	// MatterFrom is the matter the restored row had, when a change moved the record to
 	// another matter, or the second matter a row reaches through its parents (a link
@@ -218,17 +220,22 @@ type CarryJob struct {
 	// Stopped lists the core containers the job stopped, so a supervisor that restarts
 	// mid-job starts them again.
 	Stopped []string `json:"stopped,omitempty"`
-	// Restart is set while a core the job stopped hasn't come back healthy. The
-	// supervisor keeps starting the cores in Stopped until they are, at startup and on
-	// its schedule, whether or not the job's outcome is recorded yet, and clears it then.
+	// Restart is set while a core the job stopped hasn't come back healthy. It is saved
+	// with the outcome, before any core starts. The supervisor starts the cores in
+	// Stopped only once the job's write is settled and its outcome recorded
+	// (carryover_settle.go), at startup and on its schedule, and clears it once they are
+	// healthy.
 	Restart bool `json:"restart,omitempty"`
+	// HeldNotice is set once the admin was told that the cores wait for the database to
+	// settle the job's write, so that notice goes once for the job.
+	HeldNotice bool `json:"held_notice,omitempty"`
 	// Unconfirmed is set on a running job whose write returned an error before
 	// Togavsu could read whether it committed (the connection dropped, for example).
 	// The job stays running until the commit record settles it: at the next start, on the
 	// supervisor's schedule, and before any bring-back, leave-out or delete on its list.
-	// It stays in the state file and the core doesn't show it. Restart and LockedRoles
-	// are retried while it waits, and stay on the job once its outcome is recorded until
-	// each is done.
+	// It stays in the state file and the core doesn't show it. Its cores stay stopped and
+	// its logins off while it waits; both are taken on once its outcome is recorded, and
+	// stay on the job until each is done.
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
 	// LockedRoles are the database logins the job turned off while the cores were
 	// stopped (CarryDB.LoginRoles), saved before any is turned off. The list stays until
@@ -290,7 +297,10 @@ type CarryDB interface {
 	// not there is absent. An item with no KeyColumns is found by its whole row, and its
 	// row has one more field after those columns: how many live rows read the same, in
 	// decimal (carryCopiesOf), so the checks compare counts of identical rows and not
-	// only whether one is there.
+	// only whether one is there. When Togavsu can't sign in as the module that owns a
+	// table (a disabled module's login is off), it reads every other item and returns
+	// those rows with a *CarryUnreadError naming the items it couldn't read; evaluate
+	// refuses those and the items that need them, and recheck fails the job.
 	Rows(ctx context.Context, items []CarryItem) (map[string][]string, error)
 	// Lookup returns every live table's foreign keys and, for each lookup, the live rows
 	// of its table whose column holds one of its raw COPY values (the first row per
@@ -326,6 +336,13 @@ type CarryDB interface {
 	// rolls back every other, once no session of the write is left (ErrCarryWriteOpen
 	// until then).
 	EndPrepared(ctx context.Context, job string, commit []string) error
+	// EndWrite ends every session of job's write still in the database (named for the
+	// job, or for one of its steps: carryWriteName) and returns once none is left. It is
+	// called only once the write's psql has returned, or after a supervisor restart, so
+	// nothing more comes through such a session: ending it ends its transaction, which
+	// rolls back unless it committed, and a transaction it prepared stays prepared for
+	// EndPrepared.
+	EndWrite(ctx context.Context, job string) error
 	// LoginRoles lists the logins a bring-back turns off while the cores are stopped,
 	// sorted: every role that can log in now, is not a superuser and owns a schema in
 	// the core database (each module's role owns its schema), never the core's role (the
@@ -356,6 +373,9 @@ func CarryKey(table string, key []string) string {
 
 // carrySkip are tables never carried over: bookkeeping, sign-in secrets and sessions,
 // caches the core rebuilds, and outboxes whose rows would send mail or deliveries again.
+// Replay records (core_idempotency, calendar_idempotency, trust_idempotency and the
+// stores' replay documents) are carried, as mirror rows of the records their stored
+// answers name (carryover_idem.go).
 // Matched on the table name without its schema, so a module schema's table of the same
 // name is skipped too only when listed with its schema.
 var carrySkip = map[string]bool{
@@ -371,8 +391,6 @@ var carrySkip = map[string]bool{
 	"totp_secrets":                true,
 	"recovery_codes":              true,
 	"api_tokens":                  true,
-	"core_idempotency":            true,
-	"calendar_idempotency":        true,
 	"trust_balance_cache":         true,
 	"trust_balance_checks":        true,
 	"billing_aging":               true,
@@ -401,7 +419,8 @@ func CarrySkipped(table string) bool {
 
 // CarryHistory reports whether a table's rows come back with the records they describe
 // rather than being listed as work: the history tables (audit_log, events) and the
-// mirror tables, trust_idempotency's replay records included.
+// mirror tables, the replay tables included. A replay table found by its shape, and the
+// stores' replay documents, are marked by row (carryNewItem, carryReplayRow).
 func CarryHistory(table string) bool {
 	return table == "core.audit_log" || table == "core.events" || CarryMirror(table)
 }
@@ -426,11 +445,12 @@ var carryMirrors = map[string]string{
 	"core.invoice_lines":    "invoice_id",
 }
 
-// CarryMirror reports whether a table copies practice or billing records, or keeps the
-// replay records of trust writes (core.trust_idempotency, carryover_idem.go). A replay
-// record holds a copy of the answer to the write it records, so like a copy of a record
-// it is not listed and comes back only with that write.
+// CarryMirror reports whether a table copies practice or billing records, or is one of
+// the core's replay tables (core.trust_idempotency, core.core_idempotency,
+// core.calendar_idempotency; carryover_idem.go). A replay record holds a copy of the
+// answer to the write it records, so like a copy of a record it is not listed and comes
+// back only with that write.
 func CarryMirror(table string) bool {
 	_, ok := carryMirrors[table]
-	return ok || table == carryIdemTable
+	return ok || carryReplayTables[table]
 }

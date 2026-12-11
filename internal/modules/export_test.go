@@ -12,6 +12,12 @@ func SetPreparedSetting(s *Schemas, value string) {
 	s.setting = func(context.Context) (string, error) { return value, nil }
 }
 
+// SetRelinkFinish makes a merge finish its module parts with finish instead of
+// committing or rolling them back itself, or as usual again when finish is nil.
+func SetRelinkFinish(s *Schemas, finish func(ctx context.Context, gid, owner string, commit bool) error) {
+	s.relinkFinish = finish
+}
+
 // TwoPhaseKey is the advisory lock a relink's core transaction holds shared for module.
 func TwoPhaseKey(module string) int64 { return twoPhaseKey(module) }
 

@@ -268,14 +268,32 @@ type Resolved struct {
 // each module's advisory lock alone while it decides, so a decision being written in
 // another session is either seen or comes after. The core runs it when it starts.
 func (s *Schemas) ResolvePrepared(ctx context.Context) (Resolved, error) {
+	return s.settle(ctx, true)
+}
+
+// SettleDecided finishes, during normal operation, what a merge or a migration left
+// prepared: the parts of every change that has a decision row are committed, a merge's
+// module part with no decision row is rolled back (its merge ended without committing),
+// and decision rows with no part left are removed. A migration's part with no decision
+// row is left alone, since it may still be on its way to one. A module whose advisory
+// lock another session holds (a merge or a decision in progress) is left for the next
+// round. The core runs it on its background schedule.
+func (s *Schemas) SettleDecided(ctx context.Context) (Resolved, error) {
+	return s.settle(ctx, false)
+}
+
+// settle is ResolvePrepared when atStart, else SettleDecided.
+func (s *Schemas) settle(ctx context.Context, atStart bool) (Resolved, error) {
 	var out Resolved
+	mods := map[string]bool{}
 	all, err := listPrepared(ctx, s.DB, "")
 	if err != nil {
 		return out, err
 	}
-	mods := map[string]bool{}
 	for _, p := range all {
-		mods[p.Parts.Module] = true
+		if atStart || p.Parts.Kind == kindRelink {
+			mods[p.Parts.Module] = true
+		}
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT module_id FROM core.module_two_phase`)
 	if err != nil {
@@ -300,7 +318,7 @@ func (s *Schemas) ResolvePrepared(ctx context.Context) (Resolved, error) {
 	sort.Strings(names)
 	var errs []error
 	for _, m := range names {
-		got, err := s.resolveModule(ctx, m)
+		got, err := s.resolveModule(ctx, m, atStart)
 		out.Committed += got.Committed
 		out.RolledBack += got.RolledBack
 		if err != nil {
@@ -310,7 +328,10 @@ func (s *Schemas) ResolvePrepared(ctx context.Context) (Resolved, error) {
 	return out, errors.Join(errs...)
 }
 
-func (s *Schemas) resolveModule(ctx context.Context, module string) (Resolved, error) {
+// resolveModule settles module's prepared changes. atStart waits for the module's
+// advisory lock and rolls back every part with no decision row; otherwise it only tries
+// the lock and leaves undecided parts alone.
+func (s *Schemas) resolveModule(ctx context.Context, module string, atStart bool) (Resolved, error) {
 	var out Resolved
 	conn, err := s.DB.Conn(ctx)
 	if err != nil {
@@ -318,8 +339,15 @@ func (s *Schemas) resolveModule(ctx context.Context, module string) (Resolved, e
 	}
 	defer conn.Close()
 	key := twoPhaseKey(module)
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
-		return out, err
+	if atStart {
+		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
+			return out, err
+		}
+	} else {
+		var got bool
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&got); err != nil || !got {
+			return out, err
+		}
 	}
 	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, key) }()
 	parts, err := listPrepared(ctx, conn, module)
@@ -347,6 +375,14 @@ func (s *Schemas) resolveModule(ctx context.Context, module string) (Resolved, e
 	var errs []error
 	for _, p := range parts {
 		commit := decided[p.Parts.Nonce]
+		// Away from start an undecided part is rolled back only when it is a relink's: a
+		// merge holds the module's advisory lock shared from before it prepares until its
+		// transaction ends, so a relink part seen under the lock with no decision row
+		// belongs to a merge that ended without committing. A migration's part may still
+		// be on its way to its decision.
+		if !commit && !atStart && p.Parts.Kind != kindRelink {
+			continue
+		}
 		if err := s.finishPrepared(ctx, p.GID, p.Owner, commit); err != nil {
 			left[p.Parts.Nonce] = true
 			errs = append(errs, fmt.Errorf("%s: %w", p.GID, err))

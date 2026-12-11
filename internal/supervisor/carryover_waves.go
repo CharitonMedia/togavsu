@@ -410,12 +410,20 @@ func carryPlanWaves(rels map[string]carryRel, items []CarryItem, forced map[stri
 		}
 		return steps[n]
 	}
+	place := carryHistoryLevels(rels, units, lv)
 	for i, u := range units {
-		w := wave(lv[i])
-		w.items[u.group] = append(w.items[u.group], u.items...)
+		for _, it := range u.items {
+			n, ok := place[it.Key]
+			if !ok {
+				n = lv[i]
+			}
+			w := wave(n)
+			w.items[u.group] = append(w.items[u.group], it)
+		}
 		if !u.del {
 			continue
 		}
+		w := wave(lv[i])
 		for _, rc := range carryRefChildren(rels, rels[u.table]) {
 			cg := o.reader(rc.child)
 			if cg == u.group {
@@ -443,6 +451,53 @@ func carryPlanWaves(rels map[string]carryRel, items []CarryItem, forced map[stri
 		out = append(out, *steps[n])
 	}
 	return out, true, nil
+}
+
+// carryHistoryLevels places history, mirror and replay rows in the step of the records
+// they describe, so a step that fails never leaves such a row written without its
+// record: an audit row or event goes with the record its entity names, and a replay
+// record (an Idempotency-Key's stored answer) with every record its answer names, in
+// the latest of their steps. A row stays in its table's step when no record of the job
+// is its, when it is a delete, or when another table of the job points at its table,
+// since moving it later could leave a row that points at it without its parent.
+func carryHistoryLevels(rels map[string]carryRel, units []*carryUnit, lv []int) map[string]int {
+	pointed := map[string]bool{}
+	var evals []carryEval
+	at := map[string]int{}
+	for i, u := range units {
+		for _, v := range units {
+			if v.table != u.table && carryPoints(rels[v.table], u.table) {
+				pointed[u.table] = true
+			}
+		}
+		for _, it := range u.items {
+			evals = append(evals, carryEval{item: it})
+			if !it.History {
+				if n, ok := at[it.RecordID]; !ok || lv[i] > n {
+					at[it.RecordID] = lv[i]
+				}
+			}
+		}
+	}
+	covers, _ := carryIdemCovers(evals)
+	out := map[string]int{}
+	for i := range evals {
+		e := &evals[i]
+		it := e.item
+		if !it.History || it.Op == CarryDeleted || pointed[it.Table] {
+			continue
+		}
+		n, found := -1, false
+		for _, id := range carryHistoryRecords(e, covers) {
+			if m, ok := at[id]; ok && m > n {
+				n, found = m, true
+			}
+		}
+		if found {
+			out[it.Key] = n
+		}
+	}
+	return out
 }
 
 // carryRefValues are the values of cols in the row a delete removes: the live row the

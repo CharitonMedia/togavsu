@@ -682,7 +682,11 @@ SCHEMAS = _register(
             {
                 "survivor_id": _uuid(),
                 "archived_id": _uuid(),
-                "modules_relinked": _arr(_obj({"module_id": {"type": "string"}, "rows": {"type": "integer", "minimum": 0}}, ["module_id", "rows"])),
+                "modules_relinked": _arr(_obj({
+                    "module_id": {"type": "string"},
+                    "rows": {"type": "integer", "minimum": 0},
+                    "finishing": {"type": "boolean", "description": "Present and true when the merge is done but this module's part of the move is still being finished: the moved rows show in the module once Togavsu finishes it in the background, during normal operation."},
+                }, ["module_id", "rows"])),
             },
             ["survivor_id", "archived_id", "modules_relinked"],
             "Merge moves module foreign keys in the same transaction and archives the other record instead of deleting it.",

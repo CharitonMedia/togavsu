@@ -538,7 +538,8 @@ func carryTempName(cols []string, base string) string {
 // RestoredColumns when it has them, else SavedColumns, then the saved columns the
 // restored row lacks. A column the live table lacks reads as \N. An item with no
 // KeyColumns is found by its whole row, and its row ends with one more field: how many
-// live rows read the same (carryCopiesOf).
+// live rows read the same (carryCopiesOf). A module Togavsu can't sign in as leaves its
+// items unread, named in the *CarryUnreadError returned with the other rows.
 func (p PsqlCarry) Rows(ctx context.Context, items []CarryItem) (map[string][]string, error) {
 	out := map[string][]string{}
 	if len(items) == 0 {
@@ -613,18 +614,34 @@ func (p PsqlCarry) Rows(ctx context.Context, items []CarryItem) (map[string][]st
 		owners = append(owners, who)
 	}
 	sort.Strings(owners)
+	// A module Togavsu can't sign in as (a disabled module's login is off) leaves only
+	// the items of that module's tables unread; the rest are read as usual
+	// (carryover_unread.go).
+	unread := &CarryUnreadError{}
+	locked := carryHooksOf(ctx).locked
 	for _, who := range owners {
 		role := carryRole{ledger: p.App}
 		if who != "" {
 			role = carryRole{module: true}
+			if !o.modules[who].Login && !slices.Contains(locked, who) {
+				unread.add(byOwner[who], carryModuleOffReason)
+				continue
+			}
 		}
 		part, err := buildCarryRowsAs(rels, byOwner[who], role)
 		if err != nil {
 			return nil, err
 		}
 		if err := p.rowsOf(ctx, o, who, part, out); err != nil {
+			if reason := carrySignInRefused(err); who != "" && reason != "" {
+				unread.add(byOwner[who], reason)
+				continue
+			}
 			return nil, err
 		}
+	}
+	if len(unread.Items) > 0 {
+		return out, unread
 	}
 	return out, nil
 }
@@ -634,7 +651,11 @@ func (p PsqlCarry) Rows(ctx context.Context, items []CarryItem) (map[string][]st
 func (p PsqlCarry) rowsOf(ctx context.Context, o carryOwners, who string, plan carryRowsPlan, out map[string][]string) error {
 	stdout, stderr, err := p.runAs(ctx, o, who, plan.script)
 	if err != nil {
-		return fmt.Errorf("carry-over rows: psql: %w: %s", err, carryPsqlError(stderr))
+		err = fmt.Errorf("carry-over rows: psql: %w: %s", err, carryPsqlError(stderr))
+		if reason := carrySignInReason(stderr); reason != "" {
+			return &carrySignInError{reason: reason, err: err}
+		}
+		return err
 	}
 	blocks, err := carrySplit(stdout, plan.marker, len(plan.groups))
 	if err != nil {

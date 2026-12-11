@@ -84497,6 +84497,10 @@
                 "rows": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "finishing": {
+                  "type": "boolean",
+                  "description": "Present and true when the merge is done but this module's part of the move is still being finished: the moved rows show in the module once Togavsu finishes it in the background, during normal operation."
                 }
               },
               "required": [

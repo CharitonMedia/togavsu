@@ -36,32 +36,21 @@ func (f *fakeCorePrepared) rollback(_ context.Context, gid string) error {
 	return nil
 }
 
-func TestClearPreparedRollsBackTogavsuTransactions(t *testing.T) {
-	f := &fakeCorePrepared{gids: []string{"togavsu-2pc.mig.n1.core.0001.mod_a", "togavsu-2pc.mig.n1.module.0001.mod_a", "togavsu-carry-job-1-1"}}
+// Every prepared transaction in the core database is rolled back, whatever its name:
+// Togavsu's, and one a module prepared under a name of its choosing.
+func TestClearPreparedRollsBackEveryTransaction(t *testing.T) {
+	gids := []string{"togavsu-2pc.mig.n1.core.0001.mod_a", "togavsu-2pc.mig.n1.module.0001.mod_a", "togavsu-carry-job-1-1",
+		"mod_billing-xa-7", "togavsu-2pc", "xtogavsu-2pc.mig"}
+	f := &fakeCorePrepared{gids: slices.Clone(gids)}
 	if err := clearPrepared(t.Context(), f.list, f.rollback); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.gids) != 0 || len(f.rolledBack) != 3 {
+	if len(f.gids) != 0 || !slices.Equal(f.rolledBack, gids) {
 		t.Fatalf("left %v rolled back %v", f.gids, f.rolledBack)
 	}
 	// Nothing prepared is nothing to do.
-	if err := clearPrepared(t.Context(), f.list, f.rollback); err != nil || len(f.rolledBack) != 3 {
+	if err := clearPrepared(t.Context(), f.list, f.rollback); err != nil || len(f.rolledBack) != len(gids) {
 		t.Fatalf("%v %v", err, f.rolledBack)
-	}
-}
-
-// Another prepared transaction stops the restore before any is rolled back: a name that
-// only looks like Togavsu's is not one.
-func TestClearPreparedRefusesForeignTransactions(t *testing.T) {
-	for _, foreign := range []string{"billing-xa-7", "togavsu-2pc", "togavsu-carry", "xtogavsu-2pc.mig"} {
-		f := &fakeCorePrepared{gids: []string{"togavsu-2pc.mig.n1.core.0001.mod_a", foreign}}
-		err := clearPrepared(t.Context(), f.list, f.rollback)
-		if !errors.Is(err, ErrForeignPrepared) || len(f.rolledBack) != 0 || len(f.gids) != 2 {
-			t.Fatalf("%s: %v rolled back %v", foreign, err, f.rolledBack)
-		}
-	}
-	if !strings.Contains(ErrForeignPrepared.Error(), "prepared transaction Togavsu didn't start") {
-		t.Fatalf("message %q", ErrForeignPrepared)
 	}
 }
 
@@ -127,22 +116,20 @@ func TestRestoreClearsPreparedBeforeSafetyBackup(t *testing.T) {
 	}
 }
 
-// A prepared transaction Togavsu didn't start fails the restore with nothing changed: no
-// safety backup, nothing applied, and the core runs again.
-func TestRestoreFailsOnForeignPrepared(t *testing.T) {
-	ops, order, applied, meta := preparedOps(t, func(context.Context) error { return ErrForeignPrepared })
+// A prepared transaction that can't be rolled back fails the restore with nothing
+// changed: no safety backup, nothing applied, and the core runs again.
+func TestRestoreFailsWhenPreparedStays(t *testing.T) {
+	stuck := errors.New(`roll back prepared transaction "mod_billing-xa-7": permission denied`)
+	ops, order, applied, meta := preparedOps(t, func(context.Context) error { return stuck })
 	rec, err := ops.Restore(t.Context(), meta.ID)
-	if !errors.Is(err, ErrForeignPrepared) || rec.Status != "failed" || *applied != 0 {
+	if !errors.Is(err, stuck) || rec.Status != "failed" || *applied != 0 {
 		t.Fatalf("%+v %v applied %d", rec, err, *applied)
 	}
 	if slices.Contains(*order, "dump") || !containsStep(*order, "restart:core-1") {
 		t.Fatalf("order %v", *order)
 	}
-	if rec.Error != "foreign_prepared_transaction" {
-		t.Fatalf("error %q", rec.Error)
-	}
 	notes, err := ops.Outbox.List()
-	if err != nil || len(notes) != 1 || !strings.Contains(notes[0].Body, "prepared transaction Togavsu didn't start") {
+	if err != nil || len(notes) != 1 || !strings.Contains(notes[0].Body, "mod_billing-xa-7") {
 		t.Fatalf("notes %+v %v", notes, err)
 	}
 }

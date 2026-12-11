@@ -254,3 +254,39 @@ func TestCarryReaderAndWriter(t *testing.T) {
 		t.Fatalf("a delete's check doesn't read the module's table: %v", got)
 	}
 }
+
+// An audit row and a replay record go in the step of the record they describe, so a
+// later step that fails never leaves them written without it.
+func TestCarryPlanWavesHistoryWithItsRecord(t *testing.T) {
+	rels, o := carryWaveRels()
+	for _, r := range []carryRel{
+		{Schema: "core", Name: "audit_log", Kind: "r", Owner: "app",
+			Columns: []carryCol{{Name: "id"}, {Name: "entity_id"}}, Key: []string{"id"}},
+		{Schema: "core", Name: "core_idempotency", Kind: "r", Owner: "app",
+			Columns: []carryCol{{Name: "actor"}, {Name: "operation"}, {Name: "idem_key"}, {Name: "request_hash"}, {Name: "status"}, {Name: "response"}, {Name: "created_at"}},
+			Key:     []string{"actor", "operation", "idem_key"}},
+	} {
+		rels[r.full()] = r
+	}
+	parent := carryWaveAdd("core.matters", "m3", "x")
+	parent.RecordID = "m3"
+	child := carryWaveAdd("mod_w.items", "d", "m3")
+	child.RecordID = "d"
+	audit := CarryItem{Key: "audit-1", Table: "core.audit_log", RecordID: "a1", Op: CarryAdded, History: true,
+		KeyColumns: []string{"id"}, SavedColumns: []string{"id", "entity_id"}, Saved: []string{"a1", "d"}}
+	replay := CarryItem{Key: "idem-1", Table: "core.core_idempotency", RecordID: "u|create|k1", Op: CarryAdded, History: true, Mirror: true,
+		KeyColumns:   []string{"actor", "operation", "idem_key"},
+		SavedColumns: []string{"actor", "operation", "idem_key", "request_hash", "status", "response", "created_at"},
+		Saved:        []string{"u", "create", "k1", "h", "201", `{"id":"d"}`, "1"}}
+	waves, staged, err := carryPlanWaves(rels, []CarryItem{audit, replay, child, parent}, nil, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !staged {
+		t.Fatal("not staged")
+	}
+	got := strings.Join(carryWaveKeys(waves), " | ")
+	if want := "core=add-m3 | mod=add-d core=audit-1,idem-1"; got != want {
+		t.Fatalf("steps\n%s\nwant\n%s", got, want)
+	}
+}

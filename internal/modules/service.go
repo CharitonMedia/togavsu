@@ -186,24 +186,8 @@ func (s *Service) noteTwoPhase(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	log.Printf("modules: %s", TwoPhaseRestartMessage)
-	rows, err := s.d.DB.QueryContext(ctx, `SELECT id, roles FROM core.users WHERE active = 1 ORDER BY id`)
+	admins, err := s.activeAdmins(ctx)
 	if err != nil {
-		return false, err
-	}
-	var admins []string
-	for rows.Next() {
-		var id, raw string
-		if err := rows.Scan(&id, &raw); err != nil {
-			rows.Close()
-			return false, err
-		}
-		roles, perr := domain.ParseRoles(raw)
-		if perr == nil && (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) {
-			admins = append(admins, id)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return false, err
 	}
 	for _, u := range admins {
@@ -219,6 +203,27 @@ WHERE NOT EXISTS (SELECT 1 FROM core.notifications WHERE kind = $5 AND user_id =
 		}
 	}
 	return false, nil
+}
+
+// activeAdmins lists the ids of the active users who hold the admin role.
+func (s *Service) activeAdmins(ctx context.Context) ([]string, error) {
+	rows, err := s.d.DB.QueryContext(ctx, `SELECT id, roles FROM core.users WHERE active = 1 ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var admins []string
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		roles, perr := domain.ParseRoles(raw)
+		if perr == nil && (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) {
+			admins = append(admins, id)
+		}
+	}
+	return admins, rows.Err()
 }
 
 // Schemas exposes the schema owner for the core's delete and merge paths.
@@ -1933,8 +1938,9 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 // A demo build registers only the modules it runs (demo.RunsModule).
 //
 // Start first finishes any two-phase work a stopped core left prepared (ResolvePrepared
-// in twophase.go) and checks max_prepared_transactions, so the admins hear about a
-// database that still needs its restart.
+// in twophase.go), rolls back any transaction a module prepared on its own and tells the
+// admins (RollbackStray in prepared.go), and checks max_prepared_transactions, so the
+// admins hear about a database that still needs its restart.
 func (s *Service) Start(ctx context.Context) error {
 	if _, err := s.noteTwoPhase(ctx); err != nil {
 		return err
@@ -1944,6 +1950,9 @@ func (s *Service) Start(ctx context.Context) error {
 		log.Printf("modules: finishing prepared module work at start: %v", err)
 	} else if res.Committed > zero || res.RolledBack > zero {
 		log.Printf("modules: finished prepared module work at start: %d committed, %d rolled back", res.Committed, res.RolledBack)
+	}
+	if err := s.rollbackStray(ctx); err != nil {
+		log.Printf("modules: rolling back transactions modules left prepared, at start: %v", err)
 	}
 	mods, err := s.Enabled(ctx)
 	if err != nil {

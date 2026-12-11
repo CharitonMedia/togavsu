@@ -965,6 +965,12 @@ func carryNewItem(t *CarryTable, key, keyVals []string, op string, saved, restor
 			it.RecordID = of
 		}
 	}
+	// A replay record, of a replay table found by its shape or a store's replay
+	// document, is a mirror row of the records its stored answer names
+	// (carryover_idem.go).
+	if carryReplayRow(it) {
+		it.History, it.Mirror = true, true
+	}
 	return it
 }
 

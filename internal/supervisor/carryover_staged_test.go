@@ -114,16 +114,17 @@ func TestCarryStepCutCommits(t *testing.T) {
 	}
 }
 
-// While a step's session can still prepare, the job waits: it records no outcome until
-// the database says the write's sessions ended. A step still open after every try
-// leaves the job unconfirmed, with its step kept for the next check.
-func TestCarryStepOpenLeavesJobUnconfirmed(t *testing.T) {
-	c, db, _, _ := testCarryover(t)
+// A step's session still in the database once its psql returned is ended before the
+// step is settled (EndWrite): the step saved as committing is then committed, the job
+// records its outcome, and only then does the core start.
+func TestCarryStepOpenSessionEndedBeforeSettle(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
 	c.pause = func(time.Duration) {}
 	db.steps = [][]string{{"pending", "h1", "h2"}}
 	db.cutStep = 1
 	db.stepErr = errors.New("psql: server closed the connection unexpectedly")
-	db.endOpen = carryCommitReads
+	// Without EndWrite every settle would find the step's session open.
+	db.endOpen = 100
 	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
 	if err != nil {
 		t.Fatal(err)
@@ -132,11 +133,55 @@ func TestCarryStepOpenLeavesJobUnconfirmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := c.Job(carryTestSet, job.ID)
-	if got.Status != "running" || !got.Unconfirmed || got.Write == nil || got.Write.Phase != CarryPhaseCommitting {
+	if got.Status != "completed" || got.Unconfirmed || got.Write != nil || got.Applied != 3 || db.endWrites == 0 {
 		t.Fatalf("%+v", got)
 	}
-	if len(db.prepared) != 1 {
+	if len(db.prepared) != 0 {
 		t.Fatalf("prepared %v", db.prepared)
+	}
+	if carryStepAt(t, *order, "end-write") > carryStepAt(t, *order, "restart:core-1") || rt.states["core-1"] != "running" {
+		t.Fatalf("order %v", *order)
+	}
+}
+
+// A step cut off while the database can't be reached stays prepared, and the core stays
+// stopped: nothing starts while the step could still commit trust ledger rows. Once the
+// database answers, the scheduled retry commits the step, records the outcome, and only
+// then starts the core.
+func TestCarryStepHeldUntilDatabaseAnswers(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
+	c.pause = func(time.Duration) {}
+	db.steps = [][]string{{"pending", "h1", "h2"}}
+	db.cutStep = 1
+	db.stepErr = errors.New("psql: server closed the connection unexpectedly")
+	db.committedErr = errors.New("psql: could not connect to server")
+	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "running" || !got.Unconfirmed || !got.Restart || got.Write == nil || got.Write.Phase != CarryPhaseCommitting {
+		t.Fatalf("%+v", got)
+	}
+	if len(db.prepared) != 1 || containsStep(*order, "restart:core-1") || rt.states["core-1"] == "running" {
+		t.Fatalf("prepared %v order %v", db.prepared, *order)
+	}
+	db.mu.Lock()
+	db.committedErr = nil
+	db.mu.Unlock()
+	*order = nil
+	if err := c.RetryRestarts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = c.Job(carryTestSet, job.ID)
+	if got.Status != "completed" || got.Restart || len(db.prepared) != 0 || rt.states["core-1"] != "running" {
+		t.Fatalf("%+v prepared %v", got, db.prepared)
+	}
+	if carryStepAt(t, *order, "end-write") > carryStepAt(t, *order, "restart:core-1") {
+		t.Fatalf("order %v", *order)
 	}
 }
 

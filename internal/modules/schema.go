@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -35,6 +36,9 @@ type Schemas struct {
 	// setting, when set, stands in for SHOW max_prepared_transactions (tests only, since
 	// the setting changes only when Postgres restarts).
 	setting func(context.Context) (string, error)
+	// relinkFinish, when set, stands in for finishPrepared when a merge finishes a
+	// module's part (tests only, to make that finish fail).
+	relinkFinish func(ctx context.Context, gid, owner string, commit bool) error
 }
 
 var (
@@ -304,7 +308,8 @@ func migrationLock(module string) int64 {
 // written to core.module_two_phase, then both are committed. Any failure before the
 // decision rolls back whatever was prepared, so a failed migration leaves no prepared
 // transaction and no schema_migrations row. A failure after the decision leaves the
-// rest for ResolvePrepared, which commits it when the core next starts.
+// rest for SettleDecided on the core's background schedule, or for ResolvePrepared
+// when the core next starts.
 func (s *Schemas) applyOne(ctx context.Context, module, role string, m db.Migration) error {
 	if err := s.TwoPhaseReady(ctx); err != nil {
 		return err
@@ -423,7 +428,7 @@ func (s *Schemas) applyOne(ctx context.Context, module, role string, m db.Migrat
 	}
 	for _, p := range tried {
 		if err := s.finishPrepared(clean, p.gid, p.owner, true); err != nil {
-			return fmt.Errorf("modules: migration %s of %s is saved but couldn't be finished (%v); Togavsu finishes it when it next starts", m.Name, module, err)
+			return fmt.Errorf("modules: migration %s of %s is saved but couldn't be finished (%v); Togavsu finishes it in the background", m.Name, module, err)
 		}
 	}
 	s.forgetDecision(clean, nonce)
@@ -575,9 +580,15 @@ func (s *Schemas) Holders(ctx context.Context, coreTable string, id domain.ID) (
 		switch {
 		case errors.Is(err, ErrLoginOff):
 			// A module whose login is off (disabled, or uninstalled with its data kept)
-			// can't be read as itself, and its rows may still point at the record, so
-			// it counts as holding it.
-			hit = true
+			// can't be read as itself. Its table is read as the module's role from a
+			// core session when that read can run none of the module's code; when it
+			// can't be read that way, its rows may still point at the record, so it
+			// counts as holding it.
+			got, safe, perr := s.plainHolds(ctx, l, id)
+			if perr != nil {
+				return nil, perr
+			}
+			hit = got || !safe
 		case err != nil:
 			return nil, err
 		}
@@ -590,6 +601,69 @@ func (s *Schemas) Holders(ctx context.Context, coreTable string, id domain.ID) (
 		}
 	}
 	return out, nil
+}
+
+// plainReadSQL reports whether a plain SELECT of column $3 of table $2 in schema $1, with
+// a built-in equality operator, runs none of the module's code: the table is an ordinary
+// table (no view, no partitioned or foreign table), row level security is off, the
+// column has a built-in base type, and no index expression, partial index predicate or
+// extended statistics expression is there for the planner to evaluate. Triggers, rules
+// on other commands, defaults and checks don't run for a SELECT, and only a superuser
+// can add operator classes, access methods or types to pg_catalog.
+const plainReadSQL = `SELECT EXISTS (
+SELECT 1 FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attname = $3 AND NOT a.attisdropped
+JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
+WHERE n.nspname = $1 AND c.relname = $2
+  AND c.relkind = 'r' AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
+  AND t.typtype = 'b' AND tn.nspname = 'pg_catalog'
+  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL))
+  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_statistic_ext x WHERE x.stxrelid = c.oid AND x.stxexprs IS NOT NULL))`
+
+// plainHolds reads whether l's table has a row pointing at id, for a module whose login
+// is off, from a read-only core session that takes the module's role (SET LOCAL ROLE)
+// for one plain SELECT. It reads only when plainReadSQL finds that the SELECT runs no
+// module code; safe is false, and nothing is read, otherwise. Its role is checked and
+// taken in the same transaction as the read. A module whose login is off can't change
+// its tables in between, since its sessions were ended when the login was turned off.
+//
+// This is chosen over turning the module's login on for one read: that would change a
+// login the supervisor and other core paths also turn on and off, open a window in which
+// the module's own container could sign in, and need the module's password, which a
+// module uninstalled with its data kept no longer has.
+func (s *Schemas) plainHolds(ctx context.Context, l coreLink, id domain.ID) (hit, safe bool, err error) {
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := tx.QueryRowContext(ctx, plainReadSQL, l.Schema, l.Table, l.Column).Scan(&safe); err != nil || !safe {
+		return false, false, err
+	}
+	role, err := s.roleForSchema(ctx, l.Schema)
+	if err != nil {
+		return false, false, err
+	}
+	if _, err := tx.ExecContext(ctx, `SET LOCAL ROLE `+quoteIdent(role)); err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && (pg.Code == "42704" || pg.Code == "42501") {
+			// The role is gone, or the core can't take it: not readable this way.
+			return false, false, nil
+		}
+		return false, false, err
+	}
+	for _, st := range []string{`SET LOCAL search_path TO pg_catalog`, `SET LOCAL constraint_exclusion TO off`} {
+		if _, err := tx.ExecContext(ctx, st); err != nil {
+			return false, false, err
+		}
+	}
+	q := `SELECT EXISTS (SELECT 1 FROM ONLY ` + quoteIdent(l.Schema) + `.` + quoteIdent(l.Table) + ` WHERE ` + quoteIdent(l.Column) + ` OPERATOR(pg_catalog.=) $1)`
+	if err := tx.QueryRowContext(ctx, q, string(id)).Scan(&hit); err != nil {
+		return false, false, err
+	}
+	return hit, true, nil
 }
 
 // DeleteBlocked turns the foreign-key error Postgres raises when a core record with
@@ -608,15 +682,40 @@ JOIN pg_namespace n ON n.oid = c.relnamespace WHERE con.conname = $1 AND n.nspna
 	return domain.Conflict("module " + s.moduleForSchema(ctx, schema) + " has rows linked to this record, so it can't be deleted"), true
 }
 
-// Relinked is how many rows of one module a Relink moved.
+// Relinked is how many rows of one module a Relink moved. Finishing, read once the
+// merge's transaction has ended, reports that the merge committed but the module's part
+// could not be committed yet; its decision row stays, and SettleDecided commits that
+// part in the background (or ResolvePrepared when the core next starts).
 type Relinked struct {
-	Module string
-	Rows   int
+	Module    string
+	Rows      int
+	Finishing func() bool
 }
 
 // relinkPart is one module's prepared share of a relink.
 type relinkPart struct {
-	gid, role, nonce string
+	gid, role, nonce, module string
+}
+
+// relinkPending records the modules whose part finishRelink couldn't settle.
+type relinkPending struct {
+	mu   sync.Mutex
+	mods map[string]bool
+}
+
+func (r *relinkPending) mark(module string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.mods == nil {
+		r.mods = map[string]bool{}
+	}
+	r.mods[module] = true
+}
+
+func (r *relinkPending) has(module string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.mods[module]
 }
 
 // Relink moves module rows from one core record to another as a core merge does (PRD
@@ -641,7 +740,8 @@ func (s *Schemas) Relink(ctx context.Context, tx *sql.Tx, coreTable string, from
 		return nil, err
 	}
 	var parts []relinkPart
-	if !audit.OnFinish(ctx, tx, func(ctx context.Context) { s.finishRelink(ctx, parts) }) {
+	pending := &relinkPending{}
+	if !audit.OnFinish(ctx, tx, func(ctx context.Context) { s.finishRelink(ctx, parts, pending) }) {
 		return nil, errors.New("modules: a relink runs only inside the merge's audit.WithTx transaction")
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM core.`+quoteIdent(coreTable)+` WHERE id = $1 FOR UPDATE`, string(from)); err != nil {
@@ -666,7 +766,7 @@ func (s *Schemas) Relink(ctx context.Context, tx *sql.Tx, coreTable string, from
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Relinked{Module: mod, Rows: got})
+		out = append(out, Relinked{Module: mod, Rows: got, Finishing: func() bool { return pending.has(mod) }})
 		start = end
 	}
 	return out, nil
@@ -740,7 +840,7 @@ func (s *Schemas) relinkModule(ctx context.Context, tx *sql.Tx, corePID int, mod
 	if err != nil {
 		return zero, part, err
 	}
-	part = relinkPart{gid: gidParts{Kind: kindRelink, Nonce: nonce, Side: sideModule, Tag: coreTable, Module: mod}.String(), role: role, nonce: nonce}
+	part = relinkPart{gid: gidParts{Kind: kindRelink, Nonce: nonce, Side: sideModule, Tag: coreTable, Module: mod}.String(), role: role, nonce: nonce, module: mod}
 	if err := s.watched(ctx, corePID, modPID, func() error {
 		_, err := conn.ExecContext(ctx, `PREPARE TRANSACTION `+quoteLit(part.gid))
 		return err
@@ -764,16 +864,27 @@ func relinkRefusal(mod string, err error) error {
 
 // finishRelink commits or rolls back each module's prepared share of a relink as the
 // merge's transaction ended: its decision row is there only when that transaction
-// committed. A part it can't settle now is left for ResolvePrepared.
-func (s *Schemas) finishRelink(ctx context.Context, parts []relinkPart) {
+// committed. A part it can't settle now keeps its decision row (when the merge
+// committed), is marked in pending so the merge's answer says the module's links are
+// still finishing, and is settled by SettleDecided on the core's background schedule,
+// or by ResolvePrepared if the core stops first.
+func (s *Schemas) finishRelink(ctx context.Context, parts []relinkPart, pending *relinkPending) {
+	finish := s.finishPrepared
+	if s.relinkFinish != nil {
+		finish = s.relinkFinish
+	}
 	for _, p := range parts {
 		commit, err := s.decided(ctx, p.nonce)
 		if err != nil {
-			log.Printf("modules: read the outcome of %s: %v; Togavsu settles it when it next starts", p.gid, err)
+			pending.mark(p.module)
+			log.Printf("modules: read the outcome of %s: %v; Togavsu settles it in the background", p.gid, err)
 			continue
 		}
-		if err := s.finishPrepared(ctx, p.gid, p.role, commit); err != nil {
-			log.Printf("modules: finish %s: %v; Togavsu settles it when it next starts", p.gid, err)
+		if err := finish(ctx, p.gid, p.role, commit); err != nil {
+			if commit {
+				pending.mark(p.module)
+			}
+			log.Printf("modules: finish %s: %v; Togavsu settles it in the background", p.gid, err)
 			continue
 		}
 		if commit {

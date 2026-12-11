@@ -1,0 +1,319 @@
+package modules_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
+	"github.com/CharitonMedia/togavsu/internal/core"
+	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/modules"
+)
+
+// prepareOn runs stmts in one transaction on a session of d and prepares it as gid.
+func prepareOn(t *testing.T, ctx context.Context, d *sql.DB, gid string, stmts ...string) {
+	t.Helper()
+	conn, err := d.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, st := range append(append([]string{`BEGIN`}, stmts...), `PREPARE TRANSACTION '`+gid+`'`) {
+		if _, err := conn.ExecContext(ctx, st); err != nil {
+			t.Fatalf("%s: %v", st, err)
+		}
+	}
+}
+
+// waitLog records what WaitCarryOver logs.
+type waitLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (w *waitLog) logf(format string, args ...any) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.lines = append(w.lines, format)
+}
+
+func (w *waitLog) waiting() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, l := range w.lines {
+		if strings.Contains(l, "waiting for a bring-back") {
+			n++
+		}
+	}
+	return n
+}
+
+// A starting core waits while a bring-back's prepared transaction or writing session is
+// in the database, logs that once, and goes on once neither is there.
+func TestPGWaitCarryOver(t *testing.T) {
+	e := newIso(t)
+	wait := func(lg *waitLog) chan error {
+		done := make(chan error, 1)
+		go func() { done <- modules.WaitCarryOver(e.ctx, e.app, lg.logf) }()
+		return done
+	}
+	if err := modules.WaitCarryOver(e.ctx, e.app, (&waitLog{}).logf); err != nil {
+		t.Fatalf("no bring-back: %v", err)
+	}
+
+	// A prepared transaction of a step of a bring-back.
+	prepareOn(t, e.ctx, e.app, "togavsu-carry-test-w1-1", `SELECT 1`)
+	lg := &waitLog{}
+	done := wait(lg)
+	select {
+	case err := <-done:
+		t.Fatalf("returned while the bring-back's transaction is prepared: %v", err)
+	case <-time.After(2500 * time.Millisecond):
+	}
+	if n := lg.waiting(); n != 1 {
+		t.Fatalf("logged the wait %d times", n)
+	}
+	if _, err := e.app.ExecContext(e.ctx, `COMMIT PREPARED 'togavsu-carry-test-w1-1'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	// A session the bring-back writes in, signed in as another role.
+	u, err := url.Parse(e.appDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, _ := e.provision("carry-writer")
+	q := u.Query()
+	q.Set("application_name", "togavsu-carry-test")
+	u.RawQuery = q.Encode()
+	u.User = url.UserPassword(role, e.pw["carry-writer"])
+	writer, err := db.OpenPostgres(u.String(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	conn, err := writer.Conn(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(e.ctx, `SELECT 1`); err != nil {
+		t.Fatal(err)
+	}
+	lg = &waitLog{}
+	done = wait(lg)
+	select {
+	case err := <-done:
+		t.Fatalf("returned while the bring-back's session is open: %v", err)
+	case <-time.After(2500 * time.Millisecond):
+	}
+	_ = conn.Close()
+	writer.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := lg.waiting(); n != 1 {
+		t.Fatalf("logged the wait %d times", n)
+	}
+}
+
+// A transaction a module prepares on its own is rolled back, and every admin gets one
+// notice naming the module. Togavsu's own names are left to their owners, except a
+// merge's module part whose merge ended without a decision, which the background pass
+// rolls back too.
+func TestPGStrayModulePreparedRolledBack(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	dep := e.rt.Last("matter-clock")
+	mdb := e.moduleDB(dep.Secrets["togavsu_db_role"], dep.Secrets["togavsu_db_password"])
+	prepareOn(t, e.ctx, mdb, "mod-own-1", `SELECT 1`)
+	prepareOn(t, e.ctx, mdb, "togavsu-carry-job-w1-1", `SELECT 1`)
+	mig := modules.GID("mig", "eeee", "module", "77", "matter-clock")
+	relink := modules.GID("relink", "ffff", "module", "matters", "matter-clock")
+	prepareOn(t, e.ctx, mdb, mig, `SELECT 1`)
+	prepareOn(t, e.ctx, mdb, relink, `SELECT 1`)
+	// The core's own prepared transaction that isn't Togavsu's is no module's.
+	prepareOn(t, e.ctx, e.app.Pool, "core-own-1", `SELECT 1`)
+	defer func() {
+		for _, gid := range []string{"togavsu-carry-job-w1-1", "core-own-1"} {
+			_, _ = e.app.Pool.ExecContext(context.Background(), `ROLLBACK PREPARED '`+gid+`'`)
+		}
+		_, _ = e.svc.Schemas().ResolvePrepared(context.Background())
+	}()
+
+	prepared := func(gid string) bool {
+		return e.count(`SELECT COUNT(*) FROM pg_prepared_xacts WHERE gid = $1`, gid) == 1
+	}
+	if err := e.svc.SettlePrepared(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if prepared("mod-own-1") || prepared(relink) {
+		t.Fatal("the module's own transaction or an undecided merge part is still prepared")
+	}
+	if !prepared("togavsu-carry-job-w1-1") || !prepared(mig) || !prepared("core-own-1") {
+		t.Fatal("a bring-back's, a migration's or the core's prepared transaction was finished")
+	}
+	notices := func() int {
+		return e.count(`SELECT COUNT(*) FROM core.notifications WHERE kind = $1 AND user_id = $2 AND title LIKE '%matter-clock%'`,
+			modules.StrayPreparedNoticeKind, string(e.admin.UserID))
+	}
+	if n := notices(); n != 1 {
+		t.Fatalf("admin notices: %d", n)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.notifications WHERE kind = $1 AND user_id = $2`, modules.StrayPreparedNoticeKind, string(e.staff.UserID)); n != 0 {
+		t.Fatalf("staff notices: %d", n)
+	}
+	// Again while the notice is unread: rolled back, no second notice.
+	prepareOn(t, e.ctx, mdb, "togavsu-other-2", `SELECT 1`)
+	if err := e.svc.SettlePrepared(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if prepared("togavsu-other-2") {
+		t.Fatal("a module's transaction under a name Togavsu doesn't give is still prepared")
+	}
+	if n := notices(); n != 1 {
+		t.Fatalf("admin notices after a second rollback: %d", n)
+	}
+}
+
+// When the module part of a merge can't be committed right after the merge commits,
+// the merge still answers done, marks the module as finishing, keeps the decision row,
+// and the background pass commits the part and removes the row.
+func TestPGRelinkFinishRetriedInBackground(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	dep := e.rt.Last("matter-clock")
+	mdb := e.moduleDB(dep.Secrets["togavsu_db_role"], dep.Secrets["togavsu_db_password"])
+	if err := matterclock.SetTarget(e.ctx, mdb, string(e.open.ID), 50, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s := e.svc.Schemas()
+	failed := 0
+	modules.SetRelinkFinish(s, func(context.Context, string, string, bool) error {
+		failed++
+		return errors.New("synthetic: the database connection dropped")
+	})
+	res, err := e.app.Practice.MergeMatter(e.ctx, e.attorney, e.open.ID, e.walled.ID, core.ModuleRelinker(s, e.app.Pool))
+	modules.SetRelinkFinish(s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed != 1 || len(res.Relinked) != 1 || res.Relinked[0].ModuleID != "matter-clock" || res.Relinked[0].Rows != 1 || !res.Relinked[0].Finishing {
+		t.Fatalf("merge result: %+v (finish tried %d times)", res, failed)
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := shapeOf(t, "MergeResult", doc); err != nil || !strings.Contains(string(raw), `"finishing":true`) {
+		t.Fatalf("merge answer %s: %v", raw, err)
+	}
+	if e.count(`SELECT COUNT(*) FROM core.matters WHERE id = $1 AND archived = 1`, string(e.open.ID)) != 1 {
+		t.Fatal("the merge didn't commit")
+	}
+	if e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 1 || e.count(`SELECT COUNT(*) FROM pg_prepared_xacts WHERE gid LIKE 'togavsu-2pc.relink.%'`) != 1 {
+		t.Fatal("the decision row or the prepared module part is gone before the retry")
+	}
+	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.walled.ID)) != 0 {
+		t.Fatal("the module row moved before its part was committed")
+	}
+	got, err := s.SettleDecided(e.ctx)
+	if err != nil || got.Committed != 1 || got.RolledBack != 0 {
+		t.Fatalf("background settle: %+v %v", got, err)
+	}
+	if e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 0 || e.count(`SELECT COUNT(*) FROM pg_prepared_xacts`) != 0 {
+		t.Fatal("the retry left the decision row or the prepared transaction")
+	}
+	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.walled.ID)) != 1 {
+		t.Fatal("the retry didn't move the module row")
+	}
+}
+
+// A disabled module (login off) is read as its role from a core session when that read
+// runs none of its code: an empty referencing table doesn't hold a file, a table with a
+// row pointing at it does, and a table that can't be read that way still holds it.
+func TestPGHoldersOfDisabledModule(t *testing.T) {
+	e := newIso(t)
+	files := []string{"01900000-0000-7000-8000-0000000000f1", "01900000-0000-7000-8000-0000000000f2"}
+	for _, id := range files {
+		if _, err := e.app.ExecContext(e.ctx, `INSERT INTO core.files (id, created_at, updated_at, created_by, name, extension, folder, status, origin,
+attorney_only, shared_with_client, source, arrived_name, locked_fields, current_version_id, trashed_at)
+VALUES ($1, 1, 1, $2, 'synthetic', 'pdf', '', '', 'firm', 0, 0, 'upload', 'synthetic.pdf', '', '', 1)`, id, string(domain.SystemUserID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type mod struct {
+		name, ddl string
+		safe      bool
+	}
+	mods := []mod{
+		{"holdplain", `CREATE TABLE refs (id int PRIMARY KEY, file_id text REFERENCES core.files (id));
+CREATE INDEX refs_file ON refs (file_id);`, true},
+		// Row level security on: not read this way.
+		{"holdrls", `CREATE TABLE refs (id int PRIMARY KEY, file_id text REFERENCES core.files (id));
+ALTER TABLE refs ENABLE ROW LEVEL SECURITY;`, false},
+		// An index expression with the module's function: not read this way.
+		{"holdexpr", `CREATE FUNCTION f(text) RETURNS text LANGUAGE sql IMMUTABLE AS $f$ SELECT $1 $f$;
+CREATE TABLE refs (id int PRIMARY KEY, file_id text REFERENCES core.files (id));
+CREATE INDEX refs_expr ON refs (f(file_id));`, false},
+	}
+	for _, m := range mods {
+		role, _ := e.provision(m.name)
+		if _, err := e.s.Migrate(e.ctx, m.name, role, []db.Migration{migration(1, "0001_refs.sql", m.ddl)}); err != nil {
+			t.Fatalf("%s: %v", m.name, err)
+		}
+	}
+	// holdplain points at the second file.
+	plainRole, err := e.s.RoleName(e.ctx, "holdplain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdb, err := e.dbs[0].Conn(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pdb.ExecContext(e.ctx, `INSERT INTO refs VALUES (1, $1)`, files[1]); err != nil {
+		t.Fatalf("insert as %s: %v", plainRole, err)
+	}
+	_ = pdb.Close()
+	for _, m := range mods {
+		if err := e.s.Lock(e.ctx, m.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holders := func(id string) []string {
+		t.Helper()
+		got, err := e.schemas().Holders(e.ctx, "files", domain.ID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// The first file: only the modules that can't be read this way hold it.
+	if got := strings.Join(holders(files[0]), ","); got != "holdexpr,holdrls" {
+		t.Fatalf("holders of the unreferenced file: %q", got)
+	}
+	if got := strings.Join(holders(files[1]), ","); got != "holdexpr,holdplain,holdrls" {
+		t.Fatalf("holders of the referenced file: %q", got)
+	}
+	// The read ran in a core session that went back to the core's role.
+	var who string
+	if err := e.app.QueryRowContext(e.ctx, `SELECT current_user::text`).Scan(&who); err != nil || who == plainRole {
+		t.Fatalf("core session role after the read: %q %v", who, err)
+	}
+}

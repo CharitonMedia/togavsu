@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -39,6 +40,17 @@ func carryLostCoreDown(t *testing.T, edit func(db *fakeCarryDB)) (*Carryover, *f
 	return c, db, rt, order, got
 }
 
+// carryStartWatch is a runtime that runs onStart as each core starts, before it does.
+type carryStartWatch struct {
+	*scriptRuntime
+	onStart func()
+}
+
+func (w carryStartWatch) Start(ctx context.Context, id string) error {
+	w.onStart()
+	return w.scriptRuntime.Start(ctx, id)
+}
+
 // carryNoticeCount counts the admin notices with subject.
 func carryNoticeCount(t *testing.T, c *Carryover, subject string) int {
 	t.Helper()
@@ -55,49 +67,55 @@ func carryNoticeCount(t *testing.T, c *Carryover, subject string) int {
 	return n
 }
 
-// A write that lost its answer, followed by a core that failed to start, leaves the job
-// running, unconfirmed and marked for restart. The scheduled retry starts the core once
-// it can, even though the outcome is still open, and records the outcome once the
-// commit record answers; until the write's session has ended it records nothing.
+// A write that lost its answer while the database can't be reached leaves the job
+// running, unconfirmed and marked for restart, with its core stopped: nothing starts
+// before the write is settled. The admin hears once. Every scheduled pass while the
+// database is down keeps the core stopped; the first pass once it answers ends the
+// write's session, records the outcome from the commit record, and only then starts the
+// core.
 func TestCarryLostAnswerCoreDownRetriedUntilSettled(t *testing.T) {
 	c, db, rt, order, job := carryLostCoreDown(t, nil)
-	if carryNoticeCount(t, c, "Bringing back saved work needs a check") != 1 {
-		t.Fatal("no notice that the write needs a check")
+	if carryNoticeCount(t, c, "Togavsu is finishing a bring-back") != 1 {
+		t.Fatal("no notice that the bring-back is finishing")
 	}
-	// The database and the core are both still down: nothing is recorded, nothing is lost.
-	if err := c.RetryRestarts(t.Context()); err == nil {
-		t.Fatal("retry reported success while the core and the database are down")
+	if containsStep(*order, "restart:core-1") {
+		t.Fatalf("core started before the write settled: %v", *order)
 	}
-	got, _ := c.Job(carryTestSet, job.ID)
-	if got.Status != "running" || !got.Unconfirmed || !got.Restart || !c.restarts.Load() {
-		t.Fatalf("%+v restarts %v", got, c.restarts.Load())
-	}
-	// The core can start again, and the database answers, but the write's session is
-	// still open: the core starts and the outcome waits.
+	// The database is still down: nothing is recorded, nothing starts, nothing is lost.
 	rt.failStart = ""
+	for range 3 {
+		*order = nil
+		if err := c.RetryRestarts(t.Context()); err == nil || !strings.Contains(err.Error(), "still can't read") {
+			t.Fatalf("retry while the database is down: %v", err)
+		}
+		if containsStep(*order, "restart:core-1") || rt.states["core-1"] == "running" {
+			t.Fatalf("core started while the write is unsettled: %v", *order)
+		}
+		got, _ := c.Job(carryTestSet, job.ID)
+		if got.Status != "running" || !got.Unconfirmed || !got.Restart || !c.restarts.Load() {
+			t.Fatalf("%+v restarts %v", got, c.restarts.Load())
+		}
+	}
+	if carryNoticeCount(t, c, "Togavsu is finishing a bring-back") != 1 {
+		t.Fatal("the held notice went more than once")
+	}
+	// The database answers, with the write's session still there: it is ended, the
+	// outcome is recorded, and the core starts, in that order.
 	db.mu.Lock()
 	db.committedErr = nil
-	db.openReads = carryCommitReads
+	db.openReads = 100
 	db.mu.Unlock()
 	*order = nil
-	if err := c.RetryRestarts(t.Context()); err == nil || !strings.Contains(err.Error(), "still can't read") {
-		t.Fatalf("retry with the session open: %v", err)
+	if err := c.RetryRestarts(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	if rt.states["core-1"] != "running" || !containsStep(*order, "health") {
-		t.Fatalf("core not started while the outcome is open: %v", *order)
-	}
-	got, _ = c.Job(carryTestSet, job.ID)
-	if got.Status != "running" || !got.Unconfirmed || got.Restart || got.Applied != 0 {
-		t.Fatalf("outcome recorded while the write's session was open: %+v", got)
+	if carryStepAt(t, *order, "end-write") > carryStepAt(t, *order, "restart:core-1") || rt.states["core-1"] != "running" {
+		t.Fatalf("order %v", *order)
 	}
 	if carryNoticeCount(t, c, "Togavsu is running again") != 1 {
 		t.Fatal("no notice that the core is back")
 	}
-	// The session has ended: the next scheduled pass records the outcome.
-	if err := c.RetryRestarts(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	got, _ = c.Job(carryTestSet, job.ID)
+	got, _ := c.Job(carryTestSet, job.ID)
 	if got.Status != "completed" || got.Unconfirmed || got.Restart || got.Applied != len(got.Items) {
 		t.Fatalf("%+v", got)
 	}
@@ -169,16 +187,17 @@ func TestCarrySettledOutcomeKeepsCoreRetry(t *testing.T) {
 	}
 }
 
-// Logins that fail to come back on hold the core start, but not the outcome: the
-// scheduled retry records the outcome at once, turns the logins on at the next pass,
-// and starts the core after them.
+// The logins stay off while the write is unsettled. Once it settles, logins that fail
+// to come back on hold the core start, but not the outcome: the scheduled retry records
+// the outcome at once, turns the logins on at the next pass, and starts the core after
+// them.
 func TestCarryLoginRetryThenCoreStart(t *testing.T) {
 	c, db, rt, order, job := carryLostCoreDown(t, func(db *fakeCarryDB) {
 		db.roles = []string{"core_app", "mod_a_1234"}
 		db.restoreErr, db.restoreFails = errors.New("psql: connection refused"), 1
 	})
-	if len(job.LockedRoles) != 2 {
-		t.Fatalf("%+v", job)
+	if len(job.LockedRoles) != 2 || db.restores != 0 || len(db.locked) != 2 {
+		t.Fatalf("logins turned on before the write settled: %+v restores %d", job, db.restores)
 	}
 	rt.failStart = ""
 	db.mu.Lock()
@@ -215,9 +234,10 @@ func TestCarryLoginRetryThenCoreStart(t *testing.T) {
 	}
 }
 
-// A supervisor that starts with such a job on file starts its core and settles its
-// outcome at startup, whichever answers first.
-func TestCarryRecoverStartsCoreOfUnconfirmedJob(t *testing.T) {
+// A supervisor that starts with such a job on file keeps its core stopped at startup
+// while the write can't be settled, and tells the admin once; the scheduled retry
+// settles the write, records the outcome, and only then starts the core.
+func TestCarryRecoverHoldsCoreOfUnconfirmedJob(t *testing.T) {
 	c, db, rt, order := testCarryover(t)
 	c.pause = func(time.Duration) {}
 	rt.states = map[string]string{"core-1": "exited"}
@@ -231,20 +251,61 @@ func TestCarryRecoverStartsCoreOfUnconfirmedJob(t *testing.T) {
 	if err := c.Recover(t.Context()); err == nil {
 		t.Fatal("recover reported the outcome read")
 	}
-	if !containsStep(*order, "restart:core-1") || rt.states["core-1"] != "running" {
-		t.Fatalf("core not started: %v", *order)
+	if containsStep(*order, "restart:core-1") || rt.states["core-1"] == "running" {
+		t.Fatalf("core started before the write settled: %v", *order)
 	}
 	got, _ := c.Job(carryTestSet, job.ID)
-	if got.Status != "running" || !got.Unconfirmed || got.Restart || !c.restarts.Load() {
+	if got.Status != "running" || !got.Unconfirmed || !got.Restart || !got.HeldNotice || !c.restarts.Load() {
 		t.Fatalf("%+v restarts %v", got, c.restarts.Load())
+	}
+	if n := carryNoticeCount(t, c, "Togavsu is finishing a bring-back"); n != 1 {
+		t.Fatalf("held notices %d", n)
 	}
 	db.mu.Lock()
 	db.committedErr = nil
 	db.mu.Unlock()
+	*order = nil
 	if err := c.RetryRestarts(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = c.Job(carryTestSet, job.ID); got.Status != "completed" || got.Unconfirmed {
+	if got, _ = c.Job(carryTestSet, job.ID); got.Status != "completed" || got.Unconfirmed || got.Restart {
+		t.Fatalf("%+v", got)
+	}
+	if carryStepAt(t, *order, "end-write") > carryStepAt(t, *order, "restart:core-1") || rt.states["core-1"] != "running" {
+		t.Fatalf("order %v", *order)
+	}
+}
+
+// A job a supervisor restart cut off is settled at startup before its cores start: the
+// write's session is ended, the outcome recorded, the logins turned back on, and only
+// then is the core started.
+func TestCarryRecoverSettlesBeforeStart(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
+	rt.states = map[string]string{"core-1": "exited"}
+	job := CarryJob{ID: "job-20261211T020000Z-0000000000000005", SetID: carryTestSet, Status: "running",
+		Items: []string{"pending"}, By: "u1", Stopped: []string{"core-1"}, LockedRoles: []string{"mod_a_1234"}}
+	if err := c.Store.PutJob(carryTestSet, job); err != nil {
+		t.Fatal(err)
+	}
+	db.locked = map[string]bool{"mod_a_1234": true}
+	db.commits = map[string]bool{job.ID: true}
+	var seen CarryJob
+	c.Runtime = carryStartWatch{rt, func() { seen, _ = c.Job(carryTestSet, job.ID) }}
+	if err := c.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	end := carryStepAt(t, *order, "end-write")
+	on := carryStepAt(t, *order, "logins-on")
+	start := carryStepAt(t, *order, "restart:core-1")
+	if !(end < on && on < start) {
+		t.Fatalf("order %v", *order)
+	}
+	// The outcome was on file before the core started.
+	if seen.Status != "completed" || !seen.Restart {
+		t.Fatalf("job as the start found it: %+v", seen)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "completed" || got.Restart || len(got.LockedRoles) != 0 || rt.states["core-1"] != "running" {
 		t.Fatalf("%+v", got)
 	}
 }

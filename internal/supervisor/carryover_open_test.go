@@ -157,7 +157,8 @@ func TestCarryOpenWhat(t *testing.T) {
 		{CarryJob{Status: "running", Unconfirmed: true}, "Togavsu is still checking whether its records went in"},
 		{CarryJob{Status: "running"}, "Togavsu is still checking whether its records went in"},
 		{CarryJob{Status: "running", Unconfirmed: true, Restart: true, LockedRoles: []string{"m"}},
-			"the database logins of the modules are still turned off, a core it stopped hasn't come back healthy yet and Togavsu is still checking whether its records went in"},
+			"the database logins of the modules are still turned off and Togavsu is still checking whether its records went in, and the core it stopped stays stopped until then"},
+		{CarryJob{Status: "completed", Restart: true}, "a core it stopped hasn't come back healthy yet"},
 		{CarryJob{Status: "completed"}, "it isn't finished yet"},
 	} {
 		if got := carryOpenWhat(tc.job); got != tc.want {
@@ -221,8 +222,9 @@ func TestRestoreWaitsForUnconfirmedBringBack(t *testing.T) {
 }
 
 // A job a supervisor restart cut off has no recorded outcome either, so a restore waits
-// for it too. The first admission finds the record unreadable and leaves the job
-// unconfirmed; the next one settles it from the record (nothing written) and goes on.
+// for it too. The first admission can't settle its write and leaves the job unconfirmed
+// with its core stopped; the next one settles it from the record (nothing written),
+// starts the core and goes on.
 func TestRestoreWaitsForCutOffBringBack(t *testing.T) {
 	ops, carry, db, _ := carryOpenRestoreHarness(t)
 	meta, err := ops.Store.Create(t.Context(), reasonManual)
@@ -233,7 +235,7 @@ func TestRestoreWaitsForCutOffBringBack(t *testing.T) {
 	carryPutJob(t, carry, job)
 	db.committedErr = errors.New("psql: could not connect to server")
 	_, err = ops.Restore(t.Context(), meta.ID)
-	carryWantOpenRefusal(t, err, "A restore can't start yet: a bring-back from carry-over "+carryTestSet+" is still being checked, because Togavsu is still checking whether its records went in. Togavsu keeps checking it on its schedule. Start the restore again once that is done.")
+	carryWantOpenRefusal(t, err, "A restore can't start yet: a bring-back from carry-over "+carryTestSet+" is still being checked, because Togavsu is still checking whether its records went in, and the core it stopped stays stopped until then. Togavsu keeps checking it on its schedule. Start the restore again once that is done.")
 	db.mu.Lock()
 	db.committedErr = nil
 	db.mu.Unlock()
