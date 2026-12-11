@@ -180,10 +180,12 @@ type shareMaker struct {
 
 // openFileShare takes the link and opens its file as the person or module that made it.
 // The take is one atomic update, so two requests at once can't both get the file. The
-// take, the checks on the file, the size check and the download's log share one
-// transaction, so a file over limit leaves the link unused. The stored object is
-// opened only after that transaction has ended, for the exact version it checked, so a
-// slow or failing storage backend never holds a database connection or the link's row.
+// take, the checks on the file and the size check share one transaction, so a file
+// over limit leaves the link unused. The stored object is opened only after that
+// transaction has ended, for the exact version it checked, so a slow or failing storage
+// backend never holds a database connection or the link's row. The download is logged
+// only once the object has opened, so a missing object uses up the link and raises its
+// storage alert but logs no download.
 func (a *App) openFileShare(ctx context.Context, token string, limit *shareLimit) (*files.Download, error) {
 	if len(token) != base64.RawURLEncoding.EncodedLen(shareTokenBytes) || a.docs == nil || a.docs.Files == nil {
 		return nil, domain.NotFound("share link")
@@ -229,7 +231,7 @@ func (a *App) openFileShare(ctx context.Context, token string, limit *shareLimit
 		beforeShareOpen(ctx, token)
 	}
 	// A missing or changed object raises its storage alert here, apart from
-	// any transaction; the link stays used.
+	// any transaction; the link stays used and no download is logged.
 	dl, err := a.docs.Files.OpenSharedVersion(audit.Detach(ctx), sv)
 	if err != nil {
 		return nil, shareFileErr(err)

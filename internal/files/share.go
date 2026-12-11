@@ -32,11 +32,12 @@ func (s *Service) CheckShareable(ctx context.Context, p domain.Principal, id dom
 	return view(f, nil), nil
 }
 
-// SharedVersion is the version a share link serves, checked and logged by
-// CheckShared and opened by OpenSharedVersion.
+// SharedVersion is the version a share link serves, checked by CheckShared and
+// opened, then logged, by OpenSharedVersion.
 type SharedVersion struct {
-	name string
-	v    domain.FileVersion
+	f fileRow
+	p domain.Principal
+	v domain.FileVersion
 }
 
 // OpenShared opens the current version of file id for a share link made by p: it is
@@ -50,37 +51,39 @@ func (s *Service) OpenShared(ctx context.Context, p domain.Principal, id domain.
 	return s.OpenSharedVersion(ctx, sv)
 }
 
-// CheckShared picks the current version of file id for a share link made by p and
-// logs its download, opening nothing. It checks the file again as p, so a file walled,
-// trashed or quarantined since the link was made is refused. The download goes to the
-// audit log and the case timeline as p's, with no trace of the link's address. When
-// fits is set and refuses the version's size, the answer is ErrShareTooLarge and
-// nothing is logged. It runs inside the caller's transaction when ctx has one.
+// CheckShared picks the current version of file id for a share link made by p,
+// opening and logging nothing. It checks the file again as p, so a file walled,
+// trashed or quarantined since the link was made is refused. When fits is set and
+// refuses the version's size, the answer is ErrShareTooLarge. It runs inside the
+// caller's transaction when ctx has one.
 func (s *Service) CheckShared(ctx context.Context, p domain.Principal, id domain.ID, fits func(size int64) bool) (SharedVersion, error) {
 	f, v, err := s.shareable(ctx, p, id)
 	if err != nil {
 		return SharedVersion{}, err
 	}
-	// The limit is checked against the version that is served, before its
-	// download is logged.
+	// The limit is checked against the version that is served.
 	if fits != nil && !fits(v.SizeBytes) {
 		return SharedVersion{}, ErrShareTooLarge
 	}
-	if err := s.logDownload(ctx, p, f, fmt.Sprintf("v%d by share link", v.Number)); err != nil {
-		return SharedVersion{}, err
-	}
-	return SharedVersion{name: f.Name, v: v}, nil
+	return SharedVersion{f: f, p: p, v: v}, nil
 }
 
 // OpenSharedVersion opens the exact version CheckShared picked, checking its SHA-256
-// as it streams. A missing or changed object fails and raises a storage alert. Call it
-// after the caller's transaction has ended: on a remote backend the read can wait.
+// as it streams, and only then logs the download, in its own short transaction, to
+// the audit log and the case timeline as the link maker's, with no trace of the
+// link's address. A missing or changed object fails, raises a storage alert, and
+// logs no download. Call it after the caller's transaction has ended: on a remote
+// backend the read can wait.
 func (s *Service) OpenSharedVersion(ctx context.Context, sv SharedVersion) (*Download, error) {
 	body, err := s.open(ctx, versionObject(sv.v))
 	if err != nil {
 		return nil, err
 	}
-	return &Download{Name: sv.name, MediaType: sv.v.MediaType, Size: sv.v.SizeBytes, SHA256: sv.v.SHA256, Body: body}, nil
+	if err := s.logDownload(ctx, sv.p, sv.f, fmt.Sprintf("v%d by share link", sv.v.Number)); err != nil {
+		_ = body.Close()
+		return nil, err
+	}
+	return &Download{Name: sv.f.Name, MediaType: sv.v.MediaType, Size: sv.v.SizeBytes, SHA256: sv.v.SHA256, Body: body}, nil
 }
 
 // StatShared reports the current version's name, media type, size and SHA-256 for a

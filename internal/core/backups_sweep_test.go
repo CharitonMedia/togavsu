@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -84,11 +83,82 @@ func TestBackupChunkReplacesUncommittedTail(t *testing.T) {
 	if err := os.WriteFile(part, []byte("abcunfinished"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeChunk(part, uploadChunk{Start: 3, End: 5}, strings.NewReader("def")); err != nil {
+	if err := writeChunk(part, uploadChunk{Start: 3, End: 5}, stagedBody(t, filepath.Dir(part), "def")); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(part); err != nil || string(data) != "abcdef" {
 		t.Fatalf("resumed part: %q, %v", data, err)
+	}
+	// A part that starts at byte 0 replaces what is there by a rename: the
+	// staged file becomes the part, so no second copy is made.
+	in := stagedBody(t, filepath.Dir(part), "xyz")
+	staged, err := in.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeChunk(part, uploadChunk{Start: 0, End: 2}, in); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Stat(part)
+	if err != nil || !os.SameFile(staged, got) {
+		t.Fatalf("a part from byte 0 was copied, not renamed: %v", err)
+	}
+	if _, err := os.Stat(in.Name()); !os.IsNotExist(err) {
+		t.Fatalf("the staged body stayed beside its part: %v", err)
+	}
+	if data, err := os.ReadFile(part); err != nil || string(data) != "xyz" {
+		t.Fatalf("part from byte 0: %q, %v", data, err)
+	}
+}
+
+// stagedBody writes text to a staged request body in dir and opens it, as an
+// upload request stages its body before its transaction.
+func stagedBody(t *testing.T, dir, text string) *os.File {
+	t.Helper()
+	f, err := os.CreateTemp(dir, incomingPrefix+"*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// A body a stopped core left staged goes on the sweep once it is old. One its
+// request still holds, or one that is new, stays.
+func TestSweepRemovesStaleStagedBodies(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	cutoff := old.Add(time.Hour)
+	stale, held, fresh := stagedBody(t, dir, "a"), stagedBody(t, dir, "b"), stagedBody(t, dir, "c")
+	for _, f := range []*os.File{stale, held} {
+		if err := os.Chtimes(f.Name(), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	sweepIncoming(dir, cutoff)
+	if _, err := os.Stat(stale.Name()); !os.IsNotExist(err) {
+		t.Fatalf("a stale staged body stayed: %v", err)
+	}
+	for _, f := range []*os.File{held, fresh} {
+		if _, err := os.Stat(f.Name()); err != nil {
+			t.Fatalf("the sweep removed a staged body in use or new: %v", err)
+		}
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sweepIncoming(dir, cutoff)
+	if _, err := os.Stat(held.Name()); !os.IsNotExist(err) {
+		t.Fatalf("a staged body stayed after its request let go: %v", err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,7 +31,9 @@ var legacyCopyLocks sync.Map
 // checkedCopy is a kept copy whose SHA-256 matched the supervisor's record. A
 // copy is hashed again before it is used whenever its size or time changed, the
 // core restarted, or the range starts at byte 0, so a copy damaged on disk is
-// never served from its start.
+// never served from its start. The time is the one the copy had when it was
+// hashed. Serving a range never changes it: last use goes in a marker file
+// beside the copy, so a change made after the check still shows as a new time.
 type checkedCopy struct {
 	size int64
 	mod  time.Time
@@ -72,10 +75,32 @@ func noteCheckedCopy(path, sum string) {
 	}
 }
 
-// dropKeptCopy removes a copy and forgets that it was checked.
+// usedMarkerSuffix names the empty file beside a kept copy whose time records
+// when a range was last served from the copy.
+const usedMarkerSuffix = ".used"
+
+// markCopyUsed records that a range was served from the copy at path. Only the
+// marker's time changes; the copy's own time stays the one that was checked.
+func markCopyUsed(path string) {
+	// Saving the marker again gives it the current time.
+	_ = saveUploadFile(path+usedMarkerSuffix, nil)
+}
+
+// copyLastUsed is the later of the copy's own time, set when it was saved, and
+// its marker's time, set each time a range is served from it.
+func copyLastUsed(path string, st os.FileInfo) time.Time {
+	last := st.ModTime()
+	if used, err := os.Stat(path + usedMarkerSuffix); err == nil && used.ModTime().After(last) {
+		last = used.ModTime()
+	}
+	return last
+}
+
+// dropKeptCopy removes a copy and its marker and forgets that it was checked.
 func dropKeptCopy(path string) {
 	legacyCopyChecked.Delete(path)
 	_ = os.Remove(path)
+	_ = os.Remove(path + usedMarkerSuffix)
 }
 
 func (b *backups) legacyCopyDir() string { return filepath.Join(b.uploads, "downloads") }
@@ -182,12 +207,7 @@ func (b *backups) serveCopyRange(w http.ResponseWriter, r *http.Request, p domai
 		fail(w, err)
 		return
 	}
-	now := time.Now()
-	v, checked := legacyCopyChecked.Load(path)
-	if os.Chtimes(path, now, now) == nil && checked {
-		// Marking the copy as used isn't a change to its bytes.
-		noteCheckedCopy(path, v.(checkedCopy).sum)
-	}
+	markCopyUsed(path)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+id+`.tgbk"`)
 	w.Header().Set("Accept-Ranges", "bytes")
@@ -204,7 +224,7 @@ func (b *backups) serveCopyRange(w http.ResponseWriter, r *http.Request, p domai
 }
 
 // sweepLegacyCopies removes copies unused for as long as an unfinished upload
-// may wait.
+// may wait, going by each copy's marker when a range was served from it.
 func (b *backups) sweepLegacyCopies(ctx context.Context) {
 	hours, err := b.app.intSetting(ctx, "backups.unfinished_upload_hours")
 	if err != nil {
@@ -217,7 +237,18 @@ func (b *backups) sweepLegacyCopies(ctx context.Context) {
 	cutoff := time.Now().Add(-keep)
 	names, _ := filepath.Glob(filepath.Join(b.legacyCopyDir(), "*"))
 	for _, name := range names {
-		if st, err := os.Stat(name); err == nil && st.ModTime().Before(cutoff) {
+		st, err := os.Stat(name)
+		if err != nil {
+			continue
+		}
+		if copyPath, marker := strings.CutSuffix(name, usedMarkerSuffix); marker {
+			// A marker goes with its copy; one left without a copy goes once it is old.
+			if _, err := os.Stat(copyPath); os.IsNotExist(err) && st.ModTime().Before(cutoff) {
+				_ = os.Remove(name)
+			}
+			continue
+		}
+		if copyLastUsed(name, st).Before(cutoff) {
 			dropKeptCopy(name)
 		}
 	}

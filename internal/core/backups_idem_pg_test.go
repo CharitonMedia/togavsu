@@ -1,9 +1,12 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -113,5 +116,64 @@ func TestBackupUploadKeyedIntentDecidedUnderTheLock(t *testing.T) {
 	}
 	if count("requested") != 2 || count("uploaded") != 2 || !paired() {
 		t.Fatalf("after expiry: intents %d, outcomes %d, paired %v", count("requested"), count("uploaded"), paired())
+	}
+}
+
+// A whole upload with an Idempotency-Key is staged once in the uploads folder
+// and published by renaming that file, so a restore upload never needs room for
+// two archives. A keyed retry replays the answer and leaves no staged body.
+func TestBackupUploadKeyedWholeKeepsOneCopy(t *testing.T) {
+	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
+	supSrv := httptest.NewServer(sup.handler(t))
+	defer supSrv.Close()
+	app, _, _, bot := backupBot(t, supSrv.URL)
+	var staged []string
+	uploadStaged = func(path string) {
+		staged = append(staged, path)
+	}
+	t.Cleanup(func() { uploadStaged = nil })
+	var inode os.FileInfo
+	uploadIdemLocked = func(context.Context) {
+		if inode != nil || len(staged) == 0 {
+			return
+		}
+		st, err := os.Stat(staged[len(staged)-1])
+		if err != nil {
+			t.Errorf("staged body: %v", err)
+			return
+		}
+		inode = st
+	}
+	t.Cleanup(func() { uploadIdemLocked = nil })
+	body := []byte("a whole archive sent in one request")
+	send := func() testkit.Resp {
+		return bot.kit().Raw("POST", "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000dd", body,
+			"Content-Type", "application/octet-stream", "Idempotency-Key", "whole-one-copy")
+	}
+	first := send()
+	if first.Code != http.StatusCreated || first.JSON["complete"] != true {
+		t.Fatalf("keyed whole upload: %d %s", first.Code, first.Body)
+	}
+	token := str(t, first.JSON, "upload_token")
+	published, err := os.Stat(filepath.Join(app.backups.uploads, token+uploadedArchiveSuffix))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inode == nil || !os.SameFile(inode, published) {
+		t.Fatal("the published archive is a second copy of the staged body, not the staged file itself")
+	}
+	if data, err := os.ReadFile(filepath.Join(app.backups.uploads, token+uploadedArchiveSuffix)); err != nil || !bytes.Equal(data, body) {
+		t.Fatalf("published archive: %q, %v", data, err)
+	}
+	again := send()
+	if again.Code != http.StatusCreated || str(t, again.JSON, "upload_token") != token {
+		t.Fatalf("keyed retry: %d %s", again.Code, again.Body)
+	}
+	if left, _ := filepath.Glob(filepath.Join(app.backups.uploads, incomingPrefix+"*")); len(left) > 0 || len(staged) != 2 {
+		t.Fatalf("staged bodies left %v after %d requests", left, len(staged))
+	}
+	archives, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*.tgbk"))
+	if len(archives) != 1 {
+		t.Fatalf("uploads folder holds %v, want one archive", archives)
 	}
 }

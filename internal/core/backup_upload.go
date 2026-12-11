@@ -34,6 +34,13 @@ const (
 	publishingArchiveSuffix = ".publishing.tgbk"
 )
 
+// incomingPrefix names a request body staged in the uploads folder before its
+// transaction.
+const incomingPrefix = ".incoming-"
+
+// uploadStaged, when a test sets it, gets the path of each staged body.
+var uploadStaged func(path string)
+
 var uploadToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var contentRange = regexp.MustCompile(`^bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19})$`)
 
@@ -144,16 +151,26 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Hash the body without holding a transaction or keeping a large chunk in
-	// memory. The unlinked file is reclaimed even if a core exits during a write.
-	in, err := os.CreateTemp(b.uploads, ".incoming-*")
+	// memory. The body is staged in the uploads folder, so a part that starts
+	// at byte 0, such as a whole upload, becomes the upload's part by a rename
+	// and is never copied a second time. The file lock tells cleanup the
+	// staged body is still in use; cleanup removes one a stopped core left.
+	in, err := os.CreateTemp(b.uploads, incomingPrefix+"*")
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	defer in.Close()
-	if err := os.Remove(in.Name()); err != nil {
+	defer func() {
+		_ = in.Close()
+		// Gone already when the body became the upload's part.
+		_ = os.Remove(in.Name())
+	}()
+	if err := syscall.Flock(int(in.Fd()), syscall.LOCK_EX); err != nil {
 		writeErr(w, err)
 		return
+	}
+	if uploadStaged != nil {
+		uploadStaged(in.Name())
 	}
 	h := sha256.New()
 	n, readErr := io.Copy(io.MultiWriter(in, h), http.MaxBytesReader(w, r.Body, limit))
@@ -514,7 +531,7 @@ func (b *backups) tryUploadLock(ctx context.Context, token string) (bool, error)
 	return locked, err
 }
 
-func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c uploadChunk, in io.Reader) (reply backupUploadReply, status int, err error) {
+func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c uploadChunk, in *os.File) (reply backupUploadReply, status int, err error) {
 	first := c.Token == ""
 	status = http.StatusOK
 	if first {
@@ -716,7 +733,20 @@ func uploadOffsetConflict(offset int64) error {
 	return domain.Conflict(fmt.Sprintf("the upload has %d bytes; send the chunk that starts at byte %d", offset, offset))
 }
 
-func writeChunk(part string, c uploadChunk, in io.Reader) error {
+// writeChunk puts a staged part into the upload. A part that starts at byte 0
+// is the whole of the upload so far, so the staged file is renamed into place,
+// replacing any bytes an earlier append left, and is never copied. A later
+// part is appended at its start.
+func writeChunk(part string, c uploadChunk, in *os.File) error {
+	if c.Start == int64(len("")) {
+		if err := in.Sync(); err != nil {
+			return err
+		}
+		if err := os.Rename(in.Name(), part); err != nil {
+			return err
+		}
+		return syncUploadDir(filepath.Dir(part))
+	}
 	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
 		return err
@@ -925,6 +955,7 @@ func (b *backups) sweepChunks(ctx context.Context) {
 }
 
 func (b *backups) sweepIdleChunks(ctx context.Context, cutoff time.Time) {
+	sweepIncoming(b.uploads, cutoff)
 	metas, _ := filepath.Glob(filepath.Join(b.uploads, "*.part.json"))
 	for _, state := range metas {
 		token := strings.TrimSuffix(filepath.Base(state), ".part.json")
@@ -1015,4 +1046,22 @@ func (b *backups) sweepIdleUpload(ctx context.Context, state string, cutoff time
 	_ = os.Remove(base + ".part")
 	_ = os.Remove(state + ".tmp")
 	return false, os.Remove(state)
+}
+
+// sweepIncoming removes request bodies a stopped core left staged in the
+// uploads folder. A body whose request still holds its file lock stays, even
+// past the cutoff.
+func sweepIncoming(dir string, cutoff time.Time) {
+	names, _ := filepath.Glob(filepath.Join(dir, incomingPrefix+"*"))
+	for _, name := range names {
+		if info, err := os.Stat(name); err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		release, busy, err := lockIdlePart(name)
+		if err != nil || busy {
+			continue
+		}
+		_ = os.Remove(name)
+		release()
+	}
 }

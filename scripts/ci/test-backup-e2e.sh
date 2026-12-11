@@ -7,10 +7,12 @@
 # supervisor) and an S3-compatible destination (rclone serve s3 on the Compose network;
 # MinIO images are not pullable from this runner). A backup through /api/v1/backups is
 # downloaded to "the admin's computer" (a temp dir) and compared byte for byte with the
-# copies on both destinations. Then the database is dropped and the core volume wiped,
-# first-run is done again with the same backup passphrase, the downloaded archive is
-# uploaded and restored through /api/v1/restores, and the core row counts and the
-# SHA-256 of every file version and rendition must match what was there before.
+# copies on both destinations, and a bot downloads it again in parts over /mcp. Then the
+# database is dropped and the core volume wiped, first-run is done again with the same
+# backup passphrase, the REST download is uploaded whole over REST, the /mcp download is
+# uploaded in parts over /mcp and restored from that upload through /mcp, and the core
+# row counts and the SHA-256 of every file version and rendition must match what was
+# there before.
 #
 # Host ports: caddy on 28080/28443 only (an override resets 80/443). Nothing binds
 # 5432-5440. The project is "bk-e2e-<pid>" and is removed with its volumes at the end.
