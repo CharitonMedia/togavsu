@@ -112,6 +112,9 @@ type Trust interface {
 	Reverse(ctx context.Context, p domain.Principal, entryID domain.ID, reason string) (TrustPosted, error)
 	// Reversal returns the entry that reverses entryID on the matter, or zero when none does.
 	Reversal(ctx context.Context, matterID, entryID domain.ID) (domain.ID, error)
+	// Lock takes trust's write lock in the transaction ctx carries, until it ends: the lock
+	// every trust refund and reversal takes before it posts.
+	Lock(ctx context.Context) error
 	RequestReplenishment(ctx context.Context, p domain.Principal, in ReplenishmentInput) (TrustPosted, error)
 	Replenishment(ctx context.Context, p domain.Principal, id domain.ID) (TrustReplenishment, error)
 	SatisfyReplenishment(ctx context.Context, p domain.Principal, id domain.ID) (TrustPosted, error)

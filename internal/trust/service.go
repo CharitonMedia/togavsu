@@ -221,6 +221,18 @@ func (s *Service) lock(ctx context.Context) error {
 	return rows.Close()
 }
 
+// Lock takes trust's write lock (lock) in the transaction ctx carries and holds it until
+// that transaction ends, so the caller reads what every earlier trust write committed and
+// no refund, reversal or other entry commits in between. Billing takes it before it sizes
+// an autopay application from the deposit's remaining amount. Outside a transaction it
+// locks nothing and answers an error.
+func (s *Service) Lock(ctx context.Context) error {
+	if audit.Tx(ctx, s.db) == nil {
+		return errors.New("trust: Lock needs the caller's transaction")
+	}
+	return s.lock(ctx)
+}
+
 func (s *Service) record(ctx context.Context, who domain.Principal, entity string, id domain.ID, field, old, nv, reason string) error {
 	_, err := s.audit.Record(ctx, who, audit.Change{Entity: entity, EntityID: id, Field: field, Old: old, New: nv, Reason: reason})
 	return err

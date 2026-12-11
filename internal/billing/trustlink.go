@@ -139,6 +139,9 @@ func (l *TrustLink) SatisfyReplenishment(ctx context.Context, p domain.Principal
 	return TrustPosted{EntryID: r.ID, Result: r, Pending: joined, Effects: ev}, nil
 }
 
+// Lock takes trust's write lock in billing's transaction.
+func (l *TrustLink) Lock(ctx context.Context) error { return l.Svc.Lock(ctx) }
+
 // Reversal finds the ledger entry that reverses entry on the matter, reading the matter's
 // ledger as the system.
 func (l *TrustLink) Reversal(ctx context.Context, matter, entry domain.ID) (domain.ID, error) {
