@@ -168,7 +168,7 @@ func TestInvoicePDFPrintsJapaneseKanjiOutsideSC(t *testing.T) {
 	}
 }
 
-// An invoice that only uses Latin-1 embeds no font and prints exactly as before.
+// An invoice that only uses Latin-1 embeds no font: its text prints in the standard Helvetica.
 func TestInvoicePDFLatin1EmbedsNoFont(t *testing.T) {
 	f := newFx(t)
 	m, _ := f.matter("Quill estate", "hourly", 0, 0)
