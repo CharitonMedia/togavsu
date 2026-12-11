@@ -16,7 +16,7 @@ Reading for a staff member. When texting acts for a signed-in staff member (a de
 
 What payments:read doesn't open. Matter payability (GET /api/v1/matters/{matter_id}/payability) needs matters:read, and the consultation fee list (GET /api/v1/payments/consult-fees) needs settings:read, so texting reads neither with payments:read alone. An intake operating receipt (GET /api/v1/operating/payments/{payment_id}) answers only the module that started the intake, so texting can't read another module's receipt even for a staff member.
 
-Without a staff member. A module's own token with payments:read can already read the Hosted Fields setup, consultation fee amounts included, with no viewer. That is true today, before and after PR 207, and holds no card, bank or secret key. Patrick approved this on Dec 11 (record below).
+Without a staff member. A module's own token with payments:read can already read the Hosted Fields setup, consultation fee amounts included, with no viewer. That is true today, before and after PR 207, and holds no card, bank or secret key. Patrick approved this access as it stands on Dec 11 (record below). Patrick approved this on Dec 11 (record below).
 
 Consent, opt-out and quiet hours apply to these notices as to every automated text (8.6 and 8.7), and the plan emails go out whether or not texting is installed.
 
@@ -30,3 +30,5 @@ Consent, opt-out and quiet hours apply to these notices as to every automated te
 - Dec 11, 2026, 1:18 PM UTC, Patrick: "A allow it."
 - Dec 11, 2026, 1:50 PM UTC, the question put to Patrick: the same permission, when a staff member uses texting, also lets texting read every payment record that person can see: payments, refunds and the reasons for them, and payment exports, never more than that person. (a) Allow all of it under the same rule, or (b) build a narrower permission just for texting, a bigger core change that holds texting up.
 - Dec 11, 2026, 2:12 PM UTC, Patrick: "texting- 1 a"
+- Dec 11, 2026, 2:42 PM UTC, the question put to Patrick: texting can already read two things with no staff member signed in, the LawPay payment-form settings and the consultation fee amount, which his earlier yes didn't cover. (a) Approve that access as it stands, as neither one is client data, or (b) record it as how texting works today and leave it unapproved for now.
+- Dec 11, 2026, 2:43 PM UTC, Patrick: "1.  a"
