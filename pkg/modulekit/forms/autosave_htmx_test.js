@@ -304,7 +304,7 @@ async function checkScriptOrder(inlineQueueFirst) {
     .filter(([key]) => key.startsWith("togavsu-forms:entry:"))
     .map(([, value]) => JSON.parse(value))
     .filter((entry) => entry.body);
-  assert.deepEqual(drafts.map(({ body }) => body), ["name=first&masked=__clear__", "name=last"]);
+  assert.deepEqual(drafts.map(({ body }) => body), ["name=first", "name=first&masked=__clear__", "name=last"]);
   const credentials = ["Authorization", "Cookie", "Proxy-Authorization", "X-Module-Session",
     "X-Togavsu-Public-Step", "X-Togavsu-Context-Token"];
   for (const { headers } of drafts) {
@@ -519,8 +519,8 @@ async function checkScriptOrder(inlineQueueFirst) {
   await request;
   if (inlineQueueFirst) {
     assert.deepEqual(errors, [304, 304, 503]);
-    assert.ok(Array.from(values.values(), (value) => JSON.parse(value)).every(({ body }) => body !== "name=unsaved"),
-      "the 503 arrived when the draft could only live in memory");
+    assert.ok(Array.from(values.values(), JSON.parse).some(({ body, prepared }) =>
+      body === "name=unsaved" && prepared === 2), "the pending body survives a storage failure during the POST");
     rejectStorage = false;
   }
   assert.equal(opened.length, requestsBefore, "HX-Location cannot send another XHR");

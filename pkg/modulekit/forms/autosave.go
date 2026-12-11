@@ -50,12 +50,15 @@ const OfflineQueueJS = `(function(){
   var UNCONFIRMED = 504;
   // Sandboxed pages without storage keep drafts in this tab.
   var mem = new Map();
+  var sharedHolds = new Set();
   var markers = new Set();
   var storageFailures = new Map();
   var pendingPositions = [];
   var originals = new Map();
+  var navigationContexts = new Map();
   var admissions = 0;
   var navigation;
+  var unconfirmedIDs = new Set();
   // Later edits from this tab can only be published after this set's head.
   var unpublished = new Set();
   var liveOnly;
@@ -127,6 +130,7 @@ const OfflineQueueJS = `(function(){
     return Number(draftId(id).split(".")[0]) || 0;
   }
   function load(){
+    removeRecoveredHolds();
     var entries = new Map(mem);
     var keys = entryKeys();
     var present = new Set(keys);
@@ -134,17 +138,17 @@ const OfflineQueueJS = `(function(){
       if (key.startsWith(DONE_PREFIX)) {
         var id = key.slice(DONE_PREFIX.length);
         var entryKey = ENTRY_PREFIX + id;
+        var status = Number(localStorage.getItem(key));
+        var held = status >= 300 && present.has(entryKey) ? readEntry(entryKey) : null;
+        // Apply the terminal result even if the storage cleanup cannot write.
+        if (held?.id === id) {
+          held.heldStatus = status;
+          delete held.waiting;
+          if (!entries.has(id)) entries.set(id, held);
+        }
         try {
-          var status = Number(localStorage.getItem(key));
-          if (status >= 300 && present.has(entryKey)) {
-            var held = readEntry(entryKey);
-            if (held?.id === id) {
-              held.heldStatus = status;
-              delete held.waiting;
-              if (!entries.has(id)) entries.set(id, held);
-              localStorage.setItem(entryKey, JSON.stringify(held));
-            }
-          } else if (present.has(entryKey)) removeShared(entryKey);
+          if (held?.id === id) localStorage.setItem(entryKey, JSON.stringify(held));
+          else if (present.has(entryKey)) removeShared(entryKey);
           localStorage.removeItem(key);
         } catch (e) { /* Leave the completion visible until cleanup works. */ }
       }
@@ -164,10 +168,13 @@ const OfflineQueueJS = `(function(){
         entries.set(id, item);
       }
     }
-    if (originals.size) {
+    if (originals.size || navigationContexts.size) {
       var ids = new Set(Array.from(entries.keys(), draftId));
       for (var id of originals.keys()) {
         if (!ids.has(id)) originals.delete(id);
+      }
+      for (var id of navigationContexts.keys()) {
+        if (!ids.has(id)) navigationContexts.delete(id);
       }
     }
     return Array.from(entries.values()).sort(function(a,b){
@@ -197,6 +204,15 @@ const OfflineQueueJS = `(function(){
     try { localStorage.removeItem(key); }
     catch (e) { localStorage.setItem(key, "null"); }
   }
+  function removeRecoveredHolds(){
+    for (var id of sharedHolds) {
+      var stored = localStorage.getItem(ENTRY_PREFIX + id);
+      if (stored === null || stored === "null") {
+        mem.delete(id);
+        sharedHolds.delete(id);
+      }
+    }
+  }
   function finishEntry(){
     if (!finished) return;
     var item = finished.item;
@@ -217,6 +233,7 @@ const OfflineQueueJS = `(function(){
         if (prior && (typeof prior.body === "string" || holdsForm(held))) {
           // Keep the stored body recoverable even if it cannot be overwritten.
           localStorage.setItem(DONE_PREFIX + item.id, String(status));
+          if (holdsForm(held)) sharedHolds.add(item.id);
         } else removeShared(key);
       }
       catch (e) {
@@ -230,18 +247,26 @@ const OfflineQueueJS = `(function(){
     if (status && !stored) mem.set(item.id, held);
     else mem.delete(item.id);
     clearStorageFailure(item);
-    navigation = navigation || finished.navigation;
+    var context = navigationContexts.get(draftId(item.id));
+    navigationContexts.delete(draftId(item.id));
+    if (finished.navigation && context?.() && !navigation?.current()) {
+      navigation = {headers:finished.navigation, current:context};
+    }
     var notify = finished.notify;
     var release = finished.release;
     finished = null;
     release();
-    if (held && holdsForm(held)) showUnconfirmedSave();
+    if (held && holdsForm(held)) {
+      unconfirmedIDs.add(held.id);
+      showUnconfirmedSave();
+    }
     if (status && notify) Promise.resolve().then(function(){ notifyFailure(form, status); });
   }
   async function placePending(){
     if (shared) discardLegacy();
     finishEntry();
     if (shared && navigation) {
+      removeRecoveredHolds();
       for (var held of mem.values()) {
         if (!held.heldStatus) continue;
         var key = ENTRY_PREFIX + held.id;
@@ -250,6 +275,7 @@ const OfflineQueueJS = `(function(){
           localStorage.setItem(key, JSON.stringify(held));
           localStorage.removeItem(doneKey);
           mem.delete(held.id);
+          sharedHolds.delete(held.id);
         } catch (e) { /* Keep the held draft in this tab. */ }
       }
     }
@@ -260,7 +286,7 @@ const OfflineQueueJS = `(function(){
     }
     while (pendingPositions.length) {
       var pending = pendingPositions[0];
-      try { position(pending.entry); }
+      try { position(pending.entry, pending.context); }
       catch (e) {
         showStorageFailure(pending.entry, pending.form);
         return;
@@ -273,22 +299,23 @@ const OfflineQueueJS = `(function(){
   async function readQueue(){
     try {
       await placePending();
-      if (!pendingPositions.length) return load().filter(function(item){
-        if (!holdsForm(item)) return !item.heldStatus;
-        showUnconfirmedSave();
-        return true;
-      });
+      if (!pendingPositions.length) {
+        var items = load();
+        updateUnconfirmedSaves(items);
+        return items.filter(function(item){ return !item.heldStatus || holdsForm(item); });
+      }
     } catch (e) { /* A read failure must not let a later draft pass. */ }
     if (navigator.onLine) wakeAfter(1000);
     return null;
   }
-  function position(entry){
+  function position(entry, context){
     var tail = lastAt;
     for (var key of entryKeys()) {
       if (key.startsWith(ENTRY_PREFIX)) tail = Math.max(tail, order(key.slice(ENTRY_PREFIX.length)));
     }
     entry.at = lastAt = Math.max(entry.at, tail + 1);
     entry.id = lastAt + "." + entry.id;
+    navigationContexts.set(draftId(entry.id), context);
   }
   function openLockDB(name){
     if (!shared || !window.indexedDB) return Promise.resolve(null);
@@ -373,7 +400,7 @@ const OfflineQueueJS = `(function(){
           if (navigation && !admissions && !pendingPositions.length && !mem.size) {
             var next = navigation;
             navigation = null;
-            applyNavigation(next);
+            if (next.current()) applyNavigation(next.headers);
           }
           return result;
         });
@@ -632,10 +659,11 @@ const OfflineQueueJS = `(function(){
   }
   function enqueue(url, body, headers, formId, credentials, response){
     var entry = makeEntry(url, body, headers, formId, undefined, credentials, response);
-    return admit(function(){ return queueEntry(entry); });
+    var context = navigationContext(entry);
+    return admit(function(){ return queueEntry(entry, context); });
   }
-  function queueEntry(entry, form, original){
-    pendingPositions.push({entry:entry, form:form, original:original});
+  function queueEntry(entry, context, form, original){
+    pendingPositions.push({entry:entry, context:context, form:form, original:original});
     return placePending();
   }
   function isCredentialHeader(name, credentials){
@@ -707,6 +735,18 @@ const OfflineQueueJS = `(function(){
     var redirect = getHeader("HX-Redirect");
     var refresh = getHeader("HX-Refresh") === "true";
     return path !== null || redirect !== null || refresh ? {path:path, redirect:redirect, refresh:refresh} : null;
+  }
+  function navigationContext(entry, form, target){
+    var page = window.location?.href || document.baseURI;
+    var body = document.body;
+    var params = isWholeForm(entry) ? new URLSearchParams(entry.body) : null;
+    form = form || findForm(entry, params);
+    var identified = form && sameForm(entry, params, form);
+    return function(){
+      return page === (window.location?.href || document.baseURI) && body === document.body &&
+        target?.isConnected !== false && (!form || (form.isConnected !== false &&
+          saveURL(form.getAttribute("hx-post")) === entry.url && (!identified || sameForm(entry, params, form))));
+    };
   }
   function applyNavigation(next){
     var htmx = window.htmx;
@@ -882,7 +922,6 @@ const OfflineQueueJS = `(function(){
       if (!Object.keys(hdrs).some(function(name){ return name.toLowerCase() === "content-type"; })) {
         hdrs["Content-Type"] = "application/x-www-form-urlencoded";
       }
-      hdrs["X-Togavsu-Forms-Offline"] = "1";
       var form = matchForm();
       var csrf = form ? replayToken(form) : "";
       var body = item.body;
@@ -901,6 +940,10 @@ const OfflineQueueJS = `(function(){
         if (header(fresh, name.toLowerCase())) delete hdrs[name];
       }
       Object.assign(hdrs, fresh);
+      for (var name of Object.keys(hdrs)) {
+        if (/^x-togavsu-forms-offline(-uri-autoencoded)?$/i.test(name)) delete hdrs[name];
+      }
+      hdrs["X-Togavsu-Forms-Offline"] = "1";
       var protocol = usesReceipts(item);
       if (protocol) Object.assign(hdrs, draftHeaders(item, DRAFT_HEADER));
       try { new Headers(hdrs); }
@@ -983,8 +1026,13 @@ const OfflineQueueJS = `(function(){
     var notice = document.createElement("p");
     notice.setAttribute("data-autosave-unconfirmed", "");
     notice.setAttribute("role", "alert");
-    notice.textContent = "A save could not be confirmed. Later changes to that form are waiting.";
+    notice.textContent = "A save could not be confirmed. Later changes to that form are waiting. Check the saved copy before resuming.";
     target.appendChild(notice);
+  }
+  function updateUnconfirmedSaves(items){
+    unconfirmedIDs = new Set(items.filter(holdsForm).map(function(item){ return item.id; }));
+    if (unconfirmedIDs.size) showUnconfirmedSave();
+    else document.body?.querySelector("[data-autosave-unconfirmed]")?.remove();
   }
   function showStorageFailure(entry, form){
     if (storageFailures.has(entry)) return;
@@ -1073,7 +1121,7 @@ const OfflineQueueJS = `(function(){
       delete head.waiting;
       var params = isWholeForm(head) ? new URLSearchParams(head.body) : null;
       function matchForm(){
-        return original && sameForm(head, params, original.form) ? original.form : findForm(head, params);
+        return findForm(head, params);
       }
       var target = original?.form || matchForm();
       function beforeCheck(){
@@ -1107,19 +1155,30 @@ const OfflineQueueJS = `(function(){
         if (protocol && !validRevision(draftRevision(head))) return {status:409};
         // A tab that closes during the POST leaves the next tab an interrupted save.
         if (shared && !await withQueue(function(){
+          var key = ENTRY_PREFIX + head.id;
+          var stored;
           try {
-            var key = ENTRY_PREFIX + head.id;
-            var stored = readEntry(key);
-            if (stored && typeof stored.body === "string") {
-              localStorage.setItem(key, JSON.stringify(Object.assign({}, head, {prepared:POST_PENDING})));
-            } else if (!protocol && stored) {
-              localStorage.setItem(key, JSON.stringify({
-                id:head.id, at:head.at, url:head.url, formId:head.formId,
-                response:"", responseHint:formResponse(head), prepared:POST_PENDING, waiting:true
-              }));
+            stored = readEntry(key);
+          } catch (e) { return false; }
+          try {
+            localStorage.setItem(key, JSON.stringify(Object.assign({}, head, {prepared:POST_PENDING})));
+          } catch (e) {
+            // If storage can only hold a position, keep using the memory fallback.
+            if (typeof stored?.body === "string") return false;
+            if (!protocol && stored) {
+              try {
+                localStorage.setItem(key, JSON.stringify({
+                  id:head.id, at:head.at, url:head.url, formId:head.formId,
+                  response:"", responseHint:formResponse(head), prepared:POST_PENDING, waiting:true
+                }));
+              } catch (e) { return false; }
             }
             return true;
-          } catch (e) { return false; }
+          }
+          mem.delete(head.id);
+          unpublished.delete(head);
+          clearStorageFailure(head);
+          return true;
         })) return {status:0};
         var result = await (useXHR ? original.transmit(head, matchForm, beforeCheck) : post(head, matchForm, params, beforeCheck, original));
         if (!protocol && (result.unknown || result.cancelled)) return {status:result.status || UNCONFIRMED, uncertain:true};
@@ -1186,18 +1245,16 @@ const OfflineQueueJS = `(function(){
       if (request.signal.aborted) return;
       var q = await readQueue();
       if (q && !q.length && navigator.onLine) {
-        try { position(entry); }
+        try { position(entry, request.context); }
         catch (e) {
-          await queueEntry(entry, form);
+          await queueEntry(entry, request.context, form);
           reportQueued();
           return;
         }
-        // Publish the position while keeping the live body out of storage.
-        await reserve(entry);
-        if (shared && !markers.has(entry.id)) {
-          liveOnly = entry;
-          unpublished.add(entry);
-        }
+        // Keep the live request's place until its tab gets the send turn.
+        originals.set(draftId(entry.id), request);
+        await storeEntry(entry, form);
+        if (unpublished.has(entry)) liveOnly = entry;
         turn = scheduleReplay(async function(){
           try { await replay(new Set([draftId(entry.id)]), entry, request); }
           finally {
@@ -1211,7 +1268,7 @@ const OfflineQueueJS = `(function(){
         // Keep the request headers in memory for the first queued fetch.
         var original = navigator.onLine && (!q || retryState(q[0]).at <= Date.now() ||
           (q[0].verifyBeforeRetry && !sameResponse(q[0], entry)));
-        await queueEntry(entry, form, original ? request : null);
+        await queueEntry(entry, request.context, form, original ? request : null);
         reportQueued();
       }
     });
@@ -1222,6 +1279,20 @@ const OfflineQueueJS = `(function(){
     return withQueue(function(){
       return load().filter(function(item){ return !!item.heldStatus; });
     });
+  }
+  async function recoverDraft(id){
+    var recovered = await withQueue(function(){
+      var items = load();
+      var item = items.find(function(item){ return item.id === id && holdsForm(item); });
+      if (!item) return false;
+      if (shared) removeShared(ENTRY_PREFIX + id);
+      mem.delete(id);
+      sharedHolds.delete(id);
+      updateUnconfirmedSaves(items.filter(function(draft){ return draft.id !== id; }));
+      return true;
+    });
+    if (recovered && navigator.onLine) flush();
+    return recovered;
   }
   function supportsAutosave(elt){
     if (!isAutosave(elt)) return false;
@@ -1502,6 +1573,7 @@ const OfflineQueueJS = `(function(){
       }
       if (!activeRequests.has(request.elt)) activeRequests.set(request.elt, stopRequest);
       return deliver(entry, {transmit:transmit, onResult:onResult, onQueued:reportQueued, form:request.elt, headers:xhrHeaders.get(xhr),
+        context:navigationContext(entry, request.elt, detail.target),
         signal:cancel.signal, abort:stopRequest}, reportQueued).finally(function(){
         clearActiveRequest();
         if (queued) reportQueued();
@@ -1510,10 +1582,11 @@ const OfflineQueueJS = `(function(){
   });
   window.addEventListener("storage", function(e){
     if (finished || e.key === null || e.key === ENTRY_PREFIX + waitingFor ||
-        e.key === DONE_PREFIX + waitingFor || (markers.size && e.key.startsWith(ENTRY_PREFIX))) flush();
+        e.key === DONE_PREFIX + waitingFor || (e.key.startsWith(ENTRY_PREFIX) &&
+          (markers.size || unconfirmedIDs.has(e.key.slice(ENTRY_PREFIX.length))))) flush();
   });
   window.addEventListener("online", flush);
-  window.TogavsuFormsOffline = {enqueue:enqueue, flush:flush, heldDrafts:heldDrafts, key:KEY, csrfToken:csrfToken};
+  window.TogavsuFormsOffline = {enqueue:enqueue, flush:flush, heldDrafts:heldDrafts, recoverDraft:recoverDraft, key:KEY, csrfToken:csrfToken};
   function onLoad(){
     if (!navigator.onLine) return withQueue(readQueue);
     return flush();

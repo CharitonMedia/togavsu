@@ -90,6 +90,43 @@ func TestPGPublicProxyExpiredCSRFHasOpaqueCORS(t *testing.T) {
 	}
 }
 
+func TestPGModuleProxyBadGatewayHasOpaqueCORS(t *testing.T) {
+	e := newEnv(t)
+	const module = "matter-clock"
+	res := e.do("POST", "/api/v1/modules", e.build(func(f map[string][]byte) {
+		replace(f, modules.ManifestFile, "permissions:\n", "permissions:\n  - scope: public_pages:serve\n    reason: Public forms.\n")
+		replace(f, modules.ManifestFile, "tabs:\n", "public_pages:\n  - path: /autosave\ntabs:\n")
+	}), e.as("admin")...)
+	if res.code != http.StatusAccepted {
+		t.Fatalf("install: %d %s", res.code, res.body)
+	}
+	e.approveAll(module)
+	secret := e.rt.Last(module).Secrets["togavsu_webhook_secret"]
+	csrf, err := modules.IssueSignedPublicCSRF([]byte(secret), module, 0, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.rt.Stop(e.ctx, module); err != nil {
+		t.Fatal(err)
+	}
+	routes := e.h.Routes()
+	for _, path := range []string{"/p/" + module + "/autosave", "/m/" + module + "/autosave"} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("name=Avery"))
+			req.Header.Set("Origin", "null")
+			req.Header.Set(modules.PublicCSRFHeader, csrf)
+			w := httptest.NewRecorder()
+			routes.ServeHTTP(w, req)
+			if w.Code != http.StatusBadGateway || w.Header().Get("Access-Control-Allow-Origin") != "null" ||
+				w.Header().Get("Access-Control-Allow-Credentials") != "true" ||
+				!strings.Contains(w.Header().Get("Access-Control-Expose-Headers"), "X-Togavsu-Autosave") ||
+				w.Header().Get("Vary") != "Origin" {
+				t.Fatalf("status %d, headers %v, body %s", w.Code, w.Header(), w.Body.String())
+			}
+		})
+	}
+}
+
 func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 	e := newEnv(t)
 	routes := e.h.Routes()
@@ -176,6 +213,8 @@ func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 		}
 	}
 	request(http.MethodGet, installed, prepare, "second", token, http.StatusTooManyRequests)
+	request(http.MethodGet, installed, prepare, "first", token, http.StatusTooManyRequests)
+	request(http.MethodPost, installed, draft, "first", token, http.StatusTooManyRequests)
 	request(http.MethodGet, installed, check, "first", token, http.StatusTooManyRequests)
 	clientAddr = "192.0.2.10:1234"
 	const ordinaryPath = "/p/matter-clock/api/responses/example/save"

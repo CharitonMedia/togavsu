@@ -144,21 +144,34 @@ func TestFrameProxyAutosaveStatus(t *testing.T) {
 	}
 }
 
-func TestRemovedPublicRoutePreflightIsRateLimited(t *testing.T) {
-	routes := corsTestRoutes("http://unused.example.test")
-	for i := 0; i <= 60; i++ {
-		req := httptest.NewRequest(http.MethodOptions, "/p/forms/removed", nil)
-		req.Header.Set("Origin", "null")
-		req.Header.Set("Access-Control-Request-Method", "POST")
-		res := httptest.NewRecorder()
-		routes.ServeHTTP(res, req)
-		want := http.StatusNoContent
-		if i == 60 {
-			want = http.StatusTooManyRequests
-		}
-		if res.Code != want || res.Header().Get("Access-Control-Allow-Origin") != "null" {
-			t.Fatalf("preflight %d: status %d, want %d, headers %v", i+1, res.Code, want, res.Header())
-		}
+func TestPublicRateLimitPreflightExemption(t *testing.T) {
+	for _, tc := range []struct {
+		name, origin, method, headers string
+		want, limited                 int
+	}{
+		{"header preflight", "null", "POST", "x-csrf-token", http.StatusNoContent, http.StatusNoContent},
+		{"missing headers", "null", "POST", "", http.StatusNoContent, http.StatusTooManyRequests},
+		{"missing method", "null", "", "x-csrf-token", http.StatusNoContent, http.StatusTooManyRequests},
+		{"regular origin", "https://forms.example.test", "POST", "x-csrf-token", http.StatusNotFound, http.StatusTooManyRequests},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			routes := corsTestRoutes("http://unused.example.test")
+			for i := 0; i <= 60; i++ {
+				req := httptest.NewRequest(http.MethodOptions, "/p/forms/removed", nil)
+				req.Header.Set("Origin", tc.origin)
+				req.Header.Set("Access-Control-Request-Method", tc.method)
+				req.Header.Set("Access-Control-Request-Headers", tc.headers)
+				res := httptest.NewRecorder()
+				routes.ServeHTTP(res, req)
+				want := tc.want
+				if i == 60 {
+					want = tc.limited
+				}
+				if res.Code != want || (tc.origin == "null" && res.Header().Get("Access-Control-Allow-Origin") != "null") {
+					t.Fatalf("preflight %d: status %d, want %d, headers %v", i+1, res.Code, want, res.Header())
+				}
+			}
+		})
 	}
 }
 

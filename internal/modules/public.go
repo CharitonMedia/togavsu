@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"mime/multipart"
 	"net"
@@ -415,6 +416,11 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 			resp.Header.Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox")
 			applyOpaqueOriginCORS(resp.Header, r)
 			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			log.Printf("modules: public proxy to %s: %v", moduleID, err)
+			applyOpaqueOriginCORS(w.Header(), r)
+			w.WriteHeader(http.StatusBadGateway)
 		},
 	}
 	proxy.ServeHTTP(w, r)

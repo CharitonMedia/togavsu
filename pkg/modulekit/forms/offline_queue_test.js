@@ -140,10 +140,15 @@ function browser(opaque, storage = sharedStorage()) {
   const warnings = [];
   const forms = [];
   function storageNoticeTarget() {
-    let notice;
+    const notices = new Map();
     return {
-      querySelector: () => notice,
-      appendChild(child) { notice = child; notice.remove = () => { notice = null; }; },
+      querySelector(selector) {
+        return (selector ? notices.get(selector.slice(1, -1)) : notices.values().next().value) ?? null;
+      },
+      appendChild(child) {
+        notices.set(child.attribute, child);
+        child.remove = () => notices.delete(child.attribute);
+      },
     };
   }
   const window = {
@@ -159,7 +164,7 @@ function browser(opaque, storage = sharedStorage()) {
     addEventListener: on,
     querySelector: () => ({ value: "csrf" }),
     querySelectorAll: () => forms,
-    createElement: () => ({ setAttribute() {} }),
+    createElement: () => ({ setAttribute(name) { if (name.startsWith("data-")) this.attribute = name; } }),
   };
   const calls = [];
   const liveCalls = [];
@@ -200,11 +205,12 @@ function browser(opaque, storage = sharedStorage()) {
       const target = storageNoticeTarget();
       return Object.assign(new EventTarget(), {
         tagName: "FORM",
+        isConnected: true,
         getAttribute: (name) => name === "data-autosave-response" ?
           attrs[name] ?? attrs["data-response-id"] ?? controls["input[name=response_id]"]?.value ??
           fixtureResponse(attrs["data-autosave-id"]) : attrs[name] ?? null,
         querySelector(query) {
-          if (query === "[data-autosave-storage-error]") return target.querySelector();
+          if (query === "[data-autosave-storage-error]") return target.querySelector(query);
           return query in controls ? controls[query] : query === "input[name=csrf]" ? { value: "csrf" } : null;
         },
         appendChild: target.appendChild,
@@ -215,6 +221,10 @@ function browser(opaque, storage = sharedStorage()) {
       const elt = this.form(attrs, controls);
       forms.push(elt);
       return elt;
+    },
+    removeForm(form) {
+      forms.splice(forms.indexOf(form), 1);
+      form.isConnected = false;
     },
     configureRequest(attrs, parameters, controls, headers = {}, options = {}) {
       const elt = this.form(attrs, controls);
@@ -815,6 +825,64 @@ async function credentialRefreshChecksFormAfterPreparation() {
   assert.deepEqual(b.queue(), []);
 }
 
+async function queuedHTMXUsesOnlyACurrentUniqueForm() {
+  for (const duplicates of [false, true]) {
+    const b = browser(false);
+    const attrs = { "hx-post": "/save", "data-autosave-id": "response:screen" };
+    const old = b.showForm(attrs, { "input[name=csrf]": { value: "expired" } });
+    const started = deferred();
+    const finish = deferred();
+    b.fetch(async (_url, { body }) => {
+      if (body === "name=First") {
+        started.resolve();
+        await finish.promise;
+      }
+      return saved;
+    });
+    await b.api.enqueue("/save", "name=First", {}, "response:screen");
+    const replay = b.api.flush();
+    await started.promise;
+    const request = b.configureRequest(attrs, { name: "Second", csrf: "expired" }, {},
+      { "X-CSRF-Token": "expired" }, { elt: old });
+    await b.sendRequest(request);
+    b.removeForm(old);
+    const current = b.showForm(attrs, { "input[name=csrf]": { value: "current" } });
+    if (duplicates) b.showForm(attrs, { "input[name=csrf]": { value: "another" } });
+    const matched = [];
+    b.credentials((_url, _id, form) => { matched.push(form); });
+    const token = duplicates ? "expired" : "current";
+    const posts = [];
+    b.fetch(async (_url, { headers, body }) => {
+      posts.push([headers["X-CSRF-Token"], new URLSearchParams(body).get("csrf")]);
+      return saved;
+    });
+    finish.resolve();
+    await replay;
+    await b.api.flush();
+    assert.deepEqual(posts, [[token, token]]);
+    assert.deepEqual(matched, Array(2).fill(duplicates ? null : current));
+  }
+}
+
+async function credentialsCannotOverrideOfflineMarker() {
+  const b = browser(false);
+  b.credentials(() => ({
+    "X-Togavsu-Forms-Offline": "0",
+    "x-togavsu-forms-OFFLINE": "false",
+    "X-Togavsu-Forms-Offline-URI-AutoEncoded": "true",
+    "X-Module-Credential": "current",
+  }));
+  await b.api.enqueue("/save", "name=Draft", { "x-togavsu-forms-offline": "stored" }, "response:screen");
+  const posts = [];
+  b.fetch(async (_url, { headers }) => {
+    posts.push(Array.from(new Headers(headers)).filter(([name]) =>
+      name.startsWith("x-togavsu-forms-offline") || name === "x-module-credential"));
+    return saved;
+  });
+  await b.api.flush();
+  assert.deepEqual(posts, [[["x-module-credential", "current"], ["x-togavsu-forms-offline", "1"]]]);
+}
+
 async function csrfRefreshPrefersFormHeaders() {
   for (const [declaration, hidden, page, expected] of [
     ['{"x-cSrF-ToKeN":"from-header"}', "from-hidden", "from-page", "from-header"],
@@ -1178,33 +1246,35 @@ async function stalledReplayLetsOtherFormsQueue(storage, opaque = false) {
   if (!opaque) assert.deepEqual(b.queue(), []);
 }
 
-async function liveBodyStaysInMemory() {
+async function liveBodyIsStoredUntilConfirmed() {
   const storage = sharedStorage();
   storage.now = () => 1000;
   const b = browser(false, storage);
   const other = browser(false, storage);
   other.fetch(async () => ({ ok: false, status: 503 }));
-  const writes = [];
-  storage.write = (key, value) => writes.push(value);
   const form = { "hx-post": "/save", "data-autosave-id": "response-a" };
   for (const status of [204, 503]) {
     const gate = deferred();
     const started = deferred();
-    const save = b.sendRequest(b.configureRequest(form, { masked: "edited-online" }), () => {
+    const save = b.sendRequest(b.configureRequest(form, { masked: "edited-online" }, {},
+      { "X-Togavsu-Context-Token": "context-in-memory" }), () => {
       started.resolve();
       return gate.promise;
     });
     await started.promise;
-    assert.ok(writes.every((value) => !value.includes("edited-online")), "the online masked edit stays in memory");
-    assert.deepEqual(b.queue(), []);
+    assert.deepEqual(b.queue().map(({ body, prepared }) => [body, prepared]), [
+      ["masked=edited-online&csrf=csrf", 2],
+    ]);
+    assert.equal(JSON.stringify(b.records()).includes("context-in-memory"), false);
     if (status === 503) {
       await other.sendRequest(other.configureRequest(form, { name: "Later edit" }));
-      assert.equal(b.queue().length, 1, "another tab can capture a draft while the live body is in flight");
+      assert.equal(b.queue().length, 2, "another tab can capture a draft while the live body is in flight");
       assert.deepEqual(other.liveCalls, []);
       assert.deepEqual(other.calls, []);
     }
     gate.resolve(status === 204 ? saved : { status });
     await save;
+    if (status === 204) assert.deepEqual(b.queue(), []);
   }
   await other.api.flush();
   assert.deepEqual(other.calls, [], "the waiting tab honors the failed live save's retry delay");
@@ -1217,6 +1287,28 @@ async function liveBodyStaysInMemory() {
   assert.deepEqual(b.calls, ["masked=edited-online&csrf=csrf"]);
   assert.deepEqual(other.calls, ["name=Later+edit&csrf=csrf"]);
   assert.deepEqual(other.liveCalls, []);
+  assert.deepEqual(b.queue(), []);
+}
+
+async function liveSendPersistsDraftWhenStorageRecoversDuringPreparation() {
+  const storage = sharedStorage();
+  const b = browser(false, storage);
+  const attrs = { "hx-post": "/save", "data-autosave-id": "response:screen" };
+  const body = "name=Draft&csrf=csrf";
+  storage.write = (_key, value) => {
+    if (JSON.parse(value)?.body) throw new Error("draft body does not fit");
+  };
+  b.prepare(async () => {
+    assert.deepEqual(b.queue(), []);
+    delete storage.write;
+    return prepared;
+  });
+  let pending;
+  await b.sendRequest(b.configureRequest(attrs, { name: "Draft" }), async () => {
+    pending = b.queue().map(({ body, prepared }) => [body, prepared]);
+    return saved;
+  });
+  assert.deepEqual(pending, [[body, 2]]);
   assert.deepEqual(b.queue(), []);
 }
 
@@ -1796,10 +1888,56 @@ async function ordinaryInterruptedPostSurvivesReload(live) {
     await reloaded.api.flush();
     assert.deepEqual(reloaded.calls.filter((body) => body !== undefined), ["name=Independent"]);
     assert.deepEqual(Array.from(await reloaded.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]),
-      [[live ? undefined : "name=Old", 504]]);
+      [[live ? "name=Old&csrf=csrf" : "name=Old", 504]]);
     assert.deepEqual(reloaded.queue().map(({ body }) => body), ["name=New"]);
   } finally { finish.resolve(saved); }
   await posting;
+}
+
+async function ordinaryHoldRequiresExplicitRecovery() {
+  const storage = sharedStorage();
+  const b = browser(false, storage);
+  const original = "response_id=a&name=Old";
+  const later = "response_id=a&name=Later";
+  const independent = "response_id=b&name=Independent";
+  await b.api.enqueue("/save", original, {}, "", [], "");
+  await b.api.enqueue("/alias", later, {}, "", [], "");
+  const oldKey = Array.from(storage.values.keys()).find((key) => JSON.parse(storage.values.get(key)).body === original);
+  b.fetch(async () => {
+    // The terminal marker is persisted even when the held body cannot be overwritten.
+    storage.write = (key) => { if (key === oldKey) throw new Error("draft overwrite unavailable"); };
+    return { status: 502 };
+  });
+  await b.api.flush();
+  assert.deepEqual(b.calls, [original]);
+  const doneKey = Array.from(storage.values.keys()).find((key) => key.startsWith("togavsu-forms:done:"));
+  assert.ok(doneKey);
+
+  const reloaded = browser(false, storage);
+  reloaded.fetch(async (_url, { body }) => ({ status: body === independent ? 422 : 204 }));
+  storage.read = (key) => { if (key === doneKey) throw new Error("completion unreadable"); };
+  await reloaded.api.flush();
+  assert.deepEqual(reloaded.calls, [], "later edits wait while the older result is unreadable");
+  delete storage.read;
+  await reloaded.api.enqueue("/save", independent, {}, "", [], "");
+  await reloaded.api.flush();
+  assert.deepEqual(reloaded.calls, [independent]);
+  const [held, rejected] = await reloaded.api.heldDrafts();
+  assert.deepEqual([held.body, held.heldStatus], [original, 502]);
+  assert.equal(await reloaded.api.recoverDraft(rejected.id), false);
+  assert.equal(await reloaded.api.recoverDraft(held.id), true);
+  await reloaded.api.flush();
+  assert.deepEqual(reloaded.calls, [independent, later], "only the later draft goes out after recovery");
+  assert.equal(await reloaded.api.recoverDraft(held.id), false);
+  assert.deepEqual(Array.from(await reloaded.api.heldDrafts(), ({ id }) => id), [rejected.id]);
+  assert.equal(reloaded.bodyNotice(), null);
+  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ id }) => id), [rejected.id],
+    "recovery in another tab also releases the hold in the tab that sent the draft");
+  const newest = "response_id=a&name=Newest";
+  b.fetch(async () => ({ status: 204 }));
+  await b.api.enqueue("/save", newest, {}, "", [], "");
+  await b.api.flush();
+  assert.deepEqual(b.calls, [original, newest]);
 }
 
 async function ordinaryGatewayErrorHoldsLaterEdits(status) {
@@ -2198,10 +2336,10 @@ async function acknowledgmentReleasesReplayWithOpenBody() {
   assert.deepEqual(next.queue(), []);
 }
 
-async function replayNavigationWaitsForMemoryDraft() {
+async function replayNavigationWaitsForMemoryDraft(stale = false) {
   const storage = sharedStorage();
   let refreshes = 0;
-  storage.location = { reload() { refreshes++; } };
+  storage.location = { href: "https://forms.example.test/client", reload() { refreshes++; } };
   const b = browser(true, storage);
   const waiting = deferred();
   const started = deferred();
@@ -2217,10 +2355,39 @@ async function replayNavigationWaitsForMemoryDraft() {
   const replay = b.api.flush();
   await started.promise;
   assert.equal(refreshes, 0);
+  if (stale) storage.location.href = "https://forms.example.test/other";
   waiting.resolve(saved);
   await replay;
-  assert.equal(refreshes, 1);
+  assert.equal(refreshes, stale ? 0 : 1);
   assert.deepEqual(b.calls, ["name=Old", "name=New"]);
+}
+
+async function replayNavigationStaysWithCurrentRequest() {
+  for (const outcome of ["current", "other tab", "reloaded", "changed page", "replaced form"]) {
+    const storage = sharedStorage();
+    let redirects = 0;
+    storage.location = { href: "https://forms.example.test/client", reload() { redirects++; } };
+    const page = browser(false, storage);
+    const attrs = { "hx-post": "/save", "data-autosave-id": "response:screen" };
+    const form = page.showForm(attrs);
+    page.navigator.onLine = false;
+    await page.sendRequest(page.configureRequest(attrs, { name: "Draft" }, {}, {}, { elt: form }));
+    const sender = outcome === "other tab" || outcome === "reloaded" ? browser(false, storage) : page;
+    if (sender !== page) sender.showForm(attrs);
+    sender.navigator.onLine = true;
+    sender.fetch(async () => {
+      if (outcome === "changed page") storage.location.href = "https://forms.example.test/other";
+      if (outcome === "replaced form") {
+        page.removeForm(form);
+        page.showForm(attrs);
+      }
+      return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "saved", "HX-Refresh": "true" }) };
+    });
+    await sender.api.flush();
+    assert.deepEqual(sender.calls, ["name=Draft&csrf=csrf"]);
+    assert.equal(redirects, outcome === "current" ? 1 : 0, outcome);
+    assert.deepEqual(sender.queue(), []);
+  }
 }
 
 async function navigationKeepsHeldDraftThroughCleanup() {
@@ -2567,9 +2734,11 @@ async function main() {
   const fallback = { ...both, locks: { request: async () => { throw new Error("Web Locks unavailable"); } } };
   const review = await Promise.allSettled([
     retriesUncoveredFields(), sharedFormTemplate(), failedLockBackend(), liveJoinsFailedReplay(),
-    dropsOldFormatBeforeSaving(), liveBodyStaysInMemory(), customAutosaveMarkup(),
+    dropsOldFormatBeforeSaving(), liveBodyIsStoredUntilConfirmed(),
+    liveSendPersistsDraftWhenStorageRecoversDuringPreparation(), customAutosaveMarkup(),
     onlyMatchingFormRefreshesToken(), queuedResponseMustMatchBeforeRefreshingCredentials(),
-    credentialRefreshChecksFormAfterPreparation(), recoveredIndexedDBStillWaitsForLiveSend(),
+    credentialRefreshChecksFormAfterPreparation(), queuedHTMXUsesOnlyACurrentUniqueForm(),
+    credentialsCannotOverrideOfflineMarker(), recoveredIndexedDBStillWaitsForLiveSend(),
     csrfRefreshPrefersFormHeaders(), waitingSaveKeepsRequestHeaders(),
     waitingSaveKeepsRequestHeaders({ values: new Map() }), opaqueDraftShowsStorageFailure(),
     liveRejectionIsHeldWithoutRetry(), invalidReplayDoesNotBlockNextDraft(),
@@ -2589,7 +2758,8 @@ async function main() {
     offlineKeepsSaveInFlight(true), offlineKeepsSaveInFlight(false), previousPerEntryDraftKeepsItsPlace(),
     retriesWithoutNewEdits(true, "75"), retriesWithoutNewEdits(false, "date"), retriesWithoutNewEdits(false),
     interruptedResponseKeepsItsStatus(true), interruptedResponseKeepsItsStatus(false),
-    acknowledgmentReleasesReplayWithOpenBody(), replayNavigationWaitsForMemoryDraft(), navigationKeepsHeldDraftThroughCleanup(),
+    acknowledgmentReleasesReplayWithOpenBody(), replayNavigationWaitsForMemoryDraft(), replayNavigationWaitsForMemoryDraft(true),
+    replayNavigationStaysWithCurrentRequest(), navigationKeepsHeldDraftThroughCleanup(),
     ...["saved", "not saved", "failed", "hung", "landed after check"].map(checksHungReplay),
     checksUseFreshCredentialsAndHoldPermanentRejections(false, 404),
     checksUseFreshCredentialsAndHoldPermanentRejections(true, 403),
@@ -2597,7 +2767,7 @@ async function main() {
     ordinaryReplayStopsAtRedirect(), ordinaryHungSaveHoldsLaterEdits(false), ordinaryHungSaveHoldsLaterEdits(true),
     queuedHTMXStopsAtRedirect(307), queuedHTMXStopsAtRedirect(308),
     ordinaryInterruptedPostSurvivesReload(false), ordinaryInterruptedPostSurvivesReload(true),
-    ordinaryGatewayErrorHoldsLaterEdits(502), ordinaryGatewayErrorHoldsLaterEdits(504),
+    ordinaryGatewayErrorHoldsLaterEdits(502), ordinaryGatewayErrorHoldsLaterEdits(504), ordinaryHoldRequiresExplicitRecovery(),
     deniedPreparationDoesNotBlockLaterDrafts(), receiptBackoffLetsOtherResponsesSave(false), receiptBackoffLetsOtherResponsesSave(true),
     ...[undefined, "0", "not-a-revision", "9223372036854775808"].map(invalidPreparationKeepsDraft),
     interruptedRevisionlessDraftNeverSendsAgain(),

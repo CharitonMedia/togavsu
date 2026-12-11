@@ -643,10 +643,11 @@ How the pieces behave:
 - Each storage key has one queue. Saves go out one at a time across tabs,
   oldest first. Each debounced edit captures its form body even while a request
   is pending. A custom `htmx:confirm` handler can resume an edit once with
-  `issueRequest(true)`. A live HTMX save sends when the queue is empty and keeps
-  its body in memory while it sends. An online edit that waits for its turn
-  sends through fetch and can use credential headers kept in memory for its
-  first queued send. Failed, offline, and waiting saves are queued in `localStorage`.
+  `issueRequest(true)`. A live HTMX save sends when the queue is empty. The
+  queue stores the sanitized draft and marks its POST as pending before sending.
+  It removes a successful draft after confirmation. An online edit that waits
+  for its turn sends through fetch and can use credential headers kept in memory
+  for its first queued send. Failed, offline, and waiting saves are queued in `localStorage`.
   This includes each JSON patch and each masked clear, including
   a checked “I don't know” in a repeating row. Loading the queue drops drafts
   stored in the old format before this change and logs how many it dropped.
@@ -687,7 +688,8 @@ How the pieces behave:
   Replay cancels unused response bodies.
   HTMX fires `HX-Trigger` on an acknowledged live save. The queue defers
   `HX-Redirect`, `HX-Refresh`, and `HX-Location` until all pending drafts are
-  saved or durably stored.
+  saved or durably stored. Those headers apply only in the page that queued
+  the save and only while its request context is still current.
 - Before the first tagged POST, the queue sends a GET to the save URL with
   `X-Togavsu-Autosave-Prepare` set to the draft ID. The server authorizes the
   form and returns its reservation in `X-Togavsu-Autosave-Revision`. Repeat
@@ -699,8 +701,15 @@ How the pieces behave:
 - After 60 seconds without a save response, ordinary autosave holds the draft
   for recovery and shows a save failure. This also happens when an ordinary
   POST loses its connection, hits a redirect, or is found interrupted on reload.
-  Later edits to that form wait while other forms can save. Tagged saves check
-  the receipt after the same wait, after an unacknowledged success, and before
+  Later edits to that form wait while other forms can save. Offer a recovery
+  action that lets the user read the held draft from
+  `await TogavsuFormsOffline.heldDrafts()`, check the saved copy, and reconcile
+  the two before calling `await TogavsuFormsOffline.recoverDraft(draft.id)`.
+  The call returns `true` when it removes an unconfirmed ordinary draft and
+  releases its hold. Later drafts can then resume. The held POST is never
+  sent again by the queue. The call returns `false` for other drafts or
+  unknown IDs.
+- Tagged saves check the receipt after the same wait, after an unacknowledged success, and before
   resending a POST with an unknown outcome. The queue sends a GET to the original save URL with the draft ID in
   `X-Togavsu-Autosave-Check`. Preparations, saves, and checks send the response ID
   as a URL-encoded JSON string in `X-Togavsu-Autosave-Form`. A confirmed receipt completes
@@ -713,8 +722,10 @@ How the pieces behave:
   after a receipt check. Later edits for the same response wait behind the
   earlier draft, including across screens and route aliases. On public paths
   covered by the manifest and ending in `/autosave`, a preparation, save, and
-  receipt check can share one rate slot for the same URL and draft. A repeated
-  step costs another slot. Browser preflights for request headers use no slot.
+  receipt check can each use the latest rate slot once for the same URL and
+  draft in the current window. A repeated stage requires another slot. Only browser
+  preflights from an opaque origin with a requested method and requested
+  headers use no slot.
 - Supply an `AutosaveAuthorize` function to resolve a stable server key for
   the answers and check edit access on each request. The same form must
   resolve to the same key across GET and POST, viewers, and route aliases.
@@ -733,7 +744,7 @@ How the pieces behave:
   script and the save route together. A custom route must implement preparation,
   authorization, and receipt lookup before it acknowledges a save. Return an
   error when the receipt lookup fails.
-- When exactly one form matches the save URL, response and screen, replay uses
+- When exactly one form in the current document matches the save URL, response and screen, replay uses
   the first available CSRF token from the form's `hx-headers`, its hidden
   `csrf` field, `TOGAVSU_PUBLIC_CSRF`, and the saved request. The queue can
   read `hx-headers` through HTMX even when the queue script loads first. Set
