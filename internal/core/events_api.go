@@ -469,6 +469,7 @@ func (a *App) listEventsJSON(w http.ResponseWriter, r *http.Request) {
 func (a *App) feed(ctx context.Context, p domain.Principal, q eventQuery) ([]map[string]any, *eventCursor, error) {
 	out := []map[string]any{}
 	after := q.After
+	var lastVisible *eventCursor
 	batch := q.Limit + 1
 	for {
 		sql := `SELECT e.id, e.created_at, e.created_by, e.actor_kind, e.actor_id, e.action, e.record_type, e.record_id,
@@ -530,10 +531,11 @@ WHERE e.created_at >= $1`
 				continue
 			}
 			if len(out) == q.Limit {
-				// A further visible row exists: the page ends at the previous row.
-				return out, after, nil
+				// Scan past hidden events, but never expose their IDs or times in the cursor.
+				return out, lastVisible, nil
 			}
 			out = append(out, eventJSON(ev))
+			lastVisible = last
 			after = last
 		}
 		if len(page) < batch {
