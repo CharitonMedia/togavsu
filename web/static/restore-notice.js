@@ -217,7 +217,23 @@
   function showBack() {
     if (!overlay) return;
     overlayMode = "back";
-    var card = fillOverlay("Togavsu is back", "Copy anything you typed that didn't save, then reload the page. You may need to sign in again.");
+    backButtons(fillOverlay("Togavsu is back", "Copy anything you typed that didn't save, then reload the page. You may need to sign in again."));
+  }
+  // Togavsu wants a new sign-in, as after a restore whose database no longer has this
+  // session. The save didn't happen, and the page keeps what was typed.
+  function showSignIn() {
+    blocking = true;
+    hold(true);
+    if (!overlay) {
+      lastFocus = document.activeElement || null;
+      buildOverlay();
+    }
+    overlayMode = "back";
+    outage = false;
+    backButtons(fillOverlay("Sign in to save", "This didn't save because Togavsu signed you out. Copy anything you typed, then reload the page to sign in again.",
+      "This can't save until you sign in again."));
+  }
+  function backButtons(card) {
     var actions = el("div", undefined, "restore-actions");
     var reload = el("button", "Reload page", "primary");
     reload.setAttribute("type", "button");
@@ -282,7 +298,11 @@
           return false;
         });
       }
-      if (r.status !== 200) return true; // signed out, say: the form's own page says so
+      if (r.status === 401) {
+        showSignIn();
+        return false;
+      }
+      if (r.status !== 200) return true;
       return r.json().then(function (n) {
         render(n);
         if (n && (n.state === "running" || (n.state === "scheduled" && secondsLeft() <= 0))) {
@@ -340,6 +360,16 @@
       schedule(nextDelay());
     });
   }
+  // toSignIn tells whether a save's redirect goes to this site's sign-in page.
+  function toSignIn(u) {
+    var m = /^https?:\/\/([^\/?#]+)(.*)$/i.exec(u);
+    if (m) {
+      var here = /^https?:\/\/([^\/?#]+)/i.exec(window.location.href || "");
+      if (!here || here[1].toLowerCase() !== m[1].toLowerCase()) return false;
+      u = m[2];
+    }
+    return /^\/login(?:[?#]|$)/.test(u);
+  }
   function send(f, by) {
     var action = (by && by.hasAttribute && by.hasAttribute("formaction") ? by.formAction : f.action) || window.location.href;
     var req;
@@ -359,10 +389,12 @@
     }
     req.then(function (r) {
       if (r.status === 502 || r.status === 503 || r.status === 504) return notSaved(r);
+      if (r.status === 401) { showSignIn(); return null; }
       // Togavsu has the save. Show its answer as the native submit would have. A
       // redirect comes back as an address (core savenav.go), since a fetch can't
       // follow one to another site, like a payment provider's card page.
       var moved = (r.headers && r.headers.get && r.headers.get("Togavsu-Location")) || "";
+      if (moved && toSignIn(moved) && !/\/logout(?:[?#]|$)/.test(action)) { showSignIn(); return null; }
       if (moved) { window.location.assign(moved); return null; }
       if (r.redirected) { window.location.assign(r.url); return null; }
       var disposition = (r.headers && r.headers.get && r.headers.get("Content-Disposition")) || "";

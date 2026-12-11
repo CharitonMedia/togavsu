@@ -1217,7 +1217,17 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string)
 	if err := b.sched.claim(); err != nil {
 		return 0, nil, err
 	}
+	if reqID == "" {
+		reqID = newRequestID()
+	}
+	pend.reqID = reqID
 	rec, err := b.startRestore(withRestoreRequest(r.Context(), reqID), p, req.src)
+	var un errUnsettled
+	if errors.As(err, &un) {
+		// The supervisor may be restoring: hold the slot as running until it says.
+		b.sched.unsureStart(pend)
+		return 0, nil, err
+	}
 	if err != nil {
 		b.sched.started(nil, "")
 		return 0, nil, err

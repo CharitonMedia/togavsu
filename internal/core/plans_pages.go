@@ -1006,9 +1006,9 @@ const planHostedFields = `(function () {
  function show(){var m=method(),b=business();cardSet.disabled=cardSet.hidden=m!=='card';bankSet.disabled=bankSet.hidden=m!=='bank';
   el('bank-person').hidden=b;el('bank-given-name').disabled=el('bank-surname').disabled=b;el('bank-company').hidden=!b;el('bank-business-name').disabled=!b;
   button.disabled=!ready[m]||sent;}
- function loadBank(){if(bank||!api)return;try{bank=api.initializeFields({publicKey:key,fields:[{selector:'#routing-number',input:{type:'routing_number'}},{selector:'#bank-account-number',input:{type:'bank_account_number'}}]},function(state){ready.bank=state.isReady;show();});}catch(err){out.textContent=err.message;}}
+ function loadBank(){if(bank||!api)return;try{bank=api.initializeFields({publicKey:key,fields:[{selector:'#routing-number',input:{type:'routing_number'}},{selector:'#bank-account-number',input:{type:'bank_account_number'}}]},function(state){ready.bank=state.isReady;retoken();show();});}catch(err){out.textContent=err.message;}}
  var script=document.createElement('script');script.src=form.getAttribute('data-hosted-fields');
- script.onload=function(){try{api=window.AffiniPay.HostedFields;card=api.initializeFields({publicKey:key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){ready.card=state.isReady;show();});if(method()==='bank')loadBank();}catch(err){out.textContent=err.message;}};
+ script.onload=function(){try{api=window.AffiniPay.HostedFields;card=api.initializeFields({publicKey:key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){ready.card=state.isReady;retoken();show();});if(method()==='bank')loadBank();}catch(err){out.textContent=err.message;}};
  script.onerror=function(){out.textContent='Card and bank account entry could not load. Reload the page and try again.';};document.head.appendChild(script);
  Array.prototype.forEach.call(form.querySelectorAll('input[name=pay_with]'),function(r){r.addEventListener('change',function(){out.textContent='';if(method()==='bank')loadBank();show();});});
  el('bank-holder').addEventListener('change',show);show();
@@ -1025,7 +1025,9 @@ const planHostedFields = `(function () {
    if(form.requestSubmit){form.requestSubmit();sent=false;show();}else{form.submit();}
   }catch(err){sent=false;show();out.textContent=err.message;}
  });
- // A changed field needs a new token, so the next press tokenizes what was typed.
- function retoken(e){if(e.target!==form.elements.token_id)form.elements.token_id.value='';}
+ // A changed field needs a new token, so the next press tokenizes what was typed. The card
+ // and bank numbers change inside LawPay's frames, which report each change through the
+ // Hosted Fields state callback.
+ function retoken(e){if(!e||e.target!==form.elements.token_id)form.elements.token_id.value='';}
  form.addEventListener('input',retoken);form.addEventListener('change',retoken);
 })();`

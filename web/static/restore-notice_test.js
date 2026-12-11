@@ -577,6 +577,48 @@ test("pressing save again while the save is still on its way sends it once", asy
   assert.strictEqual(p.requests.filter((r) => isPost(r.init)).length, 2, "a later press saves again");
 });
 
+test("a save from a tab whose sign-in is gone keeps the page", async () => {
+  // Checked first: the notice answers 401, so nothing is sent.
+  let signedIn = true;
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 204, headers: { "togavsu-location": "https://firm.example/login" } }
+    : signedIn ? { status: 200, body: { state: "none" } } : { status: 401, body: { code: "unauthenticated" } }) });
+  await p.flush();
+  const f = form(p, { method: "post", action: "/matters/1/notes" });
+  f.action = "https://firm.example/matters/1/notes";
+  signedIn = false;
+  assert.ok(p.doc.dispatch("submit", { target: f }).defaultPrevented);
+  await p.flush();
+  assert.strictEqual(p.requests.filter((r) => isPost(r.init)).length, 0, "nothing sent once the check says signed out");
+  assert.strictEqual(f.navigated, 0);
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Sign in to save");
+  assert.deepStrictEqual(p.assigned, []);
+  p.overlay().getElementsByTagName("button")[1].dispatch("click");
+  assert.strictEqual(p.overlay(), null, "the box closes");
+
+  // Signed out between the check and the save: Togavsu sends the save to sign in.
+  signedIn = true;
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.strictEqual(p.requests.filter((r) => isPost(r.init)).length, 1);
+  assert.deepStrictEqual(p.assigned, [], "the page stays");
+  assert.deepStrictEqual(p.doc.written, []);
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Sign in to save");
+});
+
+test("signing out still goes to the sign-in page", async () => {
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 204, headers: { "togavsu-location": "/login" } }
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post", action: "/logout" });
+  f.action = "https://firm.example/logout";
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.deepStrictEqual(p.assigned, ["/login"]);
+  assert.strictEqual(p.overlay(), null);
+});
+
 test("a save Togavsu's maintenance page answers keeps the page and what was typed", async () => {
   const p = load({ respond: (now, url, init) => (isPost(init)
     ? { status: 503, body: "html", headers: { "content-type": "text/html" }, text: "<h1>Togavsu isn't answering right now</h1>" }

@@ -1078,6 +1078,13 @@ func TestRestoreAnswerLostIsAskedNotRepeated(t *testing.T) {
 	if r := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "lost-2"); r.code < 500 {
 		t.Fatalf("a restore with no answer and no list: %d %s", r.code, r.body)
 	}
+	// It may be running, so users see it running and no other restore can be set.
+	if n := f.notice(t, f.staff); n["state"] != "running" {
+		t.Fatalf("an unsure immediate restore shows %v", n)
+	}
+	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}); r.code != http.StatusConflict {
+		t.Fatalf("a countdown set while an immediate start is unsure: %d %s", r.code, r.body)
+	}
 	f.sup.mu.Lock()
 	f.sup.noList, f.sup.lose = false, false
 	sent := f.sup.reqIDs[len(f.sup.reqIDs)-1]
@@ -1178,6 +1185,36 @@ func TestRestoreCountdownStartsUnderItsKeysRequestID(t *testing.T) {
 	}
 	if got := auditOrder(t, f.admin, heldBackup); len(got) == 0 || got[len(got)-1] != "did_not_start" {
 		t.Fatalf("audit after a start the supervisor never took: %v", got)
+	}
+}
+
+// A keys file that is there but can't be read is not written over: keyed restores
+// are refused until it reads, so no retry loses the request id it must ask about.
+func TestRestoreKeysUnreadableRefuseKeyedRestores(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	if err := os.MkdirAll(filepath.Dir(b.keys.file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b.keys.file, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.keys = &restoreKeys{file: b.keys.file}
+	now := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0}
+	if r := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "k-1"); r.code < 500 {
+		t.Fatalf("a keyed restore with an unreadable keys file: %d %s", r.code, r.body)
+	}
+	if got := f.sup.asked(); len(got) != 0 {
+		t.Fatalf("restores started: %v", got)
+	}
+	if raw, _ := os.ReadFile(b.keys.file); string(raw) != "{not json" {
+		t.Fatalf("the unreadable keys file was written over: %s", raw)
+	}
+	if err := os.WriteFile(b.keys.file, []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "k-1"); r.code != http.StatusCreated {
+		t.Fatalf("a keyed restore once the file reads: %d %s", r.code, r.body)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -53,27 +54,30 @@ type savedKey struct {
 	At      time.Time       `json:"at"`
 }
 
-// load reads the keys an earlier process kept. Callers hold mu.
-func (k *restoreKeys) load() {
-	k.loaded = true
+// load reads the keys an earlier process kept. A file that is there but can't be
+// read is an error: writing over it would lose the request ids a retry needs to ask
+// about, so keyed restores wait until it reads. Callers hold mu.
+func (k *restoreKeys) load() error {
 	if k.seen == nil {
 		k.seen = map[string]*restoreKeyed{}
 	}
 	if k.file == "" {
-		return
+		k.loaded = true
+		return nil
 	}
 	raw, err := os.ReadFile(k.file)
+	if errors.Is(err, os.ErrNotExist) {
+		k.loaded = true
+		return nil
+	}
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			log.Printf("backups: the restore Idempotency-Key answers could not be read: %v", err)
-		}
-		return
+		return fmt.Errorf("the restore Idempotency-Key answers could not be read: %w", err)
 	}
 	var saved []savedKey
 	if err := json.Unmarshal(raw, &saved); err != nil {
-		log.Printf("backups: the restore Idempotency-Key answers could not be read: %v", err)
-		return
+		return fmt.Errorf("the restore Idempotency-Key answers could not be read: %w", err)
 	}
+	k.loaded = true
 	for _, s := range saved {
 		done := make(chan struct{})
 		close(done)
@@ -85,6 +89,7 @@ func (k *restoreKeys) load() {
 		}
 		k.seen[s.ID] = e
 	}
+	return nil
 }
 
 // save writes every key to the file, whole, through a temporary file so a crash
@@ -204,7 +209,11 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 		k.mu.Lock()
 		now := b.now()
 		if !k.loaded {
-			k.load()
+			if err := k.load(); err != nil {
+				k.mu.Unlock()
+				log.Printf("backups: keyed restore refused: %v", err)
+				return 0, nil, err
+			}
 		}
 		for at, e := range k.seen {
 			if (e.ok || e.orphan) && !e.at.Add(keep).After(now) {

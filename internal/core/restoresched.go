@@ -298,6 +298,15 @@ func (s *restoreSched) started(p *pendingRestore, id string) {
 	}
 }
 
+// unsureStart holds the slot for an immediate restore whose answer was lost: it shows
+// as running, and confirm asks the supervisor what its request id did.
+func (s *restoreSched) unsureStart(p *pendingRestore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.starting = false
+	s.running, s.runningID, s.unsure, s.off = p, "", true, nil
+}
+
 // adopt marks rec running when a retry learns the supervisor took it after the run
 // that asked lost its answer, so no new restore is set while it runs. A slot some
 // other restore holds is left as it is.
@@ -307,6 +316,11 @@ func (s *restoreSched) adopt(by domain.Principal, rec supRestore) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.running != nil && s.unsure && rec.Request != "" && s.running.reqID == rec.Request {
+		// The start this process held as unsure: now it knows.
+		s.runningID, s.unsure = rec.ID, false
+		return
+	}
 	if s.busy() != nil {
 		return
 	}
