@@ -96,3 +96,99 @@ INSERT INTO carry_test_trip.docs (kind, id, body) VALUES ('note', 'n1', '{"matte
 		t.Fatalf("generated column %q", got)
 	}
 }
+
+// TestCarryRestoreAndBringBack is the whole carry-over on a real database and real
+// backups: staff work saved after a backup is collected when that backup is restored,
+// listed by record with its matter, and brought back, history and all.
+func TestCarryRestoreAndBringBack(t *testing.T) {
+	c, exec := carryTestDB(t)
+	ctx := context.Background()
+	psql := os.Getenv("TOGAVSU_PSQL")
+	admin, err := withDatabase(c.URL, "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`DROP SCHEMA IF EXISTS core CASCADE;
+CREATE SCHEMA core;
+CREATE TABLE core.practice_records (kind text NOT NULL, id text NOT NULL, seq bigint NOT NULL, body text NOT NULL, PRIMARY KEY (kind, id));
+CREATE TABLE core.audit_log (id bigint PRIMARY KEY, entity_id text, action text);
+CREATE TABLE core.sessions (id text PRIMARY KEY);
+INSERT INTO core.practice_records VALUES ('matter', 'm1', 1, '{"id":"m1","name":"Smith"}'), ('time', 't1', 2, '{"id":"t1","matter_id":"m1","hours":1}');`)
+	t.Cleanup(func() { exec("DROP SCHEMA IF EXISTS core CASCADE;") })
+	store := &Store{Dir: t.TempDir(), Passphrase: "synthetic-passphrase", Dump: DumpCommand(os.Getenv("TOGAVSU_PG_DUMP"), c.URL)}
+	backup, err := store.Create(ctx, reasonPreUpdate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Staff keep working after the backup.
+	exec(`INSERT INTO core.practice_records VALUES ('time', 't2', 3, '{"id":"t2","matter_id":"m1","hours":2}');
+UPDATE core.practice_records SET body = '{"id":"t1","matter_id":"m1","hours":1.5}' WHERE id = 't1';
+INSERT INTO core.audit_log VALUES (1, 't2', 'created');
+INSERT INTO core.sessions VALUES ('s-after');`)
+	safety, err := store.Create(ctx, reasonSafety)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.Restore(ctx, backup.ID, "", func(ctx context.Context, p RestorePayload) error {
+		return RestoreIntoCleanDatabase(ctx, psql, admin, c.URL, p.Dump, p.Manifest.RecordCounts)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	rt := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "core-1"}}}
+	carry := &Carryover{
+		Store:   &CarryStore{Dir: CarryDir(store.Dir), Passphrase: func() (string, error) { return store.Passphrase, nil }},
+		Backups: store, DB: c, Runtime: rt, Gate: &Gate{},
+	}
+	rec := RestoreRecord{ID: "restore-20261211T020000Z-00000000000000a1", BackupID: backup.ID}
+	set, err := carry.Collect(ctx, rec, safety.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := carry.Detail(ctx, set.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := map[string]CarryItemView{}
+	for _, it := range detail.Items {
+		work[it.RecordID] = it
+	}
+	if len(work) != 2 || work["t2"].Op != CarryAdded || work["t1"].Op != CarryChanged ||
+		work["t2"].MatterID != "m1" || work["t1"].MatterID != "m1" || work["t2"].HistoryCount != 1 ||
+		work["t2"].Status != CarryPending || work["t1"].Status != CarryPending {
+		t.Fatalf("listed %+v", detail.Items)
+	}
+	job, err := carry.BringBack(ctx, set.ID, []string{work["t2"].Key}, false, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := carry.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if job, err = carry.Job(set.ID, job.ID); err != nil || job.Status != "completed" {
+		t.Fatalf("job %+v %v", job, err)
+	}
+	got := carryQuery(t, c, "SELECT string_agg(id || '=' || body, ';' ORDER BY id) FROM core.practice_records WHERE kind = 'time'")
+	if len(got) != 1 || got[0] != `t1={"id":"t1","matter_id":"m1","hours":1};t2={"id":"t2","matter_id":"m1","hours":2}` {
+		t.Fatalf("time rows %q", got)
+	}
+	if got := carryQuery(t, c, "SELECT count(*) FROM core.audit_log WHERE entity_id = 't2'"); got[0] != "1" {
+		t.Fatalf("history row did not come back: %q", got)
+	}
+	if got := carryQuery(t, c, "SELECT count(*) FROM core.sessions"); got[0] != "0" {
+		t.Fatalf("a sign-in session came back: %q", got)
+	}
+	if detail, err = carry.Detail(ctx, set.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range detail.Items {
+		want := CarryPending
+		if it.RecordID == "t2" {
+			want = CarryApplied
+		}
+		if it.Status != want {
+			t.Fatalf("%s is %s, want %s", it.RecordID, it.Status, want)
+		}
+	}
+}

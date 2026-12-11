@@ -193,8 +193,10 @@ type CarryDB interface {
 	Rows(ctx context.Context, items []CarryItem) (map[string][]string, error)
 	// Apply writes the items in one transaction: an added or changed item inserts its
 	// Saved row or replaces the live row with it (columns the item doesn't carry keep
-	// their live value or default), and a deleted item deletes the live row. Any error
-	// rolls the whole transaction back and names the item it failed on.
+	// their live value or default), and a deleted item deletes the live row. A sequence
+	// behind a written column moves past the highest value written. Any error rolls the
+	// whole transaction back; a refused item is named, and an error Postgres raises
+	// names the table it failed on.
 	Apply(ctx context.Context, items []CarryItem) error
 }
 
