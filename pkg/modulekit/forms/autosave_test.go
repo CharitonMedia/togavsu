@@ -193,7 +193,7 @@ func TestOfflineQueueJSPresent(t *testing.T) {
 	if !strings.Contains(OfflineQueueJS, "localStorage") || !strings.Contains(OfflineQueueJS, "TogavsuFormsOffline") {
 		t.Fatal("OfflineQueueJS missing expected pieces")
 	}
-	if !strings.Contains(OfflineQueueJS, "_togavsuBody") || !strings.Contains(OfflineQueueJS, "htmx:configRequest") {
+	if !strings.Contains(OfflineQueueJS, "htmx:beforeSend") || !strings.Contains(OfflineQueueJS, "htmx:configRequest") {
 		t.Fatal("OfflineQueueJS must capture the HTMX body for replay")
 	}
 	if !strings.Contains(OfflineQueueJS, "application/x-www-form-urlencoded") {

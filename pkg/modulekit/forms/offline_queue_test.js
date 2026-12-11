@@ -82,17 +82,19 @@ function browser(opaque, storage = sharedStorage()) {
   const localStorage = {
     get length() { return storage.values.size; },
     key(index) { return Array.from(storage.values.keys())[index] ?? null; },
-    getItem(key) { if (opaque) throw new Error("SecurityError"); return storage.values.get(key) ?? null; },
-    setItem(key, value) { if (opaque) throw new Error("SecurityError"); storage.values.set(key, value); },
-    removeItem(key) { storage.values.delete(key); },
+    getItem(key) { if (opaque) throw new Error("SecurityError"); storage.read?.(key); return storage.values.get(key) ?? null; },
+    setItem(key, value) { if (opaque) throw new Error("SecurityError"); storage.write?.(key, value); storage.values.set(key, value); },
+    removeItem(key) { storage.remove?.(key); storage.values.delete(key); },
   };
   const on = (type, fn) => { listeners[type] = fn; };
   const window = { addEventListener: on, indexedDB: storage.indexedDB };
-  const document = { addEventListener: on, querySelector: () => ({ value: "csrf" }) };
+  const document = { baseURI: storage.baseURI, addEventListener: on, querySelector: () => ({ value: "csrf" }) };
   const calls = [];
+  const liveCalls = [];
   let fetchImpl = async () => ({ ok: true });
   const navigator = { onLine: true, locks: storage.locks };
-  vm.runInNewContext(js, { window, document, localStorage, navigator, URLSearchParams,
+  vm.runInNewContext(js, { window, document, localStorage, navigator, URL, URLSearchParams, Event,
+    Date: { now: storage.now || Date.now },
     fetch(url, options) {
       calls.push(options.body);
       return fetchImpl(url, options);
@@ -100,7 +102,7 @@ function browser(opaque, storage = sharedStorage()) {
   });
   const api = window.TogavsuFormsOffline;
   return {
-    api, listeners, calls, navigator,
+    api, listeners, calls, liveCalls, navigator,
     configureRequest(attrs, parameters, controls = {}) {
       const elt = {
         tagName: "FORM",
@@ -111,17 +113,37 @@ function browser(opaque, storage = sharedStorage()) {
       listeners["htmx:configRequest"]({ detail: requestConfig });
       return requestConfig;
     },
-    failRequest(requestConfig) {
-      return listeners["htmx:sendError"]({ detail: { elt: requestConfig.elt, xhr: {}, requestConfig } });
+    sendRequest(requestConfig, transmit = async () => 204) {
+      const xhr = Object.assign(new EventTarget(), {
+        readyState: 1,
+        status: 0,
+        abort() { this.readyState = 0; },
+        send(body) {
+          liveCalls.push(body);
+          Promise.resolve(transmit(body)).then((status) => {
+            this.readyState = 4;
+            this.status = status;
+            this.dispatchEvent(new Event("loadend"));
+          });
+        },
+      });
+      listeners["htmx:beforeSend"]({ detail: { xhr, requestConfig } });
+      const body = new URLSearchParams();
+      for (const [name, parameter] of Object.entries(requestConfig.parameters)) {
+        for (const value of [].concat(parameter)) body.append(name, value);
+      }
+      return xhr.send(body.toString());
     },
-    failedAutosave(attrs, parameters, controls) {
-      return this.failRequest(this.configureRequest(attrs, parameters, controls));
+    async failedAutosave(attrs, parameters, controls) {
+      navigator.onLine = false;
+      try { await this.sendRequest(this.configureRequest(attrs, parameters, controls)); }
+      finally { navigator.onLine = true; }
     },
     fetch(fn) { fetchImpl = fn; },
     queue() {
       const items = JSON.parse(storage.values.get(api.key) || "[]");
       for (const [key, value] of storage.values) {
-        if (key.startsWith(`togavsu-forms:entry:${JSON.stringify(api.key)}:`)) items.push(JSON.parse(value));
+        if (key.startsWith(`togavsu-forms:entry:${JSON.stringify(api.key)}:`) && value !== "null") items.push(JSON.parse(value));
       }
       return items.sort((a, b) => a.at - b.at);
     },
@@ -230,8 +252,8 @@ async function checks(opaque) {
   });
   assert.deepEqual(parameters, { document: file, masked: "" });
   assert.deepEqual(request.headers, {});
-  assert.equal(request._togavsuBody, undefined);
-  await upload.failRequest(request);
+  assert.equal(request._togavsuURL, undefined);
+  await upload.sendRequest(request, async () => 0);
   await upload.api.flush();
   assert.deepEqual(upload.calls, []);
 
@@ -343,7 +365,8 @@ async function retriesUncoveredFields() {
     return { ok: true };
   });
   await b.api.flush();
-  assert.deepEqual(saved, { name: "New", masked: "original" });
+  assert.deepEqual(saved, { name: "Original", masked: "original" });
+  assert.equal(b.calls.length, 1, "a failed partial save holds later saves of the same response");
   await b.api.flush();
   assert.deepEqual(saved, { name: "New", masked: "edited" });
   assert.deepEqual(b.queue(), []);
@@ -368,7 +391,9 @@ async function retriesUncoveredFields() {
   assert.ok(repeating.queue().some(({ body }) => body.includes("masked=edited")), "the row marker leaves the masked edit pending");
   repeating.fetch(async () => ({ ok: true }));
   await repeating.api.flush();
-  assert.deepEqual(repeating.calls.slice(2), repeating.calls.slice(0, 2));
+  assert.equal(repeating.calls.length, 3);
+  assert.equal(repeating.calls[0], repeating.calls[1]);
+  assert.ok(repeating.calls[2].includes(".name=New"));
   assert.deepEqual(repeating.queue(), []);
 }
 
@@ -385,6 +410,13 @@ async function sharedFormTemplate() {
     "response_id=b&name=Bailey&csrf=csrf", "response_id=a&name=Avery&csrf=csrf",
     "record=c&name=Cameron&csrf=csrf", "record=d&name=Dana&csrf=csrf",
   ]);
+
+  const conflict = browser(false);
+  const shared = { ...form, "data-response-id": "a" };
+  await conflict.failedAutosave(shared, { response_id: "b", name: "Bailey" });
+  await conflict.failedAutosave(shared, { response_id: "c", name: "Cameron" });
+  await conflict.api.flush();
+  assert.deepEqual(conflict.calls, ["response_id=b&name=Bailey&csrf=csrf", "response_id=c&name=Cameron&csrf=csrf"]);
 }
 
 async function failedLockBackend() {
@@ -424,8 +456,191 @@ async function failedLockBackend() {
   assert.deepEqual(recovering.queue(), []);
 }
 
+async function liveRetiresFailedReplay() {
+  const storage = sharedStorage();
+  storage.baseURI = "https://forms.example.test/client";
+  const earlier = browser(false, storage);
+  const live = browser(false, storage);
+  const form = { "hx-post": "/save", "data-autosave-id": "response-a:screen-1" };
+  const failed = earlier.configureRequest(form, { name: "Old", csrf: "form-csrf" });
+  assert.equal(failed.headers["X-CSRF-Token"], "form-csrf");
+  await earlier.sendRequest(failed, async () => 0);
+  earlier.fetch(async () => ({ ok: false }));
+  await earlier.api.flush();
+
+  // The extra field prevents replacement by the same-shape queue shortcut.
+  live.fetch(async () => ({ ok: false }));
+  const sameEndpoint = { ...form, "hx-post": "https://forms.example.test/save" };
+  await live.sendRequest(live.configureRequest(sameEndpoint, { name: "New", email: "new@example.com" }));
+  assert.deepEqual(live.calls, ["name=Old&csrf=form-csrf"]);
+  assert.deepEqual(live.liveCalls, ["name=New&email=new%40example.com&csrf=csrf"]);
+  assert.deepEqual(live.queue(), [], "the live success retires the earlier failed body");
+  earlier.fetch(async () => ({ ok: true }));
+  await earlier.api.flush();
+  assert.deepEqual(earlier.calls, ["name=Old&csrf=form-csrf"], "other tabs cannot replay the retired save");
+}
+
+async function liveAndReplayShareOrder(storage, startWithLive, fallback = storage) {
+  const first = browser(false, storage);
+  const second = browser(false, fallback);
+  const form = { "hx-post": "/save", "data-autosave-id": "response-a:screen-1" };
+  const gate = deferred();
+  const started = deferred();
+  const seen = [];
+  function transmit(body) {
+    seen.push(new URLSearchParams(body).get("name"));
+    started.resolve();
+    return gate.promise;
+  }
+  let firstSave;
+  if (startWithLive) {
+    firstSave = first.sendRequest(first.configureRequest(form, { name: "Old" }), transmit);
+  } else {
+    await first.failedAutosave(form, { name: "Old" });
+    first.fetch(async (url, { body }) => ({ ok: await transmit(body) === 204 }));
+    firstSave = first.api.flush();
+  }
+  await started.promise;
+  let secondSave;
+  if (startWithLive) {
+    await second.failedAutosave(form, { name: "New" });
+    second.fetch(async () => { seen.push("New"); return { ok: true }; });
+    secondSave = second.api.flush();
+  } else {
+    secondSave = second.sendRequest(second.configureRequest(form, { name: "New" }), async () => {
+      seen.push("New");
+      return 204;
+    });
+  }
+  // Let the second tab enqueue and request its turn while the first is at the server.
+  await new Promise(setImmediate);
+  try { assert.deepEqual(seen, ["Old"]); }
+  finally { gate.resolve(204); }
+  await Promise.all([firstSave, secondSave]);
+  assert.deepEqual(seen, ["Old", "New"]);
+  assert.deepEqual(second.queue(), []);
+}
+
+async function maskedUnknownClearStaysPending() {
+  const form = { "hx-post": "/save", "data-autosave-id": "response-a:screen-1" };
+  for (const name of ["masked", "kids[0].masked"]) {
+    const b = browser(false);
+    const row = name === "masked" ? {} : { "kids[0].__row": "one" };
+    const marker = `${name}.__unknown`;
+    const old = { ...row, __present: name, [marker]: ["0", "1"] };
+    await b.failedAutosave(form, old);
+    await b.failedAutosave(form, { ...row, __present: name, [marker]: "0" });
+    assert.equal(b.queue().length, 2, "unchecking does not replace the older clear at enqueue");
+    const state = { value: "original", unknown: false };
+    b.fetch(async () => ({ ok: false }));
+    await b.api.flush();
+    assert.equal(b.calls.length, 1, "a failed clear must stay ahead of the blank save");
+    assert.equal(b.queue().length, 2);
+    b.fetch(async (url, { body }) => {
+      const values = new URLSearchParams(body);
+      state.unknown = values.getAll(marker).at(-1) === "1";
+      if (state.unknown) state.value = "";
+      return { ok: true };
+    });
+    await b.api.flush();
+    assert.deepEqual(state, { value: "", unknown: false });
+    assert.deepEqual(b.queue(), []);
+
+    for (const value of ["replacement", "__clear__"]) {
+      const covered = browser(false);
+      await covered.failedAutosave(form, old);
+      covered.fetch(async () => ({ ok: false }));
+      await covered.sendRequest(covered.configureRequest(form, { ...row, [marker]: "0", [name]: value }));
+      assert.equal(covered.liveCalls.length, 1, "a posted value can replace the earlier clear");
+      assert.deepEqual(covered.queue(), []);
+    }
+  }
+}
+
+async function legacyReplaysAtQuota() {
+  const storage = sharedStorage();
+  const b = browser(false, storage);
+  const entry = { url: "/save", body: "field=legacy", at: 1 };
+  b.seed([entry, entry, { ...entry, body: "field=last" }]);
+  let quotaErrors = 0;
+  storage.write = (key, value) => {
+    if (value.length > (storage.values.get(key) || "").length) {
+      quotaErrors++;
+      throw new Error("QuotaExceededError");
+    }
+  };
+  await b.api.flush();
+  assert.ok(quotaErrors > 0);
+  assert.deepEqual(b.calls, ["field=legacy", "field=legacy", "field=last"]);
+  assert.deepEqual(b.queue(), []);
+  await browser(false, storage).api.flush();
+}
+
+async function recoversAfterStorageFailure() {
+  const storage = sharedStorage();
+  storage.now = () => 1000;
+  const b = browser(false, storage);
+  await b.api.enqueue("/save", "name=Old");
+  storage.read = () => { throw new Error("storage unavailable"); };
+  await b.api.enqueue("/save", "name=New");
+  await b.api.flush();
+  assert.deepEqual(b.calls, [], "an unreadable older save cannot be bypassed");
+  delete storage.read;
+  const oldKey = Array.from(storage.values.keys())[0];
+  let reads = 0;
+  storage.read = (key) => {
+    if (key === oldKey && ++reads === 2) throw new Error("storage temporarily unavailable");
+  };
+  await b.api.flush();
+  assert.deepEqual(b.calls, [], "a read failure during replay cannot let a newer save pass");
+  delete storage.read;
+  storage.remove = () => { throw new Error("storage unavailable"); };
+  storage.write = () => { throw new Error("storage unavailable"); };
+  await b.api.flush();
+  await b.api.flush();
+  assert.deepEqual(b.calls, ["name=Old"], "failed cleanup leaves the newer edit pending and does not resend the completed save");
+  delete storage.write;
+  await b.api.flush();
+  assert.deepEqual(b.calls, ["name=Old", "name=New"], "the newer edit goes through when the older copy can be retired");
+  const reloaded = browser(false, storage);
+  await reloaded.api.flush();
+  assert.deepEqual(reloaded.calls, [], "a shorter record can retire a save when removal fails");
+  assert.deepEqual(b.queue(), []);
+}
+
+async function repeatingRowCoverage() {
+  const form = { "hx-post": "/save", "data-autosave-id": "response-a:screen-1" };
+  const previous = {
+    __present: "kids", "kids[0].__row": "one", "kids[0].name": "One", "kids[0].masked": "edited",
+    "kids[1].__row": "two", "kids[1].name": "Two",
+  };
+  const removed = { __present: "kids", "kids[0].__row": "two", "kids[0].name": "New" };
+  const b = browser(false);
+  await b.failedAutosave(form, previous);
+  b.fetch(async () => ({ ok: false }));
+  await b.sendRequest(b.configureRequest(form, removed));
+  assert.equal(b.liveCalls.length, 1, "a newer save can replace a failed edit to a row it removes");
+  assert.deepEqual(b.queue(), []);
+
+  const c = browser(false);
+  await c.failedAutosave(form, removed);
+  c.fetch(async () => ({ ok: false }));
+  await c.sendRequest(c.configureRequest(form, previous));
+  assert.deepEqual(c.liveCalls, [], "adding a row cannot bypass an edit that may clear the earlier row values");
+  assert.equal(c.queue().length, 2);
+}
+
 async function main() {
-  const review = await Promise.allSettled([retriesUncoveredFields(), sharedFormTemplate(), failedLockBackend()]);
+  const both = storageWithIndexedDB();
+  both.locks = sharedStorage().locks;
+  const fallback = { ...both, locks: { request: async () => { throw new Error("Web Locks unavailable"); } } };
+  const review = await Promise.allSettled([
+    retriesUncoveredFields(), sharedFormTemplate(), failedLockBackend(), liveRetiresFailedReplay(),
+    maskedUnknownClearStaysPending(), legacyReplaysAtQuota(), recoversAfterStorageFailure(), repeatingRowCoverage(),
+    liveAndReplayShareOrder(sharedStorage(), false), liveAndReplayShareOrder(sharedStorage(), true),
+    liveAndReplayShareOrder(storageWithIndexedDB(), false), liveAndReplayShareOrder(storageWithIndexedDB(), true),
+    liveAndReplayShareOrder(both, false, fallback),
+  ]);
   const failures = review.filter((result) => result.status === "rejected");
   if (failures.length) throw new AggregateError(failures.map((result) => result.reason));
   await checks(false);
@@ -483,15 +698,16 @@ async function main() {
   await jsonRetry.api.flush();
   jsonRetry.fetch(async () => ({ ok: true }));
   await jsonRetry.api.flush();
-  assert.deepEqual(jsonRetry.calls, [olderPatch, newerPatch, olderPatch, newerPatch]);
+  assert.deepEqual(jsonRetry.calls, [olderPatch, olderPatch, newerPatch]);
   assert.deepEqual(jsonRetry.queue(), []);
   const legacyJSON = browser(false);
   legacyJSON.seed([
     { url: "/save", body: "p1", headers: json, at: 1 },
-    { url: "/save", body: "p2", headers: json, at: 2 },
+    { url: "/save", body: "p2", headers: json, at: 1 },
+    { url: "/save", body: "p3", headers: json, at: 1 },
   ]);
   await legacyJSON.api.flush();
-  assert.deepEqual(legacyJSON.calls, ["p1", "p2"]);
+  assert.deepEqual(legacyJSON.calls, ["p1", "p2", "p3"], "legacy entries keep array order within a timestamp");
   console.log("offline_queue_test.js: ok (shared replay and opaque-origin fallback)");
 }
 let completed = false;

@@ -637,13 +637,22 @@ How the pieces behave:
   or set `data-autosave="1"` and use `data-response-id` or a posted `response_id`.
   With a response ID, `data-form-id` or the DOM `id` can identify the screen.
   A DOM `id` by itself leaves saves separate. JSON patches also stay separate.
-- Replay sends entries in queue order. A successful save clears earlier entries
-  for the same URL and identity only when it covers their fields. A presence
-  marker alone can leave a masked value unchanged. If an earlier edit still needs
-  to go through, the queue retries it and the newer save in order.
-- Web Locks or IndexedDB coordinate replay across tabs. If both are unavailable,
-  saves still go into separate `localStorage` entries, and replay can overlap
-  across tabs. If `localStorage` is blocked, saves stay in the current tab's memory.
+- Live HTMX saves and replay share the same send order. A later save can pass a
+  failed save for the same response and screen when it replaces every pending
+  edit in that save. If it succeeds, it clears the earlier save from the queue.
+  Otherwise, an earlier save with an edit that still needs to go through stays
+  ahead of later saves for that response and screen. Saves with a different
+  known identity can continue.
+- Unchecking “I don't know” without posting a masked value keeps the stored
+  value, so it leaves an earlier masked clear pending. Posting a replacement,
+  `ClearMaskedValue`, or a checked “I don't know” replaces the earlier clear.
+- Web Locks and IndexedDB coordinate live saves and replay across tabs. If both
+  are unavailable, saves still go into separate `localStorage` entries. Sends
+  stay in order within a tab and can overlap across tabs. If storage rejects a
+  new save, the current tab keeps the body in memory. If shared storage becomes
+  unreadable or keeps an older copy that the queue cannot retire, pending edits
+  can resume once storage is usable. Legacy saves can replay even when storage
+  has no room to add entry IDs.
 - Set `window.TOGAVSU_FORMS_QUEUE_KEY` before loading `OfflineQueueJS` to scope the
   queue by module or response. For example, use `intake:response:<response-id>` on
   every page that queues or replays saves for that response. The default is

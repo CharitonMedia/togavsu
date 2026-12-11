@@ -27,53 +27,69 @@ import (
 // ClearMaskedValue to erase. File inputs are stripped from urlencoded autosave;
 // file answers are set only by the upload endpoint.
 //
-// OfflineQueueJS is a small script modules embed beside the HTMX form. It queues
-// autosave bodies in localStorage while offline and flushes them when the
-// browser is online again. TOGAVSU_FORMS_QUEUE_KEY can scope the queue per response.
+// OfflineQueueJS sends live HTMX autosaves and queued retries in order. It keeps
+// pending saves in localStorage when available and retries them on reconnect.
+// TOGAVSU_FORMS_QUEUE_KEY can scope the queue per response.
 const OfflineQueueJS = `(function(){
   var KEY = window.TOGAVSU_FORMS_QUEUE_KEY || "togavsu-forms-offline-queue";
+  if (window.TogavsuFormsOffline) return;
   var LOCK_PREFIX = "togavsu-forms:" + KEY + ":";
   var ENTRY_PREFIX = "togavsu-forms:entry:" + JSON.stringify(KEY) + ":";
+  var LEGACY = Symbol();
+  var LEGACY_ORDER = Symbol();
   // Opaque-origin CSP sandboxes (no allow-same-origin) throw on localStorage; keep a
   // same-tab memory fallback so enqueue/flush still work on /p/ and /m/ pages.
   var mem = new Map();
+  var retired = new Set();
+  var liveRequests = new Map();
   var shared = true;
   try { localStorage.getItem(KEY); }
   catch (e) { shared = false; }
   var sequence = 0;
+  var lastAt = 0;
   var flushing = null;
   var flushAgain = false;
+  var sending = Promise.resolve();
   var lockDB;
   function queueId(){
     return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + "-" + sequence++;
   }
   function legacyEntries(){
     if (!shared) return [];
+    var raw = localStorage.getItem(KEY);
     try {
-      var entries = JSON.parse(localStorage.getItem(KEY)||"[]");
+      var entries = JSON.parse(raw||"[]");
       return Array.isArray(entries) ? entries.filter(function(item){ return item && typeof item === "object"; }) : [];
     }
     catch (e) { return []; }
   }
   function saveLegacy(entries){
-    try { localStorage.setItem(KEY, JSON.stringify(entries)); }
-    catch (e) { /* Keep the original entries for retry. */ }
+    localStorage.setItem(KEY, JSON.stringify(entries));
   }
   function load(){
-    var q = legacyEntries().concat(Array.from(mem.values()));
+    var q = legacyEntries();
+    q.forEach(function(item, index){
+      item[LEGACY_ORDER] = index - q.length;
+      if (!item.id) item[LEGACY] = JSON.stringify(item);
+    });
+    q = q.concat(Array.from(mem.values()));
     if (shared) {
-      try {
-        for (var i=0;i<localStorage.length;i++){
-          var key = localStorage.key(i);
-          if (!key || !key.startsWith(ENTRY_PREFIX)) continue;
-          try {
-            var item = JSON.parse(localStorage.getItem(key));
-            if (item && item.id) q.push(item);
-          } catch (e) { /* Continue past an unreadable entry. */ }
-        }
-      } catch (e) { /* Local storage can become unavailable after the page loads. */ }
+      for (var i=0;i<localStorage.length;i++){
+        var key = localStorage.key(i);
+        if (!key || !key.startsWith(ENTRY_PREFIX)) continue;
+        var raw = localStorage.getItem(key);
+        try {
+          var item = JSON.parse(raw);
+          if (item && item.id) q.push(item);
+        } catch (e) { /* Continue past an invalid entry. */ }
+      }
     }
-    return q.sort(function(a,b){ return (a.at || 0) - (b.at || 0); });
+    var hidden = Array.from(retired);
+    return q.filter(function(item){ return !takeMatch(hidden, item); }).sort(compare);
+  }
+  function compare(a,b){
+    return (a.at || 0) - (b.at || 0) || (a[LEGACY_ORDER] || 0) - (b[LEGACY_ORDER] || 0) ||
+      (a.id || "").localeCompare(b.id || "");
   }
   function storeEntry(entry){
     // Separate keys let two tabs append even without a lock.
@@ -84,25 +100,34 @@ const OfflineQueueJS = `(function(){
     mem.set(entry.id, entry);
     return !shared;
   }
-  function hasEntry(id){
-    if (mem.has(id)) return true;
-    if (!shared) return false;
-    try { if (localStorage.getItem(ENTRY_PREFIX + id)) return true; }
-    catch (e) { return false; }
-    return legacyEntries().some(function(item){ return item.id === id; });
+  function sameEntry(a,b){
+    return a.id ? a.id === b.id : !b.id && a[LEGACY] === (b[LEGACY] || JSON.stringify(b));
   }
-  function removeEntries(ids){
-    if (!ids.size) return;
-    ids.forEach(function(id){
-      mem.delete(id);
-      if (shared) {
-        try { localStorage.removeItem(ENTRY_PREFIX + id); }
-        catch (e) { /* The save can be retried. */ }
-      }
+  function takeMatch(items, entry){
+    var index = items.findIndex(function(item){ return sameEntry(item, entry); });
+    return index < 0 ? null : items.splice(index, 1)[0];
+  }
+  function cleanRetired(){
+    if (!retired.size || !shared) return;
+    try {
+      var items = Array.from(retired);
+      items.forEach(function(item){
+        if (!item.id) return;
+        var key = ENTRY_PREFIX + item.id;
+        try { localStorage.removeItem(key); }
+        catch (e) { if (localStorage.getItem(key) !== null) localStorage.setItem(key, "null"); }
+      });
+      var legacy = legacyEntries();
+      var keep = legacy.filter(function(item){ return !takeMatch(items, item); });
+      if (keep.length !== legacy.length) saveLegacy(keep);
+      retired.clear();
+    } catch (e) { /* Keep completed saves retired in this tab and try cleanup again. */ }
+  }
+  function removeEntries(items){
+    items.forEach(function(item){
+      if (!mem.delete(item.id) && shared) retired.add(item);
     });
-    var legacy = legacyEntries();
-    var keep = legacy.filter(function(item){ return !ids.has(item.id); });
-    if (keep.length !== legacy.length) saveLegacy(keep);
+    cleanRetired();
   }
   function openLockDB(){
     return new Promise(function(resolve, reject){
@@ -148,17 +173,11 @@ const OfflineQueueJS = `(function(){
       keepAlive();
     });
   }
-  async function withLock(name, work){
-    if (!shared) return work(true);
+  async function withDBFallback(name, work, locked){
     var pending;
     function run(){
       pending = Promise.resolve().then(function(){ return work(true); });
       return pending;
-    }
-    try {
-      if (navigator.locks) return await navigator.locks.request(LOCK_PREFIX + name, run);
-    } catch (e) {
-      if (pending) return pending;
     }
     var opening = lockDB;
     try {
@@ -170,11 +189,27 @@ const OfflineQueueJS = `(function(){
       if (lockDB === opening) lockDB = null;
       if (pending) return pending;
     }
-    // Separate storage keys keep appends safe when neither lock backend is available.
-    return work(false);
+    return work(locked);
   }
-  function csrfToken(){
-    var el = document.querySelector("input[name=csrf]");
+  async function withLock(name, work){
+    if (!shared) return work(true);
+    var pending;
+    try {
+      if (navigator.locks) {
+        return await navigator.locks.request(LOCK_PREFIX + name, function(){
+          // Share the IndexedDB lock with tabs that cannot use Web Locks.
+          pending = withDBFallback(name, work, true);
+          return pending;
+        });
+      }
+    } catch (e) {
+      if (pending) return pending;
+    }
+    // Separate storage keys keep appends safe when neither backend can lock.
+    return withDBFallback(name, work, false);
+  }
+  function csrfToken(form){
+    var el = (form && form.querySelector ? form : document).querySelector("input[name=csrf]");
     return el && el.value ? el.value : (window.TOGAVSU_PUBLIC_CSRF || "");
   }
   function contentType(headers){
@@ -186,8 +221,13 @@ const OfflineQueueJS = `(function(){
     var id = elt.getAttribute("data-autosave-id");
     if (id) return id;
     var posted = params.response_id;
-    if (Array.isArray(posted)) posted = posted.length === 1 ? posted[0] : "";
-    var response = elt.getAttribute("data-response-id") || posted;
+    if (Array.isArray(posted)) {
+      if (new Set(posted).size !== 1) return "";
+      posted = posted[0];
+    }
+    var response = elt.getAttribute("data-response-id");
+    if (posted && response && posted !== response) return "";
+    response = response || posted;
     var form = elt.getAttribute("data-form-id") || elt.getAttribute("id") || "";
     return typeof response === "string" && response ? [response, form] : "";
   }
@@ -195,7 +235,19 @@ const OfflineQueueJS = `(function(){
     var id = item.formId;
     // Older queues could store ["", form] when only a DOM id was available.
     if (!(typeof id === "string" ? id : Array.isArray(id) && id[0])) return "";
-    return JSON.stringify([item.url, id]);
+    return JSON.stringify([saveURL(item.url), id]);
+  }
+  function sameScope(a,b){
+    var formA = formKey(a);
+    var formB = formKey(b);
+    return saveURL(a.url) === saveURL(b.url) && (!formA || !formB || formA === formB);
+  }
+  function saveURL(url){
+    try {
+      var resolved = new URL(url, document.baseURI);
+      resolved.hash = "";
+      return resolved.href;
+    } catch (e) { return url; }
   }
   function isWholeForm(item){
     return typeof item.body === "string" &&
@@ -221,45 +273,112 @@ const OfflineQueueJS = `(function(){
       var values = params.getAll(name);
       return values[values.length-1];
     }
+    function unknown(fields, name){
+      var value = last(fields.params, name + ".__unknown");
+      return value && value !== "0" && value !== "false";
+    }
+    function rowKeys(fields, group){
+      return fields.names.filter(function(key){
+        if (!key.startsWith(group + "[")) return false;
+        return /^\[\d+\]\.__row$/.test(key.slice(group.length));
+      });
+    }
+    function replacesRows(oldGroup, group, rows){
+      var oldIDs = rowKeys(prev, oldGroup).map(function(row){ return last(prev.params, row); });
+      var ids = rows.map(function(row){ return last(next.params, row); });
+      if (ids.some(function(id){ return !id || !oldIDs.includes(id); }) || new Set(ids).size !== ids.length) return false;
+      return next.names.every(function(key){
+        return !key.startsWith(group + "[") || rows.some(function(row){
+          return key.startsWith(row.slice(0, -"__row".length));
+        });
+      });
+    }
     function matches(name, marker){
+      var mapped = "";
+      var end = 0;
       for (var part of name.matchAll(/\[\d+\]\./g)) {
-        var group = name.slice(0, part.index);
-        var row = name.slice(0, part.index + part[0].length) + "__row";
-        // An empty repeating group explicitly removes all its rows. Otherwise a
-        // field at the same index covers the old one only on the same row.
-        if (next.present.has(group) && !next.names.some(function(key){ return key.startsWith(group + "["); })) return true;
-        var rowId = last(prev.params, row);
-        if (!rowId || last(next.params, row) !== rowId) return false;
+        var group = mapped + name.slice(end, part.index);
+        var oldGroup = name.slice(0, part.index);
+        end = part.index + part[0].length;
+        if (unknown(next, group)) return true;
+        var rows = rowKeys(next, group);
+        var hasChildren = next.names.some(function(key){ return key.startsWith(group + "["); });
+        if (next.present.has(group) && !hasChildren) return true;
+        if (!hasChildren || !replacesRows(oldGroup, group, rows)) return false;
+        var rowId = last(prev.params, name.slice(0, end) + "__row");
+        var row = rowId && rows.find(function(key){ return last(next.params, key) === rowId; });
+        if (!rowId) return false;
+        if (!row) return true;
+        mapped = row.slice(0, -"__row".length);
       }
-      if (marker) return next.present.has(name) || next.params.has(name);
+      var key = mapped + name.slice(end);
+      if (name.endsWith(".__unknown")) {
+        var field = key.slice(0, -".__unknown".length);
+        // Unchecking "I don't know" alone keeps a masked value. Checking it
+        // clears that value, just like posting a nonempty replacement does.
+        if (unknown(prev, name.slice(0, -".__unknown".length))) {
+          return unknown(next, field) || !!last(next.params, field);
+        }
+        return next.params.has(key) || next.present.has(field) || next.params.has(field);
+      }
+      if (unknown(next, key)) return true;
+      if (marker) {
+        // Adding rows can reintroduce a row that the older save intended to
+        // remove. A newer copy cannot replace that removal in this case.
+        if (next.names.some(function(child){ return child.startsWith(key + "["); })) {
+          return replacesRows(name, key, rowKeys(next, key));
+        }
+        return next.present.has(key) || next.params.has(key);
+      }
       // A marker alone, or a blank value, may leave a masked answer untouched.
-      return next.params.has(name) && (!last(prev.params, name) || last(next.params, name));
+      return next.params.has(key) && (!last(prev.params, name) || last(next.params, key));
     }
     return prev.names.every(function(name){ return matches(name, false); }) &&
       Array.from(prev.present).every(function(name){ return matches(name, true); });
   }
-  function enqueue(url, body, headers, formId){
-    var entry = {id:queueId(), url:url, body:body, headers:headers||{}, at:Date.now()};
+  function canReplace(newer, older){
+    var form = formKey(newer);
+    return form && form === formKey(older) && isWholeForm(newer) && isWholeForm(older) && covers(newer, older);
+  }
+  function makeEntry(url, body, headers, formId){
+    lastAt = Math.max(Date.now(), lastAt + 1);
+    var entry = {id:queueId(), url:saveURL(url), body:body, headers:headers||{}, at:lastAt};
     if (formId) entry.formId = formId;
+    return entry;
+  }
+  function enqueue(url, body, headers, formId){
+    return enqueueEntry(makeEntry(url, body, headers, formId));
+  }
+  function enqueueEntry(entry){
     return withLock("queue", function(locked){
-      var q = load();
+      var q;
+      try { q = load(); }
+      catch (e) { mem.set(entry.id, entry); return; }
       if (q.length) entry.at = Math.max(entry.at, (q[q.length-1].at || 0) + 1);
+      lastAt = Math.max(lastAt, entry.at);
       if (!storeEntry(entry) || !locked) return;
       var key = replacementKey(entry);
-      if (key) removeEntries(new Set(q.filter(function(item){
-        return item.id && replacementKey(item) === key && covers(entry, item);
-      }).map(function(item){ return item.id; })));
+      if (key) removeEntries(q.filter(function(item){
+        return replacementKey(item) === key && covers(entry, item);
+      }));
     });
   }
   function replayEntries(locked){
-    // Give entries from the old queue array IDs before awaiting fetch.
-    var legacy = legacyEntries();
-    var migrated = false;
-    legacy.forEach(function(item){
-      if (!item.id) { item.id = queueId(); migrated = true; }
-    });
-    if (migrated) saveLegacy(legacy);
-    var q = load().filter(function(item){ return item.id; });
+    cleanRetired();
+    var q;
+    try {
+      // At quota, an old entry can still be replayed and removed by its
+      // original contents even when adding IDs would make the array too large.
+      if (locked && !retired.size) {
+        var legacy = legacyEntries();
+        var unstamped = legacy.filter(function(item){ return !item.id; });
+        if (unstamped.length) {
+          unstamped.forEach(function(item){ item.id = queueId(); });
+          try { saveLegacy(legacy); } catch (e) { /* Load the original array. */ }
+        }
+      }
+      q = load();
+    } catch (e) { return []; }
     if (!locked) return q;
     var latest = new Map();
     var dropped = new Set();
@@ -268,12 +387,12 @@ const OfflineQueueJS = `(function(){
       var key = replacementKey(entry);
       if (key) {
         if (latest.has(key)) {
-          if (covers(latest.get(key), entry)) dropped.add(entry.id);
+          if (covers(latest.get(key), entry)) dropped.add(entry);
         } else if (!shared || !mem.has(entry.id)) latest.set(key, entry);
       }
     }
     removeEntries(dropped);
-    return q.filter(function(item){ return !dropped.has(item.id); });
+    return q.filter(function(item){ return !dropped.has(item); });
   }
   async function post(item){
     try {
@@ -294,34 +413,55 @@ const OfflineQueueJS = `(function(){
       return res.ok;
     } catch (e) { return false; }
   }
-  async function replay(){
+  function hasEntry(item){
+    if (item.id && mem.has(item.id)) return true;
+    if (!shared) return false;
+    if (item.id && Array.from(retired).some(function(done){ return sameEntry(done, item); })) return false;
+    if (item.id) {
+      var stored = localStorage.getItem(ENTRY_PREFIX + item.id);
+      if (stored && stored !== "null") return true;
+    }
+    var hidden = Array.from(retired);
+    return legacyEntries().some(function(entry){ return !takeMatch(hidden, entry) && sameEntry(item, entry); });
+  }
+  async function replay(live){
     if (!navigator.onLine) return;
     var q = await withLock("queue", replayEntries);
+    var waiting = [];
     for (var i=0;i<q.length;i++){
       var item = q[i];
+      if (live && compare(item, live) > 0) break;
+      if (live && !sameScope(item, live)) continue;
       var attempt = await withLock("queue", function(){
-        // Another tab may have replaced this copy while a request was pending.
-        // Release the queue lock as soon as the request starts.
-        if (hasEntry(item.id)) return { success: post(item) };
-      });
-      if (!attempt || !(await attempt.success)) continue;
-      await withLock("queue", function(){
-        var sent = new Set();
-        var form = formKey(item);
-        var wholeForm = isWholeForm(item);
-        var retry = false;
-        for (var j=0;form && j<i;j++){
-          var earlier = q[j];
-          if (formKey(earlier) !== form || !hasEntry(earlier.id)) continue;
-          if (wholeForm && isWholeForm(earlier) && covers(item, earlier)) sent.add(earlier.id);
-          else retry = true;
+        var earlier;
+        try {
+          // Another tab may have replaced a copy while a request was pending.
+          if (!hasEntry(item)) return;
+          waiting = waiting.filter(hasEntry);
+          earlier = waiting.filter(function(old){ return sameScope(old, item); });
+        } catch (e) { return {unreadable:true}; }
+        // A save still visible in shared storage could be retried by another
+        // tab. Wait to send a later edit until the stale copy is retired there.
+        if (Array.from(retired).some(function(old){ return compare(old, item) < 0 && sameScope(old, item); })) {
+          return {blocked:true};
         }
-        // Replay the newer values again after a failed earlier edit to the same
-        // form so that retrying the earlier body cannot leave stale values behind.
-        if (!retry) sent.add(item.id);
-        removeEntries(sent);
+        // A newer save can pass a failed save only when it replaces every
+        // pending edit in that save. Otherwise keep both in order for retry.
+        if (earlier.some(function(old){ return !canReplace(item, old); })) return {blocked:true};
+        // Release the queue lock as soon as the request starts.
+        var transmit = liveRequests.get(item.id);
+        return {earlier:earlier, success:transmit ? transmit() : post(item)};
       });
+      if (!attempt) continue;
+      if (attempt.unreadable) return;
+      if (attempt.blocked || !(await attempt.success)) waiting.push(item);
+      else await withLock("queue", function(){ removeEntries(attempt.earlier.concat(item)); });
     }
+  }
+  function sendInOrder(work){
+    var next = sending.then(function(){ return withLock("replay", work); });
+    sending = next.catch(function(){});
+    return next;
   }
   function flush(){
     if (flushing) { flushAgain = true; return flushing; }
@@ -329,7 +469,7 @@ const OfflineQueueJS = `(function(){
       try {
         do {
           flushAgain = false;
-          await (navigator.onLine ? withLock("replay", replay) : undefined);
+          await (navigator.onLine ? sendInOrder(function(){ return replay(); }) : undefined);
         } while (flushAgain);
       } finally { flushing = null; }
     })();
@@ -367,34 +507,56 @@ const OfflineQueueJS = `(function(){
       }
     }
     try {
-      var csrf = csrfToken();
+      var csrf = typeof params.csrf === "string" && params.csrf || csrfToken(elt);
       if (csrf) {
         if (headers && typeof headers === "object") headers["X-CSRF-Token"] = csrf;
         if (!params.csrf) params.csrf = csrf;
       }
-      var parts = [];
-      Object.keys(params).forEach(function(k){
-        var v = params[k];
-        if (Array.isArray(v)) {
-          v.forEach(function(one){ parts.push(encodeURIComponent(k)+"="+encodeURIComponent(one==null?"":one)); });
-        } else {
-          parts.push(encodeURIComponent(k)+"="+encodeURIComponent(v==null?"":v));
-        }
-      });
-      // HTMX exposes this configuration again on sendError.
-      request._togavsuBody = parts.join("&");
       request._togavsuCSRF = csrf;
       request._togavsuURL = url;
       request._togavsuFormId = formIdentity(elt, params);
     } catch (err) {}
   });
-  document.addEventListener("htmx:sendError", function(e){
-    var request = e.detail && e.detail.requestConfig;
-    if (!request || !request._togavsuBody) return;
-    var hdrs = {"Content-Type":"application/x-www-form-urlencoded","X-Togavsu-Forms-Offline":"1"};
-    var csrf = request._togavsuCSRF || csrfToken();
-    if (csrf) hdrs["X-CSRF-Token"] = csrf;
-    return enqueue(request._togavsuURL, request._togavsuBody, hdrs, request._togavsuFormId);
+  document.addEventListener("htmx:beforeSend", function(e){
+    var detail = e.detail;
+    var request = detail && detail.requestConfig;
+    if (!request || !request._togavsuURL) return;
+    var xhr = detail.xhr;
+    var send = xhr.send.bind(xhr);
+    xhr.send = function(body){
+      var hdrs = {"Content-Type":contentType(request.headers),"X-Togavsu-Forms-Offline":"1"};
+      var url = request.path || request._togavsuURL;
+      var entry = makeEntry(url, body, hdrs, request._togavsuFormId);
+      if (typeof body !== "string" || !isWholeForm(entry)) return send(body);
+      if (request._togavsuCSRF) hdrs["X-CSRF-Token"] = request._togavsuCSRF;
+      var queued = enqueueEntry(entry);
+      var started = false;
+      function transmit(){
+        return new Promise(function(resolve){
+          if (xhr.readyState !== 1) { resolve(false); return; }
+          started = true;
+          xhr.addEventListener("loadend", function(){
+            resolve(xhr.status >= 200 && xhr.status < 300);
+          }, {once:true});
+          try { send(body); }
+          catch (err) { started = false; resolve(false); }
+        });
+      }
+      liveRequests.set(entry.id, transmit);
+      var delivery = navigator.onLine ? sendInOrder(async function(){
+        await queued;
+        await replay(entry);
+      }) : queued;
+      return delivery.finally(function(){
+        liveRequests.delete(entry.id);
+        // Unsent XHRs do not emit abort. Let HTMX finish its request while the
+        // body remains queued, or after another tab has saved it.
+        if (!started) {
+          xhr.abort();
+          xhr.dispatchEvent(new Event("abort"));
+        }
+      });
+    };
   });
   window.addEventListener("online", flush);
   document.addEventListener("DOMContentLoaded", flush);
