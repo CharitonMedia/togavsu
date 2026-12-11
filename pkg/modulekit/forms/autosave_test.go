@@ -94,16 +94,20 @@ func TestAutosaveHandler(t *testing.T) {
 
 func TestAutosaveHandlerRequiresOneJSONObject(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		body string
-		want int
+		name        string
+		contentType string
+		body        string
+		want        int
 	}{
-		{"object with whitespace", `{"field":"name","value":"Avery"}` + " \n\t", http.StatusNoContent},
-		{"two objects", `{"field":"name","value":"Avery"} {}`, http.StatusBadRequest},
-		{"trailing text", `{"field":"name","value":"Avery"} garbage`, http.StatusBadRequest},
-		{"trailing null", `{"field":"name","value":"Avery"} null`, http.StatusBadRequest},
-		{"null", `null`, http.StatusBadRequest},
-		{"array", `[]`, http.StatusBadRequest},
+		{"object with whitespace", "application/json", `{"field":"name","value":"Avery"}` + " \n\t", http.StatusNoContent},
+		{"two objects", "application/json", `{"field":"name","value":"Avery"} {}`, http.StatusBadRequest},
+		{"trailing text", "application/json", `{"field":"name","value":"Avery"} garbage`, http.StatusBadRequest},
+		{"trailing null", "application/json", `{"field":"name","value":"Avery"} null`, http.StatusBadRequest},
+		{"null", "application/json", `null`, http.StatusBadRequest},
+		{"array", "application/json", `[]`, http.StatusBadRequest},
+		{"mixed case", "Application/JSON; charset=UTF-8", `null`, http.StatusBadRequest},
+		{"structured suffix", "Application/Vnd.Togavsu+JSON", `null`, http.StatusBadRequest},
+		{"text JSON", "Text/JSON", `null`, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -112,7 +116,7 @@ func TestAutosaveHandlerRequiresOneJSONObject(t *testing.T) {
 				return nil, nil
 			})
 			req := httptest.NewRequest(http.MethodPost, "/save", strings.NewReader(tc.body))
-			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Content-Type", tc.contentType)
 			res := httptest.NewRecorder()
 			h.ServeHTTP(res, req)
 			wantCalls := 0
@@ -334,7 +338,7 @@ func TestAutosaveHandlerOpaqueCORS(t *testing.T) {
 	if got := rec.Header().Get("X-Togavsu-Autosave"); got != "" {
 		t.Fatalf("preflight acknowledgment = %q", got)
 	}
-	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "Retry-After, X-Togavsu-Autosave" {
+	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "Retry-After, X-Togavsu-Autosave, HX-Redirect, HX-Refresh, HX-Location" {
 		t.Fatalf("exposed response headers = %q", got)
 	}
 	headers := strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers"))

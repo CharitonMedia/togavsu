@@ -23,7 +23,7 @@ const (
 	publicPageMaxBytesKey = "modules.public_page_max_bytes"
 )
 
-// publicRate limits /p/{id}/ by IP (CORE-32).
+// publicRate limits /p/{id}/ by IP for installed modules (CORE-32).
 // ponytail: ceiling: counters live in this process. Upgrade path: shared Postgres hits.
 // Trigger: more than one core process serves public pages.
 type publicRate struct {
@@ -164,6 +164,10 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 	}
 	moduleID := r.PathValue("module_id")
+	var in *Installed
+	if slug.MatchString(moduleID) {
+		in, _ = h.Svc.Installed(r.Context(), moduleID)
+	}
 
 	// Rate-limit preflights too. Answer them before checking the public route,
 	// so a removed route can return a readable rejection to the actual POST.
@@ -175,8 +179,12 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 	if rate <= 0 {
 		rate = domain.PublicPageRatePerMin
 	}
-	ip := clientIP(r)
-	if wait, ok := h.Svc.publicHits().allow(ip+"/"+moduleID, rate, h.Svc.now(), time.Minute); !ok {
+	// Unknown modules share one bucket, regardless of the supplied id or IP.
+	key := ""
+	if in != nil {
+		key = clientIP(r) + "/" + moduleID
+	}
+	if wait, ok := h.Svc.publicHits().allow(key, rate, h.Svc.now(), time.Minute); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
 		fail(domain.RateLimited())
 		return
@@ -185,8 +193,7 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	in, err := h.Svc.Installed(r.Context(), moduleID)
-	if err != nil || !in.Enabled || h.Svc.d.Runtime == nil {
+	if in == nil || !in.Enabled || h.Svc.d.Runtime == nil {
 		fail(domain.NotFound("module"))
 		return
 	}

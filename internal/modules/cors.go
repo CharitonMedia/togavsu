@@ -8,7 +8,7 @@ import (
 // opaqueOriginCORSHeaders are the non-safelisted headers HTMX and the forms kit send
 // from CSP-sandboxed /p/ and /m/ pages (Origin: null). Without a preflight answer the
 // browser blocks autosave and offline replay (CORE-33).
-const opaqueOriginCORSHeaders = "Content-Type, If-Match, If-None-Match, If-Modified-Since, If-Unmodified-Since, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, HX-History-Restore-Request, X-Togavsu-Forms-Offline, X-Togavsu-Public-CSRF, X-Togavsu-Public-Step"
+const opaqueOriginCORSHeaders = "Content-Type, If-Match, If-None-Match, If-Modified-Since, If-Unmodified-Since, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, HX-History-Restore-Request, X-Togavsu-Forms-Offline, X-Togavsu-Public-CSRF, " + PublicStepHeader + ", " + ContextHeader
 
 // isOpaqueOrigin reports a browser Origin produced by a CSP sandbox without
 // allow-same-origin (the string "null", not an https origin).
@@ -26,7 +26,7 @@ func applyOpaqueOriginCORS(h http.Header, r *http.Request) {
 	h.Set("Access-Control-Allow-Credentials", "true")
 	h.Set("Access-Control-Allow-Headers", opaqueOriginCORSHeaders)
 	h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
-	h.Add("Access-Control-Expose-Headers", "Retry-After, X-Togavsu-Autosave")
+	h.Add("Access-Control-Expose-Headers", "Retry-After, X-Togavsu-Autosave, HX-Redirect, HX-Refresh, HX-Location")
 	h.Add("Vary", "Origin")
 }
 

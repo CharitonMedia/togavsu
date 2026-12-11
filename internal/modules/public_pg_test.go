@@ -1,13 +1,33 @@
 package modules_test
 
 import (
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
+
+func TestPGUnknownPublicModuleIDsShareLimiter(t *testing.T) {
+	e := newEnv(t)
+	routes := e.h.Routes()
+	for i := 0; i <= 60; i++ {
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/p/missing-%d/save", i), nil)
+		req.Header.Set("Origin", "null")
+		res := httptest.NewRecorder()
+		routes.ServeHTTP(res, req)
+		want := http.StatusNotFound
+		if i == 60 {
+			want = http.StatusTooManyRequests
+		}
+		if res.Code != want || res.Header().Get("Access-Control-Allow-Origin") != "null" {
+			t.Fatalf("unknown module %d: status %d, want %d, headers %v", i, res.Code, want, res.Header())
+		}
+	}
+}
 
 func TestPGPublicProxyExpiredCSRFHasOpaqueCORS(t *testing.T) {
 	e := newEnv(t)

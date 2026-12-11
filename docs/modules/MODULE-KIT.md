@@ -638,30 +638,39 @@ How the pieces behave:
   oldest first. Each debounced edit captures its form body even while a request
   is pending. A custom `htmx:confirm` handler can resume an edit once with
   `issueRequest(true)`. A live HTMX save sends when the queue is empty and keeps
-  its body in memory while it sends. Failed, offline, and waiting saves are queued in
-  `localStorage`. This includes each JSON patch and each masked clear, including
+  its body in memory while it sends. An online edit that waits for its turn can
+  use its original XHR, with its credentials, for the first send while its page
+  stays open. Failed, offline, and waiting saves are queued in `localStorage`.
+  This includes each JSON patch and each masked clear, including
   a checked “I don't know” in a repeating row. Loading the queue drops drafts
   stored in the old format before this change and logs how many it dropped.
+- A queued HTMX request emits `togavsu:autosaveQueued` with `event.detail.queued`
+  set to `true`. Its `htmx.ajax()` promise resolves. Use the event to show that the
+  draft is waiting to be saved. Real cancellations still emit `htmx:sendAbort`.
 - Replay always sets `X-Togavsu-Forms-Offline: 1` and keeps headers set on the
   XHR, including preconditions set in `htmx:beforeRequest`. The queue strips
-  `Authorization`, `Cookie`, and `Proxy-Authorization` before storing a draft.
+  `Authorization`, `Cookie`, `Proxy-Authorization`, and Togavsu credential headers
+  such as `X-Togavsu-Public-Step` and `X-Togavsu-Context-Token` from the stored
+  copy and from replay. The form's `X-CSRF-Token` is kept for CSRF validation.
   Mark additional credential headers with `data-autosave-credential-headers`
   on the form or a parent, using commas or spaces between names. For direct
   `enqueue(url, body, headers, formId, credentialHeaders)` calls, pass additional
   names as an array in the fifth argument. Header names are case-insensitive. The
   `/p/` and core-served `/m/` proxies allow the conditional headers on
-  opaque-origin preflights and expose `X-Togavsu-Autosave` and `Retry-After`.
+  opaque-origin preflights and expose `X-Togavsu-Autosave`, `Retry-After`, and
+  the three HTMX navigation headers.
   Replay uses `same-origin` credentials when the original XHR had
   `withCredentials` off and `include` when it was on. Drafts queued directly
   with `enqueue` use `include`. The browser supplies headers such as `Cookie`
   and `Origin`, and the destination's CORS policy applies.
 - The handler sends `X-Togavsu-Autosave: saved` after the save callback succeeds.
-  A 2xx with this header acknowledges the save. A bare 204 from the save URL also
-  acknowledges the save for older modules. Replay stops at redirects, and live
-  autosave checks the final response URL. After replay sees the acknowledgment,
-  it cancels the response body and can finish the draft without waiting for the
-  body to end. The queue suppresses HTMX redirects and refreshes on responses
-  without acknowledgment and continues to report errors.
+  A live save needs a 2xx with this header from the save URL. A live 2xx without
+  the header queues the draft for retry. Replay uses manual redirects and also
+  accepts a bare 204 from the save URL for older modules. An opaque redirect
+  keeps the draft queued. Replay uses the status and headers to decide what to
+  do and cancels the unused body. The queue applies `HX-Redirect`, `HX-Refresh`,
+  or `HX-Location` from an acknowledged save only after all pending drafts are
+  saved or durably stored.
 - When exactly one form matches the save URL, response and screen, replay uses
   the first available CSRF token from the form's `hx-headers`, its hidden
   `csrf` field, `TOGAVSU_PUBLIC_CSRF`, and the saved request. The queue can
@@ -687,7 +696,8 @@ How the pieces behave:
   original data and the HTTP status as `heldStatus`. The autosave handler
   returns 413 for a body over 1 MiB before it calls the save callback. It returns
   400 for an invalid body or a plain save callback error. A JSON body must
-  contain one object followed only by whitespace. Return or wrap
+  contain one object followed only by whitespace. This applies to
+  `application/json` and media types ending in `+json`, in any letter case. Return or wrap
   `forms.ErrAutosaveTransient` for a retryable 503 or `forms.ErrAutosaveRejected`
   for a permanent 422.
 - Web Locks coordinate the replay turn across tabs, with IndexedDB available

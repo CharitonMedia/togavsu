@@ -163,15 +163,28 @@ async function checkScriptOrder(inlineQueueFirst) {
       assert.equal(live, undefined);
       live = this;
     }
-    abort() { this.readyState = 0; }
+    abort() {
+      this.readyState = 0;
+      if (live !== this) return;
+      live = undefined;
+      this.dispatchEvent(new BrowserEvent("abort"));
+      this.dispatchEvent(new BrowserEvent("loadend"));
+    }
+    fail() {
+      live = undefined;
+      this.readyState = 4;
+      this.status = 0;
+      this.dispatchEvent(new BrowserEvent("error"));
+      this.dispatchEvent(new BrowserEvent("loadend"));
+    }
     succeed() {
       this.respond(204, new Headers({ "X-Togavsu-Autosave": "saved" }));
     }
-    respond(status, headers) {
+    respond(status, headers, responseURL = new URL(this.url, document.baseURI).href) {
       live = undefined;
       this.readyState = 4;
       this.status = status;
-      this.responseURL = new URL(this.url, document.baseURI).href;
+      this.responseURL = responseURL;
       this.responseHeaders = headers;
       this.dispatchEvent(new BrowserEvent("load"));
       this.dispatchEvent(new BrowserEvent("loadend"));
@@ -193,6 +206,7 @@ async function checkScriptOrder(inlineQueueFirst) {
   window.setTimeout = (fn) => { timers.add(fn); return fn; };
   window.clearTimeout = (fn) => timers.delete(fn);
   const locks = new Map();
+  let elapsed = 0;
   const globals = {
     window, document, location, localStorage, Element, Document, HTMLFormElement,
     HTMLInputElement: Element, HTMLSelectElement: class {}, HTMLAnchorElement: class {},
@@ -206,6 +220,7 @@ async function checkScriptOrder(inlineQueueFirst) {
       },
     } }, XMLHttpRequest, FormData, URL, URLSearchParams,
     Event: BrowserEvent, CustomEvent: BrowserEvent, Headers,
+    Date: class extends Date { static now() { return super.now() + elapsed; } },
     clearTimeout: (fn) => timers.delete(fn),
     fetch: async (url, { body, headers }) => {
       assert.equal(live, undefined, "replay waits for the live HTMX request");
@@ -232,6 +247,8 @@ async function checkScriptOrder(inlineQueueFirst) {
     xhr.setRequestHeader("Cookie", "request-cookie");
     xhr.setRequestHeader("Proxy-Authorization", "request-proxy-auth");
     xhr.setRequestHeader("x-module-session", "request-session");
+    xhr.setRequestHeader("X-Togavsu-Public-Step", "request-step");
+    xhr.setRequestHeader("X-Togavsu-Context-Token", "request-context");
   }
   form.addEventListener("htmx:beforeRequest", setPageHeaders);
 
@@ -263,15 +280,25 @@ async function checkScriptOrder(inlineQueueFirst) {
     .map(([, value]) => JSON.parse(value))
     .filter((entry) => entry.body);
   assert.deepEqual(drafts.map(({ body }) => body), ["name=first&masked=__clear__", "name=last"]);
+  const credentials = ["Authorization", "Cookie", "Proxy-Authorization", "X-Module-Session",
+    "X-Togavsu-Public-Step", "X-Togavsu-Context-Token"];
   for (const { headers } of drafts) {
     const captured = new Headers(headers);
     assert.equal(captured.get("If-Match"), '"current", "other"');
-    for (const key of ["Authorization", "Cookie", "Proxy-Authorization", "X-Module-Session"]) {
+    for (const key of credentials) {
       assert.equal(captured.has(key), false, `${key} belongs only on the live XHR`);
     }
   }
   assert.equal(form.getAttribute("hx-sync"), null);
   assert.equal(live.headers.authorization, "request-auth");
+  live.succeed();
+  await new Promise(setImmediate);
+  assert.equal(live.headers["x-togavsu-public-step"], "request-step");
+  assert.equal(live.headers["x-togavsu-context-token"], "request-context");
+  live.succeed();
+  await new Promise(setImmediate);
+  assert.equal(live.headers.authorization, "request-auth");
+  // XHR exposes the final URL and status after following a same-URL 303.
   live.respond(204, new Headers());
   await window.TogavsuFormsOffline.flush();
   assert.deepEqual(sent, [
@@ -279,18 +306,48 @@ async function checkScriptOrder(inlineQueueFirst) {
     { body: "name=first&masked=__clear__", csrf: "header-only" },
     { body: "name=last", csrf: "header-only" },
   ]);
-  assert.equal(replayedHeaders.length, 2, "the legacy response completes the live save");
+  assert.equal(replayedHeaders.length, 0, "the missing acknowledgment leaves the final edit queued for retry");
+  assert.equal(Array.from(values.values(), JSON.parse).find((entry) => entry.body)?.body, "name=last");
+  elapsed += 1000;
+  for (const run of timers) { timers.delete(run); await run(); }
+  assert.equal(replayedHeaders.length, 1);
   for (const headers of replayedHeaders) {
     assert.equal(headers.get("If-Match"), '"current", "other"');
-    for (const key of ["Authorization", "Cookie", "Proxy-Authorization", "X-Module-Session"]) {
+    for (const key of credentials) {
       assert.equal(headers.has(key), false);
     }
   }
   await resume(true);
   await window.TogavsuFormsOffline.flush();
-  assert.equal(sent.length, 3, "the same continuation cannot send a finished edit twice");
+  assert.equal(sent.length, 4, "the same continuation cannot send a finished edit twice");
   form.removeEventListener("htmx:beforeRequest", setPageHeaders);
 
+  globals.navigator.onLine = false;
+  const outcomes = [];
+  form.addEventListener("togavsu:autosaveQueued", (event) => outcomes.push(event.detail.queued));
+  form.addEventListener("htmx:sendAbort", () => outcomes.push("aborted"));
+  form.addEventListener("htmx:sendError", () => outcomes.push("send error"));
+  const offline = window.htmx.ajax("POST", "/save", { source: form });
+  await offline;
+  assert.deepEqual(outcomes, [true], "a queued htmx.ajax resolves and emits the queued outcome");
+  assert.equal(live, undefined);
+  globals.navigator.onLine = true;
+  await window.TogavsuFormsOffline.flush();
+  const cancelled = window.htmx.ajax("POST", "/save", { source: form });
+  await new Promise(setImmediate);
+  live.abort();
+  await assert.rejects(cancelled);
+  assert.deepEqual(outcomes, [true, "aborted"], "a real cancellation still signals abort");
+  await window.TogavsuFormsOffline.flush();
+  elapsed += 1000;
+  for (const run of timers) { timers.delete(run); await run(); }
+  const networkFailure = window.htmx.ajax("POST", "/save", { source: form });
+  await new Promise(setImmediate);
+  live.fail();
+  await networkFailure;
+  assert.deepEqual(outcomes, [true, "aborted", true], "a network error resolves when the draft is queued");
+  elapsed += 1000;
+  for (const run of timers) { timers.delete(run); await run(); }
   globals.navigator.onLine = false;
   form.setAttribute("hx-request", '{"noHeaders":true}');
   name.value = "without HTMX headers";
@@ -380,6 +437,54 @@ async function checkScriptOrder(inlineQueueFirst) {
   assert.equal(location.href, document.baseURI, "an unacknowledged save cannot navigate away");
   assert.ok(Array.from(values.values(), (value) => JSON.parse(value)).some(({ body, heldStatus }) =>
     body === "name=unsaved" && !heldStatus), "the unsaved edit is still retryable");
+  elapsed += 1000;
+  for (const run of timers) { timers.delete(run); await run(); }
+
+  for (const [header, value] of [
+    ["HX-Redirect", "https://forms.example.test/next"], ["HX-Refresh", "true"],
+    ["HX-Location", '{"path":"/next","push":"false"}'],
+  ]) {
+    const old = window.htmx.ajax("POST", "/save", { source: form });
+    await new Promise(setImmediate);
+    const first = live;
+    rejectStorage = true;
+    name.value = "newer for " + header;
+    const waiting = window.htmx.ajax("POST", "/save", { source: form });
+    await waiting;
+    assert.equal(live, first);
+    assert.equal(form.querySelector("[data-autosave-storage-error]").getAttribute("role"), "alert");
+    first.respond(204, new Headers({ "X-Togavsu-Autosave": "saved", [header]: value }));
+    await old;
+    await new Promise(setImmediate);
+    const newer = live;
+    assert.equal(newer.url, "/save");
+    assert.equal(location.href, document.baseURI, header + " waited for the newer draft");
+    assert.equal(refreshes, 0);
+
+    if (header === "HX-Refresh") {
+      // A durable retry is sufficient. The page can reload while the draft waits.
+      rejectStorage = false;
+      newer.respond(503, new Headers());
+    } else {
+      newer.succeed();
+      rejectStorage = false;
+    }
+    await window.TogavsuFormsOffline.flush();
+    if (header === "HX-Redirect") {
+      assert.equal(location.pathname, "/next");
+      location.href = document.baseURI;
+    } else if (header === "HX-Refresh") {
+      assert.equal(refreshes, 1);
+      const draft = Array.from(values.values(), JSON.parse).find(({ body, heldStatus }) => body && !heldStatus);
+      assert.match(decodeURIComponent(draft.body), /newer for HX-Refresh/);
+      refreshes = 0;
+      elapsed += 1000;
+      for (const run of timers) { timers.delete(run); await run(); }
+    } else {
+      assert.deepEqual(opened.at(-1), { verb: "GET", url: "/next" });
+      live.succeed();
+    }
+  }
 }
 
 async function main() {

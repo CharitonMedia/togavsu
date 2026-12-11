@@ -2,6 +2,7 @@ package modules
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -46,7 +47,7 @@ func corsTestRoutes(upstream string) http.Handler {
 
 func TestOpaqueOriginProxyPreflight(t *testing.T) {
 	routes := corsTestRoutes("http://unused.example.test")
-	requested := []string{"content-type", "x-csrf-token", "hx-request", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "x-togavsu-forms-offline"}
+	requested := []string{"content-type", "x-csrf-token", "hx-request", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "x-togavsu-forms-offline", "x-togavsu-public-step", "x-togavsu-context-token"}
 	for _, path := range []string{"/p/forms/save", "/m/forms/save"} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodOptions, path, nil)
@@ -84,6 +85,37 @@ func TestRemovedPublicRoutePreflightIsRateLimited(t *testing.T) {
 		if res.Code != want || res.Header().Get("Access-Control-Allow-Origin") != "null" {
 			t.Fatalf("preflight %d: status %d, want %d, headers %v", i+1, res.Code, want, res.Header())
 		}
+	}
+}
+
+func TestUnknownPublicModuleIDsShareLimiter(t *testing.T) {
+	routes := corsTestRoutes("http://unused.example.test")
+	for i := 0; i <= 60; i++ {
+		method, want := http.MethodPost, http.StatusNotFound
+		if i%2 == 1 {
+			method, want = http.MethodOptions, http.StatusNoContent
+		}
+		if i == 60 {
+			want = http.StatusTooManyRequests
+		}
+		req := httptest.NewRequest(method, fmt.Sprintf("/p/Unknown-%d/save", i), nil)
+		req.RemoteAddr = fmt.Sprintf("192.0.2.%d:1000", i+1)
+		req.Header.Set("Origin", "null")
+		res := httptest.NewRecorder()
+		routes.ServeHTTP(res, req)
+		if res.Code != want || res.Header().Get("Access-Control-Allow-Origin") != "null" {
+			t.Fatalf("unknown module %d: status %d, want %d, headers %v", i, res.Code, want, res.Header())
+		}
+		if i == 60 && res.Header().Get("Retry-After") == "" {
+			t.Fatal("rate limit response did not include Retry-After")
+		}
+	}
+	req := httptest.NewRequest(http.MethodOptions, "/p/forms/save", nil)
+	req.Header.Set("Origin", "null")
+	res := httptest.NewRecorder()
+	routes.ServeHTTP(res, req)
+	if res.Code != http.StatusNoContent {
+		t.Fatalf("known module preflight shares unknown module limit: %d", res.Code)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -42,6 +43,9 @@ const OfflineQueueJS = `(function(){
   var markers = new Set();
   var storageFailures = new Map();
   var pendingPositions = [];
+  var originals = new Map();
+  var admissions = 0;
+  var navigation;
   // Later edits from this tab can only be published after this set's head.
   var unpublished = new Set();
   var liveOnly;
@@ -139,6 +143,12 @@ const OfflineQueueJS = `(function(){
         entries.set(id, item);
       }
     }
+    if (originals.size) {
+      var ids = new Set(Array.from(entries.keys(), draftId));
+      for (var id of originals.keys()) {
+        if (!ids.has(id)) originals.delete(id);
+      }
+    }
     return Array.from(entries.values()).sort(function(a,b){
       return order(a.id) - order(b.id) || a.at - b.at || a.id.localeCompare(b.id);
     });
@@ -149,7 +159,8 @@ const OfflineQueueJS = `(function(){
     catch (e) { return null; }
   }
   function isMarker(item){
-    return item && Object.keys(item).length === 2 && /^(web|db)-[^:]+:[^:]+$/.test(item.id);
+    return item && /^(web|db)-[^:]+:[^:]+$/.test(item.id) &&
+      (Object.keys(item).length === 2 || (item.waiting && !markers.has(item.id)));
   }
   function forgetMarker(id){
     if (markers.delete(id) && !markers.size) {
@@ -187,6 +198,7 @@ const OfflineQueueJS = `(function(){
     if (status && !stored) mem.set(item.id, held);
     else mem.delete(item.id);
     clearStorageFailure(item);
+    navigation = navigation || finished.navigation;
     var notify = finished.notify;
     var release = finished.release;
     finished = null;
@@ -196,6 +208,22 @@ const OfflineQueueJS = `(function(){
   async function placePending(){
     if (shared) discardLegacy();
     finishEntry();
+    if (shared && navigation) {
+      for (var held of mem.values()) {
+        if (!held.heldStatus) continue;
+        var key = ENTRY_PREFIX + held.id;
+        var doneKey = DONE_PREFIX + held.id;
+        try {
+          // Retire any earlier shared copy before publishing the held draft.
+          if (localStorage.getItem(doneKey) !== null) {
+            removeShared(key);
+            localStorage.removeItem(doneKey);
+          }
+          localStorage.setItem(key, JSON.stringify(held));
+          mem.delete(held.id);
+        } catch (e) { /* Keep the held draft in this tab. */ }
+      }
+    }
     for (var entry of unpublished) {
       if (entry === liveOnly) break;
       await storeEntry(entry, storageFailures.get(entry));
@@ -208,6 +236,7 @@ const OfflineQueueJS = `(function(){
         showStorageFailure(pending.entry, pending.form);
         return;
       }
+      if (pending.original) originals.set(draftId(pending.entry.id), pending.original);
       await storeEntry(pending.entry, pending.form);
       pendingPositions.shift();
     }
@@ -306,11 +335,26 @@ const OfflineQueueJS = `(function(){
     var next = writing.then(function(){
       return withWebLock("queue", async function(){
         var db = await openLockDB("locks");
-        return withFallback(db, "queue", work);
+        return withFallback(db, "queue", async function(){
+          var result = await work();
+          if (navigation && !admissions && !pendingPositions.length && !mem.size) {
+            var next = navigation;
+            navigation = null;
+            applyNavigation(next);
+          }
+          return result;
+        });
       });
     });
     writing = next.catch(function(){});
     return next;
+  }
+  function admit(work){
+    admissions++;
+    return withQueue(async function(){
+      try { return await work(); }
+      finally { admissions--; }
+    });
   }
   function scheduleReplay(work){
     var next = sending.then(async function(){
@@ -382,10 +426,13 @@ const OfflineQueueJS = `(function(){
   async function storeEntry(entry, form){
     var first = unpublished.values().next().value;
     if (shared && (!first || first === entry)) {
+      var original = originals.has(draftId(entry.id));
+      if (original && !markers.has(entry.id)) await reserve(entry);
+      var waiting = original && markers.has(entry.id);
       try {
-        localStorage.setItem(ENTRY_PREFIX + entry.id, JSON.stringify(entry));
+        localStorage.setItem(ENTRY_PREFIX + entry.id, JSON.stringify(waiting ? Object.assign({}, entry, {waiting:true}) : entry));
         mem.delete(entry.id);
-        forgetMarker(entry.id);
+        if (!waiting) forgetMarker(entry.id);
         unpublished.delete(entry);
         clearStorageFailure(entry);
         return;
@@ -420,7 +467,12 @@ const OfflineQueueJS = `(function(){
     released.then(function(){
       return withQueue(function(){
         for (var entry of load()) {
-          if (isMarker(entry) && entry.id.startsWith(id + ":")) removeShared(ENTRY_PREFIX + entry.id);
+          if (!isMarker(entry) || !entry.id.startsWith(id + ":")) continue;
+          var key = ENTRY_PREFIX + entry.id;
+          if (entry.waiting) {
+            delete entry.waiting;
+            localStorage.setItem(key, JSON.stringify(entry));
+          } else removeShared(key);
         }
       });
     }).then(function(){
@@ -541,16 +593,17 @@ const OfflineQueueJS = `(function(){
   }
   function enqueue(url, body, headers, formId, credentials){
     var entry = makeEntry(url, body, headers, formId, undefined, credentials);
-    return withQueue(function(){ return queueEntry(entry); });
+    return admit(function(){ return queueEntry(entry); });
   }
-  function queueEntry(entry, form){
-    pendingPositions.push({entry:entry, form:form});
+  function queueEntry(entry, form, original){
+    pendingPositions.push({entry:entry, form:form, original:original});
     return placePending();
   }
   function isCredentialHeader(name, credentials){
     var key = name.toLowerCase();
     var base = key.replace(/-uri-autoencoded$/, "");
     return /^(authorization|cookie2?|proxy-authorization)$/.test(base) ||
+      /^x-togavsu-(public-step|.*(?:token|authorization|csrf|signature)(?:-|$))/.test(base) ||
       (credentials && (credentials.has(key) || credentials.has(base)));
   }
   function credentialHeaders(form){
@@ -580,14 +633,43 @@ const OfflineQueueJS = `(function(){
     }
     return saved;
   }
-  function saveResult(url, status, responseURL, redirected, getHeader){
+  function saveResult(url, status, responseURL, redirected, getHeader, replaying){
     if (redirected || (responseURL && saveURL(responseURL) !== saveURL(url))) return {status:0, redirected:true};
     var ack = getHeader("X-Togavsu-Autosave");
+    var saved = status >= 200 && status < 300 && ack === "saved" ||
+      replaying && status === 204 && ack === null && !!responseURL;
     return {
       status:status,
-      saved:(status === 204 && ack === null && !!responseURL) || (status >= 200 && status < 300 && ack === "saved"),
+      saved:saved,
+      navigation:saved ? readNavigation(getHeader) : null,
       retryAfter:getHeader("Retry-After")
     };
+  }
+  function readNavigation(getHeader){
+    var path = getHeader("HX-Location");
+    var redirect = getHeader("HX-Redirect");
+    var refresh = getHeader("HX-Refresh") === "true";
+    return path !== null || redirect !== null || refresh ? {path:path, redirect:redirect, refresh:refresh} : null;
+  }
+  function applyNavigation(next){
+    var htmx = window.htmx;
+    var location = htmx?.config?.location || window.location;
+    try {
+      if (next.path !== null && htmx?.ajax) {
+        var path = next.path;
+        var options = {};
+        if (path.startsWith("{")) {
+          options = JSON.parse(path);
+          path = options.path;
+          delete options.path;
+        }
+        options.push = options.push ?? "true";
+        htmx.ajax("GET", path, options).catch(function(){});
+      } else if (location) {
+        if (next.redirect !== null) location.href = next.redirect;
+        if (next.refresh) location.reload();
+      }
+    } catch (e) { /* Navigation can be invalid or blocked by the browser. */ }
   }
   async function post(item, form, params){
     var invalid = {status:400};
@@ -628,15 +710,9 @@ const OfflineQueueJS = `(function(){
         redirect: "manual"
       });
       var result = saveResult(item.url, res.status, res.url, res.redirected || res.type === "opaqueredirect",
-        function(name){ return res.headers.get(name); });
+        function(name){ return res.headers.get(name); }, true);
       if (res.body) {
-        if (result.saved) {
-          // The acknowledgment settles this save even if the body never ends.
-          Promise.resolve().then(function(){ return res.body.cancel(); }).catch(function(){});
-        } else {
-          try { await res.arrayBuffer(); }
-          catch (e) { /* A broken body cannot undo the status. */ }
-        }
+        Promise.resolve().then(function(){ return res.body.cancel(); }).catch(function(){});
       }
       return result;
     } catch (e) { return {status:0}; }
@@ -679,6 +755,7 @@ const OfflineQueueJS = `(function(){
         }
         try {
           localStorage.setItem(ENTRY_PREFIX + item.id, JSON.stringify(item));
+          forgetMarker(item.id);
           return true;
         } catch (e) { return false; }
       });
@@ -735,10 +812,14 @@ const OfflineQueueJS = `(function(){
       if (!navigator.onLine || !head || !batch.has(draftId(head.id)) || isMarker(head)) return;
       var wait = retryState(head).at - Date.now();
       if (wait > 0) { wakeAfter(wait); return; }
-      var useXHR = live && head.id === live.id;
+      var id = draftId(head.id);
+      var original = originals.get(id);
+      var useXHR = original || (live && head.id === live.id);
+      originals.delete(id);
+      delete head.waiting;
       var params = isWholeForm(head) ? new URLSearchParams(head.body) : null;
-      var form = useXHR ? liveForm : findForm(head, params);
-      var result = useXHR ? await transmit() : await post(head, form, params);
+      var form = original ? original.form : useXHR ? liveForm : findForm(head, params);
+      var result = original ? await original.transmit() : useXHR ? await transmit() : await post(head, form, params);
       var status = result.status;
       if (!result.saved && !rejected(status)) {
         if (useXHR && status >= 400 && !result.reported) notifyFailure(form, status);
@@ -749,7 +830,7 @@ const OfflineQueueJS = `(function(){
       var completed = new Promise(function(release){
         finished = {
           item:head, status:result.saved ? 0 : status, form:form,
-          notify:!useXHR || !result.reported, release:release
+          notify:!useXHR || !result.reported, release:release, navigation:result.navigation
         };
       });
       // Keep the send turn until other tabs can see the terminal result.
@@ -781,13 +862,17 @@ const OfflineQueueJS = `(function(){
     })();
     return flushing;
   }
-  async function deliver(entry, transmit, form){
+  async function deliver(entry, transmit, form, reportQueued){
     var turn;
-    await withQueue(async function(){
+    await admit(async function(){
       var q = await readQueue();
       if (q && !q.length && navigator.onLine) {
         try { position(entry); }
-        catch (e) { return queueEntry(entry, form); }
+        catch (e) {
+          await queueEntry(entry, form);
+          reportQueued();
+          return;
+        }
         // Publish the position while keeping the live body out of storage.
         await reserve(entry);
         if (shared && !markers.has(entry.id)) {
@@ -804,7 +889,11 @@ const OfflineQueueJS = `(function(){
           }
         });
       } else {
-        await queueEntry(entry, form);
+        // Keep the original XHR for its first turn. Other tabs can replay the
+        // stored copy if this tab closes before sending it.
+        var original = navigator.onLine && (!q || retryState(q[0]).at <= Date.now());
+        await queueEntry(entry, form, original ? {transmit:transmit, form:form} : null);
+        reportQueued();
       }
     });
     if (!turn && navigator.onLine) flush();
@@ -960,6 +1049,43 @@ const OfflineQueueJS = `(function(){
         !!xhr.withCredentials, credentials);
       if (!isWholeForm(entry)) return send(body);
       var started = false;
+      var queued = false;
+      var settled = false;
+      var cancelled = false;
+      var onload = xhr.onload;
+      var onabort = xhr.onabort;
+      var onerror = xhr.onerror;
+      var ontimeout = xhr.ontimeout;
+      xhr.onload = function(e){
+        settled = true;
+        if (onload) onload.call(this, e);
+      };
+      xhr.onabort = function(e){
+        cancelled = true;
+        if (!settled && onabort) onabort.call(this, e);
+        else if (settled) window.htmx?.trigger(request.elt, "htmx:sendAbort", detail);
+        settled = true;
+      };
+      xhr.ontimeout = function(e){
+        cancelled = settled = true;
+        if (ontimeout) ontimeout.call(this, e);
+      };
+      function reportQueued(){
+        if (cancelled || detail.queued) return;
+        detail.queued = true;
+        if (!settled && onload) {
+          // Complete HTMX's request bookkeeping without handling a response.
+          function skipResponse(e){
+            if (e.detail && e.detail.xhr === xhr) e.preventDefault();
+          }
+          request.elt.addEventListener("htmx:beforeOnLoad", skipResponse, true);
+          try { onload.call(xhr); }
+          finally { request.elt.removeEventListener("htmx:beforeOnLoad", skipResponse, true); }
+          xhr.onload = null;
+          settled = true;
+        }
+        window.htmx?.trigger(request.elt, "togavsu:autosaveQueued", detail);
+      }
       function transmit(){
         return new Promise(function(resolve){
           if (xhr.readyState !== 1) { resolve({status:0}); return; }
@@ -973,7 +1099,7 @@ const OfflineQueueJS = `(function(){
             if (!e.detail || e.detail.xhr !== xhr) return;
             captureStatus();
             // Navigation can discard a draft that only lives in this tab.
-            if (response && !response.saved) {
+            if (response && (!response.saved || response.navigation)) {
               xhr.getResponseHeader = function(name){
                 if (/^hx-(redirect|refresh|location)$/i.test(name)) return null;
                 return responseHeader.call(this, name);
@@ -997,8 +1123,16 @@ const OfflineQueueJS = `(function(){
             cleanup();
             captureStatus();
             if (response) response.reported = reported;
+            queued = !response || (!response.saved && !rejected(response.status));
             resolve(response || {status:0});
           }
+          xhr.onerror = function(e){
+            captureStatus();
+            if (!settled && onerror && response && (response.saved || rejected(response.status))) {
+              settled = true;
+              onerror.call(this, e);
+            }
+          };
           started = true;
           // XHR can reset its status to zero if the body fails after the headers.
           request.elt.addEventListener("htmx:responseError", responseError, true);
@@ -1013,13 +1147,8 @@ const OfflineQueueJS = `(function(){
           }
         });
       }
-      return deliver(entry, transmit, request.elt).finally(function(){
-        // Unsent XHRs do not emit abort. Let HTMX finish its request while the
-        // body remains queued.
-        if (!started) {
-          xhr.abort();
-          xhr.dispatchEvent(new Event("abort"));
-        }
+      return deliver(entry, transmit, request.elt, reportQueued).finally(function(){
+        if (!started || queued) reportQueued();
       });
     };
   });
@@ -1294,12 +1423,12 @@ func applyFormsOpaqueCORS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Credentials", "true")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-Match, If-None-Match, If-Modified-Since, If-Unmodified-Since, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, HX-Boosted, HX-History-Restore-Request, X-Togavsu-Forms-Offline")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, OPTIONS")
-	w.Header().Add("Access-Control-Expose-Headers", "Retry-After, X-Togavsu-Autosave")
+	w.Header().Add("Access-Control-Expose-Headers", "Retry-After, X-Togavsu-Autosave, HX-Redirect, HX-Refresh, HX-Location")
 	w.Header().Add("Vary", "Origin")
 }
 
 func decodeAutosaveRequest(r *http.Request, form Form) (AutosavePatch, error) {
-	ct := r.Header.Get("Content-Type")
+	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return AutosavePatch{}, err
@@ -1308,7 +1437,8 @@ func decodeAutosaveRequest(r *http.Request, form Form) (AutosavePatch, error) {
 	if trimmed == "" {
 		return AutosavePatch{}, io.ErrUnexpectedEOF
 	}
-	if strings.Contains(ct, "application/json") || (!strings.Contains(ct, "application/x-www-form-urlencoded") && !strings.Contains(ct, "multipart/form-data") && trimmed[0] == '{') {
+	if strings.HasSuffix(media, "/json") || strings.HasSuffix(media, "+json") ||
+		(media != "application/x-www-form-urlencoded" && media != "multipart/form-data" && trimmed[0] == '{') {
 		p, err := DecodeAutosave(strings.NewReader(trimmed), 0)
 		if err != nil {
 			return AutosavePatch{}, err
