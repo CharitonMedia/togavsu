@@ -1,0 +1,406 @@
+//go:build integration
+
+package supervisor
+
+import (
+	"bytes"
+	"context"
+	neturl "net/url"
+	"os"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+)
+
+func carryTestDB(t *testing.T) (PsqlCarry, func(string)) {
+	t.Helper()
+	url := os.Getenv("TOGAVSU_TEST_DATABASE_URL")
+	if url == "" {
+		t.Fatal("TOGAVSU_TEST_DATABASE_URL is required")
+	}
+	bin := os.Getenv("TOGAVSU_PSQL")
+	exec := func(sql string) {
+		t.Helper()
+		if err := ApplyCommand(bin, url)(context.Background(), strings.NewReader(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return PsqlCarry{Bin: bin, URL: url}, exec
+}
+
+func carryQuery(t *testing.T, c PsqlCarry, sql string) []string {
+	t.Helper()
+	lines, err := psqlLines(context.Background(), c.bin(), c.URL, sql)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lines
+}
+
+// carryDumpRows is the COPY block pg_dump writes for one table, split on tabs.
+func carryDumpRows(t *testing.T, url, table string) [][]string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := DumpCommand(os.Getenv("TOGAVSU_PG_DUMP"), url)(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	var rows [][]string
+	in := false
+	found := false
+	for _, line := range strings.Split(out.String(), "\n") {
+		if !in {
+			if strings.HasPrefix(line, "COPY "+table+" ") && strings.HasSuffix(line, " FROM stdin;") {
+				in, found = true, true
+			}
+			continue
+		}
+		if line == `\.` {
+			in = false
+			continue
+		}
+		rows = append(rows, strings.Split(line, "\t"))
+	}
+	if !found {
+		t.Fatalf("no COPY block for %s in the dump", table)
+	}
+	return rows
+}
+
+func carrySortRows(rows [][]string) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = strings.Join(r, "\t")
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestCarrySchema(t *testing.T) {
+	c, exec := carryTestDB(t)
+	exec(`DROP SCHEMA IF EXISTS carry_test_schema CASCADE;
+CREATE SCHEMA carry_test_schema;
+CREATE TABLE carry_test_schema.parent (id integer PRIMARY KEY, name text);
+CREATE TABLE carry_test_schema.child (
+  a text, gone integer, b integer,
+  twice integer GENERATED ALWAYS AS (b * 2) STORED,
+  "Odd ""name""" text,
+  parent_id integer REFERENCES carry_test_schema.parent,
+  PRIMARY KEY (b, a));
+ALTER TABLE carry_test_schema.child DROP COLUMN gone;
+CREATE TABLE carry_test_schema.nokey (x integer);`)
+	t.Cleanup(func() { exec("DROP SCHEMA IF EXISTS carry_test_schema CASCADE;") })
+	got, err := c.Schema(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, ok := got["carry_test_schema.child"]
+	if !ok {
+		t.Fatalf("child missing from %v", got)
+	}
+	if want := []string{"a", "b", `Odd "name"`, "parent_id"}; !reflect.DeepEqual(child.Columns, want) {
+		t.Fatalf("child columns %q, want %q", child.Columns, want)
+	}
+	if want := []string{"b", "a"}; !reflect.DeepEqual(child.Key, want) {
+		t.Fatalf("child key %q, want %q", child.Key, want)
+	}
+	if child.AppendOnly {
+		t.Fatal("child is append-only")
+	}
+	if nk := got["carry_test_schema.nokey"]; len(nk.Key) != 0 || !reflect.DeepEqual(nk.Columns, []string{"x"}) {
+		t.Fatalf("nokey %+v", nk)
+	}
+	for name := range got {
+		if strings.HasPrefix(name, "pg_catalog.") || strings.HasPrefix(name, "information_schema.") {
+			t.Fatalf("system table %s listed", name)
+		}
+	}
+}
+
+func TestCarryReadMatchesDump(t *testing.T) {
+	c, exec := carryTestDB(t)
+	exec(`DROP SCHEMA IF EXISTS carry_test_read CASCADE;
+CREATE SCHEMA carry_test_read;
+CREATE TABLE carry_test_read.typed (
+  id integer PRIMARY KEY, body text, at timestamptz, day date, span interval,
+  amount numeric(12,4), ratio double precision, small real, doc jsonb, blob bytea,
+  flag boolean, tags text[], nums integer[], uid uuid);
+INSERT INTO carry_test_read.typed VALUES
+ (1, E'tab\there\nnew line\\back slash\rcr', '2026-12-11 09:30:00.123456+00', '2026-01-02', '1 day 02:03:04',
+  12345.6789, 0.1, 1.1, '{"b": [1, 2], "a": "x\ty"}', '\x00ff5c0a', true, ARRAY['a b', 'c"d', NULL, E'e\\f'], ARRAY[1,2,3],
+  '6f1c2b1e-9c5d-4c1a-8f53-0d7b1d1f2a3b'),
+ (2, 'unicode: é ü 中文 😀', '1999-12-31 23:59:59-06', '0044-03-15 BC', '-3 mons', -0.5, 1e300, 'NaN', 'null', '', false, '{}', NULL, NULL),
+ (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+ (4, '', 'infinity', 'infinity', '0', 0, '-Infinity', 3.4028235e38, '[]', '\x', NULL, ARRAY[''], ARRAY[-1], NULL);
+CREATE TABLE carry_test_read.one (v text);
+INSERT INTO carry_test_read.one VALUES (''), (NULL), ('\N');`)
+	t.Cleanup(func() { exec("DROP SCHEMA IF EXISTS carry_test_read CASCADE;") })
+	data, err := c.Read(context.Background(), []string{"carry_test_read.typed", "carry_test_read.one", "carry_test_read.missing", "carry_test_read.typed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) != 2 {
+		t.Fatalf("read %d tables, want 2", len(data))
+	}
+	if _, ok := data["carry_test_read.missing"]; ok {
+		t.Fatal("missing table read")
+	}
+	for _, name := range []string{"carry_test_read.typed", "carry_test_read.one"} {
+		tbl := data[name]
+		if tbl == nil || tbl.Name != name {
+			t.Fatalf("%s: %+v", name, tbl)
+		}
+		want := carrySortRows(carryDumpRows(t, c.URL, name))
+		got := carrySortRows(tbl.Rows)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s rows differ from pg_dump\n got: %q\nwant: %q", name, got, want)
+		}
+	}
+	typed := data["carry_test_read.typed"]
+	if len(typed.Rows) != 4 || len(typed.Columns) != 14 || !reflect.DeepEqual(typed.Key, []string{"id"}) {
+		t.Fatalf("typed %d rows, columns %q, key %q", len(typed.Rows), typed.Columns, typed.Key)
+	}
+	if len(data["carry_test_read.one"].Rows) != 3 {
+		t.Fatalf("one rows %q", data["carry_test_read.one"].Rows)
+	}
+}
+
+// carryApplySetup is a parent/child pair. parent.note has a default; parent.id is serial.
+func carryApplySetup(t *testing.T, exec func(string)) {
+	exec(`DROP SCHEMA IF EXISTS carry_test_apply CASCADE;
+CREATE SCHEMA carry_test_apply;
+CREATE TABLE carry_test_apply.parent (id serial PRIMARY KEY, name text NOT NULL, note text NOT NULL DEFAULT 'dflt');
+CREATE TABLE carry_test_apply.child (id integer PRIMARY KEY, parent_id integer NOT NULL REFERENCES carry_test_apply.parent, body text);
+INSERT INTO carry_test_apply.parent (name, note) VALUES ('one', 'live'), ('two', 'live');
+INSERT INTO carry_test_apply.child VALUES (10, 1, 'first'), (12, 2, 'second');`)
+	t.Cleanup(func() { exec("DROP SCHEMA IF EXISTS carry_test_apply CASCADE;") })
+}
+
+func TestCarryApply(t *testing.T) {
+	c, exec := carryTestDB(t)
+	carryApplySetup(t, exec)
+	ctx := context.Background()
+	pt, ct := "carry_test_apply.parent", "carry_test_apply.child"
+	// The saved rows come from a version without parent.note.
+	items := []CarryItem{
+		{Key: "child-add", Table: ct, Op: CarryAdded, KeyColumns: []string{"id"},
+			SavedColumns: []string{"id", "parent_id", "body"}, Saved: []string{"11", "3", `tab\there`}},
+		{Key: "parent-add", Table: pt, Op: CarryAdded, KeyColumns: []string{"id"},
+			SavedColumns: []string{"id", "name"}, Saved: []string{"3", "three"}},
+		{Key: "parent-change", Table: pt, Op: CarryChanged, KeyColumns: []string{"id"},
+			SavedColumns: []string{"id", "name"}, Saved: []string{"1", "uno"},
+			RestoredColumns: []string{"id", "name"}, Restored: []string{"1", "one"}, Fields: []string{"name"}},
+		{Key: "child-delete", Table: ct, Op: CarryDeleted, KeyColumns: []string{"id"},
+			RestoredColumns: []string{"id", "parent_id", "body"}, Restored: []string{"12", "2", "second"}},
+		{Key: "parent-delete", Table: pt, Op: CarryDeleted, KeyColumns: []string{"id"},
+			RestoredColumns: []string{"id", "name"}, Restored: []string{"2", "two"}},
+	}
+	before, err := c.Rows(ctx, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"parent-change": {"1", "one"},
+		"child-delete":  {"12", "2", "second"},
+		"parent-delete": {"2", "two"},
+	}
+	if !reflect.DeepEqual(before, want) {
+		t.Fatalf("rows before %q, want %q", before, want)
+	}
+	if err := c.Apply(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	parents := carryQuery(t, c, "SELECT id || ':' || name || ':' || note FROM carry_test_apply.parent ORDER BY id")
+	if got := strings.Join(parents, ","); got != "1:uno:live,3:three:dflt" {
+		t.Fatalf("parents %s", got)
+	}
+	children := carryQuery(t, c, "SELECT id || ':' || parent_id || ':' || replace(body, E'\\t', '<tab>') FROM carry_test_apply.child ORDER BY id")
+	if got := strings.Join(children, ","); got != "10:1:first,11:3:tab<tab>here" {
+		t.Fatalf("children %s", got)
+	}
+	// The sequence moved past the carried row.
+	next := carryQuery(t, c, "SELECT nextval('carry_test_apply.parent_id_seq')")
+	if len(next) != 1 || next[0] != "4" {
+		t.Fatalf("next id %q, want 4", next)
+	}
+	after, err := c.Rows(ctx, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = map[string][]string{
+		"child-add":     {"11", "3", `tab\there`},
+		"parent-add":    {"3", "three"},
+		"parent-change": {"1", "uno"},
+	}
+	if !reflect.DeepEqual(after, want) {
+		t.Fatalf("rows after %q, want %q", after, want)
+	}
+}
+
+func TestCarryApplyRollsBack(t *testing.T) {
+	c, exec := carryTestDB(t)
+	carryApplySetup(t, exec)
+	ctx := context.Background()
+	good := CarryItem{Key: "good", Table: "carry_test_apply.parent", Op: CarryAdded, KeyColumns: []string{"id"},
+		SavedColumns: []string{"id", "name", "note"}, Saved: []string{"5", "five", "n"}}
+	orphan := CarryItem{Key: "orphan", Table: "carry_test_apply.child", Op: CarryAdded, KeyColumns: []string{"id"},
+		SavedColumns: []string{"id", "parent_id", "body"}, Saved: []string{"20", "99", "x"}}
+	err := c.Apply(ctx, []CarryItem{good, orphan})
+	if err == nil {
+		t.Fatal("orphan child applied")
+	}
+	if !strings.Contains(err.Error(), "carry_test_apply.child") || !strings.Contains(err.Error(), "foreign key") {
+		t.Fatalf("error %v", err)
+	}
+	if u, perr := neturl.Parse(c.URL); perr == nil && u.User != nil {
+		if pw, ok := u.User.Password(); ok && pw != "" && strings.Contains(err.Error(), pw) {
+			t.Fatalf("error leaks the password: %v", err)
+		}
+	}
+	if n := carryQuery(t, c, "SELECT count(*) FROM carry_test_apply.parent WHERE id = 5"); n[0] != "0" {
+		t.Fatal("good row committed despite the failure")
+	}
+	// A value COPY cannot read names the item.
+	bad := CarryItem{Key: "bad-int", Table: "carry_test_apply.child", Op: CarryAdded, KeyColumns: []string{"id"},
+		SavedColumns: []string{"id", "parent_id", "body"}, Saved: []string{"abc", "1", "x"}}
+	err = c.Apply(ctx, []CarryItem{good, bad})
+	if err == nil || !strings.Contains(err.Error(), "item bad-int") || !strings.Contains(err.Error(), "carry_test_apply.child") {
+		t.Fatalf("error %v", err)
+	}
+	if n := carryQuery(t, c, "SELECT count(*) FROM carry_test_apply.parent WHERE id = 5"); n[0] != "0" {
+		t.Fatal("good row committed despite the failure")
+	}
+	// A saved value for a column the live table lacks is refused before anything runs.
+	lost := CarryItem{Key: "lost", Table: "carry_test_apply.parent", Op: CarryAdded, KeyColumns: []string{"id"},
+		SavedColumns: []string{"id", "name", "removed"}, Saved: []string{"6", "six", "kept"}}
+	if err := c.Apply(ctx, []CarryItem{good, lost}); err == nil || !strings.Contains(err.Error(), "removed") {
+		t.Fatalf("error %v", err)
+	}
+	// The same column holding NULL is dropped and the row applies.
+	lost.Saved[2] = CarryNull
+	if err := c.Apply(ctx, []CarryItem{lost}); err != nil {
+		t.Fatal(err)
+	}
+	if n := carryQuery(t, c, "SELECT note FROM carry_test_apply.parent WHERE id = 6"); len(n) != 1 || n[0] != "dflt" {
+		t.Fatalf("row 6 %q", n)
+	}
+}
+
+func TestCarryNoKeyTable(t *testing.T) {
+	c, exec := carryTestDB(t)
+	exec(`DROP SCHEMA IF EXISTS carry_test_nokey CASCADE;
+CREATE SCHEMA carry_test_nokey;
+CREATE TABLE carry_test_nokey.t (a integer, b text, doc json);
+INSERT INTO carry_test_nokey.t VALUES (1, 'x', '{"k": 1}'), (1, 'x', '{"k": 1}'), (2, 'y', NULL);`)
+	t.Cleanup(func() { exec("DROP SCHEMA IF EXISTS carry_test_nokey CASCADE;") })
+	ctx := context.Background()
+	del := CarryItem{Key: "del", Table: "carry_test_nokey.t", Op: CarryDeleted,
+		RestoredColumns: []string{"a", "b", "doc"}, Restored: []string{"1", "x", `{"k": 1}`}}
+	add := CarryItem{Key: "add", Table: "carry_test_nokey.t", Op: CarryAdded,
+		SavedColumns: []string{"a", "b", "doc"}, Saved: []string{"3", "z", CarryNull}}
+	rows, err := c.Rows(ctx, []CarryItem{del, add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string][]string{"del": {"1", "x", `{"k": 1}`}}; !reflect.DeepEqual(rows, want) {
+		t.Fatalf("rows %q, want %q", rows, want)
+	}
+	if err := c.Apply(ctx, []CarryItem{del, add}); err != nil {
+		t.Fatal(err)
+	}
+	got := carryQuery(t, c, "SELECT a || ':' || b FROM carry_test_nokey.t ORDER BY a")
+	if strings.Join(got, ",") != "1:x,2:y,3:z" {
+		t.Fatalf("rows %q", got)
+	}
+	changed := CarryItem{Key: "chg", Table: "carry_test_nokey.t", Op: CarryChanged,
+		SavedColumns: []string{"a", "b", "doc"}, Saved: []string{"2", "w", CarryNull},
+		RestoredColumns: []string{"a", "b", "doc"}, Restored: []string{"2", "y", CarryNull}}
+	if err := c.Apply(ctx, []CarryItem{changed}); err == nil {
+		t.Fatal("changed row of a table with no key applied")
+	}
+}
+
+func TestCarryAppendOnly(t *testing.T) {
+	c, _ := carryTestDB(t)
+	ctx := context.Background()
+	admin, err := withDatabase(c.URL, "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "carry_test_ledger"
+	_ = psqlExec(ctx, c.bin(), admin, "DROP DATABASE IF EXISTS "+name)
+	if err := psqlExec(ctx, c.bin(), admin, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = psqlExec(context.Background(), c.bin(), admin, "DROP DATABASE IF EXISTS "+name) })
+	url, err := withDatabase(c.URL, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyCommand(c.bin(), url)(ctx, strings.NewReader(`CREATE SCHEMA core;
+CREATE TABLE core.audit_log (id bigint PRIMARY KEY, msg text);
+CREATE TABLE core.matters (id text PRIMARY KEY);
+INSERT INTO core.audit_log VALUES (1, 'restored');`)); err != nil {
+		t.Fatal(err)
+	}
+	ledger := PsqlCarry{Bin: c.Bin, URL: url}
+	schema, err := ledger.Schema(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !schema["core.audit_log"].AppendOnly || schema["core.matters"].AppendOnly {
+		t.Fatalf("append-only %+v", schema)
+	}
+	add := CarryItem{Key: "a2", Table: "core.audit_log", Op: CarryAdded, KeyColumns: []string{"id"},
+		SavedColumns: []string{"id", "msg"}, Saved: []string{"2", "later"}}
+	changed := CarryItem{Key: "a1", Table: "core.audit_log", Op: CarryChanged, KeyColumns: []string{"id"},
+		SavedColumns: []string{"id", "msg"}, Saved: []string{"1", "rewritten"},
+		RestoredColumns: []string{"id", "msg"}, Restored: []string{"1", "restored"}}
+	deleted := CarryItem{Key: "a1d", Table: "core.audit_log", Op: CarryDeleted, KeyColumns: []string{"id"},
+		RestoredColumns: []string{"id", "msg"}, Restored: []string{"1", "restored"}}
+	for _, bad := range []CarryItem{changed, deleted} {
+		if err := ledger.Apply(ctx, []CarryItem{add, bad}); err == nil || !strings.Contains(err.Error(), "append-only") {
+			t.Fatalf("%s: error %v", bad.Op, err)
+		}
+	}
+	// An added row that is already there is left as it is.
+	dup := CarryItem{Key: "a1a", Table: "core.audit_log", Op: CarryAdded, KeyColumns: []string{"id"},
+		SavedColumns: []string{"id", "msg"}, Saved: []string{"1", "other"}}
+	if err := ledger.Apply(ctx, []CarryItem{add, dup}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := psqlLines(ctx, c.bin(), url, "SELECT id || ':' || msg FROM core.audit_log ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "1:restored,2:later" {
+		t.Fatalf("audit_log %q", got)
+	}
+}
+
+func TestCarryIdentityColumn(t *testing.T) {
+	c, exec := carryTestDB(t)
+	exec(`DROP SCHEMA IF EXISTS carry_test_ident CASCADE;
+CREATE SCHEMA carry_test_ident;
+CREATE TABLE carry_test_ident.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text);
+INSERT INTO carry_test_ident.t (name) VALUES ('one'), ('two');`)
+	t.Cleanup(func() { exec("DROP SCHEMA IF EXISTS carry_test_ident CASCADE;") })
+	items := []CarryItem{
+		{Key: "add", Table: "carry_test_ident.t", Op: CarryAdded, KeyColumns: []string{"id"},
+			SavedColumns: []string{"id", "name"}, Saved: []string{"7", "seven"}},
+		{Key: "chg", Table: "carry_test_ident.t", Op: CarryChanged, KeyColumns: []string{"id"},
+			SavedColumns: []string{"id", "name"}, Saved: []string{"2", "deux"},
+			RestoredColumns: []string{"id", "name"}, Restored: []string{"2", "two"}},
+	}
+	if err := c.Apply(context.Background(), items); err != nil {
+		t.Fatal(err)
+	}
+	got := carryQuery(t, c, "SELECT id || ':' || name FROM carry_test_ident.t ORDER BY id")
+	if strings.Join(got, ",") != "1:one,2:deux,7:seven" {
+		t.Fatalf("rows %q", got)
+	}
+	next := carryQuery(t, c, "SELECT nextval(pg_get_serial_sequence('carry_test_ident.t', 'id'))")
+	if len(next) != 1 || next[0] != "8" {
+		t.Fatalf("next id %q, want 8", next)
+	}
+}
