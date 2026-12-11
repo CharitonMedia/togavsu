@@ -106,7 +106,7 @@ func TestPublicAutosaveStatusSharesRateLimit(t *testing.T) {
 
 func TestFrameProxyAutosaveStatus(t *testing.T) {
 	module := http.NewServeMux()
-	module.Handle("/api/responses/{id}/autosave", forms.AutosaveHandler(func(*http.Request, forms.AutosavePatch) (forms.Answers, error) {
+	module.Handle("/api/responses/{id}/autosave", forms.AutosaveHandlerWithAuthorization(func(*http.Request, forms.AutosavePatch) (forms.Answers, error) {
 		return nil, nil
 	}, func(r *http.Request) (string, error) {
 		if r.PathValue("id") != "example" {

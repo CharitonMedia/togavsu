@@ -149,6 +149,8 @@ async function checkScriptOrder(inlineQueueFirst) {
   const checks = [];
   const preparations = [];
   let checkAcknowledgment = "saved";
+  const saveAcknowledged = { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "saved" }) };
+  let replayResponse = () => saveAcknowledged;
   const opened = [];
   const requests = [];
   let live;
@@ -250,7 +252,7 @@ async function checkScriptOrder(inlineQueueFirst) {
       assert.equal(live, undefined, "replay waits for the live HTMX request");
       sent.push({ body, csrf: headers["X-CSRF-Token"] });
       replayedHeaders.push(new Headers(headers));
-      return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "saved" }) };
+      return replayResponse(body);
     },
     console: { ...console, error(message) {
       if (!/^(htmx:(afterRequest|sendAbort|responseError),|Response Status Error Code (304|503) from \/save,)/.test(message)) console.error(message);
@@ -315,35 +317,29 @@ async function checkScriptOrder(inlineQueueFirst) {
   assert.equal(form.getAttribute("hx-sync"), null);
   assert.equal(live.headers.authorization, "request-auth");
   assert.equal(live.headers["x-togavsu-autosave-revision"], "7");
-  live.succeed();
-  await new Promise(setImmediate);
-  assert.equal(live.headers["x-togavsu-public-step"], "request-step");
-  assert.equal(live.headers["x-togavsu-context-token"], "request-context");
-  assert.equal(live.headers["x-togavsu-autosave-revision"], "7");
-  live.succeed();
-  await new Promise(setImmediate);
-  assert.equal(live.headers.authorization, "request-auth");
-  // XHR exposes the final URL and status after following a same-URL 303.
+  replayResponse = (body) => body === "name=last" ? { status: 204, headers: new Headers() } : saveAcknowledged;
   checkAcknowledgment = "not-saved";
-  live.respond(204, new Headers());
+  live.succeed();
   await window.TogavsuFormsOffline.flush();
   assert.deepEqual(sent, [
     { body: "name=first", csrf: "header-only" },
     { body: "name=first&masked=__clear__", csrf: "header-only" },
     { body: "name=last", csrf: "header-only" },
   ]);
-  assert.equal(replayedHeaders.length, 0, "the missing acknowledgment leaves the final edit queued for retry");
+  assert.equal(replayedHeaders.length, 2, "both waiting edits use fetch on the first send");
   assert.equal(checks.length, 1, "the bare 204 starts a status check before backoff");
   assert.equal(Array.from(values.values(), JSON.parse).find((entry) => entry.body)?.body, "name=last");
+  replayResponse = () => saveAcknowledged;
   await advance(1000);
   assert.equal(checks.length, 2, "the queue checks again before resending");
   checkAcknowledgment = "saved";
   checks.length = 0;
-  assert.equal(replayedHeaders.length, 1);
+  assert.equal(replayedHeaders.length, 3);
   for (const headers of replayedHeaders) {
     assert.equal(headers.get("If-Match"), '"current", "other"');
     for (const key of credentials) {
-      assert.equal(headers.has(key), false);
+      const firstSend = headers !== replayedHeaders.at(-1);
+      assert.equal(headers.has(key), firstSend && key !== "Cookie" && key !== "Proxy-Authorization");
     }
   }
   await resume(true);
@@ -550,6 +546,8 @@ async function checkScriptOrder(inlineQueueFirst) {
     assert.equal(live, first);
     assert.equal(form.querySelector("[data-autosave-storage-error]").getAttribute("role"), "alert");
     const triggered = [];
+    let releaseReplay;
+    replayResponse = () => new Promise((resolve) => { releaseReplay = resolve; });
     form.addEventListener("autosave-saved", (event) => triggered.push(event.detail.field), { once: true });
     first.respond(204, new Headers({
       "X-Togavsu-Autosave": "saved",
@@ -559,19 +557,20 @@ async function checkScriptOrder(inlineQueueFirst) {
     await old;
     assert.deepEqual(triggered, ["name"], "HTMX fires HX-Trigger before deferred navigation");
     await new Promise(setImmediate);
-    const newer = live;
-    assert.equal(newer.url, "/save");
+    assert.equal(live, undefined);
+    assert.equal(typeof releaseReplay, "function");
     assert.equal(location.href, document.baseURI, header + " waited for the newer draft");
     assert.equal(refreshes, 0);
 
     if (header === "HX-Refresh") {
       // A durable retry is sufficient. The page can reload while the draft waits.
       rejectStorage = false;
-      newer.respond(503, new Headers());
+      releaseReplay({ status: 503, headers: new Headers() });
     } else {
-      newer.succeed();
       rejectStorage = false;
+      releaseReplay(saveAcknowledged);
     }
+    replayResponse = () => saveAcknowledged;
     await window.TogavsuFormsOffline.flush();
     if (header === "HX-Redirect") {
       assert.equal(location.pathname, "/next");

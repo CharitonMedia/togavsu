@@ -186,6 +186,7 @@ function browser(opaque, storage = sharedStorage()) {
   storage.tabs?.push(listeners);
   return {
     api, storage, listeners, calls, liveCalls, navigator, events, warnings,
+    bodyNotice: () => document.body.querySelector(),
     now,
     async advance(ms) {
       clock.elapsed += ms;
@@ -340,7 +341,7 @@ async function checks(opaque) {
   await unidentified.api.flush();
   assert.deepEqual(unidentified.calls, ["csrf=first", "csrf=last"]);
 
-  // A retryable response or network error keeps the head ahead of every other draft.
+  // A retryable HTTP response keeps the head ahead of every other draft.
   for (const failure of [
     async () => ({ ok: false, status: 503 }),
     async () => ({ ok: false, status: 408 }),
@@ -373,9 +374,9 @@ async function checks(opaque) {
     return method === "GET" ? notSaved : saved;
   });
   await dropped.api.flush();
-  assert.deepEqual(seen, ["field=retry"]);
+  assert.deepEqual(seen, ["field=retry", "other=edit"]);
   await dropped.advance(1000);
-  assert.deepEqual(seen, ["field=retry", "check", "field=retry", "other=edit", "field=new"]);
+  assert.deepEqual(seen, ["field=retry", "other=edit", "check", "field=retry", "field=new"]);
 
   // Replaying an older row save before a removal keeps the row removed.
   const r = browser(opaque);
@@ -844,7 +845,7 @@ async function waitingSaveKeepsRequestHeaders(storage = sharedStorage()) {
   await b.api.enqueue("/save", "name=Old");
   const gate = deferred();
   const started = deferred();
-  let replayedHeaders;
+  const replayedHeaders = [];
   const headers = {
     "If-Match": '"revision-1"', "If-Unmodified-Since": "Fri, 11 Dec 2026 11:00:00 GMT",
     "X-CSRF-Token": "saved", "HX-Request": "true", "HX-Trigger": "save-a", "X-Module-Route": "intake",
@@ -855,7 +856,8 @@ async function waitingSaveKeepsRequestHeaders(storage = sharedStorage()) {
       started.resolve();
       await gate.promise;
     } else {
-      replayedHeaders = options.headers;
+      replayedHeaders.push(options.headers);
+      if (replayedHeaders.length === 1) return { status: 503 };
     }
     return saved;
   });
@@ -869,29 +871,28 @@ async function waitingSaveKeepsRequestHeaders(storage = sharedStorage()) {
     }, {
       path: "https://forms.example.test/save#form",
     });
-    await b.sendRequest(request, async (body, originalHeaders) => {
-      for (const [name, value] of Object.entries(credentials)) assert.equal(originalHeaders[name], value);
-      assert.equal(originalHeaders["If-Match"], headers["If-Match"]);
-      return { status: 503 };
-    });
+    await b.sendRequest(request, () => assert.fail("a queued request must use fetch"));
     assert.deepEqual(b.liveCalls, []);
     const storedNames = Object.keys(b.queue().at(-1).headers).map((name) => name.toLowerCase());
     for (const name of Object.keys(credentials)) assert.equal(storedNames.includes(name.toLowerCase()), false);
   } finally { gate.resolve(); }
   await replay;
   await b.api.flush();
-  assert.deepEqual(b.liveCalls, ["name=New&csrf=csrf"]);
-  assert.deepEqual(b.calls, ["name=Old"]);
+  assert.deepEqual(b.liveCalls, []);
+  assert.deepEqual(b.calls, ["name=Old", "name=New&csrf=csrf"]);
+  for (const [name, value] of Object.entries(credentials)) assert.equal(replayedHeaders[0][name], value);
+  assert.equal(replayedHeaders[0]["If-Match"], headers["If-Match"]);
   await b.advance(1000);
-  assert.equal(b.calls.length, 2);
-  for (const [name, value] of Object.entries(headers)) assert.equal(replayedHeaders[name], value, name);
+  assert.equal(b.calls.length, 3);
+  const retry = replayedHeaders[1];
+  for (const [name, value] of Object.entries(headers)) assert.equal(retry[name], value, name);
   for (const name of ["Content-Length", "Cookie", "Origin", "Sec-Fetch-Mode", ...Object.keys(credentials)]) {
-    assert.equal(replayedHeaders[name], undefined, name);
+    assert.equal(retry[name], undefined, name);
   }
-  assert.equal(replayedHeaders["HX-Target"], "panel-%E6%89%BF");
-  assert.equal(replayedHeaders["HX-Target-URI-AutoEncoded"], "true");
-  assert.equal(replayedHeaders["X-Togavsu-Forms-Offline"], "1");
-  assert.deepEqual(Object.keys(replayedHeaders).filter((name) => name.toLowerCase() === "x-togavsu-forms-offline"), [
+  assert.equal(retry["HX-Target"], "panel-%E6%89%BF");
+  assert.equal(retry["HX-Target-URI-AutoEncoded"], "true");
+  assert.equal(retry["X-Togavsu-Forms-Offline"], "1");
+  assert.deepEqual(Object.keys(retry).filter((name) => name.toLowerCase() === "x-togavsu-forms-offline"), [
     "X-Togavsu-Forms-Offline",
   ]);
   assert.deepEqual(b.queue(), []);
@@ -941,8 +942,8 @@ async function recoveredIndexedDBStillWaitsForLiveSend() {
   } finally { gate.resolve(saved); }
   await Promise.all([old, replay]);
   assert.equal(opens, 2, "replay uses the recovered IndexedDB lock");
-  assert.deepEqual(b.liveCalls, ["name=Old&csrf=csrf", "name=New&csrf=csrf"]);
-  assert.deepEqual(b.calls, []);
+  assert.deepEqual(b.liveCalls, ["name=Old&csrf=csrf"]);
+  assert.deepEqual(b.calls, ["name=New&csrf=csrf"]);
 }
 
 function limitStorage(storage, limit) {
@@ -1018,8 +1019,8 @@ async function quotaWithoutPlaceholderSignalsFailureAndWaits() {
   assert.deepEqual(b.liveCalls, []);
   b.fetch(async () => saved);
   await b.advance(1000);
-  assert.equal(b.calls.at(-1), "name=Old&csrf=csrf");
-  assert.deepEqual(b.liveCalls, ["name=New&csrf=csrf"]);
+  assert.deepEqual(b.calls.slice(-2), ["name=Old&csrf=csrf", "name=New&csrf=csrf"]);
+  assert.deepEqual(b.liveCalls, []);
   assert.deepEqual(b.records(), []);
 }
 
@@ -1210,10 +1211,12 @@ async function liveBodyStaysInMemory() {
   assert.deepEqual(b.queue().map(({ body }) => body), [
     "masked=edited-online&csrf=csrf", "name=Later+edit&csrf=csrf",
   ], "a failed live save keeps its place ahead of later edits");
+  other.fetch(async () => saved);
   await b.advance(1000);
   await other.api.flush();
   assert.deepEqual(b.calls, ["masked=edited-online&csrf=csrf"]);
-  assert.deepEqual(other.liveCalls, ["name=Later+edit&csrf=csrf"]);
+  assert.deepEqual(other.calls, ["name=Later+edit&csrf=csrf"]);
+  assert.deepEqual(other.liveCalls, []);
   assert.deepEqual(b.queue(), []);
 }
 
@@ -1389,8 +1392,8 @@ async function unreadableDraftsStillGetSharedPositions() {
   storage.now = () => 1000;
   await second.sendRequest(second.configureRequest(form, { name: "Newer" }));
   await second.api.flush();
-  assert.deepEqual(second.calls, [baseline, older], "another tab replays the reserved edit first");
-  assert.deepEqual(second.liveCalls, [newer]);
+  assert.deepEqual(second.calls, [baseline, older, newer], "another tab replays the reserved edit first");
+  assert.deepEqual(second.liveCalls, []);
 }
 
 async function unpublishedDraftBlocksLaterPublication() {
@@ -1701,6 +1704,120 @@ async function reloadChecksAnInterruptedPost() {
   await sending;
 }
 
+async function receiptBackoffLetsOtherResponsesSave(reload) {
+  let b = browser(false);
+  const old = "name=First";
+  const postStarted = deferred();
+  const finish = deferred();
+  await b.api.enqueue("/save", old, {}, "response-a:screen");
+  const firstTab = b;
+  b.fetch(async () => {
+    postStarted.resolve();
+    if (reload) return finish.promise;
+    throw new TypeError("lost connection");
+  });
+  const posting = b.api.flush();
+  await postStarted.promise;
+  if (reload) b = browser(false, { values: new Map(b.storage.values), clock: b.storage.clock });
+  else await posting;
+  let checks = 0;
+  b.fetch(async (_url, { method, body }) => {
+    if (method === "GET") {
+      checks++;
+      if (checks === 1) return { status: 503, headers: new Headers({ "Retry-After": "5" }) };
+      return saved;
+    }
+    assert.notEqual(body, old, "an unconfirmed POST must be checked before resending");
+    return saved;
+  });
+  if (reload) await b.api.flush();
+  else await b.advance(1000);
+  assert.equal(checks, 1);
+  await b.api.enqueue("/alias", "name=Same", {}, "response-a:other-screen");
+  await b.api.enqueue("/save", "name=Independent", {}, "response-b:screen");
+  const ordinary = "response_id=response-c&name=Ordinary";
+  await b.api.enqueue("/save", ordinary, {}, "", [], "");
+  await b.api.flush();
+  assert.deepEqual(b.calls, reload ? [undefined, "name=Independent", ordinary] : [old, undefined, "name=Independent", ordinary]);
+  await b.advance(4999);
+  assert.equal(checks, 1);
+  await b.advance(1);
+  assert.equal(checks, 2);
+  assert.equal(b.calls.at(-1), "name=Same");
+  assert.deepEqual(b.queue(), []);
+  finish.resolve(saved);
+  await posting;
+  if (reload) assert.deepEqual(firstTab.calls, [old]);
+}
+
+async function deniedPreparationDoesNotBlockLaterDrafts() {
+  const b = browser(false);
+  b.prepare(async (url) => url.endsWith("/denied") ? { status: 403, headers: new Headers() } : prepared);
+  await b.api.enqueue("/denied", "name=Denied", {}, "response-a:screen");
+  await b.api.enqueue("/save", "name=Allowed", {}, "response-b:screen");
+  await b.api.flush();
+  assert.deepEqual(b.calls, ["name=Allowed"]);
+  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [["name=Denied", 403]]);
+  await b.advance(60000);
+  assert.deepEqual(b.calls, ["name=Allowed"]);
+}
+
+async function ordinaryInterruptedPostSurvivesReload(live) {
+  const b = browser(false, storageWithIndexedDB());
+  const started = deferred();
+  const finish = deferred();
+  const send = async () => {
+    started.resolve();
+    return finish.promise;
+  };
+  let posting;
+  if (live) {
+    const form = { "hx-post": "/save", "data-autosave-id": "screen", "data-autosave-response": "" };
+    posting = b.sendRequest(b.configureRequest(form, { name: "Old" }), send);
+  } else {
+    await b.api.enqueue("/save", "name=Old", {}, "screen", [], "");
+    b.fetch(send);
+    posting = b.api.flush();
+  }
+  await started.promise;
+  const reopenedStorage = storageWithIndexedDB();
+  reopenedStorage.values = new Map(b.storage.values);
+  const reloaded = browser(false, reopenedStorage);
+  const independent = deferred();
+  reloaded.fetch(async () => {
+    independent.resolve();
+    return saved;
+  });
+  await reloaded.api.enqueue("/save", "name=New", {}, "screen", [], "");
+  await reloaded.api.enqueue("/other", "name=Independent", {}, "other", [], "");
+  try {
+    await reloaded.api.flush();
+    await independent.promise;
+    await reloaded.api.flush();
+    assert.deepEqual(reloaded.calls.filter((body) => body !== undefined), ["name=Independent"]);
+    assert.deepEqual(Array.from(await reloaded.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]),
+      [[live ? undefined : "name=Old", 504]]);
+    assert.deepEqual(reloaded.queue().map(({ body }) => body), ["name=New"]);
+  } finally { finish.resolve(saved); }
+  await posting;
+}
+
+async function ordinaryGatewayErrorHoldsLaterEdits(status) {
+  const b = browser(false);
+  const old = "response_id=a&name=Old";
+  const next = "response_id=a&name=New";
+  const unrelated = "response_id=b&name=Independent";
+  await b.api.enqueue("/save", old, {}, "", [], "");
+  await b.api.enqueue("/alias", next, {}, "", [], "");
+  await b.api.enqueue("/save", unrelated, {}, "", [], "");
+  b.fetch(async (_url, { body }) => ({ status: body === old ? status : 204 }));
+  await b.api.flush();
+  await b.advance(60000);
+  assert.deepEqual(b.calls, [old, unrelated]);
+  assert.deepEqual(b.queue().map(({ body }) => body), [next]);
+  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[old, status]]);
+}
+
 async function ordinaryOfflineAutosaveUsesOnlyPost() {
   const b = browser(false);
   b.prepare(() => assert.fail("a POST-only route cannot prepare a draft"));
@@ -1733,35 +1850,65 @@ async function ordinaryReplayStopsAtRedirect() {
   });
   await b.api.flush();
   assert.deepEqual(received, [["https://forms.example.test/save", "fresh-context"]]);
-  assert.deepEqual(b.queue().map(({ body }) => body), ["name=Queued"]);
+  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body }) => body), ["name=Queued"]);
 }
 
-async function ordinaryHungSaveRetriesInOrder(live) {
+async function queuedHTMXStopsAtRedirect(status) {
+  const b = browser(false);
+  const form = { "hx-post": "/save", "data-autosave-id": "screen", "data-autosave-response": "",
+    "data-autosave-credential-headers": "X-Module-Credential" };
+  const destination = "https://other.example.test/next";
+  const headers = { "X-Module-Credential": "in-memory" };
+  const received = [];
+  await b.api.enqueue("/first", "name=Earlier", {}, "first", [], "");
+  b.fetch(async (url, options) => {
+    if (url.endsWith("/first")) return { status: 204 };
+    received.push([url, options.body, options.headers["X-Module-Credential"]]);
+    if (options.redirect !== "manual") received.push([destination, options.body, options.headers["X-Module-Credential"]]);
+    // A browser may hide the status and Location for a manual redirect.
+    return status === 307 ? { status } : { status: 0, type: "opaqueredirect" };
+  });
+  await b.sendRequest(b.configureRequest(form, { name: "Queued" }, {}, headers), (body, sent) => {
+    received.push([destination, body, sent["X-Module-Credential"]]);
+    return { status: 204, url: destination };
+  });
+  await b.api.flush();
+  assert.deepEqual(b.liveCalls, []);
+  assert.deepEqual(received, [["https://forms.example.test/save", "name=Queued&csrf=csrf", "in-memory"]]);
+  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body }) => body), ["name=Queued&csrf=csrf"]);
+  assert.doesNotMatch(JSON.stringify(b.records()), /in-memory/);
+}
+
+async function ordinaryHungSaveHoldsLaterEdits(live) {
   const b = browser(false);
   const hung = deferred();
   const started = deferred();
   const attempts = [];
+  const stored = new Map([["/save", "Before"]]);
   const attrs = { "hx-post": "/save", "data-autosave-id": "screen", "data-autosave-response": "" };
   const body = "name=First" + (live ? "&csrf=csrf" : "");
   let signal;
   b.prepare(() => assert.fail("ordinary autosave has no receipts"));
-  b.fetch(async (_url, options) => {
+  b.fetch(async (url, options) => {
     assert.equal(options.method, "POST");
     assert.equal(options.headers["X-Togavsu-Autosave-Draft"], undefined);
     attempts.push(options.body);
     if (!live && attempts.length === 1) {
       signal = options.signal;
       started.resolve();
-      return hung.promise;
+      await hung.promise;
     }
+    stored.set(new URL(url).pathname, new URLSearchParams(options.body).get("name"));
     return { status: 204 };
   });
   let turn;
   if (live) {
-    turn = b.sendRequest(b.configureRequest(attrs, { name: "First" }), () => {
+    turn = b.sendRequest(b.configureRequest(attrs, { name: "First" }), async () => {
       attempts.push(body);
       started.resolve();
-      return hung.promise;
+      await hung.promise;
+      stored.set("/save", "First");
+      return { status: 204 };
     });
   } else {
     await b.api.enqueue("/save", body, {}, "screen", [], "");
@@ -1769,21 +1916,31 @@ async function ordinaryHungSaveRetriesInOrder(live) {
   }
   await started.promise;
   await b.api.enqueue("/save", "name=Second", {}, "screen", [], "");
+  await b.api.enqueue("/other", "name=Independent", {}, "other", [], "");
   await b.advance(59999);
   assert.deepEqual(attempts, [body]);
   assert.equal(signal?.aborted, live ? undefined : false);
   await b.advance(1);
   await turn;
   assert.equal(signal?.aborted, live ? undefined : true);
-  assert.deepEqual(b.queue().map((draft) => draft.body), [body, "name=Second"]);
-  await b.advance(999);
-  assert.deepEqual(attempts, [body]);
-  await b.advance(1);
-  assert.deepEqual(attempts, [body, body, "name=Second"]);
-  hung.resolve({ status: 204 });
   await b.api.flush();
-  assert.deepEqual(b.queue(), []);
-  assert.deepEqual(attempts, [body, body, "name=Second"]);
+  assert.deepEqual(b.queue().map((draft) => draft.body), ["name=Second"]);
+  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[body, 504]]);
+  assert.deepEqual(b.events.map(({ detail }) => detail.xhr?.status).filter(Boolean), [504]);
+  assert.match(b.bodyNotice().textContent, /save could not be confirmed/i);
+  assert.equal(stored.get("/save"), "Before");
+  assert.equal(stored.get("/other"), "Independent");
+  hung.resolve();
+  await new Promise(setImmediate);
+  await b.advance(60000);
+  await b.api.flush();
+  assert.equal(stored.get("/save"), "First", "only the late original POST changed this form");
+  assert.deepEqual(attempts, [body, "name=Independent"]);
+  assert.deepEqual(b.queue().map((draft) => draft.body), ["name=Second"]);
+  const reloaded = browser(false, b.storage);
+  reloaded.navigator.onLine = false;
+  await reloaded.listeners.DOMContentLoaded();
+  assert.match(reloaded.bodyNotice().textContent, /save could not be confirmed/i);
 }
 
 async function invalidPreparationKeepsDraft(revision) {
@@ -2090,6 +2247,11 @@ async function navigationKeepsHeldDraftThroughCleanup() {
   assert.deepEqual(b.calls, ["name=Rejected", "name=Saved"]);
   assert.ok(Array.from(storage.values.keys()).some((key) => key.startsWith("togavsu-forms:done:")));
   assert.equal(refreshes, 0);
+  const recovering = browser(false, storage);
+  await recovering.api.flush();
+  assert.deepEqual(recovering.calls, [], "a reopened tab does not resend a rejected draft");
+  assert.deepEqual(Array.from(await recovering.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]),
+    [["name=Rejected", 422]], "the stored body is recoverable even before cleanup can write");
   delete storage.remove;
   delete storage.write;
   await b.api.flush();
@@ -2296,8 +2458,8 @@ async function repeatingRowRemovalReplaysInOrder() {
   b.fetch(async () => saved);
   await b.advance(1000);
   assert.deepEqual(b.queue(), []);
-  assert.equal(new URLSearchParams(b.calls.at(-1)).get("kids[0].__row"), "one");
-  assert.equal(new URLSearchParams(b.liveCalls.at(-1)).get("kids[0].__row"), "two");
+  assert.deepEqual(b.calls.slice(-2).map((body) => new URLSearchParams(body).get("kids[0].__row")), ["one", "two"]);
+  assert.deepEqual(b.liveCalls, []);
 
   const c = browser(false);
   await c.failedAutosave(form, removed);
@@ -2432,7 +2594,11 @@ async function main() {
     checksUseFreshCredentialsAndHoldPermanentRejections(false, 404),
     checksUseFreshCredentialsAndHoldPermanentRejections(true, 403),
     reloadFindsACommittedDraftBeforeSending(), reloadKeepsTheOriginalReservation(), reloadChecksAnInterruptedPost(), ordinaryOfflineAutosaveUsesOnlyPost(),
-    ordinaryReplayStopsAtRedirect(), ordinaryHungSaveRetriesInOrder(false), ordinaryHungSaveRetriesInOrder(true),
+    ordinaryReplayStopsAtRedirect(), ordinaryHungSaveHoldsLaterEdits(false), ordinaryHungSaveHoldsLaterEdits(true),
+    queuedHTMXStopsAtRedirect(307), queuedHTMXStopsAtRedirect(308),
+    ordinaryInterruptedPostSurvivesReload(false), ordinaryInterruptedPostSurvivesReload(true),
+    ordinaryGatewayErrorHoldsLaterEdits(502), ordinaryGatewayErrorHoldsLaterEdits(504),
+    deniedPreparationDoesNotBlockLaterDrafts(), receiptBackoffLetsOtherResponsesSave(false), receiptBackoffLetsOtherResponsesSave(true),
     ...[undefined, "0", "not-a-revision", "9223372036854775808"].map(invalidPreparationKeepsDraft),
     interruptedRevisionlessDraftNeverSendsAgain(),
     ...[false, true].flatMap((live) => ["saved", "not saved", "legacy"].map((outcome) => checksBareSave(live, outcome))),

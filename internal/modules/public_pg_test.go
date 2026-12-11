@@ -140,7 +140,7 @@ func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 	request(http.MethodGet, "/p/another-missing/save", "", "", "", http.StatusTooManyRequests)
 
 	var writes atomic.Int32
-	handler := forms.AutosaveHandler(func(*http.Request, forms.AutosavePatch) (forms.Answers, error) {
+	handler := forms.AutosaveHandlerWithAuthorization(func(*http.Request, forms.AutosavePatch) (forms.Answers, error) {
 		writes.Add(1)
 		return nil, nil
 	}, func(r *http.Request) (string, error) { return r.URL.RequestURI(), nil })
@@ -177,6 +177,11 @@ func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 	}
 	request(http.MethodGet, installed, prepare, "second", token, http.StatusTooManyRequests)
 	request(http.MethodGet, installed, check, "first", token, http.StatusTooManyRequests)
+	clientAddr = "192.0.2.10:1234"
+	const ordinaryPath = "/p/matter-clock/api/responses/example/save"
+	h := request(http.MethodGet, ordinaryPath, prepare, "first", token, http.StatusNoContent)
+	revision = h.Get(revisionHeader)
+	request(http.MethodPost, ordinaryPath, draft, "first", token, http.StatusTooManyRequests)
 	for i, tc := range []struct {
 		preparePath, checkPath string
 		prepareStatus          int

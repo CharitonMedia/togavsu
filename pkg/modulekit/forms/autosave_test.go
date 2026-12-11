@@ -80,7 +80,7 @@ func prepareAutosave(t *testing.T, h http.Handler, id, form string) string {
 func TestAutosaveDraftArrivingLateDoesNotOverwrite(t *testing.T) {
 	var stored Answers
 	saves := 0
-	h := AutosaveHandler(func(_ *http.Request, patch AutosavePatch) (Answers, error) {
+	h := AutosaveHandlerWithAuthorization(func(_ *http.Request, patch AutosavePatch) (Answers, error) {
 		saves++
 		patch.Apply(&stored)
 		return stored, nil
@@ -134,7 +134,7 @@ func TestAutosaveDraftRepeatWhileSaving(t *testing.T) {
 	finish := sync.OnceFunc(func() { close(release) })
 	defer finish()
 	saves := 0
-	h := AutosaveHandler(func(_ *http.Request, _ AutosavePatch) (Answers, error) {
+	h := AutosaveHandlerWithAuthorization(func(_ *http.Request, _ AutosavePatch) (Answers, error) {
 		saves++
 		if saves == 1 {
 			close(started)
@@ -215,9 +215,47 @@ func TestAutosaveAuthorizesBeforeReceiptAccess(t *testing.T) {
 	}
 }
 
+func TestAutosaveHandlerCompatibility(t *testing.T) {
+	var legacy func(AutosaveFunc) http.Handler = AutosaveHandler
+	var legacyForm func(Form, AutosaveFunc) http.Handler = AutosaveHandlerForm
+	for _, handler := range []http.Handler{legacy(nil), legacyForm(Form{}, nil)} {
+		assertAutosaveStatus(t, handler, "1.draft", "form", "not-saved")
+	}
+}
+
+func TestAutosaveDeniedPreparationIsTerminal(t *testing.T) {
+	authorize := func(r *http.Request) (string, error) {
+		if r.URL.Query().Get("record") == "private" {
+			return "", errors.New("denied")
+		}
+		return "", nil
+	}
+	h := AutosaveHandlerFormWithAuthorization(Form{}, nil, authorize)
+	for _, header := range []string{autosavePrepareHeader, autosaveCheckHeader} {
+		var first *httptest.ResponseRecorder
+		for _, record := range []string{"private", "missing"} {
+			r := httptest.NewRequest(http.MethodGet, "/autosave?record="+record, nil)
+			r.Header.Set(header, "1.draft")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			code, acknowledgment := http.StatusNoContent, "not-saved"
+			if header == autosavePrepareHeader {
+				code, acknowledgment = http.StatusForbidden, ""
+			}
+			if w.Code != code || w.Header().Get("X-Togavsu-Autosave") != acknowledgment || w.Header().Get(autosaveRevisionHeader) != "" {
+				t.Fatalf("%s %s: status %d, headers %v", header, record, w.Code, w.Header())
+			}
+			if first != nil && first.Body.String() != w.Body.String() {
+				t.Errorf("%s disclosed the record in the response body", header)
+			}
+			first = w
+		}
+	}
+}
+
 func TestAutosaveReceiptFollowsResolvedForm(t *testing.T) {
 	saves := 0
-	h := AutosaveHandler(func(r *http.Request, _ AutosavePatch) (Answers, error) {
+	h := AutosaveHandlerWithAuthorization(func(r *http.Request, _ AutosavePatch) (Answers, error) {
 		if AuthorizedAutosaveForm(r) != "response-a" {
 			t.Fatal("save reached the wrong response")
 		}
@@ -348,7 +386,7 @@ func TestPostgresAutosaveDraftReceipts(t *testing.T) {
 }
 
 func TestMemoryAutosaveOrdinaryWritesAndReservationLimits(t *testing.T) {
-	h := AutosaveHandler(func(_ *http.Request, patch AutosavePatch) (Answers, error) {
+	h := AutosaveHandlerWithAuthorization(func(_ *http.Request, patch AutosavePatch) (Answers, error) {
 		if patch.Value == "Rollback" {
 			return nil, ErrAutosaveTransient
 		}
@@ -776,7 +814,7 @@ func TestOfflineReplayMaskedClearInRepeatingRow(t *testing.T) {
 	}}}}
 	var mu sync.Mutex
 	var posted, persisted []Answer
-	handler := AutosaveHandlerForm(form, func(r *http.Request, patch AutosavePatch) (Answers, error) {
+	handler := AutosaveHandlerFormWithAuthorization(form, func(r *http.Request, patch AutosavePatch) (Answers, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		rows := patch.Answers.Get("kids").RowsValue()

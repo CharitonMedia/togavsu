@@ -644,16 +644,18 @@ How the pieces behave:
   oldest first. Each debounced edit captures its form body even while a request
   is pending. A custom `htmx:confirm` handler can resume an edit once with
   `issueRequest(true)`. A live HTMX save sends when the queue is empty and keeps
-  its body in memory while it sends. An online edit that waits for its turn can
-  use its original XHR, with its credentials, for the first send while its page
-  stays open. Failed, offline, and waiting saves are queued in `localStorage`.
+  its body in memory while it sends. An online edit that waits for its turn
+  sends through fetch and can use credential headers kept in memory for its
+  first queued send. Failed, offline, and waiting saves are queued in `localStorage`.
   This includes each JSON patch and each masked clear, including
   a checked “I don't know” in a repeating row. Loading the queue drops drafts
   stored in the old format before this change and logs how many it dropped.
 - A queued HTMX request, including a retryable XHR timeout, emits
   `togavsu:autosaveQueued` with `event.detail.queued` set to `true`. Its
   `htmx.ajax()` promise resolves. Use the event to show that the draft is waiting
-  to be saved. An explicit HTMX abort emits `htmx:sendAbort` and retires that draft.
+  to be saved. An explicit HTMX abort emits `htmx:sendAbort`. The queue retires
+  the draft if it was tagged or its POST had yet to start. An untagged POST
+  interrupted after it starts is held for recovery.
 - Replay always sets `X-Togavsu-Forms-Offline: 1` and keeps headers set on the
   XHR, including preconditions set in `htmx:beforeRequest`. The queue strips
   `Authorization`, `Cookie`, `Proxy-Authorization`, and Togavsu credential headers
@@ -676,7 +678,8 @@ How the pieces behave:
   `withCredentials` off and `include` when it was on. Drafts queued directly
   with `enqueue` use `include`. The browser supplies headers such as `Cookie`
   and `Origin`, and the destination's CORS policy applies.
-- Replay requests stop at HTTP redirects and keep the draft. With draft receipts,
+- Every queued request uses fetch with manual redirect handling so its body
+  and headers stay at the save URL. With draft receipts,
   live saves and replays complete when the save URL returns a 2xx with
   `X-Togavsu-Autosave: saved` or the status check confirms the save. A 2xx
   without that acknowledgment starts the check right away. The queue also checks
@@ -693,10 +696,12 @@ How the pieces behave:
   with the ID in `X-Togavsu-Autosave-Draft` and that exact revision. A 204 with
   `X-Togavsu-Autosave: saved` completes the draft and skips the POST. Receipt
   checks and retries use the original revision, including after reload.
-- After 60 seconds without a save response, ordinary autosave keeps the draft
-  and retries with backoff. Tagged saves check the receipt after the same wait,
-  after an unacknowledged success, and before resending a POST with an unknown
-  outcome. The queue sends a GET to the original save URL with the draft ID in
+- After 60 seconds without a save response, ordinary autosave holds the draft
+  for recovery and shows a save failure. This also happens when an ordinary
+  POST loses its connection, hits a redirect, or is found interrupted on reload.
+  Later edits to that form wait while other forms can save. Tagged saves check
+  the receipt after the same wait, after an unacknowledged success, and before
+  resending a POST with an unknown outcome. The queue sends a GET to the original save URL with the draft ID in
   `X-Togavsu-Autosave-Check`. Preparations, saves, and checks send the response ID
   as a URL-encoded JSON string in `X-Togavsu-Autosave-Form`. A confirmed receipt completes
   the draft. A permanent check rejection such as 403 or 404 puts it on the
@@ -714,8 +719,9 @@ How the pieces behave:
   the answers and check edit access on each request. The same form must
   resolve to the same key across GET and POST, viewers, and route aliases.
   A form hint can select a record after the module verifies edit access.
-  The handlers return the same `not-saved` for an unauthorized receipt check
-  as for a missing receipt. The save callback can read the resolved key with
+  Preparation returns 403 for a missing record or a record the caller cannot
+  edit. Receipt checks return the same `not-saved` for either case as for a
+  missing receipt. The save callback can read the resolved key with
   `forms.AuthorizedAutosaveForm(r)`.
 - The handler serializes all authorized writes for the same server key. A
   successful untagged POST, PUT, or PATCH advances the revision and invalidates
@@ -739,8 +745,10 @@ How the pieces behave:
   `hx-include`, and inherited `hx-vals`. If the response ID depends on the original
   event, use a stable response and screen ID for reliable matching.
 - When the browser goes offline, the active save stays in flight and later saves
-  wait. Network failures, 5xx responses, and HTTP 408, 425, and 429 keep the
-  draft at the front for automatic retry when online. The delay starts at one
+  wait. When a gateway returns 502 or 504, the queue holds ordinary drafts and
+  checks the receipt before resending tagged drafts. Tagged saves that lose
+  the connection also check the receipt before resending. Other 5xx responses
+  and HTTP 408, 425, and 429 trigger a retry. The retry delay starts at one
   second and doubles up to 60 seconds. A longer `Retry-After` delay takes
   precedence. If storage is full, the queue keeps the send turn until it can
   share the retry time or that time passes. Other 4xx responses and final 3xx
@@ -793,7 +801,7 @@ _ = forms.RenderScreen(w, screen, answers, forms.AudiencePublic, forms.RenderOpt
     AutosaveID:         responseID + ":" + screen.ID,
     AutosaveResponseID: responseID,
 })
-mux.Handle("/api/responses/{id}/autosave", forms.AutosaveHandlerForm(def, func(r *http.Request, p forms.AutosavePatch) (forms.Answers, error) {
+mux.Handle("/api/responses/{id}/autosave", forms.AutosaveHandlerFormWithAuthorization(def, func(r *http.Request, p forms.AutosavePatch) (forms.Answers, error) {
     key := forms.AuthorizedAutosaveForm(r)
     cur, err := load(r.Context(), key)
     if err != nil {
@@ -811,10 +819,10 @@ complete and should be retried.
 
 ### Autosave receipts across restarts
 
-`AutosaveHandler` and `AutosaveHandlerForm` keep revisions and receipts in memory
-for the lifetime of the handler. Use one handler instance across aliases that
-write the same record. After a restart a prepared draft loses its reservation
-and goes to the held list on retry.
+`AutosaveHandlerWithAuthorization` and `AutosaveHandlerFormWithAuthorization`
+keep revisions and receipts in memory for the lifetime of the handler. Use one
+handler instance across aliases that write the same record. After a restart a
+prepared draft loses its reservation and goes to the held list on retry.
 Use `PostgresAutosaveHandlerForm(form, db, save, authorize)` to make both the receipt and
 the answers survive restarts across module instances. Add this table and index
 to a module migration and use the same module schema for the handler's database
