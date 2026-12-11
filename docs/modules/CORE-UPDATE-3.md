@@ -87,9 +87,11 @@ matters is walled. That is a deliberate exception to getContact, which hides suc
 contact: the PRD's CU3-04 asks for Avery Sample with no matter, so a texting module can
 show a known sender without learning anything about the walled matter.
 
-Each match also carries `has_hidden_matters`. It is true when the contact is a party on
-at least one matter, of any status, that the caller can't read because of a wall or
-access, and false otherwise. It gives nothing else about that matter: no id, count, name
+Each match also carries `has_hidden_matters`. For a module's own token it is true when the
+contact is a party on at least one matter, of any status, that the module can't read
+because of a wall or access, and false otherwise. For a person, or a module calling with a
+viewer, it is always false, so a staff user outside a wall learns nothing about the
+walled matter. It gives nothing else about that matter: no id, count, name
 or status. A texting module that links an inbound text to a contact's only visible open
 matter checks it first; when it is true, the text goes to a person instead of being
 filed, because it may be about the hidden work. Regression evidence:

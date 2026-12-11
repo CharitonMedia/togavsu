@@ -1370,8 +1370,9 @@ contact whose current phone is that E.164 number, each with its open and on-hold
 spaces, dashes or brackets match. A walled matter is left out for a caller outside the
 wall, so a module's own token can get a contact back with no matter; never treat that
 contact as unmatched to the walled matter. `HasHiddenMatters` (`has_hidden_matters`) is
-true when the contact is a party on a matter the caller can't read, and says nothing
-else about it. When it is true, don't file a text on the only matter in `Matters`
+set only for the module's own token: true when the contact is a party on a matter the
+module can't read, and nothing else about it. With a viewer it is always false, so call
+with the module's own token to get it. When it is true, don't file a text on the only matter in `Matters`
 without a person checking. In coretest, `c.LookupPhone(module, e164)`.
 
 ### Payment plan reads

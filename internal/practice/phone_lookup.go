@@ -9,9 +9,12 @@ import (
 
 // PhoneMatch is one contact holding a looked-up phone number (CORE-43), with the open
 // and on-hold matters the caller may read. It is the contract's PhoneLookupContact.
-// HasHiddenMatters is true when the contact is a party on at least one matter, of any
-// status, that the caller may not read (a wall or access); it says nothing else about
-// that matter, so a texting module knows not to auto-file a text on the only matter it sees.
+// HasHiddenMatters is set only for a module's own token (no user behind it): it is true
+// when the contact is a party on at least one matter, of any status, that the module may
+// not read (a wall or access), and says nothing else about that matter, so a texting module
+// knows not to auto-file a text on the only matter it sees. A person, or a module acting
+// for one, always gets false, because a staff user outside a wall must learn nothing
+// about the walled matter, not even that one exists (PRD sections 2 and 9).
 type PhoneMatch struct {
 	ContactID        domain.ID          `json:"contact_id"`
 	Name             string             `json:"name"`
@@ -34,8 +37,9 @@ type PhoneMatchMatter struct {
 // contact carries its open and on-hold matters that p may read; a walled matter p is
 // outside of is left out. A contact whose only matters are walled for p still comes
 // back, with its name and no matter, so a text from that number goes to triage rather
-// than to a new contact (PRD CU3-04). has_hidden_matters tells the caller that at least
-// one matter it can't read has the contact as a party, with no id, count, name or status.
+// than to a new contact (PRD CU3-04). For a module's own token, has_hidden_matters tells
+// it that at least one matter it can't read has the contact as a party, with no id,
+// count, name or status; for anyone else it is false.
 // Nothing else about the contact is returned.
 // ponytail: ceiling: one pass over the cached phone rows per lookup. Upgrade path: an
 // indexed normalized-number column. Trigger: a lookup's p95 passes 100 ms.
@@ -47,6 +51,8 @@ func (s *Service) LookupPhone(ctx context.Context, p domain.Principal, e164 stri
 		return nil, domain.Invalid("e164", "Enter the number in E.164 form, a plus and the country code then the number, such as +15555550100.")
 	}
 	today := s.today(ctx)
+	// Only a module's own token learns that hidden matters exist.
+	flagHidden := p.ModuleID != "" && p.UserID.IsZero()
 	seen := map[domain.ID]bool{}
 	out := []PhoneMatch{}
 	for _, phone := range s.db.Phones(domain.ID("")) {
@@ -68,7 +74,7 @@ func (s *Service) LookupPhone(ctx context.Context, p domain.Principal, e164 stri
 				continue
 			}
 			if !s.visibleMatter(ctx, p, party.MatterID) {
-				match.HasHiddenMatters = true
+				match.HasHiddenMatters = flagHidden
 				continue
 			}
 			if m.Status != StatusOpen && m.Status != StatusOnHold {

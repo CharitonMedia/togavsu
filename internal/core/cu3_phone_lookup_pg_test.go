@@ -72,8 +72,9 @@ func phoneLookupRows(t *testing.T, body string) map[string][]string {
 // no matter, and a caller inside the wall still sees it. Closed matters never come back,
 // on-hold ones do, a number that isn't E.164 is refused on e164, and a module without
 // contacts:read is refused. has_hidden_matters is false until the wall goes up, then
-// true for callers outside it and false for the attorney inside it; a closed matter the
-// caller can read never sets it, and it gives nothing else away about the walled matter.
+// true for the module's own token outside it, false for the attorney inside it, and
+// always false for a staff user outside it, who must learn nothing about the walled
+// matter, not even that it exists; a closed matter the caller can read never sets it.
 func TestCU304PhoneLookup(t *testing.T) {
 	x := newExt(t)
 	ctx := context.Background()
@@ -143,8 +144,8 @@ func TestCU304PhoneLookup(t *testing.T) {
 			strings.Contains(r.body, number.(string)) || strings.Contains(r.body, `"Sample v. Placeholder"`) {
 			t.Fatalf("%s outside the wall: %s", name, r.body)
 		}
-		if hidden := phoneLookupHidden(t, r.body); !hidden["Avery Sample"] {
-			t.Fatalf("%s outside the wall: has_hidden_matters not set: %s", name, r.body)
+		if hidden := phoneLookupHidden(t, r.body); hidden["Avery Sample"] != (name == "module") {
+			t.Fatalf("%s outside the wall: has_hidden_matters %v, want it only for the module's own token: %s", name, hidden["Avery Sample"], r.body)
 		}
 	}
 	inside := x.atty.must(http.StatusOK, "GET", path, nil).body
@@ -162,8 +163,11 @@ func TestCU304PhoneLookup(t *testing.T) {
 		if got, ok := rows["Avery Sample"]; !ok || len(got) != 0 {
 			t.Fatalf("%s outside the wall, walled matter only: %v", name, rows)
 		}
-		if hidden := phoneLookupHidden(t, body); !hidden["Avery Sample"] {
-			t.Fatalf("%s outside the wall, walled matter only: has_hidden_matters not set: %s", name, body)
+		if hidden := phoneLookupHidden(t, body); hidden["Avery Sample"] != (name == "module") {
+			t.Fatalf("%s outside the wall, walled matter only: has_hidden_matters %v, want it only for the module's own token: %s", name, hidden["Avery Sample"], body)
+		}
+		if name == "staff" && strings.Contains(body, `"has_hidden_matters":true`) {
+			t.Fatalf("staff outside the wall got a wall signal: %s", body)
 		}
 	}
 	// Riley Placeholder, on no matter, never has hidden matters.

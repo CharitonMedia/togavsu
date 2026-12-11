@@ -540,14 +540,16 @@ SCHEMAS = _register(
                 "has_hidden_matters": {
                     "type": "boolean",
                     "description": (
-                        "True when the contact is a party on at least one matter, of any status, that the caller can't read "
-                        "because of a wall or access. Nothing else about that matter is given: no id, count, name or status. "
-                        "When it is true, don't file a text on the only matter in matters without a person checking."
+                        "Set only for a module's own token: true when the contact is a party on at least one matter, of any status, "
+                        "that the module can't read because of a wall or access. Nothing else about that matter is given: no id, "
+                        "count, name or status. Always false for a person or a module acting for one, so a user outside a wall "
+                        "learns nothing about the walled matter. When it is true, don't file a text on the only matter in matters "
+                        "without a person checking."
                     ),
                 },
             },
             ["contact_id", "name", "phone_id", "matters", "has_hidden_matters"],
-            "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out; has_hidden_matters says one exists.",
+            "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out; for a module's own token, has_hidden_matters says one exists.",
         ),
         "PhoneLookupResult": _obj(
             {"data": {"type": "array", "items": _ref("PhoneLookupContact")}},
