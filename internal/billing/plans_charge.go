@@ -256,6 +256,17 @@ func (s *Service) planPayment(t *txn, plan PaymentPlan, amount domain.Cents, tx 
 	}
 	now := s.now()
 	row.Source, row.FeeType, row.ProcessedAt, row.PlanID = source, "payment_plan", &now, plan.ID
+	// One processor transaction is one payment across every path that records it
+	// (claimTransactionPayment): one a processor grant or an autopay deposit already holds
+	// is refused here, before anything posts, and the plan records nothing for it.
+	err = s.claimTransactionPayment(t, row.Source, row.ReferenceNumber, row.ID)
+	var taken *transactionTaken
+	if errors.As(err, &taken) {
+		return Payment{}, domain.Conflict("That transaction id is already recorded as another payment.")
+	}
+	if err != nil {
+		return Payment{}, err
+	}
 	if plan.Destination == DestOperating {
 		if err := s.applyPlanInvoices(t, plan, &row); err != nil {
 			return Payment{}, err

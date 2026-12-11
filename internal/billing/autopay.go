@@ -1614,6 +1614,13 @@ func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Paym
 	// gets the deposit in their name, set aside (txn.aside): trust takes it while they are
 	// still a party, and it is applied to nothing, so collected money never stays outside
 	// the ledger.
+	// The transaction's key (claimTransactionPayment) is claimed before anything posts, so
+	// a payment another path already holds for it stops this deposit here.
+	if in.TransactionID != "" {
+		if err := s.saveAutopayDeposit(t, in, ap.MatterID, pay.ID); err != nil {
+			return Payment{}, err
+		}
+	}
 	prior := t.aside
 	if !s.autopayPayerStands(ap) {
 		t.aside = pay.ID
@@ -1622,11 +1629,6 @@ func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Paym
 	t.aside = prior
 	if err != nil {
 		return Payment{}, err
-	}
-	if in.TransactionID != "" {
-		if err := s.saveAutopayDeposit(t, in, ap.MatterID, pay.ID); err != nil {
-			return Payment{}, err
-		}
 	}
 	return pay, nil
 }
@@ -1663,9 +1665,20 @@ func (s *Service) depositAsideFor(t *txn, in paidCharge) (bool, error) {
 
 // saveAutopayDeposit records, in t, that the processor's transaction is deposited as
 // payment on matter. A second deposit of the same transaction fails on the primary key,
-// so the whole recording rolls back.
+// so the whole recording rolls back. It also claims the transaction for payment
+// (claimTransactionPayment), the key every path that records the transaction shares: when
+// another payment already holds it, such as one a processor grant recorded, it answers
+// *reuseConflict and the caller records nothing and flags the charge.
 func (s *Service) saveAutopayDeposit(t *txn, in paidCharge, matter, payment domain.ID) error {
-	_, err := s.apConn(t.ctx).ExecContext(t.ctx, `INSERT INTO invoice_autopay_deposits (processor, transaction_id, matter_id, payment_id, created_at) VALUES ($1,$2,$3,$4,$5)`,
+	err := s.claimTransactionPayment(t, in.Source, in.TransactionID, payment)
+	var taken *transactionTaken
+	if errors.As(err, &taken) {
+		return &reuseConflict{Why: "is recorded as another payment"}
+	}
+	if err != nil {
+		return err
+	}
+	_, err = s.apConn(t.ctx).ExecContext(t.ctx, `INSERT INTO invoice_autopay_deposits (processor, transaction_id, matter_id, payment_id, created_at) VALUES ($1,$2,$3,$4,$5)`,
 		in.Source, in.TransactionID, string(matter), string(payment), s.now())
 	return err
 }
