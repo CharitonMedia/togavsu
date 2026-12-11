@@ -102,11 +102,12 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	first := page
 	y := L.Top - L.FirmSize
 
-	// A new page starts below a one-line running header.
+	// Compute the running header once; a long invoice number may span many pages.
+	continuedHeader := runningHeader(firm, " · Invoice "+inv.Number+" (continued)", L.SmallSize, L.Right-L.Margin)
 	newPage := func() {
 		page = doc.page()
 		y = L.Top - L.SmallSize
-		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, runningHeader(firm, " · Invoice "+inv.Number+" (continued)", L.SmallSize, L.Right-L.Margin))
+		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, continuedHeader)
 		y -= L.Section
 	}
 	// room is how every block below the header makes space: when the needed points below y
@@ -265,7 +266,10 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 			groups[start] = len(left) - start
 		}
 	}
-	right = append(right, cell{fontBold, L.SmallSize, mutedColor, "MATTER", L.Line + 1}, cell{fontBold, L.BodySize, inkColor, inv.MatterNum, L.Line})
+	right = append(right, cell{fontBold, L.SmallSize, mutedColor, "MATTER", L.Line + 1})
+	for _, part := range fitLines(inv.MatterNum, fontBold, L.BodySize, L.Right-L.MatterX) {
+		right = append(right, cell{fontBold, L.BodySize, inkColor, part, L.Line})
+	}
 	for _, part := range wrapText(inv.MatterName, fontRegular, L.BodySize, L.Right-L.MatterX) {
 		right = append(right, cell{fontRegular, L.BodySize, inkColor, part, L.Line})
 	}
@@ -407,11 +411,17 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	// The page count line keeps right of the terms: a number too long to fit there is cut
 	// with "..." in the footer, since the invoice details print it in full.
 	termsEnd := L.Margin + textWidth(terms, fontRegular, L.SmallSize) + L.Gap
+	footerNumbers := map[float64]string{}
 	for i, p := range doc.pages {
 		p.rule(L.Margin, L.FooterY+L.Line, L.Right, 0.5, ruleColor)
 		p.text(L.Margin, L.FooterY, fontRegular, L.SmallSize, mutedColor, terms)
 		count := fmt.Sprintf(" · Page %d of %d", i+1, len(doc.pages))
-		number := elide("Invoice "+inv.Number, fontRegular, L.SmallSize, L.Right-termsEnd-textWidth(count, fontRegular, L.SmallSize))
+		width := L.Right - termsEnd - textWidth(count, fontRegular, L.SmallSize)
+		number, ok := footerNumbers[width]
+		if !ok {
+			number = elide("Invoice "+inv.Number, fontRegular, L.SmallSize, width)
+			footerNumbers[width] = number
+		}
 		p.textRight(L.Right, L.FooterY, fontRegular, L.SmallSize, mutedColor, number+count)
 	}
 	return doc.bytes(logo)
@@ -689,12 +699,13 @@ func (p *pdfPage) text(x, y float64, f pdfFont, size float64, c rgb, s string) {
 			fmt.Fprintf(&p.buf, " /F%d %.1f Tf (%s) Tj", int(f)+1, size, latin1(r.Text))
 			continue
 		}
-		res, codes := p.doc.fonts.Use(r)
-		if r.FakeBold {
-			fmt.Fprintf(&p.buf, " %.3f %.3f %.3f RG %.3f w 2 Tr /%s %.1f Tf %s Tj 0 Tr", c.r, c.g, c.b, size*0.03, res, size, codes)
-			continue
+		for _, encoded := range p.doc.fonts.Use(r) {
+			if r.FakeBold {
+				fmt.Fprintf(&p.buf, " %.3f %.3f %.3f RG %.3f w 2 Tr /%s %.1f Tf %s Tj 0 Tr", c.r, c.g, c.b, size*0.03, encoded.Resource, size, encoded.Codes)
+				continue
+			}
+			fmt.Fprintf(&p.buf, " /%s %.1f Tf %s Tj", encoded.Resource, size, encoded.Codes)
 		}
-		fmt.Fprintf(&p.buf, " /%s %.1f Tf %s Tj", res, size, codes)
 	}
 	p.buf.WriteString(" ET\n")
 }

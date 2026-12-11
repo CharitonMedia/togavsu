@@ -238,41 +238,65 @@ type use struct {
 	gids  []uint16 // gids[c-1] is the glyph of code c
 }
 
-// Use records the run's characters and returns the font's resource name in the PDF (E1 for
-// the first embedded font the document uses, E2 for the next, and so on) and the run as a
-// PDF hex string of codes for Identity-H, e.g. <00010002>.
-func (s *Set) Use(r Run) (string, string) {
-	var u *use
-	i := 0
-	for i = range s.uses {
-		if s.uses[i].font == r.Font {
-			u = s.uses[i]
-			break
-		}
-	}
-	if u == nil {
-		u = &use{font: r.Font, codes: map[string]uint16{}}
-		s.uses = append(s.uses, u)
-		i = len(s.uses) - 1
-	}
+// EncodedRun is a contiguous run of two-byte codes in one PDF font resource.
+type EncodedRun struct{ Resource, Codes string }
+
+// Use records characters, splitting the run whenever the resource changes.
+// Identity-H has a two-byte code space; reserve zero for .notdef and never
+// assign a code outside 1..65535. Reuse existing codes even in full resources.
+func (s *Set) Use(r Run) []EncodedRun {
+	const maxCodes = 65535
+	var out []EncodedRun
 	var b strings.Builder
-	b.WriteByte('<')
+	current := -1
+	flush := func() {
+		if current < 0 {
+			return
+		}
+		b.WriteByte('>')
+		out = append(out, EncodedRun{fmt.Sprintf("E%d", current+1), b.String()})
+		b.Reset()
+	}
 	for j, g := range r.Glyphs {
 		src := string(r.Runes[j])
 		if j < len(r.Source) {
 			src = r.Source[j]
 		}
-		c, ok := u.codes[src]
-		if !ok {
+		index, available := -1, -1
+		var code uint16
+		for i, u := range s.uses {
+			if u.font != r.Font {
+				continue
+			}
+			if c, ok := u.codes[src]; ok {
+				index, code = i, c
+				break
+			}
+			if len(u.texts) < maxCodes {
+				available = i
+			}
+		}
+		if index < 0 {
+			index = available
+			if index < 0 {
+				index = len(s.uses)
+				s.uses = append(s.uses, &use{font: r.Font, codes: map[string]uint16{}})
+			}
+			u := s.uses[index]
 			u.texts = append(u.texts, src)
 			u.gids = append(u.gids, g)
-			c = uint16(len(u.texts))
-			u.codes[src] = c
+			code = uint16(len(u.texts))
+			u.codes[src] = code
 		}
-		fmt.Fprintf(&b, "%04X", c)
+		if index != current {
+			flush()
+			current = index
+			b.WriteByte('<')
+		}
+		fmt.Fprintf(&b, "%04X", code)
 	}
-	b.WriteByte('>')
-	return fmt.Sprintf("E%d", i+1), b.String()
+	flush()
+	return out
 }
 
 // Object is one PDF object: a dictionary or other value, or a stream when Stream is set (Dict

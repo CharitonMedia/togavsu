@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -92,13 +93,13 @@ func parseNoCmap(b []byte) (*Font, error) {
 // the Basic Multilingual Plane, and a CIDToGIDMap from codes to glyphs.
 func TestObjects(t *testing.T) {
 	var s Set
-	if res, codes := s.Use(Split("Ωμέγα", false)[0]); res != "E1" || codes != "<00010002000300040005>" {
+	if res, codes := singleUse(t, &s, Split("Ωμέγα", false)[0]); res != "E1" || codes != "<00010002000300040005>" {
 		t.Fatalf("first font is %s %s", res, codes)
 	}
-	if res, codes := s.Use(Split("王", true)[0]); res != "E2" || codes != "<0001>" {
+	if res, codes := singleUse(t, &s, Split("王", true)[0]); res != "E2" || codes != "<0001>" {
 		t.Fatalf("second font is %s %s", res, codes)
 	}
-	if res, codes := s.Use(Split("αΩ", false)[0]); res != "E1" || codes != "<00050001>" {
+	if res, codes := singleUse(t, &s, Split("αΩ", false)[0]); res != "E1" || codes != "<00050001>" {
 		t.Fatalf("same font again is %s %s", res, codes)
 	}
 	objs, res, err := s.Objects(20)
@@ -137,7 +138,7 @@ func TestSharedGlyphKeepsBothCharacters(t *testing.T) {
 		t.Skipf("the font gives U+96F7 glyph %d and U+F949 glyph %d", a, b)
 	}
 	var s Set
-	if _, codes := s.Use(Split("\u96F7\uF949\u96F7", false)[0]); codes != "<000100020001>" {
+	if _, codes := singleUse(t, &s, Split("\u96F7\uF949\u96F7", false)[0]); codes != "<000100020001>" {
 		t.Fatalf("codes %s", codes)
 	}
 	objs, _, err := s.Objects(1)
@@ -190,7 +191,7 @@ func TestComposedAccents(t *testing.T) {
 	var s Set
 	for _, r := range Split(pre+dec, false) {
 		if r.Font != nil {
-			if _, codes := s.Use(r); codes != "<00010002>" {
+			if _, codes := singleUse(t, &s, r); codes != "<00010002>" {
 				t.Fatalf("codes %s", codes)
 			}
 		}
@@ -277,7 +278,7 @@ func TestHangulJamoCompose(t *testing.T) {
 		}
 	}
 	var s Set
-	if _, codes := s.Use(Split("가", false)[0]); codes != "<0001>" {
+	if _, codes := singleUse(t, &s, Split("가", false)[0]); codes != "<0001>" {
 		t.Fatalf("codes %s", codes)
 	}
 	objs, _, err := s.Objects(1)
@@ -342,5 +343,62 @@ func TestSplitKeepsVariationSelectors(t *testing.T) {
 	}
 	if ClusterEnd("葛\U000E0100田", 0) != len("葛\U000E0100") {
 		t.Error("the selector is not in the cluster of the character before it")
+	}
+}
+
+func singleUse(t *testing.T, s *Set, r Run) (string, string) {
+	t.Helper()
+	runs := s.Use(r)
+	if len(runs) != 1 {
+		t.Fatalf("expected one font resource, got %d", len(runs))
+	}
+	return runs[0].Resource, runs[0].Codes
+}
+
+func TestIdentityHCodeSpaceOverflow(t *testing.T) {
+	f := chinese()
+	g, ok := f.Glyph('王')
+	if !ok {
+		t.Fatal("missing glyph")
+	}
+	// Different source sequences sharing a glyph still need distinct codes.
+	var r Run
+	r.Font = f
+	selector := func(i int) rune {
+		if i < 16 {
+			return rune(0xFE00 + i)
+		}
+		return rune(0xE0100 + i - 16)
+	}
+	for i := 0; i < 65536; i++ {
+		r.Glyphs = append(r.Glyphs, g)
+		r.Runes = append(r.Runes, '王')
+		r.Source = append(r.Source, "王"+string(selector(i/256))+string(selector(i%256)))
+	}
+	var s Set
+	out := s.Use(r)
+	if len(out) != 2 || out[0].Resource != "E1" || out[1] != (EncodedRun{"E2", "<0001>"}) || len(out[0].Codes) != 65535*4+2 || !strings.HasSuffix(out[0].Codes, "FFFEFFFF>") {
+		t.Fatalf("bad code-space split: %d runs", len(out))
+	}
+	if len(s.uses[0].texts) != 65535 || len(s.uses[1].texts) != 1 {
+		t.Fatal("overflowed mapping")
+	}
+	again := s.Use(Run{Font: f, Glyphs: []uint16{g, g, g}, Runes: []rune{'王', '王', '王'}, Source: []string{r.Source[0], r.Source[65535], r.Source[1]}})
+	want := []EncodedRun{{"E1", "<0001>"}, {"E2", "<0001>"}, {"E1", "<0002>"}}
+	if !slices.Equal(again, want) {
+		t.Fatalf("reused mappings: %v", again)
+	}
+	objs, res, err := s.Objects(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(objs) != 12 || res != "/E1 1 0 R /E2 7 0 R" {
+		t.Fatalf("resource objects %d %s", len(objs), res)
+	}
+	if strings.Contains(string(objs[4].Stream), "<10000>") || !strings.Contains(string(objs[4].Stream), "<FFFF> ") || !strings.Contains(string(objs[10].Stream), "<0001> ") {
+		t.Fatal("invalid ToUnicode codespace")
+	}
+	if len(inflate(t, objs[5].Stream)) != 2*65536 || len(inflate(t, objs[11].Stream)) != 4 {
+		t.Fatal("invalid CIDToGIDMap size")
 	}
 }

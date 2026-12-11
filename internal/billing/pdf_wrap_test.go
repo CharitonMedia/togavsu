@@ -718,3 +718,36 @@ func TestReportPDFTallFactContinues(t *testing.T) {
 		t.Errorf("account name printed %d of %d bytes", len(value), len(name))
 	}
 }
+
+func TestInvoicePDFLongMatterNumberWrapsAndContinues(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Matter number pagination", "hourly", 0, 0)
+	f.logTime(f.attorney, m.ID, "2026-06-01", 1, nil)
+	inv := f.sent(m.ID)
+	inv.MatterNum = strings.Repeat("国际商业诉讼法律事务所", 150) + "-0001"
+	pdf, err := f.svc.renderPDF(f.ctx, inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkXref(t, pdf)
+	L, _ := loadLayout()
+	var printed strings.Builder
+	var previousY float64
+	continued := false
+	for _, p := range pdfPlacedText(t, pdf) {
+		if p.x != L.MatterX || p.text == "" || !strings.HasPrefix(inv.MatterNum[printed.Len():], p.text) {
+			continue
+		}
+		if p.y < L.BodyBottom || p.x+textWidth(p.text, fontBold, L.BodySize) > L.Right+0.01 {
+			t.Fatalf("matter number outside column/body: %q at %.2f %.2f", p.text, p.x, p.y)
+		}
+		if previousY != 0 && p.y > previousY {
+			continued = true
+		}
+		previousY = p.y
+		printed.WriteString(p.text)
+	}
+	if printed.String() != inv.MatterNum || !continued {
+		t.Fatalf("matter number incomplete or did not paginate: %d/%d bytes, continued=%v", printed.Len(), len(inv.MatterNum), continued)
+	}
+}
