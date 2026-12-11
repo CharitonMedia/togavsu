@@ -3,9 +3,12 @@ package coretest_test
 import (
 	"net/http"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
 )
 
@@ -19,10 +22,31 @@ func TestPLNModuleReadsPlanAsItself(t *testing.T) {
 	c := coretest.New(t)
 	c.EnablePaymentPlans()
 	const texter, other = "plan-texter", "plan-no-payments"
-	for id, scopes := range map[string][]string{texter: {"payments:read", "contacts:read"}, other: {"contacts:read"}} {
-		c.Handle(id, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-		install2d(t, c, id, scopes, "")
-	}
+	var mu sync.Mutex
+	var delivered []modulekit.Event
+	c.Serve(texter, func(m coretest.Module) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, body, err := coretest.ReadDelivery(m, r)
+			if err != nil {
+				http.Error(w, "bad signature", http.StatusUnauthorized)
+				return
+			}
+			ev, err := modulekit.ParseEvent(body)
+			if err != nil {
+				http.Error(w, "bad event", http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			delivered = append(delivered, ev)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		})
+	})
+	install2d(t, c, texter, []string{"payments:read", "contacts:read"}, "", func(files map[string][]byte) {
+		files[modulekit.ManifestFile] = []byte(strings.Replace(string(files[modulekit.ManifestFile]), "events:\n", "events:\n  - payments.plan_offered\n  - payments.plan_occurrence_failed\n", 1))
+	})
+	c.Handle(other, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	install2d(t, c, other, []string{"contacts:read"}, "")
 	first := time.Now().AddDate(0, 0, 10).Format(time.DateOnly)
 	notice := []string{"id", "matter_id", "payer_contact_id", "status"}
 
@@ -35,7 +59,7 @@ func TestPLNModuleReadsPlanAsItself(t *testing.T) {
 	if !slices.Equal(keys(got.Raw), notice) {
 		t.Fatalf("module read of an offered plan: %v", keys(got.Raw))
 	}
-	c.AuthorizePaymentPlan(c.Client, plan.ID)
+	authorized := c.AuthorizePaymentPlan(c.Client, plan.ID)
 	got = c.ModulePaymentPlan(texter, plan.ID)
 	if got.Status != "active" || !slices.Equal(keys(got.Raw), notice) {
 		t.Fatalf("module re-read after authorize: %v", got.Raw)
@@ -69,6 +93,41 @@ func TestPLNModuleReadsPlanAsItself(t *testing.T) {
 	out = toolResult2d(t, c.ModuleClient(texter), "getPaymentPlan", map[string]any{"path": map[string]string{"plan_id": plan.ID}}, false)
 	if out["status"] != "active" || !slices.Equal(keys(out), notice) {
 		t.Fatalf("MCP read of an authorized plan: %v", out)
+	}
+
+	// Exercise the actual approved notice subscriptions and amounts, using only the LawPay fake.
+	c.LawPay.ChargeInstallment(authorized.RecurringID, first, false)
+	c.CheckPaymentPlans()
+	c.DeliverEvents()
+	mu.Lock()
+	seen := map[string]bool{}
+	for _, ev := range delivered {
+		if !strings.HasPrefix(ev.Action, "payments.") || ev.PlanID != plan.ID {
+			continue
+		}
+		var expected int64
+		switch ev.Action {
+		case "payments.plan_offered":
+			expected = plan.TotalCents
+		case "payments.plan_occurrence_failed":
+			expected = plan.InstallmentCents
+		default:
+			t.Errorf("unexpected payment subscription delivery: %s", ev.Action)
+			continue
+		}
+		if ev.AmountCents == nil || *ev.AmountCents != expected {
+			t.Errorf("%s amount: %+v want %d", ev.Action, ev.AmountCents, expected)
+		}
+		seen[ev.Action] = true
+	}
+	mu.Unlock()
+	for _, action := range []string{"payments.plan_offered", "payments.plan_occurrence_failed"} {
+		if !seen[action] {
+			t.Errorf("missing notice %s", action)
+		}
+	}
+	if got := c.ModulePaymentPlan(texter, plan.ID); got.Status != "past_due" {
+		t.Fatalf("module read after failed installment: %+v", got)
 	}
 
 	// Walls: the module's own token sits outside every wall.

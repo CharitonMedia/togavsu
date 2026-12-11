@@ -333,7 +333,8 @@ func TestAC004AccountantReadOnly(t *testing.T) {
 func mustErr2[A, B any](_ A, _ B, err error) error { return err }
 func mustErr3[A, B any](_ A, _ B, err error) error { return err }
 
-// Matter walls hide billing everywhere: lists, gets, reports, worklist and drafting.
+// Matter walls hide billing everywhere: lists, gets, reports, worklist and drafting. No wall
+// keeps out a signed-in admin.
 func TestWallHidesBilling(t *testing.T) {
 	f := newFx(t)
 	open, _ := f.matter("Open matter", "hourly", 0, 0)
@@ -347,7 +348,7 @@ func TestWallHidesBilling(t *testing.T) {
 	if err := f.ps.SetWall(f.ctx, f.admin, secret.ID, []domain.ID{f.attorney.UserID}); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []domain.Principal{f.staff, f.admin, f.accountant} {
+	for _, p := range []domain.Principal{f.staff, f.accountant} {
 		rows, err := f.svc.TimeEntries(f.ctx, p, TimeFilter{})
 		if err != nil {
 			t.Fatal(err)
@@ -378,13 +379,31 @@ func TestWallHidesBilling(t *testing.T) {
 		wantCode(t, mustErr(f.svc.UnbilledReport(f.ctx, p, ReportFilter{MatterID: secret.ID})), domain.CodeNotFound)
 	}
 	wantCode(t, mustErr(f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{MatterIDs: []domain.ID{open.ID, secret.ID}})), domain.CodeNotFound)
-	ranged, err := f.svc.DraftInvoices(f.ctx, f.admin, DraftRequest{FromDate: "2026-01-01", ToDate: "2026-12-31"})
+	ranged, err := f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{FromDate: "2026-01-01", ToDate: "2026-12-31"})
 	if err != nil || len(ranged) != 1 || ranged[0].MatterID != open.ID {
 		t.Fatalf("range draft: %v %+v", err, ranged)
 	}
 	wantCode(t, mustErr(f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{ContactID: client, MatterID: secret.ID, AmountCents: 1, Destination: DestOperating, Method: "cash"})), domain.CodeNotFound)
 	if _, err := f.svc.Invoice(f.ctx, f.attorney, invs[0].ID); err != nil {
 		t.Fatal("the attorney on the wall lost access")
+	}
+	// The admin, not on the wall, still sees the walled matter's billing.
+	if _, err := f.svc.TimeEntry(f.ctx, f.admin, hidden.ID); err != nil {
+		t.Fatalf("admin off the wall lost the time entry: %v", err)
+	}
+	if _, err := f.svc.Invoice(f.ctx, f.admin, invs[0].ID); err != nil {
+		t.Fatalf("admin off the wall lost the invoice: %v", err)
+	}
+	if _, err := f.svc.UnbilledReport(f.ctx, f.admin, ReportFilter{MatterID: secret.ID}); err != nil {
+		t.Fatalf("admin off the wall lost the report: %v", err)
+	}
+	seen := false
+	rows, _ := f.svc.TimeEntries(f.ctx, f.admin, TimeFilter{})
+	for _, r := range rows {
+		seen = seen || r.MatterID == secret.ID
+	}
+	if !seen {
+		t.Fatal("admin off the wall lost the time list row")
 	}
 }
 

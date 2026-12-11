@@ -66,9 +66,10 @@ func (a *App) moduleEnabled(ctx context.Context, module string) (bool, error) {
 }
 
 // matterAccess applies the matter wall and role to one matter. A missing matter and a
-// wall the caller is not on are both not_found. A module's own token (noninteractive)
+// wall that keeps the caller out are both not_found. A module's own token (noninteractive)
 // may reach an unwalled matter only, and only while the module is installed and
-// enabled; an admin is not let past a wall.
+// enabled. An admin's own call passes every wall (domain.PassesWalls); a module's own
+// token has no user and never does.
 func (a *App) matterAccess(ctx context.Context, p domain.Principal, matter domain.ID, action domain.Action) error {
 	if _, err := a.Store.Matter(ctx, matter); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
