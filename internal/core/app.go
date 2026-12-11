@@ -393,6 +393,12 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// The billing and trust screens draw practice's matter pickers.
 	fin.bill.Matters, fin.trustPages.Matters = app.Practice, app.Practice
 	app.Practice.SetPaymentReadable(func(ctx context.Context, p domain.Principal, ev domain.Event) bool {
+		// Plan and installment entries on the timeline and feed follow getPaymentPlan,
+		// which needs a delegated viewer: a module's own token sees none. CORE-41 webhook
+		// deliveries keep their own check (paymentReadableForModule).
+		if (ev.RecordType == "payment_plan" || ev.RecordType == "payment_plan_occurrence") && p.ModuleID != "" && p.UserID.IsZero() {
+			return false
+		}
 		allowed, err := app.Billing.PaymentEventReadable(ctx, p, ev)
 		return allowed && err == nil
 	})

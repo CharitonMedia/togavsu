@@ -80,7 +80,7 @@ Staff cancel a running plan from its page, and the payer can cancel from the por
 
 Plans post the CORE-41 events `payments.plan_offered`, `payments.plan_activated`, `payments.plan_occurrence_paid`, `payments.plan_occurrence_failed`, `payments.plan_completed` and `payments.plan_cancelled`. Each carries the plan id and, for an installment, the occurrence id, payment id and amount in cents. Changing, withdrawing and a new card or bank account are recorded in the audit log as `payment_plan.updated`, `payment_plan.withdrawn` and `payment_plan.method_changed`.
 
-Plan and installment rows on the matter timeline and the Activities feed name amounts, so they show only to a caller who can read the plan, the same read as `GET /api/v1/payment-plans/{plan_id}`: payment read access on the matter, walls applied, and `payments:read` for a token. An installment row follows its plan. A module with `events:read` and no `payments:read` sees the rest of the timeline without them.
+Plan and installment rows on the matter timeline and the Activities feed name amounts, so they show only to a caller who can read the plan, the same read as `GET /api/v1/payment-plans/{plan_id}`: payment read access on the matter, walls applied, and `payments:read` for a token, which must carry a delegated viewer. A module's own token sees no plan or installment rows there, though a subscribed module with `payments:read` still gets the CORE-41 events. The trust deposit a paid installment posts needs `trust:read` from a token. An installment row follows its plan. A module with `events:read` and no `payments:read` sees the rest of the timeline without them.
 
 ## API and MCP
 

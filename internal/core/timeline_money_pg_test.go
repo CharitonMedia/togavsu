@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -57,6 +58,9 @@ func TestTimelineAndFeedHideMoneyWithoutPaymentsRead(t *testing.T) {
 			t.Fatalf("setup wrote no %s event on the matter", rt)
 		}
 	}
+	if x.count(`SELECT COUNT(*) FROM core.events WHERE matter_id=$1 AND record_type='trust_entry'`, matter) == 0 {
+		t.Fatal("setup wrote no trust entry event for the installment paid into trust")
+	}
 	planEvents := x.count(`SELECT COUNT(*) FROM core.events WHERE matter_id=$1 AND record_type IN ('payment_plan','payment_plan_occurrence')`, matter)
 
 	bot := func(module string) *client {
@@ -66,10 +70,13 @@ func TestTimelineAndFeedHideMoneyWithoutPaymentsRead(t *testing.T) {
 	}
 	peek, peekpay := bot("peek"), bot("peekpay")
 	// count tallies a listing's money entries, its plan entries and its other entries.
+	// Trust ledger entries count as money: they carry the installment's amount.
 	count := func(rows []map[string]any) (money, plans, other int) {
 		for _, row := range rows {
 			rt, _ := row["record_type"].(string)
 			switch {
+			case strings.HasPrefix(rt, "trust"):
+				money++
 			case rt == "payment_plan" || rt == "payment_plan_occurrence":
 				money++
 				plans++
@@ -86,23 +93,53 @@ func TestTimelineAndFeedHideMoneyWithoutPaymentsRead(t *testing.T) {
 		return items(t, c.must(http.StatusOK, "GET", "/api/v1/matters/"+matter+"/timeline", nil))
 	}
 
+	// installment is the paid installment's amount as a summary writes it.
+	const installment = "300.00"
+	noAmount := func(t *testing.T, rows []map[string]any) {
+		t.Helper()
+		for _, row := range rows {
+			if summary, _ := row["summary"].(string); strings.Contains(summary, installment) {
+				t.Fatalf("%v entry shows the installment amount: %q", row["record_type"], summary)
+			}
+		}
+	}
 	t.Run("module without payments:read", func(t *testing.T) {
-		money, _, other := count(timeline(peek))
+		rows := timeline(peek)
+		money, _, other := count(rows)
 		if money != 0 {
-			t.Fatalf("timeline showed %d money entries to a module without payments:read", money)
+			t.Fatalf("timeline showed %d money or trust entries to a module without payments:read or trust:read", money)
 		}
 		if other == 0 {
 			t.Fatal("timeline hid the matter's other entries")
 		}
+		noAmount(t, rows)
 	})
-	t.Run("module with payments:read", func(t *testing.T) {
-		money, plans, other := count(timeline(peekpay))
-		if plans != planEvents || money <= plans || other == 0 {
-			t.Fatalf("plan entries %d of %d, money %d, other %d", plans, planEvents, money, other)
+	t.Run("module with payments:read and no viewer", func(t *testing.T) {
+		// Plan reads need a delegated viewer (getPaymentPlan), and trust entries need
+		// trust:read, so the module's own token sees neither.
+		rows := timeline(peekpay)
+		money, plans, other := count(rows)
+		if plans != 0 || money == 0 || other == 0 {
+			t.Fatalf("plan entries %d (want 0), money %d, other %d", plans, money, other)
+		}
+		for _, row := range rows {
+			if rt, _ := row["record_type"].(string); strings.HasPrefix(rt, "trust") {
+				t.Fatalf("timeline showed a %s entry to a module without trust:read", rt)
+			}
 		}
 	})
 	t.Run("staff session", func(t *testing.T) {
-		money, plans, other := count(timeline(x.staff))
+		rows := timeline(x.staff)
+		money, plans, other := count(rows)
+		trustRows := 0
+		for _, row := range rows {
+			if rt, _ := row["record_type"].(string); rt == "trust_entry" {
+				trustRows++
+			}
+		}
+		if trustRows == 0 {
+			t.Fatal("staff timeline shows no trust entry")
+		}
 		if plans != planEvents || money <= plans || other == 0 {
 			t.Fatalf("staff plan entries %d of %d, money %d, other %d", plans, planEvents, money, other)
 		}
@@ -121,9 +158,11 @@ func TestTimelineAndFeedHideMoneyWithoutPaymentsRead(t *testing.T) {
 			}
 			return items(t, r)
 		}
-		if money, plans, other := count(feed("peek", peek)); money != 0 || plans != 0 || other == 0 {
-			t.Fatalf("feed through a staff viewer, no payments:read: money %d plans %d other %d", money, plans, other)
+		peekFeed := feed("peek", peek)
+		if money, plans, other := count(peekFeed); money != 0 || plans != 0 || other == 0 {
+			t.Fatalf("feed through a staff viewer, no payments:read or trust:read: money %d plans %d other %d", money, plans, other)
 		}
+		noAmount(t, peekFeed)
 		if _, plans, _ := count(feed("peekpay", peekpay)); plans != planEvents {
 			t.Fatalf("feed through a staff viewer with payments:read: plan entries %d of %d", plans, planEvents)
 		}

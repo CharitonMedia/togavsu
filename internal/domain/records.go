@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Meta is the column set every core table carries.
 type Meta struct {
@@ -639,6 +642,13 @@ func (e Event) PaymentEvent() bool {
 		return true
 	}
 	return false
+}
+
+// TrustEvent identifies trust ledger events (entries, replenishment requests, flags).
+// Their summaries carry amounts and balances, so a bearer reader needs trust:read, the
+// scope the trust ledger routes require.
+func (e Event) TrustEvent() bool {
+	return e.RecordType == "trust" || strings.HasPrefix(e.RecordType, "trust_") || strings.HasPrefix(e.Action, "trust.")
 }
 
 // UploadOwner reports whether p owns the upload a file_upload event is about. It

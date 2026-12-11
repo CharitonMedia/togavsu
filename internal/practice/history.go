@@ -198,9 +198,27 @@ func (s *Service) SetPaymentReadable(check func(context.Context, domain.Principa
 
 // paymentEventAllows hides a money event (payment, refund, processor start, payment plan
 // or plan installment) unless billing's live read lets p read its record. With no
-// billing wired, money events stay hidden.
+// billing wired, money events stay hidden. A trust ledger event needs trust:read from a
+// bearer, as the trust ledger routes do.
 func (s *Service) paymentEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
+	if row.TrustEvent() && !bearerHolds(p, "trust:read") {
+		return false
+	}
 	return !row.PaymentEvent() || s.paymentReadable != nil && s.paymentReadable(ctx, p, row)
+}
+
+// bearerHolds is false for a principal with bearer grants that lack scope. Sessions
+// carry no grants here; their routes check roles instead.
+func bearerHolds(p domain.Principal, scope string) bool {
+	if len(p.Scopes) == 0 {
+		return true
+	}
+	for _, s := range p.Scopes {
+		if s == scope {
+			return true
+		}
+	}
+	return false
 }
 
 // feedAllows hides unreadable payments, walled matters, contacts and attorney-only files.
