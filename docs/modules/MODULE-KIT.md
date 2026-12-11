@@ -630,6 +630,19 @@ How the pieces behave:
   hidden `false`. Autosave posts the whole form with its CSRF token, as JSON or
   form-urlencoded. `AutosaveHandlerForm` answers CORS for `Origin: null`.
   `OfflineQueueJS` falls back to memory when `localStorage` throws and replays urlencoded.
+- A newer urlencoded entry replaces an older copy when the URL, form identity, and exact
+  set of posted field names match. The field set includes names listed in `__present`.
+  Set `AutosaveID` to a stable identifier for the response and screen. The renderer
+  writes it as `data-autosave-id`. For custom forms, the script also reads
+  `data-response-id` together with `data-form-id` or the form's `id`. With no form ID,
+  the field names identify the form. Give forms with the same fields and URL distinct
+  IDs. Entries with neither an ID nor field names stay separate, and JSON patches
+  replay in order. Rejected entries stay queued until a replay succeeds or a newer
+  copy of the same form replaces them under this rule.
+- Set `window.TOGAVSU_FORMS_QUEUE_KEY` before loading `OfflineQueueJS` to scope the
+  queue by module or response. For example, use `intake:response:<response-id>` on
+  every page that queues or replays saves for that response. The default is
+  `togavsu-forms-offline-queue`.
 - Masked values are stored in the answers as ciphertext (`CipherPrefix`) under an AES-256
   key kept in the module's secret store. `EnsureKey` creates that key only on
   `ErrSecretNotFound`; `HTTPSecretStore` creates it with `If-None-Match: *`, so a second
@@ -641,6 +654,7 @@ import "github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
 issues := forms.Validate(def, answers, forms.AudienceClient)
 _ = forms.RenderScreen(w, screen, answers, forms.AudiencePublic, forms.RenderOptions{
     AutosaveURL: "/m/intake/api/autosave",
+    AutosaveID:  responseID + ":" + screen.ID,
 })
 mux.Handle("/m/intake/api/autosave", forms.AutosaveHandlerForm(def, func(r *http.Request, p forms.AutosavePatch) (forms.Answers, error) {
     cur := load(r) // module-owned storage

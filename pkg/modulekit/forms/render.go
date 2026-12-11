@@ -11,6 +11,8 @@ import (
 type RenderOptions struct {
 	// AutosaveURL, when set, puts one hx-post on the form (whole-form include).
 	AutosaveURL string
+	// AutosaveID identifies the response and screen for offline queue replacement.
+	AutosaveID string
 	// FormAction is the full-submit action; empty with AutosaveURL still wraps a <form>.
 	FormAction string
 	// FormMethod defaults to POST.
@@ -365,6 +367,9 @@ func formAutosaveAttrs(opts RenderOptions) string {
 	}
 	attrs := fmt.Sprintf(` hx-post="%s" hx-trigger="change delay:400ms, input delay:400ms" hx-include="this" hx-swap="none"`,
 		html.EscapeString(opts.AutosaveURL))
+	if opts.AutosaveID != "" {
+		attrs += fmt.Sprintf(` data-autosave-id="%s"`, html.EscapeString(opts.AutosaveID))
+	}
 	if opts.CSRFToken != "" {
 		attrs += fmt.Sprintf(` hx-headers="%s"`, html.EscapeString(`{"X-CSRF-Token":"`+jsonStringEscape(opts.CSRFToken)+`"}`))
 	}

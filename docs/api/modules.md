@@ -288,6 +288,10 @@ Kit helpers: `IssueStepToken`, `VerifyStepToken`, `IssueSignedPublicCSRF`, and `
 
 The HTMX renderer, `OfflineQueueJS`, `AutosaveHandler`, and `AutosaveHandlerForm` share one wire shape. The `<form>` carries one `hx-post` with `hx-include="this"` (debounced on change and input) plus CSRF (`csrf` or `X-CSRF-Token`). Offline replay posts the same urlencoded whole-form body with `X-Togavsu-Forms-Offline: 1`. On an opaque-origin page, the offline queue falls back to same-tab memory when `localStorage` throws, and `AutosaveHandler` answers CORS for `Origin: null`.
 
+A newer urlencoded entry replaces an older copy when the URL and exact set of posted field names match, including fields named by `__present`, and any form identity matches. Set `RenderOptions.AutosaveID` to a stable value for the response and screen. Without an identity on the form, the queue uses the field names, so forms with the same fields and URL need distinct IDs. Entries with neither an ID nor field names stay separate. JSON patches replay in order. Rejected entries stay queued until a replay succeeds or a newer copy of the same form replaces them under this rule.
+
+Set `window.TOGAVSU_FORMS_QUEUE_KEY` before loading `OfflineQueueJS` to scope storage by module or response. Use a stable key such as `intake:response:<response-id>` on every page that queues or replays saves for that response. The default key is `togavsu-forms-offline-queue`.
+
 `ParseFormAnswers(form, values)` parses both autosave and full submit from the schema:
 
 | Field | Parsed as |

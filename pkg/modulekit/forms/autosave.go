@@ -29,7 +29,7 @@ import (
 //
 // OfflineQueueJS is a small script modules embed beside the HTMX form. It queues
 // autosave bodies in localStorage while offline and flushes them when the
-// browser is online again. storageKey namespaces the queue per response.
+// browser is online again. TOGAVSU_FORMS_QUEUE_KEY can scope the queue per response.
 const OfflineQueueJS = `(function(){
   var KEY = window.TOGAVSU_FORMS_QUEUE_KEY || "togavsu-forms-offline-queue";
   // Opaque-origin CSP sandboxes (no allow-same-origin) throw on localStorage; keep a
@@ -58,16 +58,34 @@ const OfflineQueueJS = `(function(){
     headers = headers || {};
     return String(headers["Content-Type"] || headers["content-type"] || "application/x-www-form-urlencoded").toLowerCase();
   }
-  // Urlencoded autosaves carry every control in the form, so a newer one replaces an
-  // older one for the same URL. JSON bodies may be partial patches; keep each in order.
-  function wholeForm(item){
-    return contentType(item.headers).indexOf("application/x-www-form-urlencoded") === 0;
+  function formIdentity(elt){
+    if (!elt || !elt.getAttribute) return "";
+    var id = elt.getAttribute("data-autosave-id");
+    if (id) return id;
+    var response = elt.getAttribute("data-response-id") || "";
+    var form = elt.getAttribute("data-form-id") || elt.getAttribute("id") || "";
+    return response || form ? [response, form] : "";
   }
-  function enqueue(url, body, headers){
+  function replacementKey(item){
+    if (contentType(item.headers).split(";")[0].trim() !== "application/x-www-form-urlencoded" ||
+        typeof item.body !== "string") return "";
+    var params = new URLSearchParams(item.body);
+    // Presence markers name controls that may have no posted value. Keep actual
+    // parameter names too, since later posts can omit edits to masked controls.
+    var present = params.getAll("__present").filter(Boolean);
+    params.delete("__present");
+    params.delete("csrf");
+    var names = Array.from(new Set(params.keys())).filter(Boolean).sort();
+    if (!item.formId && !names.length && !present.length) return "";
+    return JSON.stringify([item.url, item.formId || "", names, Array.from(new Set(present)).sort()]);
+  }
+  function enqueue(url, body, headers, formId){
     var entry = {id:queueId(), url:url, body:body, headers:headers||{}, at:Date.now()};
+    if (formId) entry.formId = formId;
+    var key = replacementKey(entry);
     var q = load();
-    if (wholeForm(entry)) {
-      q = q.filter(function(item){ return item.url !== url || !wholeForm(item); });
+    if (key) {
+      q = q.filter(function(item){ return item.url !== url || replacementKey(item) !== key; });
     }
     q.push(entry);
     save(q);
@@ -76,15 +94,16 @@ const OfflineQueueJS = `(function(){
     if (!navigator.onLine) return;
     var q = load();
     if (!q.length) return;
-    // Give old entries IDs before awaiting fetch and keep the last whole-form copy per URL.
+    // Give old entries IDs before awaiting fetch and keep the last copy of each matching form.
     var migrated = false;
     var seen = new Set();
     var newest = [];
     for (var j=q.length-1;j>=0;j--){
       var entry = q[j];
-      if (wholeForm(entry)) {
-        if (seen.has(entry.url)) { migrated = true; continue; }
-        seen.add(entry.url);
+      var key = replacementKey(entry);
+      if (key) {
+        if (seen.has(key)) { migrated = true; continue; }
+        seen.add(key);
       }
       if (!entry.id) { entry.id = queueId(); migrated = true; }
       newest.push(entry);
@@ -130,11 +149,13 @@ const OfflineQueueJS = `(function(){
     return flushing;
   }
   document.addEventListener("htmx:configRequest", function(e){
-    var elt = e.detail && e.detail.elt;
-    var xhr = e.detail && e.detail.xhr;
-    var params = e.detail && e.detail.parameters;
-    var headers = e.detail && e.detail.headers;
-    if (!xhr || !params) return;
+    var request = e.detail;
+    if (!request) return;
+    var elt = request.elt;
+    var url = elt && elt.getAttribute && elt.getAttribute("hx-post");
+    var params = request.parameters;
+    var headers = request.headers;
+    if (!url || !params) return;
     // Whole-form post: strip empty masked controls so they never overwrite sealed data;
     // strip file inputs entirely (answers come from the upload endpoint only).
     var root = elt;
@@ -171,24 +192,20 @@ const OfflineQueueJS = `(function(){
           parts.push(encodeURIComponent(k)+"="+encodeURIComponent(v==null?"":v));
         }
       });
-      xhr._togavsuBody = parts.join("&");
-      xhr._togavsuContentType = "application/x-www-form-urlencoded";
-      xhr._togavsuCSRF = csrf || "";
-      xhr._togavsuURL = (elt && elt.getAttribute && elt.getAttribute("hx-post")) || "";
+      // HTMX exposes this configuration again on sendError.
+      request._togavsuBody = parts.join("&");
+      request._togavsuCSRF = csrf;
+      request._togavsuURL = url;
+      request._togavsuFormId = formIdentity(elt);
     } catch (err) {}
   });
   document.addEventListener("htmx:sendError", function(e){
-    var xhr = e.detail && e.detail.xhr;
-    var elt = e.detail && e.detail.elt;
-    if (!elt || !elt.getAttribute) return;
-    var url = elt.getAttribute("hx-post") || (xhr && xhr._togavsuURL) || "";
-    if (!url) return;
-    var rawBody = (xhr && xhr._togavsuBody) || "";
-    if (!rawBody) return;
+    var request = e.detail && e.detail.requestConfig;
+    if (!request || !request._togavsuBody) return;
     var hdrs = {"Content-Type":"application/x-www-form-urlencoded","X-Togavsu-Forms-Offline":"1"};
-    var csrf = (xhr && xhr._togavsuCSRF) || csrfToken();
+    var csrf = request._togavsuCSRF || csrfToken();
     if (csrf) hdrs["X-CSRF-Token"] = csrf;
-    enqueue(url, rawBody, hdrs);
+    enqueue(request._togavsuURL, request._togavsuBody, hdrs, request._togavsuFormId);
   });
   window.addEventListener("online", flush);
   document.addEventListener("DOMContentLoaded", flush);
