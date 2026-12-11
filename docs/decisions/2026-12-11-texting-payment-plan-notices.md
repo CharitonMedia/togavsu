@@ -12,6 +12,8 @@ What texting sees. payments:read makes a module eligible for every payments.* ev
 
 Reading a plan. Once PR 207 merges, a module that reads a plan with its own token, with no viewer, gets only the plan's id, matter, payer contact and status from GET /api/v1/payment-plans/{plan_id}: no amounts, dates, invoices, authorization record or processor ids. Its own token sits outside every wall, so a plan on a walled matter answers 404. Until then that endpoint needs a viewer. That read belongs to b3-pln-plans (section 5.10).
 
+Reading for a staff member. When texting acts for a signed-in staff member (a delegated viewer), payments:read lets it read what that staff member may read of payment plans: the full plan from GET /api/v1/payment-plans and GET /api/v1/payment-plans/{plan_id}, with amounts, dates and linked invoices, and the installment history from GET /api/v1/payment-plans/{plan_id}/occurrences, with due dates, amounts, attempts and LawPay transaction ids. Walls apply, and texting never sees more than that staff member can see. This is how every module scope works with a delegated viewer. Patrick approved it on Dec 11 (record below).
+
 Consent, opt-out and quiet hours apply to these notices as to every automated text (8.6 and 8.7), and the plan emails go out whether or not texting is installed.
 
 ## Record
@@ -20,3 +22,5 @@ Consent, opt-out and quiet hours apply to these notices as to every automated te
 - Dec 11, 2026, 5:50 AM UTC, Patrick: "207 - 1"
 - Dec 11, 2026, 6:40 AM UTC, the correction put to Patrick (item 4): the question above said texting would see only each plan's matter, client and status, but the two plan notices also carry a dollar amount, the plan total when a plan is offered and the installment amount when one fails, with no card or bank details. (a) Keep the amounts, (b) hide the amounts from texting only, with a small core change, or (c) drop the two plan texts until a later batch.
 - Dec 11, 2026, 11:58 AM UTC, Patrick: "4. A"
+- Dec 11, 2026, 1:16 PM UTC, the question put to Patrick: the payment permission he approved for texting also lets texting read a client's full payment plans while a staff member uses it, covering amounts, dates, installment history and LawPay transaction numbers, never more than that staff member can already see; the earlier question left this out. (a) Allow it, as every module permission works this way, or (b) build a narrower plan permission just for texting, a bigger change to the core that holds texting up.
+- Dec 11, 2026, 1:18 PM UTC, Patrick: "A allow it."
