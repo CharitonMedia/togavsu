@@ -21,8 +21,12 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27.4"
@@ -61,3 +65,7 @@ jobs:
           set -euo pipefail
           docker info >/dev/null
           sh scripts/ci/test-release-attach.sh
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
