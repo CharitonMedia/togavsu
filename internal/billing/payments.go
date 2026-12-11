@@ -343,13 +343,16 @@ func (s *Service) outsideRoom(t *txn, id domain.ID, amount domain.Cents) (Invoic
 	return inv, owed, max(room, noCents), nil
 }
 
-// applyToInvoice adds amount (negative for a reversal) to the invoice's amount paid.
+// applyToInvoice adds amount (negative for a reversal) to the invoice's amount paid. It
+// reads the invoice under its row lock, so the balance it checks and saves is the one every
+// core process sees.
 func (s *Service) applyToInvoice(t *txn, id domain.ID, amount domain.Cents) error {
-	inv, err := s.invoice(t.ctx, id)
+	inv, err := s.lockedInvoice(t, id)
 	if err != nil {
 		return err
 	}
 	if positive(int64(amount)) && amount > inv.BalanceDueCents {
+		t.overBalance = true
 		return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
 	}
 	before := inv
@@ -551,8 +554,12 @@ func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID,
 	}
 	var out Payment
 	var posted TrustPosted
+	overBalance := false
 	err := s.write(ctx, p, func(t *txn) error {
-		inv, err := s.invoice(t.ctx, invoiceID)
+		defer func() { overBalance = t.overBalance }()
+		// The row lock holds the invoice from this read to the commit, so fit sizes the
+		// application from a balance no other core can change before it is applied.
+		inv, err := s.lockedInvoice(t, invoiceID)
 		if err != nil {
 			return err
 		}
@@ -627,12 +634,28 @@ func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID,
 		}
 		return nil
 	})
+	if err != nil && fit != nil && overBalance {
+		err = &staleFit{err: err}
+	}
 	return out, posted, err
 }
+
+// staleFit is applyTrust's error when fit sized the application and applyToInvoice then
+// found it larger than the balance due: the balance moved after fit read it. The invoice
+// row lock keeps that from happening on Postgres; if it does anyway, the caller sizes the
+// application again on its next try instead of treating it as a refusal.
+type staleFit struct{ err error }
+
+func (e *staleFit) Error() string { return e.err.Error() }
+func (e *staleFit) Unwrap() error { return e.err }
 
 // transfer posts the trust transfer to operating and records the matching payment on inv.
 // matterFee marks the payment as Apply flat fee's transfer for the matter's own fee.
 func (s *Service) transfer(t *txn, inv Invoice, client, account domain.ID, amount domain.Cents, desc string, matterFee bool) (Payment, TrustPosted, error) {
+	// The invoice is locked before trust is, as in every billing write that posts to trust.
+	if err := s.lockInvoice(t, inv.ID); err != nil {
+		return Payment{}, TrustPosted{}, err
+	}
 	meta, err := s.meta(t.p)
 	if err != nil {
 		return Payment{}, TrustPosted{}, err

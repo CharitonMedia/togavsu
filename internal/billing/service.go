@@ -459,6 +459,8 @@ type txn struct {
 	// rollback runs when the transaction fails, for another service's in-memory change
 	// that joined it (a custom field clear) and does not roll back with Postgres.
 	rollback []func(context.Context)
+	// overBalance is set when applyToInvoice refused an amount larger than the balance due.
+	overBalance bool
 }
 
 // write serializes billing writes, runs fn in one store transaction, appends the audit rows
