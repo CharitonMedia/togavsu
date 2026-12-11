@@ -433,7 +433,9 @@ func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, 
 	})
 	if err != nil {
 		s.logPaymentError(ctx, matter, "PAY-DB-POST", fmt.Sprintf("Post-charge DB write failed for LawPay txn %s amount=%d: %v", tx.ID, amount, err), ua, "")
-		s.sendMissedChargeEmail(ctx, contact, matter, amount, dest, tx.ID)
+		// The matter's wall holds here too, autopay enrollment or not: someone outside it
+		// gets only the note that names nothing.
+		s.sendWalledMissedChargeEmail(ctx, contact, matter, amount, dest, tx.ID)
 		return PayResult{}, &PaymentError{Message: "Your card was charged but we could not finalize the deposit record. Please contact the firm immediately and reference transaction " + tx.ID, Code: "post_charge_write_failed", TransactionID: tx.ID, HTTPStatus: http.StatusInternalServerError}
 	}
 	return PayResult{OK: true, PaymentID: row.ID, LedgerID: row.TrustEntryID, TransactionID: tx.ID, AmountCents: amount, Status: tx.Status, AutopayID: autopayID}, nil

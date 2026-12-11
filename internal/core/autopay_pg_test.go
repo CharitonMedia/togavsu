@@ -2032,6 +2032,56 @@ func TestAutopayMissedChargeEmailKeepsTheWall(t *testing.T) {
 	}
 }
 
+// TestAutopayEnrollmentMissedChargeEmailKeepsTheWall: the client ticks the autopay box
+// on a walled matter, LawPay approves the deposit, and the deposit can't be recorded. The
+// missed-charge email keeps the wall: the lead attorney on the wall gets the client, matter,
+// amount and transaction; the admin outside the wall and the extra address get only the
+// note that names nothing.
+func TestAutopayEnrollmentMissedChargeEmailKeepsTheWall(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", apClientEmail, nil)
+	kit, clientUser := testkit.EnrollUser(t, f.app.Identity, f.srv.URL, f.admin.kit(), "PMS Client", apClientEmail, domain.ID(contact), domain.RoleClient)
+	c := wrapClient(kit)
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.missed_charge_email_extra", map[string]any{"value": "books@outside.example"})
+	if err := f.app.Practice.SetWall(context.Background(), domain.SystemPrincipal(), domain.ID(matter), []domain.ID{domain.ID(f.attyID), clientUser}); err != nil {
+		t.Fatal(err)
+	}
+	init := c.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": matter})
+	offer, _ := init.json["autopay"].(map[string]any)
+	if offer == nil || offer["offered"] != true {
+		t.Fatalf("autopay offer: %s", init.body)
+	}
+	r := &autopayRig{f: f, g: g, matter: matter, contact: contact, client: c}
+	r.refuseInserts(t, "billing_records", "NEW.kind = 'payment' AND NEW.matter_id = '"+matter+"'")
+	charges := g.ChargeCalls
+	res := c.do("POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": str(t, init.json, "session_token"),
+		"amount_cents": 12345, "autopay": true, "autopay_cap_cents": apCapCents, "autopay_authorization_text": str(t, offer, "authorization_text")})
+	if res.code != http.StatusInternalServerError || res.json["code"] != "post_charge_write_failed" || g.ChargeCalls != charges+1 {
+		t.Fatalf("payment write should fail after LawPay approved the charge: %d %s", res.code, res.body)
+	}
+	tx := str(t, res.json, "lawpay_transaction_id")
+	if f.count(`SELECT count(*) FROM core.invoice_autopay WHERE matter_id=$1`, matter) != 0 {
+		t.Fatal("autopay turned on without its payment")
+	}
+	atty := unfold(f.smtp.to(attyEmail))
+	for _, want := range []string{"LawPay charge could not be recorded", "Placeholder", tx, "123.45"} {
+		if !mailWith(atty, want) {
+			t.Fatalf("the lead attorney on the wall was not told %q", want)
+		}
+	}
+	for _, to := range []string{adminEmail, "books@outside.example"} {
+		got := unfold(f.smtp.to(to))
+		if !mailWith(got, "The matter is walled, so this email doesn't name it") {
+			t.Fatalf("%s got no walled note", to)
+		}
+		for _, leak := range []string{"Placeholder", "Sample", tx, "123.45", "12345", "could not be recorded", matter, contact} {
+			if mailWith(got, leak) {
+				t.Fatalf("%s outside the wall was told %q", to, leak)
+			}
+		}
+	}
+}
+
 // TestAutopayBankAccountOnThePortalPayPage: the client's pay page offers a bank account
 // (ACH) in LawPay's Hosted Fields beside the card (PRD 5.2 and 5.7). A bank token makes
 // the deposit, recorded as ACH, and turns autopay on from that charge, so the next invoice

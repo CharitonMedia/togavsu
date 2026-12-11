@@ -2235,15 +2235,7 @@ func (s *Service) autopayContactEmail(ctx context.Context, contact domain.ID) st
 // couldn't record. On a walled matter only an admin or responsible attorney on the wall
 // gets the client, matter, amount and transaction; everyone else gets walledMissedText.
 func (s *Service) autopayMissedEmail(ctx context.Context, ap InvoiceAutopay, amount domain.Cents, transaction string) {
-	walled := true
-	if v, err := s.d.Walls.View(ctx, domain.Principal{}, ap.MatterID); err == nil {
-		walled = v.Walled
-	}
-	// inside("") is the extra addresses, which are no one's on the wall.
-	inside := func(user domain.ID) bool { return !walled || !user.IsZero() && s.autopayWallOK(ctx, user, ap.MatterID) }
-	if err := s.missedChargeEmailTo(ctx, ap.ContactID, ap.MatterID, "", amount, DestTrust, transaction, inside); err != nil {
-		log.Printf("LawPay missed-charge email for transaction %s failed: %v", transaction, err)
-	}
+	s.sendWalledMissedChargeEmail(ctx, ap.ContactID, ap.MatterID, amount, DestTrust, transaction)
 }
 
 // autopayWallOK reports whether user may be told about matter in an autopay email. On a
