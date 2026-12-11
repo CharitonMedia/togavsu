@@ -238,8 +238,11 @@ func sentInvoices(t *txn) map[domain.ID]bool {
 
 // queueAutopaySync saves, in the billing write's own transaction, an invoice_autopay_sync
 // row for each invoice t changed that autopay may need to act on: one with a scheduled
-// charge or a call that got no answer, one that already has a row (a sync may be working
-// it now), or one t sent on a matter with an active autopay. A new row, and an existing
+// charge or a call that got no answer, one with a failed charge whose processor hasn't
+// settled it (the processor may still retry it, so a write that leaves the invoice owing
+// less than that charge cancels those retries: cancelRetriesNotOwed), one that already
+// has a row (a sync may be working it now), or one t sent on a matter with an active
+// autopay. A new row, and an existing
 // row on each write, gets a new version from the invoice_autopay_sync_version sequence,
 // which never hands out a value twice. A sync that read the invoice before this write
 // commits keeps the row, even when another sync deleted the row it read and this write
@@ -255,6 +258,7 @@ func (s *Service) queueAutopaySync(t *txn) error {
 		if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `INSERT INTO invoice_autopay_sync (invoice_id, sent, seq, created_at, updated_at)
 SELECT $1, $2 OR EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND status = 'scheduled'), 1, $4, $4
 WHERE EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND status = 'scheduled')
+ OR EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND status = 'failed' AND NOT processor_settled)
  OR EXISTS (SELECT 1 FROM invoice_autopay_module_calls WHERE invoice_id = $1 AND status = 'waiting')
  OR EXISTS (SELECT 1 FROM invoice_autopay_sync WHERE invoice_id = $1)
  OR ($2 AND EXISTS (SELECT 1 FROM invoice_autopay WHERE matter_id = $3 AND status = 'active'))
@@ -338,6 +342,11 @@ func (s *Service) runAutopaySync(ctx context.Context, id domain.ID) error {
 		// The row stays, still marked sent, so the minute tick schedules the invoice once
 		// the autopay's module is back.
 		return nil
+	}
+	if errors.Is(err, errAutopayRetriesLive) {
+		// The processor didn't confirm a cancel of a failed charge's retries on an invoice
+		// that no longer owes it. The row stays, so the minute tick asks again.
+		return err
 	}
 	if err != nil {
 		var pe *PaymentError
@@ -478,7 +487,9 @@ ON CONFLICT (invoice_id) DO NOTHING`, string(id), s.now()); err != nil {
 // invoice's saved work (runAutopaySync) until the module confirms it. A module call that got no answer is sent again first, only while
 // the state it was made for holds; a schedule_invoice call whose autopay was turned off or
 // replaced is abandoned instead, and the invoice is compared as a sent one, so the new
-// autopay schedules it with a new request_id.
+// autopay schedules it with a new request_id. A failed charge the processor may still
+// retry is cancelled with its processor once the invoice no longer owes its amount
+// (cancelRetriesNotOwed).
 func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) error {
 	abandoned, err := s.retireAutopayCalls(ctx, id)
 	if err != nil {
@@ -489,6 +500,9 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 		return err
 	}
 	sent = sent || abandoned || again
+	if err := s.cancelRetriesNotOwed(ctx, id); err != nil {
+		return err
+	}
 	cur, err := s.scheduledCharge(ctx, id)
 	if err != nil || cur == nil && !sent {
 		return err
@@ -1971,6 +1985,61 @@ func (s *Service) stopLawPayRetries(ctx context.Context, c AutopayCharge, reason
 	}
 	if err := s.readLawPayCharge(ctx, g, st, *cur); err != nil {
 		log.Printf("autopay charge %s: read after its retries were cancelled: %v", c.ID, err)
+	}
+	return nil
+}
+
+// errAutopayRetriesLive is a sync's answer when an invoice no longer owes a failed
+// charge and the charge's processor didn't confirm a cancel of its retries, so it could
+// still collect the charge. runAutopaySync keeps the invoice's saved work, and the minute
+// tick asks again.
+var errAutopayRetriesLive = errors.New("billing: a failed autopay charge's processor retries aren't confirmed cancelled")
+
+// cancelRetriesNotOwed cancels the processor's retries of each failed charge on the
+// invoice that its processor hasn't settled, once the invoice no longer owes that charge's
+// amount: it was paid, voided or written off, or a payment or credit left a smaller
+// balance. The processor may retry a failed charge by itself and collect the whole amount,
+// so the sync sends the cancel a stop sends (stopLawPayRetries, stopModuleRetries), with
+// the same rules. LawPay's charge is read first, so a retry it already collected is
+// recorded and one it already finished is settled, with nothing to cancel. Nothing is
+// settled until the processor confirms the cancel. A cancel it doesn't confirm answers
+// errAutopayRetriesLive, so the invoice's work stays saved and the minute tick asks again;
+// the read and the module's events still record anything collected meanwhile. A charge on
+// a module that can't be reached now gets no call, and the work waits for the module
+// (errAutopaySyncWaits). An invoice that still owes the charge keeps its retries. Callers
+// hold autopayMu.
+func (s *Service) cancelRetriesNotOwed(ctx context.Context, id domain.ID) error {
+	retrying, err := s.queryCharges(ctx, `WHERE invoice_id = $1 AND status = 'failed' AND NOT processor_settled ORDER BY scheduled_for, id`, id)
+	if err != nil || len(retrying) == 0 {
+		return err
+	}
+	inv, err := s.invoice(ctx, id)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	waits := false
+	for _, c := range retrying {
+		if inv.Open() && inv.BalanceDueCents >= c.AmountCents {
+			continue
+		}
+		stopRetries := s.stopLawPayRetries
+		if processorOf(c.Processor) != BuiltinLawPay {
+			if !s.autopayProcessorReady(ctx, c.Processor) {
+				waits = true
+				continue
+			}
+			stopRetries = s.stopModuleRetries
+		}
+		if err := stopRetries(ctx, c, "Invoice "+inv.Number+" no longer owes the failed autopay charge"); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%w: %w", errAutopayRetriesLive, errors.Join(errs...))
+	}
+	if waits {
+		return errAutopaySyncWaits
 	}
 	return nil
 }

@@ -160,12 +160,13 @@ the charge the call asked for. The shared `not_found` means the provider made no
   answer naming another, or none, counts as no answer and the call is sent again. The core calls it when the invoice is paid, voided
   or its balance drops before the date (then schedules again for a new balance over zero), when the client turns
   autopay off from the portal in their own session, or when staff with `payments:write` stop the autopay. A
-  scheduled charge that was already cancelled answers `cancelled`. On a stop, the core also calls it for a
-  charge that failed, since the processor may retry a failed charge on its own: the provider must then cancel
-  or end every retry the processor would make for that charge, and answer `cancelled` only once the processor
-  confirms no retry will run. A retry that already collected answers `already_charged`. When the provider can't
-  confirm the retries are ended, it answers `outcome_unknown` (or `unavailable`); the core refuses the stop and
-  autopay stays on.
+  scheduled charge that was already cancelled answers `cancelled`. On a stop, and when the invoice is paid,
+  voided, credited or written down so it owes less than the charge, the core also calls it for a charge that
+  failed, since the processor may retry a failed charge on its own: the provider must then cancel or end every
+  retry the processor would make for that charge, and answer `cancelled` only once the processor confirms no
+  retry will run. A retry that already collected answers `already_charged`. When the provider can't confirm the
+  retries are ended, it answers `outcome_unknown` (or `unavailable`); the core refuses the stop and autopay stays
+  on, and after an invoice change the core asks again on its minute tick until the provider confirms.
   An unknown `scheduled_id` answers the shared `not_found`, never `cancelled`; the core then keeps the scheduled
   charge as scheduled and shows it to staff as needing attention. Errors add:
   - `already_charged`: the charge already ran and was paid. Nothing is cancelled; the occurrence event reports

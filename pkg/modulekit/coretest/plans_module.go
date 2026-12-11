@@ -535,6 +535,28 @@ func (p *PlanProcessor) RunScheduledInvoice(id string, paid bool, reason string)
 	return p.PushEvent(event, data)
 }
 
+// RetryScheduledInvoice is the processor's own retry of a failed invoice charge, as it
+// may run some days after a decline: while the charge is still failed, it charges it,
+// paid, and pushes the paid occurrence event through the core, and reports true. A charge
+// whose retries were cancelled (cancel_scheduled), or that isn't failed, runs nothing,
+// and RetryScheduledInvoice reports false.
+func (p *PlanProcessor) RetryScheduledInvoice(id string) (Resp, bool) {
+	p.core.T.Helper()
+	p.mu.Lock()
+	live := false
+	for _, s := range p.scheduled {
+		if s.ID == id && s.Status == "failed" {
+			live = true
+		}
+	}
+	p.mu.Unlock()
+	if !live {
+		return Resp{}, false
+	}
+	r, _ := p.RunScheduledInvoice(id, true, "")
+	return r, true
+}
+
 // RunScheduledInvoiceUnreported charges one scheduled invoice charge as the processor
 // would on its date, paid with a transaction, and pushes no occurrence event, as a module
 // whose event never reached the core. Every later cancel_scheduled for it answers
