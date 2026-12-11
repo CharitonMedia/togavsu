@@ -12,11 +12,13 @@ import (
 
 // Occurrence outcomes. Paid charges the token and records a completed transaction; Decline
 // marks the occurrence FAILED with one attempt; Pending leaves it PENDING until
-// SettleOccurrence decides it.
+// SettleOccurrence decides it; Ignored marks it IGNORED, 8am giving up with no further
+// attempts.
 const (
 	Paid    = "paid"
 	Decline = "decline"
 	Pending = "pending"
+	Ignored = "ignored"
 )
 
 // none is a zero count of years, months or days; daysPerWeek turns WEEK into days.
@@ -100,14 +102,15 @@ func (f *LawPay) OccurrenceOutcomes(id string, outcomes ...string) {
 }
 
 // SettleOccurrence decides a PENDING or FAILED occurrence, as 8am does on a later attempt:
-// Paid charges it, Decline adds a failed attempt. It reports whether the occurrence exists.
+// Paid charges it, Decline adds a failed attempt, Ignored ends it with no further attempts.
+// It reports whether the occurrence exists and was still open.
 func (f *LawPay) SettleOccurrence(occurrenceID, outcome string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, id := range f.recOrder {
 		rec := f.recs[id]
 		for _, o := range rec.occ {
-			if o.ID == occurrenceID && o.Status != adapters.OccurrencePaid {
+			if o.ID == occurrenceID && o.Status != adapters.OccurrencePaid && o.Status != adapters.OccurrenceIgnored {
 				f.apply(rec, o, outcome)
 				return true
 			}
@@ -250,6 +253,8 @@ func (f *LawPay) apply(rec *recurring, o *adapters.Occurrence, outcome string) {
 	case Decline:
 		o.Status = adapters.OccurrenceFailed
 		o.Attempts++
+	case Ignored:
+		o.Status = adapters.OccurrenceIgnored
 	default:
 		o.Status = adapters.OccurrencePending
 	}
@@ -476,13 +481,33 @@ func (f *LawPay) GetScheduled(_ context.Context, id string) (adapters.Recurring,
 }
 
 // CancelScheduled cancels a charge made by ScheduleFromCharge before it runs.
-// "cancel_network" fails only the next CancelScheduled, as if 8am never saw it.
+// "cancel_network" fails only the next CancelScheduled, as if 8am never saw it. Two scripted
+// answers succeed without cancelling anything: "cancel_still_active" answers with the
+// charge as it stands, still ACTIVE, and "cancel_other_id" answers with another id shown
+// CANCELED. Neither is stored for the idempotency key, so a repeat cancels.
 func (f *LawPay) CancelScheduled(_ context.Context, id, key string) (adapters.Recurring, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.take("cancel_network") != "" {
+	switch f.take("cancel_network", "cancel_still_active", "cancel_other_id") {
+	case "cancel_network":
 		f.count("CancelScheduled")
 		return adapters.Recurring{}, ErrNetwork
+	case "cancel_still_active":
+		f.count("CancelScheduled")
+		rec, ok := f.recs[id]
+		if !ok {
+			return adapters.Recurring{}, notFound()
+		}
+		return rec.r, nil
+	case "cancel_other_id":
+		f.count("CancelScheduled")
+		rec, ok := f.recs[id]
+		if !ok {
+			return adapters.Recurring{}, notFound()
+		}
+		other := rec.r
+		other.ID, other.Status, other.NextPayment = f.id("sc"), adapters.RecurringCancelled, ""
+		return other, nil
 	}
 	return f.cancel("CancelScheduled", id, key)
 }

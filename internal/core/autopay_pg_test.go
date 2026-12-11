@@ -1066,6 +1066,48 @@ func TestAutopayLawPayCancelRetried(t *testing.T) {
 	}
 }
 
+// TestAutopayLawPayCancelNeedsConfirmation: a write-off changes the balance, so the
+// charge is cancelled and the new balance scheduled. LawPay answers the cancel with a
+// success that still shows the charge active, then with a success that names another
+// scheduled charge. Neither confirms the cancel: the charge stays scheduled, the cancel
+// stays waiting, LawPay's charge stays active and no replacement is scheduled, so the
+// invoice is never charged twice. The next read sends the cancel again, LawPay confirms
+// it, and only then is the new balance scheduled.
+func TestAutopayLawPayCancelNeedsConfirmation(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, _ := r.invoice(t, r.matter, 25, 300_00)
+	charge, sid, _, _ := r.charge(t, inv)
+	r.g.Script("cancel_still_active")
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	check := func(when string) {
+		t.Helper()
+		id, _, status, _ := r.charge(t, inv)
+		if id != charge || status != "scheduled" || r.lawPayCancels(inv, "waiting") != 1 || len(r.g.RecurringIDs()) != 1 {
+			t.Fatalf("%s: latest charge %s %s, waiting cancels %d, LawPay holds %d", when, id, status, r.lawPayCancels(inv, "waiting"), len(r.g.RecurringIDs()))
+		}
+		if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringActive {
+			t.Fatalf("%s: LawPay's charge is %s", when, rec.Status)
+		}
+	}
+	check("after a cancel answered still active")
+	// The timed read sends the waiting cancel twice: from the saved sync and as a retry.
+	sent := r.g.RecurringCalls["CancelScheduled"]
+	r.g.Script("cancel_other_id", "cancel_other_id")
+	if err := r.f.app.Billing.PollAutopay(context.Background()); err == nil || r.g.RecurringCalls["CancelScheduled"] != sent+2 {
+		t.Fatalf("a cancel answered with another id: %v, cancels sent %d", err, r.g.RecurringCalls["CancelScheduled"]-sent)
+	}
+	check("after a cancel answered with another id")
+	r.poll(t)
+	if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("the confirmed cancel left LawPay's charge %s", rec.Status)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='cancelled'`, charge) != 1 ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled' AND amount_cents=74900`, inv) != 1 ||
+		r.lawPayCancels(inv, "waiting") != 0 || len(r.g.RecurringIDs()) != 2 {
+		t.Fatalf("after the confirmed cancel: waiting cancels %d, LawPay holds %d", r.lawPayCancels(inv, "waiting"), len(r.g.RecurringIDs()))
+	}
+}
+
 // TestAutopayLawPayScheduleUnknownHoldsTheInvoice: a schedule call whose answer stayed
 // unclear until its date is answered outcome_unknown. LawPay may hold that charge, so the
 // invoice gets no new schedule, not from the timed read and not when the invoice changes,
@@ -1144,6 +1186,60 @@ func TestAutopayLawPayRetryAfterAFailureIsRecorded(t *testing.T) {
 	}
 	if r.f.count(`SELECT count(*) FROM core.payments WHERE reference_number=$1 AND source='lawpay' AND status='completed' AND destination='trust' AND amount_cents=75000`, tx) != 1 {
 		t.Fatal("the retried charge's money wasn't recorded once")
+	}
+}
+
+// TestAutopayLawPayFailedChargeReadUntilSettled: Togavsu records a failed charge, then is
+// offline while LawPay retries and collects, long past the charge's date. The read still
+// reads the failed charge and records the money once. A second failed charge that LawPay
+// reads as finished, with no further attempts, is marked settled and is not read again.
+func TestAutopayLawPayFailedChargeReadUntilSettled(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	charge, sid, _, _ := r.charge(t, inv)
+	r.g.OccurrenceOutcomes(sid, fake.Decline)
+	r.reach(t, due)
+	r.poll(t)
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='failed'`, charge) != 1 {
+		t.Fatal("charge not failed")
+	}
+	// Long past the date, LawPay's own retry collects.
+	if _, err := r.f.app.Pool.Exec(`UPDATE core.invoice_autopay_charges SET scheduled_for = '2020-01-01' WHERE id=$1`, charge); err != nil {
+		t.Fatal(err)
+	}
+	occ, err := r.g.ListOccurrences(context.Background(), sid)
+	if err != nil || len(occ) != 1 || !r.g.SettleOccurrence(occ[0].ID, fake.Paid) {
+		t.Fatalf("LawPay's retry didn't run: %+v %v", occ, err)
+	}
+	r.poll(t)
+	r.poll(t)
+	var tx string
+	if err := r.f.app.Pool.QueryRow(`SELECT lawpay_transaction_id FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid' AND payment_id <> ''`, charge).Scan(&tx); err != nil {
+		t.Fatalf("the late retry wasn't recorded: %v", err)
+	}
+	if r.f.count(`SELECT count(*) FROM core.payments WHERE reference_number=$1 AND source='lawpay' AND status='completed' AND amount_cents=75000`, tx) != 1 {
+		t.Fatal("the late retry's money wasn't recorded once")
+	}
+
+	// A failed charge LawPay gives up on.
+	r.g.SetNow(time.Now().UTC())
+	inv2, due2 := r.invoice(t, r.matter, 25, 300_00)
+	charge2, sid2, _, _ := r.charge(t, inv2)
+	r.g.OccurrenceOutcomes(sid2, fake.Decline)
+	r.reach(t, due2)
+	r.poll(t)
+	occ, err = r.g.ListOccurrences(context.Background(), sid2)
+	if err != nil || len(occ) != 1 || !r.g.SettleOccurrence(occ[0].ID, fake.Ignored) {
+		t.Fatalf("LawPay didn't end the charge: %+v %v", occ, err)
+	}
+	r.poll(t)
+	reads := r.g.RecurringCalls["ListOccurrences"]
+	r.poll(t)
+	if r.g.RecurringCalls["ListOccurrences"] != reads {
+		t.Fatal("a failed charge LawPay finished is still read")
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='failed' AND processor_settled`, charge2) != 1 {
+		t.Fatal("the finished charge wasn't marked settled")
 	}
 }
 

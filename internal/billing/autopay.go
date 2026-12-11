@@ -630,7 +630,9 @@ func (s *Service) cancelCharge(ctx context.Context, c AutopayCharge, reason stri
 // cancelOnLawPayCharge asks LawPay to cancel a scheduled charge. The cancel is stored as a
 // waiting cancel_scheduled call (module lawpay) before it is sent, as a module's is, so
 // one that gets no clear answer is sent again with the same idempotency key by the next
-// sync, the minute tick's retry and a stop, until LawPay confirms it; the charge stays
+// sync, the minute tick's retry and a stop, until LawPay confirms it: its answer, or a read
+// of the scheduled charge, names that scheduled charge and shows it cancelled. A success
+// answer that shows it still active, or names another id, confirms nothing. The charge stays
 // scheduled meanwhile and the poll still records anything LawPay charges. A cancel LawPay
 // clearly refuses, or one still unclear when the charge's date comes (LawPay may be
 // running it), is answered, the charge is marked cancel_unknown for staff to check, which
@@ -657,8 +659,15 @@ func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, rea
 	if err != nil {
 		return err
 	}
-	if _, err = g.CancelScheduled(ctx, c.ScheduledID, autopayKeyFor("cancel", c.ScheduledID)); err != nil {
-		if rec, gerr := g.GetScheduled(ctx, c.ScheduledID); gerr == nil && rec.Status == adapters.RecurringCancelled {
+	// Only an answer that names this scheduled charge and shows it cancelled confirms the
+	// cancel. Any other answer, even a success, is read back from LawPay; if the read
+	// doesn't show it cancelled either, the cancel stays waiting and is sent again.
+	rec, err := g.CancelScheduled(ctx, c.ScheduledID, autopayKeyFor("cancel", c.ScheduledID))
+	if err == nil && !cancelledAt(rec, c.ScheduledID) {
+		err = fmt.Errorf("LawPay answered the cancel of scheduled charge %s with %q in status %q", c.ScheduledID, rec.ID, rec.Status)
+	}
+	if err != nil {
+		if back, gerr := g.GetScheduled(ctx, c.ScheduledID); gerr == nil && cancelledAt(back, c.ScheduledID) {
 			err = nil
 		}
 	}
@@ -703,6 +712,12 @@ func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, rea
 	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+": "+msg+" LawPay said: "+err.Error(), "", "")
 	s.cancelUnknownEmail(ctx, c)
 	return &PaymentError{Message: msg, Code: "autopay_cancel_failed", HTTPStatus: http.StatusBadGateway}
+}
+
+// cancelledAt reports whether a LawPay answer names scheduled charge id and shows it
+// cancelled.
+func cancelledAt(rec adapters.Recurring, id string) bool {
+	return rec.ID == id && rec.Status == adapters.RecurringCancelled
 }
 
 func autopayKeyFor(parts ...string) string {
@@ -773,10 +788,10 @@ func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	s.autopayMu.Lock()
 	defer s.autopayMu.Unlock()
-	// A failed charge is read too for payments.autopay_lawpay_retry_days after its date:
+	// A failed charge is read too, however long after its date, until LawPay settles it:
 	// LawPay may retry it on its own and collect, and that money must still be recorded once.
-	rows, err := s.queryCharges(ctx, `WHERE processor = $1 AND (status = 'scheduled' OR status = 'failed' AND scheduled_for >= $2::date)
- ORDER BY scheduled_for, id`, BuiltinLawPay, addDays(s.today(ctx), -s.settingInt(ctx, "payments.autopay_lawpay_retry_days")))
+	rows, err := s.queryCharges(ctx, `WHERE processor = $1 AND (status = 'scheduled' OR status = 'failed' AND NOT processor_settled)
+ ORDER BY scheduled_for, id`, BuiltinLawPay)
 	if err != nil {
 		return err
 	}
@@ -799,10 +814,12 @@ func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool
 			keep(err)
 			continue
 		}
+		paid := false
 		for _, o := range occ {
 			switch o.Status {
 			case adapters.OccurrencePaid:
 				if o.TransactionID != "" {
+					paid = true
 					keep(s.recordAutopayPaid(ctx, c, o, st))
 				}
 			case adapters.OccurrenceFailed:
@@ -813,8 +830,35 @@ func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool
 				keep(s.recordChargeFailed(ctx, c, reason, nil))
 			}
 		}
+		if c.Status == AutopayChargeFailed && !paid {
+			keep(s.settleFailedCharge(ctx, g, c, occ))
+		}
 	}
 	return firstErr
+}
+
+// settleFailedCharge marks a failed LawPay charge settled once LawPay reads it as finished
+// with no further attempts: every occurrence ignored, or the scheduled charge cancelled.
+// The read then stops reading it. Until then LawPay may still retry it and collect.
+func (s *Service) settleFailedCharge(ctx context.Context, g adapters.LawPay, c AutopayCharge, occ []adapters.Occurrence) error {
+	finished := len(occ) > 0
+	for _, o := range occ {
+		if o.Status != adapters.OccurrenceIgnored {
+			finished = false
+		}
+	}
+	if !finished {
+		rec, err := g.GetScheduled(ctx, c.ScheduledID)
+		if err != nil {
+			return err
+		}
+		finished = cancelledAt(rec, c.ScheduledID)
+	}
+	if !finished {
+		return nil
+	}
+	_, err := s.apConn(ctx).ExecContext(ctx, `UPDATE invoice_autopay_charges SET processor_settled = true WHERE id = $1 AND status = 'failed'`, c.ID)
+	return err
 }
 
 // autopayNudge reads the scheduled charges a LawPay webhook names. The webhook itself
