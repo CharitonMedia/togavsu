@@ -16,8 +16,12 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Detect QA scaffold
         id: scaffold
         run: |
@@ -44,6 +48,6 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src togavsu-qa:local sh -c \
             'tesseract --list-langs | grep -x eng && test -d /usr/share/fonts/truetype/dejavu && sh scripts/ci/test-qa.sh'
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh

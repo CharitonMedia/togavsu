@@ -13,8 +13,12 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -23,7 +27,7 @@ jobs:
       # locally with this script, instead of whatever the runner happens to have installed.
       - run: sh scripts/ci/test-supervisor-container.sh
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -32,8 +36,12 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -45,7 +53,7 @@ jobs:
       - run: python3 scripts/ci/check-compose.py
       - run: sh scripts/ci/ui-qc.sh
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -54,8 +62,12 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -76,7 +88,7 @@ jobs:
 
   # The required check. Green only when every supervisor job above passed.
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
   supervisor:
@@ -89,8 +101,12 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Every supervisor job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
@@ -98,7 +114,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: sh scripts/ci/needs-gate.sh
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -136,8 +152,12 @@ jobs:
           --health-retries 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -159,7 +179,7 @@ jobs:
           TOGAVSU_PSQL: /usr/lib/postgresql/17/bin/psql
         run: sh scripts/ci/test-backup-integration.sh
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -168,8 +188,12 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Validate Compose
         run: docker compose -f compose.yaml config >/dev/null
       - name: Build supervisor image
@@ -194,7 +218,7 @@ jobs:
       - name: Core image smoke
         run: sh scripts/ci/test-core-smoke.sh
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -203,8 +227,12 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.12"
@@ -224,7 +252,7 @@ jobs:
   # Builds the core image once with GitHub's build cache and hands its wordcraft-cli and
   # browser editor to the test shards, so no shard builds LawCraft.
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
   core-image:
@@ -232,8 +260,12 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Core image (LawCraft and runtime layers from GitHub's cache)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -257,7 +289,7 @@ jobs:
           path: ${{ runner.temp }}/core-tools.tgz
           retention-days: 1
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -266,8 +298,12 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -276,7 +312,7 @@ jobs:
   # Every package's tests, spread over shards by scripts/ci/go-test-shard.py; together the
   # shards run every test once.
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
   core-go:
@@ -307,8 +343,12 @@ jobs:
       TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -323,7 +363,7 @@ jobs:
           echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
       - run: sh scripts/ci/test-core.sh go ${{ matrix.shard }} ${{ matrix.total }}
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -355,8 +395,12 @@ jobs:
       TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -371,7 +415,7 @@ jobs:
           echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
       - run: sh scripts/ci/test-core.sh race ${{ matrix.shard }} ${{ matrix.total }}
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -398,8 +442,12 @@ jobs:
       TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -414,7 +462,7 @@ jobs:
           echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
       - run: sh scripts/ci/test-core.sh strict
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -440,8 +488,12 @@ jobs:
       TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -460,7 +512,7 @@ jobs:
           cache-from: type=gha,scope=togavsu-core
       - run: sh scripts/ci/test-core.sh image-cases
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -486,8 +538,12 @@ jobs:
       TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -511,7 +567,7 @@ jobs:
 
   # The required check. Green only when every core job above passed.
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
   core:
@@ -524,8 +580,12 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Every core job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
@@ -533,7 +593,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: sh scripts/ci/needs-gate.sh
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -559,8 +619,12 @@ jobs:
       TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.12"
@@ -570,7 +634,7 @@ jobs:
       - name: API contract tests
         run: sh scripts/ci/test-api.sh
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -581,8 +645,12 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the QA image from its recipe, reusing GitHub's layer cache
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -595,7 +663,7 @@ jobs:
       - name: QA harness tests
         run: docker run --rm -v "$PWD:/src" -w /src togavsu-qa:local sh scripts/ci/test-qa.sh
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
@@ -638,10 +706,14 @@ jobs:
       TOGAVSU_PSQL: /usr/lib/postgresql/17/bin/psql
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
           persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Scope
         id: scope
         # Full acceptance is evidence only for the final core release assignment
@@ -700,6 +772,6 @@ jobs:
           name: full-acceptance
           path: ${{ runner.temp }}/acceptance
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        if: always() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
