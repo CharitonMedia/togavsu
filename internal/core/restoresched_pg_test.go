@@ -97,7 +97,7 @@ func (f *countdownSupervisor) handler() http.Handler {
 			return
 		}
 		rec := map[string]any{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": body["backup_id"],
-			"status": "accepted", "started": "2026-11-12T09:02:00Z", "request": req}
+			"status": "accepted", "started": "2026-11-12T09:02:00Z", "request": req, "requested_by": r.Header.Get("Togavsu-Restore-By")}
 		if f.lose {
 			f.list = append(f.list, rec)
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "bad_gateway", "message": "synthetic"})
@@ -1184,6 +1184,10 @@ func TestRestoreCountdownStartsUnderItsKeysRequestID(t *testing.T) {
 	// countdown and when, to keep in its record.
 	if len(who) != 1 || !strings.HasPrefix(who[0], f.me+"|") || len(who[0]) == len(f.me)+1 {
 		t.Fatalf("the countdown told the supervisor %v, want %s and when it was set", who, f.me)
+	}
+	// Read back later, the restore still names the admin who set it.
+	if got := f.admin.must(http.StatusOK, "GET", "/api/v1/restores/restore-20261112T090200Z-00000000000000bb", nil).json["created_by"]; got != f.me {
+		t.Fatalf("the restore read back names %v, want %s", got, f.me)
 	}
 	if got := f.sup.asked(); len(got) != 1 {
 		t.Fatalf("restores started: %v", got)

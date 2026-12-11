@@ -208,6 +208,9 @@ type supRestore struct {
 	Finished time.Time `json:"finished,omitempty"`
 	Reenter  []string  `json:"reenter,omitempty"`
 	Request  string    `json:"request,omitempty"`
+	// RequestedBy is the user who asked for the restore, kept by the supervisor
+	// because the restore replaces the audit rows that named them.
+	RequestedBy string `json:"requested_by,omitempty"`
 }
 
 // supError is a supervisor error answer, passed to the caller with its status.
@@ -963,6 +966,9 @@ func restoreJSON(rec supRestore, by string) map[string]any {
 	case "completed", "failed":
 	default:
 		status = "running"
+	}
+	if by == "" {
+		by = rec.RequestedBy
 	}
 	if by == "" {
 		by = string(domain.SystemUserID)

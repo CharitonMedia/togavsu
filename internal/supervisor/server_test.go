@@ -1144,4 +1144,19 @@ func TestRestoreRecordKeepsWhoAskedAndWhen(t *testing.T) {
 	if !strings.Contains(string(got), `"requested_by":"0b9e6f2a-4c1d-4e8b-9a7f-3d2c1b0a9e8f"`) || !strings.Contains(string(got), `"scheduled_at":"2026-12-11T09:30:00Z"`) {
 		t.Fatalf("the ledger lost who asked and when: %s", got)
 	}
+	// A supervisor that knows the restore only from its ledger still names them.
+	back, ok := recordFromLedger(t, ledgerPath, rec.ID)
+	if !ok || back.RequestedBy != rec.RequestedBy || !back.ScheduledAt.Equal(set) {
+		t.Fatalf("read from the ledger: %+v", back)
+	}
+}
+
+func recordFromLedger(t *testing.T, path, id string) (RestoreRecord, bool) {
+	t.Helper()
+	ops := &Operations{Ledger: OpenLedger(path)}
+	rec, ok, err := ops.LookupRestore(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec, ok
 }

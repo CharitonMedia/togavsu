@@ -595,6 +595,8 @@ func recordFromEvent(ev Event) RestoreRecord {
 		rec.Started = ev.Time
 	}
 	rec.Finished, _ = time.Parse(time.RFC3339Nano, ev.Fields["finished"])
+	rec.RequestedBy = ev.Fields["requested_by"]
+	rec.ScheduledAt, _ = time.Parse(time.RFC3339Nano, ev.Fields["scheduled_at"])
 	return rec
 }
 
