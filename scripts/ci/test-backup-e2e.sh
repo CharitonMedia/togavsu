@@ -10,9 +10,11 @@
 # copies on both destinations, and a bot downloads it again in parts over /mcp. Then the
 # database is dropped and the core volume wiped, first-run is done again with the same
 # backup passphrase, the REST download is uploaded whole over REST, the /mcp download is
-# uploaded in parts over /mcp and restored from that upload through /mcp, and the core
-# row counts and the SHA-256 of every file version and rendition must match what was
-# there before.
+# uploaded in parts over /mcp, the supervisor's held copy of that archive (its backup
+# volume outlives the wipe) is deleted so the core cannot restore it by id, and the
+# restore runs from that upload through /mcp; the supervisor must then hold the archive
+# as imported, and the core row counts and the SHA-256 of every file version and
+# rendition must match what was there before.
 #
 # Host ports: caddy on 28080/28443 only (an override resets 80/443). Nothing binds
 # 5432-5440. The project is "bk-e2e-<pid>" and is removed with its volumes at the end.

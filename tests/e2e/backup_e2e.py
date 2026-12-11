@@ -15,8 +15,9 @@ STATE_FILE and prints "PASS: ..." only after its assertions ran.
   resetup             first-run on the wiped install with the same backup passphrase,
                       and an admin token for the restore bot
   restore ARCHIVE     upload ARCHIVE whole over REST and check the receipt, upload the
-                      archive downloaded over /mcp in parts over /mcp, and restore from
-                      that upload through /mcp
+                      archive downloaded over /mcp in parts over /mcp, delete the
+                      supervisor's held copy of that archive, restore from the upload
+                      through /mcp, and check the supervisor imported the uploaded bytes
   signin              the original admin signs in again (password and TOTP)
 
 Synthetic data only. The local Caddy CA is not trusted, so TLS is not verified.
@@ -175,6 +176,35 @@ def mcp_upload_backup(c, bearer, backup_id, body):
     if answer.get("checksum") != hashlib.sha256(body).hexdigest() or answer.get("bytes") != total:
         fail("mcp upload receipt does not match the archive: %s" % answer)
     return answer, n
+
+
+def held_with_checksum(c, bearer, checksum):
+    """The backups the supervisor holds whose SHA-256 is checksum, read over /mcp and REST."""
+    is_err, out = mcp_call(c, bearer, "listBackup", {})
+    if is_err or not isinstance(out.get("data"), list):
+        fail("mcp listBackup: %s" % out)
+    over_mcp = sorted(b["id"] for b in out["data"] if b.get("checksum") == checksum)
+    over_rest = sorted(b["id"] for b in must(c, 200, "GET", "/api/v1/backups", bearer=bearer)["data"]
+                       if b.get("checksum") == checksum)
+    if over_mcp != over_rest:
+        fail("listBackup over /mcp gives %s and over REST %s for sha256 %s" % (over_mcp, over_rest, checksum))
+    return over_mcp
+
+
+def drop_held_archive(c, bearer, checksum):
+    """Delete every held backup with this SHA-256, so a restore of an upload with the
+    same bytes cannot fall back to the supervisor's copy; returns how many it deleted."""
+    held = held_with_checksum(c, bearer, checksum)
+    for backup_id in held:
+        is_err, out = mcp_call(c, bearer, "deleteBackup", {"path": {"backup_id": backup_id},
+                                                           "idempotency_key": "e2e-drop-held-" + backup_id})
+        if is_err:
+            fail("mcp deleteBackup %s: %s" % (backup_id, out))
+    left = held_with_checksum(c, bearer, checksum)
+    if left:
+        fail("the supervisor still holds %s with the upload's sha256 %s; createRestore would restore that copy "
+             "by id and never import the bytes sent over /mcp" % (left, checksum))
+    return len(held)
 
 
 def client(base, state, who="admin"):
@@ -522,6 +552,13 @@ def step_restore(base, path, archive):
     bot, bearer = Client(base), state["second_token"]
     up, parts = mcp_upload_backup(bot, bearer, state["backup"]["id"], parts_body)
     print("PASS: archive uploaded over /mcp in %d parts (sha256 matches); a retry of a part replayed its answer" % parts)
+    # The core restores an upload whose SHA-256 matches a backup the supervisor holds
+    # from the supervisor's copy, by id, and never sends the uploaded bytes. The wipe
+    # left the supervisor's backup volume alone, so it still holds this archive. Delete
+    # it, so the restore has to import the bytes that came in over /mcp.
+    checksum = up["checksum"]
+    dropped = drop_held_archive(bot, bearer, checksum)
+    print("PASS: deleted %d held backup(s) with the upload's sha256 over /mcp; the supervisor holds none now" % dropped)
     is_err, out = mcp_call(bot, bearer, "createRestore", {"body": {"upload_token": up["upload_token"], "passphrase": "wrong-passphrase"}})
     if not is_err or out.get("status") != 422 or out.get("code") != "validation_failed":
         fail("mcp restore with a wrong passphrase answered %s" % out)
@@ -530,6 +567,16 @@ def step_restore(base, path, archive):
         fail("mcp restore record: %s" % rec)
     print("PASS: restore %s started over /mcp from the upload sent in parts; a wrong passphrase was refused" % rec["id"])
     wait_restore(base, state, rec)
+    # With no held copy to fall back to, the supervisor took the upload in: it now holds
+    # the archive under its backup id, marked imported, with the uploaded bytes' SHA-256.
+    if rec.get("backup_id") != state["backup"]["id"]:
+        fail("restore %s names backup %s, want %s" % (rec["id"], rec.get("backup_id"), state["backup"]["id"]))
+    held = [b for b in must(Client(base), 200, "GET", "/api/v1/backups", bearer=state["admin_token"])["data"]
+            if b.get("checksum") == checksum]
+    if [(b["id"], b.get("kind"), b.get("bytes")) for b in held] != [(state["backup"]["id"], "imported", len(parts_body))]:
+        fail("after the restore the supervisor holds %s with sha256 %s, want only %s imported from the upload"
+             % (held, checksum, state["backup"]["id"]))
+    print("PASS: the supervisor imported the archive sent over /mcp (%s, kind imported, sha256 matches)" % state["backup"]["id"])
 
 
 def wait_restore(base, state, rec):
