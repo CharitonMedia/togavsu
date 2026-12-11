@@ -286,18 +286,19 @@ func (s *Service) Router(principal Principal, next http.Handler) http.Handler {
 // proxy forwards to the module, stripping the core's credentials. strip removes a path
 // prefix (the /m/{id} frame prefix); token, when set, is sent as the context header.
 func (s *Service) proxy(module, strip, token string) http.Handler {
+	// Only frames can expose responses to opaque origins. Domain replacements
+	// can carry a viewer context token from the staff session.
+	allowOpaqueCORS := strip != ""
 	target, err := url.Parse(s.d.Runtime.BaseURL(module))
 	if err != nil {
-		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if allowOpaqueCORS {
+				applyOpaqueOriginCORS(w.Header(), r)
+			}
 			http.Error(w, "module address is invalid", http.StatusBadGateway)
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Opaque-origin CORS only on /m/ (strip set). Replacement routes (strip == "")
-		// mint a viewer context token from the staff session cookie; answering
-		// Access-Control-Allow-Origin: null with credentials would let any sandboxed
-		// frame (other modules, banners, /p/) read those viewer-scoped responses.
-		allowOpaqueCORS := strip != ""
 		if allowOpaqueCORS && answerOpaqueOriginCORS(w, r) {
 			return
 		}
@@ -363,6 +364,9 @@ func (s *Service) proxy(module, strip, token string) http.Handler {
 					pe.Err = err
 				}
 				log.Printf("modules: proxy to %s: %v", module, err)
+				if allowOpaqueCORS {
+					applyOpaqueOriginCORS(w.Header(), r)
+				}
 				http.Error(w, "module "+module+" is not answering", http.StatusBadGateway)
 			},
 		}

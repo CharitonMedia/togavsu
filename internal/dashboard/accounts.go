@@ -546,7 +546,8 @@ type WallRow struct {
 	OnWall   bool
 }
 
-// Walls lists the walled matters the admin can see, marking those the user is on.
+// Walls lists every walled matter (no wall keeps an admin out), marking those the user
+// is on. Being on a wall matters for the other roles; an admin passes every wall.
 // Matters without a wall are open to every staff role and are not listed.
 func (a *Accounts) Walls(ctx context.Context, p domain.Principal, user domain.ID) ([]WallRow, error) {
 	if err := admin(p); err != nil {

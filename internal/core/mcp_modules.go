@@ -342,14 +342,24 @@ func (a *App) toolsOf(ctx context.Context, in *modules.Installed) moduleToolEntr
 	}
 	c.reading[rev] = read
 	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		delete(c.reading, rev)
-		c.mu.Unlock()
-		close(read.done)
+	go func() {
+		defer func() {
+			if v := recover(); v != nil {
+				log.Printf("mcp: tool list for module %s: %v", in.ID, v)
+			}
+			c.mu.Lock()
+			delete(c.reading, rev)
+			c.mu.Unlock()
+			close(read.done)
+		}()
+		read.entry = a.readToolsOf(ctx, in, deploys)
 	}()
-	read.entry = a.readToolsOf(ctx, in, deploys)
-	return read.entry
+	select {
+	case <-read.done:
+		return read.entry
+	case <-ctx.Done():
+		return moduleToolEntry{}
+	}
 }
 
 // noViewer gives a request the core makes to a module on a bot's behalf no sign-in
@@ -377,11 +387,14 @@ func (a *App) readToolsOf(ctx context.Context, in *modules.Installed, deploys ui
 	if name == "" {
 		name = in.ID
 	}
-	tools, ok := parseModuleTools(in.ID, name, rec.Body.Bytes())
-	if !ok {
+	tools, ok := parseModuleToolsContext(ctx, in.ID, name, rec.Body.Bytes())
+	if !ok || ctx.Err() != nil {
 		return moduleToolEntry{} // not cached: a document that doesn't parse is read again next time
 	}
 	entry := moduleToolEntry{version: in.Version, deploys: deploys, tools: tools, size: listingSize(tools)}
+	if ctx.Err() != nil {
+		return moduleToolEntry{}
+	}
 	c.mu.Lock()
 	if c.byModule == nil {
 		c.byModule = map[string]moduleToolEntry{}
@@ -436,20 +449,26 @@ func isJSONMedia(essence string) bool {
 }
 
 // jsonBodyType picks the JSON media type a request body is sent as. declared is the
-// key of b.Content it came from, and media that type without its parameters, in
-// lower case. application/json wins when the document declares it; otherwise the
-// first JSON type in sorted order does. isJSON is false when b declares no JSON type.
+// key of b.Content it came from, and media is the normalized type with parameters.
+// Plain application/json wins, then parameterized application/json, then the first
+// other JSON type in sorted order. isJSON is false when b declares no JSON type.
 func jsonBodyType(b *openapiBodySpec) (declared, media string, isJSON bool) {
+	var preferred bool
 	for _, key := range slices.Sorted(maps.Keys(b.Content)) {
-		essence, _, err := mime.ParseMediaType(key)
+		essence, params, err := mime.ParseMediaType(key)
 		if err != nil || !isJSONMedia(essence) {
 			continue
 		}
-		if !isJSON || (essence == jsonMedia && media != jsonMedia) {
-			declared, media, isJSON = key, essence, true
+		candidate := mime.FormatMediaType(essence, params)
+		if candidate == "" {
+			continue
+		}
+		plain := essence == jsonMedia
+		if !isJSON || (plain && !preferred) || (candidate == jsonMedia && media != jsonMedia) {
+			declared, media, isJSON, preferred = key, candidate, true, plain
 		}
 	}
-	return declared, media, isJSON
+	return
 }
 
 // openapiComponents is the part of a module's document that $refs point into.
@@ -603,9 +622,12 @@ type openapiResponse struct {
 // acceptFor is the Accept header for an operation: every media type its success
 // (2xx) responses declare, sorted, or application/json when they declare none. A
 // response given as "#/components/responses/{name}" is followed once.
-func (c openapiComponents) acceptFor(responses map[string]openapiResponse) string {
-	var types []string
+func (c openapiComponents) acceptFor(ctx context.Context, responses map[string]openapiResponse) string {
+	types := map[string]bool{}
 	for code, r := range responses {
+		if ctx.Err() != nil {
+			return ""
+		}
 		if !strings.HasPrefix(code, "2") {
 			continue
 		}
@@ -613,16 +635,18 @@ func (c openapiComponents) acceptFor(responses map[string]openapiResponse) strin
 			r = c.Responses[name]
 		}
 		for media := range r.Content {
-			if media = strings.TrimSpace(media); media != "" && !slices.Contains(types, media) {
-				types = append(types, media)
+			if ctx.Err() != nil {
+				return ""
+			}
+			if media = strings.TrimSpace(media); media != "" {
+				types[media] = true
 			}
 		}
 	}
 	if len(types) == 0 {
 		return "application/json"
 	}
-	sort.Strings(types)
-	return strings.Join(types, ", ")
+	return strings.Join(slices.Sorted(maps.Keys(types)), ", ")
 }
 
 // resolveBody follows one "#/components/requestBodies/{name}" reference.
@@ -798,7 +822,14 @@ func (c openapiComponents) toolSchema(schema, defs map[string]any, cache map[str
 //
 // ok is false when the document isn't an OpenAPI object, so a module that answers
 // with something broken is read again later instead of listing no tools for good.
-func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool, ok bool) {
+func parseModuleTools(module, moduleName string, raw []byte) ([]moduleTool, bool) {
+	return parseModuleToolsContext(context.Background(), module, moduleName, raw)
+}
+
+func parseModuleToolsContext(ctx context.Context, module, moduleName string, raw []byte) (tools []moduleTool, ok bool) {
+	if ctx.Err() != nil || len(raw) > moduleToolLimit {
+		return nil, false
+	}
 	var doc struct {
 		OpenAPI    string                                `json:"openapi"`
 		Security   []map[string][]string                 `json:"security"`
@@ -807,7 +838,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 	}
 	// Numbers are kept as written, so a bound or enum value too big for a float64 is
 	// listed, and counts toward the tool's revision, digit for digit.
-	if decodeNumbers(raw, &doc) != nil || doc.OpenAPI == "" {
+	if decodeNumbers(raw, &doc) != nil || doc.OpenAPI == "" || ctx.Err() != nil {
 		return nil, false
 	}
 	var out []moduleTool
@@ -819,6 +850,9 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 	// pass the same limit as its document lists no tools.
 	var listed int
 	for path, item := range doc.Paths {
+		if ctx.Err() != nil {
+			return nil, false
+		}
 		if !strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/openapi.json") {
 			continue
 		}
@@ -827,6 +861,9 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 			_ = decodeNumbers(p, &shared)
 		}
 		for method, rawOp := range item {
+			if ctx.Err() != nil {
+				return nil, false
+			}
 			switch method {
 			case "get", "post", "put", "patch", "delete":
 			default:
@@ -852,7 +889,10 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				continue
 			}
 			t := moduleTool{Module: module, ModuleName: moduleName, Method: strings.ToUpper(method), Path: path, Summary: op.Summary}
-			t.Accept = doc.Components.acceptFor(op.Responses)
+			t.Accept = doc.Components.acceptFor(ctx, op.Responses)
+			if ctx.Err() != nil {
+				return nil, false
+			}
 			if t.Summary == "" {
 				t.Summary = op.Description
 			}
@@ -896,6 +936,9 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 			// reads it; listing the operation anyway would mislead.
 			unsendable := false
 			for _, key := range order {
+				if ctx.Err() != nil {
+					return nil, false
+				}
 				p := params[key]
 				header := http.CanonicalHeaderKey(p.Name)
 				switch {
@@ -963,7 +1006,13 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 			}
 			sort.Slice(t.PathParams, func(i, j int) bool { return t.PathParams[i].Name < t.PathParams[j].Name })
 			t.Name = module + moduleToolSep + unsafeToolChars.ReplaceAllString(op.OperationID, "_")
+			if ctx.Err() != nil {
+				return nil, false
+			}
 			t.Revision = t.contractRevision()
+			if ctx.Err() != nil {
+				return nil, false
+			}
 			if seen[t.Name] {
 				clash[t.Name] = true
 			}
@@ -988,6 +1037,9 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 		}
 	}
 	sort.Slice(kept, func(i, j int) bool { return kept[i].Name < kept[j].Name })
+	if ctx.Err() != nil {
+		return nil, false
+	}
 	return kept, true
 }
 
@@ -1293,10 +1345,19 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	// same key (an exploded object's field and a parameter of that name) are
 	// refused: the module would read them as one. One array's repeated items stay.
 	q := url.Values{}
+	joinedQuery := map[string]bool{}
 	sentBy := map[string]string{}
 	for k, v := range args.Query {
 		part := url.Values{}
-		if err := addQuery(part, t.queryParam(k), v); err != nil {
+		param := t.queryParam(k)
+		style, explode := param.serialization()
+		if param.Content == "" && (style == "" || style == "form") && !explode {
+			switch v.(type) {
+			case []any, map[string]any:
+				joinedQuery[k] = true
+			}
+		}
+		if err := addQuery(part, param, v); err != nil {
 			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: err.Error()})
 			return
 		}
@@ -1386,7 +1447,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 
 	target := "/m/" + t.Module + path
 	if len(q) > 0 {
-		target += "?" + encodeQuery(q)
+		target += "?" + encodeQuery(q, joinedQuery)
 	}
 	// The operation was read from one container deployment; it is sent only to that
 	// one. An update that started since is refused here. One that starts before the
@@ -1784,8 +1845,19 @@ func addQuery(q url.Values, p toolParam, v any) error {
 // url.Values.Encode does, with every space as %20 rather than +. A literal + in a
 // value is already %2B, so each + Encode writes stands for a space, and %20 is what
 // OpenAPI's spaceDelimited style and any query parser read as one.
-func encodeQuery(q url.Values) string {
-	return strings.ReplaceAll(q.Encode(), "+", "%20")
+func encodeQuery(q url.Values, joined ...map[string]bool) string {
+	var out []string
+	for _, key := range slices.Sorted(maps.Keys(q)) {
+		for _, value := range q[key] {
+			encoded := strings.ReplaceAll(url.QueryEscape(value), "+", "%20")
+			if len(joined) > 0 && joined[0][key] {
+				// addQuery refuses commas in each item, so these commas are delimiters only.
+				encoded = strings.ReplaceAll(encoded, "%2C", ",")
+			}
+			out = append(out, strings.ReplaceAll(url.QueryEscape(key), "+", "%20")+"="+encoded)
+		}
+	}
+	return strings.Join(out, "&")
 }
 
 // decodeNumbers reads JSON into v keeping each number as written (json.Number), so

@@ -2,6 +2,8 @@ package dashboard
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -34,6 +36,7 @@ func buildSettingRow(e settings.Entry, byKey map[string]settings.Entry, presetCo
 	if !e.Secret {
 		row.Shown = e.Value
 	}
+	row.OffChoice = offChoiceLabel(e)
 	switch row.Plain {
 	case settings.PlainDuration:
 		var n int64
@@ -65,6 +68,18 @@ func buildSettingRow(e settings.Entry, byKey map[string]settings.Entry, presetCo
 		row.CustomPatterns = !settings.PatternsMatchExamples(e.Value, pat.Value)
 	}
 	return row
+}
+
+// offChoiceLabel is the label for a choice list's stored value that is none of its
+// choices, or "" when the value is one of them (or the list's None, when it has one).
+func offChoiceLabel(e settings.Entry) string {
+	if len(e.Allowed) == 0 || e.Secret || (e.Optional && e.Value == "") || slices.Contains(e.Allowed, e.Value) {
+		return ""
+	}
+	if strings.TrimSpace(e.Value) == "" {
+		return "Not set, pick one"
+	}
+	return e.Value + " isn't a choice, pick one"
 }
 
 func advancedHelp(key string) string {

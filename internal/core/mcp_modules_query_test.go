@@ -1,6 +1,9 @@
 package core
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -32,13 +35,13 @@ func TestAddQueryFollowsEveryStyle(t *testing.T) {
 		{"form explode primitive", "form", &on, prim, "f=p", ""},
 		{"form explode array item with comma", "form", &on, []any{"a,b", "c"}, "f=a%2Cb&f=c", ""},
 		// form, explode off
-		{"form joined array", "form", &off, arr, "f=a%2Cb", ""},
-		{"form joined object", "form", &off, obj, "f=k1%2Cv1%2Ck2%2Cv2", ""},
+		{"form joined array", "form", &off, arr, "f=a,b", ""},
+		{"form joined object", "form", &off, obj, "f=k1,v1,k2,v2", ""},
 		{"form joined primitive", "form", &off, prim, "f=p", ""},
 		{"form joined array item with comma", "form", &off, []any{"a,b", "c"}, "", ","},
 		{"form joined object value with comma", "form", &off, map[string]any{"k": "a,b"}, "", ","},
 		{"form joined object key with comma", "form", &off, map[string]any{"a,b": "c"}, "", ","},
-		{"form joined array item with pipe", "form", &off, []any{"a|b", "c"}, "f=a%7Cb%2Cc", ""},
+		{"form joined array item with pipe", "form", &off, []any{"a|b", "c"}, "f=a%7Cb,c", ""},
 		// spaceDelimited, explode off (its default)
 		{"space default array", "spaceDelimited", nil, arr, "f=a%20b", ""},
 		{"space default object", "spaceDelimited", nil, obj, "f=k1%20v1%20k2%20v2", ""},
@@ -84,21 +87,30 @@ func TestAddQueryFollowsEveryStyle(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			q := url.Values{}
-			err := addQuery(q, toolParam{Name: "f", Style: c.style, Explode: c.explode}, c.value)
+			param := toolParam{Name: "f", Style: c.style, Explode: c.explode}
+			err := addQuery(q, param, c.value)
+			style, explode := param.serialization()
+			joined := map[string]bool{}
+			if style == "form" && !explode {
+				switch c.value.(type) {
+				case []any, map[string]any:
+					joined["f"] = true
+				}
+			}
 			if c.refuse != "" {
 				want := strconv.Quote(c.refuse)
 				if c.refuse == "deepObject" {
 					want = c.refuse
 				}
 				if err == nil || !strings.Contains(err.Error(), want) {
-					t.Fatalf("got %q, %v; want a refusal naming %s", encodeQuery(q), err, want)
+					t.Fatalf("got %q, %v; want a refusal naming %s", encodeQuery(q, joined), err, want)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatalf("refused: %v", err)
 			}
-			if got := encodeQuery(q); got != c.want {
+			if got := encodeQuery(q, joined); got != c.want {
 				t.Fatalf("sent %q, want %q", got, c.want)
 			}
 		})
@@ -156,7 +168,7 @@ func TestJSONBodyTypePicksTheDeclaredType(t *testing.T) {
 		{[]string{"application/merge-patch+json"}, "application/merge-patch+json", "application/merge-patch+json", true},
 		{[]string{"application/merge-patch+json", "application/json"}, "application/json", "application/json", true},
 		{[]string{"application/merge-patch+json", "application/json-patch+json"}, "application/json-patch+json", "application/json-patch+json", true},
-		{[]string{"application/x-www-form-urlencoded", "application/merge-patch+json; charset=utf-8"}, "application/merge-patch+json; charset=utf-8", "application/merge-patch+json", true},
+		{[]string{"application/x-www-form-urlencoded", "application/merge-patch+json; charset=utf-8"}, "application/merge-patch+json; charset=utf-8", "application/merge-patch+json; charset=utf-8", true},
 		{[]string{"application/x-www-form-urlencoded"}, "", "", false},
 		{[]string{"text/plain", "application/jsonx"}, "", "", false},
 	}
@@ -185,6 +197,11 @@ func TestModuleToolListsOtherJSONBodyTypes(t *testing.T) {
 	const schema = `{"schema":{"type":"object"}}`
 	plain := parse(`"application/json":` + schema)
 	patch := parse(`"application/merge-patch+json":` + schema)
+	profiled := parse(`"application/json; profile=one":` + schema)
+	changed := parse(`"application/json; profile=two":` + schema)
+	if profiled.BodyMedia != "application/json; profile=one" || profiled.Revision == changed.Revision || profiled.Revision == plain.Revision {
+		t.Fatal("media parameters lost from request or revision")
+	}
 	both := parse(`"application/merge-patch+json":` + schema + `,"application/json":` + schema)
 	if plain.Body != "json" || plain.BodyMedia != "" || patch.Body != "json" || patch.BodyMedia != "application/merge-patch+json" {
 		t.Fatalf("plain %q %q, merge patch %q %q", plain.Body, plain.BodyMedia, patch.Body, patch.BodyMedia)
@@ -200,5 +217,26 @@ func TestModuleToolListsOtherJSONBodyTypes(t *testing.T) {
 	const before = "7e63ccc98523edfe13137c2e06f925e21c9c2bcf4d0c59d5c2b3f75f7375ea0d"
 	if plain.Revision != before {
 		t.Fatalf("an application/json body's revision changed to %s from %s", plain.Revision, before)
+	}
+}
+
+func TestModuleToolDiscoveryCancellationAndAcceptDedup(t *testing.T) {
+	content := map[string]json.RawMessage{}
+	for i := 0; i < 20000; i++ {
+		content[fmt.Sprintf("application/vnd.fixture%d+json", i)] = json.RawMessage(`{}`)
+	}
+	c := openapiComponents{Responses: map[string]openapiResponse{"shared": {Content: content}}}
+	responses := map[string]openapiResponse{"200": {Ref: "#/components/responses/shared"}, "201": {Ref: "#/components/responses/shared"}}
+	accept := c.acceptFor(context.Background(), responses)
+	if strings.Count(accept, ", ") != 19999 {
+		t.Fatal("accept media types not deduplicated")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := c.acceptFor(ctx, responses); got != "" {
+		t.Fatal("cancelled accept traversal returned data")
+	}
+	if tools, ok := parseModuleToolsContext(ctx, "m", "M", []byte(`{"openapi":"3.1.0","paths":{}}`)); ok || tools != nil {
+		t.Fatal("cancelled discovery returned a cacheable result")
 	}
 }

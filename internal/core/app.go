@@ -219,56 +219,118 @@ var ErrNoAdminDatabaseURL = errors.New("core: migrate needs the superuser databa
 // (db.ApplySealed), and a migration that names an append-only table gets it for its
 // own transaction only, so no other session ever sees an unsealed ledger, even while
 // the old core serves during an update or when a migration fails or the process dies.
-// It then runs the seal again, which also repairs a database an older core migrate
-// left unsealed. ran reports whether a migration was applied. An empty adminDSN fails
-// before anything runs, and the run fails unless db.VerifySealed then passes on the
-// application role's own connection.
+// Each migration runs in its own transaction, so a failure keeps the ones before it,
+// and the returned versions name exactly those. It then runs the seal again, which also repairs a
+// database an older core migrate left unsealed. ran reports whether a migration was
+// applied. An empty adminDSN fails before anything runs, and the run fails unless
+// db.VerifySealed then passes on the application role's own connection.
 func MigrateSealed(ctx context.Context, dsn, adminDSN string) (ran bool, err error) {
+	applied, err := MigrateSealedVersions(ctx, dsn, adminDSN)
+	return len(applied) > 0, err
+}
+
+// MigrateSealedVersions is MigrateSealed that returns the versions it applied, so a
+// failed update can undo exactly those (RevertSealed).
+func MigrateSealedVersions(ctx context.Context, dsn, adminDSN string) ([]int, error) {
+	applied, _, err := MigrateSealedReport(ctx, dsn, adminDSN)
+	return applied, err
+}
+
+// MigrateSealedReport is MigrateSealedVersions that also reports whether the run gave
+// a moved migration its new number in the ledger. Undoing the applied versions
+// doesn't put that back, so a failed update restores its backup instead.
+func MigrateSealedReport(ctx context.Context, dsn, adminDSN string) (applied []int, renumbered bool, err error) {
+	err = withSealedAdmin(ctx, dsn, adminDSN, func(admin, plain *sql.DB, app string, ms []db.Migration) error {
+		var merr error
+		spec := db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms, Renumbered: func() { renumbered = true }}
+		applied, merr = db.ApplySealedVersions(ctx, admin, app, spec)
+		if errors.Is(merr, db.ErrNotSuperuser) {
+			applied = nil
+			return merr
+		}
+		return resealAndVerify(ctx, admin, plain, app, merr, "migrate")
+	})
+	return applied, renumbered, err
+}
+
+// RevertSealed is "core migrate-down": it undoes the given core migration versions with
+// their down sections, newest first, in one transaction, as the application role with
+// the same ledger handoff MigrateSealed uses. Rows written after those migrations ran
+// stay. It returns db.ErrNotReversible, having changed nothing, when any of them has no
+// down section or isn't one of this release's migrations. committed, when set, runs
+// the moment the undo has committed, before the ledgers are sealed and checked, so
+// a later error can't make a finished undo look like a failed one.
+func RevertSealed(ctx context.Context, dsn, adminDSN string, versions []int, committed func()) error {
+	return withSealedAdmin(ctx, dsn, adminDSN, func(admin, plain *sql.DB, app string, ms []db.Migration) error {
+		rerr := db.RevertSealed(ctx, admin, app, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}, versions)
+		if rerr == nil && committed != nil {
+			committed()
+		}
+		if errors.Is(rerr, db.ErrNotSuperuser) || errors.Is(rerr, db.ErrNotReversible) {
+			return rerr
+		}
+		// The undo may have dropped an append-only table its migration created, so
+		// only the ones still there are checked.
+		return resealAndVerifyWith(ctx, admin, plain, app, rerr, "migrate-down", db.VerifySealedPresent)
+	})
+}
+
+// withSealedAdmin opens the application-role pool behind dsn and a superuser pool on
+// the same database, and hands run both with the application role's name and this
+// release's core migrations.
+func withSealedAdmin(ctx context.Context, dsn, adminDSN string, run func(admin, plain *sql.DB, app string, ms []db.Migration) error) error {
 	if strings.TrimSpace(adminDSN) == "" {
-		return false, ErrNoAdminDatabaseURL
+		return ErrNoAdminDatabaseURL
 	}
 	plain, err := db.OpenPostgres(dsn, "")
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer plain.Close()
 	var app string
 	if err := plain.QueryRowContext(ctx, `SELECT current_user`).Scan(&app); err != nil {
-		return false, err
+		return err
 	}
 	target, err := url.Parse(dsn)
 	if err != nil {
-		return false, errors.New("core: database url does not parse")
+		return errors.New("core: database url does not parse")
 	}
 	au, err := url.Parse(adminDSN)
 	if err != nil {
-		return false, errors.New("core: admin database url does not parse")
+		return errors.New("core: admin database url does not parse")
 	}
 	au.Path = target.Path
 	admin, err := db.OpenPostgres(au.String(), "")
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer admin.Close()
 	ms, err := migrations()
 	if err != nil {
-		return false, err
+		return err
 	}
-	n, merr := db.ApplySealed(ctx, admin, app, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms})
-	ran = n > int(0)
-	if errors.Is(merr, db.ErrNotSuperuser) {
-		return false, merr
-	}
+	return run(admin, plain, app, ms)
+}
+
+// resealAndVerify runs the seal again after a migrate or revert, whatever its outcome
+// (runErr), and checks it from the application role's own connection when it worked.
+func resealAndVerify(ctx context.Context, admin, plain *sql.DB, app string, runErr error, what string) error {
+	return resealAndVerifyWith(ctx, admin, plain, app, runErr, what, db.VerifySealed)
+}
+
+func resealAndVerifyWith(ctx context.Context, admin, plain *sql.DB, app string, runErr error, what string, verify func(context.Context, interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) error) error {
 	if serr := db.SealLedgers(ctx, admin, app); serr != nil {
-		return ran, errors.Join(merr, fmt.Errorf("core: seal ledgers: %w", serr))
+		return errors.Join(runErr, fmt.Errorf("core: seal ledgers: %w", serr))
 	}
-	if merr != nil {
-		return ran, merr
+	if runErr != nil {
+		return runErr
 	}
-	if verr := db.VerifySealed(ctx, plain); verr != nil {
-		return ran, fmt.Errorf("core: after migrate: %w", verr)
+	if verr := verify(ctx, plain); verr != nil {
+		return fmt.Errorf("core: after %s: %w", what, verr)
 	}
-	return ran, nil
+	return nil
 }
 
 // Open migrates, seeds reference rows, and wires every service on one pool.
@@ -394,10 +456,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.Trust, app.Billing = fin.Trust, fin.Billing
 	// The billing and trust screens draw practice's matter pickers.
 	fin.bill.Matters, fin.trustPages.Matters = app.Practice, app.Practice
-	app.Practice.SetPaymentReadable(func(ctx context.Context, p domain.Principal, ev domain.Event) bool {
-		allowed, err := app.Billing.PaymentEventReadable(ctx, p, ev)
-		return allowed && err == nil
-	})
+	app.Practice.SetPaymentReadable(app.moneyEventReadable)
 	// CORE-05: absolute links and delivery through the system mail router.
 	app.Trust.FirmDomain = cfg.Domain
 	app.Billing.PortalLink = app.invoicePortalLink

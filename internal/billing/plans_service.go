@@ -330,6 +330,25 @@ func (s *Service) GetPlan(ctx context.Context, p domain.Principal, id domain.ID)
 	return s.viewPlan(ctx, plan, occ), nil
 }
 
+// PlanNotice is what a module's own token, with no viewer, reads of a plan: who pays it and
+// where it stands, enough to word a plan notice. Amounts, dates, linked invoices, the
+// authorization record and LawPay ids stay with staff and the paying client.
+type PlanNotice struct {
+	ID             domain.ID `json:"id"`
+	MatterID       domain.ID `json:"matter_id"`
+	PayerContactID domain.ID `json:"payer_contact_id"`
+	Status         string    `json:"status"`
+}
+
+// PlanFor is the plan as p may see it: the whole plan, or for a module's own token with
+// no viewer, the PlanNotice.
+func PlanFor(p domain.Principal, plan PaymentPlan) any {
+	if moduleServiceCall(p) {
+		return PlanNotice{ID: plan.ID, MatterID: plan.MatterID, PayerContactID: plan.PayerContactID, Status: plan.Status}
+	}
+	return plan
+}
+
 // CheckPlanLink is CORE-42's check before the core hands out a plan's portal address. The
 // caller must be able to read the plan, walls applied, and the link must pass the same
 // wall check as the plan's emails: on a walled matter the payer has to be on the wall.

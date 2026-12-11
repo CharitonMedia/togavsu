@@ -321,7 +321,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		"folder": "inbox", "tag": []any{"court", "billing"}, "ids": []any{"a", "b"}, "filter": map[string]any{"color": "red", "size": 2}}})); isErr {
 		t.Fatalf("listNotes with arrays: %v", out)
 	}
-	if c := last(); c.query != "filter%5Bcolor%5D=red&filter%5Bsize%5D=2&folder=inbox&ids=a%2Cb&tag=court&tag=billing" {
+	if c := last(); c.query != "filter%5Bcolor%5D=red&filter%5Bsize%5D=2&folder=inbox&ids=a,b&tag=court&tag=billing" {
 		t.Fatalf("listNotes arrays reached the module as %q", c.query)
 	}
 	// A number too big for a float64 reaches the module, and comes back, digit for digit.
@@ -1878,7 +1878,7 @@ func TestModuleToolSendsDeclaredJSONType(t *testing.T) {
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
 	const spec = `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{
 	  "/api/notes/{id}":{"patch":{"operationId":"patchNote","parameters":[{"name":"id","in":"path","required":true}],
-	    "requestBody":{"required":true,"content":{"application/merge-patch+json":{"schema":{"type":"object","properties":{"text":{"type":["string","null"]}}}}}}}}}}`
+	    "requestBody":{"required":true,"content":{"application/merge-patch+json; profile=fixture":{"schema":{"type":"object","properties":{"text":{"type":["string","null"]}}}}}}}}}}`
 	var (
 		mu    sync.Mutex
 		types []string
@@ -1906,7 +1906,7 @@ func TestModuleToolSendsDeclaredJSONType(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(types, []string{"application/merge-patch+json"}) || !slices.Equal(sent, []string{`{"text":null}`}) {
+	if !slices.Equal(types, []string{"application/merge-patch+json; profile=fixture"}) || !slices.Equal(sent, []string{`{"text":null}`}) {
 		t.Fatalf("patchNote reached the module as %v %v", types, sent)
 	}
 }
