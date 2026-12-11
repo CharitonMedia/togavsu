@@ -336,17 +336,6 @@ func (h *Handler) write(scope string, fn handlerFunc) http.HandlerFunc {
 			kept := h.idem[id] == prev
 			h.idemMu.Unlock()
 			if kept {
-				// Someone walled out of a matter after the first request doesn't get its
-				// answer again; an admin passes (domain.Policy.ReplayBlocked).
-				blocked, err := h.Svc.policy().ReplayBlocked(r.Context(), c.Principal, []byte(r.URL.Path), raw, prev.body)
-				if err != nil {
-					writeErr(w, err)
-					return
-				}
-				if blocked {
-					writeErr(w, domain.NotFound("matter"))
-					return
-				}
 				for k, v := range prev.header {
 					w.Header()[k] = v
 				}

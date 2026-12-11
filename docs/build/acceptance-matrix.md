@@ -290,7 +290,7 @@ Expect: The matter id on any one of those five surfaces fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-003-F2 Unnamed admin is walled out
+#### AC-003-F2 Unnamed admin retains access
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 

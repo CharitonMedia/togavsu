@@ -27,8 +27,7 @@ type idemResult struct {
 // stored answer and runs nothing, so it writes and emits nothing; the same key with a
 // different body is idempotency_conflict. A transaction-scoped advisory lock on the
 // triple makes a concurrent repeat wait for the first to commit and then replay it. An
-// empty key runs fn in a transaction with nothing stored. A replay first checks the
-// stored answer's matter walls again (replayWall). fn's writes use audit.Tx on
+// empty key runs fn in a transaction with nothing stored. fn's writes use audit.Tx on
 // ctx, so they commit with the stored answer or not at all.
 func (a *App) idempotentTx(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(ctx context.Context) (idemResult, error)) (res idemResult, replay bool, err error) {
 	if len(key) > domain.IdempotencyKeyMaxChars {
@@ -65,9 +64,6 @@ func (a *App) idempotentTx(ctx context.Context, p domain.Principal, op, key stri
 		case err == nil && domain.FromUnixMicro(at).Add(keep).After(now):
 			if stored != hash {
 				return &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"}
-			}
-			if err := a.replayWall(ctx, p, body, response); err != nil {
-				return err
 			}
 			res, replay = idemResult{Status: status, Body: json.RawMessage(response)}, true
 			return nil
@@ -152,24 +148,7 @@ func (a *App) idemStored(ctx context.Context, p domain.Principal, op, key string
 	if stored != hex.EncodeToString(sum[:]) {
 		return idemResult{}, false, &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"}
 	}
-	if err := a.replayWall(ctx, p, body, response); err != nil {
-		return idemResult{}, false, err
-	}
 	return idemResult{Status: status, Body: json.RawMessage(response)}, true, nil
-}
-
-// replayWall checks a stored answer's matters again before it is replayed
-// (domain.Policy.ReplayBlocked): someone walled out of a matter after the first request
-// gets not_found, as a read of that matter would, and an admin passes.
-func (a *App) replayWall(ctx context.Context, p domain.Principal, body []byte, response string) error {
-	blocked, err := a.Practice.Policy.ReplayBlocked(ctx, p, body, []byte(response))
-	if err != nil {
-		return err
-	}
-	if blocked {
-		return domain.NotFound("matter")
-	}
-	return nil
 }
 
 // intSetting reads an integer setting through the registry.

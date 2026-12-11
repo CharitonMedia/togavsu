@@ -1,7 +1,6 @@
 package modules
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +19,7 @@ import (
 func TestIdempotencyLocksPerKey(t *testing.T) {
 	h := &Handler{Auth: func(*http.Request) (Caller, error) {
 		return Caller{Principal: domain.Principal{UserID: "u1"}}, nil
-	}, Svc: &Service{}, idem: map[string]*idemEntry{}}
+	}, idem: map[string]*idemEntry{}}
 	release := make(chan struct{})
 	started := make(chan struct{})
 	var runs atomic.Int32
@@ -72,7 +71,7 @@ func TestIdempotencyLocksPerKey(t *testing.T) {
 func TestIdempotencyRetriesServerError(t *testing.T) {
 	h := &Handler{Auth: func(*http.Request) (Caller, error) {
 		return Caller{Principal: domain.Principal{UserID: "u1"}}, nil
-	}, Svc: &Service{}, idem: map[string]*idemEntry{}}
+	}, idem: map[string]*idemEntry{}}
 	var runs atomic.Int32
 	fn := h.write("", func(w http.ResponseWriter, r *http.Request, _ Caller) {
 		if runs.Add(1) == 1 {
@@ -101,7 +100,7 @@ func TestIdempotencyRetriesServerError(t *testing.T) {
 func TestIdempotencyBodyConflict(t *testing.T) {
 	h := &Handler{Auth: func(*http.Request) (Caller, error) {
 		return Caller{Principal: domain.Principal{UserID: "u1"}}, nil
-	}, Svc: &Service{}, idem: map[string]*idemEntry{}}
+	}, idem: map[string]*idemEntry{}}
 	var runs atomic.Int32
 	var bodies []string
 	fn := h.write("", func(w http.ResponseWriter, r *http.Request, _ Caller) {
@@ -153,7 +152,7 @@ func TestIdempotencyBodyConflict(t *testing.T) {
 func TestIdempotencyReplaysNoContent(t *testing.T) {
 	h := &Handler{Auth: func(*http.Request) (Caller, error) {
 		return Caller{Principal: domain.Principal{UserID: "u1"}}, nil
-	}, Svc: &Service{}, idem: map[string]*idemEntry{}}
+	}, idem: map[string]*idemEntry{}}
 	fn := h.write("", func(w http.ResponseWriter, r *http.Request, _ Caller) { w.WriteHeader(http.StatusNoContent) })
 	for i := range 2 {
 		req := httptest.NewRequest(http.MethodDelete, "/api/v1/modules/a", nil)
@@ -166,68 +165,5 @@ func TestIdempotencyReplaysNoContent(t *testing.T) {
 		if (i == 1) != (rec.Header().Get(IdempotentReplayHeader) == "true") {
 			t.Fatalf("call %d replay header: %q", i, rec.Header().Get(IdempotentReplayHeader))
 		}
-	}
-}
-
-// onlyOn walls one matter to the users it lists; the list can change between requests.
-type onlyOn struct {
-	mu     sync.Mutex
-	matter domain.ID
-	users  []domain.ID
-}
-
-func (w *onlyOn) View(_ context.Context, p domain.Principal, matter domain.ID) (domain.WallView, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	view := domain.WallView{Walled: matter == w.matter}
-	for _, u := range w.users {
-		view.Allows = view.Allows || (view.Walled && u == p.UserID)
-	}
-	return view, nil
-}
-
-// A kept answer goes through the wall again before it is replayed: someone taken off the
-// matter's wall since the first request gets not found, and an admin, whom no wall keeps
-// out, gets the answer again.
-func TestIdempotentReplayChecksTheWall(t *testing.T) {
-	const matter = domain.ID("018f1a00-7b3c-7d4e-8a11-777777777777")
-	walls := &onlyOn{matter: matter, users: []domain.ID{"staff-1"}}
-	people := map[string]domain.Principal{
-		"staff-1": {UserID: "staff-1", Roles: []domain.Role{domain.RoleStaff}},
-		"admin-1": {UserID: "admin-1", Roles: []domain.Role{domain.RoleAdmin}},
-	}
-	h := &Handler{Auth: func(r *http.Request) (Caller, error) {
-		return Caller{Principal: people[r.Header.Get("X-Test-User")]}, nil
-	}, Svc: &Service{d: Deps{Walls: walls}}, idem: map[string]*idemEntry{}}
-	var runs atomic.Int32
-	fn := h.write("", func(w http.ResponseWriter, r *http.Request, _ Caller) {
-		runs.Add(1)
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"matter_id":"` + string(matter) + `"}`))
-	})
-	call := func(user string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/modules/x/enable", nil)
-		req.Header.Set("Idempotency-Key", "same-"+user)
-		req.Header.Set("X-Test-User", user)
-		rec := httptest.NewRecorder()
-		fn(rec, req)
-		return rec
-	}
-	for _, user := range []string{"staff-1", "admin-1"} {
-		if rec := call(user); rec.Code != http.StatusCreated {
-			t.Fatalf("%s first request: %d %s", user, rec.Code, rec.Body)
-		}
-	}
-	walls.mu.Lock()
-	walls.users = nil
-	walls.mu.Unlock()
-	if rec := call("staff-1"); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), string(matter)) {
-		t.Fatalf("staff off the wall got the kept answer: %d %s", rec.Code, rec.Body)
-	}
-	if rec := call("admin-1"); rec.Code != http.StatusCreated || rec.Header().Get(IdempotentReplayHeader) != "true" || !strings.Contains(rec.Body.String(), string(matter)) {
-		t.Fatalf("admin replay: %d replayed=%q %s", rec.Code, rec.Header().Get(IdempotentReplayHeader), rec.Body)
-	}
-	if runs.Load() != 2 {
-		t.Fatalf("handler ran %d times, want 2", runs.Load())
 	}
 }

@@ -451,7 +451,7 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Unnamed admin is walled out",
+        "title": "Unnamed admin retains access",
         "arrange": "Wall names one attorney. Admin user is not on it.",
         "action": "Admin checks list, search, widget, report, and API.",
         "expect": [

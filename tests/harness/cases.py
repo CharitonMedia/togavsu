@@ -181,7 +181,7 @@ SPECS = {
                "Check list, search, widget, report, and API.",
                ["The matter id on any one of those five surfaces fails the criterion."],
                _EVIDENCE),
-            _c("F2", 5, "security", "Unnamed admin is walled out",
+            _c("F2", 5, "security", "Unnamed admin retains access",
                "Wall names one attorney. Admin user is not on it.",
                "Admin checks list, search, widget, report, and API.",
                ["The matter id missing from any one of the five fails the criterion."],
