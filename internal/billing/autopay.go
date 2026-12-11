@@ -1642,6 +1642,7 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 		actor.UserID = p.UserID
 	}
 	dealt := map[domain.ID]bool{}
+	sawWork := false
 	for {
 		handled, err := s.stopCharges(ctx, a, id)
 		if err != nil {
@@ -1684,10 +1685,13 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 			return s.GetAutopay(ctx, p, id)
 		}
 		logPlan("autopay %s: an invoice was being scheduled for it while it stopped; the stop deals with that schedule first", id)
-		if !progressed {
+		// The first round that finds work left goes round again to deal with it; a later
+		// round that finds work left and dealt with nothing new gives up.
+		if sawWork && !progressed {
 			return InvoiceAutopay{}, &PaymentError{Message: "An invoice is being scheduled for this autopay right now, so autopay is still on. Try again in a minute.",
 				Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
 		}
+		sawWork = true
 	}
 }
 
