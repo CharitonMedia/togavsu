@@ -152,6 +152,34 @@ func TestBreakWordMeasuresComposedAccents(t *testing.T) {
 	}
 }
 
+// Conjoining Hangul jamo measure as the syllable they print as, and a long word of them
+// breaks only between syllables, never between a leading consonant and its vowel or final.
+func TestWrapKeepsHangulJamoTogether(t *testing.T) {
+	for _, f := range []pdfFont{fontRegular, fontBold} {
+		for _, c := range []struct{ jamo, syllable string }{{"\u1100\u1161", "가"}, {"\u1100\u1161\u11A8", "각"}} {
+			if got, want := textWidth(c.jamo, f, 10), textWidth(c.syllable, f, 10); got != want || want <= 0 {
+				t.Fatalf("font %d: %+q is %.2fpt wide, %s is %.2fpt", f, c.jamo, got, c.syllable, want)
+			}
+		}
+		word := strings.Repeat("\u1100\u1161\u11A8", 400)
+		for _, pieces := range [][]string{wrapText(word, f, 10, 286), breakWord(word, f, 10, 7)} {
+			if len(pieces) < 2 || strings.Join(pieces, "") != word {
+				t.Fatalf("font %d: break lost text: %d pieces", f, len(pieces))
+			}
+			for i, p := range pieces {
+				if !strings.HasPrefix(p, "\u1100\u1161\u11A8") || len(p)%len("\u1100\u1161\u11A8") != 0 {
+					t.Fatalf("font %d: piece %d splits a syllable: %+q", f, i, p)
+				}
+			}
+		}
+		for i, p := range wrapText(word, f, 10, 286) {
+			if w := textWidth(p, f, 10); w > 286 {
+				t.Fatalf("font %d: piece %d is %.2fpt wide, past the 286pt column", f, i, w)
+			}
+		}
+	}
+}
+
 // A table row taller than a page continues on the next pages under the section heading and
 // column header again, and no line prints below the body; a long firm name wraps.
 func TestReportPDFTallRowContinues(t *testing.T) {

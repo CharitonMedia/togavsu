@@ -244,3 +244,63 @@ func TestSplitAccentRunLinear(t *testing.T) {
 		t.Fatalf("Split allocated %d bytes for a %d-byte accent run", bytes, len(s))
 	}
 }
+
+// Conjoining Hangul jamo print as the syllable they spell, one glyph, the same glyph the
+// precomposed syllable prints, in regular and bold. Copying the PDF gives back the jamo as
+// written.
+func TestHangulJamoCompose(t *testing.T) {
+	for _, tc := range []struct{ jamo, syllable string }{
+		{"가", "가"},  // ᄀ ᅡ
+		{"각", "각"}, // ᄀ ᅡ ᆨ
+		{"각", "각"},  // 가 ᆨ
+	} {
+		for _, bold := range []bool{false, true} {
+			want, g, fake, ok := Lookup([]rune(tc.syllable)[0], bold)
+			if !ok {
+				t.Fatalf("no font has %s", tc.syllable)
+			}
+			runs := Split("Kim "+tc.jamo+"!", bold)
+			if len(runs) != 3 || runs[0].Text != "Kim " || runs[2].Text != "!" {
+				t.Fatalf("%+q bold=%v: runs %+v", tc.jamo, bold, runs)
+			}
+			r := runs[1]
+			if r.Font != want || r.FakeBold != fake || len(r.Glyphs) != 1 || r.Glyphs[0] != g ||
+				string(r.Runes) != tc.syllable || len(r.Source) != 1 || r.Source[0] != tc.jamo {
+				t.Fatalf("%+q bold=%v: run %+v; want one glyph %d for %s", tc.jamo, bold, r, g, tc.syllable)
+			}
+			if pre := Split(tc.syllable, bold); len(pre) != 1 || pre[0].Width() != r.Width() {
+				t.Fatalf("%+q bold=%v: width %d, precomposed %+v", tc.jamo, bold, r.Width(), pre)
+			}
+		}
+	}
+	var s Set
+	if _, codes := s.Use(Split("가", false)[0]); codes != "<0001>" {
+		t.Fatalf("codes %s", codes)
+	}
+	objs, _, err := s.Objects(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tu := string(objs[4].Stream); !strings.Contains(tu, "<0001> <11001161>") {
+		t.Fatalf("ToUnicode:\n%s", tu)
+	}
+}
+
+// ClusterEnd keeps a letter with its accents and conjoining jamo together, and takes
+// anything else one character at a time.
+func TestClusterEnd(t *testing.T) {
+	s := "ab" + "é" + "각" + "가" + "王" + "\xff" + "x"
+	var got []string
+	for i := 0; i < len(s); {
+		j := ClusterEnd(s, i)
+		got = append(got, s[i:j])
+		i = j
+	}
+	want := []string{"a", "b", "é", "각", "가", "王", "\xff", "x"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("clusters %+q, want %+q", got, want)
+	}
+	if ClusterEnd(s, len(s)) != len(s) {
+		t.Fatal("ClusterEnd past the end")
+	}
+}

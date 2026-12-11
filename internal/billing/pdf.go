@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pdffont"
@@ -484,19 +483,11 @@ func runningHeader(firm, suffix string, size, width float64) string {
 	return elide(strings.TrimSpace(name+suffix), fontRegular, size, width)
 }
 
-// clusterEnd is the byte offset just past the character that starts at i in w: its first
-// rune and every combining accent after it.
+// clusterEnd is the byte offset just past the character that starts at i in w, as printed:
+// its first rune and every combining accent or conjoining Hangul jamo after it. It is the
+// cluster pdffont.Split draws, so measuring and wrapping never split what prints as one glyph.
 func clusterEnd(w string, i int) int {
-	_, n := utf8.DecodeRuneInString(w[i:])
-	i += n
-	for i < len(w) {
-		r, n := utf8.DecodeRuneInString(w[i:])
-		if !unicode.Is(unicode.Mn, r) {
-			break
-		}
-		i += n
-	}
-	return i
+	return pdffont.ClusterEnd(w, i)
 }
 
 // fitLines is s on one line, exactly as written, when it fits in width, and wrapped

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -102,10 +103,11 @@ type Run struct {
 }
 
 // Split breaks s into runs: Latin-1 text stays in the standard font, every other character
-// comes from Lookup, and a character no font has becomes "?" in the standard font. A letter
-// followed by combining accents that compose into one character (decomposed Vietnamese ằ,
-// or e plus an acute accent) prints as that composed character from the embedded fonts, so
-// the accents sit where they belong.
+// comes from Lookup, and a character no font has becomes "?" in the standard font. Text is
+// taken one cluster at a time (see ClusterEnd). A cluster that composes into one character
+// prints as that character from the embedded fonts: a letter and its combining accents
+// (decomposed Vietnamese ằ, or e plus an acute accent), so the accents sit where they
+// belong, and conjoining Hangul jamo (ᄀ plus ᅡ), which print as the one syllable 가.
 // ponytail: ceiling: one glyph per character, left to right, with no shaping, bidi or mark
 // positioning, so Arabic, Hebrew, Devanagari and other scripts that need them print as "?",
 // and combining accents that compose into no single character sit at their default offset.
@@ -144,32 +146,41 @@ func Split(s string, bold bool) []Run {
 		}
 		glyph(f, g, fake, r, string(r))
 	}
-	rs := []rune(s)
-	for i := 0; i < len(rs); {
-		j := i + 1
-		for j < len(rs) && unicode.Is(unicode.Mn, rs[j]) {
-			j++
+	for i := 0; i < len(s); {
+		j := ClusterEnd(s, i)
+		if r, n := utf8.DecodeRuneInString(s[i:]); i+n == j {
+			add(r)
+			i = j
+			continue
 		}
-		if j-i > 1 {
-			src := string(rs[i:j])
-			if c := []rune(norm.NFC.String(src)); len(c) == 1 {
-				if f, g, fake, ok := Lookup(c[0], bold); ok {
-					glyph(f, g, fake, c[0], src)
-					i = j
-					continue
-				}
+		src := s[i:j]
+		if c := []rune(norm.NFC.String(src)); len(c) == 1 {
+			if f, g, fake, ok := Lookup(c[0], bold); ok {
+				glyph(f, g, fake, c[0], src)
+				i = j
+				continue
 			}
 		}
-		// A letter and accents that don't compose print one by one. The whole run is done
-		// here, so each run of accents is scanned and normalized once, not again from each
-		// accent in it.
-		for _, r := range rs[i:j] {
+		// A cluster that doesn't compose prints one character at a time. The whole cluster
+		// is done here, so each run of accents is scanned and normalized once, not again
+		// from each accent in it.
+		for _, r := range src {
 			add(r)
 		}
 		i = j
 	}
 	flush()
 	return runs
+}
+
+// ClusterEnd is the byte offset just past the cluster that starts at byte i of s: the text
+// Split draws as one character when it composes into one. A cluster is one character and
+// everything after it that Unicode normalization can combine with it: combining accents
+// and other marks, and the vowel and final jamo that follow a leading Hangul jamo or
+// syllable. Measuring and wrapping go by the same clusters, so a line never breaks inside
+// one. A byte that isn't valid UTF-8 is a cluster by itself.
+func ClusterEnd(s string, i int) int {
+	return i + norm.NFC.NextBoundaryInString(s[i:], true)
 }
 
 // Width is the printed width of a run's glyphs in 1/1000 em. Standard-font runs measure 0;
