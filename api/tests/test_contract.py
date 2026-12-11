@@ -4282,7 +4282,7 @@ class ContractTest(unittest.TestCase):
                 "upload": "publishFile",
                 "new_version": "addFileVersion",
                 "copy": "restoreFileVersion",
-                "editor": "runEditor",
+                "editor": "runEditor", "pleading": "createPleading",
             },
         )
         for operation_id in ("completeFileUpload", "putFileChunk", "createFileUpload", "updateFileMetadata"):

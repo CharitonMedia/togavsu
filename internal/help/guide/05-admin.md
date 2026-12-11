@@ -154,7 +154,7 @@ A release install updates its core each night between 2 and 4 a.m. by default, i
 
 Before an update runs, Togavsu checks its signature against the Togavsu release key and backs up the database. An update that isn't signed with that key is refused. If the signature check, a migration, or the health check fails, the update stops and the old version keeps running. A failed migration isn't undone for you. Restore the pre-update backup yourself; see [Backups and logs](/help/topics/admin-backups).
 
-Starting an update now and reading the update history have no screen. Use the API as an admin or with an `updates:admin` token: `POST /api/v1/updates` starts one, and `GET /api/v1/updates` lists past attempts. An update an admin starts runs right away, even outside the window or while updates are paused.
+**Update now** installs the newest signed release right away, even outside the window or while updates are paused. Togavsu backs up the database first and is down for a minute or two while the new version starts. **Update history** lists every attempt with the version it came from, the one it went to, and why a failed one stopped. Tokens with the `updates:admin` scope do the same through `POST /api/v1/updates` and `GET /api/v1/updates`.
 
 ## Backups and logs {#admin-backups}
 <!-- tab: backups | path: /admin?tab=backups | where: Administrative > Backups and logs | keywords: nightly backup, retention, destinations, restore, log retention -->
@@ -162,7 +162,11 @@ A backup runs every night at 1:00 a.m. by default, in the firm's time zone from 
 
 The backup passphrase you set at first run is stored here, encrypted. A restore needs it. Each backup also carries the field encryption key, sealed with the backup passphrase. Togavsu uses that key to encrypt saved secrets such as the mail server password, AI keys, storage logins, module secrets, two-factor secrets, and client identifiers, so a restore on another computer opens them. Anyone holding a backup and its passphrase can read them. A backup made before Togavsu carried the key still restores, but the restore notice lists the secrets to enter again, and users it lists under two-factor set it up again.
 
-An admin, or a token with the `backups:admin` scope, uses the API for the backup tasks this tab has no buttons for. `/api/v1/backups` makes a backup now or downloads one, and `/api/v1/backup-destinations` adds a place that gets a copy of every automatic backup. A restore goes through `/api/v1/restores`.
+**Back up now** makes a backup while you wait. Each row in **Backups** has a **Download** link for that backup as one file locked with the backup passphrase, and every download goes in the audit log.
+
+**Backup destinations** lists the places that get a copy of every automatic backup: a folder on the server, a network folder mounted on it, S3 storage, or an SFTP server. Each keeps copies for its own number of days. Togavsu tests a new destination as soon as you add it, and **Test** checks one again later.
+
+**Restore a backup** replaces everything in Togavsu with a backup on this server or a downloaded backup file. It asks for the backup passphrase and a ticked box before it starts. Togavsu makes a safety backup of the current state first. Tokens with the `backups:admin` scope do all of this through `/api/v1/backups`, `/api/v1/backup-destinations`, `/api/v1/backup-uploads` and `/api/v1/restores`.
 
 Keep at least one destination off this computer.
 
