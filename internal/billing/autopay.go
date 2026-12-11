@@ -1181,7 +1181,11 @@ var errChargeNotOwn = errors.New("billing: the autopay charge isn't held as sche
 
 // recordChargePaid writes the paid charge as a completed payment and its trust deposit on
 // the matter, where portal payments go, once. With payments.autopay_apply_to_invoice on,
-// the system then applies it to the invoice it was for.
+// the system then applies it to the invoice it was for. A charge recorded after its
+// autopay was turned off or replaced (autopayChanged) is never applied: a module's event
+// for it answers errChargeNotOwn and is set aside, and money a LawPay read finds for it is
+// deposited once, applied to nothing, and the charge is marked paid with attention
+// set_aside for staff (changedChargeAttention).
 func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paidCharge) error {
 	ap, err := s.autopayRow(ctx, c.AutopayID, false)
 	if err != nil {
@@ -1189,9 +1193,9 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 	}
 	in.Charge = c.ID
 	var pay Payment
-	recorded, lost := false, false
+	recorded, lost, changed := false, false, false
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
-		recorded, lost = false, false
+		recorded, lost, changed = false, false, false
 		if in.Mark != nil {
 			if err := in.Mark(t); err != nil {
 				return err
@@ -1201,7 +1205,13 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		if err != nil || row == nil {
 			return err
 		}
-		if in.Mark != nil && (row.Status == AutopayChargeCancelled || row.Status == AutopayChargePaid && row.TransactionID != in.TransactionID) {
+		// A charge recorded after its autopay was turned off or replaced is never a current
+		// autopay payment (autopayChanged): a module's event for it is set aside, and money a
+		// LawPay read finds for it is deposited and set aside below.
+		if changed, err = s.autopayChanged(t.ctx, row.ID); err != nil {
+			return err
+		}
+		if in.Mark != nil && (changed || row.Status == AutopayChargeCancelled || row.Status == AutopayChargePaid && row.TransactionID != in.TransactionID) {
 			return errChargeNotOwn
 		}
 		if row.Status == AutopayChargePaid || in.Mark == nil && row.Status != AutopayChargeScheduled && row.Status != AutopayChargeFailed {
@@ -1225,7 +1235,11 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		// collected for a payer who is no longer a client on the matter was deposited set
 		// aside (autopayDeposit) and is applied to nothing; staff decide.
 		lost = !s.autopayPayerStands(ap)
-		row.ApplyPending = !lost && s.setting(t.ctx, "payments.autopay_apply_to_invoice") == "true"
+		row.ApplyPending = !lost && !changed && s.setting(t.ctx, "payments.autopay_apply_to_invoice") == "true"
+		if changed {
+			// The money is in trust once, applied to nothing; staff check it and decide.
+			row.AttentionCode = attentionSetAside
+		}
 		if err := s.updateCharge(t.ctx, *row); err != nil {
 			// A payment is the deposit of at most one charge (invoice_autopay_charges_payment):
 			// one another charge already holds rolls the whole recording back, and the charge is
@@ -1240,6 +1254,9 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		note := "Autopay " + string(ap.ID) + " charge paid and deposited to trust"
 		if lost {
 			note += ", set aside because its payer is no longer a client on the matter"
+		}
+		if changed {
+			note += ", set aside because the charge was scheduled for an autopay that was turned off or replaced; it isn't applied to the invoice"
 		}
 		return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), note)
 	})
@@ -1271,6 +1288,10 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		s.payerLostAttention(ctx, ap, c, pay)
 		return nil
 	}
+	if changed {
+		s.changedChargeAttention(ctx, ap, c, pay)
+		return nil
+	}
 	if err := s.finishApplication(ctx, c.ID); err != nil && in.Mark == nil {
 		return err
 	}
@@ -1291,6 +1312,27 @@ func (s *Service) payerLostAttention(ctx context.Context, ap InvoiceAutopay, c A
 		"Check the charge with the payment processor and decide whether the firm keeps the money or refunds it." +
 		"\nPayment id: " + string(pay.ID) + "\nTransaction id: " + pay.ReferenceNumber
 	s.sendMatterAttention(ctx, c.MatterID, ap.ContactID, "Check an autopay payment from someone no longer a client", text, "/billing/autopay/"+string(ap.ID))
+}
+
+// changedChargeAttention logs a charge whose processor collected it although it was
+// scheduled for an autopay that was turned off or replaced (autopayChanged), and tells
+// staff inside the wall once the recording commits. The money is a trust deposit on the
+// matter, applied to no invoice, and the charge is marked paid with attention set_aside,
+// so autopay never charges the invoice for it again.
+func (s *Service) changedChargeAttention(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, pay Payment) {
+	ctx = context.WithoutCancel(ctx)
+	name := s.autopayProcessorName(ctx, c.Processor)
+	number := string(c.InvoiceID)
+	if inv, err := s.invoice(ctx, c.InvoiceID); err == nil {
+		number = inv.Number
+	}
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-ASIDE", name+" collected autopay charge "+string(c.ID)+" for invoice "+number+" with transaction "+pay.ReferenceNumber+
+		", a charge scheduled for an autopay that was turned off or replaced. Togavsu recorded it as a trust deposit on the matter, applied it to no invoice, and set it aside for staff to check.", "", "")
+	text := name + " collected " + dollars(pay.AmountCents) + " for invoice " + number + " from the card or bank account of an autopay that was turned off or replaced before " + name +
+		"'s answer to the schedule came. It isn't a payment under the autopay now in place. Togavsu recorded the money once as a trust deposit on the matter, but didn't apply it to the invoice. " +
+		"The charge is marked paid, so autopay won't charge this invoice again. Check the charge with " + name + ", apply the deposit to the invoice by hand if it belongs there or refund it, then mark the charge as checked on the autopay page." +
+		"\nPayment id: " + string(pay.ID) + "\nTransaction id: " + pay.ReferenceNumber
+	s.sendAutopayAttention(ctx, ap, "Check an autopay charge with "+name, text)
 }
 
 // flagReusedPayment flags a LawPay charge transaction_conflict when LawPay reports it paid
