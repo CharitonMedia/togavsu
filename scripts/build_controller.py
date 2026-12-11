@@ -68,6 +68,7 @@ PROTECTED = {
     "togavsu-features-batch3-prd.md", "docs/build/acceptance-batch3.json",
     ".github/workflows/module-checkpoint.yml", "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json",
     "docs/decisions/2026-12-09-filed-text-records.md", "docs/build/acceptance-records.json",
+    "docs/decisions/2026-12-11-failed-update-after-start.md",
 } | {"docs/modules/" + _m + "/SPEC.md" for _m in ("documents", "email", "client-portal", "lawpay-docuseal", "quickbooks")}
 MODULES_PRD = ("This is an initial modules task: also read the full togavsu-initial-modules-prd.md, the approved scope for "
                "the initial modules (core PRD section 9.10), and the docs/modules files your assignment names. That PRD "
