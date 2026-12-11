@@ -51,3 +51,18 @@ func (o *Operations) RestoreForUpdate(ctx context.Context, backupID string) erro
 	}
 	return err
 }
+
+// UpdateRestoreStatus reports the status of the newest restore a failed update ran
+// for backupID, read from the restore journal. The updater checks it before it
+// restores, so a restore that began while the update journal couldn't record it
+// isn't run a second time.
+func (o *Operations) UpdateRestoreStatus(backupID string) (status string, found bool, err error) {
+	if o.Journal == nil {
+		return "", false, nil
+	}
+	rec, ok, err := o.Journal.UpdateRestore(backupID)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return rec.Status, true, nil
+}

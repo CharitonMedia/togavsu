@@ -215,6 +215,7 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 		Measure: supervisor.MeasureCommand("psql", cfg.AdminDatabaseURL),
 	}
 	updater.Restore = ops.RestoreForUpdate
+	updater.RestoreBegun = ops.UpdateRestoreStatus
 	return ops, live, nil
 }
 

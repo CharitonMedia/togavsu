@@ -825,7 +825,9 @@ func TestInterruptedHeldRollbackIsNotRunAgain(t *testing.T) {
 			}
 			notes := mailed(t, up)
 			if tc.restore == "" {
-				if len(notes) != 0 {
+				// The undo committed, so nothing is restored; the admin still hears
+				// what happened, since the email may not have gone out before the stop.
+				if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: database changes reversed") {
 					t.Fatalf("notes %q", notes)
 				}
 				return
