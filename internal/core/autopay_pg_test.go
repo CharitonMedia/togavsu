@@ -850,9 +850,9 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 			for i, code := range others {
 				report(fmt.Sprintf("code %d", i), http.StatusNoContent, map[string]any{"matter_id": matter, "error_code": code})
 			}
-			// Older pages sent a message and the page address; they are refused now, so the
-			// status isn't checked, only that nothing they carry is stored.
-			report("message and address", 0, map[string]any{"matter_id": matter, "error_code": "PAY-104", "error_message": typed,
+			// Older pages sent a message and the page address; they are still accepted, and
+			// their values are discarded, so only the code is stored.
+			report("message and address", http.StatusNoContent, map[string]any{"matter_id": matter, "error_code": "PAY-104", "error_message": typed,
 				"page_url": f.srv.URL + "/portal/pay?matter_id=" + matter + "&account=" + pln13BankAccount + "&token=" + fake.BankToken})
 			report("extra fields", 0, map[string]any{"matter_id": matter, "error_code": "PAY-104", "detail": typed, "user_agent": typed,
 				"card_number": pln13CardNumber, "bank_account_number": pln13BankAccount, "routing_number": pln13RoutingNumber,
@@ -966,8 +966,8 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 				t.Errorf("client error reports stored as other: %d; want %d", n, len(others))
 			}
 			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'page'='/portal/pay'
-				AND body::jsonb->>'error_code'='PAY-104'`); n != 1 {
-				t.Errorf("client error reports stored as PAY-104: %d; want 1", n)
+				AND body::jsonb->>'error_code'='PAY-104'`); n != 2 {
+				t.Errorf("client error reports stored as PAY-104: %d; want 2 (the known code and the older page's report)", n)
 			}
 			if n := f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND (body::jsonb ? 'error_message' OR body::jsonb ? 'user_agent' OR body::jsonb ? 'page_url')
 				AND body::jsonb ? 'page'`); n != 0 {

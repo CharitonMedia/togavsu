@@ -75579,6 +75579,14 @@
                   "error_code": {
                     "type": "string",
                     "description": "The pay page's error code: PAY-101 (Hosted Fields did not load), PAY-104 (Hosted Fields could not set up), PAY-105 (a submitted payment failed) or PAY-INIT (the page could not start). Any other value is stored as other. No message, address or user agent is taken from the browser; core stores the code with the page it knows, the matter, the caller and the time."
+                  },
+                  "error_message": {
+                    "type": "string",
+                    "description": "Legacy. Older pay pages and portal modules still send it; it is accepted and its value is discarded unread, never stored or logged."
+                  },
+                  "page_url": {
+                    "type": "string",
+                    "description": "Legacy. Older pay pages and portal modules still send it; it is accepted and its value is discarded unread, never stored or logged."
                   }
                 },
                 "required": [],
