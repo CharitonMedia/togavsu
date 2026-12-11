@@ -258,6 +258,42 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		// drops the hold once the rollback ran or the update completed.
 		u.holdRollbackFor(opID, backupID, ran, applied, release.Image, "interrupted", false)
 	}
+	if !st.CleanupPending && errors.Is(err, ErrMigrationUnknown) {
+		// Docker already removed the migration one-shot. Resolve any recoverable
+		// report and finish the rollback now, while the update gate is held.
+		target := st.ID
+		if target == "" {
+			target = st.Name
+		}
+		if _, absent := u.inspectFresh(target); errors.Is(absent, ErrNotFound) {
+			var logs string
+			if r, ok := u.Runtime.(savedLogReader); ok && st.ID != "" {
+				logs, _ = r.SavedLog(st.ID, logLabelMigrate)
+			}
+			known := completeMigrateReport(logs)
+			if known {
+				st = migrationReport(st.Name, st.ID, logs)
+			}
+			needsRollback := !known || st.Ran
+			_ = u.note(opID, func(rec *updateIntent) {
+				rec.Status, rec.Phase, rec.Cleanup = "failed", "failed", ""
+				rec.ReportRead = true
+				rec.MigrationRan = "unknown"
+				if known {
+					rec.MigrationRan = strconv.FormatBool(st.Ran)
+				}
+				rec.RollbackPending = needsRollback
+				rec.RollbackApplied = st.Applied
+				rec.RollbackReason, rec.RollbackImage, rec.BackupID = "migration", release.Image, backupID
+			})
+			if !needsRollback {
+				u.notify(ctx, "Update stopped: database migration failed", "The migration report confirms no database changes. The current version is still running.")
+			}
+			rolled := u.abort(ctx, opID, backupID, needsRollback, st.Applied, nil, "migration", release.Image)
+			_ = u.finalize(opID, "failed", "failed")
+			return mergeRollback(UpdateResult{Status: "refused", Reason: "migration", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: known && st.Ran}, rolled, err)
+		}
+	}
 	if st.CleanupPending || errors.Is(err, ErrMigrationUnknown) {
 		_ = u.note(opID, func(rec *updateIntent) {
 			rec.Status = "running"
@@ -1039,9 +1075,11 @@ func (u *Updater) startCandidate(ctx context.Context, opID, image, name string, 
 		if serr := u.Runtime.Start(ctx, info.ID); serr != nil {
 			found, ferr := u.Runtime.Inspect(ctx, info.ID)
 			if ferr == nil && found.State == "created" {
-				// Docker shows the container never ran, so it changed nothing.
-				if u.note(opID, func(rec *updateIntent) { rec.CandidateStarted = false }) == nil {
-					u.setStarted(opID, false)
+				// Do not remove the proof that Docker never started the candidate.
+				// confirmCandidateGone retries the journal write before removal.
+				u.setStarted(opID, false)
+				if jerr := u.note(opID, func(rec *updateIntent) { rec.CandidateStarted = false }); jerr != nil {
+					return found, errors.Join(serr, journalErr(jerr))
 				}
 			}
 			if ferr != nil || !found.Running {
@@ -1240,6 +1278,19 @@ func (u *Updater) confirmCandidateGone(opID string, info ContainerInfo) error {
 			return nil
 		}
 		return errors.New("candidate was not observed")
+	}
+	// A failed write clearing the start intent must not erase Docker's evidence.
+	// Persist the confirmed never-started state before removing the container.
+	if u.Journal != nil {
+		rec, ok, err := u.Journal.Latest(opID)
+		if err != nil {
+			return err
+		}
+		if ok && rec.CandidateStarted {
+			if err := u.clearUnstartedCandidate(context.Background(), &rec, target); err != nil {
+				return err
+			}
+		}
 	}
 	return confirmAbsent(target, logLabelCore, u.Runtime)
 }

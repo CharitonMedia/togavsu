@@ -986,8 +986,7 @@ func (m DockerMigrator) RunRevert(ctx context.Context, image, name string, versi
 		stop, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		_ = m.Docker.Stop(stop, id)
 		cancel()
-		logs, lerr := m.logs(context.WithoutCancel(ctx), id)
-		_, cerr := m.finishMigrationContainer(id)
+		logs, lerr, cerr := m.finishRevertReport(id, created != nil)
 		if lerr != nil {
 			return errors.Join(fmt.Errorf("%w: migrate-down's exit status was lost (%v) and reading its log failed: %v", ErrMigrationUnknown, werr, lerr), left(cerr))
 		}
@@ -1000,8 +999,7 @@ func (m DockerMigrator) RunRevert(ctx context.Context, image, name string, versi
 			return errors.Join(fmt.Errorf("%w: migrate-down's exit status was lost (%v), and it didn't report whether its undo committed", ErrMigrationUnknown, werr), left(cerr))
 		}
 	}
-	logs, werr := m.logs(ctx, id)
-	_, cerr := m.finishMigrationContainer(id)
+	logs, werr, cerr := m.finishRevertReport(id, created != nil)
 	if werr != nil {
 		return errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, werr), left(cerr))
 	}
@@ -1023,6 +1021,51 @@ func (m DockerMigrator) RunRevert(ctx context.Context, image, name string, versi
 	default:
 		return errors.Join(fmt.Errorf("%w: migrate-down exited %d without reporting whether its undo committed", ErrMigrationUnknown, code), left(cerr))
 	}
+}
+
+// finishRevertReport reads the final undo report before discarding its container.
+// A failed Docker log request is not evidence that a committed undo failed. Use
+// the saved report too, and keep the container when a known commit could not be
+// saved for restart recovery. Only after bounded read attempts can the result
+// be treated as unknown under the existing rollback policy.
+func (m DockerMigrator) finishRevertReport(id string, journaled bool) (string, error, error) {
+	ctx := context.Background()
+	// Wait has completed, or the caller has attempted a stop after a lost reply.
+	// Confirm the one-shot is stopped before trusting its final report.
+	info, ierr := m.Docker.Inspect(ctx, id)
+	if ierr == nil && info.Running {
+		return "", fmt.Errorf("undo container still running"), fmt.Errorf("undo container still running")
+	}
+	if ierr != nil && !errors.Is(ierr, ErrNotFound) {
+		return "", ierr, ierr
+	}
+	var logs string
+	var readErr error
+	for i := 0; i < unreadableReportTries; i++ {
+		logs, readErr = m.logs(ctx, id)
+		if readErr == nil || errors.Is(readErr, ErrNotFound) {
+			break
+		}
+	}
+	// Saving logs is another independent Docker read. It can recover the report
+	// even if reading the live log failed, and preserves it for Recover.
+	var saved string
+	var saveErr error
+	if m.Docker.LogDir != "" {
+		if ierr == nil {
+			_, saveErr = m.Docker.saveLogs(ctx, id, logLabelMigrate)
+		}
+		saved, _ = m.Docker.SavedLog(id, logLabelMigrate)
+		if revertedValue(saved) != "" && (readErr != nil || revertedValue(logs) == "") {
+			logs, readErr = saved, nil
+		}
+	}
+	if journaled && revertedValue(logs) != "" && revertedValue(logs) != "none" && revertedValue(saved) != revertedValue(logs) {
+		// The supervisor has the commit result, but until it journals it the
+		// container is the only recoverable evidence. Report cleanup separately.
+		return logs, nil, fmt.Errorf("retain committed undo report: %v", saveErr)
+	}
+	return logs, readErr, m.Docker.ConfirmAbsent(ctx, id)
 }
 
 // neverStarted reports, after Docker answered a start with an error, whether the
