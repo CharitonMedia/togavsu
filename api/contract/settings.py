@@ -430,6 +430,22 @@ SETTINGS: list[dict] = [
         maximum=600,
     ),
     _s(
+        "modules.tool_call_limit",
+        "boolean",
+        "modules",
+        False,
+        "Turn on to stop bot module calls that run past modules.tool_call_seconds. Off by default, so a bot waits as long as the module takes. A stopped call answers module_answer_cut_off with outcome unknown: the work may or may not be done.",
+    ),
+    _s(
+        "modules.tool_call_seconds",
+        "integer",
+        "modules",
+        60,
+        "Longest a bot's module call runs when modules.tool_call_limit is on. 60 seconds is the usual wait at web proxies and load balancers.",
+        minimum=1,
+        maximum=3600,
+    ),
+    _s(
         "modules.staff_banner_order",
         "json",
         "modules",

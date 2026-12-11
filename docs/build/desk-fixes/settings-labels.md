@@ -225,6 +225,8 @@ These names extend the same catalog requirement without changing keys or default
 | `modules.public_page_max_bytes` | Public page request size limit |
 | `modules.contract_call_max_bytes` | Request size between modules |
 | `modules.tool_list_seconds` | Bot tool list wait |
+| `modules.tool_call_limit` | Limit bot module calls |
+| `modules.tool_call_seconds` | Bot call wait |
 | `modules.staff_banner_order` | Staff banner order |
 
 ## Payments tab additions

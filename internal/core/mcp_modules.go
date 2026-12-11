@@ -153,13 +153,27 @@ func (a *App) moduleTools(ctx context.Context) []moduleTool {
 // module's openapi.json. A module that doesn't answer in time is left out of that list
 // and read again on the next one, so one stalled module can't hide every other tool.
 func (a *App) moduleToolWait(ctx context.Context) time.Duration {
-	v, _ := a.Settings.Get(ctx, "modules.tool_list_seconds")
+	return a.settingSeconds(ctx, "modules.tool_list_seconds")
+}
+
+// moduleCallWait is how long a tools/call waits for the module: modules.tool_call_seconds
+// when the firm turns on modules.tool_call_limit. ok is false, no limit, otherwise.
+func (a *App) moduleCallWait(ctx context.Context) (wait time.Duration, ok bool) {
+	if on, _ := a.Settings.Get(ctx, "modules.tool_call_limit"); on != "true" {
+		return wait, false
+	}
+	return a.settingSeconds(ctx, "modules.tool_call_seconds"), true
+}
+
+// settingSeconds reads a whole-seconds setting, falling back to its registry default.
+func (a *App) settingSeconds(ctx context.Context, key string) time.Duration {
+	v, _ := a.Settings.Get(ctx, key)
 	d, err := time.ParseDuration(v + "s")
 	if err == nil { // the registry keeps it at 1 or more
 		return d
 	}
 	for _, def := range settings.Definitions() {
-		if def.Key == "modules.tool_list_seconds" {
+		if def.Key == key {
 			d, _ = time.ParseDuration(def.Default + "s")
 		}
 	}
@@ -646,7 +660,13 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
-	call, err := http.NewRequestWithContext(r.Context(), t.Method, target, bytes.NewReader(body))
+	callCtx := r.Context()
+	if wait, limited := a.moduleCallWait(callCtx); limited {
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithTimeout(callCtx, wait)
+		defer cancel()
+	}
+	call, err := http.NewRequestWithContext(callCtx, t.Method, target, bytes.NewReader(body))
 	if err != nil {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
 		return
@@ -661,6 +681,13 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
 	a.serveModule(rec, call)
+	// The firm's call limit ran out: before the module answered, the proxy answers
+	// 502 itself; partway through, it aborts. Either way the work may be done or not.
+	if errors.Is(callCtx.Err(), context.DeadlineExceeded) && r.Context().Err() == nil {
+		rpcReply(w, req.ID, toolResult(http.StatusBadGateway, "application/json",
+			[]byte(`{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The module didn't answer within the firm's bot call wait (modules.tool_call_seconds), so this call may or may not have done its work. Check before you call it again."}`)), nil)
+		return
+	}
 	if rec.aborted {
 		msg := `{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The module stopped partway through its answer, so this call may or may not have done its work. Check before you call it again."}`
 		if idemKey != "" { // only set where the module's document takes a key

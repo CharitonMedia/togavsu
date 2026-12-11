@@ -67,7 +67,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var calls []seen
-	var stall, stallBody atomic.Bool
+	var stall, stallBody, stallCall, stallCallBody atomic.Bool
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +91,23 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, moduleToolsSpec)
+			return
+		}
+		if stallCall.Load() || stallCallBody.Load() {
+			// Read the body first: the server sees the core hang up only after that.
+			_, _ = io.Copy(io.Discard, r.Body)
+			if stallCallBody.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, `{"viewer":`)
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+			}
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
 			return
 		}
 		// The module checks the context token with the core, as a real module does.
@@ -273,6 +290,32 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if c := last(); c.idem != "header-key" {
 		t.Fatalf("createNote passed Idempotency-Key %q to the module", c.idem)
 	}
+	// With the firm's call limit on, a module that doesn't answer in time, or stops
+	// partway, gives the bot an answer that says the work may or may not be done.
+	ctx := context.Background()
+	for key, value := range map[string]string{"modules.tool_call_limit": "true", "modules.tool_call_seconds": "1"} {
+		if _, err := x.app.Settings.Set(ctx, key, value, x.adminP()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, flag := range []*atomic.Bool{&stallCall, &stallCallBody} {
+		flag.Store(true)
+		start := time.Now()
+		isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "slow"}}))
+		flag.Store(false)
+		if !isErr || out["code"] != "module_answer_cut_off" || out["outcome"] != "unknown" {
+			t.Fatalf("a call past the firm's limit: %v %v", isErr, out)
+		}
+		if took := time.Since(start); took > 10*time.Second {
+			t.Fatalf("a call past a one-second limit took %v", took)
+		}
+	}
+	if _, err := x.app.Settings.Set(ctx, "modules.tool_call_limit", "false", x.adminP()); err != nil {
+		t.Fatal(err)
+	}
+	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", nil)); isErr {
+		t.Fatalf("listNotes after the limit: %v", out)
+	}
 	// A path argument that would change the route stops before the module.
 	before := count()
 	for _, bad := range []string{"a/b", "a%2Fb", "..", `a\b`} {
@@ -292,7 +335,6 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 
 	// A matter the viewer can see goes on the token; a walled matter stops the call
 	// before the module.
-	ctx := context.Background()
 	open, _ := x.matter("Open Clock Matter", "", nil)
 	walled, _ := x.matter("Walled Clock Matter", "", nil)
 	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
