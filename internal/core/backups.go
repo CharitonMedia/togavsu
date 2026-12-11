@@ -1200,6 +1200,12 @@ func restoreFail(w http.ResponseWriter, err error) {
 // reqID is the request id the supervisor gets with the restore, so a retry can ask
 // what it did.
 func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string) (int, any, error) {
+	// A restore that can't take the slot is refused before the body's slow checks,
+	// like hashing or decrypting an upload, hold up a call-off behind it.
+	b.sched.settle(r.Context())
+	if err := b.sched.vacant(); err != nil {
+		return 0, nil, err
+	}
 	req, err := b.restoreRequest(r)
 	if err != nil {
 		return 0, nil, err
@@ -1243,20 +1249,16 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string)
 				return 0, nil, err
 			}
 		}
-		// The countdown is timed from now, so a slow audit write never shortens the
-		// warning. Its answer is written down before anyone sees it: a countdown whose
-		// Idempotency-Key answer could be lost to a restart is never set, so a retry
-		// can't set a second one.
-		now := b.now()
-		pend.createdAt, pend.startsAt = now, now.Add(time.Duration(req.warning)*time.Minute)
-		out := pend.json()
-		if err := b.keys.keep(reqID, http.StatusAccepted, out, now); err != nil {
-			log.Printf("backups: restore countdown not set: its Idempotency-Key answer could not be kept: %v", err)
-			b.sched.release(pend)
+		if err := b.sched.arm(pend); err != nil {
 			b.dropFormUpload(pend)
 			return 0, nil, err
 		}
-		if err := b.sched.armAt(pend); err != nil {
+		// A countdown whose Idempotency-Key answer can't be written down is taken back
+		// at once, so a restart can't leave a retry to set a second one.
+		out := pend.json()
+		if err := b.keys.keep(reqID, http.StatusAccepted, out, pend.createdAt); err != nil {
+			log.Printf("backups: restore countdown taken back: its Idempotency-Key answer could not be kept: %v", err)
+			b.sched.withdraw(pend)
 			b.dropFormUpload(pend)
 			return 0, nil, err
 		}

@@ -278,17 +278,6 @@ func (s *restoreSched) reserve(p *pendingRestore) error {
 // arm shows p to every signed-in user and starts its countdown, timed from now so a
 // slow audit write never shortens the warning.
 func (s *restoreSched) arm(p *pendingRestore) error {
-	now := s.b.now()
-	p.createdAt, p.startsAt = now, now.Add(time.Duration(p.warning)*time.Minute)
-	return s.armFrom(p, now)
-}
-
-// armAt shows p and starts its countdown at the times p already holds.
-func (s *restoreSched) armAt(p *pendingRestore) error {
-	return s.armFrom(p, s.b.now())
-}
-
-func (s *restoreSched) armFrom(p *pendingRestore, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.reserved != p {
@@ -298,9 +287,33 @@ func (s *restoreSched) armFrom(p *pendingRestore, now time.Time) error {
 	if s.closed {
 		return errShuttingDown
 	}
+	now := s.b.now()
+	p.createdAt, p.startsAt = now, now.Add(time.Duration(p.warning)*time.Minute)
 	s.waiting, s.off = p, nil
 	s.stop = s.after(p.startsAt.Sub(now), func() { s.fire(p) })
 	return nil
+}
+
+// withdraw takes back a countdown arm just set whose answer could not be written
+// down. Nobody has called it off, so users see it go without a called-off notice.
+func (s *restoreSched) withdraw(p *pendingRestore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.waiting != p || s.held == p {
+		return
+	}
+	if s.stop != nil {
+		s.stop()
+	}
+	s.waiting, s.stop = nil, nil
+}
+
+// vacant tells whether a new restore could take the slot now, so a request that
+// can't is refused before its slow checks run.
+func (s *restoreSched) vacant() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.busy()
 }
 
 // release gives back a slot reserve held for p.
@@ -697,7 +710,12 @@ func (b *backups) cancelScheduled(w http.ResponseWriter, r *http.Request) {
 		}
 		// The call-off takes effect only once the audit log records it: a call-off the
 		// log can't record leaves the restore waiting, with the time it had left.
-		if err := b.record(context.WithoutCancel(r.Context()), who, "restore", p.src.entity(), "cancelled", p.src.desc()); err != nil {
+		// The record gets the time the countdown had left: one it can't make by then
+		// gives the countdown back, and a countdown that ran out starts the restore.
+		actx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), p.startsAt.Sub(b.now()))
+		err = b.record(actx, who, "restore", p.src.entity(), "cancelled", p.src.desc())
+		cancel()
+		if err != nil {
 			b.sched.resume(p)
 			return 0, nil, err
 		}

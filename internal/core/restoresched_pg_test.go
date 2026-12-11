@@ -581,7 +581,8 @@ func TestRestoreCountdownForAnUpload(t *testing.T) {
 	if got := auditOrder(t, admin, held[:32]); strings.Join(got, ",") != "scheduled,started" {
 		t.Fatalf("upload audit after start = %v", got)
 	}
-	if r := admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": held, "passphrase": f.passOK, "warning_minutes": 0}); r.code != http.StatusUnprocessableEntity {
+	// The restore it started still runs, so a second is refused before its body is read.
+	if r := admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": held, "passphrase": f.passOK, "warning_minutes": 0}); r.code != http.StatusConflict {
 		t.Fatalf("a used upload was taken again: %d %s", r.code, r.body)
 	}
 }
@@ -1542,5 +1543,30 @@ func TestRestoreCountdownNotSetWhenItsAnswerCantBeKept(t *testing.T) {
 	b.keys = &restoreKeys{file: b.keys.file}
 	if again := f.admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "kept-1"); again.code != http.StatusAccepted || again.body != first.body || f.count() != 1 {
 		t.Fatalf("replay after a restart: %d %s, first %s, countdowns %d", again.code, again.body, first.body, f.count())
+	}
+}
+
+// A countdown taken back because its answer couldn't be kept stops and leaves no
+// notice, and a second restore set while the first waits is refused before its body
+// is checked.
+func TestRestoreWithdrawnAndRefusedEarly(t *testing.T) {
+	f := newCountdownFixture(t)
+	s := f.app.backups.sched
+	p := &pendingRestore{src: restoreSource{backup: heldBackup, madeOf: heldBackup}, warning: 2}
+	if err := s.reserve(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.arm(p); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": "not-even-a-token", "passphrase": "wrong", "warning_minutes": 1}); r.code != http.StatusConflict {
+		t.Fatalf("a restore set while one waits: %d %s", r.code, r.body)
+	}
+	s.withdraw(p)
+	if !f.last(t).stopped {
+		t.Fatal("the withdrawn countdown still runs")
+	}
+	if n := f.notice(t, f.staff); n["state"] != "none" {
+		t.Fatalf("notice after a withdrawal = %v", n)
 	}
 }
