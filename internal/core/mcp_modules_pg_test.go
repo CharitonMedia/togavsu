@@ -22,8 +22,9 @@ import (
 )
 
 // moduleToolsSpec is a module's /api/openapi.json: two context-token routes, a form
-// route, a file-upload-only route, a route whose query value is plain text by media
-// type, a webhook and a device route.
+// route, a route whose path value is a number and that needs an idempotency key, a
+// file-upload-only route, a route whose query value is plain text by media type, a
+// webhook and a device route.
 const moduleToolsSpec = `{
   "openapi": "3.1.0",
   "servers": [{"url": "/m/matter-clock"}],
@@ -33,7 +34,8 @@ const moduleToolsSpec = `{
     "signature": {"type": "apiKey", "in": "header", "name": "X-Togavsu-Signature"},
     "deviceGrant": {"type": "apiKey", "in": "header", "name": "X-Togavsu-Device-Grant"}},
     "responses": {"Receipt": {"description": "The pinned note's receipt", "content": {"application/pdf": {}, "application/json": {"schema": {"type": "object"}}}}},
-    "parameters": {"Limit": {"name": "limit", "in": "query", "description": "Most notes to return", "schema": {"type": "integer"}}},
+    "parameters": {"Limit": {"name": "limit", "in": "query", "description": "Most notes to return", "schema": {"type": "integer"}},
+      "NoteNumber": {"name": "id", "in": "path", "required": true, "description": "The note's number", "schema": {"type": "integer"}}},
     "schemas": {
       "Note": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "tags": {"type": "array", "items": {"$ref": "#/components/schemas/Tag"}}}},
       "Tag": {"type": "string"},
@@ -55,6 +57,9 @@ const moduleToolsSpec = `{
       "parameters": [{"name": "id", "in": "path", "required": true}],
       "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object"}}}},
       "responses": {"200": {"$ref": "#/components/responses/Receipt"}, "404": {"content": {"text/plain": {}}}}}},
+    "/api/notes/{id}/file": {"parameters": [{"$ref": "#/components/parameters/NoteNumber"}],
+      "put": {"operationId": "fileNote", "summary": "File a note",
+        "parameters": [{"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string"}}]}},
     "/api/notes/count": {"get": {"operationId": "countNotes",
       "parameters": [{"name": "since", "in": "query", "required": true, "content": {"application/json": {"schema": {"type": ["object", "null"]}}}}]}},
     "/api/notes/search": {"get": {"operationId": "searchNotes",
@@ -444,6 +449,37 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if c := last(); c.idem != "header-key" {
 		t.Fatalf("createNote passed Idempotency-Key %q to the module", c.idem)
 	}
+	// A path value's schema is listed, here from a path-level parameter by
+	// reference, and a number goes into the route as written.
+	filePath := props("matter-clock__fileNote")["path"].(map[string]any)
+	if id := filePath["properties"].(map[string]any)["id"].(map[string]any); id["type"] != "integer" || id["description"] != "The note's number" {
+		t.Fatalf("fileNote path schema: %v", filePath)
+	}
+	// An operation whose document marks Idempotency-Key required lists
+	// idempotency_key as required, and a call with no key, as an argument or a
+	// header, is refused before the module.
+	if req, _ := json.Marshal(schemas["matter-clock__fileNote"]["required"]); string(req) != `["path","tool_revision","idempotency_key"]` {
+		t.Fatalf("fileNote required arguments: %s", req)
+	}
+	fileCalls := count()
+	if bad := modCall(x.app, x.staff, "matter-clock__fileNote", map[string]any{"path": map[string]any{"id": 7}}); bad.json["error"] == nil || !strings.Contains(bad.body, "missing idempotency_key") || count() != fileCalls {
+		t.Fatalf("fileNote without a key: %s, module calls %d to %d", bad.body, fileCalls, count())
+	}
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__fileNote", map[string]any{"path": map[string]any{"id": 7}, "idempotency_key": "file-7"})); isErr {
+		t.Fatalf("fileNote with a key: %v", out)
+	}
+	if c := last(); c.method != "PUT" || c.path != "/api/notes/7/file" || c.idem != "file-7" {
+		t.Fatalf("fileNote with a key reached the module as %+v", c)
+	}
+	if isErr, out := moduleToolOut(t, call("matter-clock__fileNote", map[string]any{"path": map[string]any{"id": 8}})); isErr {
+		t.Fatalf("fileNote with a header key: %v", out)
+	}
+	if c := last(); c.path != "/api/notes/8/file" || c.idem != "header-key" {
+		t.Fatalf("fileNote with a header key reached the module as %+v", c)
+	}
+	if bad := modCall(x.app, x.staff, "matter-clock__fileNote", map[string]any{"path": map[string]any{"id": []any{7}}, "idempotency_key": "file-9"}); bad.json["error"] == nil || count() != fileCalls+len("ab") {
+		t.Fatalf("fileNote with an array path value: %s", bad.body)
+	}
 	// With the firm's call limit on, a module that doesn't answer in time, or stops
 	// partway, gives the bot an answer that says the work may or may not be done.
 	ctx := context.Background()
@@ -778,6 +814,7 @@ func TestModuleToolsFollowTheDeployedContainer(t *testing.T) {
 		t.Fatal("the installed module's tools are not listed")
 	}
 	listed := toolRevision(x.app, "matter-clock__createNote")
+	unchanged := toolRevision(x.app, "matter-clock__listNotes")
 	newer := x.build(func(f map[string][]byte) {
 		f[modules.ManifestFile] = bytes.Replace(f[modules.ManifestFile], []byte(`version: "1.0.0"`), []byte(`version: "1.0.1"`), 1)
 	})
@@ -820,6 +857,15 @@ func TestModuleToolsFollowTheDeployedContainer(t *testing.T) {
 	write["tool_revision"] = fresh
 	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", write)); isErr {
 		t.Fatalf("a write from the new list: %v", out)
+	}
+	// A tool the update didn't change keeps its tool_revision, so a call made from
+	// the list read before the update goes to the new container.
+	if now := toolRevision(x.app, "matter-clock__listNotes"); now != unchanged {
+		t.Fatalf("listNotes' tool_revision changed with an update that kept it: %q, before %q", now, unchanged)
+	}
+	read := map[string]any{"tool_revision": unchanged, "query": map[string]any{"folder": "inbox"}}
+	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", read)); isErr || out["openapi"] != "3.1.0" {
+		t.Fatalf("a read from the list before the update, of a tool it kept: %v", out)
 	}
 }
 
@@ -1248,6 +1294,98 @@ func TestModuleToolRevisionFollowsQueryStyle(t *testing.T) {
 	}
 	if revision(`"style":"pipeDelimited","explode":false,`) != revision(`"style":"pipeDelimited",`) {
 		t.Fatal("pipeDelimited's default explode counted apart from leaving it out")
+	}
+}
+
+// A path parameter's schema is listed and, with its style and explode, is part of a
+// tool's revision, with OpenAPI's defaults filled in: leaving one out and writing its
+// default agree. A path value sent some other way than style simple, or one that may
+// be an array or an object, isn't listed.
+func TestModuleToolRevisionFollowsPathParams(t *testing.T) {
+	parse := func(param string) []moduleTool {
+		t.Helper()
+		doc := `{"openapi":"3.1.0","security":[{"contextToken":[]}],
+		  "components":{"schemas":{"NoteID":{"type":"string","pattern":"^n"},"Pair":{"type":"object"},"Either":{"anyOf":[{"$ref":"#/components/schemas/NoteID"},{"$ref":"#/components/schemas/Pair"}]}},
+		    "parameters":{"Shared":{"name":"id","in":"path","required":true,"description":"The note","schema":{"$ref":"#/components/schemas/NoteID"}}}},
+		  "paths":{"/notes/{id}":{"get":{"operationId":"getNote","parameters":[` + param + `]}}}}`
+		tools, ok := parseModuleTools("m", "M", []byte(doc))
+		if !ok {
+			t.Fatalf("the document didn't parse: %s", param)
+		}
+		return tools
+	}
+	revision := func(param string) string {
+		t.Helper()
+		tools := parse(param)
+		if len(tools) != len("a") || tools[0].Revision == "" {
+			t.Fatalf("tools for %s: %+v", param, tools)
+		}
+		return tools[0].Revision
+	}
+	plain := revision(`{"name":"id","in":"path","required":true,"schema":{"type":"string"}}`)
+	if revision(`{"name":"id","in":"path","required":true,"style":"simple","explode":false,"schema":{"type":"string"}}`) != plain {
+		t.Fatal("writing out the default style and explode changed the revision")
+	}
+	if revision(`{"name":"id","in":"path","required":true,"explode":true,"schema":{"type":"string"}}`) == plain {
+		t.Fatal("turning explode on kept the revision")
+	}
+	if revision(`{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}`) == plain {
+		t.Fatal("a new path schema kept the revision")
+	}
+	// A path value the document doesn't declare is a string, as one declared that way.
+	if revision(``) != plain {
+		t.Fatal("an undeclared path value counted apart from a declared string")
+	}
+	// A shared parameter's schema, through its references, goes into inputSchema
+	// with the parameter's description.
+	tools := parse(`{"$ref":"#/components/parameters/Shared"}`)
+	if len(tools) != len("a") {
+		t.Fatalf("tools for a shared path parameter: %+v", tools)
+	}
+	schema := tools[0].listEntry()["inputSchema"].(map[string]any)
+	id := schema["properties"].(map[string]any)["path"].(map[string]any)["properties"].(map[string]any)["id"].(map[string]any)
+	if id["$ref"] != "#/$defs/NoteID" || id["description"] != "The note" || schema["$defs"].(map[string]any)["NoteID"] == nil {
+		t.Fatalf("a shared path parameter's schema: %v", schema)
+	}
+	for _, unsendable := range []string{
+		`{"name":"id","in":"path","required":true,"style":"label","schema":{"type":"string"}}`,
+		`{"name":"id","in":"path","required":true,"style":"matrix","schema":{"type":"string"}}`,
+		`{"name":"id","in":"path","required":true,"schema":{"type":"array","items":{"type":"string"}}}`,
+		`{"name":"id","in":"path","required":true,"schema":{"type":["string","object"]}}`,
+		`{"name":"id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Pair"}}`,
+		`{"name":"id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Either"}}`,
+		`{"name":"id","in":"path","required":true,"content":{"application/json":{}}}`,
+	} {
+		if tools := parse(unsendable); len(tools) != 0 {
+			t.Fatalf("an operation with path parameter %s was listed: %+v", unsendable, tools)
+		}
+	}
+}
+
+// An Idempotency-Key header the document marks required lists idempotency_key as
+// required and is part of the tool's revision; an optional one stays optional.
+func TestModuleToolRevisionFollowsRequiredIdempotencyKey(t *testing.T) {
+	parse := func(required bool) moduleTool {
+		t.Helper()
+		doc := `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{"/notes":{"post":{"operationId":"addNote",
+		  "parameters":[{"name":"Idempotency-Key","in":"header","required":` + strconv.FormatBool(required) + `,"schema":{"type":"string"}}]}}}}`
+		tools, ok := parseModuleTools("m", "M", []byte(doc))
+		if !ok || len(tools) != len("a") || !tools[0].Idempotent {
+			t.Fatalf("tools: %+v %v", tools, ok)
+		}
+		return tools[0]
+	}
+	optional, required := parse(false), parse(true)
+	if optional.IdempotencyRequired || !required.IdempotencyRequired {
+		t.Fatalf("required flags: optional %v, required %v", optional.IdempotencyRequired, required.IdempotencyRequired)
+	}
+	if optional.Revision == required.Revision {
+		t.Fatal("marking Idempotency-Key required kept the revision")
+	}
+	for tool, want := range map[*moduleTool]string{&optional: `["tool_revision"]`, &required: `["tool_revision","idempotency_key"]`} {
+		if req, _ := json.Marshal(tool.listEntry()["inputSchema"].(map[string]any)["required"]); string(req) != want {
+			t.Fatalf("required arguments: %s, want %s", req, want)
+		}
 	}
 }
 

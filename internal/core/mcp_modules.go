@@ -43,7 +43,10 @@ type moduleTool struct {
 	Method     string
 	Path       string // under /m/{module}
 	Summary    string
-	PathParams []string
+	// PathParams are the route's path parameters, sorted by name, each with its
+	// schema and its OpenAPI style and explode. Only style simple is listed, for a
+	// value that is one string, number or boolean.
+	PathParams []toolParam
 	Body       string // "json", "form" or "" for none
 	// BodyRequired is true when the module's document marks the request body required.
 	BodyRequired bool
@@ -57,6 +60,9 @@ type moduleTool struct {
 	Defs map[string]any
 	// Idempotent is true when the operation takes an Idempotency-Key header.
 	Idempotent bool
+	// IdempotencyRequired is true when the operation's document marks that header
+	// required, so a call without a key is refused before the module.
+	IdempotencyRequired bool
 	// Headers are the other request headers the operation declares that a call can
 	// send: the conditional headers forwardableHeader allows, sorted by name.
 	Headers []toolParam
@@ -65,18 +71,21 @@ type moduleTool struct {
 	Accept string
 	// Revision is the SHA-256 of the tool's route and input. The list gives it, and
 	// a call must send it back, so a call made from an older list is refused when
-	// an update changed the route or the input under the same name.
+	// an update changed the route or the input under the same name. A call whose
+	// revision still matches goes on after an update, since the tool it calls is
+	// the same.
 	Revision string
 }
 
-// toolParam is one query parameter of a module tool.
+// toolParam is one path, query or header parameter of a module tool.
 type toolParam struct {
 	Name     string
 	Required bool
 	// Schema carries the parameter's description, added when the list is read.
 	Schema map[string]any
 	// Style and Explode say how the module reads an array or object value, as in
-	// OpenAPI; empty Style is "form" and nil Explode is OpenAPI's default for it.
+	// OpenAPI; empty Style is the default for where the parameter goes ("form" in
+	// the query, "simple" in the path) and nil Explode is OpenAPI's default for it.
 	Style   string
 	Explode *bool
 	// Content is the JSON media type of a parameter the module declares with
@@ -520,13 +529,26 @@ func unescapePointer(segment string) string {
 }
 
 // contractRevision is the SHA-256 of what a call to t depends on: its method, its
-// route, how it takes a body, how each query value is sent, and its inputSchema. A
-// new summary alone keeps it. A query parameter's style and explode count with
-// OpenAPI's defaults filled in, so leaving one out and writing its default agree. A
-// parameter declared with content counts as its media type instead, so moving a
-// parameter between the two changes the revision.
+// route, how it takes a body, how each path and query value is sent, whether it needs
+// an idempotency key, and its inputSchema, which holds the path and query values'
+// schemas. A new summary alone keeps it. A path or query parameter's style and
+// explode count with OpenAPI's defaults filled in, so leaving one out and writing
+// its default agree. A query parameter declared with content counts as its media
+// type instead, so moving a parameter between the two changes the revision.
 func (t moduleTool) contractRevision() string {
 	t.Revision = ""
+	pathStyles := make(map[string]string, len(t.PathParams))
+	for _, p := range t.PathParams {
+		style, explode := p.pathSerialization()
+		pathStyles[p.Name] = style + " explode=" + strconv.FormatBool(explode)
+	}
+	idempotency := ""
+	switch {
+	case t.IdempotencyRequired:
+		idempotency = "required"
+	case t.Idempotent:
+		idempotency = "optional"
+	}
 	query := make(map[string]string, len(t.Query))
 	for _, p := range t.Query {
 		if p.Content != "" {
@@ -538,9 +560,11 @@ func (t moduleTool) contractRevision() string {
 	}
 	b, _ := json.Marshal(struct {
 		Method, Path, Body string
+		PathStyles         map[string]string
 		Query              map[string]string
+		Idempotency        string
 		Input              any
-	}{t.Method, t.Path, t.Body, query, t.listEntry()["inputSchema"]})
+	}{t.Method, t.Path, t.Body, pathStyles, query, idempotency, t.listEntry()["inputSchema"]})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -717,8 +741,13 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				p := params[key]
 				header := http.CanonicalHeaderKey(p.Name)
 				switch {
-				case p.In == "path" && !containsString(t.PathParams, p.Name):
-					t.PathParams = append(t.PathParams, p.Name)
+				case p.In == "path":
+					param, sendable := doc.Components.pathParam(p, defs, cache)
+					if !sendable {
+						unsendable = true // a path value sent some other way than style simple
+						continue
+					}
+					t.PathParams = append(t.PathParams, param)
 				case p.In == "query":
 					source, media := p.Schema, ""
 					if p.Content != nil {
@@ -746,7 +775,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 					}
 					t.Query = append(t.Query, param)
 				case p.In == "header" && header == "Idempotency-Key":
-					t.Idempotent = true
+					t.Idempotent, t.IdempotencyRequired = true, p.Required
 				case p.In == "header" && forwardableHeader(t.Method, header):
 					if !slices.ContainsFunc(t.Headers, func(h toolParam) bool { return h.Name == header }) {
 						schema := map[string]any{"type": "string"}
@@ -764,15 +793,17 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				continue
 			}
 			sort.Slice(t.Headers, func(i, j int) bool { return t.Headers[i].Name < t.Headers[j].Name })
+			// A path value the route names but the document doesn't declare is a string.
 			for _, seg := range strings.Split(path, "/") {
-				if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") && !containsString(t.PathParams, strings.Trim(seg, "{}")) {
-					t.PathParams = append(t.PathParams, strings.Trim(seg, "{}"))
+				name := strings.Trim(seg, "{}")
+				if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") && !slices.ContainsFunc(t.PathParams, func(p toolParam) bool { return p.Name == name }) {
+					t.PathParams = append(t.PathParams, toolParam{Name: name, Required: true, Schema: map[string]any{"type": "string"}})
 				}
 			}
 			if len(defs) > 0 {
 				t.Defs = defs
 			}
-			sort.Strings(t.PathParams)
+			sort.Slice(t.PathParams, func(i, j int) bool { return t.PathParams[i].Name < t.PathParams[j].Name })
 			t.Name = module + moduleToolSep + unsafeToolChars.ReplaceAllString(op.OperationID, "_")
 			t.Revision = t.contractRevision()
 			if seen[t.Name] {
@@ -847,15 +878,6 @@ func coreSetsHeader(name string) bool {
 	return false
 }
 
-func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
-}
-
 // listModuleTools adds the module tools to core, the core tools of the tools/list
 // answer to id. Each enabled module's tools go on only while the whole answer, as
 // rpcReply writes it, keeps within moduleToolLimit bytes; a module whose tools would
@@ -879,12 +901,10 @@ func appendModuleTools(id json.RawMessage, core []map[string]any, ids []string, 
 // listEntry is the tool as tools/list shows it.
 func (t moduleTool) listEntry() map[string]any {
 	pathProps := map[string]any{}
+	pathRequired := []string{}
 	for _, p := range t.PathParams {
-		pathProps[p] = map[string]any{"type": "string"}
-	}
-	pathRequired := t.PathParams
-	if pathRequired == nil {
-		pathRequired = []string{}
+		pathProps[p.Name] = p.Schema
+		pathRequired = append(pathRequired, p.Name)
 	}
 	properties := map[string]any{
 		"path": map[string]any{"type": "object", "properties": pathProps, "required": pathRequired, "additionalProperties": false},
@@ -945,6 +965,9 @@ func (t moduleTool) listEntry() map[string]any {
 	if t.Idempotent {
 		properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars,
 			"description": "Send the same key when you repeat this call, so the module does the work only once."}
+		if t.IdempotencyRequired {
+			required = append(required, "idempotency_key")
+		}
 	}
 	description := t.ModuleName + ": " + t.Summary
 	if t.Summary == "" {
@@ -988,7 +1011,7 @@ func (a *App) findModuleTool(ctx context.Context, name string) (t moduleTool, de
 }
 
 type moduleArgs struct {
-	Path           map[string]string `json:"path"`
+	Path           map[string]any    `json:"path"`
 	Query          map[string]any    `json:"query"`
 	Body           json.RawMessage   `json:"body"`
 	MatterID       string            `json:"matter_id"`
@@ -1024,16 +1047,29 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	path := t.Path
 	for _, p := range t.PathParams {
-		v := args.Path[p]
+		// Style simple, the only one listed, sends a single value as it is.
+		var v string
+		switch x := args.Path[p.Name].(type) {
+		case string:
+			v = x
+		case json.Number:
+			v = x.String()
+		case bool:
+			v = strconv.FormatBool(x)
+		case nil:
+		default:
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "path argument {" + p.Name + "} must be one string, number or boolean"})
+			return
+		}
 		if v == "" {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing path argument {" + p + "}"})
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing path argument {" + p.Name + "}"})
 			return
 		}
 		if !safePathArg(v) {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "path argument {" + p + "} can't hold a slash, a backslash, ? or #, or be . or .."})
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "path argument {" + p.Name + "} can't hold a slash, a backslash, ? or #, or be . or .."})
 			return
 		}
-		path = strings.ReplaceAll(path, "{"+p+"}", url.PathEscape(v))
+		path = strings.ReplaceAll(path, "{"+p.Name+"}", url.PathEscape(v))
 	}
 	// A key reaches the module only when its document says the operation takes one;
 	// an /mcp request's own Idempotency-Key header is not passed to any other.
@@ -1044,6 +1080,10 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	if idemKey == "" && t.Idempotent {
 		idemKey = r.Header.Get("Idempotency-Key")
+	}
+	if idemKey == "" && t.IdempotencyRequired {
+		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing idempotency_key; this operation needs one, as the argument or an Idempotency-Key header"})
+		return
 	}
 	if len(idemKey) > domain.IdempotencyKeyMaxChars {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is too long"})
@@ -1377,6 +1417,86 @@ func (p toolParam) serialization() (style string, explode bool) {
 		explode = *p.Explode
 	}
 	return style, explode
+}
+
+// pathSerialization is how the module reads a path value, with OpenAPI's defaults
+// for a path parameter filled in: style "simple", and explode off.
+func (p toolParam) pathSerialization() (style string, explode bool) {
+	style = p.Style
+	if style == "" {
+		style = "simple"
+	}
+	if p.Explode != nil {
+		explode = *p.Explode
+	}
+	return style, explode
+}
+
+// pathParam reads a path parameter for a tool. ok is false when a call couldn't send
+// its value the way the module reads it: a value declared by content, a style other
+// than simple, or a schema that may be an array or an object.
+func (c openapiComponents) pathParam(p openapiParam, defs map[string]any, cache map[string]*walkedDef) (param toolParam, ok bool) {
+	if p.Content != nil || (p.Style != "" && p.Style != "simple") || c.compositeSchema(p.Schema, map[string]bool{}) {
+		return toolParam{}, false
+	}
+	// The copy is this tool's own, so the description goes on it here, before the
+	// tool is cached and shared by every list.
+	schema := c.toolSchema(p.Schema, defs, cache)
+	if schema == nil {
+		schema = map[string]any{"type": "string"}
+	}
+	if _, has := schema["description"]; !has && p.Description != "" {
+		schema["description"] = p.Description
+	}
+	return toolParam{Name: p.Name, Required: true, Schema: schema, Style: p.Style, Explode: p.Explode}, true
+}
+
+// compositeSchema reports whether a value of schema may be an array or an object, or
+// can't be told, following references to the module's shared schemas and the
+// branches of allOf, anyOf and oneOf. A reference to a part of a shared schema, or
+// one outside the shared schemas, can't be told. seen stops a schema that points
+// back at itself.
+func (c openapiComponents) compositeSchema(schema map[string]any, seen map[string]bool) bool {
+	if schema == nil {
+		return false
+	}
+	types := []any{schema["type"]}
+	if list, isList := schema["type"].([]any); isList {
+		types = list
+	}
+	for _, ty := range types {
+		if ty == "array" || ty == "object" {
+			return true
+		}
+	}
+	for _, key := range []string{"properties", "items", "prefixItems", "additionalProperties", "patternProperties"} {
+		if _, has := schema[key]; has {
+			return true
+		}
+	}
+	if ref, isRef := schema["$ref"].(string); isRef {
+		pointer, found := strings.CutPrefix(ref, componentSchemaRef)
+		if !found || strings.Contains(pointer, "/") {
+			return true
+		}
+		name := unescapePointer(pointer)
+		if !seen[name] {
+			seen[name] = true
+			def, _ := c.Schemas[name].(map[string]any)
+			if c.compositeSchema(def, seen) {
+				return true
+			}
+		}
+	}
+	for _, key := range []string{"allOf", "anyOf", "oneOf"} {
+		branches, _ := schema[key].([]any)
+		for _, branch := range branches {
+			if b, isMap := branch.(map[string]any); isMap && c.compositeSchema(b, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // addQuery puts one query argument on q the way the module's document says it reads
