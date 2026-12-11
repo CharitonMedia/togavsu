@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -124,6 +125,11 @@ type Container struct {
 	// supervisor gives it a volume that survives updates and copies it into every
 	// backup. A module that keeps everything in its database schema leaves it out.
 	DataDir string `json:"data_dir,omitempty"`
+	// Quiesce is the module path the core posts to before and after a backup copies
+	// the data folder: {"action":"quiesce"} asks the module to finish writes under
+	// way and hold new ones, {"action":"resume"} lets them go again. A module with a
+	// data folder must name it, so a backup catches its rows and files together.
+	Quiesce string `json:"quiesce,omitempty"`
 }
 
 // Permission is one requested API scope. Required defaults to true.
@@ -298,6 +304,8 @@ var (
 	eventRe   = regexp.MustCompile(`^[a-z_]+\.([a-z_]+|\*)$`)
 	digestRe  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	versionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$`)
+	// quiesceRe is a plain absolute path: no spaces, query, fragment or escapes.
+	quiesceRe = regexp.MustCompile(`^/[A-Za-z0-9._~/-]{0,199}$`)
 	// notifyKind is CORE-03: short kind in the manifest before the module id is prefixed.
 	notifyKind = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
 )
@@ -398,6 +406,14 @@ func (m Manifest) validate(report func(error) bool) {
 		func() bool {
 			return m.Container.DataDir == "" || domain.ValidModuleDataDir(m.Container.DataDir) ||
 				ok(invalid("container.data_dir", "data folder must be an absolute path such as /data, outside system folders"))
+		},
+		func() bool {
+			return m.Container.Quiesce == "" || ValidQuiescePath(m.Container.Quiesce) ||
+				ok(invalid("container.quiesce", "the quiesce path is a plain absolute path such as /quiesce"))
+		},
+		func() bool {
+			return m.Container.DataDir == "" || m.Container.Quiesce != "" ||
+				ok(invalid("container.quiesce", "a module with a data folder must name its quiesce path; backups call it so the module's files and rows match"))
 		},
 		func() bool {
 			return m.Price.validate() == nil || ok(m.Price.validate())
@@ -832,6 +848,12 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// ValidQuiescePath reports whether p is a clean absolute path of plain characters,
+// such as /quiesce or /internal/quiesce.
+func ValidQuiescePath(p string) bool {
+	return quiesceRe.MatchString(p) && !strings.HasPrefix(p, "//") && !strings.Contains(p, "..") && path.Clean(p) == p
 }
 
 // modulePath checks a path the module serves under /m/{id}/.

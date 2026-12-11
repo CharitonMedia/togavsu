@@ -393,6 +393,7 @@ manifest:
 ```yaml
 container:
   data_dir: /var/lib/my-module
+  quiesce: /quiesce
 ```
 
 The supervisor mounts a Docker volume there, owned by the module's user (65532), and keeps
@@ -402,9 +403,10 @@ most 200 characters, and outside the system folders (`/proc`, `/sys`, `/dev`, `/
 `/etc`, `/bin`, `/sbin`, `/lib*`, `/usr`, `/boot`, `/var/run`). Uninstalling with
 `data=delete` removes the volume; `data=keep` leaves it for a reinstall.
 
-During a backup the supervisor pauses the container, takes the database snapshot the
-dump reads from, copies the folder, and lets the container run again before the dump
-starts. A restore stops it before its safety backup and writes the folder after the
+During a backup the core first asks the module to go quiet (below), then the supervisor
+pauses the container, takes the database snapshot the dump reads from, copies the
+folder, and lets the container run again before the dump starts; the core then tells the
+module to resume. A restore stops it before its safety backup and writes the folder after the
 database swap, so your files and your rows always come from the same moment. Your
 module then stays stopped until an admin starts it.
 
@@ -414,6 +416,65 @@ version differs from the backup's, so new code never runs against old files; the
 installs the backup's version to run it. A module that was stopped when the backup was
 taken, because an earlier restore couldn't match its files to its rows, stays stopped
 after a restore of that backup too.
+
+### Quiet before a backup
+
+A module that commits a row and then writes the matching file can be paused between the
+two, and a backup taken then holds the row without the file. The quiesce call closes
+that gap. `container.quiesce` is a path on your module, starting with `/`, and every
+module that sets `data_dir` must set it.
+
+Before it pauses the container, the core posts to that path with
+`Content-Type: application/json`, signed like a core event delivery (check it with
+`VerifyWebhookSender` and your webhook secret; the sender is `core`):
+
+```json
+{"action": "quiesce", "backup": "<backup id>"}
+```
+
+On `quiesce`, stop starting new writes to your schema or your data folder. New writes
+wait; they do not fail. Wait until every write already started has finished, then answer
+200 with `{"quiet":true}`. If the request ends first, because the core gave up or the
+connection dropped, go back to normal and answer 503. A `quiesce` while already quiet
+waits for writes in flight again and answers 200.
+
+After the copy the core posts `{"action": "resume", "backup": "<backup id>"}`. Let writes
+run again and answer 200 with `{"quiet":false}`. A `resume` when not quiet also answers
+200. A bad signature gets 401; an unknown action or a body that is not JSON gets 400.
+
+Set no time limit on any of this. The core decides how long it waits and ends the
+request when it stops.
+
+`modulekit.Quiescer` does all of it:
+
+```go
+q := modulekit.NewQuiescer(webhookSecret)
+q.Path = "/quiesce" // the manifest's container.quiesce
+mux.Handle("POST /quiesce", q.Handler())
+handler := q.Hold(mux) // serve this
+```
+
+`Hold` makes every request other than GET, HEAD and OPTIONS wait while the module is
+quiet, then counts it as a write in flight until its handler returns. Requests to
+`q.Path` pass through. Background work (a worker, a timer, a goroutine a request starts
+that outlives it) wraps each unit of writing in `Begin`:
+
+```go
+done, err := q.Begin(ctx) // waits while quiet; err is ctx.Err() if ctx ends first
+if err != nil {
+	return err
+}
+defer done()
+// write the row, then the file
+```
+
+A write must hold its slot until both the row and the file are written. A request that
+`Hold` already counts must not call `Begin`; it would wait on the quiesce that is waiting
+on it. If your module writes from GET requests, wrap those handlers in `Begin` too.
+
+With this in place, a backup holds a row only with its file: the quiet answer comes only
+after every started write finished, and nothing new starts until the core resumes the
+module. `examples/matter-clock` shows the wiring.
 
 ## Network access
 

@@ -1,0 +1,222 @@
+package modulekit
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/marketplace"
+)
+
+// Quiesce actions the core posts to a module's container.quiesce path before and after
+// it copies the module's data folder for a backup.
+const (
+	QuiesceAction = "quiesce"
+	ResumeAction  = "resume"
+)
+
+// DefaultQuiescePath is the quiesce path Hold lets through when Quiescer.Path is empty.
+const DefaultQuiescePath = "/quiesce"
+
+// QuiesceRequest is the body of a quiesce call: the action and the backup it is for.
+type QuiesceRequest struct {
+	Action string `json:"action"`
+	Backup string `json:"backup"`
+}
+
+// QuiesceAnswer is the body a module answers a quiesce call with.
+type QuiesceAnswer struct {
+	Quiet bool `json:"quiet"`
+}
+
+// Quiescer serves the quiesce contract for a module that keeps files in its data folder.
+// While quiet, new writes wait; they do not fail. A quiesce call answers only once every
+// write already started has finished, so a backup taken after that answer holds a row
+// only with its file.
+//
+// Route Handler at the manifest's container.quiesce path, wrap the module's handler with
+// Hold, and wrap background work (workers, timers) in Begin. A request Hold is already
+// counting must not call Begin: it would wait on the quiesce that is waiting on it.
+// There are no time limits; the core decides how long to wait and cancels the call.
+type Quiescer struct {
+	// Path is the quiesce path from the manifest. Hold lets requests to it through
+	// without holding them. Empty means DefaultQuiescePath.
+	Path string
+	// Now is the clock used to check signatures; nil means time.Now.
+	Now func() time.Time
+	// Tolerance is the allowed clock skew on a signature, as VerifyWebhookHeaders takes
+	// it: zero means five minutes, and a positive value may only shorten that.
+	Tolerance time.Duration
+
+	secret   string
+	mu       sync.Mutex
+	quiet    bool
+	inflight int
+	changed  chan struct{}
+}
+
+// NewQuiescer returns a Quiescer that checks calls with the module's webhook secret,
+// the same secret its events address uses.
+func NewQuiescer(secret string) *Quiescer {
+	return &Quiescer{secret: secret, changed: make(chan struct{})}
+}
+
+// Quiet reports whether the module is holding writes for a backup.
+func (q *Quiescer) Quiet() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.quiet
+}
+
+// broadcast wakes every waiter. Call it with mu held.
+func (q *Quiescer) broadcast() {
+	close(q.changed)
+	q.changed = make(chan struct{})
+}
+
+// Begin waits while the module is quiet, then counts the caller as a write in flight
+// until done is called. Call done once the write, database row and file both, is
+// finished; extra calls do nothing. If ctx ends while waiting, Begin returns ctx.Err()
+// and a done that does nothing.
+func (q *Quiescer) Begin(ctx context.Context) (done func(), err error) {
+	q.mu.Lock()
+	for q.quiet {
+		ch := q.changed
+		q.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return func() {}, ctx.Err()
+		}
+		q.mu.Lock()
+	}
+	q.inflight++
+	q.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			q.mu.Lock()
+			q.inflight--
+			if q.inflight == zero {
+				q.broadcast()
+			}
+			q.mu.Unlock()
+		})
+	}, nil
+}
+
+// Quiesce stops new writes and waits for every write in flight to finish. If ctx ends
+// first, the module goes back to normal and Quiesce returns ctx.Err().
+func (q *Quiescer) Quiesce(ctx context.Context) error {
+	q.mu.Lock()
+	if !q.quiet {
+		q.quiet = true
+		q.broadcast()
+	}
+	for q.inflight != zero {
+		ch := q.changed
+		q.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			q.Resume()
+			return ctx.Err()
+		}
+		q.mu.Lock()
+	}
+	q.mu.Unlock()
+	return nil
+}
+
+// Resume lets held and new writes run again. Resuming when not quiet does nothing.
+func (q *Quiescer) Resume() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.quiet {
+		q.quiet = false
+		q.broadcast()
+	}
+}
+
+// Handler serves the quiesce path: it checks the core's signature (401 if bad), reads
+// the action (400 if unknown or the body is not JSON), and answers 200 with
+// {"quiet":true} once quiet or {"quiet":false} after a resume. A quiesce call whose
+// context ends first returns the module to normal and answers 503.
+func (q *Quiescer) Handler() http.Handler {
+	return http.HandlerFunc(q.serve)
+}
+
+func (q *Quiescer) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "quiesce takes POST", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, int64(one)<<20))
+	if err != nil {
+		http.Error(w, "bad body", http.StatusBadRequest)
+		return
+	}
+	now := time.Now
+	if q.Now != nil {
+		now = q.Now
+	}
+	sender, err := VerifyWebhookSender(q.secret, r.Header, body, now(), q.Tolerance)
+	if err != nil || sender != marketplace.CoreSenderID {
+		http.Error(w, "bad signature", http.StatusUnauthorized)
+		return
+	}
+	var req QuiesceRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		http.Error(w, "bad quiesce request", http.StatusBadRequest)
+		return
+	}
+	switch req.Action {
+	case QuiesceAction:
+		if err := q.Quiesce(r.Context()); err != nil {
+			answer(w, http.StatusServiceUnavailable, false)
+			return
+		}
+		answer(w, http.StatusOK, true)
+	case ResumeAction:
+		q.Resume()
+		answer(w, http.StatusOK, false)
+	default:
+		http.Error(w, "unknown quiesce action", http.StatusBadRequest)
+	}
+}
+
+func answer(w http.ResponseWriter, status int, quiet bool) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(QuiesceAnswer{Quiet: quiet})
+}
+
+// Hold wraps the module's handler. A request whose method is not GET, HEAD or OPTIONS
+// waits while the module is quiet, then counts as a write in flight until it returns.
+// Requests to the quiesce path pass through unheld. A held request whose client goes
+// away while it waits gets 503 and never reaches next. Work a request starts in another
+// goroutine that outlives the request must call Begin itself.
+func (q *Quiescer) Hold(next http.Handler) http.Handler {
+	path := q.Path
+	if path == "" {
+		path = DefaultQuiescePath
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet, r.Method == http.MethodHead, r.Method == http.MethodOptions, r.URL.Path == path:
+			next.ServeHTTP(w, r)
+			return
+		}
+		done, err := q.Begin(r.Context())
+		if err != nil {
+			http.Error(w, "paused for a backup", http.StatusServiceUnavailable)
+			return
+		}
+		defer done()
+		next.ServeHTTP(w, r)
+	})
+}

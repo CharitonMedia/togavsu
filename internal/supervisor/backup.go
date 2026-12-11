@@ -79,6 +79,11 @@ type Store struct {
 	// ModuleData, when set, copies every module data volume into the archive,
 	// the safety backup a restore takes included. A failure fails the backup.
 	ModuleData ModuleData
+	// Quiesce, when set, asks each module whose volume the backup copies to finish
+	// its in-flight work before the pause, and to resume after the copy, so a row
+	// the module committed is copied with the file that goes with it. A module that
+	// doesn't answer quiet is still paused and copied; the manifest names it.
+	Quiesce ModuleQuiesce
 	// DumpSnapshot, when set, takes the dump's database snapshot while the modules
 	// are held still and returns the dump that reads from it. The modules run again
 	// once their volumes are copied, before the dump starts, so a paused module that
@@ -198,6 +203,7 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 	var vols []ModuleVolume
 	var versions map[string]string
 	var held []string
+	var notQuiet map[string]string
 	if s.ModuleData != nil {
 		vols, err = s.ModuleData.ListModuleVolumes(ctx)
 		if err != nil {
@@ -223,14 +229,27 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 			held = append(held, m)
 		}
 		sort.Strings(held)
+		// The safety backup a restore takes runs with the modules and the core
+		// stopped, so nothing is in flight to finish.
+		quiesced := reason != reasonSafety
+		if quiesced {
+			notQuiet = s.quiesceModules(ctx, id, mods)
+		}
+		resume := func() {
+			if quiesced {
+				s.resumeModules(ctx, id, mods)
+			}
+		}
 		unfreeze, err := s.ModuleData.FreezeModules(ctx, mods)
 		if err != nil {
+			resume()
 			return BackupMeta{}, fmt.Errorf("module data: %w", err)
 		}
 		var once sync.Once
 		thaw = func() {
 			once.Do(func() {
 				unfreeze()
+				resume()
 				unshare()
 			})
 		}
@@ -321,6 +340,9 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 	dumpForCounts.Close()
 	if err != nil {
 		return BackupMeta{}, err
+	}
+	for i := range moduleData {
+		moduleData[i].NotQuiet = notQuiet[moduleData[i].Module]
 	}
 	man := Manifest{
 		Format:       manifestFormat,

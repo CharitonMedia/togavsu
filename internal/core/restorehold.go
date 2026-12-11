@@ -132,7 +132,7 @@ func (a *App) holdGate(next http.Handler) http.Handler {
 		case r.URL.Path == "/api/v1/health" || r.URL.Path == "/healthz":
 			next.ServeHTTP(w, r)
 			return
-		case r.URL.Path == fileBytesPath && a.backups.supervisor(r):
+		case (r.URL.Path == fileBytesPath || r.URL.Path == ModuleQuiescePath) && a.backups.supervisor(r):
 			next.ServeHTTP(w, r)
 			return
 		}

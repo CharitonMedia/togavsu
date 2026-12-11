@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,15 @@ func sampleManifest(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return files[modules.ManifestFile]
+}
+
+// quiesceLine is a manifest's container.quiesce line.
+var quiesceLine = regexp.MustCompile(`(?m)^  quiesce: .*\n`)
+
+// withContainer drops the manifest's quiesce line, if any, and adds lines to its
+// container after the port, so a test sets data_dir and quiesce as it needs.
+func withContainer(manifest, lines string) string {
+	return strings.Replace(quiesceLine.ReplaceAllString(manifest, ""), "  port: 8080\n", "  port: 8080\n"+lines, 1)
 }
 
 func TestSampleManifestParses(t *testing.T) {
@@ -78,23 +88,31 @@ func TestYAMLSubsetRefusals(t *testing.T) {
 }
 
 func TestManifestRefusals(t *testing.T) {
-	base := string(sampleManifest(t))
+	base := quiesceLine.ReplaceAllString(string(sampleManifest(t)), "")
 	cases := map[string]struct{ from, to string }{
 		// AC-011: a widget with no click-through target is refused at install.
-		"widget without target": {"    target:\n      tab: hours\n      params: [matter_id]\n", ""},
-		"target tab undeclared": {"      tab: hours\n      params", "      tab: nowhere\n      params"},
-		"forbidden scope":       {"  - scope: events:read\n", "  - scope: tokens:write\n"},
-		"events need scope":     {"  - scope: events:read\n    reason: Hear about new time entries and matters.\n", ""},
-		"bad id":                {"id: matter-clock", "id: Matter_Clock"},
-		"bad replaces":          {"settings:\n", "replaces: notes\nsettings:\n"},
-		"trust needs flag":      {"settings:\n", "replaces: trust\nsettings:\n"},
-		"unquoted version":      {`version: "1.0.0"`, "version: 1.0"},
-		"no digest":             {"  digest: sha256:", "  digest: md5:"},
-		"page outside module":   {"    path: /widget", "    path: //evil.example/widget"},
-		"unknown record":        {"      record: matter\n      table", "      record: wiki\n      table"},
-		"data folder relative":  {"  port: 8080\n", "  port: 8080\n  data_dir: data\n"},
-		"data folder system":    {"  port: 8080\n", "  port: 8080\n  data_dir: /etc/clock\n"},
-		"data folder secrets":   {"  port: 8080\n", "  port: 8080\n  data_dir: /run/secrets\n"},
+		"widget without target":  {"    target:\n      tab: hours\n      params: [matter_id]\n", ""},
+		"target tab undeclared":  {"      tab: hours\n      params", "      tab: nowhere\n      params"},
+		"forbidden scope":        {"  - scope: events:read\n", "  - scope: tokens:write\n"},
+		"events need scope":      {"  - scope: events:read\n    reason: Hear about new time entries and matters.\n", ""},
+		"bad id":                 {"id: matter-clock", "id: Matter_Clock"},
+		"bad replaces":           {"settings:\n", "replaces: notes\nsettings:\n"},
+		"trust needs flag":       {"settings:\n", "replaces: trust\nsettings:\n"},
+		"unquoted version":       {`version: "1.0.0"`, "version: 1.0"},
+		"no digest":              {"  digest: sha256:", "  digest: md5:"},
+		"page outside module":    {"    path: /widget", "    path: //evil.example/widget"},
+		"unknown record":         {"      record: matter\n      table", "      record: wiki\n      table"},
+		"data folder relative":   {"  port: 8080\n", "  port: 8080\n  data_dir: data\n  quiesce: /quiesce\n"},
+		"data folder system":     {"  port: 8080\n", "  port: 8080\n  data_dir: /etc/clock\n  quiesce: /quiesce\n"},
+		"data folder secrets":    {"  port: 8080\n", "  port: 8080\n  data_dir: /run/secrets\n  quiesce: /quiesce\n"},
+		"data folder no quiesce": {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n"},
+		"quiesce relative":       {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: quiesce\n"},
+		"quiesce query":          {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: /quiesce?now=1\n"},
+		"quiesce fragment":       {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: \"/quiesce#x\"\n"},
+		"quiesce dots":           {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: /a/../quiesce\n"},
+		"quiesce space":          {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: \"/qui esce\"\n"},
+		"quiesce host":           {"  port: 8080\n", "  port: 8080\n  quiesce: //evil.example/quiesce\n"},
+		"quiesce unclean":        {"  port: 8080\n", "  port: 8080\n  quiesce: /quiesce/\n"},
 	}
 	for name, c := range cases {
 		if !strings.Contains(base, c.from) {
@@ -109,9 +127,35 @@ func TestManifestRefusals(t *testing.T) {
 	if _, err := modules.ParseManifest([]byte(ok)); err != nil {
 		t.Fatalf("trust replacement with flag: %v", err)
 	}
-	withData := strings.Replace(base, "  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n", 1)
-	if m, err := modules.ParseManifest([]byte(withData)); err != nil || m.Container.DataDir != "/var/lib/clock" {
+	withData := strings.Replace(base, "  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: /quiesce\n", 1)
+	if m, err := modules.ParseManifest([]byte(withData)); err != nil || m.Container.DataDir != "/var/lib/clock" || m.Container.Quiesce != "/quiesce" {
 		t.Fatalf("data folder: %+v %v", m.Container, err)
+	}
+	// A module with no data folder may still name a quiesce path.
+	quiesceOnly := strings.Replace(base, "  port: 8080\n", "  port: 8080\n  quiesce: /hooks/quiesce\n", 1)
+	if m, err := modules.ParseManifest([]byte(quiesceOnly)); err != nil || m.Container.Quiesce != "/hooks/quiesce" {
+		t.Fatalf("quiesce without data folder: %+v %v", m.Container, err)
+	}
+}
+
+// TestManifestDataFolderNeedsQuiesce: a backup asks a module with a data folder to
+// finish its writes first, so the manifest must say where.
+func TestManifestDataFolderNeedsQuiesce(t *testing.T) {
+	src := withContainer(string(sampleManifest(t)), "  data_dir: /var/lib/clock\n")
+	_, err := modules.ParseManifest([]byte(src))
+	var api *domain.APIError
+	if !errors.As(err, &api) || api.Field != "container.quiesce" || !strings.Contains(api.Message, "quiesce path") {
+		t.Fatalf("data folder without quiesce: %v", err)
+	}
+	for _, p := range []string{"/quiesce", "/internal/quiesce", "/v1/backup-quiesce", "/a_b.c~d"} {
+		if !modules.ValidQuiescePath(p) {
+			t.Errorf("%s refused", p)
+		}
+	}
+	for _, p := range []string{"", "quiesce", "//host/q", "/a/../b", "/a/./b", "/a//b", "/q/", "/q?x=1", "/q#x", "/q x", "/q%20", "/q\\x"} {
+		if modules.ValidQuiescePath(p) {
+			t.Errorf("%q accepted", p)
+		}
 	}
 }
 

@@ -104,7 +104,7 @@ func TestPGUninstallOnASupervisorFromBeforeModuleData(t *testing.T) {
 func TestPGUninstallKeepsFilesOnASupervisorFromBeforeModuleData(t *testing.T) {
 	f := newEnv(t)
 	raw := f.build(func(m map[string][]byte) {
-		m[modules.ManifestFile] = []byte(strings.Replace(string(m[modules.ManifestFile]), "  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n", 1))
+		m[modules.ManifestFile] = []byte(withContainer(string(m[modules.ManifestFile]), "  data_dir: /var/lib/clock\n  quiesce: /quiesce\n"))
 	})
 	if r := f.do("POST", "/api/v1/modules", raw, f.as("admin")...); r.code != http.StatusAccepted {
 		t.Fatalf("install: %d %s", r.code, r.body)

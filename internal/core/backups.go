@@ -23,6 +23,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -36,6 +37,12 @@ const PassphraseFile = "/backupkey/backup_passphrase"
 // (supervisor.CoreFilesPath). It is not a product API: only the supervisor
 // token opens it.
 const fileBytesPath = "/internal/v1/file-bytes"
+
+// ModuleQuiescePath is the supervisor's call to quiesce modules before a backup
+// copies their data folders, and to resume them after. It pairs with the
+// supervisor's client constant CoreQuiescePath = "/internal/v1/module-quiesce". It
+// is not a product API: only the supervisor token opens it.
+const ModuleQuiescePath = "/internal/v1/module-quiesce"
 
 // exportTrailer is supervisor.ExportStatusTrailer.
 const exportTrailer = "X-Togavsu-Export"
@@ -90,6 +97,7 @@ func (b *backups) mount(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/restores/{restore_id}", b.getRestore)
 	m.HandleFunc("GET "+fileBytesPath, b.exportFiles)
 	m.HandleFunc("PUT "+fileBytesPath, b.importFiles)
+	m.HandleFunc("POST "+ModuleQuiescePath, b.quiesceModules)
 }
 
 // --- supervisor wire ---
@@ -1158,4 +1166,48 @@ func (b *backups) importFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rep)
+}
+
+// --- module quiesce for the supervisor's backups ---
+
+// quiesceRequest is the supervisor's quiesce or resume call.
+type quiesceRequest struct {
+	Action  string   `json:"action"`
+	Backup  string   `json:"backup"`
+	Modules []string `json:"modules"`
+}
+
+// quiesceModules asks the listed modules to finish their writes and report quiet,
+// or tells them to resume (modules.Service.Quiesce). It answers once every module
+// has answered, with no time limit: a module that is still writing a file holds the
+// call until the file is done.
+func (b *backups) quiesceModules(w http.ResponseWriter, r *http.Request) {
+	if !b.supervisor(r) {
+		writeErr(w, domain.Unauthenticated("the supervisor token is required"))
+		return
+	}
+	var in quiesceRequest
+	if err := decode(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := modules.ValidateQuiesce(in.Action, in.Backup, in.Modules); err != nil {
+		writeErr(w, err)
+		return
+	}
+	out := []modules.QuiesceResult{}
+	if b.app != nil && b.app.Modules != nil {
+		got, err := b.app.Modules.Quiesce(r.Context(), in.Action, in.Backup, in.Modules)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		out = append(out, got...)
+	} else {
+		// No module runtime: no module runs, so none has writes to finish.
+		for _, id := range in.Modules {
+			out = append(out, modules.QuiesceResult{Module: id, State: modules.QuiesceSkipped})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"modules": out})
 }

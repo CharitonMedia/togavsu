@@ -148,6 +148,11 @@ type ManifestModuleData struct {
 	Name   string `json:"name"`
 	SHA256 string `json:"sha256"`
 	Bytes  int64  `json:"bytes"`
+	// NotQuiet says why the module didn't report its in-flight work finished
+	// before the copy. The copy still came from the same paused moment as the
+	// rows, but a write the module was making then may have its row without its
+	// file. Empty when the module answered quiet, or isn't running.
+	NotQuiet string `json:"not_quiet,omitempty"`
 }
 
 // RestoredModuleData is one module's data tar recovered from an archive. Unusable

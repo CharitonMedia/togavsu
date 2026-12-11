@@ -207,7 +207,7 @@ func TestPGUninstallRejectsStaleBackup(t *testing.T) {
 func TestPGUninstallNeedsTheModuleFiles(t *testing.T) {
 	e := newEnv(t)
 	raw := e.build(func(f map[string][]byte) {
-		f[modules.ManifestFile] = []byte(strings.Replace(string(f[modules.ManifestFile]), "  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n", 1))
+		f[modules.ManifestFile] = []byte(withContainer(string(f[modules.ManifestFile]), "  data_dir: /var/lib/clock\n  quiesce: /quiesce\n"))
 	})
 	if r := e.do("POST", "/api/v1/modules", raw, e.as("admin")...); r.code != http.StatusAccepted {
 		t.Fatalf("install: %d %s", r.code, r.body)

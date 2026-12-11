@@ -67,6 +67,8 @@ func serve() error {
 			errc <- err
 		}
 	}()
+	// A supervisor that stopped during a backup may have left modules quiet.
+	go ops.Store.ResumeModules(ctx)
 	go schedule(ctx, cfg, ops, live)
 	select {
 	case <-ctx.Done():
@@ -146,6 +148,9 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 		Book:           &supervisor.DestinationBook{Path: filepath.Join(cfg.DataDir, "destinations.json"), Key: cfg.FieldKey},
 		Outbox:         outbox,
 		MaxImportBytes: cfg.RestoreMaxBytes,
+		// Before a backup pauses a module it asks the core to have the module finish
+		// its in-flight work, and after the copy to let it go on.
+		Quiesce: supervisor.CoreQuiesce{Upstream: supervisor.UpstreamFrom(cfg.UpstreamFile), Token: cfg.Token},
 	}
 	if err := store.RecoverPlaintext(); err != nil {
 		return nil, nil, err

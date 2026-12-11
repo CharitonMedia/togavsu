@@ -1,0 +1,205 @@
+package supervisor
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// CoreQuiescePath is the core's internal route that asks modules to finish their
+// in-flight work before a backup copies their data folders, and to resume after
+// (core ModuleQuiescePath). It takes the supervisor token as a bearer.
+const CoreQuiescePath = "/internal/v1/module-quiesce"
+
+// Quiesce actions and the states a module answers with.
+const (
+	quiesceAction = "quiesce"
+	resumeAction  = "resume"
+	quiesceQuiet  = "quiet"
+	quiesceSkip   = "skipped"
+)
+
+// QuiesceResult is one module's answer, as the core reports it.
+type QuiesceResult struct {
+	Module string `json:"module"`
+	State  string `json:"state"`
+	Error  string `json:"error,omitempty"`
+}
+
+// ModuleQuiesce asks the core to quiesce or resume the named modules. Resume with no
+// modules resumes every module that declares a quiesce path.
+type ModuleQuiesce interface {
+	Quiesce(ctx context.Context, action, backup string, modules []string) ([]QuiesceResult, error)
+}
+
+// CoreQuiesce is the supervisor's client for the core's quiesce route.
+type CoreQuiesce struct {
+	// Upstream returns the core's host:port. Empty uses core:8080.
+	Upstream func() string
+	Token    string
+	HTTP     *http.Client
+}
+
+// Quiesce posts one quiesce or resume call to the core and returns each module's
+// answer. A module finishing its work may take as long as that work takes, so the
+// call has no time limit; the backup's context ends it.
+func (c CoreQuiesce) Quiesce(ctx context.Context, action, backup string, modules []string) ([]QuiesceResult, error) {
+	if c.Token == "" {
+		return nil, errors.New("module quiesce: no supervisor token")
+	}
+	up := "core:8080"
+	if c.Upstream != nil {
+		up = c.Upstream()
+	}
+	if !strings.Contains(up, "://") {
+		up = "http://" + up
+	}
+	if modules == nil {
+		modules = []string{}
+	}
+	body, err := json.Marshal(map[string]any{"action": action, "backup": backup, "modules": modules})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(up, "/")+CoreQuiescePath, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Content-Type", "application/json")
+	hc := http.Client{}
+	if c.HTTP != nil {
+		hc = *c.HTTP
+	}
+	hc.Timeout = 0
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("module quiesce: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, coreStatus(res)
+	}
+	var out struct {
+		Modules []QuiesceResult `json:"modules"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("module quiesce: %w", err)
+	}
+	return out.Modules, nil
+}
+
+// quiesceModules asks the core to quiesce the modules whose volumes this backup
+// copies and returns why each one that didn't answer quiet isn't, keyed by module.
+// A module the core skipped (not running) has nothing in flight. A failed call
+// leaves every module not quiet; the backup still pauses them and goes on.
+func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string) map[string]string {
+	notQuiet := map[string]string{}
+	if s.Quiesce == nil || len(mods) == 0 {
+		return notQuiet
+	}
+	results, err := s.Quiesce.Quiesce(ctx, quiesceAction, backup, mods)
+	if err != nil {
+		for _, m := range mods {
+			notQuiet[m] = Scrub(err.Error())
+		}
+		slog.Warn("backup: modules not asked to finish their work; they are paused as they are", "backup", backup, "err", err)
+		return notQuiet
+	}
+	answered := map[string]bool{}
+	for _, r := range results {
+		answered[r.Module] = true
+		if r.State != quiesceQuiet && r.State != quiesceSkip {
+			reason := Scrub(r.Error)
+			if reason == "" {
+				reason = "the module answered " + r.State
+			}
+			notQuiet[r.Module] = reason
+			slog.Warn("backup: module didn't finish its work before the copy", "backup", backup, "module", r.Module, "err", reason)
+		}
+	}
+	for _, m := range mods {
+		if !answered[m] {
+			notQuiet[m] = "the core gave no answer for it"
+		}
+	}
+	return notQuiet
+}
+
+// resumeModules tells the core to let the modules write again. A call that fails is
+// tried again until it goes through, since a module left quiet holds every write.
+// The tries after the first wait their turn behind any later backup, so one never
+// resumes modules a later backup has quiesced.
+func (s *Store) resumeModules(ctx context.Context, backup string, mods []string) {
+	if s.Quiesce == nil || len(mods) == 0 {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	if left, _ := s.tryResume(ctx, backup, mods); len(left) > 0 {
+		go s.resumeUntilDone(ctx, backup, left)
+	}
+}
+
+// ResumeModules tells the core to resume every module that declares a quiesce path,
+// so a module a stopped supervisor left quiet writes again. It tries until the core
+// answers, since the core may start after the supervisor, or until ctx ends. A module
+// that isn't running when the core asks has restarted, and a restarted module isn't
+// quiet.
+func (s *Store) ResumeModules(ctx context.Context) {
+	if s.Quiesce == nil {
+		return
+	}
+	s.resumeUntilDone(ctx, "", nil)
+}
+
+func (s *Store) resumeUntilDone(ctx context.Context, backup string, mods []string) {
+	all := len(mods) == 0
+	wait := time.Second
+	for ctx.Err() == nil {
+		held, err := takeLocks(storeLock(s))
+		if err != nil {
+			return
+		}
+		left, answered := s.tryResume(ctx, backup, mods)
+		held.release()
+		if all && answered || !all && len(left) == 0 {
+			return
+		}
+		if !all {
+			mods = left
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		if wait < 30*time.Second {
+			wait *= 2
+		}
+	}
+}
+
+// tryResume makes one resume call and returns the modules still to resume, and
+// whether the core answered at all.
+func (s *Store) tryResume(ctx context.Context, backup string, mods []string) ([]string, bool) {
+	results, err := s.Quiesce.Quiesce(ctx, resumeAction, backup, mods)
+	if err != nil {
+		slog.Warn("modules not resumed yet; trying again", "backup", backup, "err", err)
+		return mods, false
+	}
+	var left []string
+	for _, r := range results {
+		if r.State != "resumed" && r.State != quiesceSkip {
+			slog.Warn("module not resumed yet; trying again", "backup", backup, "module", r.Module, "err", Scrub(r.Error))
+			left = append(left, r.Module)
+		}
+	}
+	return left, true
+}
