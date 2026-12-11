@@ -16,12 +16,15 @@
     return o;
   }
 
-  // asSelect returns the picker's select. A full list is drawn as a matter id box with
-  // the list as suggestions; with search on hand it becomes a select with the same id,
-  // name, form and required, holding the list and any id already typed.
+  // asSelect returns the picker's select, with restore set when the select stands in for
+  // a matter id box. A full list is drawn as a matter id box with the list as suggestions;
+  // with search on hand it becomes a select with the same id, name, form and required,
+  // holding the list and any id already typed. restore(value) puts the id box, its list
+  // and its note back with value in the box, for when search stops working: the list
+  // stops at the cap, and only the id box takes a matter past it.
   function asSelect(wrap) {
     var sel = wrap.querySelector("select");
-    if (sel) { return sel; }
+    if (sel) { return { sel: sel, restore: null }; }
     var input = wrap.querySelector("input[list]");
     if (!input) { return null; }
     var list = document.getElementById(input.getAttribute("list"));
@@ -38,17 +41,32 @@
     if (typed && !listed) { sel.appendChild(option(typed, "Matter " + typed, true)); }
     rows.forEach(function (o) { sel.appendChild(option(o.value, o.textContent, o.value === typed)); });
     input.parentNode.replaceChild(sel, input);
-    if (list) { list.parentNode.removeChild(list); }
+    // Each removed node keeps where it was, so restore can put it back in order.
+    var removed = [];
+    function take(n) {
+      removed.push({ node: n, parent: n.parentNode, next: n.nextSibling });
+      n.parentNode.removeChild(n);
+    }
+    if (list) { take(list); }
     // The note about typing an id is for the plain field only.
-    wrap.querySelectorAll(".muted").forEach(function (n) { n.parentNode.removeChild(n); });
-    return sel;
+    wrap.querySelectorAll(".muted").forEach(take);
+    function restore(value) {
+      if (!sel.parentNode) { return; }
+      sel.parentNode.replaceChild(input, sel);
+      input.value = value;
+      for (var i = removed.length - 1; i >= 0; i--) {
+        removed[i].parent.insertBefore(removed[i].node, removed[i].next);
+      }
+    }
+    return { sel: sel, restore: restore };
   }
 
   function enhance(wrap) {
     if (wrap.hasAttribute("data-ready")) { return; }
     var lookup = wrap.getAttribute("data-matter-lookup");
-    var sel = asSelect(wrap);
-    if (!lookup || !sel) { return; }
+    var picked = lookup ? asSelect(wrap) : null;
+    if (!picked) { return; }
+    var sel = picked.sel;
     wrap.setAttribute("data-ready", "");
     var start = Array.prototype.slice.call(sel.options).map(function (o) { return { value: o.value, text: o.textContent }; });
     var blank = start.length && start[0].value === "" ? start.shift() : null;
@@ -90,9 +108,10 @@
 
     // waiting is the number of the lookup still on its way, 0 when none is; Enter waits
     // for it so the first match comes from what is in the box now.
-    var timer = null, asked = 0, waiting = 0, pickWhenDone = false;
+    var timer = null, asked = 0, waiting = 0, pickWhenDone = false, stopped = false;
     function run() {
       timer = null;
+      if (stopped) { return; }
       var text = box.value.trim();
       asked++;
       if (!text) {
@@ -132,6 +151,17 @@
           if (mine !== asked) { return; }
           waiting = 0;
           pickWhenDone = false;
+          if (picked.restore) {
+            // The list stops at the cap, so the matter id box comes back, with the matter
+            // already chosen, and the search box goes.
+            clearTimeout(timer);
+            timer = null;
+            stopped = true;
+            picked.restore(sel.value);
+            box.parentNode.removeChild(box);
+            status.textContent = "Search isn't working right now. Type the matter id.";
+            return;
+          }
           status.textContent = "Search isn't working right now. Pick from the list.";
         });
     }

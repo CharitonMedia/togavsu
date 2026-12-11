@@ -2,7 +2,8 @@
 // Behavioural check for matter-pick.js on a small fake DOM: the search box asks the
 // lookup with the typed text, its hits replace the list, Enter picks the first hit into
 // the picker's own field, clearing the box brings the starting list back with the choice
-// kept, and a full list's matter id box becomes a select with the same name.
+// kept, a full list's matter id box becomes a select with the same name, and a failed
+// lookup puts that matter id box back.
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -105,6 +106,21 @@ dl.appendChild(opt("m-1", "2026-0001 · New"));
 const note = wrapB.appendChild(new El("span"));
 note.className = "muted";
 
+// A full list whose lookup fails: the matter id box must come back.
+const wrapC = body.appendChild(new El("span"));
+wrapC.className = "matter-pick";
+wrapC.setAttribute("data-matter-lookup", "/broken/lookup");
+const idBoxC = wrapC.appendChild(new El("input"));
+idBoxC.setAttribute("id", "trust-matter");
+idBoxC.setAttribute("name", "matter_id");
+idBoxC.setAttribute("list", "trust-matter-choices");
+idBoxC.value = "m-1";
+const dlC = wrapC.appendChild(new El("datalist"));
+dlC.setAttribute("id", "trust-matter-choices");
+dlC.appendChild(opt("m-1", "2026-0001 · New"));
+const noteC = wrapC.appendChild(new El("span"));
+noteC.className = "muted";
+
 const asked = [];
 const timers = [];
 const ctx = {
@@ -115,6 +131,7 @@ const ctx = {
   clearTimeout: () => {},
   fetch: (url, opts) => {
     asked.push({ url, opts });
+    if (url.indexOf("/broken/") === 0) return Promise.resolve({ ok: false, status: 503 });
     const data = url.indexOf("q=old") >= 0
       ? [{ matter_id: "m-old", label: "2019-0042 · Old estate", client: "Avery Sample" }, { matter_id: "m-old2", label: "2018-0001 · Old trust", client: "" }]
       : url.indexOf("q=two") >= 0 ? [{ matter_id: "m-two", label: "2020-0002 · Second", client: "" }] : [];
@@ -179,6 +196,23 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
   if (!conv || wrapB.querySelector("input[list]") || wrapB.querySelector("datalist") || note.parentNode) fail("the full list wasn't turned into a select");
   if (conv.getAttribute("name") !== "matter" || conv.id !== "filter-matter" || !conv.required) fail("converted select lost its field");
   if (conv.options.map((o) => o.value + "=" + o.textContent).join("|") !== "=All matters|m-9=Matter m-9|m-1=2026-0001 · New" || conv.value !== "m-9") fail("converted options: " + conv.options.map((o) => o.value).join("|"));
+
+  // A failed lookup on a full list puts the matter id box back, with its list, its note
+  // and the matter chosen, so a matter past the cap can still be typed in.
+  const boxC = wrapC.querySelectorAll("input").find((e) => e.className === "matter-pick-q");
+  const selC = wrapC.querySelector("select");
+  if (!selC || !boxC) fail("the failing picker wasn't enhanced");
+  selC.selectedIndex = selC.options.findIndex((o) => o.value === "m-1");
+  boxC.value = "past";
+  boxC.dispatchEvent({ type: "input" });
+  timers[timers.length - 1]();
+  await flush(); await flush();
+  const backC = wrapC.querySelector("input[list]");
+  if (wrapC.querySelector("select") || backC !== idBoxC || backC.value !== "m-1") fail("a failed lookup left no matter id box: " + (backC && backC.value));
+  if (dlC.parentNode !== wrapC || noteC.parentNode !== wrapC) fail("a failed lookup didn't bring back the list and the note");
+  if (wrapC.children.indexOf(idBoxC) > wrapC.children.indexOf(dlC) || wrapC.children.indexOf(dlC) > wrapC.children.indexOf(noteC)) fail("restored fields out of order");
+  if (boxC.parentNode) fail("the search box stayed after search stopped working");
+  if (wrapC.querySelector(".matter-pick-status").textContent !== "Search isn't working right now. Type the matter id.") fail("failure status: " + wrapC.querySelector(".matter-pick-status").textContent);
 
   const boxes = body.querySelectorAll("input").length;
   ctx.TogavsuMatterPick.scan(doc);

@@ -24,8 +24,8 @@ type MatterList struct {
 	// such as a timer card that already has a matter.
 	NoBlank bool
 	// Lookup is the matter lookup address that searches the same matters as this list,
-	// for the search box web/static/app.js adds. PickerMatters sets it; an empty Lookup
-	// draws the plain field with no search.
+	// for the search box web/static/matter-pick.js adds. PickerMatters sets it; an empty
+	// Lookup draws the plain field with no search.
 	Lookup string
 }
 
@@ -221,9 +221,9 @@ func (s *Service) clientName(ctx context.Context, matter domain.ID) string {
 // selected id that isn't in the list stays selected as its own choice. A full or empty
 // list renders as a matter id box with the list as suggestions, so a matter past the cap
 // can still be typed in; the posted value is a matter id either way. With Lookup set, the
-// field sits in a span that names the lookup, and web/static/app.js adds a search box that
-// finds any matter the list stands for, past the cap too. Without JavaScript the field
-// works as before.
+// field sits in a span that names the lookup, and web/static/matter-pick.js adds a search
+// box that finds any matter the list stands for, past the cap too; if a search fails, the
+// script puts the matter id box back. Without JavaScript the field works as before.
 func (l MatterList) Field(name, id, empty string, required bool, selected string) template.HTML {
 	if l.Lookup == "" {
 		return l.field(name, id, empty, required, selected)
