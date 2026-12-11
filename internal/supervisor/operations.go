@@ -2137,6 +2137,8 @@ func (o *Operations) persist(rec RestoreRecord, phase string, mutate func(*journ
 			cur.ModuleData = prev.ModuleData
 			cur.ModuleDataSafety = prev.ModuleDataSafety
 			cur.ModuleSteps = prev.ModuleSteps
+			cur.ModuleVolumesAdded = prev.ModuleVolumesAdded
+			cur.RemoveModuleVolumes = prev.RemoveModuleVolumes
 		}
 	}
 	cur.Record = rec
@@ -2338,7 +2340,13 @@ func (o *Operations) rollBackFiles(rec RestoreRecord, safetyID string, ferr erro
 		return saved, errors.Join(ferr, err)
 	}
 	rb := RestoreRecord{ID: opID, BackupID: safetyID, Source: "rollback:" + rec.ID, Status: "accepted", Started: o.now().UTC()}
-	if _, err := o.persist(rb, phaseAccepted, nil); err != nil {
+	// The safety backup has no copy of a module volume this restore created, so the
+	// rollback removes it once the previous database is in (importModuleData).
+	var added []string
+	if item, ok := o.journalItem(rec.ID); ok {
+		added = item.ModuleVolumesAdded
+	}
+	if _, err := o.persist(rb, phaseAccepted, func(cur *journalRecord) { cur.RemoveModuleVolumes = added }); err != nil {
 		notify("Restore needs attention: files not restored", "The database was restored and the core is running. The stored files were not restored, and the rollback to the safety backup didn't start. Cause: ")
 		return saved, errors.Join(ferr, err)
 	}

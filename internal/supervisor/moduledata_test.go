@@ -1005,3 +1005,63 @@ func TestRestoreTouchedModulesFollowsTheJournal(t *testing.T) {
 		}
 	}
 }
+
+// A restore that creates a module's data volume and then can't write the core's
+// files rolls back to the safety backup, which was taken before that volume
+// existed, so the rollback removes it and a later install starts from nothing.
+func TestFilesRollbackRemovesAVolumeTheRestoreCreated(t *testing.T) {
+	store := testStore(t)
+	store.FileBytes = func(_ context.Context, w io.Writer) error {
+		_, err := w.Write(fileExport(t, syntheticObjects, nil))
+		return err
+	}
+	order := &[]string{}
+	docs := dataTar(t, map[string]string{"togavsu-data/a": "docs"})
+	intake := dataTar(t, map[string]string{"togavsu-data/draft.txt": "from the backup"})
+	rt := &dataRuntime{scriptRuntime: &scriptRuntime{order: order, cores: []ContainerInfo{{ID: "core-1", Name: "core", Image: "img"}}},
+		vols: map[string][]byte{"docs": docs, "intake": intake}}
+	store.ModuleData = rt
+	meta, err := store.Create(context.Background(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After the backup intake is uninstalled with its files deleted.
+	delete(rt.vols, "intake")
+	state := t.TempDir()
+	ops := &Operations{
+		Store: store, Gate: &Gate{}, Now: store.Now,
+		Passphrase:   func() (string, error) { return store.Passphrase, nil },
+		ApplyDump:    func(context.Context, io.Reader) error { *order = append(*order, "dump"); return nil },
+		RestoreFiles: func(context.Context, string) error { return errors.New("backend write failed") },
+		Runtime:      rt,
+		Journal:      OpenJournal(filepath.Join(state, "restore-journal.jsonl")),
+		Ledger:       OpenLedger(filepath.Join(state, "ledger.jsonl")),
+		Outbox:       OpenOutbox(filepath.Join(state, "outbox.jsonl")),
+	}
+	rec, err := ops.Restore(context.Background(), meta.ID)
+	if err == nil || rec.Status != "failed" || rec.Error != "files_rolled_back" {
+		t.Fatalf("restore %+v %v (order %v)", rec, err, *order)
+	}
+	if strings.Count(strings.Join(rt.importLog, ","), "intake") != 1 {
+		t.Fatalf("the restore didn't write intake's files: %v", rt.importLog)
+	}
+	if _, left := rt.vols["intake"]; left {
+		t.Fatal("the rollback left the volume the failed restore created")
+	}
+	if !bytes.Equal(rt.vols["docs"], docs) {
+		t.Fatal("the rollback changed a volume the safety backup holds")
+	}
+	if item, ok := ops.journalItem(rec.ID); !ok || strings.Join(item.ModuleVolumesAdded, ",") != "intake" {
+		t.Fatalf("the restore's record doesn't name the volume it created: %+v", item)
+	}
+	notes, _ := ops.Outbox.List()
+	found := false
+	for _, n := range notes {
+		if strings.Contains(n.Body, "intake: files the undone restore added are removed; this backup has none for it") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no notice names the removed volume: %+v", notes)
+	}
+}

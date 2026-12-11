@@ -148,7 +148,7 @@ The core stays held until every module's data is back. One module that fails doe
 ### If the file write fails
 
 1. The restore record is marked `failed` with error `files_not_restored`.
-2. The supervisor restores the safety backup it took just before the swap, as its own restore record (source `rollback:<restore id>`), through the same stop, swap, and restart steps.
+2. The supervisor restores the safety backup it took just before the swap, as a separate restore record (source `rollback:<restore id>`), through the same stop, swap, and restart steps. A module data volume the failed restore created has no copy in the safety backup, so the rollback removes it once the previous database is in, and that module's line says so. The failed restore saves each volume it creates to its journal record before the write that creates it, so the rollback knows them after a supervisor restart too.
 3. When that rollback finishes, the original record's error becomes `files_rolled_back`. The previous database is live over the files it names, and the admin gets a "Restore rolled back" email.
 
 If the rollback also fails, the error stays `files_not_restored`, the hold lifts, and the restored database stays live. The admin gets one "Restore needs attention" email saying the files weren't restored and the rollback failed.

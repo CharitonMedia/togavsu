@@ -351,8 +351,31 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	// the backup's files and rows came from, also gets the reason on its line, since
 	// starting it as it is would run it against rows its files or code don't match.
 	down := map[string]bool{}
+	// A volume this restore creates goes to its record before the write that
+	// creates it, so a rollback to the safety backup, which has no copy of it,
+	// removes it. A module whose volume can't be listed isn't counted as new.
+	existing, listedVols := map[string]bool{}, false
+	if md != nil {
+		if vols, err := md.ListModuleVolumes(ctx); err == nil {
+			listedVols = true
+			for _, v := range vols {
+				existing[v.Module] = true
+			}
+		} else {
+			slog.Warn("restore: module volumes not listed; a volume this restore creates won't be removed by a rollback", "restore", rec.ID, "err", err)
+		}
+	}
 	for _, e := range kept.entries {
 		inBackup[e.Module] = true
+		if e.Unusable == "" && listedVols && !existing[e.Module] {
+			if err := o.saveModuleVolumeAdded(rec.ID, e.Module); err != nil {
+				failed = true
+				down[e.Module] = true
+				lines = append(lines, e.Module+": not put back, and stopped: "+Scrub(err.Error()))
+				slog.Error("restore: module data not put back", "restore", rec.ID, "module", e.Module, "err", err)
+				continue
+			}
+		}
 		if e.Unusable != "" {
 			failed = true
 			down[e.Module] = true
@@ -389,6 +412,30 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 			lines = append(lines, e.Module+": put back from the backup")
 		}
 	}
+	// A rollback removes each volume the restore it undoes created, since the
+	// safety backup it puts back was taken before that volume existed.
+	removed := map[string]bool{}
+	for _, m := range item.RemoveModuleVolumes {
+		if inBackup[m] {
+			continue
+		}
+		var err error
+		if md == nil {
+			err = ErrNotFound
+		} else {
+			err = md.RemoveModuleVolume(ctx, m)
+		}
+		if err != nil {
+			failed = true
+			down[m] = true
+			lines = append(lines, m+": stopped, with the files the undone restore added still in place: they couldn't be removed: "+Scrub(err.Error()))
+			slog.Error("restore: module data the undone restore added not removed", "restore", rec.ID, "module", m, "err", err)
+			continue
+		}
+		removed[m] = true
+		lines = append(lines, m+": files the undone restore added are removed; this backup has none for it")
+		slog.Info("restore: module data the undone restore added removed", "restore", rec.ID, "module", m)
+	}
 	var extra []string
 	for m := range kept.installed {
 		if !inBackup[m] {
@@ -406,6 +453,9 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	}
 	sort.Strings(extra)
 	for _, m := range extra {
+		if removed[m] {
+			continue
+		}
 		if _, was := kept.versions[m]; kept.listed && !was && kept.installed[m] != "" {
 			// The restored database has no record of a module installed after the
 			// backup, so it stays stopped until it is installed again.
@@ -562,6 +612,30 @@ func (o *Operations) saveModuleStep(id, module string, s ModuleStep) error {
 	steps[module] = s
 	cur.ModuleSteps = steps
 	return o.Journal.Put(cur)
+}
+
+// saveModuleVolumeAdded adds module to the restore's list of volumes it creates.
+func (o *Operations) saveModuleVolumeAdded(id, module string) error {
+	if o.Journal == nil {
+		return nil
+	}
+	o.journalMu.Lock()
+	defer o.journalMu.Unlock()
+	cur, ok, err := o.Journal.Latest(id)
+	if err != nil {
+		return fmt.Errorf("save the new volume of module %s: %w", module, err)
+	}
+	if !ok {
+		return fmt.Errorf("save the new volume of module %s: restore %s has no record", module, id)
+	}
+	if contains(cur.ModuleVolumesAdded, module) {
+		return nil
+	}
+	cur.ModuleVolumesAdded = append(append([]string(nil), cur.ModuleVolumesAdded...), module)
+	if err := o.Journal.Put(cur); err != nil {
+		return fmt.Errorf("save the new volume of module %s: %w", module, err)
+	}
+	return nil
 }
 
 // settleModuleSteps reads, at startup, each restore record that names a module

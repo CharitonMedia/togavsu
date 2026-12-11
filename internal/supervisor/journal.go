@@ -75,6 +75,13 @@ type journalRecord struct {
 	// the step runs. The supervisor's next start settles every folder whose step
 	// isn't done or settled.
 	ModuleSteps map[string]ModuleStep `json:"module_steps,omitempty"`
+	// ModuleVolumesAdded names each module whose data volume this restore creates,
+	// saved before the write that creates it. The safety backup has no copy of
+	// such a volume, so a rollback to it removes the volume (RemoveModuleVolumes).
+	ModuleVolumesAdded []string `json:"module_volumes_added,omitempty"`
+	// RemoveModuleVolumes is, on a rollback, the volumes the restore it undoes
+	// created; the rollback removes each once its database is in.
+	RemoveModuleVolumes []string `json:"remove_module_volumes,omitempty"`
 }
 
 type containerIntent struct {
