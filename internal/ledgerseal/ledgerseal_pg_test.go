@@ -316,13 +316,13 @@ func TestPostgresScriptConcurrentWritersFromHardenedOwner(t *testing.T) {
 		// before that commit, so a seal that ends first (a connection error, say) makes the
 		// barrier roll the installer back, which frees the other seals, and report what that
 		// seal returned.
-		ready := func() (bool, error) {
+		ready := func(ctx context.Context) (bool, error) {
 			var blocked bool
 			err := admin.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
 				WHERE datname = ANY($1) AND wait_event_type = 'Lock' AND wait_event = 'transactionid')`, roundNames).Scan(&blocked)
 			return blocked, err
 		}
-		errs, err := heldrow.Run(n, installer, ready, func(i int) error {
+		errs, err := heldrow.Run(ctx, n, installer, ready, func(ctx context.Context, i int) error {
 			_, err := dbs[i].ExecContext(ctx, seal)
 			return err
 		})

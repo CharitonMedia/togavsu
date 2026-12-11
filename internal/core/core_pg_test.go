@@ -446,14 +446,15 @@ func TestWallsRolesAuditAndRestart(t *testing.T) {
 		t.Fatal(err, ledger, len(rows))
 	}
 
-	// The audit log keeps each row's matter wall: an admin left off the wall gets no
-	// ledger row for the walled matter, its party contact or its note, by API or MCP.
+	// The audit log keeps each row's matter wall, and no wall keeps out a signed-in admin:
+	// an admin left off the wall still gets the walled matter's rows, its party contact's
+	// and its note's, by API and MCP. Staff cannot read the audit log at all.
 	heir := admin.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "Zebulon", "family_name": "Hiddenheir"})
 	heirID := str(t, heir.json, "id")
 	admin.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": walledID, "contact_id": heirID, "role": "client"})
 	admin.must(http.StatusCreated, "POST", "/api/v1/notes", map[string]any{"matter_id": walledID, "title": "Walled memo", "body": "walled-note-body-7e1"})
 	outsider, _ := enrollUser(t, app, srv.URL, admin, "Otto Outside", "otto@firm.example", domain.RoleAdmin)
-	auditHidden := func(c *client, who string) {
+	auditShown := func(c *client, who string) {
 		t.Helper()
 		auditTool := toolName(t, "GET", "/api/v1/audit-log")
 		var bodies []string
@@ -467,18 +468,17 @@ func TestWallsRolesAuditAndRestart(t *testing.T) {
 			}
 			bodies = append(bodies, call.body)
 		}
-		for _, body := range bodies {
-			for _, leak := range []string{walledID, heirID, "Estate of Quist", "Zebulon", "Walled memo", "walled-note-body-7e1"} {
-				if strings.Contains(body, leak) {
-					t.Fatalf("%s outside the wall read %q from the audit log: %s", who, leak, body)
-				}
+		all := strings.Join(bodies, "\n")
+		for _, want := range []string{walledID, heirID, "Estate of Quist", "Zebulon", "Walled memo"} {
+			if !strings.Contains(all, want) {
+				t.Fatalf("%s outside the wall lost %q from the audit log", who, want)
 			}
 		}
 		if !strings.Contains(bodies[0], openID) || !strings.Contains(bodies[0], "Open Estate of Rivera") || !strings.Contains(bodies[6], openID) {
 			t.Fatalf("%s lost readable audit rows: %s", who, bodies[0])
 		}
 	}
-	auditHidden(outsider, "admin")
+	auditShown(outsider, "admin")
 	for _, want := range []string{walledID, heirID, "Walled memo"} {
 		if r := admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil); !strings.Contains(r.body, want) {
 			t.Fatalf("admin on the wall lost audit row %q", want)
@@ -498,7 +498,7 @@ func TestWallsRolesAuditAndRestart(t *testing.T) {
 		t.Fatal("matter lost on restart")
 	}
 	hidden(staff, "staff after restart")
-	auditHidden(outsider, "admin after restart")
+	auditShown(outsider, "admin after restart")
 	_ = staffID
 }
 

@@ -119,13 +119,13 @@ func TestPostgresInstallPrivilegesConcurrentFromAbsentRole(t *testing.T) {
 		// Commit once every installer waits on the held role. An installer that ends first
 		// (a connection error, say) makes the barrier roll the role back, which frees its
 		// peers, and report what that installer returned.
-		ready := func() (bool, error) {
+		ready := func(ctx context.Context) (bool, error) {
 			var waiting int
 			err := admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
 				WHERE datname = ANY($1) AND wait_event_type = 'Lock' AND wait_event = 'transactionid'`, roundNames).Scan(&waiting)
 			return waiting >= n, err
 		}
-		errs, err := heldrow.Run(n, holder, ready, func(i int) error {
+		errs, err := heldrow.Run(ctx, n, holder, ready, func(ctx context.Context, i int) error {
 			return installPrivileges(ctx, dbs[i], role)
 		})
 		if err != nil {

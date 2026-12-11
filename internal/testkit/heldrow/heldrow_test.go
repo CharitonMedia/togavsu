@@ -1,10 +1,12 @@
 package heldrow
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeHolder stands in for the open transaction: released closes when the holder commits
@@ -40,12 +42,12 @@ func TestRunReleasesPeersWhenAWorkerExitsEarly(t *testing.T) {
 	dial := errors.New("synthetic connection refused")
 	var mu sync.Mutex
 	blocked := 0
-	ready := func() (bool, error) {
+	ready := func(context.Context) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return blocked == n, nil
 	}
-	errs, err := Run(n, holder, ready, func(i int) error {
+	errs, err := Run(context.Background(), n, holder, ready, func(_ context.Context, i int) error {
 		if i == 2 {
 			return dial
 		}
@@ -76,12 +78,12 @@ func TestRunCommitsOnceAllWorkersWait(t *testing.T) {
 	holder := newFakeHolder()
 	var mu sync.Mutex
 	blocked := 0
-	ready := func() (bool, error) {
+	ready := func(context.Context) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return blocked == n, nil
 	}
-	errs, err := Run(n, holder, ready, func(i int) error {
+	errs, err := Run(context.Background(), n, holder, ready, func(_ context.Context, i int) error {
 		mu.Lock()
 		blocked++
 		mu.Unlock()
@@ -98,5 +100,34 @@ func TestRunCommitsOnceAllWorkersWait(t *testing.T) {
 		if err != nil {
 			t.Fatalf("worker %d: %v", i, err)
 		}
+	}
+}
+
+func TestRunCancelsWorkersAndRollsBackWhenLockStateNeverAppears(t *testing.T) {
+	holder := newFakeHolder()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	const n = 4
+	errs, err := Run(ctx, n, holder, func(context.Context) (bool, error) { return false, nil }, func(ctx context.Context, _ int) error { <-ctx.Done(); return ctx.Err() })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected deadline error, got %v", err)
+	}
+	if !holder.rolledBack || holder.committed {
+		t.Fatal("holder not rolled back")
+	}
+	for i, e := range errs {
+		if !errors.Is(e, context.DeadlineExceeded) {
+			t.Fatalf("worker %d not canceled: %v", i, e)
+		}
+	}
+}
+
+func TestRunCancelsBlockedReadinessQuery(t *testing.T) {
+	holder := newFakeHolder()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err := Run(ctx, 1, holder, func(ctx context.Context) (bool, error) { <-ctx.Done(); return false, ctx.Err() }, func(ctx context.Context, _ int) error { <-ctx.Done(); return ctx.Err() })
+	if !errors.Is(err, context.DeadlineExceeded) || !holder.rolledBack || holder.committed {
+		t.Fatalf("readiness did not unwind: %v", err)
 	}
 }

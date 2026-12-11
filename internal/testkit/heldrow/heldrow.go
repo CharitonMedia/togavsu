@@ -4,7 +4,11 @@
 // tests can use it. It is test scaffolding: nothing that serves the core imports it.
 package heldrow
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+	"time"
+)
 
 // Holder is the open transaction that holds the row the workers race to create.
 type Holder interface {
@@ -12,54 +16,59 @@ type Holder interface {
 	Rollback() error
 }
 
-// Run starts work(i) on its own goroutine for every i below n while holder keeps its
-// transaction open. It calls ready until ready reports that the workers wait on the held
-// row, then commits holder, waits for every worker, and returns each worker's error.
-// ready runs back to back, so its own query sets the cadence.
-//
-// A worker that returns before ready reports true left the race early (a connection
-// error, say), so the rest may never all wait. Run then rolls holder back, which releases
-// any peer blocked on the held row, waits for every worker, and returns an error naming
-// the worker that left and what it returned. A failing ready or commit also rolls back
-// and waits. Run waits only on worker exits and ready, never on a clock.
-func Run(n int, holder Holder, ready func() (bool, error), work func(i int) error) ([]error, error) {
+// Run waits until the expected lock state is observed, then commits the holder
+// and joins the workers. Both callbacks must honor the supplied context. A
+// missed lock state is a test failure, not an unbounded busy loop. Cancellation
+// releases the holder and joins workers before the caller cleans up fixtures.
+func Run(parent context.Context, n int, holder Holder, ready func(context.Context) (bool, error), work func(context.Context, int) error) ([]error, error) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
 	errs := make([]error, n)
 	exited := make(chan int, n)
 	for i := range n {
-		go func() {
-			errs[i] = work(i)
-			exited <- i
-		}()
+		go func() { errs[i] = work(ctx, i); exited <- i }()
 	}
-	// left counts the workers already received from exited, so wait drains the rest.
-	var left int
+	left := 0
 	wait := func() {
 		for ; left < n; left++ {
 			<-exited
 		}
 	}
+	fail := func(err error) ([]error, error) {
+		cancel()
+		_ = holder.Rollback()
+		wait()
+		return errs, err
+	}
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
 	for {
 		select {
 		case i := <-exited:
 			left++
-			_ = holder.Rollback()
-			wait()
-			return errs, fmt.Errorf("worker %d returned before all %d waited on the held row: %v (all workers: %v)", i, n, errs[i], errs)
-		default:
+			// A canceled worker may win the select against ctx.Done().
+			// Keep the timeout diagnosis deterministic in either case.
+			if ctx.Err() != nil {
+				return fail(fmt.Errorf("expected lock state not established: %w", ctx.Err()))
+			}
+			return fail(fmt.Errorf("worker %d returned before all %d waited on the held row: %v", i, n, errs[i]))
+		case <-ctx.Done():
+			return fail(fmt.Errorf("expected lock state not established: %w", ctx.Err()))
+		case <-tick.C:
 		}
-		ok, err := ready()
+		ok, err := ready(ctx)
 		if err != nil {
-			_ = holder.Rollback()
-			wait()
-			return errs, fmt.Errorf("check whether the workers wait on the held row: %w", err)
+			return fail(fmt.Errorf("check whether the workers wait on the held row: %w", err))
+		}
+		if ctx.Err() != nil {
+			return fail(fmt.Errorf("expected lock state not established: %w", ctx.Err()))
 		}
 		if ok {
 			break
 		}
 	}
 	if err := holder.Commit(); err != nil {
-		wait()
-		return errs, fmt.Errorf("commit the held row: %w", err)
+		return fail(fmt.Errorf("commit the held row: %w", err))
 	}
 	wait()
 	return errs, nil
