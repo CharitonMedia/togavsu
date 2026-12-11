@@ -1480,6 +1480,29 @@ type containerLogReader interface {
 // output: from Docker, or, once Docker no longer has the container, from the log
 // the supervisor saved. It reads nothing while the container may still be running,
 // because a running one-shot can still add to its report.
+// errReportUnreadable means Docker shows the one-shot stopped but couldn't hand
+// over its log.
+var errReportUnreadable = errors.New("read migrate report")
+
+// unreadableReportTries is how many recoveries in a row may find a stopped
+// one-shot's log unreadable before its report counts as unknown. Until then the
+// container stays for the next try, since the read may work then.
+const unreadableReportTries = 3
+
+// readOrGiveUp turns the last of unreadableReportTries failed reads of a stopped
+// one-shot's log into an empty report, which counts as an unknown outcome. Any
+// earlier failed read adds to the count and is returned, keeping the container.
+func readOrGiveUp(logs string, err error, failures *int) (string, error) {
+	if !errors.Is(err, errReportUnreadable) {
+		return logs, err
+	}
+	*failures++
+	if *failures < unreadableReportTries {
+		return "", err
+	}
+	return "", nil
+}
+
 func (u *Updater) stoppedOneShotLog(id string) (string, error) {
 	stop, cancel := context.WithTimeout(context.Background(), updateCleanupTimeout)
 	serr := u.Runtime.Stop(stop, id)
@@ -1508,7 +1531,7 @@ func (u *Updater) stoppedOneShotLog(id string) (string, error) {
 		case err == nil:
 			logs, gone = live, false
 		case !errors.Is(err, ErrNotFound):
-			return "", fmt.Errorf("read migrate report: %w", err)
+			return "", fmt.Errorf("%w: %v", errReportUnreadable, err)
 		}
 	}
 	if gone {
@@ -1523,9 +1546,12 @@ func (u *Updater) stoppedOneShotLog(id string) (string, error) {
 // writes what it found to the journal, before that container is removed. The
 // container is stopped first so its log is final. Only a container Docker no longer
 // has is read from the log saved when it was removed. A failed read or journal
-// write returns an error, and the caller keeps the container for the next try.
+// write returns an error, and the caller keeps the container for the next try. A
+// stopped container whose log still can't be read after unreadableReportTries
+// recoveries counts as an unknown outcome, so the pre-update backup is restored.
 func (u *Updater) journalMigrateReport(ctx context.Context, item *updateIntent, id string, told bool) error {
-	logs, err := u.stoppedOneShotLog(id)
+	raw, rerr := u.stoppedOneShotLog(id)
+	logs, err := readOrGiveUp(raw, rerr, &item.ReportReadFailures)
 	if err != nil {
 		return err
 	}
@@ -1552,7 +1578,8 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 		// finishPendingRollback restores the pre-update backup unless the report shows
 		// the undo committed.
 		if !item.RevertSettled && !item.RevertUndone {
-			logs, err := u.stoppedOneShotLog(item.RevertName)
+			raw, rerr := u.stoppedOneShotLog(item.RevertName)
+			logs, err := readOrGiveUp(raw, rerr, &item.RevertReadFailures)
 			if err != nil {
 				item.Status = "running"
 				_ = u.Journal.Put(item)

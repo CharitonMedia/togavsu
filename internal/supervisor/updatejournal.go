@@ -58,19 +58,25 @@ type updateIntent struct {
 	UnknownNoticeSent bool `json:"unknown_notice_sent,omitempty"`
 	// ReportRead means Recover read core migrate's report from its one-shot
 	// container and journaled what it found, before removing that container.
-	ReportRead      bool      `json:"report_read,omitempty"`
-	RollbackApplied []int     `json:"rollback_applied,omitempty"`
-	RollbackReason  string    `json:"rollback_reason,omitempty"`
-	RollbackImage   string    `json:"rollback_image,omitempty"`
-	CurrentID       string    `json:"current_id,omitempty"`
-	CurrentName     string    `json:"current_name,omitempty"`
-	NextName        string    `json:"next_name,omitempty"`
-	NextID          string    `json:"next_id,omitempty"`
-	SwitchTo        string    `json:"switch_to,omitempty"`
-	Cleanup         string    `json:"cleanup,omitempty"`
-	BackupID        string    `json:"backup_id,omitempty"`
-	Started         time.Time `json:"started"`
-	Finished        time.Time `json:"finished,omitempty"`
+	ReportRead bool `json:"report_read,omitempty"`
+	// ReportReadFailures and RevertReadFailures count the recoveries in a row that
+	// found a stopped core migrate or migrate-down one-shot whose log Docker
+	// couldn't read. After unreadableReportTries of them the report counts as
+	// unknown, so a log that can't be read doesn't stop the supervisor forever.
+	ReportReadFailures int       `json:"report_read_failures,omitempty"`
+	RevertReadFailures int       `json:"revert_read_failures,omitempty"`
+	RollbackApplied    []int     `json:"rollback_applied,omitempty"`
+	RollbackReason     string    `json:"rollback_reason,omitempty"`
+	RollbackImage      string    `json:"rollback_image,omitempty"`
+	CurrentID          string    `json:"current_id,omitempty"`
+	CurrentName        string    `json:"current_name,omitempty"`
+	NextName           string    `json:"next_name,omitempty"`
+	NextID             string    `json:"next_id,omitempty"`
+	SwitchTo           string    `json:"switch_to,omitempty"`
+	Cleanup            string    `json:"cleanup,omitempty"`
+	BackupID           string    `json:"backup_id,omitempty"`
+	Started            time.Time `json:"started"`
+	Finished           time.Time `json:"finished,omitempty"`
 }
 
 func (r updateIntent) terminal() bool {

@@ -247,3 +247,57 @@ func TestJournalFindsTheUpdateRestore(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// A stopped one-shot whose log Docker can't read keeps its container for the next
+// start, so a read that works later is the one used. After unreadableReportTries
+// starts in a row the report counts as unknown: the new core never started, so the
+// pre-update backup is restored and the supervisor starts again instead of failing
+// every time.
+func TestUnreadableReportOfAStoppedOneShotCountsAsUnknown(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		put  func(*testing.T, *Updater)
+		id   string
+		log  string
+	}{
+		{"core migrate", putStarting, "mig1", completeReport},
+		{"core migrate-down", func(t *testing.T, up *Updater) {
+			heldUndo(t, up, func(r *updateIntent) { r.RevertName = revertName })
+		}, revertName, "2026-01-02T02:31:00Z reverted=3001,3000\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var order []string
+			up, rt := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order})
+			rt.removed = map[string]bool{}
+			rt.liveLogs = map[string]string{tc.id: tc.log}
+			rt.failLiveLog = 1 << 30
+			up.Restore = func(context.Context, string) error {
+				order = append(order, "restore")
+				return nil
+			}
+			tc.put(t, up)
+			for try := 1; try < unreadableReportTries; try++ {
+				if err := up.Recover(context.Background()); err == nil {
+					t.Fatalf("start %d recovered without the report; order %v", try, order)
+				}
+				if stepIndex(order, "remove:"+tc.id) >= 0 || stepIndex(order, "revert:") >= 0 || containsStep(order, "restore") || len(mailed(t, up)) != 0 {
+					t.Fatalf("start %d: order %v, notes %q", try, order, mailed(t, up))
+				}
+			}
+			order = nil
+			if err := up.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if stepIndex(order, "remove:"+tc.id) < 0 || stepIndex(order, "revert:") >= 0 || !containsStep(order, "restore") {
+				t.Fatalf("order %v", order)
+			}
+			got, _, _ := up.Journal.Latest("op1")
+			if got.RollbackPending || !got.terminal() {
+				t.Fatalf("journal %+v", got)
+			}
+			if notes := mailed(t, up); len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: pre-update backup restored") {
+				t.Fatalf("notes %q", notes)
+			}
+		})
+	}
+}
