@@ -1397,11 +1397,16 @@ func OnAutopayApplyFitForTest(f func(invoice domain.ID)) {
 // applyAutopay moves the deposit from trust to the invoice it was scheduled for, as a
 // system trust-to-invoice application audited with the autopay id. The amount is decided
 // in the applying transaction, from the deposit and the invoice as it reads them: the
-// smaller of the deposit and the balance due. A payment or credit that commits after the
-// read above leaves a smaller application, and an invoice paid in full by then gets none:
-// apply_pending is cleared as finished and the deposit stays in trust. The transaction
-// holds the invoice's row lock from its read to its commit, so a payment or credit on
-// another core waits for it and then reads the balance it left.
+// smaller of what remains of the deposit (depositLeft) and the balance due. A payment or
+// credit that commits after the read above leaves a smaller application, and an invoice
+// paid in full by then gets none: apply_pending is cleared as finished and the deposit
+// stays in trust. A refund or reversal of the deposit that commits before the application
+// leaves a smaller one too, and a deposit with nothing left gets none, so the application
+// never draws on the client's other trust money. The transaction holds the invoice's row
+// lock from its read to its commit, so a payment or credit on another core waits for it
+// and then reads the balance it left, and trust's write lock from the deposit's read to
+// its commit, so a refund or reversal on another core either commits before that read or
+// waits for the application.
 func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, pay Payment, trustID domain.ID) error {
 	inv, err := s.invoice(ctx, c.InvoiceID)
 	if err != nil {
@@ -1413,18 +1418,22 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 	if f := autopayApplyRead.Load(); f != nil {
 		(*f)(inv.ID)
 	}
+	// spent is set when the deposit had nothing left to apply.
+	spent := false
 	fit := func(t *txn, now Invoice) (domain.Cents, error) {
+		spent = false
 		if !now.Open() {
 			return 0, nil
 		}
-		dep, err := s.payment(t.ctx, pay.ID)
+		left, err := s.depositLeft(t, pay.ID)
 		if err != nil {
 			return 0, err
 		}
+		spent = !positive(int64(left))
 		if f := autopayApplyFit.Load(); f != nil {
 			(*f)(now.ID)
 		}
-		return min(dep.AmountCents, now.BalanceDueCents), nil
+		return min(left, now.BalanceDueCents), nil
 	}
 	_, _, err = s.applyTrust(ctx, domain.SystemPrincipal(), inv.ID, ap.ContactID, trustID, pay.AmountCents,
 		"Applied to invoice "+inv.Number+" by autopay "+string(ap.ID), fit, func(t *txn, applied Payment) error {
@@ -1436,9 +1445,12 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 				// Another read applied it first.
 				return errAlreadyApplied
 			}
-			if applied.ID.IsZero() {
+			switch {
+			case applied.ID.IsZero() && spent:
+				t.audit(AutopayChargeRecord, c.ID, "apply_pending", "true", "false", "Autopay "+string(ap.ID)+" applied nothing to invoice "+inv.Number+": its trust deposit was refunded or reversed first, so none of it was left to apply")
+			case applied.ID.IsZero():
 				t.audit(AutopayChargeRecord, c.ID, "apply_pending", "true", "false", "Autopay "+string(ap.ID)+" applied nothing: invoice "+inv.Number+" had no balance due, so its deposit stays in trust")
-			} else {
+			default:
 				t.audit(AutopayChargeRecord, c.ID, "applied_payment_id", "", string(applied.ID), "Autopay "+string(ap.ID)+" applied its trust deposit to invoice "+inv.Number)
 			}
 			return s.clearApplyPending(ctx, t, c.ID)
@@ -1447,6 +1459,42 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 		return nil
 	}
 	return err
+}
+
+// depositLeft is what remains in trust of the autopay deposit payment id, read in t after
+// trust's write lock, the lock every trust refund and reversal takes before it posts: a
+// refund or reversal either committed before this read and is counted, or waits for t.
+// A deposit that is reversed (in billing, or its entry on the trust page), is no longer a
+// completed trust deposit, or is refunded in full has none left. Otherwise it is the
+// deposit's amount less its completed refunds and its refunds still pending, so a pending
+// refund is never applied away before it completes.
+func (s *Service) depositLeft(t *txn, id domain.ID) (domain.Cents, error) {
+	if err := s.d.Trust.Lock(t.ctx); err != nil {
+		return noCents, err
+	}
+	dep, err := s.payment(t.ctx, id)
+	if err != nil {
+		return noCents, err
+	}
+	if dep.Status != PayCompleted || dep.Destination != DestTrust || dep.TrustEntryID.IsZero() {
+		return noCents, nil
+	}
+	reversal, err := s.d.Trust.Reversal(t.ctx, dep.MatterID, dep.TrustEntryID)
+	if err != nil {
+		return noCents, err
+	}
+	if !reversal.IsZero() {
+		return noCents, nil
+	}
+	pending, err := s.refundedPending(t.ctx, dep.ID)
+	if err != nil {
+		return noCents, err
+	}
+	left := dep.AmountCents - dep.RefundedCents - pending
+	if !positive(int64(left)) {
+		return noCents, nil
+	}
+	return left, nil
 }
 
 // recordChargeFailed marks a scheduled charge failed, once, with reason for staff. The

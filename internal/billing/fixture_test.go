@@ -153,6 +153,9 @@ func (f *fakeTrust) Reverse(ctx context.Context, p domain.Principal, entry domai
 	return TrustPosted{EntryID: id, Pending: true}, nil
 }
 
+// Lock locks nothing: package tests run billing's writes one at a time.
+func (f *fakeTrust) Lock(ctx context.Context) error { return nil }
+
 func (f *fakeTrust) Reversal(ctx context.Context, matter, entry domain.ID) (domain.ID, error) {
 	for _, e := range f.entries(ctx) {
 		if e.Reverses == entry && e.Matter == matter {
