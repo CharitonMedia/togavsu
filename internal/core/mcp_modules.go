@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -235,8 +236,43 @@ type openapiParam struct {
 
 // openapiComponents is the part of a module's document that $refs point into.
 type openapiComponents struct {
-	Schemas    map[string]any          `json:"schemas"`
-	Parameters map[string]openapiParam `json:"parameters"`
+	Schemas       map[string]any             `json:"schemas"`
+	Parameters    map[string]openapiParam    `json:"parameters"`
+	RequestBodies map[string]openapiBodySpec `json:"requestBodies"`
+}
+
+// openapiBodySpec is an operation's requestBody, or a "#/components/requestBodies"
+// reference to one.
+type openapiBodySpec struct {
+	Ref      string `json:"$ref"`
+	Required bool   `json:"required"`
+	Content  map[string]struct {
+		Schema map[string]any `json:"schema"`
+	} `json:"content"`
+}
+
+// resolveBody follows one "#/components/requestBodies/{name}" reference.
+func (c openapiComponents) resolveBody(b *openapiBodySpec) (*openapiBodySpec, bool) {
+	if b == nil || b.Ref == "" {
+		return b, true
+	}
+	name, ok := strings.CutPrefix(b.Ref, "#/components/requestBodies/")
+	if !ok {
+		return nil, false
+	}
+	got, ok := c.RequestBodies[name]
+	if !ok || got.Ref != "" {
+		return nil, false
+	}
+	return &got, true
+}
+
+// walkedDef is one shared schema rewritten for an inputSchema, with the names of the
+// shared schemas it points at. One module's tools share each walkedDef, so a schema
+// many operations use is copied once, not once per operation.
+type walkedDef struct {
+	schema any
+	refs   []string
 }
 
 // resolveParam follows one "#/components/parameters/{name}" reference.
@@ -255,58 +291,61 @@ func (c openapiComponents) resolveParam(p openapiParam) (openapiParam, bool) {
 const componentSchemaRef = "#/components/schemas/"
 
 // toolSchema copies a schema for an MCP inputSchema. References to the module's
-// shared schemas point at "#/$defs/{name}" instead, and every schema they reach is
-// copied into defs, which the caller puts at the root of the inputSchema, so a client
-// sees the whole shape without the module's document.
-func (c openapiComponents) toolSchema(schema, defs map[string]any) map[string]any {
+// shared schemas point at "#/$defs/{name}" instead, and every schema they reach goes
+// into defs, which the caller puts at the root of the inputSchema, so a client sees
+// the whole shape without the module's document. cache holds each shared schema
+// already rewritten for this module; the copies in defs are cache's, shared by the
+// module's tools, so nothing changes them once they are made.
+func (c openapiComponents) toolSchema(schema, defs map[string]any, cache map[string]*walkedDef) map[string]any {
 	if schema == nil {
 		return nil
 	}
-	var walk func(v any) any
-	walk = func(v any) any {
+	var walk func(v any, refs *[]string) any
+	walk = func(v any, refs *[]string) any {
 		switch x := v.(type) {
 		case map[string]any:
 			out := make(map[string]any, len(x))
 			for k, val := range x {
 				if ref, ok := val.(string); k == "$ref" && ok {
 					if name, found := strings.CutPrefix(ref, componentSchemaRef); found {
-						if _, have := defs[name]; !have {
-							defs[name] = nil // copied below
-						}
+						*refs = append(*refs, name)
 						out[k] = "#/$defs/" + name
 						continue
 					}
 				}
-				out[k] = walk(val)
+				out[k] = walk(val, refs)
 			}
 			return out
 		case []any:
 			out := make([]any, len(x))
 			for i, val := range x {
-				out[i] = walk(val)
+				out[i] = walk(val, refs)
 			}
 			return out
 		default:
 			return v
 		}
 	}
-	root, _ := walk(schema).(map[string]any)
-	for {
-		name, waiting := "", false
-		for n, d := range defs {
-			if d == nil {
-				name, waiting = n, true
-				break
+	var queue []string
+	root, _ := walk(schema, &queue).(map[string]any)
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		if _, have := defs[name]; have {
+			continue
+		}
+		d, ok := cache[name]
+		if !ok {
+			def, found := c.Schemas[name]
+			if !found || def == nil {
+				def = map[string]any{}
 			}
+			d = &walkedDef{}
+			d.schema = walk(def, &d.refs)
+			cache[name] = d
 		}
-		if !waiting {
-			break
-		}
-		def, ok := c.Schemas[name]
-		if !ok || def == nil {
-			def = map[string]any{}
-		}
-		defs[name] = walk(def)
+		defs[name] = d.schema
+		queue = append(queue, d.refs...)
 	}
 	return root
 }
@@ -329,6 +368,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 	}
 	var out []moduleTool
 	seen := map[string]bool{}
+	cache := map[string]*walkedDef{}
 	for path, item := range doc.Paths {
 		if !strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/openapi.json") {
 			continue
@@ -349,12 +389,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				Description string                 `json:"description"`
 				Security    *[]map[string][]string `json:"security"`
 				Parameters  []openapiParam         `json:"parameters"`
-				RequestBody *struct {
-					Required bool `json:"required"`
-					Content  map[string]struct {
-						Schema map[string]any `json:"schema"`
-					} `json:"content"`
-				} `json:"requestBody"`
+				RequestBody *openapiBodySpec       `json:"requestBody"`
 			}
 			if json.Unmarshal(rawOp, &op) != nil || op.OperationID == "" {
 				continue
@@ -371,12 +406,16 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				t.Summary = op.Description
 			}
 			defs := map[string]any{}
-			if op.RequestBody != nil {
-				t.BodyRequired = op.RequestBody.Required
-				if c, has := op.RequestBody.Content["application/json"]; has {
-					t.Body, t.BodySchema = "json", doc.Components.toolSchema(c.Schema, defs)
-				} else if c, has := op.RequestBody.Content["application/x-www-form-urlencoded"]; has {
-					t.Body, t.BodySchema = "form", doc.Components.toolSchema(c.Schema, defs)
+			reqBody, found := doc.Components.resolveBody(op.RequestBody)
+			if !found {
+				continue // a body this core can't read; listing it without one would mislead
+			}
+			if reqBody != nil {
+				t.BodyRequired = reqBody.Required
+				if c, has := reqBody.Content["application/json"]; has {
+					t.Body, t.BodySchema = "json", doc.Components.toolSchema(c.Schema, defs, cache)
+				} else if c, has := reqBody.Content["application/x-www-form-urlencoded"]; has {
+					t.Body, t.BodySchema = "form", doc.Components.toolSchema(c.Schema, defs, cache)
 				} else {
 					continue // a file upload form; the module's JSON routes cover the rest
 				}
@@ -403,7 +442,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				case p.In == "query":
 					// The copy is this tool's own, so the description goes on it here,
 					// before the tool is cached and shared by every list.
-					schema := doc.Components.toolSchema(p.Schema, defs)
+					schema := doc.Components.toolSchema(p.Schema, defs, cache)
 					if schema == nil {
 						schema = map[string]any{"type": "string"}
 					}
@@ -433,6 +472,20 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	// Each tool's listing carries the shared schemas it uses, so a document that
+	// reuses a big schema in many operations lists far more than it is. A module whose
+	// listing would pass the same limit as its document lists no tools.
+	listed := 0
+	for _, t := range out {
+		b, err := json.Marshal(t.listEntry())
+		if err != nil {
+			return nil, true
+		}
+		listed += len(b)
+		if listed > moduleToolLimit {
+			return nil, true
+		}
+	}
 	return out, true
 }
 
@@ -464,71 +517,76 @@ func containsString(list []string, s string) bool {
 func (a *App) listModuleTools(ctx context.Context) []map[string]any {
 	var out []map[string]any
 	for _, t := range a.moduleTools(ctx) {
-		pathProps := map[string]any{}
-		for _, p := range t.PathParams {
-			pathProps[p] = map[string]any{"type": "string"}
-		}
-		pathRequired := t.PathParams
-		if pathRequired == nil {
-			pathRequired = []string{}
-		}
-		properties := map[string]any{
-			"path": map[string]any{"type": "object", "properties": pathProps, "required": pathRequired, "additionalProperties": false},
-			"matter_id": map[string]any{"type": "string",
-				"description": "The matter this call is about, when the module's screen is opened from a matter. You must be able to see the matter."},
-		}
-		var required []string
-		if len(t.PathParams) > 0 {
-			required = append(required, "path")
-		}
-		queryProps := map[string]any{}
-		var queryRequired []string
-		// The cached schemas are shared by every list running at once, so they are
-		// only read here, never changed.
-		for _, q := range t.Query {
-			queryProps[q.Name] = q.Schema
-			if q.Required {
-				queryRequired = append(queryRequired, q.Name)
-			}
-		}
-		query := map[string]any{"type": "object", "properties": queryProps}
-		if len(queryRequired) > 0 {
-			query["required"] = queryRequired
-			required = append(required, "query")
-		}
-		properties["query"] = query
-		if t.Body != "" {
-			body := t.BodySchema
-			if body == nil {
-				body = map[string]any{"type": "object"}
-			}
-			properties["body"] = body
-			if t.BodyRequired {
-				required = append(required, "body")
-			}
-		}
-		if t.Idempotent {
-			properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars,
-				"description": "Send the same key when you repeat this call, so the module does the work only once."}
-		}
-		description := t.ModuleName + ": " + t.Summary
-		if t.Summary == "" {
-			description = t.ModuleName + ": " + t.Method + " /m/" + t.Module + t.Path
-		}
-		schema := map[string]any{"type": "object", "properties": properties}
-		if t.Defs != nil {
-			schema["$defs"] = t.Defs
-		}
-		if len(required) > 0 {
-			schema["required"] = required
-		}
-		out = append(out, map[string]any{
-			"name":        t.Name,
-			"description": description,
-			"inputSchema": schema,
-		})
+		out = append(out, t.listEntry())
 	}
 	return out
+}
+
+// listEntry is the tool as tools/list shows it.
+func (t moduleTool) listEntry() map[string]any {
+	pathProps := map[string]any{}
+	for _, p := range t.PathParams {
+		pathProps[p] = map[string]any{"type": "string"}
+	}
+	pathRequired := t.PathParams
+	if pathRequired == nil {
+		pathRequired = []string{}
+	}
+	properties := map[string]any{
+		"path": map[string]any{"type": "object", "properties": pathProps, "required": pathRequired, "additionalProperties": false},
+		"matter_id": map[string]any{"type": "string",
+			"description": "The matter this call is about, when the module's screen is opened from a matter. You must be able to see the matter."},
+	}
+	var required []string
+	if len(t.PathParams) > 0 {
+		required = append(required, "path")
+	}
+	queryProps := map[string]any{}
+	var queryRequired []string
+	// The cached schemas are shared by every list running at once, so they are
+	// only read here, never changed.
+	for _, q := range t.Query {
+		queryProps[q.Name] = q.Schema
+		if q.Required {
+			queryRequired = append(queryRequired, q.Name)
+		}
+	}
+	query := map[string]any{"type": "object", "properties": queryProps}
+	if len(queryRequired) > 0 {
+		query["required"] = queryRequired
+		required = append(required, "query")
+	}
+	properties["query"] = query
+	if t.Body != "" {
+		body := t.BodySchema
+		if body == nil {
+			body = map[string]any{"type": "object"}
+		}
+		properties["body"] = body
+		if t.BodyRequired {
+			required = append(required, "body")
+		}
+	}
+	if t.Idempotent {
+		properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars,
+			"description": "Send the same key when you repeat this call, so the module does the work only once."}
+	}
+	description := t.ModuleName + ": " + t.Summary
+	if t.Summary == "" {
+		description = t.ModuleName + ": " + t.Method + " /m/" + t.Module + t.Path
+	}
+	schema := map[string]any{"type": "object", "properties": properties}
+	if t.Defs != nil {
+		schema["$defs"] = t.Defs
+	}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return map[string]any{
+		"name":        t.Name,
+		"description": description,
+		"inputSchema": schema,
+	}
 }
 
 // findModuleTool finds a module tool by name, reading only that module's document.
@@ -571,7 +629,7 @@ func safePathArg(v string) bool {
 // under /m/{module} with that token.
 func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq, t moduleTool, rawArgs json.RawMessage) {
 	var args moduleArgs
-	if len(rawArgs) > 0 && json.Unmarshal(rawArgs, &args) != nil {
+	if len(rawArgs) > 0 && decodeNumbers(rawArgs, &args) != nil {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
 		return
 	}
@@ -619,7 +677,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 			body, ctype = args.Body, "application/json"
 		case "form":
 			var fields map[string]any
-			if json.Unmarshal(args.Body, &fields) != nil {
+			if decodeNumbers(args.Body, &fields) != nil {
 				rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "body must be an object of form fields"})
 				return
 			}
@@ -716,8 +774,15 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		return
 	}
 	if rec.over {
-		rpcReply(w, req.ID, toolResult(http.StatusRequestEntityTooLarge, "application/json",
-			[]byte(`{"code":"response_too_large","status":413,"message":"The module's answer is over 16 MiB, more than /mcp returns in one call."}`)), nil)
+		msg := `{"code":"response_too_large","status":413,"message":"The module's answer is over 16 MiB, more than /mcp returns in one call."}`
+		if t.Method != http.MethodGet {
+			// The module took the call and started answering, so the work may be done.
+			msg = `{"code":"response_too_large","status":413,"outcome":"unknown","message":"The module's answer is over 16 MiB, more than /mcp returns in one call. The module took the call, so it may have done its work. Check before you call it again."}`
+			if idemKey != "" {
+				msg = `{"code":"response_too_large","status":413,"outcome":"unknown","message":"The module's answer is over 16 MiB, more than /mcp returns in one call. The module took the call, so it may have done its work. This operation takes an idempotency key, so calling again with the same key should not do the work twice."}`
+			}
+		}
+		rpcReply(w, req.ID, toolResult(http.StatusRequestEntityTooLarge, "application/json", []byte(msg)), nil)
 		return
 	}
 	rpcReply(w, req.ID, toolResult(rec.Code, rec.Header().Get("Content-Type"), rec.Body.Bytes()), nil)
@@ -800,6 +865,21 @@ func addQuery(q url.Values, p toolParam, v any) {
 	}
 }
 
+// decodeNumbers reads JSON into v keeping each number as written (json.Number), so
+// an id or amount too big for a float64 reaches the module, and comes back from it,
+// digit for digit.
+func decodeNumbers(raw []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return errors.New("mcp: more than one JSON value")
+	}
+	return nil
+}
+
 func argString(v any) string {
 	if s, ok := v.(string); ok {
 		return s
@@ -827,7 +907,7 @@ func toolResult(code int, contentType string, body []byte) map[string]any {
 		"isError": isErr,
 	}
 	var structured any
-	if json.Unmarshal(body, &structured) == nil {
+	if decodeNumbers(body, &structured) == nil {
 		if obj, ok := structured.(map[string]any); ok {
 			result["structuredContent"] = obj
 		} else {

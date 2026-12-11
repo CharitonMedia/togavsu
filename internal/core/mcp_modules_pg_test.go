@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -67,7 +68,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var calls []seen
-	var stall, stallBody, stallCall, stallCallBody, dropCall atomic.Bool
+	var stall, stallBody, stallCall, stallCallBody, dropCall, hugeCall atomic.Bool
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +92,13 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, moduleToolsSpec)
+			return
+		}
+		if hugeCall.Load() {
+			// The module took the request and answers with more than /mcp returns.
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"text":"`+strings.Repeat("x", moduleToolLimit)+`"}`)
 			return
 		}
 		if dropCall.Load() {
@@ -141,7 +149,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		calls = append(calls, seen{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Content-Type"), string(body), viewer, r.Header.Get("Idempotency-Key"), who["matter_id"]})
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"viewer": viewer, "path": r.URL.Path})
+		_ = json.NewEncoder(w).Encode(map[string]any{"viewer": viewer, "path": r.URL.Path, "big": json.Number("12345678901234567890")})
 	}))
 	x.installSample()
 	last := func() seen {
@@ -259,6 +267,15 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if c := last(); c.query != "filter%5Bcolor%5D=red&filter%5Bsize%5D=2&ids=a%2Cb&tag=court&tag=billing" {
 		t.Fatalf("listNotes arrays reached the module as %q", c.query)
 	}
+	// A number too big for a float64 reaches the module, and comes back, digit for digit.
+	r := x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+		"params": map[string]any{"name": "matter-clock__listNotes", "arguments": json.RawMessage(`{"query":{"limit":9007199254740993,"filter":{"id":9007199254740995}}}`)}})
+	if c := last(); c.query != "filter=id%2C9007199254740995&limit=9007199254740993" && c.query != "filter%5Bid%5D=9007199254740995&limit=9007199254740993" {
+		t.Fatalf("big numbers reached the module as %q", c.query)
+	}
+	if !strings.Contains(r.body, `"big":12345678901234567890`) {
+		t.Fatalf("a big number in the module's answer changed: %s", r.body)
+	}
 	// Many lists at once share the cached schemas without changing them.
 	var lists sync.WaitGroup
 	for range 8 {
@@ -339,6 +356,17 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", nil)); isErr {
 		t.Fatalf("listNotes after the limit: %v", out)
 	}
+	// A write whose answer is too big may still have done its work; a read's may not.
+	hugeCall.Store(true)
+	isErr, out = moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "huge"}}))
+	if !isErr || out["code"] != "response_too_large" || out["outcome"] != "unknown" {
+		t.Fatalf("a write with an oversized answer: %v %v", isErr, out)
+	}
+	isErr, out = moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", nil))
+	hugeCall.Store(false)
+	if !isErr || out["code"] != "response_too_large" || out["outcome"] != nil {
+		t.Fatalf("a read with an oversized answer: %v %v", isErr, out)
+	}
 	// A path argument that would change the route stops before the module.
 	before := count()
 	for _, bad := range []string{"a/b", "a%2Fb", "..", `a\b`} {
@@ -349,10 +377,12 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if c := last(); count() != before+1 || c.path != "/api/notes/a%2Fb/pin" {
 		t.Fatalf("path arguments reached the module as %+v (%d calls)", c, count()-before)
 	}
-	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__pinNote", map[string]any{"path": map[string]any{"id": "n 1"}, "body": map[string]any{"pinned": true}})); isErr {
+	pin := x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+		"params": map[string]any{"name": "matter-clock__pinNote", "arguments": json.RawMessage(`{"path":{"id":"n 1"},"body":{"pinned":true,"rank":9007199254740993}}`)}})
+	if isErr, out := moduleToolOut(t, pin); isErr {
 		t.Fatalf("pinNote: %v", out)
 	}
-	if c := last(); c.path != "/api/notes/n 1/pin" || c.ctype != "application/x-www-form-urlencoded" || c.body != "pinned=true" {
+	if c := last(); c.path != "/api/notes/n 1/pin" || c.ctype != "application/x-www-form-urlencoded" || c.body != "pinned=true&rank=9007199254740993" {
 		t.Fatalf("pinNote reached the module as %+v", c)
 	}
 
@@ -466,6 +496,50 @@ func TestParseModuleToolsTellsBrokenFromEmpty(t *testing.T) {
 	}
 	if tools, ok := parseModuleTools("m", "M", []byte(`{"openapi":"3.1.0","paths":{}}`)); !ok || len(tools) != 0 {
 		t.Fatalf("an empty document: %v %v", tools, ok)
+	}
+}
+
+// A request body may be a reference into components.requestBodies; a module's shared
+// schemas are copied once for all its tools; and a module whose listing would pass
+// the document limit lists no tools.
+func TestParseModuleToolsReferencesAndLimits(t *testing.T) {
+	doc := `{"openapi":"3.1.0","security":[{"contextToken":[]}],
+	  "components":{"schemas":{"Note":{"type":"object","properties":{"tag":{"$ref":"#/components/schemas/Tag"}}},"Tag":{"type":"string"}},
+	    "requestBodies":{"NoteBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Note"}}}}}},
+	  "paths":{"/a":{"post":{"operationId":"addNote","requestBody":{"$ref":"#/components/requestBodies/NoteBody"}}},
+	    "/b":{"post":{"operationId":"editNote","requestBody":{"$ref":"#/components/requestBodies/NoteBody"}}},
+	    "/c":{"post":{"operationId":"missingBody","requestBody":{"$ref":"#/components/requestBodies/Nope"}}}}}`
+	tools, ok := parseModuleTools("m", "M", []byte(doc))
+	if !ok || len(tools) != 2 {
+		t.Fatalf("tools: %+v %v", tools, ok)
+	}
+	add, edit := tools[0], tools[1]
+	if add.Name != "m__addNote" || add.Body != "json" || !add.BodyRequired || add.BodySchema["$ref"] != "#/$defs/Note" {
+		t.Fatalf("referenced body: %+v", add)
+	}
+	if add.Defs["Note"] == nil || add.Defs["Tag"] == nil {
+		t.Fatalf("referenced body's shared schemas: %v", add.Defs)
+	}
+	a, _ := add.Defs["Note"].(map[string]any)
+	b, _ := edit.Defs["Note"].(map[string]any)
+	a["probe"] = true
+	if b["probe"] != true {
+		t.Fatal("each tool keeps its own copy of a shared schema")
+	}
+	delete(a, "probe")
+
+	// One big schema used by many operations: small as a document, too big as a list.
+	var paths []string
+	for i := 0; i < 200; i++ {
+		paths = append(paths, `"/p`+strconv.Itoa(i)+`":{"post":{"operationId":"op`+strconv.Itoa(i)+`","requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Big"}}}}}}`)
+	}
+	big := `{"openapi":"3.1.0","security":[{"contextToken":[]}],"components":{"schemas":{"Big":{"type":"string","description":"` +
+		strings.Repeat("y", 100<<10) + `"}}},"paths":{` + strings.Join(paths, ",") + `}}`
+	if len(big) > moduleToolLimit {
+		t.Fatal("the test document is over the limit itself")
+	}
+	if tools, ok := parseModuleTools("m", "M", []byte(big)); !ok || tools != nil {
+		t.Fatalf("an oversized listing: %d tools, ok %v", len(tools), ok)
 	}
 }
 
