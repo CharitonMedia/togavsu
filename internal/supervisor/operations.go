@@ -660,7 +660,7 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 			o.PutJob(done)
 		}
 	}()
-	defer o.dropModuleData(rec.ID)
+	defer func() { done = o.settleModuleData(rec.ID, done) }()
 	opCtx, cancel := context.WithTimeout(context.Background(), o.restoreTimeout())
 	defer cancel()
 	rec.Status = "running"

@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // dataRuntime is the restore test runtime plus module data volumes held in memory.
@@ -566,5 +568,70 @@ func TestBackupWithoutModulesSkipsTheDumpSnapshot(t *testing.T) {
 	store.ModuleData = &dataRuntime{vols: map[string][]byte{}}
 	if _, err := store.Create(context.Background(), reasonManual); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// openRestoreWithModuleSpool sets up a restore left open after the swap step, with
+// the docs module held and its backup copy spooled.
+func openRestoreWithModuleSpool(t *testing.T, committed bool) (*Operations, *dataRuntime, RestoreRecord, []byte, *[]string) {
+	t.Helper()
+	ops, rt, _, order := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "before the restore"})}, true)
+	backup := dataTar(t, map[string]string{"togavsu-data/a": "from the backup"})
+	src := filepath.Join(t.TempDir(), "docs.tar")
+	if err := os.WriteFile(src, backup, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := RestoreRecord{ID: "restore-open", BackupID: "backup", Status: "running", Started: time.Now().UTC()}
+	rec, err := ops.persist(rec, phaseSwapIntended, func(cur *journalRecord) {
+		cur.Database = &databaseIntent{Configured: "origdb", Fresh: "freshdb", Replaced: "origdb_replaced_abcd", SwapIntended: true, SwapCommitted: committed}
+		cur.ModuleData = filesPending
+		cur.ModuleDataSafety = "safety-backup"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.keepModuleData(context.Background(), rec.ID, []RestoredModuleData{{Module: "docs", Path: src}}, "safety-backup"); err != nil {
+		t.Fatal(err)
+	}
+	rec.Recovery = "catalog_unobserved"
+	return ops, rt, rec, backup, order
+}
+
+// A restore left open after the journal recorded the swap's commit writes the
+// module volumes: the restored database is live.
+func TestOpenRestoreAfterACommittedSwapPutsModuleFilesBack(t *testing.T) {
+	ops, rt, rec, backup, order := openRestoreWithModuleSpool(t, true)
+	got := ops.settleModuleData(rec.ID, rec)
+	if !bytes.Equal(rt.vols["docs"], backup) {
+		t.Fatal("docs module files are not the backup's")
+	}
+	if s := strings.Join(*order, ","); !strings.Contains(s, "hold:docs,module-data:docs,release") {
+		t.Fatalf("order %s", s)
+	}
+	if strings.Join(got.ModuleData, "|") != "docs: put back from the backup" || got.Status != "running" {
+		t.Fatalf("record %+v", got)
+	}
+}
+
+// A restore left open before the swap was confirmed keeps the modules stopped, as
+// the core is, and the next start says why their files weren't put back.
+func TestOpenRestoreBeforeAConfirmedSwapKeepsModulesStopped(t *testing.T) {
+	ops, rt, rec, backup, order := openRestoreWithModuleSpool(t, false)
+	ops.settleModuleData(rec.ID, rec)
+	if bytes.Equal(rt.vols["docs"], backup) {
+		t.Fatal("module files written before the swap was confirmed")
+	}
+	if s := strings.Join(*order, ","); strings.Contains(s, "release") {
+		t.Fatalf("module started on its old files: %s", s)
+	}
+	if item, ok := ops.journalItem(rec.ID); !ok || item.ModuleData != moduleDataUnconfirmed {
+		t.Fatalf("journal %+v", item)
+	}
+	if hold, err := ops.FileHold(); err != nil || hold {
+		t.Fatalf("core held for module data that can't come back: %v %v", hold, err)
+	}
+	next := ops.importModuleData(rec)
+	if len(next.ModuleData) != 1 || !strings.Contains(next.ModuleData[0], "couldn't confirm the database swap") {
+		t.Fatalf("lines %q", next.ModuleData)
 	}
 }

@@ -32,6 +32,10 @@ const (
 // filesPending is journalRecord.Files while a spooled file export waits for the core.
 const filesPending = "pending"
 
+// moduleDataUnconfirmed is journalRecord.ModuleData when a restore was left open
+// before Togavsu could confirm the swap, so the spooled module data was not written.
+const moduleDataUnconfirmed = "unconfirmed"
+
 // journalRecord is the durable restore operation. It records intent and
 // observed runtime facts. It must not contain passphrases, tokens, or
 // database URLs.
@@ -51,7 +55,10 @@ type journalRecord struct {
 	// ModuleData is "pending" from the moment a restore spools module data volumes,
 	// before the swap, until they are written. A recovery that finds it pending with
 	// no spool reports that module files weren't put back; ModuleDataSafety is the
-	// backup that still holds the files that were there before.
+	// backup that still holds the files that were there before. It is
+	// "unconfirmed" when the restore was left open without knowing whether the swap
+	// took effect: the modules stay stopped until the supervisor next starts, and
+	// the record says why their files weren't put back.
 	ModuleData       string `json:"module_data,omitempty"`
 	ModuleDataSafety string `json:"module_data_safety,omitempty"`
 }

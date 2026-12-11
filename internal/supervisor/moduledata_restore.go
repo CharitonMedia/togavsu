@@ -110,6 +110,45 @@ func (o *Operations) dropModuleData(id string) {
 	}
 }
 
+// settleModuleData handles a spool that no step wrote once a restore returns.
+// A restore that ended without the swap taking effect starts the held modules on
+// their untouched files. A restore left open after the journal recorded the swap's
+// commit writes the volumes now, since the restored database is live. One left open
+// before the swap was confirmed keeps the modules stopped, as the core is, and
+// records why; the supervisor's next start runs them again.
+func (o *Operations) settleModuleData(id string, done RestoreRecord) RestoreRecord {
+	o.jobsMu.Lock()
+	_, ok := o.moduleSpool[id]
+	o.jobsMu.Unlock()
+	if !ok {
+		return done
+	}
+	if done.Status != "running" {
+		o.dropModuleData(id)
+		return done
+	}
+	if db := o.databaseOf(id); db != nil && db.SwapCommitted && !db.SwapRolledBack {
+		return o.importModuleData(done)
+	}
+	k, ok := o.takeModuleData(id)
+	if !ok {
+		return done
+	}
+	k.cleanup()
+	item, _ := o.journalItem(id)
+	phase := item.Phase
+	if phase == "" {
+		phase = phaseSwapIntended
+	}
+	saved, err := o.persist(done, phase, func(cur *journalRecord) { cur.ModuleData = moduleDataUnconfirmed })
+	if err != nil {
+		slog.Error("restore: module data state not saved", "restore", id, "err", err)
+		return done
+	}
+	slog.Warn("restore: module data not written; the swap is unconfirmed, modules stay stopped", "restore", id)
+	return saved
+}
+
 func clearModuleData(cur *journalRecord) {
 	cur.ModuleData = ""
 	cur.ModuleDataSafety = ""
@@ -127,10 +166,13 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	defer done()
 	md := o.moduleData()
 	if !ok {
-		if item.ModuleData != filesPending {
+		if item.ModuleData != filesPending && item.ModuleData != moduleDataUnconfirmed {
 			return rec
 		}
 		line := "Module files weren't put back because the supervisor restarted during the restore. Restore this backup again to bring them back."
+		if item.ModuleData == moduleDataUnconfirmed {
+			line = "Module files weren't put back because Togavsu couldn't confirm the database swap during the restore. Restore this backup again to bring them back."
+		}
 		rec.ModuleData = []string{line}
 		o.noteModuleData(rec, item.ModuleDataSafety, true)
 		return rec
