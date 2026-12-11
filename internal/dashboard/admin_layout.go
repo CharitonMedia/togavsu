@@ -26,6 +26,10 @@ var adminAnchors = map[string]string{
 	pagelayout.AdminPanelOpeningInvoice: "opening-invoices",
 	pagelayout.AdminPanelOpeningCSV:     "opening-csv",
 	pagelayout.AdminPanelAICalls:        "ai-call-log",
+	pagelayout.AdminPanelBackups:        "backups",
+	pagelayout.AdminPanelDestinations:   "backup-destinations",
+	pagelayout.AdminPanelRestore:        "restore",
+	pagelayout.AdminPanelUpdates:        "update-history",
 	pagelayout.AdminPanelUserWalls:      "walls",
 	pagelayout.AdminPanelUserDeactivate: "deactivate",
 }
@@ -138,6 +142,12 @@ func (h *Handler) arrangeAdminTab(r *http.Request, p domain.Principal, v *adminV
 	drop := map[string]bool{pagelayout.AdminPanelAICalls: v.AICalls == nil}
 	for _, panel := range pagelayout.AdminLayout().OfTab(pagelayout.AdminTabModules) {
 		drop[panel.ID] = v.Modules == nil
+	}
+	for _, panel := range pagelayout.AdminLayout().OfTab(pagelayout.AdminTabBackups) {
+		drop[panel.ID] = v.BackupsTab == nil
+	}
+	for _, panel := range pagelayout.AdminLayout().OfTab(pagelayout.AdminTabUpdates) {
+		drop[panel.ID] = v.UpdatesTab == nil
 	}
 	l, err := h.arrangeAdmin(r, p, pagelayout.AdminLayout(), v.Tab, "/admin?tab="+v.Tab, drop)
 	if err != nil {

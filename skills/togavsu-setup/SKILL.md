@@ -207,7 +207,7 @@ Activity and expense types: time entries pick an activity type and expenses pick
    ```
 
    On Windows, from PowerShell: `Get-Content -Raw <skill folder>\scripts\test-restore.sh | docker compose exec -T supervisor bash -s <backup_id>`. Its first line must read `HTTP/1.1 200 OK` and its last line `{"status":"ok"}`. Any other answer means the test restore failed; stop and show the person.
-4. Tell the person that every backup also stays on this computer's disk, and that a copy off the computer needs a destination (`/api/v1/backup-destinations`; see the install guide). Warn them that module data volumes aren't in any backup. Tell them each backup carries the field encryption key, sealed with the backup passphrase, so a restore on another computer opens the saved secrets (mail server password, AI provider keys, storage credentials, module secrets, two-factor sign-in), and anyone with a backup and its passphrase can read them.
+4. Tell the person that every backup also stays on this computer's disk, and that a copy off the computer needs a destination (Administrative > Backups and logs > Backup destinations, or `/api/v1/backup-destinations`; see the install guide). Warn them that module data volumes aren't in any backup. Tell them each backup carries the field encryption key, sealed with the backup passphrase, so a restore on another computer opens the saved secrets (mail server password, AI provider keys, storage credentials, module secrets, two-factor sign-in), and anyone with a backup and its passphrase can read them.
 
 Never use `POST /api/v1/restores`. It replaces the live firm.
 
