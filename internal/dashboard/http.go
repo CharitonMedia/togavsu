@@ -34,6 +34,8 @@ type Handler struct {
 	Modules ModulesAdmin
 	// Migration backs the Migration import tab (CORE-37); nil hides the forms.
 	Migration MigrationAdmin
+	// Backups backs the Backups and Updates tabs' panels; nil shows their settings only.
+	Backups BackupsAdmin
 	// Banners returns CORE-34 staff banner HTML for the shell; nil skips the slot.
 	Banners func(ctx context.Context) (template.HTML, error)
 	// AICalls returns the AI call log panel on the AI and inference tab for p (rendered
@@ -121,6 +123,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	h.pageRoutes(m)
 	h.modulesRoutes(m)
 	h.migrationRoutes(m)
+	h.backupsRoutes(m)
 	return m
 }
 

@@ -241,27 +241,49 @@ func (s *Service) PleadingParams(ctx context.Context, p domain.Principal, matter
 // NewPleading writes LawCraft's New Pleading skeleton with its caption filled from the
 // matter, and files it as a new DOCX in the matter's Pleadings folder.
 func (s *Service) NewPleading(ctx context.Context, p domain.Principal, matterID domain.ID, req PleadingRequest) (files.FileView, error) {
-	params, err := s.PleadingParams(ctx, p, matterID, req)
+	doc, err := s.renderPleading(ctx, p, matterID, req)
 	if err != nil {
 		return files.FileView{}, err
+	}
+	return s.filePleading(ctx, p, matterID, doc)
+}
+
+// pleadingDoc is a rendered New Pleading, not yet filed.
+type pleadingDoc struct {
+	Type, Title string
+	DOCX        []byte
+}
+
+// renderPleading is New Pleading's document: the parameters from the matter and firm,
+// run through wordcraft-cli and checked as a Word package. It writes nothing.
+func (s *Service) renderPleading(ctx context.Context, p domain.Principal, matterID domain.ID, req PleadingRequest) (pleadingDoc, error) {
+	params, err := s.PleadingParams(ctx, p, matterID, req)
+	if err != nil {
+		return pleadingDoc{}, err
 	}
 	out, err := s.cli.Run(ctx, RunInput{Commands: []Command{{ID: "law.pleadings.new", Parameters: params}}, Out: "docx", Author: s.userName(ctx, p.UserID)})
 	if err != nil {
-		return files.FileView{}, err
+		return pleadingDoc{}, err
 	}
 	if err := CheckDOCX(out); err != nil {
-		return files.FileView{}, err
+		return pleadingDoc{}, err
 	}
-	name := sanitizeName(params["title"].(string)) + ".docx"
-	unique, err := s.files.UniqueName(ctx, matterID, name)
+	return pleadingDoc{Type: req.Type, Title: params["title"].(string), DOCX: out}, nil
+}
+
+// filePleading files a rendered pleading as a new DOCX in the matter's Pleadings
+// folder, or at the top of the matter's files when it has none. files.Create checks
+// p's write access to the matter again.
+func (s *Service) filePleading(ctx context.Context, p domain.Principal, matterID domain.ID, doc pleadingDoc) (files.FileView, error) {
+	unique, err := s.files.UniqueName(ctx, matterID, sanitizeName(doc.Title)+".docx")
 	if err != nil {
 		return files.FileView{}, err
 	}
-	nf := files.NewFile{Name: unique, MatterID: matterID, MediaType: docxMedia, Source: "editor", How: "editor", Note: "New Pleading (" + req.Type + ")"}
+	nf := files.NewFile{Name: unique, MatterID: matterID, MediaType: docxMedia, Source: "editor", How: "editor", Note: "New Pleading (" + doc.Type + ")"}
 	if folder, err := s.files.FolderByName(ctx, p, matterID, "Pleadings"); err == nil {
 		nf.FolderID = folder.ID
 	}
-	r, n := reader(out)
+	r, n := reader(doc.DOCX)
 	return s.files.Create(ctx, p, nf, r, n)
 }
 

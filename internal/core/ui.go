@@ -160,6 +160,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	dh.Accounts.EmailChange, dh.Accounts.ConfirmEmail = app.emailChangeTx()
 	u.Accounts = dh.Accounts
 	dh.Migration = &migrationAdmin{app: app}
+	dh.Backups = &backupsAdmin{app: app}
 	dh.PaymentProcessors = func(ctx context.Context) ([]dashboard.PaymentProcessorChoice, error) {
 		out := []dashboard.PaymentProcessorChoice{{ID: billing.BuiltinLawPay, Label: "LawPay (built in)"}}
 		if app.Modules == nil {
@@ -309,12 +310,22 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 		}
 		in.Bearer = strings.TrimSpace(token)
 	}
+	ct := r.Header.Get("Content-Type")
+	if in.Write && in.SessionToken != "" && in.Bearer == "" && r.URL.Path == dashboard.BackupsActionPrefix+"restore" &&
+		strings.HasPrefix(ct, "multipart/form-data") {
+		// The Backups tab's restore form can carry a backup file of many gigabytes, so
+		// sign-in reads none of its body: this checks only the session (and the form's
+		// handler the admin role) before the form streams. The form does nothing itself;
+		// each write it makes is an API call carrying the CSRF token from the form, which
+		// the API checks before it reads the archive.
+		in.Write = false
+	}
 	if in.Write && in.SessionToken != "" {
 		in.CSRF = r.Header.Get("X-CSRF-Token")
-		ct := r.Header.Get("Content-Type")
-		// The multipart forms, the profile picture and the Modules tab's package uploads,
-		// are read here only on their own routes, whose handlers capped the body with
-		// http.MaxBytesReader first. Other multipart writes are not parsed before sign-in.
+		// The multipart forms (the profile picture and the Modules and Migration tabs'
+		// uploads) are read here only on their own routes, whose handlers capped the
+		// body with http.MaxBytesReader first, at tens of megabytes. Other multipart
+		// writes are not parsed before sign-in.
 		multipart := strings.HasPrefix(ct, "multipart/form-data") &&
 			(r.URL.Path == dashboard.PicturePath || strings.HasPrefix(r.URL.Path, dashboard.ModulesActionPrefix) ||
 				strings.HasPrefix(r.URL.Path, dashboard.MigrationActionPrefix))

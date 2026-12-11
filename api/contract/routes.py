@@ -4046,6 +4046,32 @@ def _files(api: Contract) -> None:
         events=["file.created", "file.version_created"],
         extra_access={**FILE_WALL, **version_publication("conversion")},
     )
+    api.add(
+        "post",
+        "/api/v1/matters/{matter_id}/pleadings",
+        operation_id="createPleading",
+        summary="Start a new pleading",
+        description=(
+            "Does what New pleading on a matter does. It writes a new DOCX from LawCraft's New Pleading "
+            "skeleton and saves it in the matter's Pleadings folder, or at the top of the matter's files when "
+            "there is no such folder. The caption comes from the matter: its court, county, case number, client "
+            "parties, and opposing parties. The firm block comes from the firm profile and the matter's lead "
+            "attorney. type is motion, notice, answer, or petition, and title is required. A missing client party, "
+            "opposing party, county, case number (a petition may go without one), or firm profile detail returns "
+            "validation with the step to fix it. A caller outside the matter's wall, or a matter that doesn't "
+            "exist, gets not_found. The new file's first version emits file.version_created after the commit. "
+            "The same Idempotency-Key and body return the first file again and make no second one."
+        ),
+        tag="Editor",
+        features=["editor-runs"],
+        roles=STAFF,
+        scopes=["editor:run"],
+        body="PleadingCreate",
+        response="File",
+        success="201",
+        events=["file.version_created"],
+        extra_access={**WALL, **version_publication("pleading")},
+    )
     api.resource(
         collection="/api/v1/court-profiles",
         schema="CourtProfile",
