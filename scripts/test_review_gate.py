@@ -1,5 +1,6 @@
 import http.server
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -44,7 +45,7 @@ WORKFLOW = (ROOT / ".github/workflows/codex-checkpoint.yml").read_text()
 def step_script(name, index=0):
     """The inline Python of a workflow step, exactly as the workflow runs it."""
     step = WORKFLOW.split("- name: " + name + "\n", 1)[1].split("\n      - ", 1)[0]
-    body = step.split("python3 - <<'PY'\n")[index + 1].split("\n          PY", 1)[0]
+    body = re.split(r"python3 (?:-I )?- <<'PY'\n", step)[index + 1].split("\n          PY", 1)[0]
     return textwrap.dedent(body)
 
 
@@ -79,8 +80,9 @@ class ReviewContextTests(unittest.TestCase):
         self.assertIsNone(self.context("togavsu-task:a", "togavsu-task:b"))
         self.assertIsNone(self.context("togavsu-task:unassigned"))
 
-    def live(self, task_id, head, *names, title="T", text="B"):
-        body = json.dumps({"head": {"sha": head}, "labels": labels(*names), "title": title, "body": text}).encode()
+    def live(self, task_id, head, *names, title="T", text="B", base="a" * 40, ref="main"):
+        body = json.dumps({"head": {"sha": head}, "base": {"sha": base, "ref": ref},
+                           "labels": labels(*names), "title": title, "body": text}).encode()
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -96,7 +98,7 @@ class ReviewContextTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         (self.cwd / "review-context.json").write_text(json.dumps({"pr": 7, "task_id": task_id, "title": "T", "body": "B"}))
         env = dict(os.environ, API_URL=f"http://127.0.0.1:{server.server_port}", REPO="o/r",
-                   GH_TOKEN="t", HEAD_SHA="b" * 40)
+                   GH_TOKEN="t", HEAD_SHA="b" * 40, BASE_SHA="a" * 40)
         env.pop("HTTP_PROXY", None); env.pop("http_proxy", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
         return subprocess.run([sys.executable, "-c", step_script("Validate independent verdict")],
@@ -113,20 +115,33 @@ class ReviewContextTests(unittest.TestCase):
     def test_live_head_must_be_the_reviewed_head(self):
         self.assertNotEqual(self.live("unassigned", "c" * 40), 0)
 
+    def test_live_base_must_be_the_reviewed_base(self):
+        self.assertNotEqual(self.live("unassigned", "b" * 40, base="c" * 40), 0)
+        self.assertNotEqual(self.live("unassigned", "b" * 40, ref="release"), 0)
+
     def test_live_title_and_description_must_be_the_reviewed_ones(self):
         self.assertNotEqual(self.live("unassigned", "b" * 40, title="Other"), 0)
         self.assertNotEqual(self.live("unassigned", "b" * 40, text="Other"), 0)
 
-    def gate(self, task_id, path):
+    def gate(self, task_id, path, renamed_from=None):
         shutil.rmtree(self.cwd / "candidate", ignore_errors=True)
+        if not (self.cwd / "scripts").exists():
+            (self.cwd / "scripts").symlink_to(ROOT / "scripts")
         repo = self.cwd / "candidate"
         git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout.strip()
         repo.mkdir()
         git("init", "-q")
+        if renamed_from:
+            (repo / renamed_from).parent.mkdir(parents=True, exist_ok=True)
+            (repo / renamed_from).write_text("same content, so git sees a rename\n" * 20)
+            git("add", "-A")
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")
         base = git("rev-parse", "HEAD")
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (repo / path).write_text("x")
+        if renamed_from:
+            git("mv", renamed_from, path)
+        else:
+            (repo / path).write_text("x")
         git("add", "-A")
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "head")
         (self.cwd / "review-context.json").write_text(json.dumps({"task_id": task_id}))
@@ -139,6 +154,20 @@ class ReviewContextTests(unittest.TestCase):
         self.assertNotEqual(self.gate("core-1", "scripts/check_review.py"), 0)
         self.assertEqual(self.gate("control", "docs/build/prompts/codex-review.md"), 0)
         self.assertEqual(self.gate("unassigned", "internal/core/app.go"), 0)
+
+    def test_every_protected_controller_file_needs_the_control_task(self):
+        self.assertNotEqual(self.gate("unassigned", "docs/build/AGENTS.md"), 0)
+        self.assertNotEqual(self.gate("unassigned", "scripts/test_review_gate.py"), 0)
+        self.assertNotEqual(self.gate("core-1", "togavsu-core-prd.md"), 0)
+        self.assertEqual(self.gate("control", "docs/build/AGENTS.md"), 0)
+
+    def test_renaming_a_protected_file_away_needs_the_control_task(self):
+        self.assertNotEqual(self.gate("unassigned", "notes/agents.md", renamed_from="docs/build/AGENTS.md"), 0)
+        self.assertEqual(self.gate("control", "notes/agents.md", renamed_from="docs/build/AGENTS.md"), 0)
+
+    def test_paths_git_would_quote_are_still_checked(self):
+        self.assertNotEqual(self.gate("unassigned", "docs/build/prompts/r\u00e9vision.md"), 0)
+        self.assertNotEqual(self.gate("unassigned", ".github/workflows/a b.yml"), 0)
 
 
 if __name__ == "__main__":
