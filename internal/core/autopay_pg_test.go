@@ -2103,6 +2103,69 @@ func TestAutopayFinishesItsWorkAfterACrash(t *testing.T) {
 	}
 }
 
+// TestAutopayNewSourceMovesChargesAfterACrash: the client pays again from a bank account
+// with the autopay box ticked, and core stops right after the new autopay commits, before
+// it moves the invoice's charge off the card. The replacement saved that work with the new
+// source, so the next minute tick cancels the card's charge at LawPay and schedules the
+// invoice on the bank account, and on the due date LawPay charges the bank account once
+// and never the card.
+func TestAutopayNewSourceMovesChargesAfterACrash(t *testing.T) {
+	r := newAutopayRig(t)
+	ctx := context.Background()
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	_, card, _, amount := r.charge(t, inv)
+	if r.g.RecurringToken(card) != fake.CardToken {
+		t.Fatalf("the first charge isn't on the card: %q", r.g.RecurringToken(card))
+	}
+
+	billing.StopAutopaySyncForTest(true)
+	t.Cleanup(func() { billing.StopAutopaySyncForTest(false) })
+	init := r.client.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": r.matter})
+	res := r.client.must(http.StatusOK, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.BankToken, "session_token": str(t, init.json, "session_token"),
+		"amount_cents": 10000, "autopay": true, "autopay_cap_cents": apCapCents, "autopay_authorization_text": str(t, init.json, "autopay", "authorization_text")})
+	bank := str(t, res.json, "autopay_id")
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay WHERE id=$1 AND status='stopped'`, r.autopayID) != 1 ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay WHERE id=$1 AND status='active' AND source_charge_id=$2`, bank, str(t, res.json, "lawpay_transaction_id")) != 1 {
+		t.Fatalf("the bank account didn't replace the card: %s", res.body)
+	}
+	if rec, _ := r.g.GetScheduled(ctx, card); rec.Status != adapters.RecurringActive || r.g.RecurringCalls["CancelScheduled"] != 0 || r.g.RecurringCalls["ScheduleFromCharge"] != 1 {
+		t.Fatalf("LawPay was asked before the crash: %s %v", rec.Status, r.g.RecurringCalls)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync WHERE invoice_id=$1 AND sent`, inv) != 1 {
+		t.Error("the new source committed without the work of moving the card's charge")
+	}
+
+	billing.StopAutopaySyncForTest(false)
+	if err := r.f.app.Billing.PollAutopayIfDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := r.g.GetScheduled(ctx, card); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("the card's charge after the next tick: %s", rec.Status)
+	}
+	id, moved, status, moveAmount := r.charge(t, inv)
+	rec, _ := r.g.GetScheduled(ctx, moved)
+	if moved == card || status != "scheduled" || moveAmount != amount || rec.Status != adapters.RecurringActive || rec.Schedule.Start != due ||
+		r.g.RecurringToken(moved) != fake.BankToken || r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND autopay_id=$2`, id, bank) != 1 {
+		t.Fatalf("the invoice after the next tick: %s %s %d %+v on %q", moved, status, moveAmount, rec, r.g.RecurringToken(moved))
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync`) != 0 {
+		t.Fatal("finished work was left to do again")
+	}
+
+	r.reach(t, due)
+	r.poll(t)
+	if occ, err := r.g.ListOccurrences(ctx, card); err != nil || len(occ) != 0 {
+		t.Fatalf("LawPay charged the replaced card: %+v %v", occ, err)
+	}
+	if occ, err := r.g.ListOccurrences(ctx, moved); err != nil || len(occ) != 1 {
+		t.Fatalf("the bank account's charge on its date: %+v %v", occ, err)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='paid'`, inv) != 1 ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid'`, id) != 1 {
+		t.Fatal("the invoice wasn't paid once, from the bank account")
+	}
+}
+
 // TestAutopayReplacesAChargeAfterAFailedSchedule: a write-off moves the invoice's charge.
 // LawPay cancels the old charge, then saving the new schedule call fails. The invoice's
 // work stays saved, so the next timed read schedules the new balance.

@@ -194,12 +194,19 @@ func (s *Service) turnOnAutopay(ctx context.Context, client domain.ID, in autopa
 		if err := s.insertAutopay(t.ctx, row); err != nil {
 			return err
 		}
+		if replaced {
+			// The work of moving the matter's scheduled charges commits with the new
+			// source, so a crash after this commit can't leave a charge on the old one.
+			if err := s.queueMatterSync(t.ctx, matter); err != nil {
+				return err
+			}
+		}
 		return t.created(AutopayRecord, id, autopayAudit(row), "Client turned on invoice autopay with "+s.autopayProcessorName(ctx, row.Processor)+" charge "+src.ChargeID)
 	})
 	if err != nil {
 		return "", err
 	}
-	if replaced {
+	if replaced && !autopaySyncStopped.Load() {
 		s.syncMatter(ctx, matter)
 	}
 	return id, nil
@@ -274,13 +281,14 @@ func (s *Service) afterCommit(ctx context.Context, t *txn) {
 	}
 }
 
-// autopaySyncStopped makes afterCommit return before it works the rows a write saved, as a
-// crash right after the commit would. Tests set it with StopAutopaySyncForTest.
+// autopaySyncStopped makes afterCommit, and turnOnAutopay after it replaces an autopay,
+// return before they work the rows a write saved, as a crash right after the commit
+// would. Tests set it with StopAutopaySyncForTest.
 var autopaySyncStopped atomic.Bool
 
 // StopAutopaySyncForTest stops (or starts again) the work afterCommit does after a billing
-// write, so a test can show that the minute tick finishes what a crash after the commit
-// left.
+// write, and the work turnOnAutopay does after a new autopay replaces an old one, so a
+// test can show that the minute tick finishes what a crash after the commit left.
 func StopAutopaySyncForTest(stop bool) { autopaySyncStopped.Store(stop) }
 
 // autopayInvoiceRead runs right after a sync reads the invoice and before it saves any
@@ -381,19 +389,41 @@ func (s *Service) finishAutopaySyncs(ctx context.Context) error {
 	return first
 }
 
+// matterSyncInvoices are the invoices on matter $1 that hold a scheduled charge or a
+// module call that got no answer, each with whether it holds a scheduled charge.
+const matterSyncInvoices = `SELECT invoice_id, bool_or(scheduled) AS scheduled, min(created_at) AS first_at FROM (
+ SELECT invoice_id, true AS scheduled, created_at FROM invoice_autopay_charges WHERE matter_id = $1 AND status = 'scheduled'
+ UNION ALL
+ SELECT c.invoice_id, false, c.created_at FROM invoice_autopay_module_calls c JOIN invoice_autopay a ON a.id = c.autopay_id WHERE a.matter_id = $1 AND c.status = 'waiting'
+) x GROUP BY invoice_id`
+
+// queueMatterSync saves, in the transaction that replaces the matter's autopay, an
+// invoice_autopay_sync row for every invoice on matter that holds a scheduled charge or a
+// module call that got no answer, so the change of source and the work of moving those
+// charges commit together. A row already there is marked sent when the invoice holds a
+// scheduled charge and gets a new version, so a sync that read the old autopay before
+// this commit keeps the row and the invoice is compared again. syncMatter works the rows
+// right after the commit, and the minute tick finishes any a crash left: each charge on
+// the old source is cancelled there and scheduled again on the new one.
+func (s *Service) queueMatterSync(ctx context.Context, matter domain.ID) error {
+	_, err := s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay_sync (invoice_id, sent, seq, created_at, updated_at)
+SELECT invoice_id, scheduled, 1, $2, $2 FROM (`+matterSyncInvoices+`) w
+ON CONFLICT (invoice_id) DO UPDATE SET sent = invoice_autopay_sync.sent OR EXCLUDED.sent, seq = invoice_autopay_sync.seq + 1, version = nextval('invoice_autopay_sync_version'), updated_at = EXCLUDED.updated_at`,
+		string(matter), s.now())
+	return err
+}
+
 // syncMatter re-checks every invoice on matter that has a scheduled charge, or a module
-// call that got no answer, so the charges follow a new autopay source. Each invoice's
-// work is saved as an invoice_autopay_sync row first, so a cancel confirmed before a
-// crash still gets its replacement from the minute tick.
+// call that got no answer, so the charges follow a new autopay source. turnOnAutopay
+// saved each invoice's work as an invoice_autopay_sync row in the transaction that
+// replaced the source; syncSaved saves one for any invoice that got a charge or call
+// since, so a cancel confirmed before a crash still gets its replacement from the minute
+// tick.
 func (s *Service) syncMatter(ctx context.Context, matter domain.ID) {
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	s.autopayMu.Lock()
 	defer s.autopayMu.Unlock()
-	rows, err := s.apConn(ctx).QueryContext(ctx, `SELECT invoice_id FROM (
- SELECT invoice_id, created_at FROM invoice_autopay_charges WHERE matter_id = $1 AND status = 'scheduled'
- UNION ALL
- SELECT c.invoice_id, c.created_at FROM invoice_autopay_module_calls c JOIN invoice_autopay a ON a.id = c.autopay_id WHERE a.matter_id = $1 AND c.status = 'waiting'
-) x GROUP BY invoice_id ORDER BY min(created_at)`, matter)
+	rows, err := s.apConn(ctx).QueryContext(ctx, `SELECT invoice_id FROM (`+matterSyncInvoices+`) w ORDER BY first_at, invoice_id`, matter)
 	if err != nil {
 		log.Printf("autopay: matter %s: %v", matter, err)
 		return
