@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -749,7 +750,7 @@ func TestFormUploadRemovedWhenRestoreWontStart(t *testing.T) {
 // callOffNow calls off s's waiting restore as an audited call-off would.
 func callOffNow(t *testing.T, s *restoreSched) {
 	t.Helper()
-	p, err := s.hold()
+	p, err := s.hold(time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -915,5 +916,150 @@ func TestRestoreNoticeOverMCPIsPassive(t *testing.T) {
 	call("getMe")
 	if got := idle(); !got.After(before) {
 		t.Fatalf("an ordinary MCP call left idle expiry at %s", got)
+	}
+}
+
+// A key whose process stopped before it kept the answer is asked about, not run again
+// blindly: a restore the supervisor started since is that request's answer, and with
+// none the request runs again.
+func TestRestoreKeyPendingAtARestartIsReconciled(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	now := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0}
+	first := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "now-1")
+	if first.code != http.StatusCreated {
+		t.Fatalf("restore now: %d %s", first.code, first.body)
+	}
+	// The core stopped after the supervisor took the restore and before the answer was
+	// kept: the file still holds the key as pending.
+	raw, err := os.ReadFile(b.keys.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved []savedKey
+	if err := json.Unmarshal(raw, &saved); err != nil || len(saved) != 1 {
+		t.Fatalf("kept keys: %v %s", err, raw)
+	}
+	saved[0].Pending, saved[0].Status, saved[0].Body = true, 0, nil
+	pending, _ := json.Marshal(saved)
+	if err := os.WriteFile(b.keys.file, pending, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": heldBackup, "status": "running",
+		"started": saved[0].At.Add(time.Second).UTC().Format(time.RFC3339)}}
+	f.sup.mu.Unlock()
+	b.keys = &restoreKeys{file: b.keys.file}
+	b.sched = newRestoreSched(b) // the restart drops what the old process held
+	again := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "now-1")
+	if again.code != http.StatusCreated || again.json["id"] != "restore-20261112T090200Z-00000000000000bb" {
+		t.Fatalf("retry after the restart: %d %s", again.code, again.body)
+	}
+	if got := f.sup.asked(); len(got) != 1 {
+		t.Fatalf("a retry after the restart restored again: %v", got)
+	}
+
+	// Pending, and the supervisor started nothing since: the request runs again.
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": heldBackup, "status": "completed",
+		"started": "2026-11-12T09:02:00Z", "finished": "2026-11-12T09:03:00Z"}}
+	f.sup.mu.Unlock()
+	set := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Later"}
+	if r := f.admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "set-9"); r.code != http.StatusAccepted {
+		t.Fatalf("schedule: %d %s", r.code, r.body)
+	}
+	raw, _ = os.ReadFile(b.keys.file)
+	saved = nil
+	_ = json.Unmarshal(raw, &saved)
+	for i := range saved {
+		saved[i].Pending, saved[i].Status, saved[i].Body = true, 0, nil
+	}
+	pending, _ = json.Marshal(saved)
+	if err := os.WriteFile(b.keys.file, pending, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.keys = &restoreKeys{file: b.keys.file}
+	b.sched.close()
+	b.sched = newRestoreSched(b)
+	armed := f.count()
+	b.sched.after = func(d time.Duration, fire func()) func() bool {
+		f.mu.Lock()
+		f.armed = append(f.armed, &armedCountdown{d: d, fire: fire})
+		f.mu.Unlock()
+		return func() bool { return true }
+	}
+	if r := f.admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "set-9"); r.code != http.StatusAccepted || r.json["reason"] != "Later" {
+		t.Fatalf("a countdown lost with its process is set again: %d %s", r.code, r.body)
+	}
+	if f.count() != armed+1 {
+		t.Fatalf("the retried countdown armed %d", f.count()-armed)
+	}
+}
+
+// Shutdown drops a waiting restore before the HTTP server drains, so a countdown that
+// runs out while a request finishes starts nothing.
+func TestShutdownDisarmsTheCountdownFirst(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})
+	f.app.StopRestores()
+	f.clk.advance(time.Minute)
+	f.last(t).fire()
+	if got := f.sup.asked(); len(got) != 0 {
+		t.Fatalf("a countdown that ran out during shutdown started a restore: %v", got)
+	}
+	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}); r.code != http.StatusConflict {
+		t.Fatalf("a restore set while shutting down: %d %s", r.code, r.body)
+	}
+}
+
+// The slot stays taken while the supervisor runs a restore, so no countdown can take
+// over the notice while the first restore is taking Togavsu offline.
+func TestNoNewRestoreWhileOneRuns(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0})
+	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 5}); r.code != http.StatusConflict {
+		t.Fatalf("a countdown set while a restore runs: %d %s", r.code, r.body)
+	}
+	if n := f.notice(t, f.staff); n["state"] != "running" {
+		t.Fatalf("notice while the restore runs: %v", n)
+	}
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": heldBackup, "status": "completed",
+		"started": "2026-11-12T09:02:00Z", "finished": "2026-11-12T09:03:00Z"}}
+	f.sup.mu.Unlock()
+	f.clk.advance(noticeCacheFor() + time.Second)
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 5})
+}
+
+// A call-off names the restore its page showed: a page left open never calls off a
+// restore set after it.
+func TestStaleCallOffLeavesANewerRestore(t *testing.T) {
+	f := newCountdownFixture(t)
+	first := f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "First"})
+	old := str(t, first.json, "created_at")
+	f.admin.must(http.StatusNoContent, "DELETE", "/api/v1/restores/scheduled?created_at="+url.QueryEscape(old), nil)
+	second := f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Second"})
+	if r := f.admin.do("DELETE", "/api/v1/restores/scheduled?created_at="+url.QueryEscape(old), nil); r.code != http.StatusConflict {
+		t.Fatalf("a stale call-off: %d %s", r.code, r.body)
+	}
+	if r := f.admin.do("GET", "/api/v1/restores/scheduled", nil); r.code != http.StatusOK || r.json["reason"] != "Second" {
+		t.Fatalf("the newer restore after a stale call-off: %d %s", r.code, r.body)
+	}
+	if r := f.admin.do("DELETE", "/api/v1/restores/scheduled?created_at=yesterday", nil); r.code != http.StatusBadRequest {
+		t.Fatalf("a created_at that is no time: %d %s", r.code, r.body)
+	}
+	f.admin.must(http.StatusNoContent, "DELETE", "/api/v1/restores/scheduled?created_at="+url.QueryEscape(str(t, second.json, "created_at")), nil)
+}
+
+// Clients see the countdown and not the admin's reason; the firm's people see both.
+func TestClientsSeeTheCountdownWithoutTheReason(t *testing.T) {
+	f := newCountdownFixture(t)
+	cli, _ := enrollUser(t, f.app, f.srv.URL, f.admin, "Cleo Client", "cleo@client.example", domain.RoleClient)
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Smith matter import went wrong"})
+	if n := f.notice(t, cli); n["state"] != "scheduled" || n["reason"] != "" {
+		t.Fatalf("client notice: %v", n)
+	}
+	if n := f.notice(t, f.staff); n["reason"] != "Smith matter import went wrong" {
+		t.Fatalf("staff notice: %v", n)
 	}
 }

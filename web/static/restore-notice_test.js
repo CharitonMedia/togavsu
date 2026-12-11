@@ -62,9 +62,16 @@ function load(opts) {
   };
   doc.body = new Element(doc, "body");
   doc.documentElement = new Element(doc, "html");
+  doc.written = [];
+  doc.open = () => { doc.written.push("open"); };
+  doc.write = (t) => { doc.written.push(t); };
+  doc.close = () => { doc.written.push("close"); };
+  const winListeners = {};
   doc.dispatch = function (type, extra) {
     const e = event(type, doc.body, extra);
     for (const fn of doc.listeners[type] || []) { fn(e); if (e.stopped) break; }
+    // Then the window's own listeners, as the event bubbles past the document.
+    if (!e.stopped) for (const fn of winListeners[type] || []) { fn(e); if (e.stopped) break; }
     return e;
   };
   const main = doc.body.appendChild(new Element(doc, "main"));
@@ -84,22 +91,34 @@ function load(opts) {
     static now() { return t.now; }
   }
 
-  const page = { requests: [], respond: () => ({ status: 200, body: { state: "none" } }), reloaded: 0 };
+  const page = { requests: [], respond: () => ({ status: 200, body: { state: "none" } }), reloaded: 0, assigned: [] };
+  const answer = (url, x) => ({
+    status: x.status, redirected: !!x.redirected, url: x.url || url,
+    headers: { get: (k) => ((x.headers || {})[k.toLowerCase()] || null) },
+    json: () => (x.body === "html" ? Promise.reject(new Error("not json")) : Promise.resolve(x.body)),
+    text: () => Promise.resolve(x.text || ""),
+  });
   function fetch(url, init) {
     page.requests.push({ url, init, at: t.now });
-    const r = page.respond(t.now);
+    const r = page.respond(t.now, url, init);
     if (r === "network") return Promise.reject(new Error("network"));
-    if (r && typeof r.then === "function") return r.then((x) => ({ status: x.status, json: () => Promise.resolve(x.body) }));
-    return Promise.resolve({ status: r.status, json: () => Promise.resolve(r.body) });
+    if (r && typeof r.then === "function") return r.then((x) => answer(url, x));
+    return Promise.resolve(answer(url, r));
   }
   const storage = opts.storage || new Map();
   const window = {
     localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)) },
-    location: { reload() { page.reloaded++; } },
+    location: { href: "https://firm.example/matters/1", reload() { page.reloaded++; }, assign(u) { page.assigned.push(u); } },
+    addEventListener(type, fn) { (winListeners[type] = winListeners[type] || []).push(fn); },
   };
+  class FormData {
+    constructor(f, by) { this.list = (f.fields || []).slice(); if (by && by.name) this.list.push([by.name, by.value || ""]); }
+    append(k, v) { this.list.push([k, v]); }
+    forEach(fn) { this.list.forEach(([k, v]) => fn(v, k)); }
+  }
   if (opts.respond) page.respond = opts.respond;
   vm.runInNewContext(src, {
-    window, document: doc, fetch, Date: FakeDate, console,
+    window, document: doc, fetch, Date: FakeDate, console, FormData, URLSearchParams,
     setTimeout: (fn, ms) => addTimer(fn, ms, false), clearTimeout: clear,
     setInterval: (fn, ms) => addTimer(fn, ms, true), clearInterval: clear,
   });
@@ -496,6 +515,74 @@ test("the box holds the page against the idle sign-out until it closes", async (
   await p.advance(5000);
   assert.strictEqual(p.overlay(), null);
   assert.ok(!p.doc.documentElement.hasAttribute("data-restore-hold"), "released when it closes");
+});
+
+const isPost = (init) => init && init.method === "POST";
+
+test("a checked POST is sent by fetch and follows Togavsu's redirect", async () => {
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 200, redirected: true, url: "https://firm.example/matters/1?notice=Saved", headers: { "content-type": "text/html" }, text: "<p>ok</p>" }
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post", action: "/matters/1/notes" });
+  f.action = "https://firm.example/matters/1/notes";
+  f.fields = [["csrf", "t"], ["note", "Called the client"]];
+  assert.ok(p.doc.dispatch("submit", { target: f }).defaultPrevented);
+  await p.flush();
+  const post = p.requests.find((r) => isPost(r.init));
+  assert.ok(post, "the save went by fetch");
+  assert.strictEqual(post.url, "https://firm.example/matters/1/notes");
+  assert.strictEqual(String(post.init.body), "csrf=t&note=Called+the+client");
+  assert.strictEqual(f.navigated, 0, "the page never left on its own");
+  assert.deepStrictEqual(p.assigned, ["https://firm.example/matters/1?notice=Saved"]);
+});
+
+test("a save Togavsu's maintenance page answers keeps the page and what was typed", async () => {
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 503, body: "html", headers: { "content-type": "text/html" }, text: "<h1>Togavsu isn't answering right now</h1>" }
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post" });
+  f.fields = [["note", "Called the client"]];
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.ok(p.requests.some((r) => isPost(r.init)), "the save was tried");
+  assert.deepStrictEqual(p.doc.written, [], "the maintenance page did not replace this one");
+  assert.deepStrictEqual(p.assigned, []);
+  assert.ok(p.overlay(), "the box is up");
+  assert.ok(p.doc.documentElement.hasAttribute("data-restore-hold"));
+});
+
+test("a save that gets no answer at all keeps the page", async () => {
+  const p = load({ respond: (now, url, init) => (isPost(init) ? "network" : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post" });
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.deepStrictEqual(p.doc.written, []);
+  assert.ok(p.overlay(), "the box is up");
+});
+
+test("a save Togavsu answers with a page shows that page", async () => {
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 422, headers: { "content-type": "text/html; charset=utf-8" }, text: "<p>Fix the date</p>" }
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post" });
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.deepStrictEqual(p.doc.written, ["open", "<p>Fix the date</p>", "close"]);
+  assert.strictEqual(p.overlay(), null);
+});
+
+test("a handler that stops the checked submit stops the save too", async () => {
+  const p = load();
+  await p.flush();
+  const f = form(p, { method: "post" });
+  p.doc.addEventListener("submit", (e) => { if (e.target === f) e.preventDefault(); });
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.ok(!p.requests.some((r) => isPost(r.init)), "nothing was sent");
 });
 
 test("htmx forms and forms for another window skip the check", async () => {

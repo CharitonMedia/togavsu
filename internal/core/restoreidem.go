@@ -38,16 +38,19 @@ type restoreKeys struct {
 // so nothing that sweeps uploads touches it.
 const restoreKeysFile = ".restore-keys.json"
 
-// savedKey is one answer as the file holds it.
+// savedKey is one key as the file holds it: its answer, or Pending while its write
+// runs. A key still pending when its process stopped may or may not have done its
+// write; the next process asks before it does anything again.
 type savedKey struct {
-	ID     string          `json:"id"`
-	Hash   string          `json:"hash"`
-	Status int             `json:"status"`
-	Body   json.RawMessage `json:"body"`
-	At     time.Time       `json:"at"`
+	ID      string          `json:"id"`
+	Hash    string          `json:"hash"`
+	Pending bool            `json:"pending,omitempty"`
+	Status  int             `json:"status,omitempty"`
+	Body    json.RawMessage `json:"body,omitempty"`
+	At      time.Time       `json:"at"`
 }
 
-// load reads the answers an earlier process kept. Callers hold mu.
+// load reads the keys an earlier process kept. Callers hold mu.
 func (k *restoreKeys) load() {
 	k.loaded = true
 	if k.seen == nil {
@@ -71,11 +74,17 @@ func (k *restoreKeys) load() {
 	for _, s := range saved {
 		done := make(chan struct{})
 		close(done)
-		k.seen[s.ID] = &restoreKeyed{hash: s.Hash, done: done, ok: true, status: s.Status, body: s.Body, at: s.At}
+		e := &restoreKeyed{hash: s.Hash, done: done, at: s.At}
+		if s.Pending {
+			e.orphan = true
+		} else {
+			e.ok, e.status, e.body = true, s.Status, s.Body
+		}
+		k.seen[s.ID] = e
 	}
 }
 
-// save writes every answer to the file, whole, through a temporary file so a crash
+// save writes every key to the file, whole, through a temporary file so a crash
 // mid-write leaves the last full set. Callers hold mu.
 func (k *restoreKeys) save() error {
 	if k.file == "" {
@@ -83,14 +92,15 @@ func (k *restoreKeys) save() error {
 	}
 	saved := []savedKey{}
 	for id, e := range k.seen {
-		if !e.ok {
-			continue
+		s := savedKey{ID: id, Hash: e.hash, At: e.at, Pending: !e.ok}
+		if e.ok {
+			body, err := json.Marshal(e.body)
+			if err != nil {
+				return err
+			}
+			s.Status, s.Body = e.status, body
 		}
-		body, err := json.Marshal(e.body)
-		if err != nil {
-			return err
-		}
-		saved = append(saved, savedKey{ID: id, Hash: e.hash, Status: e.status, Body: body, At: e.at})
+		saved = append(saved, s)
 	}
 	raw, err := json.Marshal(saved)
 	if err != nil {
@@ -110,13 +120,21 @@ type restoreKeyed struct {
 	hash   string
 	done   chan struct{} // closed once the first request has its answer
 	ok     bool          // the first request succeeded; status and body are its answer
+	orphan bool          // an earlier process took the key and stopped before it had an answer
 	status int
 	body   any
-	at     time.Time
+	at     time.Time // when the write began, or when its answer came
 }
 
-// do runs fn once for p's op and key. An empty key just runs fn.
-func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op, key string, body []byte, fn func() (int, any, error)) (int, any, error) {
+// restoreDid tells what a key's first request did when the process that ran it stopped
+// before keeping the answer. known is false when it did nothing that lasts, so the
+// request runs again; an error leaves the key unsettled for the next try.
+type restoreDid func(since time.Time) (status int, out any, known bool, err error)
+
+// do runs fn once for p's op and key. An empty key just runs fn. The key is written
+// down as pending before fn runs, so a restart in the middle can't let a retry run fn
+// a second time without first asking did what the first run did.
+func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op, key string, body []byte, fn func() (int, any, error), did restoreDid) (int, any, error) {
 	if key == "" {
 		return fn()
 	}
@@ -134,6 +152,20 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 	sum := sha256.Sum256(body)
 	hash := hex.EncodeToString(sum[:])
 	id := idempotencyActor(p) + "\x00" + op + "\x00" + key
+	// finish records fn's outcome for e and gives it to every waiter. Callers hold mu.
+	finish := func(e *restoreKeyed, status int, out any, err error) {
+		if err != nil {
+			delete(k.seen, id)
+		} else {
+			e.ok, e.status, e.body, e.at = true, status, out, b.now()
+		}
+		// The write is made or refused either way; a file that can't be written can't
+		// undo it, and a pending key it leaves is asked about after a restart.
+		if serr := k.save(); serr != nil {
+			log.Printf("backups: restore Idempotency-Key %q was not kept past a restart: %v", key, serr)
+		}
+		close(e.done)
+	}
 	for {
 		k.mu.Lock()
 		now := b.now()
@@ -141,43 +173,76 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 			k.load()
 		}
 		for at, e := range k.seen {
-			if e.ok && !e.at.Add(keep).After(now) {
+			if (e.ok || e.orphan) && !e.at.Add(keep).After(now) {
 				delete(k.seen, at)
 			}
 		}
 		e, found := k.seen[id]
-		if !found {
-			e = &restoreKeyed{hash: hash, done: make(chan struct{})}
-			k.seen[id] = e
+		if found && e.hash != hash {
 			k.mu.Unlock()
-			status, out, err := fn()
+			return 0, nil, &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"}
+		}
+		if found && e.orphan {
+			// This process asks; a repeat that comes meanwhile waits for the answer.
+			e.orphan, e.done = false, make(chan struct{})
+			k.mu.Unlock()
+			status, out, known, derr := did(e.at)
 			k.mu.Lock()
-			if err != nil {
-				delete(k.seen, id)
-			} else {
-				e.ok, e.status, e.body, e.at = true, status, out, b.now()
-				// The write is made, so a file that can't be written can't undo it.
-				if serr := k.save(); serr != nil {
-					log.Printf("backups: the answer for restore Idempotency-Key %q was not kept past a restart: %v", key, serr)
-				}
+			if derr != nil {
+				e.orphan = true
+				close(e.done)
+				k.mu.Unlock()
+				return 0, nil, derr
 			}
-			close(e.done)
+			if known {
+				finish(e, status, out, nil)
+				k.mu.Unlock()
+				return status, out, nil
+			}
+			// The first request did nothing that lasts: run it now, under the same key.
+			e.at = b.now()
+			if serr := k.save(); serr != nil {
+				log.Printf("backups: restore Idempotency-Key %q was not kept past a restart: %v", key, serr)
+			}
+			k.mu.Unlock()
+			status, out, err = fn()
+			k.mu.Lock()
+			finish(e, status, out, err)
 			k.mu.Unlock()
 			return status, out, err
 		}
-		k.mu.Unlock()
-		if e.hash != hash {
-			return 0, nil, &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"}
+		if !found {
+			e = &restoreKeyed{hash: hash, done: make(chan struct{}), at: now}
+			k.seen[id] = e
+			if serr := k.save(); serr != nil {
+				// Without the pending mark a restart could run the write twice: refuse it.
+				delete(k.seen, id)
+				close(e.done)
+				k.mu.Unlock()
+				return 0, nil, serr
+			}
+			k.mu.Unlock()
+			status, out, err := fn()
+			k.mu.Lock()
+			finish(e, status, out, err)
+			k.mu.Unlock()
+			return status, out, err
 		}
+		done := e.done
+		k.mu.Unlock()
 		select {
-		case <-e.done:
+		case <-done:
 		case <-ctx.Done():
 			return 0, nil, ctx.Err()
 		}
-		if e.ok {
-			return e.status, e.body, nil
+		k.mu.Lock()
+		ok, status, out := e.ok, e.status, e.body
+		k.mu.Unlock()
+		if ok {
+			return status, out, nil
 		}
-		// The first request failed and kept nothing: this one runs.
+		// The first request failed and kept nothing, or still waits on what an earlier
+		// process did: go round again.
 	}
 }
 

@@ -122,6 +122,7 @@ func (r RestoreRow) StatusLabel() string {
 // WaitingRestore is the restore waiting on its countdown, which the admin can call off.
 type WaitingRestore struct {
 	StartsAt time.Time
+	SetAt    string // its created_at, as the API gives it; the call-off names it
 	BackupID string // "" for an uploaded file
 	Reason   string
 }

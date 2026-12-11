@@ -195,15 +195,16 @@ func (a *backupsAdmin) Backups(r *http.Request, p domain.Principal) (*dashboard.
 		v.Error = msg
 	}
 	var waiting struct {
-		StartsAt string  `json:"starts_at"`
-		BackupID *string `json:"backup_id"`
-		Reason   string  `json:"reason"`
+		StartsAt  string  `json:"starts_at"`
+		CreatedAt string  `json:"created_at"`
+		BackupID  *string `json:"backup_id"`
+		Reason    string  `json:"reason"`
 	}
 	err = a.call(r, http.MethodGet, "/api/v1/restores/scheduled", "", nil, &waiting)
 	var api *domain.APIError
 	switch {
 	case err == nil:
-		v.Waiting = &dashboard.WaitingRestore{StartsAt: parseTime(waiting.StartsAt), Reason: waiting.Reason}
+		v.Waiting = &dashboard.WaitingRestore{StartsAt: parseTime(waiting.StartsAt), SetAt: waiting.CreatedAt, Reason: waiting.Reason}
 		if waiting.BackupID != nil {
 			v.Waiting.BackupID = *waiting.BackupID
 		}
@@ -303,7 +304,12 @@ func (a *backupsAdmin) Act(r *http.Request, p domain.Principal, action string) (
 	case "backups/restore":
 		return a.restore(r)
 	case "backups/cancel-restore":
-		if err := a.call(r, http.MethodDelete, "/api/v1/restores/scheduled", "", nil, nil); err != nil {
+		// The restore this page showed, so a page left open never calls off a newer one.
+		path := "/api/v1/restores/scheduled"
+		if at := r.PostFormValue("set_at"); at != "" {
+			path += "?" + url.Values{"created_at": {at}}.Encode()
+		}
+		if err := a.call(r, http.MethodDelete, path, "", nil, nil); err != nil {
 			return "", err
 		}
 		return "Restore called off. Everyone signed in sees that it won't happen.", nil

@@ -5488,8 +5488,9 @@ def _admin(api: Contract) -> None:
         "starts the restore at that time. warning_minutes 0 starts it at once and answers 201. The body needs "
         "passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an "
         "archive the admin downloaded. A body with neither source is validation_failed. Only one restore can wait "
-        "at a time; another is conflict until it starts or is called off. A repeated Idempotency-Key with the same "
-        "body returns the first answer and sets or starts nothing; the same key with another body is "
+        "or run at a time; another is conflict until the first is called off or finishes. A repeated "
+        "Idempotency-Key with the same body returns the first answer and sets or starts nothing, also after the "
+        "core restarts; the same key with another body is "
         "idempotency_conflict."
     )
     api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed", "idempotency_conflict"]
@@ -5519,10 +5520,15 @@ def _admin(api: Contract) -> None:
         summary="Call off the waiting restore",
         description=(
             "Calls off the restore waiting on its countdown. Users see that it was called off. "
-            "not_found when none waits. A repeated Idempotency-Key returns the first 204 and calls off nothing, so a "
-            "retry never calls off a restore set after the first call."
+            "not_found when none waits. With created_at, it calls off only the restore set at that time; when "
+            "another restore waits instead, it is conflict and nothing is called off. The call-off takes effect once "
+            "the audit log records it; a call-off the log can't record leaves the countdown running. A repeated "
+            "Idempotency-Key returns the first 204 and calls off nothing, so a retry never calls off a restore set "
+            "after the first call."
         ),
-        error_codes=["not_found", "idempotency_conflict"],
+        error_codes=["not_found", "conflict", "validation_failed", "idempotency_conflict"],
+        extra_parameters=[{"name": "created_at", "in": "query", "required": False, "schema": {"type": "string", "format": "date-time"},
+                           "description": "The waiting restore's created_at, as getScheduledRestore gives it."}],
         tag="Backups",
         features=["restores"],
         roles=ADMIN,
@@ -5538,8 +5544,8 @@ def _admin(api: Contract) -> None:
         summary="Restore notice",
         description=(
             "What every signed-in user should see about a restore: a countdown, a restore running now, one called "
-            "off in the last 10 minutes, or one that finished in the last 24 hours. Reading it doesn't count as "
-            "activity, so it doesn't keep a session from timing out."
+            "off in the last 10 minutes, or one that finished in the last 24 hours. A client gets no reason, only "
+            "the countdown. Reading it doesn't count as activity, so it doesn't keep a session from timing out."
         ),
         tag="Backups",
         features=["restores"],

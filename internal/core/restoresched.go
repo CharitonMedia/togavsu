@@ -157,8 +157,22 @@ func (s *restoreSched) busy() error {
 		return restoreConflict(s.reserved.startsAt)
 	case s.starting:
 		return restoreConflict(s.startedAt)
+	case s.running != nil:
+		return domain.Conflict("A restore is running now. Set another once it finishes.")
 	}
 	return nil
+}
+
+// settle clears a running restore the supervisor says has finished, so busy holds
+// the slot for exactly as long as the restore runs.
+func (s *restoreSched) settle(ctx context.Context) {
+	s.mu.Lock()
+	id := s.runningID
+	running := s.running != nil
+	s.mu.Unlock()
+	if running && id != "" {
+		s.ended(ctx, id)
+	}
 }
 
 // reserve holds the one restore slot for p while its scheduling is audited. Nobody
@@ -230,12 +244,16 @@ func (s *restoreSched) started(p *pendingRestore, id string) {
 
 // hold stops the waiting restore's countdown while its call-off is audited. The
 // restore stays shown and keeps its slot; fire skips it while it is held.
-func (s *restoreSched) hold() (*pendingRestore, error) {
+func (s *restoreSched) hold(setAt time.Time) (*pendingRestore, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.waiting
 	if p == nil {
 		return nil, domain.NotFound("scheduled restore")
+	}
+	// A call-off from a page that showed an earlier restore never calls off a newer one.
+	if !setAt.IsZero() && !p.createdAt.Equal(setAt) {
+		return nil, domain.Conflict("That restore was already called off. Another restore is set now; reload to see it.")
 	}
 	if s.held == p {
 		return nil, domain.Conflict("this restore is already being called off")
@@ -488,8 +506,17 @@ func (b *backups) cancelScheduled(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	status, _, err := b.keys.do(r.Context(), b, who, "cancelScheduledRestore", r.Header.Get("Idempotency-Key"), nil, func() (int, any, error) {
-		p, err := b.sched.hold()
+	var setAt time.Time
+	if v := r.URL.Query().Get("created_at"); v != "" {
+		t, err := time.Parse(time.RFC3339Nano, v)
+		if err != nil {
+			writeErr(w, domain.Invalid("created_at", "created_at must be the waiting restore's created_at, as getScheduledRestore gives it"))
+			return
+		}
+		setAt = t
+	}
+	status, _, err := b.keys.do(r.Context(), b, who, "cancelScheduledRestore", r.Header.Get("Idempotency-Key"), []byte(r.URL.RawQuery), func() (int, any, error) {
+		p, err := b.sched.hold(setAt)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -501,6 +528,10 @@ func (b *backups) cancelScheduled(w http.ResponseWriter, r *http.Request) {
 		}
 		b.sched.callOff(p)
 		return http.StatusNoContent, nil, nil
+	}, func(time.Time) (int, any, bool, error) {
+		// A call-off whose process stopped before it answered: the restore it called
+		// off went with that process, and any restore waiting now was set after it.
+		return http.StatusNoContent, nil, true, nil
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -525,8 +556,23 @@ func (b *backups) restoreNotice(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, shared(err))
 		return
 	}
+	n := b.sched.notice(r.Context())
+	// The admin writes the reason for the firm's people; clients see only the countdown.
+	if !firmSide(c.Principal) {
+		n["reason"] = ""
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, b.sched.notice(r.Context()))
+	writeJSON(w, http.StatusOK, n)
+}
+
+// firmSide reports whether p works at the firm: any role but client.
+func firmSide(p domain.Principal) bool {
+	for _, r := range p.Roles {
+		if r != domain.RoleClient {
+			return true
+		}
+	}
+	return false
 }
 
 // passiveRead marks the requests that authenticate without sliding a session's idle time:

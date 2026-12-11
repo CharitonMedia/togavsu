@@ -137,6 +137,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		return 1
 	case <-ctx.Done():
 	}
+	app.StopRestores()
 	shut, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := proxyServer.Shutdown(shut); err != nil && !errors.Is(err, http.ErrServerClosed) {

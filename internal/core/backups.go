@@ -1136,6 +1136,22 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	status, out, err := b.keys.do(r.Context(), b, p, "createRestore", r.Header.Get("Idempotency-Key"), raw, func() (int, any, error) {
 		return b.makeRestore(r, p)
+	}, func(since time.Time) (int, any, bool, error) {
+		// The core stopped before it answered, maybe because the restore it started
+		// restarted it. A restore the supervisor started since is that request's.
+		var got struct {
+			Restores []supRestore `json:"restores"`
+		}
+		if err := b.call(r.Context(), http.MethodGet, "/v1/restores", "", nil, &got); err != nil {
+			return 0, nil, false, err
+		}
+		for _, rec := range got.Restores {
+			if !rec.Started.Before(since.Truncate(time.Second)) {
+				return http.StatusCreated, restoreJSON(rec, string(p.UserID)), true, nil
+			}
+		}
+		// Nothing started: a countdown it set went with that process.
+		return 0, nil, false, nil
 	})
 	if err != nil {
 		restoreFail(w, err)
@@ -1160,6 +1176,7 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal) (int, any, er
 	if err != nil {
 		return 0, nil, err
 	}
+	b.sched.settle(r.Context())
 	now := b.now()
 	owned, _ := r.Context().Value(formUploadKey{}).(bool)
 	pend := &pendingRestore{src: req.src, formOwned: owned && req.src.upload != "", by: p, createdAt: now,

@@ -301,10 +301,97 @@
       return false;
     });
   }
+  // A checked POST still goes by fetch, not by leaving the page: when Togavsu stops
+  // between the check and the save, the answer is the maintenance page, and a native
+  // submit would put it in place of what was typed. By fetch the page stays until
+  // Togavsu has the save.
+  var sending = null;   // the checked form, until its submit reaches the window
+  var sendingBy = null;
+  function attr(by, f, byName, name) {
+    if (by && by.hasAttribute && by.hasAttribute(byName)) return by.getAttribute(byName) || "";
+    return (f.getAttribute && f.getAttribute(name)) || "";
+  }
+  function formBody(f, by) {
+    var data;
+    try { data = by ? new FormData(f, by) : new FormData(f); } catch (e) {
+      data = new FormData(f);
+      if (by && by.name) data.append(by.name, by.value || "");
+    }
+    if (attr(by, f, "formenctype", "enctype").toLowerCase() === "multipart/form-data") return data;
+    var out = new URLSearchParams();
+    data.forEach(function (v, k) { out.append(k, typeof v === "string" ? v : (v && v.name) || ""); });
+    return out;
+  }
+  function saveFile(blob, disposition) {
+    var m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+    var a = el("a");
+    a.setAttribute("href", URL.createObjectURL(blob));
+    a.setAttribute("download", m ? decodeURIComponent(m[1]) : "");
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+  // A save that never reached Togavsu: the page stays, with the box up.
+  function notSaved(r) {
+    var after = r ? failed(r) : Promise.resolve();
+    return after.then(function () {
+      if (!blocking) showOutage();
+      stopSave();
+      schedule(nextDelay());
+    });
+  }
+  function send(f, by) {
+    var action = (by && by.hasAttribute && by.hasAttribute("formaction") ? by.formAction : f.action) || window.location.href;
+    var req;
+    try {
+      req = fetch(action, { method: "POST", body: formBody(f, by), credentials: "same-origin", headers: { Accept: "text/html" } });
+    } catch (e) {
+      notSaved();
+      return;
+    }
+    req.then(function (r) {
+      if (r.status === 502 || r.status === 503 || r.status === 504) return notSaved(r);
+      // Togavsu has the save. Show its answer as the native submit would have.
+      if (r.redirected) { window.location.assign(r.url); return null; }
+      var disposition = (r.headers && r.headers.get && r.headers.get("Content-Disposition")) || "";
+      if (/^\s*attachment/i.test(disposition)) return r.blob().then(function (b) { saveFile(b, disposition); });
+      var type = (r.headers && r.headers.get && r.headers.get("Content-Type")) || "";
+      return r.text().then(function (t) {
+        document.open();
+        if (/html/i.test(type)) {
+          document.write(t);
+          document.close();
+          return;
+        }
+        document.write("<!doctype html><title>Togavsu</title><pre id=\"restore-answer\"></pre>");
+        document.close();
+        var pre = document.getElementById("restore-answer");
+        if (pre) pre.textContent = t;
+      });
+    }, function () { return notSaved(); });
+  }
+  // The window's submit listener runs after every other one, so a handler that stops
+  // the submit still can.
+  function last(e) {
+    var f = e.target;
+    if (sending === null || sending !== f) return;
+    var by = sendingBy;
+    sending = null;
+    sendingBy = null;
+    if (e.defaultPrevented || attr(by, f, "formmethod", "method").toLowerCase() !== "post") return;
+    e.preventDefault();
+    send(f, by);
+  }
+  if (window.addEventListener) window.addEventListener("submit", last, false);
   function submitted(e) {
     if (blocking) { blocked(e); return; }
     var f = e.target;
-    if (released !== null && released === f) { released = null; return; }
+    if (released !== null && released === f) {
+      released = null;
+      sending = f;
+      sendingBy = e.submitter || null;
+      return;
+    }
     var by = e.submitter || null;
     if (!f || typeof f.requestSubmit !== "function" || !f.hasAttribute || htmxForm(f) || otherWindow(f, by)) return;
     e.preventDefault();
