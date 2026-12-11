@@ -83129,7 +83129,7 @@
           },
           "client": {
             "type": "string",
-            "description": "The primary client's name, or the first client's when none is primary. Empty when the matter has no client."
+            "description": "The primary client's name, or, when none is primary, the name of the client added first. Empty when the matter has no client."
           },
           "status": {
             "type": "string",

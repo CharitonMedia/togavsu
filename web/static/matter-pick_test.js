@@ -2,8 +2,9 @@
 // Behavioural check for matter-pick.js on a small fake DOM: the search box asks the
 // lookup with the typed text, its hits replace the list, Enter picks the first hit into
 // the picker's own field, clearing the box brings the starting list back with the choice
-// kept, a full list's matter id box becomes a select with the same name, and a failed
-// lookup puts that matter id box back.
+// kept, a full list's matter id box becomes a select with the same name, a failed
+// lookup puts that matter id box back, and neither a reply for text the user has since
+// changed nor a failed lookup leaves a match that Enter can pick.
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -121,6 +122,20 @@ dlC.appendChild(opt("m-1", "2026-0001 · New"));
 const noteC = wrapC.appendChild(new El("span"));
 noteC.className = "muted";
 
+// A select picker for the stale answer checks: a reply for text the user has since
+// changed, and a failed lookup, must never leave a match that Enter can pick.
+const wrapD = body.appendChild(new El("span"));
+wrapD.className = "matter-pick";
+wrapD.setAttribute("data-matter-lookup", "/api/v1/matters/lookup?pickable=true");
+const selD = wrapD.appendChild(new El("select"));
+selD.setAttribute("id", "timer-matter");
+selD.setAttribute("name", "matter_id");
+selD.appendChild(opt("", "Select matter", true));
+selD.appendChild(opt("m-d1", "2026-0101 · First"));
+selD.appendChild(opt("m-d2", "2026-0102 · Second"));
+let changesD = 0;
+selD.addEventListener("change", () => { changesD++; });
+
 const asked = [];
 const timers = [];
 const ctx = {
@@ -131,7 +146,7 @@ const ctx = {
   clearTimeout: () => {},
   fetch: (url, opts) => {
     asked.push({ url, opts });
-    if (url.indexOf("/broken/") === 0) return Promise.resolve({ ok: false, status: 503 });
+    if (url.indexOf("/broken/") === 0 || url.indexOf("q=down") >= 0) return Promise.resolve({ ok: false, status: 503 });
     const data = url.indexOf("q=old") >= 0
       ? [{ matter_id: "m-old", label: "2019-0042 · Old estate", client: "Avery Sample" }, { matter_id: "m-old2", label: "2018-0001 · Old trust", client: "" }]
       : url.indexOf("q=two") >= 0 ? [{ matter_id: "m-two", label: "2020-0002 · Second", client: "" }] : [];
@@ -213,6 +228,43 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
   if (wrapC.children.indexOf(idBoxC) > wrapC.children.indexOf(dlC) || wrapC.children.indexOf(dlC) > wrapC.children.indexOf(noteC)) fail("restored fields out of order");
   if (boxC.parentNode) fail("the search box stayed after search stopped working");
   if (wrapC.querySelector(".matter-pick-status").textContent !== "Search isn't working right now. Type the matter id.") fail("failure status: " + wrapC.querySelector(".matter-pick-status").textContent);
+
+  // Enter, then an edit before the answer comes: the answer is for the old text, so it
+  // neither redraws the list nor picks a matter, and no change event reaches the form.
+  const boxD = wrapD.querySelectorAll("input").find((e) => e.className === "matter-pick-q");
+  const statusD = wrapD.querySelector(".matter-pick-status");
+  const startD = "|m-d1|m-d2";
+  boxD.value = "old";
+  boxD.dispatchEvent({ type: "input" });
+  key(boxD, "Enter");
+  boxD.value = "two";
+  boxD.dispatchEvent({ type: "input" });
+  await flush(); await flush();
+  if (selD.value !== "" || changesD !== 0) fail("a reply for text since changed picked " + selD.value);
+  if (selD.options.map((o) => o.value).join("|") !== startD) fail("a reply for text since changed redrew the list: " + selD.options.map((o) => o.value).join("|"));
+  timers[timers.length - 1]();
+  await flush(); await flush();
+  if (selD.options.map((o) => o.value).join("|") !== "|m-two" || selD.value !== "" || changesD !== 0) fail("the Enter before the edit still picked: " + selD.value);
+  key(boxD, "Enter");
+  if (selD.value !== "m-two" || changesD !== 1) fail("Enter after the answer didn't pick the current match: " + selD.value);
+
+  // A failed lookup on a list that isn't capped brings the starting list back, keeping the
+  // matter chosen, so Enter has no earlier search's match to pick.
+  boxD.value = "old";
+  boxD.dispatchEvent({ type: "input" });
+  timers[timers.length - 1]();
+  await flush(); await flush();
+  if (!selD.options.some((o) => o.value === "m-old" && o.hasAttribute("data-hit"))) fail("the old search found nothing");
+  boxD.value = "down";
+  boxD.dispatchEvent({ type: "input" });
+  timers[timers.length - 1]();
+  await flush(); await flush();
+  if (selD.options.map((o) => o.value).join("|") !== "|m-two|m-d1|m-d2" || selD.value !== "m-two") fail("a failed lookup didn't bring back the starting list: " + selD.options.map((o) => o.value).join("|"));
+  if (selD.options.some((o) => o.hasAttribute("data-hit"))) fail("a failed lookup left matches Enter can pick");
+  if (statusD.textContent !== "Search isn't working right now. Pick from the list.") fail("failure status: " + statusD.textContent);
+  key(boxD, "Enter");
+  if (selD.value !== "m-two" || changesD !== 1) fail("Enter after a failed lookup picked " + selD.value);
+  if (boxD.parentNode !== wrapD) fail("a failed lookup on a list that isn't capped took the search box away");
 
   const boxes = body.querySelectorAll("input").length;
   ctx.TogavsuMatterPick.scan(doc);

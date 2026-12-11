@@ -247,3 +247,32 @@ func TestMatterListFieldNamesLookup(t *testing.T) {
 		t.Fatalf("readable: %s", got)
 	}
 }
+
+// A matter with several clients and none primary shows the client added first, the same
+// one on every search, though the store gives its parties in no set order.
+func TestLookupMattersClientWithNoPrimaryIsStable(t *testing.T) {
+	f := newLookupFixture(t)
+	ctx := context.Background()
+	m := f.newer[0]
+	for _, name := range [][2]string{{"Zed", "Zeller"}, {"Abe", "Able"}, {"Mo", "Middle"}, {"Bea", "Baker"}, {"Cy", "Cole"}} {
+		c, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: name[0], FamilyName: name[1]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.svc.AddParty(ctx, f.staff, m.ID, PartyInput{ContactID: c.ID, Role: "client"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 50; i++ {
+		got, err := f.svc.LookupMatters(ctx, f.staff, m.Number, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Hits) != 1 || got.Hits[0].ID != m.ID {
+			t.Fatalf("lookup %d: %+v", i, got)
+		}
+		if got.Hits[0].Client != "Zed Zeller" {
+			t.Fatalf("lookup %d shows client %q, want the client added first, Zed Zeller", i, got.Hits[0].Client)
+		}
+	}
+}

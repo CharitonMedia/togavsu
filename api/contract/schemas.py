@@ -546,7 +546,7 @@ SCHEMAS = _register(
                 "matter_id": _uuid(),
                 "number": {"type": "string"},
                 "name": {"type": "string"},
-                "client": {"type": "string", "description": "The primary client's name, or the first client's when none is primary. Empty when the matter has no client."},
+                "client": {"type": "string", "description": "The primary client's name, or, when none is primary, the name of the client added first. Empty when the matter has no client."},
                 "status": _MATTER_STATUS,
                 "label": {"type": "string", "description": "The matter pickers' label: the number and name."},
             },

@@ -162,6 +162,8 @@
             status.textContent = "Search isn't working right now. Type the matter id.";
             return;
           }
+          // The starting list comes back, so Enter can't pick a match of an earlier search.
+          fill(start);
           status.textContent = "Search isn't working right now. Pick from the list.";
         });
     }
@@ -171,6 +173,12 @@
     box.addEventListener("change", function (e) { e.stopPropagation(); });
     box.addEventListener("input", function () {
       clearTimeout(timer);
+      // The text changed, so the lookup on its way, an Enter waiting for it and the matches
+      // on show are all for the text before: none of them may pick a matter now.
+      asked++;
+      waiting = 0;
+      pickWhenDone = false;
+      for (var i = 0; i < sel.options.length; i++) { sel.options[i].removeAttribute("data-hit"); }
       timer = setTimeout(run, WAIT_MS);
     });
     box.addEventListener("keydown", function (e) {

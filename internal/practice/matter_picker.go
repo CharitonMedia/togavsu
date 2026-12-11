@@ -111,7 +111,8 @@ type MatterHit struct {
 	ID     domain.ID `json:"matter_id"`
 	Number string    `json:"number"`
 	Name   string    `json:"name"`
-	// Client is the matter's primary client, or its first client when none is primary.
+	// Client is the matter's primary client, or, when none is primary, the client added
+	// first.
 	Client string `json:"client"`
 	Status string `json:"status"`
 	// Label is the picker's label for the matter: its number and name.
@@ -190,30 +191,38 @@ func (s *Service) clientNameMatters(q []byte) map[domain.ID]bool {
 	return out
 }
 
-// clientName is the matter's primary client's name, or its first client's when none is
-// primary, or empty.
+// clientName is the name of the matter's client that clientBefore puts first: its primary
+// client, or, when none is primary, the client added first. Empty when it has no client.
+// The store gives parties in no set order, so the choice must not hang on that order, or
+// the client a picker shows could change from one search to the next.
 func (s *Service) clientName(ctx context.Context, matter domain.ID) string {
-	var first domain.ID
-	for _, party := range s.db.Parties(matter, domain.ID("")) {
-		if party.Role != "client" {
-			continue
-		}
-		if party.Primary {
-			first = party.ContactID
-			break
-		}
-		if first.IsZero() {
-			first = party.ContactID
+	parties := s.db.Parties(matter, domain.ID(""))
+	var pick *domain.MatterParty
+	for i := range parties {
+		if parties[i].Role == "client" && (pick == nil || clientBefore(&parties[i], pick)) {
+			pick = &parties[i]
 		}
 	}
-	if first.IsZero() {
+	if pick == nil {
 		return ""
 	}
-	c, err := s.db.Contact(ctx, first)
+	c, err := s.db.Contact(ctx, pick.ContactID)
 	if err != nil {
 		return ""
 	}
 	return c.FullName
+}
+
+// clientBefore orders a matter's client parties for the one a matter lookup shows: a
+// primary client first, then the one added first, then by id.
+func clientBefore(a, b *domain.MatterParty) bool {
+	if a.Primary != b.Primary {
+		return a.Primary
+	}
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.Before(b.CreatedAt)
+	}
+	return a.ID < b.ID
 }
 
 // Field renders the picker for a form field named name, with id as its element id when
