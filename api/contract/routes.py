@@ -2401,7 +2401,13 @@ def _billing(api: Contract) -> None:
             "walled matter the caller can't see is not_found and issues nothing. An operating destination needs "
             "payments:write on the caller and on the module; a trust destination also needs trust:write on both, "
             "checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. "
-            "The processor's later callback needs no iframe or signed-in viewer."
+            "The processor's later callback needs no iframe or signed-in viewer. "
+            "With autopay true (a client trust deposit with the autopay box ticked, on a module with its payment.plans.v1 setup), "
+            "Togavsu then calls the module's start_autopay_payment and answers with authorization_url, the module's own page where "
+            "the client enters the card or bank account; the browser goes there at once. Togavsu never stores, logs or audits that "
+            "address, and that answer isn't kept for an Idempotency-Key replay. When the module refuses or gives no answer, the "
+            "answer is 502 module_refused or module_unavailable, nothing is charged, and the initialization is denied so its grant "
+            "can't record a payment."
         ),
         tag="Billing",
         features=["payments"],
@@ -2411,7 +2417,7 @@ def _billing(api: Contract) -> None:
         response="ProcessorInitialization",
         success="201",
         events=["payment.processor_authorized"],
-        error_codes=["forbidden", "scope_denied"],
+        error_codes=["forbidden", "scope_denied", "module_unavailable", "module_refused"],
         replaceable="time",
         extra_access={**WALL, "client":"own_matter", "processor_issuance": "payment_processor", "event_read_scopes": ["payments:write"]},
     )
