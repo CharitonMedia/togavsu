@@ -120,9 +120,11 @@ type ProcessorInit struct {
 	// AuthorizationURL is the module's own page from start_autopay_payment's answer. It is
 	// only in the answer to the client's browser and is never stored, logged or audited.
 	AuthorizationURL string `json:"-"`
-	// SetAsideAt is when the module reported this checkout's payment completed after its
-	// client lost access to the matter (setAsideCheckout): the money was recorded as a trust
-	// deposit, no autopay turns on from it, and staff were told to check it.
+	// SetAsideAt is when the module reported this grant's payment completed after its
+	// client lost standing on the matter (setAsideCheckoutIn): turned off, taken off the
+	// matter or walled out. The money was recorded once where the module sent it (a trust
+	// deposit for a trust payment) and applied to nothing, no autopay turns on from it, and
+	// staff were told to check it.
 	SetAsideAt *time.Time `json:"set_aside_at,omitempty"`
 }
 
@@ -427,40 +429,53 @@ func (s *Service) clientPaymentAccess(ctx context.Context, p domain.Principal, m
 	return nil
 }
 
-// processorGrant resolves a grant a processor module presents. The module token must be the
-// processor's own; the grant must check, be unexpired and unrevoked. The principal returned
-// is the authorizing staff member's current access, acting through the module, so roles and
-// walls still apply to the bound payment.
-func (s *Service) processorGrant(ctx context.Context, p domain.Principal, credential string) (ProcessorInit, domain.Principal, error) {
+// processorGrant resolves a grant a processor module presents, in two parts.
+//
+// The grant itself always has to hold: the module token must be the processor's own; the
+// grant must check, be unexpired and unrevoked, and its checkout (if any) answered. The
+// caller then holds the module to the grant's bound fields (matter, contact, invoice,
+// amount, destination, the reserved payment id and its one recording).
+//
+// The standing of the person who authorized it is separate. A staff member's grant carries
+// that person's current access: they must still be active, and roles and walls apply to
+// the bound payment. A client's grant runs as a grant-scoped system principal, because a
+// client stays read-only in domain.Decide (CORE-23). The client's current standing (still
+// an active user, still linked to the bound contact, the matter still shared with them as a
+// client and inside any wall) is reported as lost instead of refusing the grant: it only
+// decides whether a new payment may be recorded and whether autopay may turn on. Money the
+// module reports already collected for a client who lost standing is kept once, set aside
+// (setAsideCheckoutIn), so a deactivated client, one taken off the matter, or one walled
+// out never leaves collected funds out of trust.
+func (s *Service) processorGrant(ctx context.Context, p domain.Principal, credential string) (ProcessorInit, domain.Principal, bool, error) {
 	if ClientOnly(p) {
-		return ProcessorInit{}, domain.Principal{}, domain.Forbidden("client context cannot write generic payments, including with a processor grant")
+		return ProcessorInit{}, domain.Principal{}, false, domain.Forbidden("client context cannot write generic payments, including with a processor grant")
 	}
 	denied := domain.Forbidden("the processor authorization is missing, invalid, expired, or revoked")
 	rest, ok := strings.CutPrefix(strings.TrimSpace(credential), grantPrefix)
 	id, encoded, cut := strings.Cut(rest, ".")
 	if !ok || !cut {
-		return ProcessorInit{}, domain.Principal{}, denied
+		return ProcessorInit{}, domain.Principal{}, false, denied
 	}
 	secret, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return ProcessorInit{}, domain.Principal{}, denied
+		return ProcessorInit{}, domain.Principal{}, false, denied
 	}
 	var row ProcessorInit
 	if err := s.d.Store.Get(ctx, kindProcessorInit, id, &row); err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return ProcessorInit{}, domain.Principal{}, denied
+			return ProcessorInit{}, domain.Principal{}, false, denied
 		}
-		return ProcessorInit{}, domain.Principal{}, err
+		return ProcessorInit{}, domain.Principal{}, false, err
 	}
 	sum := sha256.Sum256(secret)
 	if !hmac.Equal([]byte(hex.EncodeToString(sum[:])), []byte(row.SecretHash)) {
-		return ProcessorInit{}, domain.Principal{}, denied
+		return ProcessorInit{}, domain.Principal{}, false, denied
 	}
 	if (p.Source != domain.SourceModule && p.Source != domain.SourceService) || p.ModuleID != row.ProcessorModuleID {
-		return ProcessorInit{}, domain.Principal{}, domain.Forbidden("the processor authorization was issued to another module")
+		return ProcessorInit{}, domain.Principal{}, false, domain.Forbidden("the processor authorization was issued to another module")
 	}
 	if row.Revoked || row.Status != "authorized" || !checkoutOpened(row) {
-		return ProcessorInit{}, domain.Principal{}, denied
+		return ProcessorInit{}, domain.Principal{}, false, denied
 	}
 	if !s.now().Before(row.ExpiresAt) {
 		if pay, err := s.payment(ctx, row.PaymentID); err == nil && pay.Status == PayPending {
@@ -469,38 +484,43 @@ func (s *Service) processorGrant(ctx context.Context, p domain.Principal, creden
 				days = 30
 			}
 			if !s.now().Before(pay.CreatedAt.Add(time.Duration(days) * 24 * time.Hour)) {
-				return ProcessorInit{}, domain.Principal{}, denied
+				return ProcessorInit{}, domain.Principal{}, false, denied
 			}
 		} else {
-			return ProcessorInit{}, domain.Principal{}, denied
+			return ProcessorInit{}, domain.Principal{}, false, denied
 		}
 	}
 	user, err := s.d.Practice.User(ctx, row.AuthorizedBy)
-	if err != nil || !user.Active {
-		return ProcessorInit{}, domain.Principal{}, denied
+	if err != nil {
+		return ProcessorInit{}, domain.Principal{}, false, denied
 	}
 	roles, err := domain.ParseRoles(user.Roles)
 	if err != nil {
-		return ProcessorInit{}, domain.Principal{}, denied
+		return ProcessorInit{}, domain.Principal{}, false, denied
 	}
 	dp := domain.Principal{UserID: user.ID, Roles: roles, Source: domain.SourceModule, ModuleID: row.ProcessorModuleID, TokenID: p.TokenID}
+	if !ClientOnly(dp) {
+		if !user.Active {
+			return ProcessorInit{}, domain.Principal{}, false, denied
+		}
+		if err := proBonoAccess(dp, row.IsProBono); err != nil {
+			return ProcessorInit{}, domain.Principal{}, false, err
+		}
+		return row, dp, false, nil
+	}
+	// A client never marks a payment pro bono; a grant that says so is refused whatever
+	// the client's standing.
 	if err := proBonoAccess(dp, row.IsProBono); err != nil {
-		return ProcessorInit{}, domain.Principal{}, err
+		return ProcessorInit{}, domain.Principal{}, false, err
 	}
-	// A client may authorize a processor for their own matter (CORE-23) but stays
-	// read-only in domain.Decide. The bound createPayment / updatePaymentStatus runs
-	// as a grant-scoped system principal acting for that client, so payment and trust
-	// writes succeed without widening the client role.
-	if ClientOnly(dp) {
-		dp = domain.Principal{Source: domain.SourceSystem, UserID: user.ID, ModuleID: row.ProcessorModuleID, TokenID: p.TokenID}
-	}
-	return row, dp, nil
+	lost := !user.Active || s.clientPaymentAccess(ctx, dp, row.MatterID, row.ContactID) != nil
+	return row, domain.Principal{Source: domain.SourceSystem, UserID: user.ID, ModuleID: row.ProcessorModuleID, TokenID: p.TokenID}, lost, nil
 }
 
 // ProcessorGrantDestination returns the destination a presented grant binds, for the
 // handler's trust:write check on the module token.
 func (s *Service) ProcessorGrantDestination(ctx context.Context, p domain.Principal, credential string) (string, error) {
-	row, _, err := s.processorGrant(ctx, p, credential)
+	row, _, _, err := s.processorGrant(ctx, p, credential)
 	return row.Destination, err
 }
 
@@ -509,7 +529,7 @@ func (s *Service) ProcessorGrantDestination(ctx context.Context, p domain.Princi
 // the amount, destination and trust account must match (forbidden). A repeat with the same
 // fields returns the original payment; a different one is a conflict.
 func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal, credential string, in PaymentInput) (Payment, error) {
-	grant, dp, err := s.processorGrant(ctx, p, credential)
+	grant, dp, gone, err := s.processorGrant(ctx, p, credential)
 	if err != nil {
 		return Payment{}, err
 	}
@@ -548,7 +568,6 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	}
 	row.ID = grant.PaymentID
 	row.ReplenishmentRequestID = grant.ReplenishmentRequestID
-	gone := s.checkoutClientGone(ctx, grant)
 	aside := false
 	var out Payment
 	err = s.write(ctx, dp, func(t *txn) error {
@@ -574,6 +593,11 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 			return errCheckoutClientGone()
 		}
 		out = row
+		if gone {
+			// Money already collected: kept where the module sent it, applied to nothing.
+			out.InvoiceID = ""
+			t.aside = out.ID
+		}
 		if err := s.insertPayment(t, &out); err != nil {
 			return err
 		}
@@ -594,24 +618,17 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	return out, nil
 }
 
-// checkoutClientGone reports whether grant is an autopay checkout whose client can no
-// longer pay on its matter, checked as a new pay page submission would be
-// (autopayClientAccess): walled out of the matter or taken off it since the module's page
-// opened. Its grant then records no new payment except one the module already completed,
-// which is set aside (setAsideCheckoutIn).
-func (s *Service) checkoutClientGone(ctx context.Context, grant ProcessorInit) bool {
-	return grant.Autopay != nil && s.autopayClientAccess(ctx, grant) != nil
-}
-
-// errCheckoutClientGone refuses a pending or failed payment under an autopay checkout whose
-// client lost access to the matter.
+// errCheckoutClientGone refuses a new pending or failed payment under a client's grant once
+// the client lost standing on the matter (processorGrant): turned off, taken off the matter
+// or walled out since the payment started. Only money the module already collected is
+// recorded then, set aside (setAsideCheckoutIn).
 func errCheckoutClientGone() error {
 	return domain.Forbidden("the client who started this payment can no longer pay on this matter; this authorization records only a payment the processor already completed")
 }
 
 // setAsideCheckoutIn marks initialization id set aside in t, once, with an audit row: the
-// module completed its payment after the client lost access, so the money is kept as a
-// trust deposit and no autopay turns on from it.
+// module completed its payment after the client lost standing on the matter, so the money
+// is kept where the module sent it, applied to nothing, and no autopay turns on from it.
 func (s *Service) setAsideCheckoutIn(t *txn, id domain.ID) error {
 	var row ProcessorInit
 	if err := s.d.Store.Get(t.ctx, kindProcessorInit, string(id), &row); err != nil {
@@ -625,21 +642,32 @@ func (s *Service) setAsideCheckoutIn(t *txn, id domain.ID) error {
 	if err := t.put(kindProcessorInit, row.ID, row); err != nil {
 		return err
 	}
-	t.audit("processor_initialization", row.ID, "set_aside", "", "client lost access", "completed payment kept as a trust deposit; no autopay")
+	t.audit("processor_initialization", row.ID, "set_aside", "", "client lost access", "completed payment kept unapplied; no autopay")
 	return nil
 }
 
-// checkoutAsideAttention logs a set-aside checkout payment and tells the matter's
+// checkoutAsideAttention logs a set-aside processor payment and tells the matter's
 // responsible attorney and admins inside the wall, once the recording commits. The client
 // gets nothing: they can no longer see the matter.
 func (s *Service) checkoutAsideAttention(ctx context.Context, grant ProcessorInit, pay Payment) {
 	ctx = context.WithoutCancel(ctx)
 	name := s.autopayProcessorName(ctx, grant.ProcessorModuleID)
-	s.logPaymentError(ctx, grant.MatterID, "PAY-AUTOPAY-ASIDE", name+" reported charge "+pay.ReferenceNumber+" completed for the autopay payment of processor initialization "+string(grant.ID)+
-		", but the client who started it can no longer pay on this matter. Togavsu recorded it as a trust deposit, turned on no autopay, and set it aside for staff to check.", "", "")
-	text := "The client started a payment with autopay on " + name + "'s page, then was walled out of this matter or taken off it before " + name + " reported the charge. " + name +
-		" charged " + dollars(pay.AmountCents) + ", so Togavsu recorded it once as a trust deposit on the matter, but didn't turn on autopay and didn't apply it to any invoice. " +
-		"Check the charge with the payment module and decide whether the firm keeps the deposit or refunds it." +
+	kind, started, kept, off := "payment", "a payment", "a trust deposit", ""
+	if grant.Autopay != nil {
+		kind, started, off = "autopay payment", "a payment with autopay", ", turned on no autopay"
+	}
+	if pay.Destination == DestOperating {
+		kept = "an operating payment"
+	}
+	s.logPaymentError(ctx, grant.MatterID, "PAY-AUTOPAY-ASIDE", name+" reported charge "+pay.ReferenceNumber+" completed for the "+kind+" of processor initialization "+string(grant.ID)+
+		", but the client who started it can no longer pay on this matter. Togavsu recorded it as "+kept+", applied it to nothing"+off+", and set it aside for staff to check.", "", "")
+	text := "The client started " + started + " on " + name + "'s page, then lost access to this matter before " + name + " reported the charge: their account was turned off, " +
+		"they were taken off the matter, or they were walled out of it. " + name + " charged " + dollars(pay.AmountCents) + ", so Togavsu recorded it once as " + kept +
+		" on the matter in their name, but didn't apply it to any invoice"
+	if grant.Autopay != nil {
+		text += " and didn't turn on autopay"
+	}
+	text += ". Check the charge with the payment module and decide whether the firm keeps the money or refunds it." +
 		"\nPayment id: " + string(pay.ID) + "\nTransaction id: " + pay.ReferenceNumber
 	s.sendMatterAttention(ctx, grant.MatterID, grant.ContactID, "Check a payment from a client who lost access", text, "/billing/payments")
 }
@@ -647,7 +675,7 @@ func (s *Service) checkoutAsideAttention(ctx context.Context, grant ProcessorIni
 // UpdateProcessorPaymentStatus is updatePaymentStatus under a processor grant: only the
 // bound payment (another is not_found), and only its status.
 func (s *Service) UpdateProcessorPaymentStatus(ctx context.Context, p domain.Principal, credential string, id domain.ID, status string) (Payment, error) {
-	grant, dp, err := s.processorGrant(ctx, p, credential)
+	grant, dp, gone, err := s.processorGrant(ctx, p, credential)
 	if err != nil {
 		return Payment{}, err
 	}
@@ -657,9 +685,9 @@ func (s *Service) UpdateProcessorPaymentStatus(ctx context.Context, p domain.Pri
 	if err := statusUpdateAllowed(dp, status); err != nil {
 		return Payment{}, err
 	}
-	// A payment recorded before its client lost access may still move; one completed after
-	// is kept as a trust deposit and set aside, in the same transaction.
-	gone := s.checkoutClientGone(ctx, grant)
+	// A payment recorded before its client lost standing may still move; one completed after
+	// is kept where the module sent it, applied to nothing and set aside, in the same
+	// transaction.
 	aside := false
 	var out Payment
 	err = s.write(ctx, dp, func(t *txn) error {
@@ -673,6 +701,9 @@ func (s *Service) UpdateProcessorPaymentStatus(ctx context.Context, p domain.Pri
 		}
 		var changed bool
 		var err error
+		if gone && status == PayCompleted {
+			t.aside = id
+		}
 		if out, changed, err = s.updatePaymentStatusIn(t, dp, id, status); err != nil {
 			return err
 		}
