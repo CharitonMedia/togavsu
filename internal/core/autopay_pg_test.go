@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"errors"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -1582,6 +1583,135 @@ func TestAutopayApplicationReadsTheBalanceItApplies(t *testing.T) {
 			} else if applied != 0 || transfers != 0 || r.f.count(`SELECT count(*) FROM core.payments WHERE invoice_id=$1 AND method='internal_transfer'`, inv) != 0 ||
 				r.f.count(`SELECT count(*) FROM core.audit_log WHERE entity='invoice_autopay_charge' AND entity_id=$1 AND field='apply_pending' AND new_value='false' AND actor_id=$2`, charge, sys) != 1 {
 				t.Fatalf("an invoice paid in full: audited %d, transfers %d", applied, transfers)
+			}
+			if n := r.f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'error_code'='PAY-AUTOPAY-APPLY'`); n != 0 {
+				t.Fatalf("%d application failures logged for staff", n)
+			}
+		})
+	}
+}
+
+// TestAutopayTwoCoresApplicationHoldsTheBalance: with payments.autopay_apply_to_invoice
+// on, a second core on the same database records a payment by hand on the invoice at the
+// moment the application has read the balance in its transaction and sized the transfer,
+// before it applies it.
+//
+// locked: the application holds the invoice's row lock, so the second core's payment waits
+// for it. The application pays the whole balance, and the payment then reads a paid
+// invoice and is refused as more than the balance due.
+//
+// stale: with the lock turned off, the payment commits first and the transfer sized before
+// it no longer fits. That isn't a refusal: apply_pending stays set and nothing is logged
+// for staff, so the poll's pass over waiting applications sizes it again and applies only
+// what remains, and the invoice ends paid.
+func TestAutopayTwoCoresApplicationHoldsTheBalance(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		name := "locked"
+		if stale {
+			name = "stale"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newAutopayRig(t)
+			r.f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.autopay_apply_to_invoice", map[string]any{"value": true})
+			inv, due := r.invoice(t, r.matter, 25, 300_00)
+			charge, _, _, _ := r.charge(t, inv)
+
+			// The second core's connections carry their own application_name, so the hook can
+			// see its payment waiting on a lock.
+			app := "togavsu-second-core-" + name
+			cfg := r.f.cfg
+			u, err := url.Parse(cfg.DatabaseURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := u.Query()
+			q.Set("application_name", app)
+			u.RawQuery = q.Encode()
+			cfg.DatabaseURL = u.String()
+			other, err := Open(context.Background(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = other.Close() })
+			p := testkit.Caller(t, r.f.app.Identity, r.f.admin.kit()).Principal
+			hand := billing.PaymentInput{ContactID: domain.ID(r.contact), MatterID: domain.ID(r.matter), AmountCents: 25000,
+				Destination: billing.DestOperating, Method: "check", InvoiceID: domain.ID(inv)}
+
+			billing.SkipInvoiceLockForTest(stale)
+			t.Cleanup(func() { billing.SkipInvoiceLockForTest(false) })
+			var entered atomic.Bool
+			done := make(chan error, 1)
+			billing.OnAutopayApplyFitForTest(func(id domain.ID) {
+				if string(id) != inv || !entered.CompareAndSwap(false, true) {
+					return
+				}
+				// The payment's own after-commit work waits behind the running poll in
+				// production; here it is stopped until the payment is done.
+				billing.StopAutopaySyncForTest(true)
+				go func() {
+					_, err := other.Billing.CreatePayment(context.Background(), p, hand)
+					done <- err
+				}()
+				for {
+					if len(done) > 0 {
+						return
+					}
+					var waiting int
+					if err := r.f.app.Pool.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock'`, app).Scan(&waiting); err != nil {
+						t.Error(err)
+						return
+					}
+					if waiting > 0 {
+						return
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			})
+			t.Cleanup(func() { billing.OnAutopayApplyFitForTest(nil) })
+			r.reach(t, due)
+			r.poll(t)
+			billing.OnAutopayApplyFitForTest(nil)
+			if !entered.Load() {
+				t.Fatal("the application never sized a transfer")
+			}
+			payErr := <-done
+			billing.StopAutopaySyncForTest(false)
+			billing.SkipInvoiceLockForTest(false)
+
+			applied := int64(75000)
+			if stale {
+				if payErr != nil {
+					t.Fatalf("the second core's payment: %v", payErr)
+				}
+				// The poll's own pass over waiting applications sized it again already; a
+				// later tick finds nothing left to apply.
+				r.poll(t)
+				applied = 50000
+			} else {
+				var api *domain.APIError
+				if !errors.As(payErr, &api) || api.Code != domain.CodeValidation {
+					t.Fatalf("the second core's payment against a paid invoice: %v", payErr)
+				}
+			}
+			var balance int64
+			var status string
+			if err := r.f.app.Pool.QueryRow(`SELECT balance_due_cents, status FROM core.invoices WHERE id=$1`, inv).Scan(&balance, &status); err != nil {
+				t.Fatal(err)
+			}
+			if balance != 0 || status != "paid" {
+				t.Fatalf("invoice after the application: balance %d, status %s", balance, status)
+			}
+			if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid' AND NOT apply_pending`, charge) != 1 {
+				t.Fatal("the charge is still waiting to be applied")
+			}
+			sys := string(domain.SystemUserID)
+			if n := r.f.count(`SELECT count(*) FROM core.audit_log WHERE entity='invoice_autopay_charge' AND entity_id=$1 AND field='applied_payment_id' AND actor_id=$2`, charge, sys); n != 1 {
+				t.Fatalf("application audited %d times", n)
+			}
+			if r.f.count(`SELECT count(*) FROM core.trust_ledger WHERE matter_id=$1 AND entry_type='transfer_to_operating'`, r.matter) != 1 ||
+				r.f.count(`SELECT count(*) FROM core.trust_ledger WHERE matter_id=$1 AND entry_type='transfer_to_operating' AND amount_cents=$2`, r.matter, -applied) != 1 ||
+				r.f.count(`SELECT count(*) FROM core.payments WHERE invoice_id=$1 AND method='internal_transfer' AND status='completed' AND amount_cents=$2`, inv, applied) != 1 {
+				t.Fatalf("the application didn't transfer %d once", applied)
 			}
 			if n := r.f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'error_code'='PAY-AUTOPAY-APPLY'`); n != 0 {
 				t.Fatalf("%d application failures logged for staff", n)

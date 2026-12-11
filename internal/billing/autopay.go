@@ -1109,6 +1109,12 @@ func (s *Service) finishApplication(ctx context.Context, id domain.ID) error {
 	if err == nil {
 		return nil
 	}
+	var stale *staleFit
+	if errors.As(err, &stale) {
+		// The balance moved after the application sized it, so nothing was applied. That
+		// isn't a refusal: apply_pending stays set, and the next tick sizes it again.
+		return nil
+	}
 	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-APPLY", "Autopay charge "+string(c.ID)+" was deposited to trust but not applied to its invoice: "+err.Error(), "", "")
 	var de *domain.APIError
 	if errors.As(err, &de) && (de.Code == domain.CodeConflict || de.Code == domain.CodeValidation) {
@@ -1249,12 +1255,30 @@ func OnAutopayApplyReadForTest(f func(invoice domain.ID)) {
 	autopayApplyRead.Store(&f)
 }
 
+// autopayApplyFit runs inside the applying transaction, right after it sizes the
+// application from the invoice it read and before it applies the deposit, so a test can
+// have another core write to the invoice at that point. Tests set it with
+// OnAutopayApplyFitForTest.
+var autopayApplyFit atomic.Pointer[func(domain.ID)]
+
+// OnAutopayApplyFitForTest sets (or, with nil, clears) a func that each autopay application
+// runs in its transaction after it sizes the application and before it applies it.
+func OnAutopayApplyFitForTest(f func(invoice domain.ID)) {
+	if f == nil {
+		autopayApplyFit.Store(nil)
+		return
+	}
+	autopayApplyFit.Store(&f)
+}
+
 // applyAutopay moves the deposit from trust to the invoice it was scheduled for, as a
 // system trust-to-invoice application audited with the autopay id. The amount is decided
 // in the applying transaction, from the deposit and the invoice as it reads them: the
 // smaller of the deposit and the balance due. A payment or credit that commits after the
 // read above leaves a smaller application, and an invoice paid in full by then gets none:
-// apply_pending is cleared as finished and the deposit stays in trust.
+// apply_pending is cleared as finished and the deposit stays in trust. The transaction
+// holds the invoice's row lock from its read to its commit, so a payment or credit on
+// another core waits for it and then reads the balance it left.
 func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, pay Payment, trustID domain.ID) error {
 	inv, err := s.invoice(ctx, c.InvoiceID)
 	if err != nil {
@@ -1273,6 +1297,9 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 		dep, err := s.payment(t.ctx, pay.ID)
 		if err != nil {
 			return 0, err
+		}
+		if f := autopayApplyFit.Load(); f != nil {
+			(*f)(now.ID)
 		}
 		return min(dep.AmountCents, now.BalanceDueCents), nil
 	}

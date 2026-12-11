@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -84,6 +87,42 @@ func (s *Service) invoice(ctx context.Context, id domain.ID) (Invoice, error) {
 	return row, nil
 }
 
+// invoiceLockSkipped turns lockInvoice off, so a test can show what an application does
+// when a payment on another core commits between its read and its write. Tests set it with
+// SkipInvoiceLockForTest.
+var invoiceLockSkipped atomic.Bool
+
+// SkipInvoiceLockForTest turns the invoice row lock off (true) or back on (false).
+func SkipInvoiceLockForTest(skip bool) { invoiceLockSkipped.Store(skip) }
+
+// lockInvoice locks invoice id's row in t, in Postgres, until t ends. Every billing write
+// that reads an invoice to change it takes it before that read: a payment, a reversal or a
+// credit (applyToInvoice), a trust application (applyTrust, transfer, applyFlatFee), and
+// the invoice's own edits (writable and the rest). Service.mu orders those writes within
+// one core process; this lock orders them across every core process on the database, so a
+// write never sizes or saves a balance another core changed after its read. A missing row
+// locks nothing; the read that follows reports it.
+func (s *Service) lockInvoice(t *txn, id domain.ID) error {
+	pg, ok := s.d.Store.(*Postgres)
+	if !ok || invoiceLockSkipped.Load() {
+		return nil
+	}
+	var locked string
+	err := audit.Conn(t.ctx, pg.pool).QueryRowContext(t.ctx, `SELECT id FROM billing_records WHERE kind=$1 AND id=$2 FOR UPDATE`, kindInvoice, string(id)).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
+// lockedInvoice is invoice read in t after lockInvoice, for a write that changes it.
+func (s *Service) lockedInvoice(t *txn, id domain.ID) (Invoice, error) {
+	if err := s.lockInvoice(t, id); err != nil {
+		return Invoice{}, err
+	}
+	return s.invoice(t.ctx, id)
+}
+
 // sharedWithClient is true once the invoice has gone to the client.
 func sharedWithClient(inv Invoice) bool {
 	return inv.Status == StatusSent || inv.Status == StatusViewed || inv.Status == StatusPaid
@@ -133,7 +172,7 @@ func (s *Service) Invoice(ctx context.Context, p domain.Principal, id domain.ID)
 func (s *Service) markViewed(ctx context.Context, p domain.Principal, id domain.ID) (Invoice, error) {
 	var out Invoice
 	err := s.write(ctx, p, func(t *txn) error {
-		inv, err := s.invoice(t.ctx, id)
+		inv, err := s.lockedInvoice(t, id)
 		if err != nil {
 			return err
 		}
@@ -573,7 +612,7 @@ func (s *Service) draftOne(t *txn, m domain.Matter, from, to string) (Invoice, b
 
 // writable loads an invoice for a write the caller must be allowed on its matter.
 func (s *Service) writable(t *txn, id domain.ID, act domain.Action) (Invoice, error) {
-	inv, err := s.invoice(t.ctx, id)
+	inv, err := s.lockedInvoice(t, id)
 	if err != nil {
 		return Invoice{}, err
 	}
@@ -987,7 +1026,7 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 // write changed the invoice in the meantime it only records the failure.
 func (s *Service) undoSend(ctx context.Context, p domain.Principal, before, sent Invoice, cause error) error {
 	return s.write(context.WithoutCancel(ctx), p, func(t *txn) error {
-		cur, err := s.invoice(t.ctx, sent.ID)
+		cur, err := s.lockedInvoice(t, sent.ID)
 		if err != nil {
 			return err
 		}
@@ -1269,7 +1308,7 @@ func (s *Service) keepPDF(ctx context.Context, p domain.Principal, inv Invoice, 
 		return inv
 	}
 	err = s.write(ctx, p, func(t *txn) error {
-		row, err := s.invoice(t.ctx, cur.ID)
+		row, err := s.lockedInvoice(t, cur.ID)
 		if err != nil {
 			return err
 		}
