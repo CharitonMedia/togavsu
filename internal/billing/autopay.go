@@ -1273,18 +1273,22 @@ func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Paym
 		if err != nil {
 			return Payment{}, err
 		}
-		if len(found) > 1 {
-			return Payment{}, &reuseConflict{Why: "is recorded more than once"}
+		var match *Payment
+		for i := range found {
+			if match != nil {
+				return Payment{}, &reuseConflict{Why: "is recorded more than once"}
+			}
+			match = &found[i]
 		}
-		if len(found) == 1 {
-			why, err := s.reusedDepositMisfit(t, ap, in, found[0])
+		if match != nil {
+			why, err := s.reusedDepositMisfit(t, ap, in, *match)
 			if err != nil {
 				return Payment{}, err
 			}
 			if why != "" {
 				return Payment{}, &reuseConflict{Why: why}
 			}
-			return found[0], s.saveAutopayDeposit(t, in, ap.MatterID, found[0].ID)
+			return *match, s.saveAutopayDeposit(t, in, ap.MatterID, match.ID)
 		}
 	}
 	pay, err := s.buildPayment(t.ctx, t.p, PaymentInput{ContactID: ap.ContactID, MatterID: ap.MatterID, AmountCents: in.AmountCents, Destination: DestTrust,
@@ -1637,10 +1641,17 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 		actor = domain.SystemPrincipal()
 		actor.UserID = p.UserID
 	}
-	for pass := 1; ; pass++ {
+	dealt := map[domain.ID]bool{}
+	for {
 		handled, err := s.stopCharges(ctx, a, id)
 		if err != nil {
 			return InvoiceAutopay{}, err
+		}
+		progressed := false
+		for _, c := range handled {
+			if !dealt[c] {
+				dealt[c], progressed = true, true
+			}
 		}
 		busy := false
 		err = s.write(ctx, actor, func(t *txn) error {
@@ -1672,17 +1683,13 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 		if !busy {
 			return s.GetAutopay(ctx, p, id)
 		}
-		logPlan("autopay %s: an invoice was being scheduled for it while it stopped; the stop deals with that schedule first (round %d)", id, pass)
-		if pass == stopPasses {
+		logPlan("autopay %s: an invoice was being scheduled for it while it stopped; the stop deals with that schedule first", id)
+		if !progressed {
 			return InvoiceAutopay{}, &PaymentError{Message: "An invoice is being scheduled for this autopay right now, so autopay is still on. Try again in a minute.",
 				Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
 		}
 	}
 }
-
-// stopPasses is how many rounds a stop makes before it gives up on an autopay that keeps
-// getting new schedule work from another core.
-const stopPasses = 3
 
 // stopCharges is one round of a stop's work with the processor, before the autopay is
 // marked stopped: it finishes the autopay's schedule calls that got no answer, refuses

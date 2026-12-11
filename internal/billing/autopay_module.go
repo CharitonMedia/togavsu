@@ -1489,7 +1489,7 @@ func (s *Service) reusedDepositMisfit(t *txn, ap InvoiceAutopay, in paidCharge, 
 		return "is for " + dollars(pay.AmountCents) + ", not the " + dollars(in.AmountCents) + " charged", nil
 	case pay.TrustEntryID.IsZero():
 		return "has no trust ledger entry posted", nil
-	case pay.RefundedCents > 0 || pay.RefundStartedAt != nil || pay.RefundedAt != nil:
+	case positive(int64(pay.RefundedCents)) || pay.RefundStartedAt != nil || pay.RefundedAt != nil:
 		return "was refunded, in part or in full", nil
 	case !pay.PlanID.IsZero():
 		return "belongs to a payment plan", nil
@@ -1498,7 +1498,7 @@ func (s *Service) reusedDepositMisfit(t *txn, ap InvoiceAutopay, in paidCharge, 
 	if err != nil {
 		return "", err
 	}
-	if pending > 0 {
+	if positive(int64(pending)) {
 		return "has a refund pending", nil
 	}
 	var held string
