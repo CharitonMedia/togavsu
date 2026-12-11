@@ -2287,9 +2287,18 @@ func (o *Operations) markFailed(rec RestoreRecord, err error) (RestoreRecord, er
 	return o.persist(rec, phaseFailed, nil)
 }
 
+// finish ends a restore that stopped no writer. When the journal can't take the
+// failure either, memory still says it failed: nothing was stopped or changed,
+// and a record left running would hold the core's notice up while it is healthy.
+// The journal's earlier record is recovered at the next start.
 func (o *Operations) finish(rec RestoreRecord, err error) RestoreRecord {
 	saved, perr := o.markFailed(rec, err)
 	if perr != nil {
+		rec.Status = "failed"
+		if rec.Error == "" {
+			rec.Error, _ = PublicCode(err)
+		}
+		rec.Finished = o.now().UTC()
 		o.PutJob(rec)
 		return rec
 	}

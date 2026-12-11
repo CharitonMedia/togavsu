@@ -986,6 +986,44 @@ func TestKeyedCallOffSkipsASlowArchiveCheck(t *testing.T) {
 	}
 }
 
+// A keyed restore sent while another waits still checks its archive before its turn,
+// since the one waiting may be called off first: that call-off doesn't wait on the check.
+func TestKeyedCallOffSkipsTheCheckOfTheNextRestore(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "First"})
+	stall, asked := make(chan struct{}), make(chan struct{}, 4)
+	f.sup.mu.Lock()
+	f.sup.archiveStall, f.sup.archiveAsked = stall, asked
+	f.sup.mu.Unlock()
+	next := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Second"}
+	done := make(chan resp, 1)
+	go func() { done <- f.admin.do("POST", "/api/v1/restores", next, "Idempotency-Key", "next-1") }()
+	select {
+	case <-asked:
+	case <-time.After(10 * time.Second):
+		close(stall)
+		t.Fatal("a restore sent while another waits never checked its archive")
+	}
+	off := make(chan resp, 1)
+	go func() { off <- f.admin.do("DELETE", "/api/v1/restores/scheduled", nil, "Idempotency-Key", "off-first") }()
+	select {
+	case r := <-off:
+		if r.code != http.StatusNoContent {
+			t.Fatalf("call off the first: %d %s", r.code, r.body)
+		}
+	case <-time.After(5 * time.Second):
+		close(stall)
+		t.Fatal("a keyed call-off waited behind the next restore's archive check")
+	}
+	f.sup.mu.Lock()
+	f.sup.archiveStall, f.sup.archiveAsked = nil, nil
+	f.sup.mu.Unlock()
+	close(stall)
+	if r := <-done; r.code != http.StatusAccepted || r.json["reason"] != "Second" {
+		t.Fatalf("the next restore after the call-off: %d %s", r.code, r.body)
+	}
+}
+
 // A retried restore write with the same Idempotency-Key gets its first answer and does
 // nothing again: a retried schedule arms no second countdown, and a retried call-off
 // never calls off a restore set after it. The same key with another body is refused.

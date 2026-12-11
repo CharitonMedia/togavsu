@@ -1227,9 +1227,10 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A keyed restore checks its archive before it waits its turn among keyed writes,
-	// so a keyed call-off never waits behind a slow archive check.
+	// so a keyed call-off never waits behind a slow archive check. It checks even
+	// while another restore is pending, since that one may end before its turn.
 	var pre *sourceCheck
-	if r.Header.Get("Idempotency-Key") != "" && b.sched.vacant() == nil {
+	if r.Header.Get("Idempotency-Key") != "" {
 		pre = b.precheck(r, raw)
 	}
 	status, out, err := b.keys.do(r.Context(), b, p, "createRestore", r.Header.Get("Idempotency-Key"), raw, func(req string) (int, any, error) {
