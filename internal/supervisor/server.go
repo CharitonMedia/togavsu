@@ -39,6 +39,9 @@ func NewMux(token string, ops *Operations, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /v1/backups/{id}/archive", h.downloadBackup)
 	mux.HandleFunc("GET /v1/backups/{id}", h.getBackup)
 	mux.HandleFunc("DELETE /v1/backups/{id}", h.deleteBackup)
+	mux.HandleFunc("GET /v1/backups/{id}/check", h.checkBackup)
+	mux.HandleFunc("PUT /v1/backups/{id}/pins/{holder}", h.pinBackup)
+	mux.HandleFunc("DELETE /v1/backups/{id}/pins/{holder}", h.unpinBackup)
 	mux.HandleFunc("POST /v1/backup-destinations", h.postDestination)
 	mux.HandleFunc("GET /v1/backup-destinations", h.listDestinations)
 	mux.HandleFunc("POST /v1/backup-destinations/{id}/test", h.testDestination)
@@ -110,12 +113,12 @@ func (h *handlers) changeModules(w http.ResponseWriter, r *http.Request) (func()
 	if !ok {
 		return func() {}, true
 	}
-	done, ok := c.TryChangeModules()
-	if !ok {
-		writeErr(w, ErrBusy)
+	held, err := takeLocks(modulesAlone(c.TryChangeModules))
+	if err != nil {
+		writeErr(w, err)
 		return nil, false
 	}
-	return done, true
+	return held.release, true
 }
 
 // postLease takes the module lifecycle lock for a run of module steps the core
@@ -340,6 +343,40 @@ func (h *handlers) downloadBackup(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) deleteBackup(w http.ResponseWriter, r *http.Request) {
 	if err := h.ops.DeleteBackup(r.Context(), r.PathValue("id")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// checkBackup opens the backup and checks every checksum without changing anything:
+// 204 when a restore could use it, 409 backup_unreadable otherwise.
+func (h *handlers) checkBackup(w http.ResponseWriter, r *http.Request) {
+	if err := h.ops.CheckBackup(r.Context(), r.PathValue("id")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// pinBackup and unpinBackup add and drop a holder's pin. They run under the module
+// lifecycle lock, the core's lease when it sends one, so a pin never changes while a
+// backup delete or retention run reads it.
+func (h *handlers) pinBackup(w http.ResponseWriter, r *http.Request) {
+	h.changePin(w, r, h.ops.PinBackup)
+}
+
+func (h *handlers) unpinBackup(w http.ResponseWriter, r *http.Request) {
+	h.changePin(w, r, h.ops.UnpinBackup)
+}
+
+func (h *handlers) changePin(w http.ResponseWriter, r *http.Request, change func(id, holder string) error) {
+	done, ok := h.changeModules(w, r)
+	if !ok {
+		return
+	}
+	defer done()
+	if err := change(r.PathValue("id"), r.PathValue("holder")); err != nil {
 		writeErr(w, err)
 		return
 	}

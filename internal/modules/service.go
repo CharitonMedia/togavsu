@@ -979,6 +979,14 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 	if err != nil {
 		return err
 	}
+	// The schema, its rows and the new container happen under one lease, from the
+	// first provisioning step to the container's start, so a backup never catches a
+	// schema the install committed beside no container, or the container halfway up.
+	ctx, release, err := s.leaseWhenFree(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	existed, err := s.schemas.SchemaExists(ctx, r.ID)
 	if err != nil {
 		return err
@@ -1896,6 +1904,8 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		return View{}, domain.Conflict("module " + id + " replaces " + d + "; switch " + d + " back to the core first")
 	}
 	backup := ""
+	// retry is a delete that stopped partway and finishes against the backup it saved.
+	retry := in.Data == "delete" && r.Status == StatusUninstalling && r.DeleteBackupID != ""
 	// undo puts back a stop and a login lock made for this uninstall. It runs if the
 	// uninstall fails before it is saved, after the lease below is released.
 	undo := func() {}
@@ -1908,7 +1918,7 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	if r.DeleteBackupID != "" && in.Data != "delete" {
 		return View{}, domain.Conflict("an uninstall that deletes this module's data is under way and may have deleted some of it; finish it with data set to delete")
 	}
-	if in.Data == "delete" && r.Status == StatusUninstalling && r.DeleteBackupID != "" {
+	if retry {
 		// A delete that stopped partway: the backup was checked before anything was
 		// deleted, and some of the data may be gone now, so the same backup stands.
 		backup = r.DeleteBackupID
@@ -1954,6 +1964,32 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		return View{}, err
 	}
 	defer release()
+	if in.Data == "delete" {
+		// The backup is pinned before the record names it, so retention and backup
+		// delete leave it from then until the uninstall is done. Then the whole archive
+		// is read back, on a retry too, before anything is deleted against it.
+		if err := s.pinBackup(ctx, id, backup); err != nil {
+			return View{}, err
+		}
+		if !retry {
+			defer func() {
+				if !saved {
+					s.unpinBackup(ctx, id, backup)
+				}
+			}()
+		}
+		if err := s.checkBackup(ctx, backup); err != nil {
+			if !errors.Is(err, ErrBackupUnreadable) {
+				return View{}, err
+			}
+			if retry {
+				return View{}, domain.Conflict("the backup this delete relies on, " + backup + ", can't be read back, so nothing more was deleted: " + err.Error() +
+					". Some of the module's data may already be gone; restore a backup that holds it to get it back")
+			}
+			return View{}, domain.Conflict("that backup can't be read back, so the module data wasn't deleted: " + err.Error() +
+				". Leave the backup empty and Togavsu takes a new one")
+		}
+	}
 	old := r.Status
 	r.Status = StatusUninstalling
 	// The checked backup is saved before anything is deleted, so a retry after a
@@ -1997,6 +2033,7 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 				if serr := s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) }); serr != nil {
 					return View{}, serr
 				}
+				s.unpinBackup(ctx, id, backup)
 				return View{}, domain.Conflict("that backup has no copy of the module's files, so its data was kept. Leave the backup empty and Togavsu takes a new one")
 			}
 			return View{}, domain.Conflict("the module's files couldn't be deleted, so its data was kept: " + err.Error() + ". Try the uninstall again")
@@ -2041,6 +2078,9 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		return s.event(ctx, p, "module.removed", id, "Removed "+r.Name+": "+reason, "")
 	}); err != nil {
 		return View{}, err
+	}
+	if in.Data == "delete" {
+		s.unpinBackup(ctx, id, backup)
 	}
 	// The contract's Module.status has no removed value: the response reports the last
 	// contract state, uninstalling, with the module disabled. The record then leaves List

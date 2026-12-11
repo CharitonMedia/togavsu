@@ -93,7 +93,24 @@ type Backup struct {
 	Source   string `json:"source,omitempty"`
 	// ModuleData names each module whose data volume the archive holds a copy of.
 	ModuleData []string `json:"module_data,omitempty"`
+	// Pins names each unfinished uninstall that relies on the backup.
+	Pins []string `json:"pins,omitempty"`
 }
+
+// BackupKeeper pins the backup an unfinished uninstall relies on, so retention and
+// backup delete leave it, and reads a backup's archive back. *Supervisor implements
+// it; a supervisor from before pins answers ErrSupervisorTooOld.
+type BackupKeeper interface {
+	Pin(ctx context.Context, id, holder string) error
+	Unpin(ctx context.Context, id, holder string) error
+	Check(ctx context.Context, id string) error
+	List(ctx context.Context) ([]Backup, error)
+}
+
+// UninstallPin is the pin holder for module's unfinished uninstall.
+func UninstallPin(module string) string { return uninstallPinPrefix + module }
+
+const uninstallPinPrefix = "uninstall:"
 
 // Backups makes and finds full backups (database with every module schema).
 type Backups interface {
@@ -208,6 +225,8 @@ func (s *Supervisor) call(ctx context.Context, method, path string, body, out an
 				err = fmt.Errorf("%w: %w", ErrSupervisorBusy, err)
 			case "backup_lacks_module_data":
 				err = fmt.Errorf("%w: %w", ErrBackupLacksModuleData, err)
+			case "backup_unreadable":
+				err = fmt.Errorf("%w: %w", ErrBackupUnreadable, err)
 			}
 		}
 		return err
@@ -315,6 +334,9 @@ func routeMissing(status int, body []byte) bool {
 // data volume against a backup with no copy of it.
 var ErrBackupLacksModuleData = errors.New("the backup has no copy of the module's files")
 
+// ErrBackupUnreadable marks a backup the supervisor couldn't open and check.
+var ErrBackupUnreadable = errors.New("the backup can't be read back")
+
 // Stop stops the module container. A module with no container is stopped.
 func (s *Supervisor) Stop(ctx context.Context, module string) error {
 	err := s.call(ctx, http.MethodPost, "/v1/modules/"+url.PathEscape(module)+"/stop", nil, nil)
@@ -362,4 +384,30 @@ func (s *Supervisor) Get(ctx context.Context, id string) (Backup, error) {
 	var b Backup
 	err := s.call(ctx, http.MethodGet, "/v1/backups/"+url.PathEscape(id), nil, &b)
 	return b, err
+}
+
+// Pin keeps the backup out of retention and refuses its delete until holder unpins
+// it (PUT /v1/backups/{id}/pins/{holder}).
+func (s *Supervisor) Pin(ctx context.Context, id, holder string) error {
+	return s.call(ctx, http.MethodPut, "/v1/backups/"+url.PathEscape(id)+"/pins/"+url.PathEscape(holder), nil, nil)
+}
+
+// Unpin drops holder's pin (DELETE /v1/backups/{id}/pins/{holder}).
+func (s *Supervisor) Unpin(ctx context.Context, id, holder string) error {
+	return s.call(ctx, http.MethodDelete, "/v1/backups/"+url.PathEscape(id)+"/pins/"+url.PathEscape(holder), nil, nil)
+}
+
+// Check opens the backup and checks every checksum (GET /v1/backups/{id}/check); a
+// backup a restore couldn't use is ErrBackupUnreadable.
+func (s *Supervisor) Check(ctx context.Context, id string) error {
+	return s.call(ctx, http.MethodGet, "/v1/backups/"+url.PathEscape(id)+"/check", nil, nil)
+}
+
+// List reads every backup on the supervisor's volume (GET /v1/backups).
+func (s *Supervisor) List(ctx context.Context) ([]Backup, error) {
+	var out struct {
+		Backups []Backup `json:"backups"`
+	}
+	err := s.call(ctx, http.MethodGet, "/v1/backups", nil, &out)
+	return out.Backups, err
 }

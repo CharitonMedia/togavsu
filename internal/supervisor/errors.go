@@ -106,6 +106,10 @@ func PublicCode(err error) (code string, status int) {
 		return "proxy_unknown", 409
 	case errors.Is(err, ErrNoModuleCopy):
 		return "backup_lacks_module_data", 409
+	case errors.Is(err, ErrPinned):
+		return "backup_pinned", 409
+	case errors.Is(err, ErrBackupUnreadable):
+		return "backup_unreadable", 409
 	case errors.Is(err, errForeignVolume):
 		return "volume_not_module_data", 409
 	default:

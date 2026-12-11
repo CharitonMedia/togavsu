@@ -130,7 +130,11 @@ func (o *Operations) holdModules(ctx context.Context, id string) error {
 	if md == nil {
 		return nil
 	}
-	unshare := md.ShareModules()
+	shared, err := takeLocks(modulesShared(md))
+	if err != nil {
+		return err
+	}
+	unshare := shared.release
 	vols, err := md.ListModuleVolumes(ctx)
 	if err != nil {
 		unshare()
@@ -506,7 +510,9 @@ func (o *Operations) recoverModules(ctx context.Context) {
 	}
 	keepDown := o.blockUnresolved() != nil
 	if md := o.moduleData(); md != nil {
-		defer md.ShareModules()()
+		if held, err := takeLocks(modulesShared(md)); err == nil {
+			defer held.release()
+		}
 	}
 	if err := r.RecoverModuleData(ctx, keepDown); err != nil {
 		slog.Error("module data recovery", "err", err)

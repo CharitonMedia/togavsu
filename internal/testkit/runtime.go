@@ -3,6 +3,7 @@ package testkit
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -55,6 +56,9 @@ type Runtime struct {
 	// modules.ErrSupervisorBusy. Set them only while no module call is running.
 	LeaseBusy int
 	StopBusy  int
+	// WhileBusy, when set, runs each time Lease answers busy, as if a backup held
+	// the modules then. It runs with the runtime's lock held, so it must not call it.
+	WhileBusy func()
 
 	coreURL func() string
 	dsn     string
@@ -160,6 +164,9 @@ func (f *Runtime) Lease(ctx context.Context) (context.Context, func(), error) {
 	defer f.mu.Unlock()
 	if f.LeaseBusy > zero {
 		f.LeaseBusy--
+		if f.WhileBusy != nil {
+			f.WhileBusy()
+		}
 		return nil, nil, modules.ErrSupervisorBusy
 	}
 	if f.held != "" {
@@ -353,9 +360,12 @@ type Backups struct {
 	// ModuleData, when set, names the modules whose data volumes each new archive
 	// holds a copy of.
 	ModuleData []string
+	// CheckFail, when set, makes Check report every backup unreadable.
+	CheckFail error
 
-	mu   sync.Mutex
-	made []modules.Backup
+	mu      sync.Mutex
+	made    []modules.Backup
+	checked []string
 }
 
 // Add records an archive as if the supervisor held it (an upload, say).
@@ -402,4 +412,70 @@ func (b *Backups) Get(_ context.Context, id string) (modules.Backup, error) {
 		}
 	}
 	return modules.Backup{}, domain.NotFound("backup")
+}
+
+// Pin implements modules.BackupKeeper.
+func (b *Backups) Pin(_ context.Context, id, holder string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i, bk := range b.made {
+		if bk.ID != id {
+			continue
+		}
+		for _, h := range bk.Pins {
+			if h == holder {
+				return nil
+			}
+		}
+		b.made[i].Pins = append(append([]string(nil), bk.Pins...), holder)
+		return nil
+	}
+	return domain.NotFound("backup")
+}
+
+// Unpin implements modules.BackupKeeper.
+func (b *Backups) Unpin(_ context.Context, id, holder string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i, bk := range b.made {
+		if bk.ID != id {
+			continue
+		}
+		var kept []string
+		for _, h := range bk.Pins {
+			if h != holder {
+				kept = append(kept, h)
+			}
+		}
+		b.made[i].Pins = kept
+	}
+	return nil
+}
+
+// Check implements modules.BackupKeeper.
+func (b *Backups) Check(_ context.Context, id string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.checked = append(b.checked, id)
+	if b.CheckFail != nil {
+		return fmt.Errorf("%w: %w", modules.ErrBackupUnreadable, b.CheckFail)
+	}
+	for _, bk := range b.made {
+		if bk.ID == id {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: backup %s not found", modules.ErrBackupUnreadable, id)
+}
+
+// Checked lists every backup Check read back, in order.
+func (b *Backups) Checked() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.checked...)
+}
+
+// List implements modules.BackupKeeper.
+func (b *Backups) List(_ context.Context) ([]modules.Backup, error) {
+	return b.Made(), nil
 }

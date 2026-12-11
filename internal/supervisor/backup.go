@@ -57,6 +57,9 @@ type BackupMeta struct {
 	// ModuleData names each module whose data volume the archive holds a copy of,
 	// so the core can tell whether a backup covers a module's files.
 	ModuleData []string `json:"module_data,omitempty"`
+	// Pins names each unfinished uninstall that relies on this backup. A pinned
+	// backup is left by retention and its delete is refused.
+	Pins []string `json:"pins,omitempty"`
 }
 
 // Store writes encrypted backups under Dir.
@@ -96,10 +99,12 @@ type Store struct {
 	// use it to fail one remote delete and then retry.
 	OpenDestination func(DestinationSpec) (Destination, error)
 	mu              sync.Mutex
-	receiptsMu      sync.Mutex
-	receipts        *ReceiptBook
-	scratchMu       sync.Mutex
-	scratchActive   map[string]struct{}
+	// pinMu guards each backup's pin list. It is taken last, after mu.
+	pinMu         sync.Mutex
+	receiptsMu    sync.Mutex
+	receipts      *ReceiptBook
+	scratchMu     sync.Mutex
+	scratchActive map[string]struct{}
 	// failSync, when set by tests, fails the next Sync of that file.
 	// "archive" is the encrypted tar. "checksum" is its sidecar.
 	// Empty means every Sync is attempted.
@@ -139,12 +144,19 @@ func validReason(reason string) bool {
 
 // Create dumps the database, copies file versions once, and encrypts the tar.
 func (s *Store) Create(ctx context.Context, reason string) (BackupMeta, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.createLocked(ctx, reason)
+	// The module lifecycle lock comes before the store and scratch locks (takeLocks):
+	// a module change holding the lifecycle lock (an uninstall reading back the backup
+	// its delete relies on) may need the scratch lock, so a backup never holds either
+	// while it waits for that change to finish.
+	held, err := takeLocks(modulesShared(s.ModuleData), storeLock(s), scratchLock(s))
+	if err != nil {
+		return BackupMeta{}, err
+	}
+	defer held.release()
+	return s.createLocked(ctx, reason, held)
 }
 
-func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, error) {
+func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLocks) (BackupMeta, error) {
 	if !validReason(reason) {
 		return BackupMeta{}, fmt.Errorf("reason %q: %w", reason, ErrBadRequest)
 	}
@@ -158,21 +170,9 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return BackupMeta{}, err
 	}
-	// The module lifecycle lock comes before the scratch lock: a module change
-	// holding the lifecycle lock (an uninstall reading back the backup its delete
-	// relies on) may need the scratch lock, so a backup never holds the scratch
-	// lock while it waits for that change to finish.
-	unshare := func() {}
-	if s.ModuleData != nil {
-		unshare = s.ModuleData.ShareModules()
-	}
+	unshare := func() { locks.drop(rankModules) }
 	thaw := unshare
 	defer func() { thaw() }()
-	unlock, err := s.lockScratch()
-	if err != nil {
-		return BackupMeta{}, err
-	}
-	defer unlock()
 	if err := s.recoverPlaintext(); err != nil {
 		return BackupMeta{}, err
 	}
@@ -643,8 +643,11 @@ func (s *Store) PutDestination(spec DestinationSpec) (DestinationSpec, error) {
 	if s == nil || s.Book == nil {
 		return DestinationSpec{}, errors.New("destinations are not configured")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	held, err := takeLocks(storeLock(s))
+	if err != nil {
+		return DestinationSpec{}, err
+	}
+	defer held.release()
 	specs, err := s.Book.Specs()
 	if err != nil {
 		return DestinationSpec{}, err
@@ -696,8 +699,11 @@ func (s *Store) DeleteDestination(id string) error {
 	if s == nil || s.Book == nil {
 		return ErrNotFound
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	held, err := takeLocks(storeLock(s))
+	if err != nil {
+		return err
+	}
+	defer held.release()
 	if receipts := s.receiptBook(); receipts != nil {
 		owned, err := receipts.List(id)
 		if err != nil {
@@ -1659,6 +1665,10 @@ func (s *Store) lookup(id string) (BackupMeta, error) {
 	if meta.ID != id || !validID(meta.ID) {
 		return BackupMeta{}, ErrNotFound
 	}
+	meta.Pins, err = s.pinsLocked(id)
+	if err != nil {
+		return BackupMeta{}, err
+	}
 	return meta, nil
 }
 
@@ -1694,28 +1704,46 @@ func (s *Store) List() ([]BackupMeta, error) {
 // failure leaves the metadata in place so the same call can be retried.
 // Retention pruning uses removeLocal so a longer remote retention survives.
 func (s *Store) Delete(ctx context.Context, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	held, err := takeLocks(storeLock(s))
+	if err != nil {
+		return err
+	}
+	defer held.release()
 	return s.deleteLocked(ctx, id)
 }
 
 func (s *Store) deleteLocked(ctx context.Context, id string) error {
-	meta, err := s.lookup(id)
-	if err != nil {
-		return err
-	}
-	meta.Deleting = true
-	path, err := s.contained(id, ".json")
-	if err != nil {
-		return err
-	}
-	if err := writeFileAtomic(path, mustJSON(meta), 0o600); err != nil {
+	if err := s.markDeleting(id); err != nil {
 		return err
 	}
 	if err := s.deleteRemotes(ctx, id); err != nil {
 		return err
 	}
 	return s.removeLocal(id)
+}
+
+// markDeleting refuses a pinned backup, then marks it as deleting, with pinMu held
+// through both so no pin lands between them.
+func (s *Store) markDeleting(id string) error {
+	held, err := takeLocks(pinsLock(s))
+	if err != nil {
+		return err
+	}
+	defer held.release()
+	meta, err := s.lookup(id)
+	if err != nil {
+		return err
+	}
+	if err := s.refusePinned(id); err != nil {
+		return err
+	}
+	meta.Deleting = true
+	meta.Pins = nil
+	path, err := s.contained(id, ".json")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, mustJSON(meta), 0o600)
 }
 
 func matchingReceipt(owned []OwnedObject, destID, name string) (OwnedObject, bool) {
@@ -1933,7 +1961,7 @@ func (s *Store) removeLocal(id string) error {
 	if _, err := s.lookup(id); err != nil {
 		return err
 	}
-	for _, suffix := range []string{".tgbk", ".sha256", ".json"} {
+	for _, suffix := range []string{".tgbk", ".sha256", ".pins", ".json"} {
 		path, err := s.contained(id, suffix)
 		if err != nil {
 			return err
@@ -1948,8 +1976,11 @@ func (s *Store) removeLocal(id string) error {
 // Prune deletes local archives older than retention. It does not touch
 // destination copies; those follow PruneDestinations.
 func (s *Store) Prune(ctx context.Context, retention time.Duration) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	held, err := takeLocks(storeLock(s))
+	if err != nil {
+		return 0, err
+	}
+	defer held.release()
 	return s.pruneLocked(ctx, retention)
 }
 
@@ -1974,13 +2005,30 @@ func (s *Store) pruneLocked(ctx context.Context, retention time.Duration) (int, 
 			if s.remoteRecoveryOpen(meta.ID) {
 				continue
 			}
-			if err := s.removeLocal(meta.ID); err != nil {
+			removed, err := s.removeUnpinned(meta.ID)
+			if err != nil {
 				return n, err
 			}
-			n++
+			if removed {
+				n++
+			}
 		}
 	}
 	return n, nil
+}
+
+// removeUnpinned removes a backup's local files unless something pins it, with
+// pinMu held through both so no pin lands between them.
+func (s *Store) removeUnpinned(id string) (bool, error) {
+	held, err := takeLocks(pinsLock(s))
+	if err != nil {
+		return false, err
+	}
+	defer held.release()
+	if s.pinnedLocked(id) {
+		return false, nil
+	}
+	return true, s.removeLocal(id)
 }
 
 // remoteRecoveryOpen reports a destination receipt that still needs the local
@@ -2008,8 +2056,11 @@ func (s *Store) remoteRecoveryOpen(id string) bool {
 
 // PruneDestinations applies each destination's own retention.
 func (s *Store) PruneDestinations(ctx context.Context) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	held, err := takeLocks(storeLock(s))
+	if err != nil {
+		return 0, err
+	}
+	defer held.release()
 	return s.pruneDestinationsLocked(ctx)
 }
 
@@ -2021,6 +2072,12 @@ func (s *Store) pruneDestinationsLocked(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	specs, err := s.Book.Specs()
+	if err != nil {
+		return 0, err
+	}
+	// A destination copy of a pinned backup stays too: it may be the copy a
+	// restore needs if the local one is lost.
+	pinned, err := s.pinnedIDs()
 	if err != nil {
 		return 0, err
 	}
@@ -2048,6 +2105,9 @@ func (s *Store) pruneDestinationsLocked(ctx context.Context) (int, error) {
 		var stable []OwnedObject
 		for _, obj := range owned {
 			if receiptOpen(obj) {
+				continue
+			}
+			if pinned[strings.TrimSuffix(strings.TrimSuffix(obj.Name, ".tgbk"), ".sha256")] {
 				continue
 			}
 			if strings.HasSuffix(obj.Name, ".tgbk") && s.sidecarUnsettled(book, dest.ID(), strings.TrimSuffix(obj.Name, ".tgbk")) {
@@ -2159,10 +2219,11 @@ func (s *Store) openPlain(id, passphrase string) (RestorePayload, func(), error)
 		return fail(err)
 	}
 	defer rc.Close()
-	unlock, err := s.lockScratch()
+	held, err := takeLocks(scratchLock(s))
 	if err != nil {
 		return fail(err)
 	}
+	unlock := held.release
 	if err := s.recoverPlaintext(); err != nil {
 		unlock()
 		return fail(err)
@@ -2396,11 +2457,11 @@ func (s *Store) RecoverPlaintext() error {
 	if s == nil || s.Dir == "" {
 		return nil
 	}
-	unlock, err := s.lockScratch()
+	held, err := takeLocks(scratchLock(s))
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer held.release()
 	return s.recoverPlaintext()
 }
 

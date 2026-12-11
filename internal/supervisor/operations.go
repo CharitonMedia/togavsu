@@ -254,11 +254,11 @@ func (o *Operations) CreateBackup(ctx context.Context, reason string) (BackupMet
 	if o.shutting.Load() {
 		return BackupMeta{}, ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return BackupMeta{}, ErrBusy
+	held, err := takeLocks(gateLock(ctx, o.Gate))
+	if err != nil {
+		return BackupMeta{}, err
 	}
-	defer release()
+	defer held.release()
 	if _, err := o.snapshotPass(); err != nil {
 		return BackupMeta{}, err
 	}
@@ -276,11 +276,11 @@ func (o *Operations) Update(ctx context.Context, force bool) (UpdateResult, erro
 	if o.shutting.Load() {
 		return UpdateResult{}, ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return UpdateResult{}, ErrBusy
+	held, err := takeLocks(gateLock(ctx, o.Gate))
+	if err != nil {
+		return UpdateResult{}, err
 	}
-	defer release()
+	defer held.release()
 	if o.Updater != nil && o.Updater.Journal == nil {
 		o.Updater.Journal = o.UpdateJournal
 	}
@@ -310,16 +310,6 @@ func (o *Operations) Update(ctx context.Context, force bool) (UpdateResult, erro
 	return o.Updater.Apply(opCtx, force)
 }
 
-// shareModules holds the module lifecycle lock shared while a backup is deleted or
-// pruned, so a backup an uninstall's delete relies on stays until that uninstall's
-// lease ends.
-func (o *Operations) shareModules() func() {
-	if md := o.moduleData(); md != nil {
-		return md.ShareModules()
-	}
-	return func() {}
-}
-
 func (o *Operations) DeleteBackup(ctx context.Context, id string) error {
 	if o == nil || o.Store == nil {
 		return ErrNotFound
@@ -327,12 +317,13 @@ func (o *Operations) DeleteBackup(ctx context.Context, id string) error {
 	if o.shutting.Load() {
 		return ErrShuttingDown
 	}
-	defer o.shareModules()()
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return ErrBusy
+	// The module lifecycle lock is held shared, so a backup an uninstall's delete
+	// relies on stays while that uninstall's lease is held, as well as while it is pinned.
+	held, err := takeLocks(gateLock(ctx, o.Gate), modulesShared(o.moduleData()))
+	if err != nil {
+		return err
 	}
-	defer release()
+	defer held.release()
 	if err := o.admit(ctx); err != nil {
 		return err
 	}
@@ -351,12 +342,11 @@ func (o *Operations) Prune(ctx context.Context, local time.Duration) error {
 	if o.shutting.Load() {
 		return ErrShuttingDown
 	}
-	defer o.shareModules()()
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return ErrBusy
+	held, err := takeLocks(gateLock(ctx, o.Gate), modulesShared(o.moduleData()))
+	if err != nil {
+		return err
 	}
-	defer release()
+	defer held.release()
 	if err := o.admit(ctx); err != nil {
 		return err
 	}
@@ -614,10 +604,11 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 	if o.shutting.Load() {
 		return RestoreRecord{}, nil, ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return RestoreRecord{}, nil, ErrBusy
+	gate, err := takeLocks(gateLock(ctx, o.Gate))
+	if err != nil {
+		return RestoreRecord{}, nil, err
 	}
+	release := gate.release
 	if o.shutting.Load() {
 		release()
 		return RestoreRecord{}, nil, ErrShuttingDown
@@ -1549,11 +1540,11 @@ func (o *Operations) Recover(ctx context.Context) error {
 	if o.shutting.Load() {
 		return ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return ErrBusy
+	held, err := takeLocks(gateLock(ctx, o.Gate))
+	if err != nil {
+		return err
 	}
-	defer release()
+	defer held.release()
 	return o.recoverLocked(ctx)
 }
 
@@ -2185,18 +2176,18 @@ func (o *Operations) TestRestore(ctx context.Context, id string) error {
 	if o.shutting.Load() {
 		return ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return ErrBusy
+	held, err := takeLocks(gateLock(ctx, o.Gate))
+	if err != nil {
+		return err
 	}
-	defer release()
+	defer held.release()
 	if _, err := o.snapshotPass(); err != nil {
 		return err
 	}
 	if o.Measure == nil {
 		return errors.New("test restore is not configured")
 	}
-	err := o.Store.TestRestore(ctx, id, o.Measure)
+	err = o.Store.TestRestore(ctx, id, o.Measure)
 	status := "ok"
 	if err != nil {
 		status = "failed"

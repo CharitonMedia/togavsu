@@ -300,6 +300,9 @@ func TestPGUninstallNeedsTheModuleFiles(t *testing.T) {
 	if !e.schemaExists("matter-clock") || e.count(`SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND delete_backup_id = ''`) != 1 {
 		t.Fatal("a refused volume delete dropped the schema or kept the backup for a retry")
 	}
+	if pins := pinsOn(e, withFiles.ID); len(pins) != 0 {
+		t.Fatalf("a backup the uninstall no longer relies on is still pinned: %v", pins)
+	}
 	// The volume can't be removed (a helper still mounts it, say): nothing is
 	// deleted, and the same backup still works on the next try.
 	e.rt.RemoveDataFail = errors.New("synthetic: volume in use")
@@ -309,7 +312,30 @@ func TestPGUninstallNeedsTheModuleFiles(t *testing.T) {
 	if !e.schemaExists("matter-clock") {
 		t.Fatal("a failed volume removal dropped the schema first")
 	}
+	// The delete relies on the backup now, so retention and backup delete leave it.
+	if pins := pinsOn(e, withFiles.ID); len(pins) != 1 || pins[0] != modules.UninstallPin("matter-clock") {
+		t.Fatalf("the backup an unfinished delete relies on isn't pinned: %v", pins)
+	}
+	// Starting again keeps the pin: the uninstall still relies on it.
+	if err := e.svc.ReleaseStalePins(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if pins := pinsOn(e, withFiles.ID); len(pins) != 1 {
+		t.Fatalf("a start dropped a pin an unfinished uninstall relies on: %v", pins)
+	}
 	e.rt.RemoveDataFail = nil
+	// The retry reads the backup back first: one that can't be read stops it before
+	// anything more is deleted, and the backup stays pinned for the next try.
+	e.backups.CheckFail = errors.New("synthetic: checksum mismatch")
+	removed := len(e.rt.DataRemoved())
+	if r := del(""); r.code != http.StatusConflict || !strings.Contains(r.body, "nothing more was deleted") {
+		t.Fatalf("the retry went ahead against a backup that can't be read back: %d %s", r.code, r.body)
+	}
+	if !e.schemaExists("matter-clock") || len(e.rt.DataRemoved()) != removed || len(pinsOn(e, withFiles.ID)) != 1 ||
+		e.count(`SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND delete_backup_id = $1`, withFiles.ID) != 1 {
+		t.Fatal("a retry against an unreadable backup deleted something or let go of the backup")
+	}
+	e.backups.CheckFail = nil
 	// A delete under way can't turn into a keep: some data may be gone already.
 	keep := e.do("POST", "/api/v1/modules/matter-clock/uninstall", map[string]any{"data": "keep", "confirmation": "matter-clock"}, e.as("admin")...)
 	if keep.code != http.StatusConflict {
@@ -324,10 +350,63 @@ func TestPGUninstallNeedsTheModuleFiles(t *testing.T) {
 	if len(e.backups.Made()) != made {
 		t.Fatal("the retry took a new backup")
 	}
+	if pins := pinsOn(e, withFiles.ID); len(pins) != 0 {
+		t.Fatalf("the finished uninstall left its pin: %v", pins)
+	}
+	if got := e.backups.Checked(); len(got) == 0 || got[len(got)-1] != withFiles.ID {
+		t.Fatalf("the retry didn't read the backup back: %v", got)
+	}
 	if e.schemaExists("matter-clock") || len(e.rt.DataRemoved()) != 1 {
 		t.Fatal("Delete data kept the module's data")
 	}
 	if n := e.count(`SELECT COUNT(*) FROM core.audit_log WHERE entity = 'module:matter-clock' AND field = 'status' AND reason = $1`, "uninstalled; data deleted after backup "+withFiles.ID); n != 1 {
 		t.Fatalf("audit names the backup %d times", n)
+	}
+}
+
+// pinsOn is the pin list on one of the fake supervisor's backups.
+func pinsOn(e *env, id string) []string {
+	for _, b := range e.backups.Made() {
+		if b.ID == id {
+			return b.Pins
+		}
+	}
+	e.t.Fatalf("no backup %s", id)
+	return nil
+}
+
+// A first delete against a backup that can't be read back stops before anything
+// is deleted and leaves the backup unpinned. A pin no unfinished uninstall relies on
+// goes when the core starts.
+func TestPGUninstallReadsTheBackupBackFirst(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	e.backups.CheckFail = errors.New("synthetic: wrong passphrase")
+	r := e.do("POST", "/api/v1/modules/matter-clock/uninstall", map[string]any{"data": "delete", "confirmation": "matter-clock"}, e.as("admin")...)
+	if r.code != http.StatusConflict || !strings.Contains(r.body, "can't be read back") {
+		t.Fatalf("delete against an unreadable backup: %d %s", r.code, r.body)
+	}
+	if !e.schemaExists("matter-clock") || e.count(`SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND delete_backup_id = '' AND status <> 'uninstalling'`) != 1 {
+		t.Fatal("a delete against an unreadable backup changed the module")
+	}
+	made := e.backups.Made()
+	if len(made) != 1 || len(made[0].Pins) != 0 {
+		t.Fatalf("backups after a refused delete: %+v", made)
+	}
+	e.backups.CheckFail = nil
+
+	// A pin left behind (the core stopped before its unpin, or a restore brought back
+	// a record from before the uninstall) goes on the next start.
+	if err := e.backups.Pin(e.ctx, made[0].ID, modules.UninstallPin("matter-clock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.backups.Pin(e.ctx, made[0].ID, "something-else"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.ReleaseStalePins(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if pins := pinsOn(e, made[0].ID); len(pins) != 1 || pins[0] != "something-else" {
+		t.Fatalf("pins after start: %v", pins)
 	}
 }
