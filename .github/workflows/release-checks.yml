@@ -55,3 +55,7 @@ jobs:
           set -euo pipefail
           docker info >/dev/null
           sh scripts/ci/test-release-attach.sh
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh

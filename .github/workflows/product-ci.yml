@@ -22,6 +22,10 @@ jobs:
       # sudo, a real sshd, a non-root user and the Docker CLI, the same container anyone can run
       # locally with this script, instead of whatever the runner happens to have installed.
       - run: sh scripts/ci/test-supervisor-container.sh
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   supervisor-checks:
     name: Supervisor checks and UI QC
@@ -40,6 +44,10 @@ jobs:
       - run: sh scripts/ci/pending-gate.sh
       - run: python3 scripts/ci/check-compose.py
       - run: sh scripts/ci/ui-qc.sh
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   supervisor-update-load:
     name: Supervisor update under load
@@ -67,6 +75,10 @@ jobs:
       - run: sh scripts/ci/update-load.sh
 
   # The required check. Green only when every supervisor job above passed.
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
   supervisor:
     name: Supervisor tests
     if: ${{ always() }}
@@ -85,6 +97,10 @@ jobs:
           GATE_JOBS: Supervisor (suite|checks and UI QC|update under load)
           GH_TOKEN: ${{ github.token }}
         run: sh scripts/ci/needs-gate.sh
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   postgres:
     name: Backup integration
@@ -140,6 +156,10 @@ jobs:
           TOGAVSU_PG_DUMP: /usr/lib/postgresql/17/bin/pg_dump
           TOGAVSU_PSQL: /usr/lib/postgresql/17/bin/psql
         run: sh scripts/ci/test-backup-integration.sh
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   image:
     name: Supervisor image
@@ -171,6 +191,10 @@ jobs:
         run: sh scripts/ci/build-core-image.sh
       - name: Core image smoke
         run: sh scripts/ci/test-core-smoke.sh
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   api:
     name: API bootstrap validation
@@ -197,6 +221,10 @@ jobs:
 
   # Builds the core image once with GitHub's build cache and hands its wordcraft-cli and
   # browser editor to the test shards, so no shard builds LawCraft.
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
   core-image:
     name: Core image build
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
@@ -226,6 +254,10 @@ jobs:
           name: core-tools
           path: ${{ runner.temp }}/core-tools.tgz
           retention-days: 1
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   core-lint:
     name: Core format and vet
@@ -241,6 +273,10 @@ jobs:
 
   # Every package's tests, spread over shards by scripts/ci/go-test-shard.py; together the
   # shards run every test once.
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
   core-go:
     name: Core go tests ${{ matrix.shard }}/${{ matrix.total }}
     needs: core-image
@@ -283,6 +319,10 @@ jobs:
           tar -C "$RUNNER_TEMP/core-tools" -xzf "$RUNNER_TEMP/core-tools-download/core-tools.tgz"
           echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
       - run: sh scripts/ci/test-core.sh go ${{ matrix.shard }} ${{ matrix.total }}
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   core-race:
     name: Core race tests ${{ matrix.shard }}/${{ matrix.total }}
@@ -326,6 +366,10 @@ jobs:
           tar -C "$RUNNER_TEMP/core-tools" -xzf "$RUNNER_TEMP/core-tools-download/core-tools.tgz"
           echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
       - run: sh scripts/ci/test-core.sh race ${{ matrix.shard }} ${{ matrix.total }}
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   core-strict:
     name: Core strict database run
@@ -364,6 +408,10 @@ jobs:
           tar -C "$RUNNER_TEMP/core-tools" -xzf "$RUNNER_TEMP/core-tools-download/core-tools.tgz"
           echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
       - run: sh scripts/ci/test-core.sh strict
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   core-image-cases:
     name: Core image cases
@@ -405,6 +453,10 @@ jobs:
           tags: togavsu-core:local
           cache-from: type=gha,scope=togavsu-core
       - run: sh scripts/ci/test-core.sh image-cases
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   core-first-run:
     name: Core first run and demo build
@@ -451,6 +503,10 @@ jobs:
         run: sh scripts/ci/test-demo.sh
 
   # The required check. Green only when every core job above passed.
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
   core:
     name: Core tests
     if: ${{ always() }}
@@ -469,6 +525,10 @@ jobs:
           GATE_JOBS: Core (image build|format and vet|go tests|race tests|strict database run|image cases|first run and demo build)
           GH_TOKEN: ${{ github.token }}
         run: sh scripts/ci/needs-gate.sh
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   api-contract:
     name: API contract tests
@@ -501,6 +561,10 @@ jobs:
           go-version: "1.27"
       - name: API contract tests
         run: sh scripts/ci/test-api.sh
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   qa:
     # Runs in the QA image built from scripts/ci/qa-image, which already holds tesseract, its
@@ -522,6 +586,10 @@ jobs:
           cache-to: type=gha,mode=max,scope=togavsu-qa
       - name: QA harness tests
         run: docker run --rm -v "$PWD:/src" -w /src togavsu-qa:local sh scripts/ci/test-qa.sh
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
 
   full-acceptance:
     name: Full acceptance
@@ -621,3 +689,7 @@ jobs:
         with:
           name: full-acceptance
           path: ${{ runner.temp }}/acceptance
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh

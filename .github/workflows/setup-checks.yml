@@ -19,3 +19,7 @@ jobs:
       - run: python3 scripts/check_caddy.py
       - run: python3 scripts/check_setup.py
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && hashFiles('scripts/ci/job-cleanup.sh') != ''
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh
