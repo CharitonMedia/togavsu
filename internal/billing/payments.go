@@ -65,9 +65,30 @@ func (s *Service) Payment(ctx context.Context, p domain.Principal, id domain.ID)
 
 // PaymentEventReadable applies the live payment policy to money event records.
 // Refund IDs differ from payment IDs; never treat a missing parent as visible.
+// A caller that carries bearer grants needs payments:read, as the payment and plan
+// routes require. A plan event follows the plan's read; an installment event, its plan's.
 func (s *Service) PaymentEventReadable(ctx context.Context, p domain.Principal, ev domain.Event) (bool, error) {
+	if !bearerMayReadPayments(p) {
+		return false, nil
+	}
 	id := ev.RecordID
 	switch ev.RecordType {
+	case RecordPlan:
+		plan, err := s.loadPlan(ctx, id)
+		if err != nil {
+			return paymentEventVisibility(err)
+		}
+		return paymentEventVisibility(s.readPlan(ctx, p, plan))
+	case RecordPlanOccurrence:
+		planID, err := s.eventOccurrencePlan(ctx, ev)
+		if err != nil {
+			return paymentEventVisibility(err)
+		}
+		plan, err := s.loadPlan(ctx, planID)
+		if err != nil {
+			return paymentEventVisibility(err)
+		}
+		return paymentEventVisibility(s.readPlan(ctx, p, plan))
 	case "payment":
 	case "payment_refund":
 		row, err := s.refund(ctx, id)
@@ -87,6 +108,21 @@ func (s *Service) PaymentEventReadable(ctx context.Context, p domain.Principal, 
 	}
 	_, err := s.Payment(ctx, p, id)
 	return paymentEventVisibility(err)
+}
+
+// bearerMayReadPayments is false for a principal holding bearer grants without
+// payments:read. Sessions and the core's own service principals carry no grants here;
+// their routes or delivery checks apply the scope themselves.
+func bearerMayReadPayments(p domain.Principal) bool {
+	if len(p.Scopes) == 0 {
+		return true
+	}
+	for _, scope := range p.Scopes {
+		if scope == "payments:read" {
+			return true
+		}
+	}
+	return false
 }
 
 // Missing records and denied reads are invisible, while unexpected failures remain

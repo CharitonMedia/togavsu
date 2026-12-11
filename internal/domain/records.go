@@ -630,10 +630,15 @@ type Event struct {
 
 func (Event) TableName() string { return "events" }
 
-// PaymentEvent identifies money events whose current parent payment policy applies.
+// PaymentEvent identifies money events whose current parent payment policy applies:
+// payments, refunds, processor initializations, payment plans and plan installments.
+// Their summaries carry amounts, so a reader needs the live payment read for the record.
 func (e Event) PaymentEvent() bool {
-	return e.RecordType == "payment" || e.RecordType == "payment_refund" ||
-		e.RecordType == "processor_initialization"
+	switch e.RecordType {
+	case "payment", "payment_refund", "processor_initialization", "payment_plan", "payment_plan_occurrence":
+		return true
+	}
+	return false
 }
 
 // UploadOwner reports whether p owns the upload a file_upload event is about. It

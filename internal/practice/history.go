@@ -61,6 +61,10 @@ func (s *Service) Timeline(ctx context.Context, p domain.Principal, matter domai
 		if clientView && !row.ClientVisible {
 			continue
 		}
+		// Money entries follow the live payment read, as in the Activities feed.
+		if !s.paymentEventAllows(ctx, p, row) {
+			continue
+		}
 		if !s.fileEventAllows(ctx, p, row) {
 			continue
 		}
@@ -192,9 +196,16 @@ func (s *Service) SetPaymentReadable(check func(context.Context, domain.Principa
 	s.paymentReadable = check
 }
 
+// paymentEventAllows hides a money event (payment, refund, processor start, payment plan
+// or plan installment) unless billing's live read lets p read its record. With no
+// billing wired, money events stay hidden.
+func (s *Service) paymentEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
+	return !row.PaymentEvent() || s.paymentReadable != nil && s.paymentReadable(ctx, p, row)
+}
+
 // feedAllows hides unreadable payments, walled matters, contacts and attorney-only files.
 func (s *Service) feedAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
-	if row.PaymentEvent() && (s.paymentReadable == nil || !s.paymentReadable(ctx, p, row)) {
+	if !s.paymentEventAllows(ctx, p, row) {
 		return false
 	}
 	if !s.fileEventAllows(ctx, p, row) {
