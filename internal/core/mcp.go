@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
-	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
@@ -187,6 +186,11 @@ type rpcErr struct {
 }
 
 func rpcReply(w http.ResponseWriter, id json.RawMessage, result any, e *rpcErr) {
+	writeJSON(w, http.StatusOK, rpcEnvelope(id, result, e))
+}
+
+// rpcEnvelope is the JSON-RPC answer rpcReply writes.
+func rpcEnvelope(id json.RawMessage, result any, e *rpcErr) map[string]any {
 	out := map[string]any{"jsonrpc": "2.0", "id": id}
 	if len(id) == 0 {
 		out["id"] = nil
@@ -196,7 +200,15 @@ func rpcReply(w http.ResponseWriter, id json.RawMessage, result any, e *rpcErr) 
 	} else {
 		out["result"] = result
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
+}
+
+// rpcAnswerSize is how many bytes rpcReply writes for result, encoded as writeJSON
+// encodes it.
+func rpcAnswerSize(id json.RawMessage, result any) int {
+	var b bytes.Buffer
+	_ = json.NewEncoder(&b).Encode(rpcEnvelope(id, result, nil))
+	return b.Len()
 }
 
 // mcp serves JSON-RPC 2.0 over HTTP POST. Every tools/call is dispatched through the
@@ -212,7 +224,8 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	if _, err := a.mcpCaller(r); err != nil {
+	caller, err := a.mcpCaller(r)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -226,9 +239,13 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		rpcReply(w, req.ID, map[string]any{}, nil)
 	case "tools/list":
-		rpcReply(w, req.ID, map[string]any{"tools": a.listTools()}, nil)
+		tools := a.listTools()
+		if seesModuleTools(caller) {
+			tools = a.listModuleTools(r.Context(), req.ID, tools)
+		}
+		rpcReply(w, req.ID, map[string]any{"tools": tools}, nil)
 	case "tools/call":
-		a.callTool(w, r, req)
+		a.callTool(w, r, req, caller)
 	default:
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32601, Message: "method not found"})
 	}
@@ -258,8 +275,21 @@ func (a *App) mcpCaller(r *http.Request) (domain.Principal, error) {
 			}
 			return domain.Principal{Source: domain.SourceModule, ModuleID: moduleID, PublicWorkflowID: workflow}, nil
 		}
-		c, err := a.Identity.Authenticate(r.Context(), identity.Presented{Bearer: bearer})
-		return c.Principal, err
+		// The sign-in gates in front of /mcp may already have checked this token and
+		// counted it toward api_rate_per_minute; it is checked again only if not.
+		c, ok := verifiedCaller(r)
+		if _, cookie := r.Cookie(sessionCookie); cookie == nil {
+			ok = false // the gates' sign-in is the session's; this branch reads the token alone
+		}
+		var err error
+		if !ok {
+			c, err = a.Identity.Authenticate(r.Context(), identity.Presented{Bearer: bearer})
+		}
+		p := c.Principal
+		if p.Scopes == nil {
+			p.Scopes = c.Scopes // the token's grants, so tools/list knows what it may run
+		}
+		return p, err
 	}
 	return a.principal(r)
 }
@@ -315,7 +345,25 @@ func (a *App) listTools() []map[string]any {
 	return out
 }
 
-func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
+func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, caller domain.Principal) {
+	// A caller who can't run module tools gets the same answer for any module tool
+	// name, and its call reads no module's document. The name is read first, so a
+	// module tool's arguments reach its own decoder as
+	// written; a number too big for a float64 isn't refused here.
+	var named struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(req.Params, &named); err != nil {
+		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		return
+	}
+	if !slices.ContainsFunc(a.tools, func(c tool) bool { return c.Name == named.Name }) && seesModuleTools(caller) {
+		if mt, deploys, ok := a.findModuleTool(r.Context(), named.Name); ok {
+			a.callModuleTool(w, r, req, mt, deploys, named.Arguments)
+			return
+		}
+	}
 	var params struct {
 		Name      string `json:"name"`
 		Arguments struct {

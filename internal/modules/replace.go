@@ -343,8 +343,10 @@ func (s *Service) proxy(module, strip, token string) http.Handler {
 				if strip != "" {
 					resp.Header.Set("Cache-Control", "no-store")
 					resp.Header.Del("Expires")
-					resp.Header.Del("ETag")
-					resp.Header.Del("Last-Modified")
+					if !keepsValidators(r.Context()) {
+						resp.Header.Del("ETag")
+						resp.Header.Del("Last-Modified")
+					}
 				}
 				if strip != "" || strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
 					// CORE-09: the header lists every capability a staff or client frame may
@@ -357,7 +359,10 @@ func (s *Service) proxy(module, strip, token string) http.Handler {
 				}
 				return nil
 			},
-			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			ErrorHandler: func(w http.ResponseWriter, in *http.Request, err error) {
+				if pe, ok := in.Context().Value(proxyErrorKey{}).(*ProxyError); ok {
+					pe.Err = err
+				}
 				log.Printf("modules: proxy to %s: %v", module, err)
 				if allowOpaqueCORS {
 					applyOpaqueOriginCORS(w.Header(), r)
@@ -367,6 +372,35 @@ func (s *Service) proxy(module, strip, token string) http.Handler {
 		}
 		rp.ServeHTTP(w, r)
 	})
+}
+
+type proxyErrorKey struct{}
+
+// ProxyError is why the module proxy got no answer from the module, for a caller in
+// the core that has to tell a module that never got the request from one that may
+// have done the work before its connection dropped.
+type ProxyError struct{ Err error }
+
+// WithProxyError returns a context whose module proxy records its failure in pe.
+func WithProxyError(ctx context.Context) (context.Context, *ProxyError) {
+	pe := &ProxyError{}
+	return context.WithValue(ctx, proxyErrorKey{}, pe), pe
+}
+
+type keepValidatorsKey struct{}
+
+// WithValidators returns a context whose /m/ proxy keeps the module's ETag and
+// Last-Modified answer headers, which it otherwise strips. Only the core sets it,
+// for a bot's tool call that needs them to send If-Match or If-Unmodified-Since
+// later; no header or cookie a browser or module sends can turn it on, so a screen
+// answer is always stripped.
+func WithValidators(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keepValidatorsKey{}, true)
+}
+
+func keepsValidators(ctx context.Context) bool {
+	keep, _ := ctx.Value(keepValidatorsKey{}).(bool)
+	return keep
 }
 
 // FrameSessionCSRFHeader supplies authenticated /m/ GETs with the current

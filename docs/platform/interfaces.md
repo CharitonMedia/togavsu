@@ -35,7 +35,7 @@ The core image serves the product on port 8080 and defines a Docker health check
 | POST | `/v1/backups` | Body `{"reason":"manual"}`. Reasons: `nightly`, `pre-update`, `manual`, `safety`. |
 | GET | `/v1/backups` | Local archive metadata. Record counts stay inside the encrypted archive. |
 | GET | `/v1/backups/{id}` | One metadata record. |
-| GET | `/v1/backups/{id}/archive` | Encrypted bytes after the sidecar checksum matches. A `Range` header with one range, `bytes=start-end` or `bytes=start-`, answers 206 with `Content-Range` and only those bytes. A range from byte 0 checks the checksum first; a later range doesn't, so read from 0 or compare the joined parts with the sidecar. A range past the end is 416; any other `Range` form is 400. |
+| GET | `/v1/backups/{id}/archive` | Encrypted bytes after the sidecar checksum matches. A `Range` header with one range, `bytes=start-end` or `bytes=start-`, answers 206 with `Content-Range` and only those bytes. Every range verifies the complete archive checksum before sending bytes. A range past the end is 416; any other `Range` form is 400. |
 | DELETE | `/v1/backups/{id}` | Removes the local archive and configured destination copies. |
 | POST | `/v1/backup-destinations` | Adds a `path`, `s3`, or `sftp` destination. Secrets are not returned. |
 | POST | `/v1/backup-destinations/{id}/test` | Writes and reads a probe object. |

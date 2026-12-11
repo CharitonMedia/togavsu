@@ -92,9 +92,15 @@ type Service struct {
 	mu           sync.Mutex // serializes lifecycle changes
 	cacheMu      sync.RWMutex
 	cache        map[string]*Installed
-	installedIDs map[string]bool // loaded on the first public request, then kept by lifecycle changes
-	aiOnce       sync.Once
-	aiErr        error
+	installedIDs map[string]bool
+	// deploys counts each module's container deployments in this process; see Deploys.
+	deploys map[string]uint64
+	// gates bind bot calls to a deployment; a redeploy cuts off the ones not yet answered.
+	gateMu sync.Mutex
+	gates  map[string]*deployGate
+	aiOnce sync.Once
+	aiErr  error
+
 	// AIBaseURLs overrides provider endpoints, as doctender.Router.BaseURLs does.
 	AIBaseURLs map[string]string
 
@@ -1078,10 +1084,13 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 		}
 	}
 	if s.d.Runtime != nil {
+		s.beginDeploy(r.ID)
 		dep, err := s.deployment(ctx, r, m)
 		if err == nil {
 			err = s.d.Runtime.Deploy(ctx, dep)
 		}
+		s.deployed(r.ID)
+		s.endDeploy(r.ID)
 		if err != nil {
 			errs = append(errs, "container: "+err.Error())
 		}
@@ -1114,6 +1123,10 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 // bringDown removes the module from the screens and stops its container.
 func (s *Service) bringDown(ctx context.Context, module string, remove bool) []string {
 	s.setInstalledID(module, !remove)
+	s.beginDeploy(module)
+	defer s.endDeploy(module) // runs after deployed, so a held call sees the new count
+	defer s.deployed(module)
+
 	var errs []string
 	if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM core.module_public_pages WHERE module_id = $1`, module); err != nil {
 		errs = append(errs, "public_pages: "+err.Error())
@@ -1816,12 +1829,32 @@ func (s *Service) forget(id string) {
 	s.cacheMu.Unlock()
 }
 
+func (s *Service) deployed(id string) {
+	s.cacheMu.Lock()
+	if s.deploys == nil {
+		s.deploys = map[string]uint64{}
+	}
+	s.deploys[id]++
+	s.cacheMu.Unlock()
+}
+
+// Deploys counts the container deployments this process has run for a module. An
+// update saves the new version before its container is up, so a reader that keeps
+// what a module serves goes by this count too: a document read in between came from
+// the old container and is read again once the count moves.
+func (s *Service) Deploys(id string) uint64 {
+	s.cacheMu.RLock()
+	defer s.cacheMu.RUnlock()
+	return s.deploys[id]
+}
+
 var errInstalledManifest = errors.New("load installed module manifest")
 
 func (s *Service) cachedInstalled(id string) *Installed {
 	s.cacheMu.RLock()
 	defer s.cacheMu.RUnlock()
 	return s.cache[id]
+
 }
 
 // Installed returns an installed module's manifest and approvals. It reads through a
