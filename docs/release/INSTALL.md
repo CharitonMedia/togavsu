@@ -173,6 +173,8 @@ Through the API:
 2. Start the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase.
 3. Follow it with `GET /api/v1/restores/{restore_id}`.
 
+**Going back to an older core.** A finished upload is saved as `<token>.uploaded.tgbk` in the `backup-uploads` folder of the `core_data` volume (`/var/lib/togavsu-core/backup-uploads` inside the core). An older core, from before uploads were saved this way, reads only `<token>.tgbk`. If you go back to one, rename each `.uploaded.tgbk` file in that folder to `.tgbk` before you restore it, or the older core won't find the upload.
+
 The supervisor checks the file and takes a safety backup of the current state. Then it restores the database and the file bytes and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work. Module data volumes stay as they are, since no backup holds them.
 
 To move Togavsu to a new computer, install it there ([Install](#install)), finish first-run setup with a throwaway admin, and restore the latest backup from the old computer. The restored firm's users, settings, and files replace the throwaway setup.
