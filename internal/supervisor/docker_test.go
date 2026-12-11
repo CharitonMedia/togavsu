@@ -570,7 +570,7 @@ func TestCoreAndMigratorSecretMounts(t *testing.T) {
 	if _, err := rt.CreateCore(context.Background(), testReleaseImage, "togavsu-core-next"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (DockerMigrator{Docker: rt}).createOrFind(context.Background(), testReleaseImage, "togavsu-migrate-x"); err != nil {
+	if _, err := (DockerMigrator{Docker: rt}).createOrFind(context.Background(), testReleaseImage, "togavsu-migrate-x", []string{"migrate"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(created) != 2 {

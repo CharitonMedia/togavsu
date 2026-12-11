@@ -456,7 +456,7 @@ func stream(w http.ResponseWriter, r *http.Request, d *Download, inline bool) {
 	downloadHeaders(w, d, inline)
 	status := http.StatusOK
 	if d.Part != nil {
-		// Only an internal caller asks for a part (WithRange), and it gets
+		// A partial download gets
 		// just those bytes with the range they hold.
 		w.Header().Set("Content-Length", fmt.Sprint(d.Part.Length()))
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", d.Part.First, d.Part.Last, d.Size))

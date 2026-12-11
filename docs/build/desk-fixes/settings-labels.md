@@ -106,6 +106,7 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | mail.smtp_timeout_seconds | Mail send time limit |
 | mail.smtp_username | Mail username |
 | mail.smtp_password | Mail password |
+| mail.smtp_security | Mail encryption |
 | mail.smtp_starttls | Require STARTTLS |
 | mail.smtp_from | System mail from address |
 | mail.route_through_email_module | Send through email module |

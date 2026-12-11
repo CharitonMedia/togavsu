@@ -212,8 +212,8 @@ func (h *handlers) downloadBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// A whole download, or a range from byte 0, checks the sidecar checksum first.
-	f, meta, err := h.ops.Store.OpenArchive(r.PathValue("id"), m == nil || start == 0)
+	// Verify the complete archive for every request, including a nonzero range.
+	f, meta, err := h.ops.Store.OpenArchive(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
 		return

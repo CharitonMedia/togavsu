@@ -99,14 +99,19 @@ func TestReleaseBulkInvoices(t *testing.T) {
 	if r := bulk(f.atty); r.code != http.StatusBadRequest || r.json["code"] != "validation" {
 		t.Fatalf("an empty batch: %d %s", r.code, r.body)
 	}
-	// The wall: staff outside it, and the admin too, get not_found for the batch.
-	for _, c := range []*client{f.staff, f.admin} {
-		if r := bulk(c, importItem(matter, "OLD-8", "draft", 100_00, 0, 0), importItem(walled, "OLD-9", "draft", 100_00, 0, 0)); r.code != http.StatusNotFound {
-			t.Fatalf("walled matter in the batch: %d %s", r.code, r.body)
-		}
+	// The wall: staff outside it get not_found for the batch, and it writes nothing.
+	if r := bulk(f.staff, importItem(matter, "OLD-8", "draft", 100_00, 0, 0), importItem(walled, "OLD-9", "draft", 100_00, 0, 0)); r.code != http.StatusNotFound {
+		t.Fatalf("walled matter in the batch: %d %s", r.code, r.body)
 	}
 	if invoices() != 1 || created() != 1 {
 		t.Fatalf("refused batches wrote: %d invoices, %d invoice.created", invoices(), created())
+	}
+	// No wall keeps out a signed-in admin, so the admin off the wall imports the batch.
+	if r := bulk(f.admin, importItem(matter, "OLD-8", "draft", 100_00, 0, 0), importItem(walled, "OLD-9", "draft", 100_00, 0, 0)); r.code != http.StatusCreated {
+		t.Fatalf("admin batch with a walled matter: %d %s", r.code, r.body)
+	}
+	if invoices() != 3 || created() != 3 {
+		t.Fatalf("admin batch: %d invoices, %d invoice.created", invoices(), created())
 	}
 
 	// The attorney on the wall imports sent, viewed, paid with a write-off, and void in one batch.
@@ -132,14 +137,14 @@ func TestReleaseBulkInvoices(t *testing.T) {
 			}
 		}
 	}
-	if invoices() != 5 || created() != 5 {
+	if invoices() != 7 || created() != 7 {
 		t.Fatalf("after the batch: %d invoices, %d invoice.created", invoices(), created())
 	}
 	again := f.atty.do("POST", "/api/v1/invoices:bulk", body, "Idempotency-Key", "import-1")
 	if again.code != http.StatusCreated || strings.TrimSpace(again.body) != strings.TrimSpace(r.body) {
 		t.Fatalf("replay: %d %s", again.code, again.body)
 	}
-	if invoices() != 5 || created() != 5 {
+	if invoices() != 7 || created() != 7 {
 		t.Fatal("a replay wrote or emitted")
 	}
 	if r := f.atty.do("POST", "/api/v1/invoices:bulk", map[string]any{"items": batch[:1]}, "Idempotency-Key", "import-1"); r.code != http.StatusConflict || !strings.Contains(r.body, "idempotency_conflict") {
@@ -168,7 +173,7 @@ func TestReleaseBulkInvoices(t *testing.T) {
 	if res == nil || res["isError"] != false || !strings.Contains(rpc.body, "OLD-22") {
 		t.Fatalf("bulkInvoice over MCP: %s", rpc.body)
 	}
-	if invoices() != 7 || created() != 7 {
+	if invoices() != 9 || created() != 9 {
 		t.Fatalf("after the token imports: %d invoices, %d invoice.created", invoices(), created())
 	}
 }

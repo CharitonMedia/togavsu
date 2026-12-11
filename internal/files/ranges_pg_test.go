@@ -12,130 +12,34 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/storage"
 )
 
-// A range of a file is read whole and checked the first time, and the checksum
-// of each storage.BlockSize piece is kept in memory. A later range that does
-// not start at byte 0 reads only the pieces that hold it and checks each one.
-// A range at byte 0 checks the whole object again, and so does the first range
-// after a restart.
-func TestPGRangeReadsOnlyItsCheckedPieces(t *testing.T) {
+// Every requested range must verify the complete current object when the backend
+// has no reliable immutable generation. This also applies after a warm read.
+func TestPGRangeVerifiesWholeObjectEveryTime(t *testing.T) {
 	e, _, data, open := rangeEnv(t)
-	const part = 64 << 10
-	const piece = storage.BlockSize
-	size := int64(len(data))
-
-	// The first range, not at byte 0, reads and checks the whole file. The
-	// count is of stored bytes, which include any sealing.
-	p, got, n, err := open(e.svc, part, 2*part-1)
-	if err != nil || p != nil || !bytes.Equal(got, data) || n < size {
-		t.Fatalf("first range: part %v, %d bytes back, %d read, %v", p, len(got), n, err)
-	}
-
-	// Later ranges read only the whole pieces that hold them.
-	for _, tc := range []struct{ first, last, pieces int64 }{
-		{2 * part, 3*part - 1, 1},
-		{piece + 5*part, piece + 6*part - 1, 1},
-		{piece - part, piece + part - 1, 2},
-		{size - part, size - 1, 2},
-	} {
-		p, got, n, err := open(e.svc, tc.first, tc.last)
-		if err != nil || p == nil || p.First != tc.first || p.Last != tc.last {
-			t.Fatalf("range at %d: part %v, %v", tc.first, p, err)
+	for _, svc := range []*Service{e.svc, e.svc, e.reopen()} {
+		svc.readBytes = e.svc.readBytes
+		p, got, n, err := open(svc, 65536, 131071)
+		if err != nil || p != nil || !bytes.Equal(got, data) || n < int64(len(data)) {
+			t.Fatalf("complete verification: %v %d/%d %v", p, len(got), n, err)
 		}
-		if !bytes.Equal(got, data[tc.first:tc.last+1]) {
-			t.Fatalf("range at %d returned different bytes", tc.first)
-		}
-		start, length := storage.CoveringBlocks(tc.first, tc.last, size)
-		if n < length || n >= length+piece || length > tc.pieces*piece || start%piece != 0 {
-			t.Fatalf("range at %d read %d bytes for %d covering bytes of a %d byte file", tc.first, n, length, size)
-		}
-	}
-	// An open end reads to the end of the file, and only its last piece.
-	if p, got, n, err := open(e.svc, size-part, -1); err != nil || p == nil || p.Last != size-1 || !bytes.Equal(got, data[size-part:]) || n >= size/2 {
-		t.Fatalf("open-ended range: %v, %d bytes, %d read, %v", p, len(got), n, err)
-	}
-
-	// A range at byte 0 checks the whole file again.
-	if p, got, n, err := open(e.svc, 0, part-1); err != nil || p != nil || !bytes.Equal(got, data) || n < size {
-		t.Fatalf("range at 0: %d bytes, %d read, %v", len(got), n, err)
-	}
-
-	// A core that restarts has kept no checksums yet: its first range reads and
-	// checks the whole file, and its next one reads only its pieces.
-	fresh := e.reopen()
-	fresh.readBytes = e.svc.readBytes
-	if p, _, n, err := open(fresh, 3*part, 4*part-1); err != nil || p != nil || n < size {
-		t.Fatalf("after a restart: %v, %d read, %v", p, n, err)
-	}
-	if p, _, n, err := open(fresh, 3*part, 4*part-1); err != nil || p == nil || n >= size/2 {
-		t.Fatalf("second range after a restart: %v, %d read, %v", p, n, err)
 	}
 }
 
-// Once a file's piece checksums are kept, a change to its stored bytes that
-// keeps the length is caught by the next range that covers it: the read fails,
-// raises a storage alert, and forgets the checksums, so the range after that
-// reads and checks the whole object, and is refused too. A range that covers
-// none of the changed piece still reads before the checksums are forgotten.
 func TestPGRangeCatchesASameLengthChange(t *testing.T) {
 	e, f, data, open := rangeEnv(t)
-	const part = 64 << 10
-	const piece = storage.BlockSize
-	size := int64(len(data))
-	if _, _, _, err := open(e.svc, part, 2*part-1); err != nil {
+	if _, _, _, err := open(e.svc, 65536, 131071); err != nil {
 		t.Fatal(err)
 	}
-	if p, _, n, err := open(e.svc, part, 2*part-1); err != nil || p == nil || n >= size/2 {
-		t.Fatalf("warm range: %v, %d read, %v", p, n, err)
-	}
-
-	// Change one byte in the third piece, in place, with the same length.
-	changed := 2*piece + 100
-	rewriteStored(t, e, f, changed)
-
-	// A range in another piece still reads, from checked pieces only.
-	if p, got, n, err := open(e.svc, piece+part, piece+2*part-1); err != nil || p == nil || !bytes.Equal(got, data[piece+part:piece+2*part]) || n >= size/2 {
-		t.Fatalf("range away from the change: %v, %d read, %v", p, n, err)
-	}
-	alerts := e.mail.count()
-	// A range that covers the changed piece, though not the changed byte, fails
-	// with no bytes returned and raises an alert.
-	if p, got, _, err := open(e.svc, 2*piece+part, 2*piece+2*part-1); !errors.Is(err, storage.ErrIntegrity) || p != nil || len(got) != 0 {
-		t.Fatalf("range over the changed piece: %v, %d bytes, %v", p, len(got), err)
-	}
-	if e.mail.count() <= alerts {
-		t.Fatal("a changed piece raised no alert")
-	}
-	// The checksums are forgotten: the next range reads the whole object, which
-	// fails its SHA-256 and alerts again.
-	alerts = e.mail.count()
-	if p, _, n, err := open(e.svc, piece+part, piece+2*part-1); !errors.Is(err, storage.ErrIntegrity) || p != nil || n < size {
-		t.Fatalf("range after a refused piece: %v, %d read, %v", p, n, err)
-	}
-	if e.mail.count() <= alerts {
-		t.Fatal("the whole read of a changed object raised no alert")
-	}
-}
-
-// A change in a later piece, past the first one a range covers, fails the
-// stream before any byte of that piece is returned.
-func TestPGRangeFailsMidStreamOnAChangedPiece(t *testing.T) {
-	e, f, data, open := rangeEnv(t)
-	const part = 64 << 10
-	const piece = storage.BlockSize
-	if _, _, _, err := open(e.svc, part, 2*part-1); err != nil {
-		t.Fatal(err)
-	}
-	rewriteStored(t, e, f, piece+10)
-	alerts := e.mail.count()
-	p, got, _, err := open(e.svc, piece-part, piece+part-1)
-	if !errors.Is(err, storage.ErrIntegrity) || p == nil || int64(len(got)) > part {
-		t.Fatalf("range over a changed second piece: %v, %d bytes, %v", p, len(got), err)
-	}
-	if !bytes.Equal(got, data[piece-part:piece-part+int64(len(got))]) {
-		t.Fatal("bytes before the changed piece differ")
-	}
-	if e.mail.count() <= alerts {
-		t.Fatal("a changed piece raised no alert")
+	rewriteStored(t, e, f, 2*storage.BlockSize+100)
+	// Corruption outside the requested bytes is still detected and alerted.
+	for _, first := range []int64{65536, 2*storage.BlockSize + 65536} {
+		alerts := e.mail.count()
+		if p, _, n, err := open(e.svc, first, first+65535); !errors.Is(err, storage.ErrIntegrity) || p != nil || n < int64(len(data)) {
+			t.Fatalf("changed object: %v %d %v", p, n, err)
+		}
+		if e.mail.count() <= alerts {
+			t.Fatal("changed object raised no alert")
+		}
 	}
 }
 
@@ -159,7 +63,7 @@ func rangeEnv(t *testing.T) (*env, FileView, []byte, rangeOpen) {
 	open := func(svc *Service, first, last int64) (*Part, []byte, int64, error) {
 		t.Helper()
 		read.Store(0)
-		d, err := svc.OpenVersion(WithRange(ctx, first, last), e.attorney, f.ID, *f.CurrentVersionID, false)
+		d, err := svc.OpenVersion(ctx, e.attorney, f.ID, *f.CurrentVersionID, false)
 		if err != nil {
 			return nil, nil, read.Load(), err
 		}

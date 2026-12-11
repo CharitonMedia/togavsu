@@ -297,7 +297,8 @@ func (s *Service) usersWithRoles(ctx context.Context, want map[string]bool, matt
 	return out, nil
 }
 
-// matterVisible is whether the matter wall lets u read the matter (admins included).
+// matterVisible is whether the matter wall lets u read the matter. A wall always lets
+// an admin in (domain.PassesWalls).
 func (s *Service) matterVisible(ctx context.Context, u domain.User, matter domain.ID) (bool, error) {
 	roles, err := domain.ParseRoles(u.Roles)
 	if err != nil {

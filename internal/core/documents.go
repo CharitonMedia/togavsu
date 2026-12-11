@@ -139,6 +139,7 @@ func (m adminMail) MailAdmins(ctx context.Context, subject, body string) error {
 type person struct {
 	ID    domain.ID
 	Email string
+	Roles []domain.Role
 }
 
 // usersWithRole lists active users holding any of roles. Roles are stored whole as JSON
@@ -160,6 +161,7 @@ func usersWithRole(ctx context.Context, pool *sql.DB, roles ...domain.Role) ([]p
 		if err != nil {
 			continue
 		}
+		p.Roles = have
 		pr := domain.Principal{UserID: p.ID, Roles: have}
 		for _, r := range roles {
 			if pr.HasRole(r) {
@@ -173,7 +175,8 @@ func usersWithRole(ctx context.Context, pool *sql.DB, roles ...domain.Role) ([]p
 
 // reviewNotices raises Doc Tender's review-queue notification for each admin and
 // attorney in the shared notifications table (the bell and GET /api/v1/notifications).
-// A notice about a walled matter goes only to readers inside the wall.
+// A notice about a walled matter goes only to readers inside the wall and to admins,
+// whom no wall keeps out.
 type reviewNotices struct {
 	pool  *sql.DB
 	walls domain.WallReader
@@ -188,8 +191,9 @@ func (n reviewNotices) NotifyReviewers(ctx context.Context, kind, title, link st
 	at := domain.UnixMicroUTC(n.now())
 	for _, p := range people {
 		if !matter.IsZero() {
-			v, err := n.walls.View(ctx, domain.Principal{UserID: p.ID}, matter)
-			if err != nil || (v.Walled && !v.Allows) {
+			who := domain.Principal{UserID: p.ID, Roles: p.Roles}
+			v, err := n.walls.View(ctx, who, matter)
+			if err != nil || v.Blocks(who) {
 				continue
 			}
 		}

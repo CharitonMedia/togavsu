@@ -1076,3 +1076,41 @@ func (w truncateOnArchiveHeader) WriteHeader(code int) {
 	w.ResponseWriter.(http.Flusher).Flush()
 	w.truncate()
 }
+
+func TestBackupNonzeroRangeRefusesSameLengthDamage(t *testing.T) {
+	for _, warm := range []bool{false, true} {
+		t.Run(fmt.Sprint(warm), func(t *testing.T) {
+			store := testStore(t)
+			meta, err := store.Create(context.Background(), reasonManual)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mux := NewMux("local-token", &Operations{Store: store}, nil)
+			get := func(rangeHeader string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodGet, "/v1/backups/"+meta.ID+"/archive", nil)
+				req.Header.Set("Authorization", "Bearer local-token")
+				req.Header.Set("Range", rangeHeader)
+				res := httptest.NewRecorder()
+				mux.ServeHTTP(res, req)
+				return res
+			}
+			if warm {
+				if res := get("bytes=0-1"); res.Code != http.StatusPartialContent {
+					t.Fatalf("initial range: %d", res.Code)
+				}
+			}
+			path := filepath.Join(store.Dir, meta.ID+".tgbk")
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw[len(raw)-1] ^= 0xff
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if res := get("bytes=1-2"); res.Code < 400 || res.Header().Get("Content-Range") != "" {
+				t.Fatalf("damaged archive served: %d", res.Code)
+			}
+		})
+	}
+}

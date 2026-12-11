@@ -106,9 +106,7 @@ var ErrQuarantined = &domain.APIError{Code: "quarantine_confirmation_required", 
 
 // Download is an open read of one version or rendition. Size and SHA256 are the
 // whole object's. Body reads the whole object, checked against SHA256 as it
-// streams, unless Part is set: then Body reads only that part, straight from
-// storage, because this core has already read the same stored object whole and
-// found it matched (WithRange).
+// streams.
 type Download struct {
 	Name      string
 	MediaType string

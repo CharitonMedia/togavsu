@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -158,6 +159,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /practice/activity", h.activityPage)
 
 	mux.HandleFunc("GET /api/v1/matters", h.mattersJSON)
+	mux.HandleFunc("GET /api/v1/matters/lookup", h.matterLookupJSON)
 	mux.HandleFunc("GET /api/v1/matters/{matter_id}", h.matterJSON)
 	mux.HandleFunc("GET /api/v1/matters/{matter_id}/history", h.historyJSON)
 	mux.HandleFunc("GET /api/v1/contacts/{contact_id}/history", h.contactHistoryJSON)
@@ -626,6 +628,31 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": h.matterItemsFor(r.Context(), p, rows), "page": pageInfo(limit, from+len(rows), more)})
+}
+
+// matterLookupJSON is GET /api/v1/matters/lookup: the matters the caller can read whose
+// number, name or client's name holds q, or whose number or id is q (those come first),
+// for the matter pickers' search box and for agents. pickable=true leaves out the matters the pickers' pickable list leaves out.
+// The practice service checks the gate, walls and roles.
+func (h *Handler) matterLookupJSON(w http.ResponseWriter, r *http.Request) {
+	p, err := h.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	pickable := false
+	if raw := r.URL.Query().Get("pickable"); raw != "" {
+		if pickable, err = strconv.ParseBool(raw); err != nil {
+			writeErr(w, domain.Invalid("pickable", "must be true or false"))
+			return
+		}
+	}
+	found, err := h.Svc.LookupMatters(r.Context(), p, r.URL.Query().Get("q"), pickable)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, found)
 }
 
 func (h *Handler) matterJSON(w http.ResponseWriter, r *http.Request) {

@@ -134,9 +134,6 @@ type Service struct {
 	afterMoveItem func(done int)
 	// beforeMoveCommit lets a test act between a move's copy and its record change.
 	beforeMoveCommit func(object domain.ID)
-	// checked keeps the piece checksums of stored objects already read whole
-	// and matched (openPart).
-	checked checkedObjects
 	// readBytes, when a test sets it, gets the count of each read from storage.
 	readBytes func(n int)
 }
@@ -647,26 +644,15 @@ func (s *Service) open(ctx context.Context, o object) (*storage.Verified, error)
 	if err != nil {
 		return nil, err
 	}
-	k := checkedFor(o, loc)
 	v, err := storage.OpenVerified(ctx, b, loc.Key, o.Size, o.SHA)
 	if err != nil {
 		if errors.Is(err, storage.ErrIntegrity) || errors.Is(err, storage.ErrNotFound) {
-			s.checked.Forget(k)
 			s.alert(context.WithoutCancel(ctx), loc.Backend, o, err)
 		}
 		return nil, err
 	}
 	v.OnMismatch = func(err error) {
-		s.checked.Forget(k)
 		s.alert(context.WithoutCancel(ctx), loc.Backend, o, err)
-	}
-	// A ranged read that reaches the end and matches keeps the checksum of each
-	// piece, so later ranges of this stored object read and check only the
-	// pieces that hold them (openPart).
-	if wantsRange(ctx) && storage.BlocksFit(o.Size) {
-		blocks := storage.NewBlockHasher()
-		v.Blocks = blocks
-		v.OnMatch = func() { s.checked.Put(k, blocks.Sums()) }
 	}
 	return v, nil
 }

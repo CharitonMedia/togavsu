@@ -35,6 +35,12 @@ func NewPostgres(sqlDB *sql.DB) *Postgres {
 // CREATE ROLE cannot run inside a goose transaction, so this is not a migration file.
 // It is safe to run again.
 func InstallPrivileges(ctx context.Context, sqlDB *sql.DB) error {
+	return installPrivileges(ctx, sqlDB, writerRole)
+}
+
+// installPrivileges is InstallPrivileges with the writer role named, so a test can race
+// it against a role no other database on the server shares.
+func installPrivileges(ctx context.Context, sqlDB *sql.DB, role string) error {
 	// A sealed audit_log (db.SealLedgers) is owned by db.LedgerOwner, which already gave
 	// the writer role SELECT and INSERT; the application role can only join that role.
 	owns, err := db.OwnsTable(ctx, sqlDB, "audit_log")
@@ -43,17 +49,20 @@ func InstallPrivileges(ctx context.Context, sqlDB *sql.DB) error {
 	}
 	stmts := []string{
 		`DO $body$ BEGIN
-		  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + writerRole + `') THEN
-		    CREATE ROLE ` + writerRole + ` NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
+		  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + role + `') THEN
+		    CREATE ROLE ` + role + ` NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
 		  END IF;
+		-- The role is shared by every database on the server, so a second start or test
+		-- package can create it between the check and the CREATE; it exists either way.
+		EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 		END $body$`,
-		`GRANT ` + writerRole + ` TO CURRENT_USER`,
+		`GRANT ` + role + ` TO CURRENT_USER`,
 	}
 	if owns {
 		stmts = append(stmts,
-			`GRANT USAGE ON SCHEMA core TO `+writerRole,
-			`GRANT SELECT, INSERT ON TABLE core.audit_log TO `+writerRole,
-			`REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE core.audit_log FROM `+writerRole,
+			`GRANT USAGE ON SCHEMA core TO `+role,
+			`GRANT SELECT, INSERT ON TABLE core.audit_log TO `+role,
+			`REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE core.audit_log FROM `+role,
 			`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE core.audit_log FROM PUBLIC, CURRENT_USER`)
 	}
 	for _, stmt := range stmts {

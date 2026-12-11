@@ -51,8 +51,10 @@ func TestCoreUpdate2GNonMoneyPaymentMilestoneReadable(t *testing.T) {
 	paymentID := str(t, payment.JSON, "id")
 	// Even a non-payment action on a real money record must retain payment gating.
 	disguised := c.Admin.Must(201, "POST", "/api/v1/events", map[string]any{"action": "synthetic.payment_changed", "record_type": "payment", "record_id": paymentID, "summary": "Synthetic money record without matter"})
-	for _, who := range []*coretest.User{c.Admin, c.Attorney} {
-		allowed := who == c.Attorney
+	// The attorney on the wall and the admin, whom no wall keeps out, see the walled
+	// records; staff off the wall do not.
+	for _, who := range []*coretest.User{c.Admin, c.Attorney, c.Staff} {
+		allowed := who != c.Staff
 		for _, surface := range []string{"/practice/activity", "/api/v1/events?limit=200"} {
 			r := who.Must(200, "GET", surface, nil)
 			if !strings.Contains(r.Body, "Synthetic future signing milestone") {
