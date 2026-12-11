@@ -242,7 +242,6 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 			BackupID  string    `json:"backup_id"`
 			SafetyID  string    `json:"safety_backup_id"`
 			CreatedAt time.Time `json:"created_at"`
-			Walled    bool      `json:"walled_work"`
 			// HistoryReady counts the history rows Bring back all writes now.
 			HistoryReady int `json:"history_ready"`
 			Job          *struct {
@@ -282,7 +281,7 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 			}
 			continue
 		}
-		set := dashboard.CarryoverSet{ID: d.ID, RestoredAt: d.CreatedAt, BackupID: d.BackupID, SafetyID: d.SafetyID, Walled: d.Walled,
+		set := dashboard.CarryoverSet{ID: d.ID, RestoredAt: d.CreatedAt, BackupID: d.BackupID, SafetyID: d.SafetyID,
 			HistoryReady: d.HistoryReady}
 		// A backup id starts with the time it was taken, in this layout.
 		const stamp = "20060102T150405Z"

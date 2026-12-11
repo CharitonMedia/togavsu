@@ -17,8 +17,8 @@ import (
 //
 // So a version or rendition needs the added or changed companion rows the set holds for
 // it, and a bring-back that names the version takes them along in the same transaction.
-// When a companion can't come (it waits, it was refused, it was left out, it is walled or
-// it conflicts without force), the version waits with it, with a reason that says why.
+// When a companion can't come (it waits, it was refused, it was left out, or it
+// conflicts without force), the version waits with it, with a reason that says why.
 //
 // Something must also say where the bytes are: a version or rendition with no location
 // row in the set and none on the live database is refused, since the core would read it
@@ -261,20 +261,15 @@ func carryRawColumn(cols, row []string, col string) (string, bool) {
 }
 
 // carryWithCompanions adds to a named bring-back the companions of the chosen versions and
-// renditions that are ready (ready says so for the request's force), not left out, not
-// skipped and on no matter the object isn't on, so the core's wall check on the object
-// covers them. A companion that can't come this way stays out, and carryNeedsMissing
+// renditions that are ready (ready says so for the request's force), not left out and
+// not skipped. A companion that can't come this way stays out, and carryNeedsMissing
 // names it, so the request is refused rather than writing the object without it.
 func carryWithCompanions(chosen []*carryEval, evals []carryEval, seen, skipped map[string]bool, ready func(*carryEval) bool) []*carryEval {
 	comps := carryCompanions(evals)
 	for _, e := range slices.Clone(chosen) {
-		on := carryItemMatters(e.item, e.mattersNow)
 		for _, d := range comps[e] {
 			k := d.item.Key
 			if seen[k] || d.status == CarryApplied || d.status == CarryLeftOut || skipped[k] || !ready(d) {
-				continue
-			}
-			if !carryMattersWithin(carryItemMatters(d.item, d.mattersNow), on) {
 				continue
 			}
 			chosen = append(chosen, d)
@@ -282,14 +277,4 @@ func carryWithCompanions(chosen []*carryEval, evals []carryEval, seen, skipped m
 		}
 	}
 	return chosen
-}
-
-// carryMattersWithin reports whether every matter of ms is one of on.
-func carryMattersWithin(ms, on []string) bool {
-	for _, m := range ms {
-		if !slices.Contains(on, m) {
-			return false
-		}
-	}
-	return true
 }

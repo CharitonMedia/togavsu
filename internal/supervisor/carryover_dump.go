@@ -762,38 +762,6 @@ func CarryDiff(saved, restored CarryData) []CarryItem {
 	return items
 }
 
-// CarrySavedWalls reads the matter walls out of the safety backup's data: every
-// core.practice_records row of kind "wall" (the rows the core loads its walls from, one
-// per user a wall lets in), by the matter its document names. A matter with any wall row
-// is in the map, with the users its rows name, sorted, even when none names a user. It
-// reads every matter's wall, not only those the items name, so the wall of the matter a
-// record names now (matter_now, known only when the list is read) is there too. Nil when
-// the data has no core.practice_records table to read walls from. A wall identical in
-// both backups leaves no row in the diff; this is what keeps it.
-func CarrySavedWalls(saved CarryData) map[string]CarrySavedWall {
-	t := saved["core.practice_records"]
-	if t == nil {
-		return nil
-	}
-	users := map[string][]string{}
-	for _, row := range t.Rows {
-		val := carryRowVal(t.Columns, row)
-		if val("kind") != "wall" {
-			continue
-		}
-		m := carryBodyField(val, "matter_id", "MatterID")
-		if m == "" {
-			continue
-		}
-		users[m] = append(users[m], carryBodyField(val, "user_id", "UserID"))
-	}
-	out := make(map[string]CarrySavedWall, len(users))
-	for m, us := range users {
-		out[m] = CarrySavedWall{Users: append([]string{}, carryUniq(us)...)}
-	}
-	return out
-}
-
 func carryDiffTable(s, r *CarryTable) []CarryItem {
 	if s == nil {
 		return nil
@@ -991,9 +959,6 @@ func carryNewItem(t *CarryTable, key, keyVals []string, op string, saved, restor
 		it.RecordID = val("id")
 	}
 	it.MatterID = carryRowMatter(t.Name, val, it.RecordID)
-	if it.Kind == "wall" && strings.HasSuffix(t.Name, "practice_records") {
-		it.WallUser = carryBodyField(val, "user_id", "UserID")
-	}
 	if path, ok := carryStoreHistory[t.Name][it.Kind]; ok {
 		it.History = true
 		if of := carryBodyPath(val, path...); of != "" {
@@ -1131,9 +1096,6 @@ type carryMatterGraph struct {
 	sides [2]CarryData
 	links map[string][]carryLink
 	index map[carryGraphIndex]map[string][]string
-	// subjects lists, per side, the tables a history row's subject is looked for in
-	// (carrySubjectTables), once the first subject is looked up.
-	subjects *[2][]string
 }
 
 type carryGraphIndex struct {
@@ -1207,29 +1169,18 @@ func (r *carryMatterGraph) rowOn(side int, table, col, v string) ([]string, []st
 }
 
 // matters returns the matters a row reaches through its parents, first found first, with
-// no repeats. A parent that names a matter itself adds that matter, and its parents are
-// followed too, to any depth: a row can name a matter the admin may see and point at a
-// file on a walled one. Such a parent is followed once the rows that name no matter
-// have been, so the matters found first, which MatterID and MatterFrom show, are those
-// the nearest rows lead to. A parent in a matters table is its own matter, so a link
-// straight to a matter needs no row. seen keeps each parent to one visit, so a cycle
-// ends.
+// no repeats. A parent that names a matter itself adds that matter and is not followed
+// further; a parent that names none is followed on. A parent in a matters table is its
+// own matter, so a link straight to a matter needs no row. seen keeps each parent to one
+// visit, so a cycle ends.
 func (r *carryMatterGraph) matters(side int, table string, cols, row []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(m string) {
-		for _, o := range out {
-			if o == m {
-				return
-			}
+		if !slices.Contains(out, m) {
+			out = append(out, m)
 		}
-		out = append(out, m)
 	}
-	type node struct {
-		table     string
-		cols, row []string
-	}
-	var later []node
 	var walk func(table string, cols, row []string)
 	walk = func(table string, cols, row []string) {
 		val := carryRowVal(cols, row)
@@ -1255,59 +1206,21 @@ func (r *carryMatterGraph) matters(side int, table string, cols, row []string) [
 			pval := carryRowVal(pcols, prow)
 			if m := carryRowMatter(l.parent, pval, pval("id")); m != "" {
 				add(m)
-				later = append(later, node{l.parent, pcols, prow})
 				continue
 			}
 			walk(l.parent, pcols, prow)
 		}
 	}
 	walk(table, cols, row)
-	for len(later) > 0 {
-		n := later[0]
-		later = later[1:]
-		walk(n.table, n.cols, n.row)
-	}
 	return out
 }
 
-// carryRelate fills in matters the rows name only through their parents, and the matter a
-// changed row had before it moved. An item whose row names no matter takes the first
-// matter its parents reach, from the side its row came from; a second matter it reaches
-// (a link between files on two matters) goes in MatterFrom, so the walls of both apply.
-// A changed item whose restored row reaches another matter than the saved row records
-// that matter in MatterFrom. MatterID and MatterFrom hold two matters at most, for
-// display; Matters holds every one: those the saved and the restored rows name and those
-// their parents reach, on both sides, even when the row names a matter itself, so the
-// walls of all of them apply.
+// carryRelate fills in the matter a row names only through its parents, and the matter a
+// changed row had before it moved (carryRelateShown). The admin page shows both.
 func carryRelate(items []CarryItem, saved, restored CarryData) {
 	r := newCarryGraph(saved, restored)
 	for i := range items {
-		it := &items[i]
-		carryRelateShown(r, it)
-		// Every matter, MatterID and MatterFrom first: each side's own matter, then
-		// every matter its parents reach.
-		all := []string{it.MatterID, it.MatterFrom}
-		for side, s := range [][2][]string{{it.SavedColumns, it.Saved}, {it.RestoredColumns, it.Restored}} {
-			cols, row := s[0], s[1]
-			if row == nil {
-				continue
-			}
-			all = append(all, carryRowMatter(it.Table, carryRowVal(cols, row), it.RecordID))
-			all = append(all, r.matters(side, it.Table, cols, row)...)
-		}
-		// An audit log or timeline row is on the matters of the record it describes and
-		// of that record's parents, read from the saved and the restored data, whether or
-		// not that record changed (carryover_subject.go).
-		if ms, found := r.subjectMatters(*it); found {
-			it.SubjectFound = true
-			all = append(all, ms...)
-		}
-		it.Matters = nil
-		for _, m := range all {
-			if m != "" && !slices.Contains(it.Matters, m) {
-				it.Matters = append(it.Matters, m)
-			}
-		}
+		carryRelateShown(r, &items[i])
 	}
 }
 

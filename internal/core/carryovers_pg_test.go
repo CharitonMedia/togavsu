@@ -23,7 +23,7 @@ const (
 	carryJobA   = "job-20261112T100000Z-00000000000000cc"
 	carryTime   = "0123456789abcdef0123456789abcdef"
 	carrySign   = "1123456789abcdef0123456789abcdef"
-	carryWalled = "2123456789abcdef0123456789abcdef"
+	carryWalled = "2123456789abcdef0123456789abcdef" // on the matter walled from the admin
 	carryModule = "3123456789abcdef0123456789abcdef"
 	carryBusy   = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 	carryNotYet = "ffffffffffffffffffffffffffffffff"
@@ -33,8 +33,8 @@ const (
 // reached it. Its items name the matters set before the first read.
 type fakeCarry struct {
 	mu       sync.Mutex
-	open     string // a matter the admin can see
-	walled   string // a matter walled to someone else
+	open     string // a matter with no wall
+	walled   string // a matter walled to someone else, with the admin outside it
 	calls    []string
 	bodies   []map[string]any
 	deleted  bool
@@ -44,8 +44,6 @@ type fakeCarry struct {
 	// locked are more lists, older than carrySetA, that the supervisor can't open with
 	// the backup passphrase it reads now: listed, with each detail 409 carryover_unreadable.
 	locked []string
-	// saved, when set, is the detail's saved_walls: the walls of the safety backup.
-	saved map[string]any
 }
 
 func (f *fakeCarry) detail() map[string]any {
@@ -63,7 +61,6 @@ func (f *fakeCarry) detail() map[string]any {
 		"counts": map[string]int{"pending": 2, "applied": 0, "waiting": 1, "conflict": 1, "left_out": 0, "refused": 0}, "history": 3,
 		"job": map[string]any{"id": carryJobA, "carryover_id": carrySetA, "status": f.jobState, "items": []string{carryTime},
 			"started": "2026-11-12T10:00:00Z", "finished": "0001-01-01T00:00:00Z", "applied": 0},
-		"wall_versions": map[string]string{f.open: "wallver-open", f.walled: "wallver-walled"},
 		"items": append([]any{
 			map[string]any{"key": carryTime, "table": "core.billing_records", "kind": "time_entry", "record_id": "t-1", "matter_id": f.open,
 				"op": "added", "status": status(carryTime, "pending"), "history_count": 2},
@@ -75,9 +72,6 @@ func (f *fakeCarry) detail() map[string]any {
 			map[string]any{"key": carryModule, "table": "intake.intake_forms", "record_id": "f-1", "op": "added", "status": "waiting",
 				"reason": "This version has no intake.intake_forms table yet. The record waits for an update that adds it.", "history_count": 0},
 		}, f.extra...),
-	}
-	if f.saved != nil {
-		out["saved_walls"] = f.saved
 	}
 	return out
 }
@@ -180,6 +174,7 @@ func (f *fakeCarry) routes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, f.detail())
 	})
 	mux.HandleFunc("DELETE /v1/carryovers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		// A delete carries no body; one that came would be recorded.
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		note(r, body)
@@ -251,8 +246,8 @@ func carryApp(t *testing.T) (*App, string, *fakeCarry, *client, domain.ID, *clie
 
 // TestCarryoversAPI covers the core's front of the supervisor's carry-over routes: admin
 // only with the backups:admin scope, every write audited with the admin as by, each item
-// labeled and named by its matter when the admin can see it, and the supervisor's
-// refusals passed through with their status and code.
+// labeled and named by its matter, walled or not, and the supervisor's refusals passed
+// through with their status and code.
 func TestCarryoversAPI(t *testing.T) {
 	_, base, carry, admin, me, staff := carryApp(t)
 
@@ -297,7 +292,7 @@ func TestCarryoversAPI(t *testing.T) {
 	}
 
 	// The detail keeps the supervisor's shape and adds a label and the matter's name,
-	// but only for a matter the admin can see.
+	// for the matter walled from the admin too.
 	d := admin.must(http.StatusOK, "GET", "/api/v1/carryovers/"+carrySetA, nil)
 	got := map[string]map[string]any{}
 	for _, it := range d.json["items"].([]any) {
@@ -306,7 +301,7 @@ func TestCarryoversAPI(t *testing.T) {
 	}
 	for key, want := range map[string][2]string{
 		carryTime: {"time entry", "Smith estate"}, carrySign: {"trust sign-off", "Smith estate"},
-		carryModule: {"record in intake forms", ""},
+		carryWalled: {"expense", "Jones divorce"}, carryModule: {"record in intake forms", ""},
 	} {
 		it := got[key]
 		if it == nil || it["label"] != want[0] {
@@ -318,12 +313,8 @@ func TestCarryoversAPI(t *testing.T) {
 			t.Errorf("item %s matter_name %q, want %q", key, name, want[1])
 		}
 	}
-	// Work on a matter walled from the admin is left out; the list only says some is there.
-	if got[carryWalled] != nil || d.json["walled_work"] != true {
-		t.Fatalf("walled item shown, or not flagged: %v %v", got[carryWalled], d.json["walled_work"])
-	}
-	if strings.Contains(d.body, carry.walled) {
-		t.Fatalf("the detail names the walled matter: %s", d.body)
+	if _, ok := d.json["walled_work"]; ok {
+		t.Fatalf("the detail still says walled_work: %s", d.body)
 	}
 	if got[carrySign]["reason"] == "" || got[carryTime]["history_count"] != float64(2) || got[carryTime]["op"] != "added" {
 		t.Fatalf("supervisor fields lost: %v", got)
@@ -367,39 +358,12 @@ func TestCarryoversAPI(t *testing.T) {
 		t.Fatalf("force did not reach the supervisor: %v", last)
 	}
 
-	// A record staff moved to a matter walled from the admin after the restore: its live
-	// matter's wall applies too, so it is hidden and can't be forced back, and the
-	// supervisor gets the matters the walls were checked against.
-	const carryMoved = "4123456789abcdef0123456789abcdef"
-	carry.mu.Lock()
-	carry.extra = append(carry.extra, map[string]any{"key": carryMoved, "table": "core.billing_records", "kind": "time_entry", "record_id": "t-2",
-		"matter_id": carry.open, "matter_now": carry.walled, "op": "changed", "status": "conflict", "history_count": 0})
-	carry.mu.Unlock()
-	if d := admin.must(http.StatusOK, "GET", "/api/v1/carryovers/"+carrySetA, nil); strings.Contains(d.body, carryMoved) {
-		t.Fatalf("a record moved to a walled matter is shown: %s", d.body)
+	// The bring-back body carries no wall guard.
+	for _, k := range []string{"expect", "expect_walls", "skip"} {
+		if _, ok := last[k]; ok {
+			t.Fatalf("bring-back body has %s: %v", k, last)
+		}
 	}
-	if r := admin.do("POST", "/api/v1/carryovers/"+carrySetA+"/bring-back", map[string]any{"items": []string{carryMoved}, "force": true}); r.code != http.StatusForbidden {
-		t.Fatalf("forced a record now on a walled matter: %d %s", r.code, r.body)
-	}
-	admin.must(http.StatusAccepted, "POST", "/api/v1/carryovers/"+carrySetA+"/bring-back", map[string]any{"items": []string{carryTime}})
-	_, bodies = carry.seen()
-	if exp, _ := bodies[len(bodies)-1]["expect"].(map[string]any); exp[carryMoved] != carry.walled {
-		t.Fatalf("expect did not reach the supervisor: %v", bodies[len(bodies)-1])
-	}
-	// The wall versions the walls were checked against go back with it, and never
-	// leave the core.
-	if ew, _ := bodies[len(bodies)-1]["expect_walls"].(map[string]any); len(ew) != 2 || ew[carry.open] != "wallver-open" || ew[carry.walled] != "wallver-walled" {
-		t.Fatalf("expect_walls did not reach the supervisor: %v", bodies[len(bodies)-1])
-	}
-	if d := admin.must(http.StatusOK, "GET", "/api/v1/carryovers/"+carrySetA, nil); strings.Contains(d.body, "wall_versions") || strings.Contains(d.body, "wallver-") {
-		t.Fatalf("the detail shows wall versions: %s", d.body)
-	}
-	if l := admin.must(http.StatusOK, "GET", "/api/v1/carryovers", nil); strings.Contains(l.body, "wall_versions") {
-		t.Fatalf("the list shows wall versions: %s", l.body)
-	}
-	carry.mu.Lock()
-	carry.extra = carry.extra[:len(carry.extra)-1]
-	carry.mu.Unlock()
 
 	// Refusals: a body naming nothing, a bad key or an unknown field never reaches the
 	// supervisor; the supervisor's 422 keeps its code and items, and its 409 its code.
@@ -440,31 +404,23 @@ func TestCarryoversAPI(t *testing.T) {
 	if last = bodies[len(bodies)-1]; last["undo"] != true || last["by"] != string(me) {
 		t.Fatalf("undo body: %v", last)
 	}
-	// A leave-out carries the matters and wall versions the walls were checked against.
-	if walls, ok := last["expect_walls"].(map[string]any); !ok || walls[carry.open] != "wallver-open" || last["expect"] == nil {
-		t.Fatalf("leave-out guard: %v", last)
+	// A leave-out carries no wall guard either.
+	for _, k := range []string{"expect", "expect_walls", "skip"} {
+		if _, ok := last[k]; ok {
+			t.Fatalf("leave-out body has %s: %v", k, last)
+		}
 	}
 	a := auditFields(t, admin, "carryover", carrySetA)
 	if !strings.Contains(a, `"field":"left_out"`) || !strings.Contains(a, `"field":"kept"`) {
 		t.Fatalf("leave out not audited: %s", a)
 	}
 
-	// Delete: refused while work on a matter walled from the admin is still open; once an
-	// admin on that wall left it out, 204, audited, and the list is empty after.
-	if r := admin.do("DELETE", "/api/v1/carryovers/"+carrySetA, nil); r.code != http.StatusForbidden || r.json["code"] != "forbidden" {
-		t.Fatalf("delete with walled work open: %d %s", r.code, r.body)
-	}
-	carry.mu.Lock()
-	carry.leftOut[carryWalled] = true
-	carry.mu.Unlock()
+	// Delete: 204 with work on the walled matter still open, audited, with no body to
+	// the supervisor, and the list is empty after.
+	_, bodiesBefore := carry.seen()
 	admin.must(http.StatusNoContent, "DELETE", "/api/v1/carryovers/"+carrySetA, nil)
-	// A delete carries the guard too, so the supervisor refuses it when a record moved
-	// or a wall changed after the walls were checked.
-	_, bodies = carry.seen()
-	if last = bodies[len(bodies)-1]; last["expect"] == nil {
-		t.Fatalf("delete guard: %v", last)
-	} else if walls, ok := last["expect_walls"].(map[string]any); !ok || walls[carry.walled] != "wallver-walled" {
-		t.Fatalf("delete guard: %v", last)
+	if calls, bodiesAfter := carry.seen(); len(bodiesAfter) != len(bodiesBefore) || calls[len(calls)-1] != "DELETE /v1/carryovers/"+carrySetA {
+		t.Fatalf("delete: calls %v, bodies %v", calls, bodiesAfter[len(bodiesBefore):])
 	}
 	if a := auditFields(t, admin, "carryover", carrySetA); !strings.Contains(a, `"field":"deleted"`) {
 		t.Fatalf("delete not audited: %s", a)
@@ -493,18 +449,18 @@ func TestCarryoverPanel(t *testing.T) {
 	for _, want := range []string{
 		"Work saved after a restore", `id="carryover-` + carrySetA + `"`,
 		"Smith estate: 1 time entry, 1 trust sign-off",
-		"This list also holds work on matters walled from you",
+		"Jones divorce: 1 expense",
 		"Not part of a matter: 1 record in intake forms",
 		"Changed again since the restore", "Bring back anyway", "Waiting for an update", "An update is needed first",
-		"Bring back all (1)", "Togavsu restarts for a moment", "Delete this list", "still holds this work",
+		"Bring back all (2)", "Togavsu restarts for a moment", "Delete this list", "still holds this work",
 		"Last bring-back: Failed",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("Backups tab has no %q", want)
 		}
 	}
-	if strings.Contains(page, "Jones divorce") {
-		t.Fatal("the panel shows a walled matter's name")
+	if strings.Contains(page, "walled from you") {
+		t.Fatal("the panel still says work is walled from the admin")
 	}
 	if body := staff.do("GET", "/admin?tab=backups", nil).body; strings.Contains(body, "Work saved after a restore") {
 		t.Fatal("staff see the panel")
@@ -539,9 +495,9 @@ func TestCarryoverPanel(t *testing.T) {
 	if _, e = form("carry-bring-back", url.Values{"carryover_id": {carrySetA}, "item": {carryNotYet}}); !strings.Contains(e, "brought back as asked") {
 		t.Fatalf("not ready on the tab: %q", e)
 	}
-	// Leave out and undo. Work on a matter walled from the admin can't be left out.
-	if _, e = form("carry-leave-out", url.Values{"carryover_id": {carrySetA}, "item": {carryWalled}}); !strings.Contains(e, "walled from you") {
-		t.Fatalf("leave out walled work: %q", e)
+	// Leave out and undo, the walled matter's work included.
+	if n, e = form("carry-leave-out", url.Values{"carryover_id": {carrySetA}, "item": {carryWalled}}); e != "" || !strings.Contains(n, "Left out") {
+		t.Fatalf("leave out walled work: %q %q", n, e)
 	}
 	n, e = form("carry-leave-out", url.Values{"carryover_id": {carrySetA}, "item": {carryTime}})
 	if e != "" || !strings.Contains(n, "Left out") {
@@ -554,16 +510,10 @@ func TestCarryoverPanel(t *testing.T) {
 	if e != "" || !strings.Contains(n, "back on the list") {
 		t.Fatalf("undo leave out: %q %q", n, e)
 	}
-	// Delete asks for the box, then removes the list once the walled work is left out.
+	// Delete asks for the box, then removes the list.
 	if _, e = form("carry-delete", url.Values{"carryover_id": {carrySetA}}); !strings.Contains(e, "Tick the box") {
 		t.Fatalf("delete without the box: %q", e)
 	}
-	if _, e = form("carry-delete", url.Values{"carryover_id": {carrySetA}, "confirm": {"yes"}}); !strings.Contains(e, "walled from you") {
-		t.Fatalf("delete with walled work open: %q", e)
-	}
-	carry.mu.Lock()
-	carry.leftOut[carryWalled] = true
-	carry.mu.Unlock()
 	n, e = form("carry-delete", url.Values{"carryover_id": {carrySetA}, "confirm": {"yes"}})
 	if e != "" || !strings.Contains(n, "safety backup") {
 		t.Fatalf("delete: %q %q", n, e)
@@ -579,83 +529,115 @@ func TestCarryoverPanel(t *testing.T) {
 	}
 }
 
-// TestCarryoverWalls covers matter walls on the carry-over routes: an admin outside a
-// wall can't bring back, leave out or delete the work on that matter, all leaves that
-// work alone, and a wall the saved work added counts as much as the wall now.
-func TestCarryoverWalls(t *testing.T) {
-	app, _, carry, admin, me, _ := carryApp(t)
+// TestCarryoverAdminOutsideWall covers the owner's decision of 2026-12-11
+// (docs/decisions/2026-12-11-carryover-admin-walls.md): carry-over is admin-only and
+// applies no matter walls. An admin outside a matter's wall lists the work saved on it,
+// sees it in the detail with the matter's name, brings it back and leaves it out, and
+// the requests the core sends the supervisor carry no wall guard.
+func TestCarryoverAdminOutsideWall(t *testing.T) {
+	app, base, carry, admin, me, _ := carryApp(t)
+	_, attyID := enrollUser(t, app, base, admin, "Wes", "wes@firm.example", domain.RoleAttorney)
+	area := str(t, admin.must(http.StatusCreated, "POST", "/api/v1/practice-areas", map[string]any{"name": "Adoption", "stages": []string{"Open"}}).json, "id")
+	sealed := str(t, admin.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{"name": "Sealed adoption", "practice_area_id": area,
+		"billing_type": "hourly", "responsible_attorney_user_id": attyID}).json, "id")
+	adminP := domain.Principal{UserID: me, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+	if err := app.Practice.SetWall(t.Context(), adminP, domain.ID(sealed), []domain.ID{attyID}); err != nil {
+		t.Fatal(err)
+	}
+	if walled, allows := app.Practice.WallOn(t.Context(), adminP, domain.ID(sealed)); !walled || allows {
+		t.Fatalf("wall: walled %v allows %v", walled, allows)
+	}
+	if r := admin.do("GET", "/api/v1/matters/"+sealed, nil); r.code != http.StatusNotFound {
+		t.Fatalf("the walled matter is open to the admin: %d %s", r.code, r.body)
+	}
 	const (
-		newMatter = "4123456789abcdef0123456789abcdef"
-		newWall   = "5123456789abcdef0123456789abcdef"
-		mineWall  = "6123456789abcdef0123456789abcdef"
-		mineNote  = "7123456789abcdef0123456789abcdef"
+		sealedNote = "5123456789abcdef0123456789abcdef"
+		sealedTime = "6123456789abcdef0123456789abcdef"
 	)
-	// A matter added after the backup, walled in the saved work to someone else; and
-	// another whose saved wall lets the admin in.
+	carryTimeNamed := func(body map[string]any) bool {
+		ks, _ := body["items"].([]any)
+		return len(ks) == 1 && ks[0] == sealedTime
+	}
+	carry.mu.Lock()
 	carry.extra = []any{
-		map[string]any{"key": newMatter, "table": "core.practice_records", "kind": "matter", "record_id": "m-new", "matter_id": "m-new", "op": "added", "status": "pending"},
-		map[string]any{"key": newWall, "table": "core.practice_records", "kind": "wall", "record_id": "w-1", "matter_id": "m-new", "wall_user": "someone-else", "op": "added", "status": "pending"},
-		map[string]any{"key": mineWall, "table": "core.practice_records", "kind": "wall", "record_id": "w-2", "matter_id": "m-mine", "wall_user": string(me), "op": "added", "status": "pending"},
-		map[string]any{"key": mineNote, "table": "core.practice_records", "kind": "note", "record_id": "n-1", "matter_id": "m-mine", "op": "added", "status": "pending"},
+		map[string]any{"key": sealedNote, "table": "core.practice_records", "kind": "note", "record_id": "n-9", "matter_id": sealed,
+			"op": "added", "status": "pending", "history_count": 1},
+		map[string]any{"key": sealedTime, "table": "core.billing_records", "kind": "time_entry", "record_id": "t-9", "matter_id": sealed,
+			"matter_from": carry.open, "op": "changed", "status": "pending", "history_count": 0},
 	}
-	base := "/api/v1/carryovers/" + carrySetA
+	carry.mu.Unlock()
+	set := "/api/v1/carryovers/" + carrySetA
 
-	// The wall user never leaves the core.
-	d := admin.must(http.StatusOK, "GET", base, nil)
-	if strings.Contains(d.body, "wall_user") || strings.Contains(d.body, "someone-else") {
-		t.Fatalf("detail shows wall users: %s", d.body)
+	// The list keeps the supervisor's counts; nothing is taken out for the wall.
+	list := items(t, admin.must(http.StatusOK, "GET", "/api/v1/carryovers", nil))
+	if c, _ := list[0]["counts"].(map[string]any); len(list) != 1 || c["pending"] != float64(2) || c["conflict"] != float64(1) || list[0]["walled_work"] != nil {
+		t.Fatalf("list: %v", list)
 	}
 
-	before, _ := carry.seen()
-	for _, key := range []string{carryWalled, newMatter, newWall} {
-		for _, path := range []string{"/bring-back", "/leave-out"} {
-			r := admin.do("POST", base+path, map[string]any{"items": []string{carryTime, key}})
-			ks, _ := r.json["items"].([]any)
-			if r.code != http.StatusForbidden || r.json["code"] != "forbidden" || len(ks) != 1 || ks[0] != key {
-				t.Errorf("%s %s: %d %s", path, key, r.code, r.body)
+	// The detail lists the walled matter's records with its name.
+	d := admin.must(http.StatusOK, "GET", set, nil)
+	got := map[string]map[string]any{}
+	for _, it := range d.json["items"].([]any) {
+		m := it.(map[string]any)
+		got[m["key"].(string)] = m
+	}
+	for key, label := range map[string]string{sealedNote: "note", sealedTime: "time entry", carryWalled: "expense"} {
+		it := got[key]
+		if it == nil || it["label"] != label {
+			t.Fatalf("item %s: %v", key, it)
+		}
+		if want := map[bool]string{true: "Sealed adoption", false: "Jones divorce"}[key != carryWalled]; it["matter_name"] != want {
+			t.Fatalf("item %s matter_name %v, want %q", key, it["matter_name"], want)
+		}
+	}
+	if got[sealedTime]["matter_from"] != carry.open {
+		t.Fatalf("matter_from lost: %v", got[sealedTime])
+	}
+	if page := admin.must(http.StatusOK, "GET", "/admin?tab=backups", nil).body; !strings.Contains(page, "Sealed adoption: 1 note, 1 time entry") || strings.Contains(page, "walled from you") {
+		t.Fatal("the Backups tab doesn't show the walled matter's work by name")
+	}
+
+	// Bring back and leave out the walled matter's work, named and all.
+	noGuard := func(what string, body map[string]any) {
+		t.Helper()
+		for _, k := range []string{"expect", "expect_walls", "skip"} {
+			if _, ok := body[k]; ok {
+				t.Fatalf("%s body has %s: %v", what, k, body)
 			}
 		}
 	}
-	after, _ := carry.seen()
-	for _, c := range after[len(before):] {
-		if strings.HasPrefix(c, "POST") {
-			t.Fatalf("a walled request reached the supervisor: %v", after[len(before):])
-		}
-	}
-
-	// The admin is on the saved wall of m-mine and m-mine has no wall now.
-	admin.must(http.StatusAccepted, "POST", base+"/bring-back", map[string]any{"items": []string{mineWall, mineNote}})
-
-	// all goes through and skips exactly the walled items.
-	for _, path := range []string{"/bring-back", "/leave-out"} {
-		admin.must(map[string]int{"/bring-back": http.StatusAccepted, "/leave-out": http.StatusOK}[path], "POST", base+path, map[string]any{"all": true})
+	last := func() map[string]any {
 		_, bodies := carry.seen()
-		skip, _ := bodies[len(bodies)-1]["skip"].([]any)
-		var got []string
-		for _, k := range skip {
-			got = append(got, k.(string))
+		return bodies[len(bodies)-1]
+	}
+	admin.must(http.StatusAccepted, "POST", set+"/bring-back", map[string]any{"items": []string{sealedNote, carryWalled}})
+	b := last()
+	if ks, _ := b["items"].([]any); len(ks) != 2 || ks[0] != sealedNote || ks[1] != carryWalled || b["by"] != string(me) || b["all"] != false {
+		t.Fatalf("bring-back body: %v", b)
+	}
+	noGuard("bring-back", b)
+	admin.must(http.StatusAccepted, "POST", set+"/bring-back", map[string]any{"all": true})
+	if b = last(); b["all"] != true {
+		t.Fatalf("bring back all body: %v", b)
+	}
+	noGuard("bring back all", b)
+	left := admin.must(http.StatusOK, "POST", set+"/leave-out", map[string]any{"items": []string{sealedTime}})
+	if b = last(); b["by"] != string(me) || !carryTimeNamed(b) {
+		t.Fatalf("leave-out body: %v", b)
+	}
+	noGuard("leave-out", b)
+	for _, it := range left.json["items"].([]any) {
+		if m := it.(map[string]any); m["key"] == sealedTime && m["matter_name"] != "Sealed adoption" {
+			t.Fatalf("left out item: %v", m)
 		}
-		if strings.Join(got, ",") != strings.Join([]string{carryWalled, newMatter, newWall}, ",") {
-			t.Fatalf("%s all skipped %v", path, got)
-		}
 	}
-
-	// Taking the admin off a wall in the saved work walls that matter from them too.
-	walled, allows := app.Practice.WallOn(t.Context(), domain.Principal{UserID: me}, domain.ID(carry.walled))
-	if !walled || allows {
-		t.Fatalf("wall now: %v %v", walled, allows)
+	admin.must(http.StatusOK, "POST", set+"/leave-out", map[string]any{"items": []string{sealedTime}, "undo": true})
+	if b = last(); b["undo"] != true {
+		t.Fatalf("undo body: %v", b)
 	}
-	admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+carry.open+"/wall", map[string]any{"user_ids": []string{string(me)}})
-	if r := admin.do("POST", base+"/bring-back", map[string]any{"items": []string{carryTime}}); r.code != http.StatusAccepted {
-		t.Fatalf("matter walled to the admin: %d %s", r.code, r.body)
-	}
-	carry.extra = append(carry.extra[:0],
-		map[string]any{"key": mineWall, "table": "core.practice_records", "kind": "wall", "record_id": "w-2", "matter_id": carry.open, "wall_user": string(me), "op": "deleted", "status": "pending"},
-		map[string]any{"key": mineNote, "table": "core.practice_records", "kind": "note", "record_id": "n-1", "matter_id": carry.open, "op": "added", "status": "pending"},
-	)
-	if r := admin.do("POST", base+"/bring-back", map[string]any{"items": []string{carryTime}}); r.code != http.StatusForbidden {
-		t.Fatalf("matter whose saved wall left the admin out: %d %s", r.code, r.body)
-	}
+	noGuard("undo leave out", b)
+	admin.must(http.StatusOK, "POST", set+"/leave-out", map[string]any{"all": true})
+	noGuard("leave out all", last())
 }
 
 // TestCarryoverUnreadableList covers a list the supervisor can't open with the current
@@ -676,7 +658,7 @@ func TestCarryoverUnreadableList(t *testing.T) {
 		t.Fatalf("unreadable list: %v", list[1])
 	}
 	if c, ok := list[1]["counts"].(map[string]any); !ok || c["pending"] != float64(0) || list[1]["history"] != float64(0) || list[1]["job"] != nil {
-		t.Fatalf("unreadable list shows counts it can't check against the walls: %v", list[1])
+		t.Fatalf("unreadable list shows counts it couldn't read: %v", list[1])
 	}
 	if r := admin.do("GET", "/api/v1/carryovers/"+locked, nil); r.code != http.StatusConflict || r.json["code"] != "carryover_unreadable" {
 		t.Fatalf("detail: %d %s", r.code, r.body)

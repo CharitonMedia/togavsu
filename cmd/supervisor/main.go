@@ -217,6 +217,11 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 		},
 		Measure: supervisor.MeasureCommand("psql", cfg.AdminDatabaseURL),
 	}
+	// A restore rolls back the transactions Togavsu prepared for two-phase commit in the
+	// core database before its safety backup. It needs the admin role on that database.
+	if cfg.AdminDatabaseURL != "" {
+		ops.ClearPrepared = supervisor.ClearPreparedCommand("psql", cfg.AdminDatabaseURL, cfg.DatabaseURL)
+	}
 	// Carry-over needs the admin role on the core database. Without it a restore still
 	// runs; the work saved after the backup stays in the safety backup.
 	carryURL, err := supervisor.CarryDatabaseURL(cfg.AdminDatabaseURL, cfg.DatabaseURL)

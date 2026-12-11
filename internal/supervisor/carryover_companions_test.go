@@ -42,37 +42,6 @@ func TestCarryDiffLocationMatterThroughObject(t *testing.T) {
 	}
 }
 
-// The live side follows the same link: a location whose version's file staff moved to
-// another matter after the restore reads that matter as matter_now. No version in the
-// set brings this location, so it is refused, but the list still shows its matters.
-func TestCarryLiveLocationMatterThroughObject(t *testing.T) {
-	locCols := []string{"object_id", "object_kind", "storage_backend_id", "storage_key", "sealed"}
-	verCols := []string{"id", "file_id"}
-	c, _, _, _ := testCarryoverWith(t, func(set *CarrySet, db *fakeCarryDB) {
-		set.Items = append(set.Items, CarryItem{Key: "loc", Table: carryLocationTable, RecordID: "v1", MatterID: "m1",
-			Op: CarryChanged, KeyColumns: []string{"object_id"}, SavedColumns: locCols, Saved: []string{"v1", "version", "b2", "v1", "1"},
-			RestoredColumns: locCols, Restored: []string{"v1", "version", "b1", "v1", "1"}, Fields: []string{"storage_backend_id"}})
-		db.schema[carryLocationTable] = CarryLiveTable{Columns: locCols, Key: []string{"object_id"}}
-		db.schema["core.file_versions"] = CarryLiveTable{Columns: verCols, Key: []string{"id"}}
-		db.schema["core.files"] = CarryLiveTable{Columns: carryFileCols, Key: []string{"id"}}
-		db.rows["loc"] = []string{"v1", "version", "b1", "v1", "1"}
-		db.live = CarryData{
-			"core.files": {Name: "core.files", Columns: carryFileCols, Key: []string{"id"}, Rows: [][]string{{"f1", "m3", "brief.pdf"}}},
-			// A rendition shares the id; object_kind says the location is the version's.
-			"core.file_renditions": {Name: "core.file_renditions", Columns: []string{"id", "file_version_id"}, Rows: [][]string{{"v1", "vx"}}},
-			"core.file_versions": {Name: "core.file_versions", Columns: verCols, Key: []string{"id"}, Rows: [][]string{{"v1", "f1"}},
-				ForeignKeys: []CarryForeignKey{fk("file_id", "core.files")}},
-		}
-	})
-	d, err := c.Detail(t.Context(), carryTestSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := carryStatuses(d)["loc"]; v.MatterNow != "m3" || v.Status != CarryRefused || v.Reason != carryLocationAlone {
-		t.Fatalf("%+v", v)
-	}
-}
-
 var (
 	carryCompVersionCols = []string{"id", "file_id", "storage_backend_id", "storage_key"}
 	carryCompLocCols     = []string{"object_id", "object_kind", "storage_backend_id", "storage_key", "sealed"}
@@ -227,9 +196,9 @@ func TestCarryVersionCompanionInConflict(t *testing.T) {
 	}
 }
 
-// A companion on a matter the version isn't on is not taken along unasked, since the
-// core checked walls only on the version; the request is refused naming it.
-func TestCarryNamedVersionLeavesCompanionOnAnotherMatter(t *testing.T) {
+// A companion on another matter than the version comes along all the same: carry-over
+// is admin-only, and an admin is never walled off from a matter.
+func TestCarryNamedVersionTakesCompanionOnAnotherMatter(t *testing.T) {
 	c, db, _, _ := testCarryoverWith(t, func(set *CarrySet, db *fakeCarryDB) {
 		carryCompanionsFixture(set, db)
 		for i := range set.Items {
@@ -238,12 +207,12 @@ func TestCarryNamedVersionLeavesCompanionOnAnotherMatter(t *testing.T) {
 			}
 		}
 	})
-	_, err := c.BringBack(t.Context(), carryTestSet, []string{"version"}, nil, false, false, "u1")
-	if got := carryRefused(t, err); !reflect.DeepEqual(got, []string{"mark"}) {
-		t.Fatalf("refused %v", got)
+	job := carryJobOf(t, c, []string{"version"}, nil, false, false)
+	if job.Status != "completed" {
+		t.Fatalf("%+v", job)
 	}
-	if db.applied != nil {
-		t.Fatalf("written %v", db.applied)
+	if got := carryAppliedKeys(db); !reflect.DeepEqual(got, []string{"loc", "mark", "version"}) {
+		t.Fatalf("written %v", got)
 	}
 }
 

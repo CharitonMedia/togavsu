@@ -154,8 +154,14 @@ type Operations struct {
 	// Carryover, when set, lists the work staff saved after the backup each time a
 	// restore commits, before the core starts again (carryOver).
 	Carryover *Carryover
-	jobs      map[string]RestoreRecord
-	jobsMu    sync.Mutex
+	// ClearPrepared, when set, rolls back the transactions Togavsu prepared for
+	// two-phase commit in the core database (ClearPreparedCommand). A restore calls it
+	// once the cores have stopped and before it takes the safety backup, and fails with
+	// nothing changed when it fails, as when a prepared transaction Togavsu didn't start
+	// is there (ErrForeignPrepared).
+	ClearPrepared func(ctx context.Context) error
+	jobs          map[string]RestoreRecord
+	jobsMu        sync.Mutex
 	// held lists restores whose terminal record is not published yet; the
 	// value is that record once it exists.
 	held map[string]*RestoreRecord
@@ -697,6 +703,17 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 	rec, err = o.persist(rec, phaseWritersStopped, nil)
 	if err != nil {
 		return o.closeStopped(rec, stopped, err, "journal_unpersisted")
+	}
+	// A transaction Togavsu prepared for two-phase commit holds locks the safety
+	// backup's pg_dump can wait on, and Postgres won't replace a database that holds
+	// one. The restore replaces that database, so their work is replaced too.
+	if o.ClearPrepared != nil {
+		if err := o.ClearPrepared(opCtx); err != nil {
+			if o.Outbox != nil {
+				_ = o.Outbox.Notify(context.Background(), "Restore failed", "The backup was not restored. Existing data was left in place. Cause: "+Scrub(err.Error()))
+			}
+			return o.closeStopped(rec, stopped, err, "")
+		}
 	}
 	safety, err := o.Store.Create(opCtx, reasonSafety)
 	if err != nil {

@@ -266,9 +266,6 @@ type CarryoverSet struct {
 	HistoryReady int
 	// Total counts the items.
 	Total int
-	// Walled is true when the list holds work on matters walled from the viewer, which
-	// the list leaves out.
-	Walled bool
 }
 
 // Saved counts the records in the list, in words.
@@ -326,6 +323,9 @@ func NewCarryoverSet(s CarryoverSet, items []CarryItemRow) CarryoverSet {
 	return s
 }
 
+// carryMatterTitle names a group by its matter. Carry-over applies no matter walls, so
+// every matter in the database now has its name here; one that isn't there gets a
+// plain phrase instead.
 func carryMatterTitle(it CarryItemRow) string {
 	switch {
 	case it.MatterName != "":
@@ -333,7 +333,7 @@ func carryMatterTitle(it CarryItemRow) string {
 	case it.MatterAdded:
 		return "A matter added after the backup"
 	}
-	return "A matter you can't see"
+	return "A matter no longer in Togavsu"
 }
 
 // carrySummary counts records by label in the order they first appear.

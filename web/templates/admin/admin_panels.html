@@ -345,7 +345,6 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{range .Carryovers}}{{$set := .}}<section class="carryover" id="carryover-{{.ID}}">
 <h3>Restore of {{when .RestoredAt}}</h3>
 <p>It went back to the backup from {{if .BackupAt.IsZero}}<code>{{.BackupID}}</code>{{else}}{{when .BackupAt}}{{end}}. Saved after that backup: {{.Saved}}.</p>
-{{if .Walled}}<p class="muted">This list also holds work on matters walled from you. It isn't shown here; an admin on those walls can bring it back or leave it out.</p>{{end}}
 {{with .Job}}<p{{if or (eq .Status "failed" "interrupted") .Restart}} class="warning"{{end}} role="status">Last bring-back: {{.StatusLabel}}</p>{{end}}
 {{if not .Running}}{{if or .Ready .HistoryReady .Conflicts}}<p class="warning">Bringing records back stops Togavsu for a moment while they go in, then it starts again. Everyone signed in is cut off briefly. Tell staff first.</p>{{end}}
 {{if and (not .Ready) .HistoryReady}}<p class="muted">Only history is left to bring back, such as the history row and timeline event a download of a file that didn't change leaves. It isn't listed below.</p>{{end}}

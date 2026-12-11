@@ -39,7 +39,8 @@ const (
 	qcJobB     = "job-20261204T090000Z-00000000000000b3"
 
 	// Items of qcSetA. qcKeyFile needs qcKeyVersion (a file and its new version);
-	// qcKeyWalled is on a matter walled from the admin.
+	// qcKeyWalled is on a matter walled from the admin, who still sees and acts on it:
+	// carry-over applies no matter walls.
 	qcKeyTime    = "a0000000000000000000000000000001"
 	qcKeyNote    = "a0000000000000000000000000000002"
 	qcKeyFile    = "a0000000000000000000000000000003"
@@ -87,8 +88,8 @@ func newQCSupervisor() *qcSupervisor {
 	return &qcSupervisor{sets: []*qcCarrySet{a, b}}
 }
 
-// setMatters fills in the matters the items are on: open and other the admin can see,
-// walled walled from the admin.
+// setMatters fills in the matters the items are on: open and other with no wall, and
+// walled with a wall the admin is outside.
 func (f *qcSupervisor) setMatters(open, other, walled string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -273,10 +274,6 @@ func (f *qcSupervisor) handler() http.Handler {
 		for _, k := range in.Items {
 			named[k] = true
 		}
-		skip := map[string]bool{}
-		for _, k := range in.Skip {
-			skip[k] = true
-		}
 		byKey := map[string]*qcCarryItem{}
 		for _, it := range s.items {
 			byKey[it.Key] = it
@@ -284,7 +281,7 @@ func (f *qcSupervisor) handler() http.Handler {
 		var take, notReady []string
 		if in.All {
 			for _, it := range s.items {
-				if !skip[it.Key] && (it.Status == "pending" || in.Force && it.Status == "conflict") {
+				if it.Status == "pending" || in.Force && it.Status == "conflict" {
 					take = append(take, it.Key)
 				}
 			}
@@ -319,15 +316,12 @@ func (f *qcSupervisor) handler() http.Handler {
 			return
 		}
 		defer f.mu.Unlock()
-		named, skip := map[string]bool{}, map[string]bool{}
+		named := map[string]bool{}
 		for _, k := range in.Items {
 			named[k] = true
 		}
-		for _, k := range in.Skip {
-			skip[k] = true
-		}
 		for _, it := range s.items {
-			if skip[it.Key] || !named[it.Key] && !in.All {
+			if !named[it.Key] && !in.All {
 				continue
 			}
 			switch {
@@ -356,13 +350,11 @@ func (f *qcSupervisor) handler() http.Handler {
 }
 
 type qcCarryWrite struct {
-	Items  []string          `json:"items"`
-	Skip   []string          `json:"skip"`
-	All    bool              `json:"all"`
-	Force  bool              `json:"force"`
-	Undo   bool              `json:"undo"`
-	By     string            `json:"by"`
-	Expect map[string]string `json:"expect"`
+	Items []string `json:"items"`
+	All   bool     `json:"all"`
+	Force bool     `json:"force"`
+	Undo  bool     `json:"undo"`
+	By    string   `json:"by"`
 }
 
 // write reads a bring-back or leave-out body, records it and finds its list. On true
@@ -446,6 +438,14 @@ func (q *carryQC) checkFlows(t *testing.T) {
 	if got := items(bodies[1]); !reflect.DeepEqual(got, []string{qcKeyFile, qcKeyVersion}) || bodies[1]["by"] != q.e.admin.id || bodies[1]["all"] != false || bodies[1]["force"] != false {
 		t.Fatalf("bring-back body: %v", bodies[1])
 	}
+	// Carry-over applies no matter walls, so no write carries a wall guard.
+	for _, b := range bodies {
+		for _, k := range []string{"expect", "expect_walls", "skip"} {
+			if _, ok := b[k]; ok {
+				t.Fatalf("a write carried %s: %v", k, b)
+			}
+		}
+	}
 	if len(unknown) > 0 {
 		t.Fatalf("the core called supervisor routes the QC fake lacks: %v", unknown)
 	}
@@ -459,9 +459,9 @@ func qcCarryPages() []qcPage {
 	}
 	return []qcPage{
 		{Name: "admin-carryover-01-pending", Role: "admin", Path: "/admin?tab=backups", Full: true,
-			Texts: []string{"Work saved after a restore", "Bring back all (6)", "Leave out all", "Bring back with 1 more", "walled from you",
-				"Estate of Fenwick", "Guardianship of Ostrow", "Not part of a matter", "Changed again since the restore", "Waiting for an update"},
-			Absent: []string{qcKeyWalled, "Walled Trust of Pell", "The supervisor didn't answer"}},
+			Texts: []string{"Work saved after a restore", "Bring back all (7)", "Leave out all", "Bring back with 1 more",
+				"Estate of Fenwick", "Guardianship of Ostrow", "Walled Trust of Pell", "Not part of a matter", "Changed again since the restore", "Waiting for an update"},
+			Absent: []string{"walled from you", "The supervisor didn't answer"}},
 		{Name: "admin-carryover-02-leave-out-bring-back", Role: "admin", Path: "/admin?tab=backups", Full: true,
 			Steps: []qcStep{
 				{Name: "left-out", Click: row(qcKeyNote, "carry-leave-out"), Texts: []string{"Left out. Nothing was deleted", "Undo leave out"}},
@@ -477,7 +477,7 @@ func qcCarryPages() []qcPage {
 func qcCarryAfterPages() []qcPage {
 	return []qcPage{
 		{Name: "admin-carryover-03-after-restart", Role: "admin", Path: "/admin?tab=backups", Full: true,
-			Texts:  []string{"Last bring-back: Finished. 2 records written.", "Brought back", "Left out", "Bring back all (3)", "keeps trying to start it"},
+			Texts:  []string{"Last bring-back: Finished. 2 records written.", "Brought back", "Left out", "Bring back all (4)", "keeps trying to start it"},
 			Absent: []string{"Bringing records back now"}},
 	}
 }
@@ -527,7 +527,7 @@ func TestQCCarryover(t *testing.T) {
 	}
 	pending := qcCarryPages()[0]
 	body := page()
-	has(body, append(pending.Texts, q.openName, q.otherName, `id="carry-`+qcKeyNote+`"`, `id="carry-`+qcKeyFile+`"`), pending.Absent)
+	has(body, append(pending.Texts, q.openName, q.otherName, `id="carry-`+qcKeyNote+`"`, `id="carry-`+qcKeyFile+`"`, `id="carry-`+qcKeyWalled+`"`), pending.Absent)
 	// The file's Bring back form carries the version it needs.
 	row := body[strings.Index(body, `id="carry-`+qcKeyFile+`"`):]
 	row = row[:strings.Index(row, "</tr>")]
@@ -546,7 +546,7 @@ func TestQCCarryover(t *testing.T) {
 	steps := qcCarryPages()[1].Steps
 	r := e.admin.form("/admin/backups/carry-leave-out", url.Values{"carryover_id": {qcSetA}, "item": {qcKeyNote}})
 	notice(r, "Left out. Nothing was deleted")
-	has(e.admin.must(http.StatusOK, "GET", r.loc, nil).body, append(steps[0].Texts, "Bring back all (5)"), nil)
+	has(e.admin.must(http.StatusOK, "GET", r.loc, nil).body, append(steps[0].Texts, "Bring back all (6)"), nil)
 	r = e.admin.form("/admin/backups/carry-bring-back", url.Values{"carryover_id": {qcSetA}, "item": {qcKeyFile, qcKeyVersion}})
 	notice(r, "Bringing back 2 records")
 	q.checkFlows(t)

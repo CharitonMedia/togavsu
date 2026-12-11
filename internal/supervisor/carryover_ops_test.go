@@ -32,8 +32,6 @@ type fakeCarryDB struct {
 	// onRows runs inside the nth call to Rows (from 1), before it answers.
 	onRows    func(f *fakeCarryDB, n int)
 	rowsCalls int
-	// walls holds each matter's live wall rows, as WallVersions hashes them.
-	walls map[string][]string
 	// lostAnswer makes Apply commit and then return this error, as a connection that
 	// drops after COMMIT does.
 	lostAnswer error
@@ -305,17 +303,6 @@ func (f *fakeCarryDB) Lookup(_ context.Context, want []CarryLookup) (CarryLookup
 		}
 	}
 	return res, nil
-}
-
-// WallVersions hashes each matter's rows in walls.
-func (f *fakeCarryDB) WallVersions(_ context.Context, matters []string) (map[string]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := map[string]string{}
-	for _, m := range matters {
-		out[m] = carryWallVersion(f.walls[m])
-	}
-	return out, nil
 }
 
 func (f *fakeCarryDB) Committed(_ context.Context, job string) (bool, error) {

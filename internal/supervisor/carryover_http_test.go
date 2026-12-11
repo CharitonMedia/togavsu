@@ -89,7 +89,9 @@ func TestCarryoverHTTP(t *testing.T) {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 
-	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/bring-back", `{"items":["pending"],"by":"u1"}`)
+	// An older core still sends the matters and wall versions it checked; they are
+	// accepted and not read, so stale values refuse nothing.
+	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/bring-back", `{"items":["pending"],"by":"u1","expect":{"pending":"m9"},"expect_walls":{"m9":"stale"}}`)
 	if res.StatusCode != http.StatusAccepted {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
@@ -109,20 +111,19 @@ func TestCarryoverHTTP(t *testing.T) {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 
-	guard := carryTestGuardJSON(t, c)
-	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/leave-out", `{"items":["same"],"by":"u2",`+guard+`}`)
+	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/leave-out", `{"items":["same"],"by":"u2"}`)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 	if err := json.Unmarshal(body, &detail); err != nil || detail.Counts.LeftOut != 2 {
 		t.Fatalf("%s %v", body, err)
 	}
-	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/leave-out", `{"items":["pending"],`+guard+`}`)
+	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/leave-out", `{"items":["pending"],"expect":{},"expect_walls":{}}`)
 	if res.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("left out an applied item: %d %s", res.StatusCode, body)
 	}
 
-	res, body = authJSON(t, srv.URL, http.MethodDelete, base, `{`+carryTestGuardJSON(t, c)+`}`)
+	res, body = authJSON(t, srv.URL, http.MethodDelete, base, "")
 	if res.StatusCode != http.StatusNoContent || len(body) != 0 {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}

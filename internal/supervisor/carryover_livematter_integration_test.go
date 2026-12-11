@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// Lookup reads a parent's live row by the raw value a child holds, and the walk reaches
-// the matter the parent has now.
+// Lookup reads a parent's live row by the raw value a child holds, and the live foreign
+// keys.
 func TestCarryLookupReadsLiveParents(t *testing.T) {
 	c, exec := carryTestDB(t)
 	exec(`DROP SCHEMA IF EXISTS carry_test_live CASCADE;
@@ -62,22 +62,5 @@ INSERT INTO carry_test_live.files VALUES (E'f\\1', '6f1c2b1e-9c5d-4c1a-8f53-0d7b
 	}
 	if len(res.Found[2].Rows) != 0 || len(res.Found[3].Rows) != 0 {
 		t.Fatalf("missing %+v", res.Found[2:])
-	}
-
-	// A version saved with file f\1, whose folder is on m1. Staff move the folder's
-	// file to the folder on m2.
-	schema, err := c.Schema(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := []carryLiveStart{{"carry_test_live.versions", []string{"id", "file_id", "n"}, []string{"1", `f\\1`, "3"}}}
-	ms, err := carryLiveMatters(ctx, c, schema, start)
-	if err != nil || !reflect.DeepEqual(ms, [][]string{{"m1"}}) {
-		t.Fatalf("%q %v", ms, err)
-	}
-	exec(`UPDATE carry_test_live.files SET folder_id = '7f1c2b1e-9c5d-4c1a-8f53-0d7b1d1f2a3b' WHERE id = E'f\\1';`)
-	ms, err = carryLiveMatters(ctx, c, schema, start)
-	if err != nil || !reflect.DeepEqual(ms, [][]string{{"m2"}}) {
-		t.Fatalf("%q %v", ms, err)
 	}
 }

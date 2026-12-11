@@ -52,8 +52,7 @@ func TestCarryBringBackRechecksAfterStop(t *testing.T) {
 }
 
 // A forced item replaces the change the admin saw. One saved over it in the moment
-// before the cores stopped (moved to a walled matter, say) fails the job, and nothing
-// is written.
+// before the cores stopped fails the job, and nothing is written.
 func TestCarryBringBackForcedItemIsRechecked(t *testing.T) {
 	c, db, _, _ := testCarryover(t)
 	got := carryJobOf(t, c, []string{"changed"}, nil, false, true)
@@ -73,38 +72,9 @@ func TestCarryBringBackForcedItemIsRechecked(t *testing.T) {
 	}
 }
 
-// The caller checked walls on the list it read. A record staff moved to another matter
-// after that is refused, so a forced bring-back never writes over a record now on a
-// matter the caller wasn't checked against.
-func TestCarryBringBackCheckedRefusesAMovedRecord(t *testing.T) {
-	c, db, _, _ := testCarryover(t)
-	d, err := c.Detail(t.Context(), carryTestSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st := carryStatuses(d); st["changed"].MatterNow != "" {
-		t.Fatalf("matter_now on a record that didn't move: %+v", st["changed"])
-	}
-	db.rows["changed"] = []string{"time", "r3", "edited", "m9"}
-	if d, _ = c.Detail(t.Context(), carryTestSet); carryStatuses(d)["changed"].MatterNow != "m9" {
-		t.Fatalf("matter_now: %+v", carryStatuses(d)["changed"])
-	}
-	_, err = c.BringBackChecked(t.Context(), carryTestSet, []string{"changed"}, nil, false, true, "u1", map[string]string{"changed": ""})
-	if got := carryRefused(t, err); strings.Join(got, ",") != "changed" {
-		t.Fatalf("refused %v", got)
-	}
-	job, err := c.BringBackChecked(t.Context(), carryTestSet, []string{"changed"}, nil, false, true, "u1", map[string]string{"changed": "m9"})
-	if err != nil || job.Status != "running" {
-		t.Fatalf("%+v %v", job, err)
-	}
-	if err := c.Wait(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestCarryBringBackAllSkips(t *testing.T) {
 	c, _, _, _ := testCarryover(t)
-	// "pending" is on a matter walled from the admin: it stays, and so do r1's history rows.
+	// "pending" is skipped: it stays, and so do r1's history rows.
 	// h3 goes with "skip", which was left out, so it stays too.
 	got := carryJobOf(t, c, nil, []string{"pending"}, true, false)
 	if want := "same,gone,nullcol"; got.Status != "completed" || strings.Join(got.Items, ",") != want {

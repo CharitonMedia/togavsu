@@ -245,10 +245,10 @@ func TestCarryDiffReadsStoreDocuments(t *testing.T) {
 	for _, it := range items {
 		got[it.RecordID+"@"+it.Table] = it
 	}
-	if it := got["t1@core.practice_records"]; it.MatterID != "m7" || it.WallUser != "" {
+	if it := got["t1@core.practice_records"]; it.MatterID != "m7" {
 		t.Fatalf("time = %+v", it)
 	}
-	if it := got["w1@core.practice_records"]; it.MatterID != "m7" || it.WallUser != "u3" {
+	if it := got["w1@core.practice_records"]; it.MatterID != "m7" {
 		t.Fatalf("wall = %+v", it)
 	}
 	if it := got["m7@core.matters"]; !it.History || !it.Mirror {

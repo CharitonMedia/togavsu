@@ -203,24 +203,6 @@ func TestCarryRecoverRestoresLogins(t *testing.T) {
 	}
 }
 
-// A record brought back already still gets the matters it belongs to now, so the core's
-// walls keep hiding it once it moves to a walled matter; it stays applied.
-func TestCarryAppliedItemGetsMattersNow(t *testing.T) {
-	c, db, _, _ := testCarryover(t)
-	db.rows["done"] = []string{"time", "r6", "{}", "m9"}
-	d, err := c.Detail(t.Context(), carryTestSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st := carryStatuses(d)["done"]
-	if st.Status != CarryApplied || st.MatterNow != "m9" || strings.Join(st.MattersNow, ",") != "m9" {
-		t.Fatalf("%+v", st)
-	}
-	if _, ok := d.WallVersions["m9"]; !ok {
-		t.Fatalf("no wall version for the applied record's matter now: %v", d.WallVersions)
-	}
-}
-
 // carryFileLinkData is three files on three matters and a link table whose rows can
 // name a matter and up to three files.
 func carryFileLinkData(links ...string) CarryData {
@@ -231,9 +213,9 @@ func carryFileLinkData(links ...string) CarryData {
 	return CarryData{"core.files": files, "core.file_links": l}
 }
 
-// carryRelate keeps every matter an item's rows name or reach, on both sides, beside
-// the two it shows.
-func TestCarryRelateKeepsAllMatters(t *testing.T) {
+// carryRelate fills in the two matters an item shows: the first two its parents reach,
+// or the matter it names, and for a moved record the matter the restored row had.
+func TestCarryRelateShowsTwoMatters(t *testing.T) {
 	saved := carryFileLinkData(
 		"l1\tf1\tf2\tf3\t\\N",  // three files on three matters
 		"l2\tf1\t\\N\t\\N\tm5", // names a matter and links a file on another
@@ -242,20 +224,14 @@ func TestCarryRelateKeepsAllMatters(t *testing.T) {
 	restored := carryFileLinkData("l3\tf1\tf4\t\\N\t\\N")
 	got := carryByRecord(CarryDiff(saved, restored))
 	for _, tc := range []struct {
-		id, matter, from, all string
+		id, matter, from string
 	}{
-		{"l1", "m1", "m2", "m1,m2,m3"},
-		{"l2", "m5", "", "m1,m5"},
-		{"l3", "m2", "m1", "m1,m2,m3,m4"},
+		{"l1", "m1", "m2"},
+		{"l2", "m5", ""},
+		{"l3", "m2", "m1"},
 	} {
-		it := got["core.file_links/"+tc.id]
-		ms := slices.Clone(it.Matters)
-		slices.Sort(ms)
-		if it.MatterID != tc.matter || it.MatterFrom != tc.from || strings.Join(ms, ",") != tc.all {
+		if it := got["core.file_links/"+tc.id]; it.MatterID != tc.matter || it.MatterFrom != tc.from {
 			t.Fatalf("%s: %+v", tc.id, it)
-		}
-		if walls := carryUniq(carryItemMatters(it, nil)); strings.Join(walls, ",") != tc.all {
-			t.Fatalf("%s walls %v", tc.id, walls)
 		}
 	}
 }
@@ -279,17 +255,5 @@ func TestCarryLoginScripts(t *testing.T) {
 	}
 	if on := buildCarryRestore([]string{"m"}); !strings.Contains(on, `ALTER ROLE "m" LOGIN;`) {
 		t.Fatalf("%s", on)
-	}
-}
-
-// A set saved before Matters was kept has MatterID and MatterFrom stand for it.
-func TestCarryItemMattersFallsBack(t *testing.T) {
-	old := CarryItem{MatterID: "m1", MatterFrom: "m2"}
-	if got := carryItemMatters(old, []string{"m9"}); strings.Join(got, ",") != "m1,m2,m9" {
-		t.Fatalf("%v", got)
-	}
-	now := CarryItem{MatterID: "m1", MatterFrom: "m2", Matters: []string{"m1", "m2", "m3"}}
-	if got := carryItemMatters(now, nil); strings.Join(got, ",") != "m1,m2,m3" {
-		t.Fatalf("%v", got)
 	}
 }

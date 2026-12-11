@@ -69554,7 +69554,7 @@
       "get": {
         "operationId": "getCarryover",
         "summary": "Get a carry-over list",
-        "description": "One list with its items. Each item names its table, kind, record, matter and status, with matter_name and label added for display. No values from the records are returned.",
+        "description": "One list with its items. Each item names its table, kind, record, matter and status, with matter_name and label added for display. Matter walls don't apply: the items cover every matter, walled ones included. No values from the records are returned.",
         "tags": [
           "Backups"
         ],
@@ -69648,7 +69648,7 @@
       "delete": {
         "operationId": "deleteCarryover",
         "summary": "Delete a carry-over list",
-        "description": "Removes the list. Only this call removes one. The records stay in the safety backup until local retention removes that backup. operation_in_progress while a bring-back runs, and while a finished one still has module logins turned off, a core down, or an outcome Togavsu hasn't read yet. forbidden while the list holds work on a matter walled from the caller that is neither brought back nor left out. A list Togavsu can't open (unreadable on listCarryover) stays until it opens again, because its walls can't be checked. carryover_not_ready, naming no items, when staff moved a record on the list to another matter or changed a wall on one of its matters after the walls were checked; open the list again and retry.",
+        "description": "Removes the list. Only this call removes one. The records stay in the safety backup until local retention removes that backup. operation_in_progress while a bring-back runs, and while a finished one still has module logins turned off, a core down, or an outcome Togavsu hasn't read yet. Matter walls don't apply: the list can be deleted with work on any matter still in it.",
         "tags": [
           "Backups"
         ],
@@ -69746,7 +69746,6 @@
           }
         ],
         "x-togavsu-error-codes": [
-          "carryover_not_ready",
           "operation_in_progress"
         ]
       }
@@ -69755,7 +69754,7 @@
       "post": {
         "operationId": "bringBackCarryover",
         "summary": "Bring back work saved after a backup",
-        "description": "Writes the named items, or all pending items, back into the database in one job. Togavsu stops for a moment while the records go in and starts again. History rows about each record come with it. An item that is applied, waiting, refused, or in conflict without force is carryover_not_ready, and nothing starts. operation_in_progress while another backup job runs; recovery_required while a restore is still open. Matter walls apply: a named item on a matter walled from the caller is forbidden, with items listing every such key, and all leaves that work alone. Poll getCarryoverJob for the result.",
+        "description": "Writes the named items, or all pending items, back into the database in one job. Togavsu stops for a moment while the records go in and starts again. History rows about each record come with it. An item that is applied, waiting, refused, or in conflict without force is carryover_not_ready, and nothing starts. operation_in_progress while another backup job runs; recovery_required while a restore is still open. Matter walls don't apply: named items and all cover every matter, walled ones included. Poll getCarryoverJob for the result.",
         "tags": [
           "Backups"
         ],
@@ -69992,7 +69991,7 @@
       "post": {
         "operationId": "leaveOutCarryover",
         "summary": "Leave out or keep work saved after a backup",
-        "description": "Marks the named items, or every item not brought back, as left out, or with undo takes that mark away. Nothing is deleted; a left-out item can still be brought back. Matter walls apply as on bringBackCarryover. A named or chosen item whose record staff moved to another matter, or whose matter's wall changed, after the walls were checked is carryover_not_ready, with items listing those keys, and nothing is marked; open the list again and retry. Returns the list with its items.",
+        "description": "Marks the named items, or every item not brought back, as left out, or with undo takes that mark away. Nothing is deleted; a left-out item can still be brought back. Matter walls don't apply, as on bringBackCarryover. A named item that was brought back already is carryover_not_ready, with items listing those keys, and nothing is marked. Returns the list with its items.",
         "tags": [
           "Backups"
         ],
@@ -98089,15 +98088,11 @@
           },
           "matter_from": {
             "type": "string",
-            "description": "A second matter the record touches: the matter it had before staff moved it, or the other matter a link joins. The walls of both matters apply."
-          },
-          "matter_now": {
-            "type": "string",
-            "description": "The matter the live record belongs to now, when staff moved it, or a record it belongs to such as a file version's file, to another matter after the restore. Its wall applies too, and bringing the record back is refused if it moves again after the list was read."
+            "description": "A second matter the record touches: the matter it had before staff moved it, or the other matter a link joins."
           },
           "matter_name": {
             "type": "string",
-            "description": "That matter's name, when it is in the database now and the caller can see it. A matter added after the backup has none until it is brought back."
+            "description": "That matter's name, when it is in the database now, walled or not. A matter added after the backup has none until it is brought back."
           },
           "matter_number": {
             "type": "string",
@@ -98218,14 +98213,10 @@
             },
             "description": "The records, from getCarryover and leaveOutCarryover only."
           },
-          "walled_work": {
-            "type": "boolean",
-            "description": "True when the list holds work on matters walled from the caller. That work is left out of items, counts, history and job, and only an admin on those walls can bring it back or leave it out."
-          },
           "history_ready": {
             "type": "integer",
             "minimum": 0,
-            "description": "Audit log, timeline and other history rows not walled from the caller that bringBackCarryover with all writes now. A list can hold such rows with no item pending, as when a download of a file that didn't change leaves only an audit row and a timeline event; all brings them back on their own."
+            "description": "Audit log, timeline and other history rows that bringBackCarryover with all writes now. A list can hold such rows with no item pending, as when a download of a file that didn't change leaves only an audit row and a timeline event; all brings them back on their own."
           },
           "unreadable": {
             "type": "boolean",
@@ -98245,7 +98236,7 @@
           "counts",
           "history"
         ],
-        "description": "Work saved after a restored backup. A restore collects every record that differs from the backup before Togavsu starts again. Nothing removes the list but deleteCarryover."
+        "description": "Work saved after a restored backup. A restore collects every record that differs from the backup before Togavsu starts again. Nothing removes the list but deleteCarryover. Carry-over is admin-only and applies no matter walls: the list shows and brings back the work on every matter, walled ones included."
       },
       "CarryoverBringBack": {
         "type": "object",

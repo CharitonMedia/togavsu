@@ -1,12 +1,22 @@
 package supervisor
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 )
 
 // Carry-over routes. The core calls them for the Backups tab; see
 // docs/platform/interfaces.md for the wire format.
+
+// carryIgnored holds the fields an older core sent with a bring-back or a leave-out:
+// the matters and wall versions it checked matter walls on. Carry-over is admin-only and
+// an admin is never walled off from a matter, so the supervisor accepts them, since the
+// decoder refuses unknown fields, and reads neither.
+type carryIgnored struct {
+	Expect      json.RawMessage `json:"expect,omitempty"`
+	ExpectWalls json.RawMessage `json:"expect_walls,omitempty"`
+}
 
 func (h *handlers) carryover() (*Carryover, bool) {
 	if h.ops == nil || h.ops.Carryover == nil || h.ops.Carryover.Store == nil {
@@ -70,12 +80,7 @@ func (h *handlers) postCarryBringBack(w http.ResponseWriter, r *http.Request) {
 		All   bool     `json:"all"`
 		Force bool     `json:"force"`
 		By    string   `json:"by"`
-		// Expect is the matters_now, by key and joined by commas, of the list the caller
-		// checked walls on (the matter_now alone when there is one).
-		Expect map[string]string `json:"expect"`
-		// ExpectWalls is that list's wall_versions. Absent, the job checks the walls
-		// against the versions it reads when choosing.
-		ExpectWalls map[string]string `json:"expect_walls"`
+		carryIgnored
 	}
 	if err := decodeAll(r, &body); err != nil {
 		writeErr(w, err)
@@ -96,7 +101,7 @@ func (h *handlers) postCarryBringBack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	job, err := c.BringBackGuarded(r.Context(), id, body.Items, body.Skip, body.All, body.Force, body.By, body.Expect, body.ExpectWalls)
+	job, err := c.BringBack(r.Context(), id, body.Items, body.Skip, body.All, body.Force, body.By)
 	if err != nil {
 		writeCarryErr(w, err)
 		return
@@ -130,16 +135,13 @@ func (h *handlers) postCarryLeaveOut(w http.ResponseWriter, r *http.Request) {
 		All   bool     `json:"all"`
 		Undo  bool     `json:"undo"`
 		By    string   `json:"by"`
-		// Expect and ExpectWalls are what the core checked walls on, as with a
-		// bring-back. Both are required: a request without them is refused.
-		Expect      map[string]string `json:"expect"`
-		ExpectWalls map[string]string `json:"expect_walls"`
+		carryIgnored
 	}
 	if err := decodeAll(r, &body); err != nil {
 		writeErr(w, err)
 		return
 	}
-	d, err := c.LeaveOutGuarded(r.Context(), r.PathValue("id"), body.Items, body.Skip, body.All, body.Undo, body.By, body.Expect, body.ExpectWalls)
+	d, err := c.LeaveOut(r.Context(), r.PathValue("id"), body.Items, body.Skip, body.All, body.Undo, body.By)
 	if err != nil {
 		writeCarryErr(w, err)
 		return
@@ -153,17 +155,8 @@ func (h *handlers) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, ErrNotFound)
 		return
 	}
-	// The body carries what the core checked walls on, as a bring-back does. Both
-	// fields are required: a request without them is refused.
-	var body struct {
-		Expect      map[string]string `json:"expect"`
-		ExpectWalls map[string]string `json:"expect_walls"`
-	}
-	if err := decodeAll(r, &body); err != nil {
-		writeErr(w, err)
-		return
-	}
-	if err := c.DeleteGuarded(r.Context(), r.PathValue("id"), body.Expect, body.ExpectWalls); err != nil {
+	// A delete takes no body; one an older core still sends is not read.
+	if err := c.Delete(r.Context(), r.PathValue("id")); err != nil {
 		writeCarryErr(w, err)
 		return
 	}

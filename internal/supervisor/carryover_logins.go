@@ -14,8 +14,8 @@ import (
 // Module logins during a bring-back.
 //
 // A bring-back stops every core, but a module runs in a separate container with a
-// separate database login, and a module that keeps running could move a parent record into a
-// walled matter between the recheck and the write. So once the cores have stopped the
+// separate database login, and a module that keeps running could change a record between
+// the recheck and the write. So once the cores have stopped the
 // job turns off the login of every role that owns a schema in the core database (each
 // module's role owns its schema), ends the sessions they hold, and turns the logins back
 // on before it starts the cores again (Carryover.run). The core's role keeps its login:

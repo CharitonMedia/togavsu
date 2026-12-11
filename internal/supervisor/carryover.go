@@ -120,24 +120,10 @@ type CarryItem struct {
 	// write's replay record (core.trust_idempotency) is a mirror too: it comes back with
 	// the rows that write created (carryover_idem.go).
 	Mirror bool `json:"mirror,omitempty"`
-	// WallUser is the user a matter wall row lets in, for a practice_records "wall" row,
-	// so the core can apply the wall the saved work had before it brings that work back.
-	WallUser string `json:"wall_user,omitempty"`
 	// MatterFrom is the matter the restored row had, when a change moved the record to
-	// another matter. The core checks the walls of both.
+	// another matter, or the second matter a row reaches through its parents (a link
+	// between files on two matters). The admin page shows it beside MatterID.
 	MatterFrom string `json:"matter_from,omitempty"`
-	// Matters is every matter the saved and the restored rows name or reach through their
-	// parents (carryRelate), MatterID and MatterFrom among them, first found first. The
-	// walls of all of them apply. Nil for a set saved before it was kept; MatterID and
-	// MatterFrom stand for it then (carryItemMatters).
-	Matters []string `json:"matters,omitempty"`
-	// SubjectFound is set on an audit log or timeline row whose subject (the record its
-	// entity or record type and id name, such as a file version) was found in the saved
-	// or the restored data. Matters then holds that record's matters and those its
-	// parents reach, even when the record itself didn't change (carryRelate). False for
-	// a set saved before it was kept; evaluate looks the subject up live then
-	// (carrySubjectsNow).
-	SubjectFound bool `json:"subject_found,omitempty"`
 	// KeyColumns are the table's primary key columns (empty: the whole row is the key).
 	KeyColumns []string `json:"key_columns,omitempty"`
 	// SavedColumns and Saved are the row as staff left it (from the safety backup). Nil
@@ -185,19 +171,13 @@ type CarrySet struct {
 	SafetyID string `json:"safety_backup_id"`
 	// Source is the restore's source: empty, "upload", "destination:<id>", or
 	// RestoreSourceUpdate for the restore a failed update ran.
-	Source    string      `json:"source,omitempty"`
-	CreatedAt time.Time   `json:"created_at"`
-	Items     []CarryItem `json:"items"`
-	// SavedWalls are the matter walls as staff left them, read from the safety backup
-	// (CarrySavedWalls): by matter id, the users each wall lets in. A matter listed here
-	// was walled; a matter not listed had no wall. The core checks this wall beside the
-	// wall now, so a wall staff removed or widened after the restore lets no one outside
-	// the saved wall see or act on the saved work. Nil for a set saved before it was kept
-	// (the core then works the saved wall out from the wall now and the wall rows among
-	// the items) and for a safety backup with no core.practice_records table. Kept only
-	// in the encrypted rows, never in the header or state file. Not omitempty: an empty
-	// map (nothing was walled) has to read back as empty, not as a set from before.
-	SavedWalls map[string]CarrySavedWall `json:"saved_walls"`
+	Source    string    `json:"source,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	// Items are the rows that differ. A set saved by an earlier version can also hold
+	// saved_walls, and items with matters, subject_found and wall_user; those fields
+	// served matter walls, which don't apply to carry-over, and reading a set ignores
+	// them.
+	Items []CarryItem `json:"items"`
 	// SafetyKeySum is the SHA-256, hex encoded, of the field key the safety backup
 	// carries, read from that backup when the set was collected. The file check
 	// (carryover_files.go) compares the key the core uses now against it, so file items
@@ -206,11 +186,6 @@ type CarrySet struct {
 	// key, and only in the encrypted rows. Empty for a set saved before it was kept, or
 	// when the safety backup carried no field key; the check then reads the safety backup.
 	SafetyKeySum string `json:"safety_key_sum,omitempty"`
-}
-
-// CarrySavedWall is one matter's wall in the safety backup: the users it lets in, sorted.
-type CarrySavedWall struct {
-	Users []string `json:"users"`
 }
 
 // CarryMark is what the admin did with one item. Kept apart from the set's rows, in the
@@ -320,13 +295,9 @@ type CarryDB interface {
 	// Lookup returns every live table's foreign keys and, for each lookup, the live rows
 	// of its table whose column holds one of its raw COPY values (the first row per
 	// value, in the live table's column order). With no lookups it reads only the
-	// foreign keys. evaluate follows a record's parents through it to the matter the
-	// record belongs to now (carryover_livematter.go).
+	// foreign keys. evaluate reads the live location rows of carried file versions and
+	// renditions through it (carryover_companions.go).
 	Lookup(ctx context.Context, want []CarryLookup) (CarryLookupResult, error)
-	// WallVersions returns, for each named matter, the version of its wall: a hash of
-	// every live row that walls it (carryover_walls.go). A matter with no wall rows has
-	// a version too. Rows staff add, change or delete on a matter's wall change it.
-	WallVersions(ctx context.Context, matters []string) (map[string]string, error)
 	// Apply writes the items in one transaction: an added or changed item inserts its
 	// Saved row or replaces the live row with it (columns the item doesn't carry keep
 	// their live value or default), and a deleted item deletes the live row. A sequence

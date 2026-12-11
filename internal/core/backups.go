@@ -175,8 +175,8 @@ func (b *backups) call(ctx context.Context, method, path, ctype string, body io.
 }
 
 // callAll is call with no cap on the answer. The carry-over routes use it: a list's
-// detail grows with the work saved after the backup, and the core has to read all of
-// it to apply matter walls before it shows or acts on any of it.
+// detail grows with the work saved after the backup, and the core reads all of it to
+// label each item and name its matter.
 func (b *backups) callAll(ctx context.Context, method, path, ctype string, body io.Reader, out any) error {
 	res, err := b.send(ctx, method, path, ctype, body)
 	if err != nil {

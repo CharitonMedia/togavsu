@@ -49,7 +49,7 @@ func TestNewCarryoverSetGroupsByMatter(t *testing.T) {
 		"2026-0001 · Adams trust: 1 time entry",
 		"2026-0002 · Smith estate: 2 time entries, 1 trust sign-off",
 		"A matter added after the backup: 1 matter, 1 expense",
-		"A matter you can't see: 1 expense",
+		"A matter no longer in Togavsu: 1 expense",
 		"Not part of a matter: 1 record in intake forms",
 	}
 	if strings.Join(titles, "\n") != strings.Join(want, "\n") {

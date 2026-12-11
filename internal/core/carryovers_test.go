@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -83,4 +84,32 @@ func TestCarryJobClean(t *testing.T) {
 	}
 	var none *supCarryJob
 	none.clean()
+}
+
+// The detail passes through as the supervisor sent it: history_ready, the counts, the
+// history count and matter_from stay, and each item gets its label. A list of history
+// rows alone keeps history_ready, so the page can offer Bring back all for it.
+func TestCarryShownKeepsSupervisorDetail(t *testing.T) {
+	b := &backups{app: &App{}}
+	key := strings.Repeat("1", 32)
+	d := supCarryDetail{
+		supCarry: supCarry{ID: "carry-x", History: 5, HistoryReady: 4, Counts: supCarryCounts{Pending: 1}},
+		Items: []supCarryItem{{Key: key, Table: "core.file_links", RecordID: "l1", MatterID: "m-a", MatterFrom: "m-b",
+			Op: "added", Status: "pending"}},
+	}
+	shown := b.shownCarry(t.Context(), d)
+	if shown.HistoryReady != 4 || shown.History != 5 || shown.Counts.Pending != 1 || shown.Items[0].Label != "file link" {
+		t.Fatalf("shown %+v", shown)
+	}
+	raw, err := json.Marshal(shown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"history_ready":4`) || !strings.Contains(string(raw), `"matter_from":"m-b"`) {
+		t.Fatalf("shown %s", raw)
+	}
+	none := b.shownCarry(t.Context(), supCarryDetail{supCarry: supCarry{ID: "carry-x", History: 2, HistoryReady: 2}})
+	if none.HistoryReady != 2 || none.Items == nil {
+		t.Fatalf("history only %+v", none)
+	}
 }

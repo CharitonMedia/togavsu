@@ -77,14 +77,11 @@ func TestCarryIdemDetail(t *testing.T) {
 	if r := st["retried"]; r.Status != CarryRefused || r.Reason != carryIdemRetried {
 		t.Fatalf("retried %+v", r)
 	}
-	rows := map[string]CarryHistoryView{}
-	for _, h := range d.HistoryRows {
-		rows[h.Key] = h
-	}
-	if h := rows["i1"]; !h.Mirror || h.Status != CarryPending || !slices.Contains(h.Matters, "m1") {
+	rows := carryEvalsByKey(t, c)
+	if h := rows["i1"]; !h.item.Mirror || h.status != CarryPending {
 		t.Fatalf("i1 %+v", h)
 	}
-	if rows["i3"].Status != CarryRefused || rows["future"].Status != CarryWaiting {
+	if rows["i3"].status != CarryRefused || rows["future"].status != CarryWaiting {
 		t.Fatalf("i3 %+v future %+v", rows["i3"], rows["future"])
 	}
 }
@@ -265,17 +262,14 @@ func TestCarryIdemWithdrawalRetriedAfterRestore(t *testing.T) {
 			t.Fatalf("%s %+v", k, r)
 		}
 	}
-	rows := map[string]CarryHistoryView{}
-	for _, h := range d.HistoryRows {
-		rows[h.Key] = h
-	}
+	rows := carryEvalsByKey(t, c)
 	for _, k := range []string{"i4", "old-reused"} {
-		if h := rows[k]; h.Status != CarryRefused {
+		if h := rows[k]; h.status != CarryRefused {
 			t.Fatalf("%s %+v", k, h)
 		}
 	}
 	// An unrelated replay key still carries.
-	if st["post"].Status != CarryPending || rows["i1"].Status != CarryPending {
+	if st["post"].Status != CarryPending || rows["i1"].status != CarryPending {
 		t.Fatalf("post %+v i1 %+v", st["post"], rows["i1"])
 	}
 	before := carryIdemBalance(t, set, db)
@@ -382,7 +376,26 @@ func TestCarryIdemForcedRefusedInWrite(t *testing.T) {
 		t.Fatalf("not forced: %v", err)
 	}
 	c, _, _, _ := testCarryoverWith(t, carryIdemFixture)
-	if err := c.recheck(t.Context(), []CarryItem{it}, forced, carryGuard{}); !errors.Is(err, ErrBadRequest) {
+	if err := c.recheck(t.Context(), []CarryItem{it}, forced); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("recheck: %v", err)
 	}
+}
+
+// carryEvalsByKey evaluates the test set and returns every item and history or mirror
+// row with its status, by key.
+func carryEvalsByKey(t *testing.T, c *Carryover) map[string]carryEval {
+	t.Helper()
+	set, st, err := c.Store.Load(carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evals, err := c.evaluate(t.Context(), set, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]carryEval{}
+	for _, e := range evals {
+		out[e.item.Key] = e
+	}
+	return out
 }
