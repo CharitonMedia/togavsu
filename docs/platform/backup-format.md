@@ -132,7 +132,7 @@ A restore loads the dump as the core's login, without owners or grants, so each 
 
 Every module the restore stopped stays stopped after it, until an admin starts it, whatever the restore found, and so does each one a file rollback stopped. The restore marks them right after their files go back, and holds installs, starts and stops until the core is healthy and `files/bytes.tar` is written, so no admin start runs a module that writes rows a rollback to the safety backup would drop. A module whose mark doesn't save is still never started by the restore, and the supervisor's next start keeps it stopped. The record lists them all in `modules_stopped`. Every admin gets an email naming them with each module's line: "Restore finished: start these modules", or "Restore needs attention: module files" when a module's files didn't all go back as asked. A restore that fails before the swap starts the modules again with their files untouched.
 
-Logins live outside the database a restore replaces. Before it reports healthy, the core sets each module's login to the restored record: a module the record has enabled signs in with the password that record holds, and any other module's login can't sign in.
+Logins live outside the database a restore replaces. Before it reports healthy, the core sets each module's login to the restored record: a module the record has enabled signs in with the password that record holds, and any other module's login can't sign in. A restore onto another server brings a module's schema back without its login; the core makes the login again first, then sets it the same way.
 
 A module's line also gives the reason to fix before it starts, when:
 

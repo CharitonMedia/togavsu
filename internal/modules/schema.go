@@ -209,20 +209,33 @@ func (s *Schemas) giveObjects(ctx context.Context, module, schema, role string) 
 }
 
 // Reclaim gives an installed module's login back its schema and grants, without a new
-// password, when the login exists and the schema is there. The core runs it for every
-// installed module at start, before an admin starts a module a restore stopped.
+// password, when the schema is there. A restore onto another server brings the schema
+// back without the login, since logins live outside the database; Reclaim then makes
+// the login again, unable to sign in until the core sets the password its record
+// holds (matchLogin). The core runs it for every installed module at start, before an
+// admin starts a module a restore stopped.
 func (s *Schemas) Reclaim(ctx context.Context, module string) error {
 	role, err := s.RoleName(ctx, module)
 	if err != nil {
 		return err
 	}
-	var ready bool
-	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)
-		AND EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $2)`, role, SchemaFor(module)).Scan(&ready); err != nil {
+	var roleThere, schemaThere bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1),
+		EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $2)`, role, SchemaFor(module)).Scan(&roleThere, &schemaThere); err != nil {
 		return err
 	}
-	if !ready {
+	if !schemaThere {
 		return nil
+	}
+	if !roleThere {
+		for _, st := range []string{
+			`CREATE ROLE ` + quoteIdent(role) + ` NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`,
+			`GRANT ` + quoteIdent(role) + ` TO CURRENT_USER`,
+		} {
+			if _, err := s.DB.ExecContext(ctx, st); err != nil {
+				return fmt.Errorf("modules: reclaim %s: %w", module, err)
+			}
+		}
 	}
 	return s.grant(ctx, module, role)
 }

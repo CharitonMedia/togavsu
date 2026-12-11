@@ -87,6 +87,48 @@ func TestPGModuleLoginGetsItsSchemaBackAfterARestore(t *testing.T) {
 	}
 }
 
+// A restore onto another server brings the module's schema back without its login,
+// since logins live outside the database. The core makes the login again at start,
+// with the password the module's record holds, and the module reads and writes.
+func TestPGModuleLoginIsMadeAgainOnAServerWithoutIt(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	dep := e.rt.Last("matter-clock")
+	role := dep.Secrets["togavsu_db_role"]
+	mdb := e.moduleDB(role, dep.Secrets["togavsu_db_password"])
+	if err := matterclock.SetTarget(e.ctx, mdb, string(e.open.ID), 120, "before", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_ = mdb.Close()
+	q := `"` + role + `"`
+	for _, st := range []string{
+		`REASSIGN OWNED BY ` + q + ` TO CURRENT_USER`,
+		`DROP OWNED BY ` + q,
+		`DROP ROLE ` + q,
+	} {
+		if _, err := e.app.Pool.ExecContext(e.ctx, st); err != nil {
+			t.Fatalf("%s: %v", st, err)
+		}
+	}
+	if err := e.svc.Start(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	mdb = e.moduleDB(role, dep.Secrets["togavsu_db_password"])
+	if err := matterclock.SetTarget(e.ctx, mdb, string(e.open.ID), 140, "after", time.Now()); err != nil {
+		t.Fatalf("the module login can't write after the core started: %v", err)
+	}
+	var n int
+	if err := mdb.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM matter_targets`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("the module login reads %d rows: %v", n, err)
+	}
+	if err := mdb.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM core.matters`).Scan(&n); pgCode(err) != "42501" {
+		t.Fatalf("the module login reads core matters: %v", err)
+	}
+	if err := e.svc.Start(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An uninstall that deletes data works on a supervisor from before module data
 // when the module keeps no data folder.
 func TestPGUninstallOnASupervisorFromBeforeModuleData(t *testing.T) {
