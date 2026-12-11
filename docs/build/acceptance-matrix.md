@@ -212,7 +212,7 @@ Pending dependencies: identity, practice, integrate-practice, integrate-finance,
 Legacy Doc Tender failures: none.
 Status: pending.
 
-A wall names the users who keep the matter. Everyone else loses it, including an admin who was not named. List, search, widget, report, and API are the AC-003 surfaces. Module rows are the same rule.
+A wall names the users who keep the matter. Everyone else loses it except an admin: no wall keeps an admin out, named or not (Patrick, Dec 11, 2026). List, search, widget, report, and API are the AC-003 surfaces. Module rows are the same rule.
 
 ### Positive
 
@@ -290,7 +290,7 @@ Expect: The matter id on any one of those five surfaces fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-003-F2 Unnamed admin still loses the matter
+#### AC-003-F2 Unnamed admin retains access
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
@@ -298,7 +298,7 @@ Arrange: Wall names one attorney. Admin user is not on it.
 
 Action: Admin checks list, search, widget, report, and API.
 
-Expect: The matter id is absent on all five.
+Expect: The matter id missing from any one of the five fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 

@@ -454,10 +454,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.Trust, app.Billing = fin.Trust, fin.Billing
 	// The billing and trust screens draw practice's matter pickers.
 	fin.bill.Matters, fin.trustPages.Matters = app.Practice, app.Practice
-	app.Practice.SetPaymentReadable(func(ctx context.Context, p domain.Principal, ev domain.Event) bool {
-		allowed, err := app.Billing.PaymentEventReadable(ctx, p, ev)
-		return allowed && err == nil
-	})
+	app.Practice.SetPaymentReadable(app.moneyEventReadable)
 	// CORE-05: absolute links and delivery through the system mail router.
 	app.Trust.FirmDomain = cfg.Domain
 	app.Billing.PortalLink = app.invoicePortalLink
