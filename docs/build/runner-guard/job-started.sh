@@ -28,6 +28,10 @@ deny() {
   exit 1
 }
 
+# Any unexpected error before the job is approved goes through deny too.
+set -E
+trap 'deny "guard error at line $LINENO"' ERR
+
 repo=CharitonMedia/togavsu
 [ "${GITHUB_REPOSITORY:-}" = "$repo" ] || deny "repository ${GITHUB_REPOSITORY:-unset}"
 

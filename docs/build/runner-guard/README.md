@@ -10,7 +10,8 @@ its own Codex sign-in.
   every job and fails the job unless it is `codex-checkpoint.yml` on a pull
   request into main, or `module-checkpoint.yml` dispatched on main, and that
   workflow file matches the copy on main. Any error, including a failed fetch,
-  refuses the job.
+  refuses the job. A refused job's Runner.Worker process is ended at once,
+  because a failed hook alone would still let steps marked always() run.
 - `togavsu-ci-review.config.toml` is the Codex permission profile at
   `/home/togavsu-review/.codex/togavsu-ci-review.config.toml`. Both checkpoint
   workflows check its sha256 before calling Codex and stop if it differs or if
@@ -24,3 +25,8 @@ changed checkpoint workflow and a pull request into a branch other than main,
 and allowed the checkpoint workflow as it is on main. Under the profile, a
 reviewer command could read the workspace but not the Codex sign-in, could not
 list /opt, write a file or reach the network.
+
+Tested on PR 206 on Dec 11, 2026: a temporary workflow on the Render-1 runner
+with one step marked always() was refused, its Runner.Worker ended with code
+137 during "Set up runner", and the runner log shows no workflow step was
+processed. The runner then took the next job as usual.

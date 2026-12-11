@@ -167,22 +167,52 @@ jobs:
           test -s "$raw" || { echo "Codex returned no result"; exit 1; }
 
           # A prompt injection in candidate content could try to copy a credential into
-          # the result. Withhold any result that holds one before it reaches the public
-          # step summary or artifact.
-          python3 - "$raw" "$out_dir/review-result.json" <<'PY'
-          import re, sys
-          result = open(sys.argv[1]).read()
+          # the result. Decode the result and check every string in it, both for known
+          # credential shapes and against the runner account's real Codex sign-in
+          # values, and withhold any match before it reaches the public step summary or
+          # artifact. Nothing from the sign-in file is printed.
+          python3 - "$raw" "$out_dir/review-result.json" "$HOME/.codex/auth.json" <<'PY'
+          import json, re, sys
+          raw = open(sys.argv[1]).read()
+          try:
+              decoded = json.loads(raw)
+          except ValueError:
+              sys.exit("Reviewer output is not valid JSON; result withheld")
+
+          def strings(node):
+              if isinstance(node, dict):
+                  for key, value in node.items():
+                      yield str(key)
+                      yield from strings(value)
+              elif isinstance(node, list):
+                  for item in node:
+                      yield from strings(item)
+              elif isinstance(node, str):
+                  yield node
+
+          text = raw + "\n" + "\n".join(strings(decoded))
           shaped = re.search(
               r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"      # JWTs (ChatGPT sign-in tokens)
               r"|sk-[A-Za-z0-9_-]{20,}"                          # OpenAI and Anthropic keys
               r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
               r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
               r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
-              r"|\"(?:refresh|access|id)_token\"",
-              result)
+              r"|(?:refresh|access|id)_token",
+              text)
           if shaped:
               sys.exit("Reviewer output contains a credential; result withheld")
-          open(sys.argv[2], "w").write(result)
+          try:
+              secrets = [s for s in strings(json.load(open(sys.argv[3]))) if len(s) >= 16]
+          except (OSError, ValueError):
+              sys.exit("Codex sign-in values could not be checked; result withheld")
+          for secret in secrets:
+              # Any 24-character piece of a sign-in value, taken every 8 characters,
+              # catches a copied stretch of 32 characters or more.
+              pieces = [secret] if len(secret) < 24 else [
+                  secret[i:i + 24] for i in range(0, len(secret) - 23, 8)]
+              if any(piece in text for piece in pieces):
+                  sys.exit("Reviewer output contains a credential; result withheld")
+          open(sys.argv[2], "w").write(raw)
           PY
       - name: Validate independent verdict
         env:
