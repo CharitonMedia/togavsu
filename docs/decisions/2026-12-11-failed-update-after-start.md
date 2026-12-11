@@ -57,6 +57,6 @@ Patrick's answer (question 3 part):
 
 > 3, i think you misunderstood my previous answer. My previous answer is that we don't. We're not going to make the decision to delete data that is an Admin decision. If they want to roll something, delete data that's something that they can decide. I 'm not going to make that decision for them.
 
-### Not yet covered by an answer
+### The update journal fault
 
-The third paragraph of the Decision section, no backup restore when the update journal can't be written, follows the two earlier answers above. No answer addresses the journal case by name. It is waiting on Patrick's word.
+The third paragraph of the Decision section, no backup restore when the update journal can't be written, follows the 01:58:34 and 02:50:38 answers above. Restoring the pre-update backup on its own deletes data written after that backup, and those answers put that call with the admin. So the supervisor leaves the changes, stops, and emails the admin what failed and the backup to restore. This is the one case before the new core starts where it doesn't restore the backup.
