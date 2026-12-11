@@ -463,7 +463,8 @@ func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Inv
 // claimScheduleCall saves a new schedule_invoice call as waiting, unless the invoice's
 // scheduling was already decided in Postgres since the caller read it: another call for
 // the invoice is waiting, or the invoice has a charge that is scheduled, paid or failed, or
-// held as schedule_unknown. autopayMu only orders the syncs of one process; this claim
+// held as schedule_unknown, occurrence_mismatch or transaction_conflict until staff check
+// it. autopayMu only orders the syncs of one process; this claim
 // orders those of every process on the database. A transaction-scoped advisory lock on
 // the invoice makes each claim read what the one before it committed, and a call's answer
 // commits with the charge it records, so a later claim always sees either the waiting
@@ -479,8 +480,8 @@ func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (boo
 		}
 		var decided bool
 		if err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM invoice_autopay_module_calls WHERE invoice_id = $1 AND status = 'waiting' AND operation = 'schedule_invoice')
- OR EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND (status IN ('scheduled', 'paid', 'failed') OR attention = $2))`,
-			string(call.InvoiceID), attentionScheduleUnknown).Scan(&decided); err != nil || decided {
+ OR EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND (status IN ('scheduled', 'paid', 'failed') OR attention IN ($2, $3, $4)))`,
+			string(call.InvoiceID), attentionScheduleUnknown, attentionMismatch, attentionConflict).Scan(&decided); err != nil || decided {
 			return err
 		}
 		if err := s.insertCall(t.ctx, call); err != nil {
