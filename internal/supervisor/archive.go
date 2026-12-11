@@ -113,8 +113,30 @@ func writeTar(dst io.Writer, root string) error {
 	return tw.Close()
 }
 
+// tarLayout tracks what an archive's entries make on disk, so the restore's check and
+// its extraction refuse the same archives: a file whose path is already taken, or an
+// entry under a path another entry made a file.
+type tarLayout map[string]bool // path -> is a directory
+
+func (l tarLayout) add(name string, dir bool) error {
+	parts := strings.Split(name, "/")
+	for i := 1; i < len(parts); i++ {
+		p := strings.Join(parts[:i], "/")
+		if isDir, ok := l[p]; ok && !isDir {
+			return ErrArchive
+		}
+		l[p] = true
+	}
+	if isDir, ok := l[name]; ok && (!isDir || !dir) {
+		return ErrArchive
+	}
+	l[name] = dir
+	return nil
+}
+
 func untar(dst string, r io.Reader) error {
 	tr := tar.NewReader(r)
+	layout := tarLayout{}
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -137,10 +159,16 @@ func untar(dst string, r io.Reader) error {
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
+			if err := layout.add(name, true); err != nil {
+				return err
+			}
 			if err := os.MkdirAll(target, 0o700); err != nil {
 				return err
 			}
 		case tar.TypeReg:
+			if err := layout.add(name, false); err != nil {
+				return err
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 				return err
 			}
@@ -281,6 +309,7 @@ func CheckArchive(r io.Reader, id, passphrase string) (Manifest, error) {
 	var man Manifest
 	found := false
 	entries := map[string]archiveEntry{}
+	layout := tarLayout{}
 	tr := tar.NewReader(pr)
 	for {
 		hdr, err := tr.Next()
@@ -299,9 +328,12 @@ func CheckArchive(r io.Reader, id, passphrase string) (Manifest, error) {
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
+			if err := layout.add(name, true); err != nil {
+				return man, err
+			}
 		case tar.TypeReg:
-			if _, dup := entries[name]; dup {
-				return man, ErrArchive
+			if err := layout.add(name, false); err != nil {
+				return man, err
 			}
 			var body io.Reader = tr
 			var raw bytes.Buffer

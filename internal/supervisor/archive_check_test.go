@@ -62,6 +62,53 @@ func repack(t *testing.T, archive []byte, pass string, edit func(map[string][]by
 	return out.Bytes()
 }
 
+// appendEntries copies archive's entries as they are and adds extra after them; a
+// regular extra holds one byte.
+func appendEntries(t *testing.T, archive []byte, pass string, extra ...tar.Header) []byte {
+	t.Helper()
+	var plain bytes.Buffer
+	if err := Decrypt(&plain, bytes.NewReader(archive), pass); err != nil {
+		t.Fatal(err)
+	}
+	var out, packed bytes.Buffer
+	tw := tar.NewWriter(&packed)
+	tr := tar.NewReader(&plain)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(tw, tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, h := range extra {
+		h.Mode = 0o700
+		if h.Typeflag == tar.TypeReg {
+			h.Size = 1
+		}
+		if err := tw.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			tw.Write([]byte("x"))
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Encrypt(&out, &packed, pass); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
 // CheckArchive refuses exactly what a restore refuses, without writing anything.
 func TestCheckArchiveMatchesTheRestoreChecks(t *testing.T) {
 	id, archive, _ := sourceArchive(t)
@@ -92,6 +139,11 @@ func TestCheckArchiveMatchesTheRestoreChecks(t *testing.T) {
 		"manifest too large": {repack(t, archive, pass, func(e map[string][]byte) {
 			e["manifest.json"] = append(e["manifest.json"], bytes.Repeat([]byte(" "), maxManifestBytes)...)
 		}), pass, ErrArchive},
+		"a file where a folder is": {appendEntries(t, archive, pass, tar.Header{Name: "db", Typeflag: tar.TypeReg}), pass, ErrArchive},
+		"a folder where a file is": {appendEntries(t, archive, pass, tar.Header{Name: "manifest.json", Typeflag: tar.TypeDir}), pass, ErrArchive},
+		"a folder under a file":    {appendEntries(t, archive, pass, tar.Header{Name: "manifest.json/x", Typeflag: tar.TypeDir}), pass, ErrArchive},
+		"the same file twice":      {appendEntries(t, archive, pass, tar.Header{Name: "db/dump.sql", Typeflag: tar.TypeReg}), pass, ErrArchive},
+		"a folder named twice":     {appendEntries(t, archive, pass, tar.Header{Name: "db", Typeflag: tar.TypeDir}), pass, nil},
 		"stored file lost": {repack(t, archive, pass, editManifest(func(m *Manifest) {
 			m.Files = append(m.Files, ManifestFile{Name: "a.txt", SHA256: "0000000000000000000000000000000000000000000000000000000000000000"})
 		})), pass, ErrChecksum},
