@@ -626,19 +626,22 @@ How the pieces behave:
   repeating row so nested clears work, and an explicit `name.__unknown=0` clears Unknown.
 - A post that leaves a masked field empty keeps the stored value (`MergeFormSubmit`,
   `AutosaveHandlerForm`); post `ClearMaskedValue` to clear it.
-- `RenderScreen` puts one `hx-post` on the `<form>` (`hx-include="this"`); booleans emit a
-  hidden `false`. Autosave posts the whole form with its CSRF token, as JSON or
-  form-urlencoded. `AutosaveHandlerForm` answers CORS for `Origin: null`.
-  `OfflineQueueJS` falls back to memory when `localStorage` throws and replays urlencoded.
-- A newer urlencoded entry replaces an older copy when the URL, form identity, and exact
-  set of posted field names match. The field set includes names listed in `__present`.
-  Set `AutosaveID` to a stable identifier for the response and screen. The renderer
-  writes it as `data-autosave-id`. For custom forms, the script also reads
-  `data-response-id` together with `data-form-id` or the form's `id`. With no form ID,
-  the field names identify the form. Give forms with the same fields and URL distinct
-  IDs. Entries with neither an ID nor field names stay separate, and JSON patches
-  replay in order. Rejected entries stay queued until a replay succeeds or a newer
-  copy of the same form replaces them under this rule.
+- When `AutosaveURL` is set, `RenderScreen` marks the form with `data-autosave="1"`
+  and puts one `hx-post` on it with `hx-include="this"`. Booleans emit a hidden
+  `false`. The HTMX autosave handlers process forms marked with `data-autosave="1"`
+  or `data-autosave-id`. `AutosaveHandlerForm` answers CORS for `Origin: null`.
+- A newer urlencoded autosave replaces an older queued copy when both have the
+  same URL, the same known form identity, and the same set of posted field names,
+  including names listed in `__present`. Set `AutosaveID` to a stable identifier
+  for the response and screen. The renderer writes it as `data-autosave-id`. Custom
+  forms can use that attribute or set `data-autosave="1"` and identify the response
+  with `data-response-id` and the form with `data-form-id` or its `id`.
+  Entries without an identity stay separate, and JSON patches stay separate.
+- Replay sends entries in queue order. When a whole-form save succeeds, it clears
+  earlier queued whole-form saves with the same URL and identity, even if the
+  field set changed. Tabs with the same queue key take turns replaying with Web
+  Locks or IndexedDB. When `localStorage` is blocked, the queue stays in the
+  current tab's memory.
 - Set `window.TOGAVSU_FORMS_QUEUE_KEY` before loading `OfflineQueueJS` to scope the
   queue by module or response. For example, use `intake:response:<response-id>` on
   every page that queues or replays saves for that response. The default is

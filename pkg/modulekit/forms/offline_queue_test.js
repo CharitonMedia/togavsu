@@ -13,35 +13,110 @@ function deferred() {
   return { promise, resolve };
 }
 
-function browser(opaque, storage = { value: "[]" }) {
+function sharedStorage() {
+  const values = new Map();
+  const locks = new Map();
+  return {
+    values,
+    locks: {
+      request(name, work) {
+        const pending = (locks.get(name) || Promise.resolve()).then(work);
+        locks.set(name, pending.catch(() => {}));
+        return pending;
+      },
+    },
+  };
+}
+
+function storageWithIndexedDB() {
+  const storage = sharedStorage();
+  delete storage.locks;
+  const databases = new Map();
+  storage.indexedDB = {
+    open(name) {
+      const request = {};
+      setImmediate(() => {
+        const stores = new Map();
+        if (!databases.has(name)) {
+          request.result = {
+            createObjectStore(name) { stores.set(name, Promise.resolve()); },
+            transaction(name, mode) {
+              assert.equal(mode, "readwrite");
+              const previous = stores.get(name);
+              const complete = deferred();
+              stores.set(name, complete.promise);
+              const store = {
+                get() {
+                  pending = true;
+                  const request = {};
+                  previous.then(() => setImmediate(() => {
+                    pending = false;
+                    request.onsuccess();
+                    if (!pending) {
+                      transaction.oncomplete();
+                      complete.resolve();
+                    }
+                  }));
+                  return request;
+                },
+              };
+              let pending = false;
+              const transaction = { objectStore: () => store };
+              return transaction;
+            },
+          };
+          databases.set(name, request.result);
+          request.onupgradeneeded();
+        }
+        request.result = databases.get(name);
+        request.onsuccess();
+      });
+      return request;
+    },
+  };
+  return storage;
+}
+
+function browser(opaque, storage = sharedStorage()) {
   const listeners = {};
   const localStorage = {
-    getItem() { if (opaque) throw new Error("SecurityError"); return storage.value; },
-    setItem(key, value) { if (opaque) throw new Error("SecurityError"); storage.value = value; },
+    getItem(key) { if (opaque) throw new Error("SecurityError"); return storage.values.get(key) ?? null; },
+    setItem(key, value) { if (opaque) throw new Error("SecurityError"); storage.values.set(key, value); },
   };
   const on = (type, fn) => { listeners[type] = fn; };
-  const window = { addEventListener: on };
+  const window = { addEventListener: on, indexedDB: storage.indexedDB };
   const document = { addEventListener: on, querySelector: () => ({ value: "csrf" }) };
   const calls = [];
   let fetchImpl = async () => ({ ok: true });
-  const navigator = { onLine: true };
+  const navigator = { onLine: true, locks: storage.locks };
   vm.runInNewContext(js, { window, document, localStorage, navigator, URLSearchParams,
     fetch(url, options) {
       calls.push(options.body);
       return fetchImpl(url, options);
     },
   });
+  const api = window.TogavsuFormsOffline;
   return {
-    api: window.TogavsuFormsOffline, listeners, calls, navigator,
-    failedAutosave(attrs, parameters) {
-      const elt = { getAttribute: (name) => attrs[name] };
+    api, listeners, calls, navigator,
+    configureRequest(attrs, parameters, controls = {}) {
+      const elt = {
+        tagName: "FORM",
+        getAttribute: (name) => attrs[name] ?? null,
+        querySelectorAll: (query) => controls[query] || [],
+      };
       const requestConfig = { elt, parameters, headers: {} };
       listeners["htmx:configRequest"]({ detail: requestConfig });
-      listeners["htmx:sendError"]({ detail: { elt, xhr: {}, requestConfig } });
+      return requestConfig;
+    },
+    failRequest(requestConfig) {
+      return listeners["htmx:sendError"]({ detail: { elt: requestConfig.elt, xhr: {}, requestConfig } });
+    },
+    failedAutosave(attrs, parameters, controls) {
+      return this.failRequest(this.configureRequest(attrs, parameters, controls));
     },
     fetch(fn) { fetchImpl = fn; },
-    queue() { return JSON.parse(storage.value); },
-    seed(items) { storage.value = JSON.stringify(items); },
+    queue() { return JSON.parse(storage.values.get(api.key) || "[]"); },
+    seed(items) { storage.values.set(api.key, JSON.stringify(items)); },
   };
 }
 
@@ -49,11 +124,13 @@ async function checks(opaque) {
   // Enqueue during a genuinely pending replay, without requesting another flush.
   const b = browser(opaque);
   const gate = deferred();
-  b.fetch(() => gate.promise);
-  b.api.enqueue("/save", "field=A");
+  const started = deferred();
+  b.fetch(() => { started.resolve(); return gate.promise; });
+  await b.api.enqueue("/save", "field=A");
   const first = b.api.flush();
+  await started.promise;
   assert.deepEqual(b.calls, ["field=A"]);
-  b.api.enqueue("/save", "field=B");
+  await b.api.enqueue("/save", "field=B");
   gate.resolve({ ok: true });
   await first;
   if (!opaque) assert.deepEqual(b.queue().map((item) => item.body), ["field=B"]);
@@ -62,26 +139,25 @@ async function checks(opaque) {
   await b.api.flush();
   assert.deepEqual(b.calls, ["field=A", "field=B"], "A removed, B preserved and replayed exactly once");
 
-  // Without a form ID, the exact set of posted field names identifies a copy.
+  // A hidden response value can differ even when the URL and field names match.
   const n = browser(opaque);
-  const newer = "given+name=Avery&tags=one";
-  n.api.enqueue("/save", "tags=one&tags=two&given%20name=Alex");
-  n.api.enqueue("/save", "email=a@example.com");
-  n.api.enqueue("/save", newer);
-  const differentScreens = ["email=a@example.com", newer];
-  if (!opaque) assert.deepEqual(n.queue().map((item) => item.body), differentScreens);
+  const formWithoutID = { "hx-post": "/save", "data-autosave": "1" };
+  await n.failedAutosave(formWithoutID, { response_id: "a", name: "Alex" });
+  await n.failedAutosave(formWithoutID, { response_id: "b", name: "Avery" });
+  const differentHiddenIDs = ["response_id=a&name=Alex&csrf=csrf", "response_id=b&name=Avery&csrf=csrf"];
+  if (!opaque) assert.deepEqual(n.queue().map((item) => item.body), differentHiddenIDs);
   await n.api.flush();
-  assert.deepEqual(n.calls, differentScreens);
+  assert.deepEqual(n.calls, differentHiddenIDs);
 
   // The HTMX handlers carry form identity through to the queue even when two
   // responses on the same screen use the same URL and field names.
-  const storage = { value: "[]" };
+  const storage = sharedStorage();
   const h = browser(opaque, storage);
   const otherTab = opaque ? h : browser(false, storage);
-  const form = { "hx-post": "/save", "data-autosave-id": "response-a:screen-1" };
-  h.failedAutosave(form, { name: "Avery" });
-  otherTab.failedAutosave({ ...form, "data-autosave-id": "response-b:screen-1" }, { name: "Bailey" });
-  h.failedAutosave(form, { name: "Alex" });
+  const form = { ...formWithoutID, "data-autosave-id": "response-a:screen-1" };
+  await h.failedAutosave(form, { name: "Avery" });
+  await otherTab.failedAutosave({ "hx-post": "/save", "data-autosave-id": "response-b:screen-1" }, { name: "Bailey" });
+  await h.failedAutosave(form, { name: "Alex" });
   const differentResponses = ["name=Bailey&csrf=csrf", "name=Alex&csrf=csrf"];
   if (!opaque) assert.deepEqual(h.queue().map((item) => item.body), differentResponses);
   await h.api.flush();
@@ -89,8 +165,8 @@ async function checks(opaque) {
 
   // One form can omit a control on a later save, for example a masked field.
   const m = browser(opaque);
-  m.failedAutosave(form, { __present: ["name", "masked"], name: "Avery", masked: "edited" });
-  m.failedAutosave(form, { __present: ["name", "masked"], name: "Alex" });
+  await m.failedAutosave(form, { __present: ["name", "masked"], name: "Avery", masked: "edited" });
+  await m.failedAutosave(form, { __present: ["name", "masked"], name: "Alex" });
   await m.api.flush();
   assert.deepEqual(m.calls, [
     "__present=name&__present=masked&name=Avery&masked=edited&csrf=csrf",
@@ -98,61 +174,80 @@ async function checks(opaque) {
   ]);
 
   const unidentified = browser(opaque);
-  unidentified.api.enqueue("/save", "csrf=first");
-  unidentified.api.enqueue("/save", "csrf=last");
+  await unidentified.api.enqueue("/save", "csrf=first");
+  await unidentified.api.enqueue("/save", "csrf=last");
   await unidentified.api.flush();
   assert.deepEqual(unidentified.calls, ["csrf=first", "csrf=last"]);
 
-  // A rejected or unreachable entry stays queued without holding up any other
-  // form, and the next copy of its own form replaces it and replays.
+  // A rejected or unreachable entry stays queued without holding up other
+  // forms. A newer copy with the same fields can replace it.
   for (const failure of [async () => ({ ok: false, status: 400 }), async () => { throw new Error("offline"); }]) {
     const f = browser(opaque);
-    f.api.enqueue("/save", "field=rejected");
-    f.api.enqueue("/save", "other=edit");
+    await f.api.enqueue("/save", "field=rejected", {}, "response-a");
+    await f.api.enqueue("/save", "other=edit", {}, "response-b");
     f.fetch((url, opts) => opts.body === "field=rejected" ? failure() : Promise.resolve({ ok: true }));
     await f.api.flush();
     assert.deepEqual(f.calls, ["field=rejected", "other=edit"]);
     if (!opaque) assert.deepEqual(f.queue().map((item) => item.body), ["field=rejected"]);
-    f.api.enqueue("/save", "field=fixed");
+    await f.api.enqueue("/save", "field=fixed", {}, "response-a");
     if (!opaque) assert.deepEqual(f.queue().map((item) => item.body), ["field=fixed"]);
     await f.api.flush();
     assert.deepEqual(f.calls, ["field=rejected", "other=edit", "field=fixed"], "the newer copy replays despite the earlier rejection");
     if (!opaque) assert.deepEqual(f.queue(), []);
   }
 
-  // A copy superseded while an earlier fetch is pending is skipped, not sent
-  // after the newer copy has already been queued.
-  const s = browser(opaque);
-  const supersedeGate = deferred();
-  s.api.enqueue("/a", "field=a1");
-  s.api.enqueue("/b", "field=b1");
-  s.fetch((url, opts) => opts.body === "field=a1" ? supersedeGate.promise : Promise.resolve({ ok: true }));
-  const supersedeFlush = s.api.flush();
-  s.api.enqueue("/b", "field=b2");
-  supersedeGate.resolve({ ok: true });
-  await supersedeFlush;
-  await s.api.flush();
-  assert.deepEqual(s.calls, ["field=a1", "field=b2"], "superseded b1 is not replayed");
+  // A successful save after a row removal retires the older failed save even
+  // though it posted a different set of fields.
+  const r = browser(opaque);
+  const row = "__present=kids&kids%5B0%5D.__row=one&kids%5B0%5D.name=Alex";
+  const removed = "__present=kids";
+  await r.api.enqueue("/save", row, {}, "response-a");
+  await r.api.enqueue("/save", row, {}, "response-b");
+  await r.api.enqueue("/save", removed, {}, "response-a");
+  r.fetch(async (url, opts) => ({ ok: opts.body === removed }));
+  await r.api.flush();
+  assert.deepEqual(r.calls, [row, row, removed]);
+  r.fetch(async () => ({ ok: true }));
+  await r.api.flush();
+  assert.deepEqual(r.calls, [row, row, removed, row], "only the other response is retried");
+
+  // A failed explicit submit must keep its file, masked field and headers.
+  const upload = browser(opaque);
+  const file = { name: "intake.pdf" };
+  const parameters = { document: file, masked: "" };
+  const request = upload.configureRequest({ "hx-post": "/save" }, parameters, {
+    "input[type=file], input[type='file']": [{ name: "document" }],
+    "[data-autosave-masked='1']": [{ name: "masked", value: "" }],
+  });
+  assert.deepEqual(parameters, { document: file, masked: "" });
+  assert.deepEqual(request.headers, {});
+  assert.equal(request._togavsuBody, undefined);
+  await upload.failRequest(request);
+  await upload.api.flush();
+  assert.deepEqual(upload.calls, []);
 
   // DOMContentLoaded and repeated online events share one replay, then coalesce
   // into one more pass. The second gate proves all callers await that pass too.
   const c = browser(opaque);
   const gateA = deferred();
   const gateB = deferred();
+  const startedA = deferred();
   const startedB = deferred();
   let active = 0;
   let maximum = 0;
   c.fetch(async (url, opts) => {
     active++;
     maximum = Math.max(maximum, active);
-    if (opts.body === "field=B") startedB.resolve();
+    if (opts.body === "field=A") startedA.resolve();
+    else startedB.resolve();
     const result = await (opts.body === "field=A" ? gateA.promise : gateB.promise);
     active--;
     return result;
   });
-  c.api.enqueue("/save", "field=A");
+  await c.api.enqueue("/save", "field=A");
   const loading = c.listeners.DOMContentLoaded();
-  c.api.enqueue("/save", "field=B");
+  await startedA.promise;
+  await c.api.enqueue("/save", "field=B");
   const online = c.listeners.online();
   const again = c.listeners.online();
   assert.equal(loading, online);
@@ -172,10 +267,12 @@ async function checks(opaque) {
   // Even identical payloads need separate queue entry IDs.
   const d = browser(opaque);
   const duplicateGate = deferred();
-  d.api.enqueue("/save", "field=same");
-  d.fetch(() => duplicateGate.promise);
+  const duplicateStarted = deferred();
+  await d.api.enqueue("/save", "field=same", {}, "response-a");
+  d.fetch(() => { duplicateStarted.resolve(); return duplicateGate.promise; });
   const duplicateFlush = d.api.flush();
-  d.api.enqueue("/save", "field=same");
+  await duplicateStarted.promise;
+  await d.api.enqueue("/save", "field=same", {}, "response-a");
   duplicateGate.resolve({ ok: true });
   await duplicateFlush;
   d.fetch(async () => ({ ok: true }));
@@ -184,7 +281,7 @@ async function checks(opaque) {
   assert.deepEqual(d.calls, ["field=same", "field=same"]);
 
   const offline = browser(opaque);
-  offline.api.enqueue("/save", "field=offline");
+  await offline.api.enqueue("/save", "field=offline");
   offline.navigator.onLine = false;
   await offline.api.flush();
   assert.deepEqual(offline.calls, []);
@@ -193,37 +290,69 @@ async function checks(opaque) {
   assert.deepEqual(offline.calls, ["field=offline"]);
 }
 
+async function overlappingTabs(storage) {
+  const first = browser(false, storage);
+  const second = browser(false, storage);
+  const gate = deferred();
+  const started = deferred();
+  await first.api.enqueue("/a", "field=a1", {}, "a");
+  await first.api.enqueue("/b", "field=b1", {}, "b");
+  first.fetch((url, opts) => {
+    if (opts.body !== "field=a1") return Promise.resolve({ ok: true });
+    started.resolve();
+    return gate.promise;
+  });
+  const firstFlush = first.api.flush();
+  await started.promise;
+  const secondFlush = second.api.flush();
+  await second.api.enqueue("/b", "field=b2", {}, "b");
+  assert.deepEqual(second.calls, [], "the second tab waits for the active replay");
+  gate.resolve({ ok: true });
+  await Promise.all([firstFlush, secondFlush]);
+  assert.deepEqual(first.calls, ["field=a1"], "the first tab skips the replaced entry");
+  assert.deepEqual(second.calls, ["field=b2"], "the second tab sends only the newer edit");
+  assert.deepEqual(first.queue(), []);
+}
+
 async function main() {
   await checks(false);
   await checks(true);
+  await overlappingTabs(sharedStorage());
+  await overlappingTabs(storageWithIndexedDB());
   // Existing localStorage entries without IDs are upgraded before awaiting.
   const legacy = browser(false);
   legacy.seed([{ url: "/save", body: "field=legacy", headers: {}, at: 1 }]);
   const gate = deferred();
-  legacy.fetch(() => gate.promise);
+  const started = deferred();
+  legacy.fetch(() => { started.resolve(); return gate.promise; });
   const pending = legacy.api.flush();
+  await started.promise;
   assert.ok(legacy.queue()[0].id);
-  legacy.api.enqueue("/save", "field=new");
+  await legacy.api.enqueue("/save", "field=new");
   gate.resolve({ ok: true });
   await pending;
   assert.deepEqual(legacy.queue().map((item) => item.body), ["field=new"]);
-  // Legacy duplicates collapse only when the URL and field names match.
+  // Migration preserves each unidentified save and combines identified copies.
   const dupes = browser(false);
-  const legacyBodies = ["email=a@example.com", "field=other", "__present=phone", "__present=fax", "field=last"];
   dupes.seed([
-    { url: "/save", body: "field=first", headers: {}, at: 1 },
-    ...legacyBodies.map((body, i) => ({ url: i === 1 ? "/other" : "/save", body, headers: {}, at: i + 2 })),
+    { url: "/save", body: "response_id=a&field=first", at: 1 },
+    { url: "/save", body: "response_id=b&field=second", at: 2 },
+    { url: "/save", body: "field=old", formId: ["response-c", "screen"], at: 3 },
+    { url: "/other", body: "field=other", formId: ["response-c", "screen"], at: 4 },
+    { url: "/save", body: "field=last", formId: ["response-c", "screen"], at: 5 },
   ]);
   await dupes.api.flush();
-  assert.deepEqual(dupes.calls, legacyBodies);
+  assert.deepEqual(dupes.calls, [
+    "response_id=a&field=first", "response_id=b&field=second", "field=other", "field=last",
+  ]);
   // JSON bodies can be partial patches, so each one stays queued and replays in order,
   // in new queues and in legacy ones.
   const json = { "Content-Type": "application/json" };
   const partial = browser(false);
-  partial.api.enqueue("/save", '{"field":"name","value":"Avery"}', json);
-  partial.api.enqueue("/save", '{"field":"email","value":"a@example.com"}', json);
-  partial.api.enqueue("/save", "field=whole-1");
-  partial.api.enqueue("/save", "field=whole-2");
+  await partial.api.enqueue("/save", '{"field":"name","value":"Avery"}', json, "response-a");
+  await partial.api.enqueue("/save", '{"field":"email","value":"a@example.com"}', json, "response-a");
+  await partial.api.enqueue("/save", "field=whole-1", {}, "response-a");
+  await partial.api.enqueue("/save", "field=whole-2", {}, "response-a");
   assert.deepEqual(partial.queue().map((item) => item.body),
     ['{"field":"name","value":"Avery"}', '{"field":"email","value":"a@example.com"}', "field=whole-2"]);
   await partial.api.flush();
@@ -236,7 +365,7 @@ async function main() {
   ]);
   await legacyJSON.api.flush();
   assert.deepEqual(legacyJSON.calls, ["p1", "p2"]);
-  console.log("offline_queue_test.js: ok (localStorage and opaque-origin fallback)");
+  console.log("offline_queue_test.js: ok (shared replay and opaque-origin fallback)");
 }
 let completed = false;
 process.on("beforeExit", () => {

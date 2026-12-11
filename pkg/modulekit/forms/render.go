@@ -365,7 +365,7 @@ func formAutosaveAttrs(opts RenderOptions) string {
 	if opts.AutosaveURL == "" {
 		return ""
 	}
-	attrs := fmt.Sprintf(` hx-post="%s" hx-trigger="change delay:400ms, input delay:400ms" hx-include="this" hx-swap="none"`,
+	attrs := fmt.Sprintf(` data-autosave="1" hx-post="%s" hx-trigger="change delay:400ms, input delay:400ms" hx-include="this" hx-swap="none"`,
 		html.EscapeString(opts.AutosaveURL))
 	if opts.AutosaveID != "" {
 		attrs += fmt.Sprintf(` data-autosave-id="%s"`, html.EscapeString(opts.AutosaveID))

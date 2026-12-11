@@ -47,6 +47,7 @@ func TestRenderScreenAudiencesAndHTMX(t *testing.T) {
 	html := buf.String()
 	for _, want := range []string{
 		`data-audience="public"`,
+		`data-autosave="1"`,
 		`hx-post="/m/intake/api/autosave"`,
 		`data-autosave-id="response&amp;&#34;1&#34;:about"`,
 		`name="csrf" value="tok"`,
@@ -92,6 +93,14 @@ func TestRenderScreenAudiencesAndHTMX(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "staff_note") {
 		t.Fatal("staff render should include staff-only field")
+	}
+
+	buf.Reset()
+	if err := RenderScreen(&buf, screen, answers, AudienceStaff, RenderOptions{FormAction: "/submit"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), `data-autosave="1"`) {
+		t.Fatal("full-submit form should not be marked for autosave")
 	}
 }
 
