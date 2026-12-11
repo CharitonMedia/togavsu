@@ -1325,7 +1325,7 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 			return domain.NotFound("invoice_autopay_charge")
 		}
 		if paid && why.code != attentionConflict {
-			if _, err = s.autopayDeposit(t, ap, paidCharge{TransactionID: transaction, AmountCents: domain.Cents(in.AmountCents), TrustID: trust, Source: module, Method: method}); err != nil {
+			if _, err = s.autopayDeposit(t, ap, paidCharge{TransactionID: transaction, AmountCents: domain.Cents(in.AmountCents), TrustID: trust, Source: module, Method: method, Charge: c.ID}); err != nil {
 				return err
 			}
 			// The event row names the deposit it recorded on the matter, so a later check or
@@ -1518,7 +1518,8 @@ func (s *Service) autopayPaymentsByReference(t *txn, processor, transaction stri
 }
 
 // reuseConflict: the processor's transaction is already recorded as a payment that isn't
-// this charge's trust deposit (reusedDepositMisfit), so the charge isn't marked paid with
+// this charge's trust deposit (reusedDepositMisfit), or as a deposit a set-aside event
+// recorded for another charge (depositAsideElsewhere), so the charge isn't marked paid with
 // it, nothing is posted or applied, and the charge is flagged transaction_conflict for
 // staff to reconcile.
 type reuseConflict struct {
