@@ -95145,6 +95145,7 @@
           "payments.autopay_default_cap_cents",
           "payments.autopay_authorization_text",
           "payments.autopay_apply_to_invoice",
+          "payments.autopay_lawpay_retry_days",
           "payments.plan_allow_operating",
           "payments.plan_allow_staff_enrollment",
           "payments.plan_authorization_text",
@@ -109211,6 +109212,17 @@
       "secret": false,
       "locked": false,
       "help": "Apply each autopay charge to its invoice from trust right after it's recorded, as a system action in the audit log. When it's off, the charge is a trust deposit and staff apply it."
+    },
+    {
+      "key": "payments.autopay_lawpay_retry_days",
+      "type": "integer",
+      "tab": "payments",
+      "default": 30,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 365,
+      "help": "Days after a failed LawPay autopay charge's date that Togavsu keeps reading it, so a retry LawPay makes by itself is recorded once."
     },
     {
       "key": "payments.plan_allow_operating",

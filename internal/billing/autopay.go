@@ -771,10 +771,10 @@ func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	s.autopayMu.Lock()
 	defer s.autopayMu.Unlock()
-	// A failed charge is read too for lawPayRetryDays after its date: LawPay may retry it on
-	// its own and collect, and that money must still be recorded once.
+	// A failed charge is read too for payments.autopay_lawpay_retry_days after its date:
+	// LawPay may retry it on its own and collect, and that money must still be recorded once.
 	rows, err := s.queryCharges(ctx, `WHERE processor = $1 AND (status = 'scheduled' OR status = 'failed' AND scheduled_for >= $2::date)
- ORDER BY scheduled_for, id`, BuiltinLawPay, addDays(s.today(ctx), -lawPayRetryDays))
+ ORDER BY scheduled_for, id`, BuiltinLawPay, addDays(s.today(ctx), -s.settingInt(ctx, "payments.autopay_lawpay_retry_days")))
 	if err != nil {
 		return err
 	}
@@ -814,10 +814,6 @@ func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool
 	}
 	return firstErr
 }
-
-// lawPayRetryDays is how long after its date a failed LawPay charge is still read, in case
-// LawPay's own retry of the occurrence collects it.
-const lawPayRetryDays = 30
 
 // autopayNudge reads the scheduled charges a LawPay webhook names. The webhook itself
 // changes nothing: only the LawPay API's answer is recorded.

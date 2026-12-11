@@ -80,7 +80,7 @@ func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domai
 	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
 		add(addr, inside == nil || inside(""))
 	}
-	if len(to)+len(outside) == 0 {
+	if len(to) == 0 && len(outside) == 0 {
 		return domain.Conflict("missed-charge recipients unavailable")
 	}
 	if len(outside) > 0 {
