@@ -107,6 +107,22 @@ func (c *capRecorder) WriteString(s string) (int, error) {
 	return c.Write([]byte(s))
 }
 
+// serveCapped runs one tool's handler into rec. A download handler that hits the cap
+// sees its copy fail and aborts with http.ErrAbortHandler; that abort is the cap, so it
+// ends here and the caller answers response_too_large. Any other panic, including an
+// abort below the cap, goes on up as it would on the REST route.
+func serveCapped(h http.Handler, rec *capRecorder, r *http.Request) {
+	defer func() {
+		if v := recover(); v != nil {
+			if v == http.ErrAbortHandler && rec.over {
+				return
+			}
+			panic(v)
+		}
+	}()
+	h.ServeHTTP(rec, r)
+}
+
 func loadTools(raw []byte) ([]tool, error) {
 	var doc struct {
 		Tools []tool `json:"tools"`
@@ -459,7 +475,7 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 	if t.mayBeBinary() {
 		rec.limit = mcpBinaryLimit
 	}
-	a.Handler().ServeHTTP(rec, inner)
+	serveCapped(a.Handler(), rec, inner)
 	if rec.over {
 		text, _ := json.Marshal(map[string]any{"code": "response_too_large", "status": http.StatusRequestEntityTooLarge,
 			"message": "The answer is over 16 MiB, more than /mcp returns in one call. Ask for part of it with a Range header where the operation takes one."})
