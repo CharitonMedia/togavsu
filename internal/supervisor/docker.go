@@ -1035,17 +1035,27 @@ func (m DockerMigrator) finishMigrationContainer(id string) (bool, error) {
 }
 
 func (m DockerMigrator) logs(ctx context.Context, id string) (string, error) {
+	return m.Docker.ContainerLog(ctx, id)
+}
+
+// ContainerLog reads the output of a one-shot made with a TTY, like core migrate's,
+// straight from Docker: up to 1 MB of plain text. A container Docker doesn't have
+// is ErrNotFound.
+func (d *DockerRuntime) ContainerLog(ctx context.Context, id string) (string, error) {
 	ctx, cancel := boundDocker(ctx, dockerWaitLimit)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.Docker.base()+dockerAPI+"/containers/"+id+"/logs?stdout=1&stderr=1", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.base()+dockerAPI+"/containers/"+url.PathEscape(id)+"/logs?stdout=1&stderr=1", nil)
 	if err != nil {
 		return "", err
 	}
-	res, err := dockerHTTPClient(m.Docker.Client).Do(req)
+	res, err := dockerHTTPClient(d.Client).Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return "", ErrNotFound
+	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
 		return "", err

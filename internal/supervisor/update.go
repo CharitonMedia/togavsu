@@ -307,6 +307,10 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 	}
 	next, err := u.startCandidate(ctx, opID, release.Image, nextName, current, backupID)
 	if err != nil {
+		startReason := "start"
+		if errors.Is(err, ErrUpdateJournal) {
+			startReason = "journal"
+		}
 		// The new core has to be gone before its database changes are undone, or it
 		// could keep working against a schema that is being taken out from under it.
 		cerr := u.confirmCandidateGone(opID, next)
@@ -323,14 +327,16 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 				})
 			}
 		}
-		rolled := u.abort(ctx, opID, backupID, ran, applied, cerr, "start", release.Image)
+		rolled := u.abort(ctx, opID, backupID, ran, applied, cerr, startReason, release.Image)
 		if cerr == nil {
 			_ = u.finalize(opID, "failed", "failed")
 		}
-		if !ran {
+		if !ran && startReason == "journal" {
+			u.notify(ctx, "Update stopped: update records not written", "Togavsu stopped the update to "+release.Image+" because it couldn't write its update records, so it didn't start the new core. The current version is still running. Cause: "+Scrub(err.Error()))
+		} else if !ran {
 			u.notify(ctx, "Update stopped: new core didn't start", "The new core container didn't start. The current version is still running.")
 		}
-		return mergeRollback(UpdateResult{Status: "refused", Reason: "start", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran}, rolled, err)
+		return mergeRollback(UpdateResult{Status: "refused", Reason: startReason, From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran}, rolled, err)
 	}
 	timeout := u.HealthTimeout
 	if timeout == 0 {
@@ -684,8 +690,13 @@ func (u *Updater) revert(ctx context.Context, opID, image string, applied []int)
 		prev = rec.Status
 		rec.RevertName = name
 		rec.Status = "running"
-		if rec.RollbackPending {
-			rec.RollbackStarted = true
+		// The undo is journaled as begun before it runs, whoever asked for it, so a
+		// supervisor that stops partway emails the admin instead of running it again.
+		rec.RollbackPending = true
+		rec.RollbackStarted = true
+		rec.RollbackApplied = append([]int(nil), applied...)
+		if rec.RollbackImage == "" {
+			rec.RollbackImage = image
 		}
 	}); err != nil {
 		return fmt.Errorf("%w: %v", ErrUpdateJournal, err)
@@ -927,6 +938,12 @@ func markStarting(rec *updateIntent) {
 	rec.CandidateStarted = true
 }
 
+// journalErr marks a failed update journal write, so the update stops for that
+// reason and never restores the backup because of it.
+func journalErr(err error) error {
+	return fmt.Errorf("%w: %v", ErrUpdateJournal, err)
+}
+
 func (u *Updater) startCandidate(ctx context.Context, opID, image, name string, current ContainerInfo, backupID string) (ContainerInfo, error) {
 	if err := u.note(opID, func(rec *updateIntent) {
 		rec.Status = "running"
@@ -936,7 +953,7 @@ func (u *Updater) startCandidate(ctx context.Context, opID, image, name string, 
 		rec.CurrentName = current.Name
 		rec.BackupID = backupID
 	}); err != nil {
-		return ContainerInfo{}, err
+		return ContainerInfo{}, journalErr(err)
 	}
 	factory, ok := u.Runtime.(interface {
 		CreateCore(context.Context, string, string) (ContainerInfo, error)
@@ -959,7 +976,7 @@ func (u *Updater) startCandidate(ctx context.Context, opID, image, name string, 
 		}
 	} else {
 		if err := u.note(opID, markStarting); err != nil {
-			return ContainerInfo{}, err
+			return ContainerInfo{}, journalErr(err)
 		}
 		u.setStarted(opID, true)
 		info, err = u.Runtime.StartCore(ctx, image, name)
@@ -978,11 +995,11 @@ func (u *Updater) startCandidate(ctx context.Context, opID, image, name string, 
 		rec.NextID = info.ID
 		rec.NextName = info.Name
 	}); err != nil {
-		return info, err
+		return info, journalErr(err)
 	}
 	if ok {
 		if err := u.note(opID, markStarting); err != nil {
-			return info, err
+			return info, journalErr(err)
 		}
 		u.setStarted(opID, true)
 		if serr := u.Runtime.Start(ctx, info.ID); serr != nil {
@@ -1335,20 +1352,16 @@ type savedLogReader interface {
 	SavedLog(id, label string) (string, error)
 }
 
-// recoverMigrationReport reads what core migrate reported from its saved log, for an
-// update whose supervisor stopped before journaling that report. Committed
-// migrations are held for Recover to undo; an unknown outcome is emailed to the admin
-// with the backup to restore, unless told says the admin already has that email. A
-// run that changed nothing needs neither.
-func (u *Updater) recoverMigrationReport(ctx context.Context, item *updateIntent, id string, told bool) {
-	logs := ""
-	if r, ok := u.Runtime.(savedLogReader); ok {
-		logs, _ = r.SavedLog(id, logLabelMigrate)
-	}
+// recoverMigrationReport applies core migrate's report, read by journalMigrateReport,
+// to an update whose supervisor stopped before journaling it. Committed migrations
+// are held for Recover to undo; an unknown outcome is emailed to the admin with the
+// backup to restore, unless told says the admin already has that email. A run that
+// changed nothing needs neither. It reports whether it sent that email.
+func (u *Updater) recoverMigrationReport(ctx context.Context, item *updateIntent, logs string, told bool) bool {
 	switch {
 	case strings.Contains(logs, "migrated=false"):
 		item.MigrationRan = "false"
-		return
+		return false
 	case completeMigrateReport(logs) && item.MigrationImage != "":
 		item.MigrationRan = "true"
 		item.RollbackPending = true
@@ -1356,10 +1369,11 @@ func (u *Updater) recoverMigrationReport(ctx context.Context, item *updateIntent
 		item.RollbackReason = "interrupted"
 		item.RollbackImage = item.MigrationImage
 		item.RollbackMayHaveServed = false
-		return
+		return false
 	}
+	item.MigrationRan = "unknown"
 	if told {
-		return
+		return false
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateCleanupTimeout)
 	defer cancel()
@@ -1368,6 +1382,53 @@ func (u *Updater) recoverMigrationReport(ctx context.Context, item *updateIntent
 		body += " If staff see errors, restore backup " + item.BackupID + ", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them."
 	}
 	u.notify(cctx, "Update needs attention: database changes may have gone in", body)
+	return true
+}
+
+// containerLogReader reads a container's output straight from Docker.
+type containerLogReader interface {
+	ContainerLog(ctx context.Context, id string) (string, error)
+}
+
+// journalMigrateReport reads core migrate's report from its one-shot container and
+// writes what it found to the journal, before that container is removed. The
+// container is stopped first so its log is final. Only a container Docker no longer
+// has is read from the log saved when it was removed. A failed read or journal
+// write returns an error, and the caller keeps the container for the next try.
+func (u *Updater) journalMigrateReport(ctx context.Context, item *updateIntent, id string, told bool) error {
+	stop, cancel := context.WithTimeout(context.Background(), updateCleanupTimeout)
+	_ = u.Runtime.Stop(stop, id)
+	cancel()
+	logs := ""
+	gone := true
+	if r, ok := u.Runtime.(containerLogReader); ok {
+		read, cancelRead := context.WithTimeout(context.Background(), updateCleanupTimeout)
+		live, err := r.ContainerLog(read, id)
+		cancelRead()
+		switch {
+		case err == nil:
+			logs, gone = live, false
+		case !errors.Is(err, ErrNotFound):
+			return fmt.Errorf("read migrate report: %w", err)
+		}
+	}
+	if gone {
+		if r, ok := u.Runtime.(savedLogReader); ok {
+			logs, _ = r.SavedLog(id, logLabelMigrate)
+		}
+	}
+	// The report is applied to a copy, so a failed write leaves the caller's record
+	// as it was and the next try reads the report again.
+	read := *item
+	if u.recoverMigrationReport(ctx, &read, logs, told) {
+		read.UnknownNoticeSent = true
+	}
+	read.ReportRead = true
+	if err := u.Journal.Put(read); err != nil {
+		return fmt.Errorf("%w: %v", ErrUpdateJournal, err)
+	}
+	*item = read
+	return nil
 }
 
 func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error {
@@ -1403,6 +1464,21 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 			_ = u.Journal.Put(item)
 			return errors.New("migration name was not observed")
 		}
+		// migration_unknown means Docker's reply was lost while core migrate ran.
+		started := item.Phase == "migration_starting" || item.Phase == "migration_unknown"
+		if item.NextID == "" && item.NextName == "" && started && !item.RollbackPending && !item.ReportRead {
+			// The supervisor stopped, or lost Docker's reply, after core migrate
+			// started and before its report went in the journal. The one-shot
+			// container holds the report, so the report goes in the journal first,
+			// and the container is removed only after that write is confirmed.
+			told := item.Phase == "migration_unknown" && item.UnknownNoticeSent
+			if err := u.journalMigrateReport(ctx, &item, id, told); err != nil {
+				item.Status = "running"
+				item.Cleanup = "migration"
+				_ = u.Journal.Put(item)
+				return err
+			}
+		}
 		if err := confirmAbsent(id, logLabelMigrate, u.Runtime); err != nil {
 			item.Status = "running"
 			item.Cleanup = "migration"
@@ -1412,20 +1488,12 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 		}
 		item.Cleanup = ""
 		if item.NextID == "" && item.NextName == "" {
-			// migration_unknown means Docker's reply was lost while core migrate ran;
-			// its saved log may still hold the report.
-			started := item.Phase == "migration_starting" || item.Phase == "migration_unknown"
-			told := item.Phase == "migration_unknown" && item.UnknownNoticeSent
 			item.Status = "failed"
 			item.Phase = "failed"
-			item.MigrationRan = "unknown"
-			item.Finished = u.now().UTC()
-			if started && !item.RollbackPending {
-				// The supervisor stopped, or lost Docker's reply, after core migrate
-				// started and before its report went in the journal. The saved migrate
-				// log still has it.
-				u.recoverMigrationReport(ctx, &item, id, told)
+			if item.MigrationRan == "" {
+				item.MigrationRan = "unknown"
 			}
+			item.Finished = u.now().UTC()
 			return u.Journal.Put(item)
 		}
 	}

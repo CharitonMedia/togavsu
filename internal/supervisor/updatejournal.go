@@ -48,19 +48,22 @@ type updateIntent struct {
 	// UnknownNoticeSent means the email about a migration_unknown update went out.
 	// Until it is set, Recover sends its own notice, so a supervisor that stopped
 	// between journaling that phase and emailing still tells the admin.
-	UnknownNoticeSent bool      `json:"unknown_notice_sent,omitempty"`
-	RollbackApplied   []int     `json:"rollback_applied,omitempty"`
-	RollbackReason    string    `json:"rollback_reason,omitempty"`
-	RollbackImage     string    `json:"rollback_image,omitempty"`
-	CurrentID         string    `json:"current_id,omitempty"`
-	CurrentName       string    `json:"current_name,omitempty"`
-	NextName          string    `json:"next_name,omitempty"`
-	NextID            string    `json:"next_id,omitempty"`
-	SwitchTo          string    `json:"switch_to,omitempty"`
-	Cleanup           string    `json:"cleanup,omitempty"`
-	BackupID          string    `json:"backup_id,omitempty"`
-	Started           time.Time `json:"started"`
-	Finished          time.Time `json:"finished,omitempty"`
+	UnknownNoticeSent bool `json:"unknown_notice_sent,omitempty"`
+	// ReportRead means Recover read core migrate's report from its one-shot
+	// container and journaled what it found, before removing that container.
+	ReportRead      bool      `json:"report_read,omitempty"`
+	RollbackApplied []int     `json:"rollback_applied,omitempty"`
+	RollbackReason  string    `json:"rollback_reason,omitempty"`
+	RollbackImage   string    `json:"rollback_image,omitempty"`
+	CurrentID       string    `json:"current_id,omitempty"`
+	CurrentName     string    `json:"current_name,omitempty"`
+	NextName        string    `json:"next_name,omitempty"`
+	NextID          string    `json:"next_id,omitempty"`
+	SwitchTo        string    `json:"switch_to,omitempty"`
+	Cleanup         string    `json:"cleanup,omitempty"`
+	BackupID        string    `json:"backup_id,omitempty"`
+	Started         time.Time `json:"started"`
+	Finished        time.Time `json:"finished,omitempty"`
 }
 
 func (r updateIntent) terminal() bool {

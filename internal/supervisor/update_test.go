@@ -36,6 +36,9 @@ type scriptRuntime struct {
 	failRemove   int
 	failInspect  int
 	savedLogs    map[string]string
+	// liveLogs is the output Docker still holds for a container that isn't removed.
+	liveLogs    map[string]string
+	failLiveLog int
 	// neverStart makes Docker refuse to start the update's new core.
 	neverStart bool
 }
@@ -646,6 +649,20 @@ func TestParseCosignFlagsRefusesUnlistedFlags(t *testing.T) {
 	if _, err := LoadFrom(func(k string) string { return env[k] }); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("config accepted an unlisted cosign flag: %v", err)
 	}
+}
+
+func (r *scriptRuntime) ContainerLog(_ context.Context, id string) (string, error) {
+	if r.failLiveLog > 0 {
+		r.failLiveLog--
+		r.add("log-fail:" + id)
+		return "", errors.New("docker logs timeout")
+	}
+	logs, ok := r.liveLogs[id]
+	if !ok || r.removed[id] {
+		return "", ErrNotFound
+	}
+	r.add("log:" + id)
+	return logs, nil
 }
 
 func (r *scriptRuntime) SavedLog(id, _ string) (string, error) {
