@@ -310,20 +310,30 @@
   // A plain form submit leaves this page, so a submit that lands on a stopped Togavsu
   // loses what was typed. Before one goes, the notice is read: the submit goes on only
   // if Togavsu answers and no restore runs; otherwise the box opens and the page stays.
-  // htmx forms stay on the page whatever the answer, so they skip the check, as does a
-  // form that opens in another window.
+  // A submit htmx sends stays on the page whatever the answer, so it skips the check,
+  // as does a form that opens in another window.
   var released = null; // the form the check let through; its next submit goes on
   var checking = [];    // forms whose check is under way; another press waits for it
   function otherWindow(f, by) {
     var t = (by && by.getAttribute && by.getAttribute("formtarget")) || (f.getAttribute && f.getAttribute("target")) || "";
     return t !== "" && t !== "_self";
   }
-  function htmxForm(f) {
+  function hasVerb(el) {
+    if (!el || !el.hasAttribute) return false;
     var verbs = ["get", "post", "put", "patch", "delete"];
     for (var i = 0; i < verbs.length; i++) {
-      if (f.hasAttribute("hx-" + verbs[i]) || f.hasAttribute("data-hx-" + verbs[i])) return true;
+      if (el.hasAttribute("hx-" + verbs[i]) || el.hasAttribute("data-hx-" + verbs[i])) return true;
     }
     return false;
+  }
+  // htmxSubmit tells whether htmx sends this submit: the pressed button has its own
+  // verb, or the form has one and fires on submit (the default). A form whose verb
+  // fires only on another event, such as change, still submits natively.
+  function htmxSubmit(f, by) {
+    if (hasVerb(by)) return true;
+    if (!hasVerb(f)) return false;
+    var trig = (f.getAttribute && (f.getAttribute("hx-trigger") || f.getAttribute("data-hx-trigger"))) || "";
+    return trig === "" || /(^|[\s,])submit([\s,\[]|$)/.test(trig);
   }
   function stopSave() { if (blockedLine) blockedLine.removeAttribute("hidden"); }
   // preflight answers true when the submit can go.
@@ -499,7 +509,7 @@
       return;
     }
     var by = e.submitter || null;
-    if (!f || typeof f.requestSubmit !== "function" || !f.hasAttribute || htmxForm(f) || otherWindow(f, by)) return;
+    if (!f || typeof f.requestSubmit !== "function" || !f.hasAttribute || htmxSubmit(f, by) || otherWindow(f, by)) return;
     e.preventDefault();
     if (e.stopImmediatePropagation) e.stopImmediatePropagation();
     // A second press while the first is checked sends nothing more: the first goes or

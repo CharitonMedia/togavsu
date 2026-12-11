@@ -781,11 +781,30 @@ test("htmx forms and forms for another window skip the check", async () => {
   const p = load();
   await p.flush();
   const n = p.requests.length;
-  for (const attrs of [{ "hx-post": "/x" }, { "data-hx-put": "/x" }, { target: "_blank" }]) {
+  for (const attrs of [{ "hx-post": "/x" }, { "data-hx-put": "/x" }, { "hx-post": "/x", "hx-trigger": "submit, change" }, { target: "_blank" }]) {
     assert.ok(!p.doc.dispatch("submit", { target: form(p, attrs) }).defaultPrevented, JSON.stringify(attrs));
   }
+  // A plain form's button that htmx sends on its own.
+  const by = new Element(p.doc, "button");
+  by.setAttribute("hx-post", "/x/pause");
+  assert.ok(!p.doc.dispatch("submit", { target: form(p), submitter: by }).defaultPrevented, "a button htmx sends");
   await p.flush();
   assert.strictEqual(p.requests.length, n, "no extra notice reads");
+});
+
+test("a form whose htmx fires only on change still checks before a native submit", async () => {
+  const p = load();
+  await p.flush();
+  const n = p.requests.length;
+  // The timers page: the form saves its fields on change; its buttons submit natively.
+  const f = form(p, { method: "post", "hx-post": "/billing/timers/1/update", "hx-trigger": "change" });
+  const by = new Element(p.doc, "button");
+  by.form = f;
+  assert.ok(p.doc.dispatch("submit", { target: f, submitter: by }).defaultPrevented, "held for the check");
+  await p.flush();
+  const sent = p.requests.slice(n);
+  assert.strictEqual(sent[0].url, "/api/v1/restore-notice", "the notice was read first");
+  assert.ok(sent.slice(1).some((r) => isPost(r.init)), "then the save went");
 });
 
 test("module frames hear the notice without the reason and can ask before a save", async () => {
