@@ -18,8 +18,10 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -397,13 +399,21 @@ func unescapePointer(segment string) string {
 }
 
 // contractRevision is the SHA-256 of what a call to t depends on: its method, its
-// route, how it takes a body, and its inputSchema. A new summary alone keeps it.
+// route, how it takes a body, how each query value is sent, and its inputSchema. A
+// new summary alone keeps it. A query parameter's style and explode count with
+// OpenAPI's defaults filled in, so leaving one out and writing its default agree.
 func (t moduleTool) contractRevision() string {
 	t.Revision = ""
+	query := make(map[string]string, len(t.Query))
+	for _, p := range t.Query {
+		style, explode := p.serialization()
+		query[p.Name] = style + " explode=" + strconv.FormatBool(explode)
+	}
 	b, _ := json.Marshal(struct {
 		Method, Path, Body string
+		Query              map[string]string
 		Input              any
-	}{t.Method, t.Path, t.Body, t.listEntry()["inputSchema"]})
+	}{t.Method, t.Path, t.Body, query, t.listEntry()["inputSchema"]})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -909,19 +919,25 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		target += "?" + q.Encode()
 	}
 	// The operation was read from one container deployment; it is sent only to that
-	// one. An update that started since is refused here, and one that starts now
-	// waits until the module has this request.
-	release, held := a.ext.Modules.HoldDeploy(t.Module, deploys)
+	// one. An update that started since is refused here. One that starts before the
+	// module answers doesn't wait for it: it cuts this call off through callCtx before
+	// the container moves, so the call can't reach the new one.
+	callCtx, release, held := a.ext.Modules.HoldDeploy(noViewer(r.Context()), t.Module, deploys)
 	if !held {
 		rpcReply(w, req.ID, toolResult(http.StatusConflict, "application/json", []byte(moduleUpdatedAnswer)), nil)
 		return
 	}
 	defer release()
-	callCtx, proxyErr := modules.WithProxyError(noViewer(r.Context()))
-	// The gate opens once the module starts to answer. A transport may send a request
-	// again on a new connection until then, so an update can't swap the container
-	// between two tries.
-	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{GotFirstResponseByte: release})
+	callCtx, proxyErr := modules.WithProxyError(callCtx)
+	// The call stays bound until the module starts to answer. A transport may send a
+	// request again on a new connection until then, so it must not outlive the
+	// deployment it was read from. wrote tells a call that never reached the module
+	// from one the module may have acted on.
+	var wrote atomic.Bool
+	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{
+		WroteHeaders:         func() { wrote.Store(true) },
+		GotFirstResponseByte: release,
+	})
 	if wait, limited := a.moduleCallWait(callCtx); limited {
 		var cancel context.CancelFunc
 		callCtx, cancel = context.WithTimeout(callCtx, wait)
@@ -942,6 +958,19 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
 	a.serveModule(rec, call)
+	// The module was updated or turned off before it answered: the call was cut off.
+	if errors.Is(context.Cause(callCtx), modules.ErrRedeployed) && r.Context().Err() == nil {
+		if !wrote.Load() {
+			rpcReply(w, req.ID, toolResult(http.StatusConflict, "application/json", []byte(moduleChangedAnswer)), nil)
+			return
+		}
+		msg := `{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The module was updated or turned off before it answered, so this call may or may not have done its work. Check before you call it again."}`
+		if idemKey != "" {
+			msg = `{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The module was updated or turned off before it answered, so this call may or may not have done its work. This operation takes an idempotency key, so calling again with the same key should not do the work twice."}`
+		}
+		rpcReply(w, req.ID, toolResult(http.StatusBadGateway, "application/json", []byte(msg)), nil)
+		return
+	}
 	// The firm's call limit ran out: before the module answered, the proxy answers
 	// 502 itself; partway through, it aborts. Either way the work may be done or not.
 	if errors.Is(callCtx.Err(), context.DeadlineExceeded) && r.Context().Err() == nil {
@@ -980,6 +1009,10 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 
 // moduleUpdatedAnswer refuses a call made from a list read before a module update.
 const moduleUpdatedAnswer = `{"code":"module_updated","status":409,"message":"The module was updated after its tools were read, so this call wasn't sent. List the tools again and call again."}`
+
+// moduleChangedAnswer refuses a call that a module update or disable cut off before
+// any of it reached the module.
+const moduleChangedAnswer = `{"code":"module_updated","status":409,"message":"The module was updated or turned off before this call reached it, so this call wasn't sent. List the tools again and call again."}`
 
 // moduleResult is the module's answer as a tool result. It keeps the HTTP status.
 // A redirect is never reported as success: a screen that sends a write to its
@@ -1024,19 +1057,26 @@ func (t moduleTool) queryParam(name string) toolParam {
 	return toolParam{Name: name}
 }
 
+// serialization is how the module reads p's value, with OpenAPI's defaults for a
+// query parameter filled in: style "form", and explode on for form style only.
+func (p toolParam) serialization() (style string, explode bool) {
+	style = p.Style
+	if style == "" {
+		style = "form"
+	}
+	explode = style == "form"
+	if p.Explode != nil {
+		explode = *p.Explode
+	}
+	return style, explode
+}
+
 // addQuery puts one query argument on q the way the module's document says it reads
 // it (OpenAPI style and explode). Form style, the default, sends each item of an
 // array as its own key=value and each field of an object as field=value; with
 // explode off they go comma-separated in one value. deepObject sends name[field].
 func addQuery(q url.Values, p toolParam, v any) {
-	style := p.Style
-	if style == "" {
-		style = "form"
-	}
-	explode := style == "form"
-	if p.Explode != nil {
-		explode = *p.Explode
-	}
+	style, explode := p.serialization()
 	switch x := v.(type) {
 	case []any:
 		if explode {

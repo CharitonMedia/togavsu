@@ -897,3 +897,152 @@ func TestJoinModuleToolsKeepsUnderTheLimit(t *testing.T) {
 		t.Fatalf("joined: %+v", out)
 	}
 }
+
+// sideModuleManifest is a second module with no screens of its own, for tests that
+// change one module while another is busy.
+const sideModuleManifest = `id: side-module
+name: Side Module
+version: "1.0.0"
+author: Synthetic author
+container:
+  image: ghcr.io/example/side-module
+  digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+  port: 8080
+permissions:
+  - scope: matters:read
+`
+
+// An admin can update or turn off a module whose bot call never returns. Neither
+// waits for the call, which ends with an error, and another module's update goes
+// through while the call hangs.
+func TestModuleChangesDontWaitForAStuckCall(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	arrived := make(chan struct{}, 4)
+	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/openapi.json" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, moduleToolsSpec)
+			return
+		}
+		// The module takes the request and never answers.
+		_, _ = io.Copy(io.Discard, r.Body)
+		arrived <- struct{}{}
+		<-r.Context().Done()
+	}))
+	x.rt.Handle("side-module", http.NotFoundHandler())
+	x.installSample()
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(sideModuleManifest))); problem != "" {
+		t.Fatalf("install side-module: %s", problem)
+	}
+	x.approveOnTab("side-module")
+
+	stuck := func() <-chan resp {
+		t.Helper()
+		args := withRevision(x.app, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "stuck"}})
+		if args["tool_revision"] == nil {
+			t.Fatal("createNote isn't listed")
+		}
+		out := make(chan resp, 1)
+		go func() { out <- mcpCall(x.staff, "matter-clock__createNote", args) }()
+		select {
+		case <-arrived:
+		case <-time.After(time.Minute):
+			t.Fatal("the call never reached the module")
+		}
+		return out
+	}
+	// Each change runs on its own, so one that waits on the stuck call shows up as a
+	// change that never ends.
+	change := func(action, module string, pkg []byte) <-chan string {
+		done := make(chan string, 1)
+		go func() {
+			_, problem := x.tabForm(x.admin, action, url.Values{"module_id": {module}}, pkg)
+			done <- problem
+		}()
+		return done
+	}
+	finish := func(what string, done <-chan string) {
+		t.Helper()
+		select {
+		case problem := <-done:
+			if problem != "" {
+				t.Fatalf("%s: %s", what, problem)
+			}
+		case <-time.After(time.Minute):
+			t.Fatalf("%s waited for a module call that never returns", what)
+		}
+	}
+	cutOff := func(what string, call <-chan resp) {
+		t.Helper()
+		select {
+		case r := <-call:
+			if isErr, out := moduleToolOut(t, r); !isErr || out["code"] != "module_answer_cut_off" || out["outcome"] != "unknown" {
+				t.Fatalf("%s: the stuck call answered %v %v", what, isErr, out)
+			}
+		case <-time.After(time.Minute):
+			t.Fatalf("%s left the stuck call running", what)
+		}
+	}
+	bump := func(manifest string) func(map[string][]byte) {
+		return func(f map[string][]byte) {
+			f[modules.ManifestFile] = bytes.Replace(f[modules.ManifestFile], []byte(`version: "1.0.0"`), []byte(`version: "1.0.1"`), 1)
+			if manifest != "" {
+				onlyManifest(strings.Replace(manifest, `version: "1.0.0"`, `version: "1.0.1"`, 1))(f)
+			}
+		}
+	}
+
+	// Another module's update doesn't wait behind the stuck call, and leaves it be.
+	call := stuck()
+	finish("another module's update", change("update", "side-module", x.build(bump(sideModuleManifest))))
+	select {
+	case r := <-call:
+		t.Fatalf("another module's update ended this module's call: %s", r.body)
+	default:
+	}
+	// The stuck module's own update, with another module's update beside it.
+	mine := change("update", "matter-clock", x.build(bump("")))
+	other := change("update", "side-module", x.build(func(f map[string][]byte) {
+		onlyManifest(strings.Replace(sideModuleManifest, `version: "1.0.0"`, `version: "1.0.2"`, 1))(f)
+	}))
+	finish("the stuck module's update", mine)
+	finish("another module's update beside it", other)
+	cutOff("the update", call)
+
+	// Turning the module off doesn't wait either.
+	call = stuck()
+	finish("disable", change("disable", "matter-clock", nil))
+	cutOff("disable", call)
+	if r := x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}); strings.Contains(r.body, "matter-clock__") {
+		t.Fatal("a disabled module's tools are still listed")
+	}
+}
+
+// A query parameter's style and explode are part of a tool's revision, with
+// OpenAPI's defaults filled in: leaving one out and writing its default agree.
+func TestModuleToolRevisionFollowsQueryStyle(t *testing.T) {
+	revision := func(param string) string {
+		t.Helper()
+		doc := `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{"/notes":{"get":{"operationId":"listNotes",
+		  "parameters":[{"name":"ids","in":"query",` + param + `"schema":{"type":"array","items":{"type":"string"}}}]}}}}`
+		tools, ok := parseModuleTools("m", "M", []byte(doc))
+		if !ok || len(tools) != 1 || tools[0].Revision == "" {
+			t.Fatalf("tools: %+v %v", tools, ok)
+		}
+		return tools[0].Revision
+	}
+	plain := revision("")
+	if revision(`"style":"form","explode":true,`) != plain {
+		t.Fatal("writing out the default style and explode changed the revision")
+	}
+	if revision(`"explode":false,`) == plain {
+		t.Fatal("turning explode off kept the revision")
+	}
+	if revision(`"style":"pipeDelimited",`) == plain {
+		t.Fatal("a new style kept the revision")
+	}
+	if revision(`"style":"pipeDelimited","explode":false,`) != revision(`"style":"pipeDelimited",`) {
+		t.Fatal("pipeDelimited's default explode counted apart from leaving it out")
+	}
+}

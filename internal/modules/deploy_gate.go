@@ -1,16 +1,24 @@
 package modules
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrRedeployed is why a held call's context ends when the module is updated,
+// enabled again or turned off before the module started to answer the call.
+var ErrRedeployed = errors.New("modules: the module's deployment changed before it answered the call")
 
 // deployGate keeps a bot's module call on the deployment its operation was read
-// from. A call holds the gate from just before it is sent until the module has the
-// request. A redeploy or stop closes the gate to new calls, waits for the held ones
-// to be sent, and only then swaps the container. A request already sent to the old
-// container stays there; one that would reach the new container is never sent.
+// from. A call holds the gate from just before it is sent until the module starts to
+// answer. A redeploy or stop closes the gate to new calls and cuts off the held ones
+// through their contexts before it swaps or stops the container; it never waits for
+// them, so a module that stops answering can't hold up its own update or disable, or
+// any other module's. A request already sent to the old container stays there; one
+// that would reach the new container is never sent.
 type deployGate struct {
-	changing []struct{}             // one entry per deployment under way
-	held     map[*heldCall]struct{} // calls bound to the current deployment, not yet sent
-	idle     chan struct{}          // closed when held empties while a deployment waits
+	changing []struct{}                            // one entry per deployment under way
+	held     map[*heldCall]context.CancelCauseFunc // calls bound to the current deployment, not yet answering
 }
 
 func (s *Service) gate(id string) *deployGate {
@@ -19,7 +27,7 @@ func (s *Service) gate(id string) *deployGate {
 	}
 	g := s.gates[id]
 	if g == nil {
-		g = &deployGate{held: map[*heldCall]struct{}{}}
+		g = &deployGate{held: map[*heldCall]context.CancelCauseFunc{}}
 		s.gates[id] = g
 	}
 	return g
@@ -27,49 +35,36 @@ func (s *Service) gate(id string) *deployGate {
 
 // HoldDeploy binds a call to the deployment counted as deploys (see Deploys). It
 // reports false when that deployment is gone or one is under way, so the call must
-// not be sent. Otherwise the module is not redeployed or stopped until release runs.
-// Call release once the request is sent; later calls do nothing.
-func (s *Service) HoldDeploy(id string, deploys uint64) (release func(), ok bool) {
+// not be sent. Otherwise the call goes out on the returned context, which a
+// deployment change that starts before release runs ends with ErrRedeployed as its
+// cause. Call release once the module starts to answer; later calls do nothing.
+func (s *Service) HoldDeploy(ctx context.Context, id string, deploys uint64) (call context.Context, release func(), ok bool) {
 	s.gateMu.Lock()
 	defer s.gateMu.Unlock()
 	g := s.gate(id)
 	if len(g.changing) > 0 || s.Deploys(id) != deploys {
-		return func() {}, false
+		return ctx, func() {}, false
 	}
-	call := &heldCall{}
-	g.held[call] = struct{}{}
-	return func() {
+	call, cancel := context.WithCancelCause(ctx)
+	h := &heldCall{}
+	g.held[h] = cancel
+	return call, func() {
 		s.gateMu.Lock()
 		defer s.gateMu.Unlock()
-		if _, ok := g.held[call]; !ok {
-			return
-		}
-		delete(g.held, call)
-		if len(g.held) == 0 && g.idle != nil {
-			close(g.idle)
-			g.idle = nil
-		}
+		delete(g.held, h)
 	}, true
 }
 
-// beginDeploy closes the gate to new calls and waits for held calls to be sent.
-func (s *Service) beginDeploy(ctx context.Context, id string) {
+// beginDeploy closes the gate to new calls and cuts off the held ones. It doesn't
+// wait for them: their requests end with their contexts, before the container moves.
+func (s *Service) beginDeploy(id string) {
 	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
 	g := s.gate(id)
 	g.changing = append(g.changing, struct{}{})
-	var wait chan struct{}
-	if len(g.held) > 0 {
-		if g.idle == nil {
-			g.idle = make(chan struct{})
-		}
-		wait = g.idle
-	}
-	s.gateMu.Unlock()
-	if wait != nil {
-		select {
-		case <-wait:
-		case <-ctx.Done():
-		}
+	for h, cancel := range g.held {
+		cancel(ErrRedeployed)
+		delete(g.held, h)
 	}
 }
 

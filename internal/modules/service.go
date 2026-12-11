@@ -94,7 +94,7 @@ type Service struct {
 	cache   map[string]*Installed
 	// deploys counts each module's container deployments in this process; see Deploys.
 	deploys map[string]uint64
-	// gates hold a redeploy until bot calls already bound to a deployment are sent.
+	// gates bind bot calls to a deployment; a redeploy cuts off the ones not yet answered.
 	gateMu sync.Mutex
 	gates  map[string]*deployGate
 	aiOnce sync.Once
@@ -1082,7 +1082,7 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 		}
 	}
 	if s.d.Runtime != nil {
-		s.beginDeploy(ctx, r.ID)
+		s.beginDeploy(r.ID)
 		dep, err := s.deployment(ctx, r, m)
 		if err == nil {
 			err = s.d.Runtime.Deploy(ctx, dep)
@@ -1121,7 +1121,7 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 // bringDown removes the module from the screens and stops its container.
 func (s *Service) bringDown(ctx context.Context, module string, remove bool) []string {
 	s.forget(module)
-	s.beginDeploy(ctx, module)
+	s.beginDeploy(module)
 	defer s.endDeploy(module) // runs after deployed, so a held call sees the new count
 	defer s.deployed(module)
 	var errs []string
