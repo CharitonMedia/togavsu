@@ -1180,6 +1180,9 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string)
 		return 0, nil, err
 	}
 	b.sched.settle(r.Context())
+	if err := b.sched.supervisorBusy(r.Context()); err != nil {
+		return 0, nil, err
+	}
 	now := b.now()
 	owned, _ := r.Context().Value(formUploadKey{}).(bool)
 	pend := &pendingRestore{src: req.src, formOwned: owned && req.src.upload != "", by: p, createdAt: now,

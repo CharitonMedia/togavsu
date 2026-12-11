@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -36,6 +37,49 @@ type restoreKeys struct {
 	file   string // where the answers outlast a restart
 	loaded bool
 	seen   map[string]*restoreKeyed
+	run    chan struct{} // one keyed request at a time in this process
+}
+
+// runSlot is the one place a keyed request runs in this process.
+func (k *restoreKeys) runSlot() chan struct{} {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.run == nil {
+		k.run = make(chan struct{}, 1)
+	}
+	return k.run
+}
+
+// lockFile holds the keys file for one keyed request across every core process that
+// shares the uploads folder, as an old and a new core do during an update. The
+// holder reads the file fresh and writes it back before letting go, so neither
+// process writes over a key the other kept, and a key still pending under the lock's
+// holder is never taken for an orphan. The lock goes when its process does.
+func (k *restoreKeys) lockFile(ctx context.Context) (func(), error) {
+	if k.file == "" {
+		return func() {}, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(k.file), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(k.file+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	got := make(chan error, 1)
+	go func() { got <- syscall.Flock(int(f.Fd()), syscall.LOCK_EX) }()
+	select {
+	case err := <-got:
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		return func() { f.Close() }, nil
+	case <-ctx.Done():
+		// Closing the file lets the lock go once the wait ends.
+		go func() { <-got; f.Close() }()
+		return nil, ctx.Err()
+	}
 }
 
 // restoreKeysFile is the answers' file in the uploads folder. It is no upload token,
@@ -197,6 +241,24 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 	mac.Write(body)
 	hash := hex.EncodeToString(mac.Sum(nil))
 	id := idempotencyActor(p) + "\x00" + op + "\x00" + key
+	// One keyed request at a time, here and in any other core on the same folder; each
+	// reads the file fresh, so the keys are the ones every process kept.
+	run := k.runSlot()
+	select {
+	case run <- struct{}{}:
+	case <-ctx.Done():
+		return 0, nil, ctx.Err()
+	}
+	defer func() { <-run }()
+	unlock, err := k.lockFile(ctx)
+	if err != nil {
+		log.Printf("backups: keyed restore refused: the Idempotency-Key answers could not be locked: %v", err)
+		return 0, nil, err
+	}
+	defer unlock()
+	k.mu.Lock()
+	k.loaded, k.seen = false, nil
+	k.mu.Unlock()
 	// finish records fn's outcome for e and gives it to every waiter. Callers hold mu.
 	finish := func(e *restoreKeyed, status int, out any, err error) error {
 		var un errUnsettled

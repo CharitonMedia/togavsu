@@ -579,8 +579,9 @@ func fixedSite(path, fn string) bool {
 		return false
 	case strings.HasSuffix(slash, "internal/core/restoreidem.go"):
 		// Private modes for the file that keeps the restore Idempotency-Key answers and
-		// its folder. How long an answer is kept is api.idempotency_retention_hours.
-		return fn == "save"
+		// its folder and lock, and one keyed request at a time. How long an answer is
+		// kept is api.idempotency_retention_hours.
+		return fn == "save" || fn == "lockFile" || fn == "runSlot"
 	case strings.HasSuffix(slash, "internal/core/updates.go"):
 		// The RFC 9562 UUIDv7 layout: a 48-bit millisecond time, the version and variant
 		// bits, and the 8-4-4-4-12 hex grouping.

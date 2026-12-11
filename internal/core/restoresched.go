@@ -175,6 +175,25 @@ func (s *restoreSched) busy() error {
 	return nil
 }
 
+// activeRestore tells whether a supervisor record is a restore still under way.
+func activeRestore(rec *supRestore) bool {
+	return rec != nil && (rec.Status == "accepted" || rec.Status == "running")
+}
+
+// supervisorBusy is the 409 a new restore gets while the supervisor is still running
+// one this core doesn't track, as after the core restarted mid-restore. It reads the
+// supervisor fresh. A failed read lets the request on: the supervisor refuses a
+// second restore itself.
+func (s *restoreSched) supervisorBusy(ctx context.Context) error {
+	s.cacheMu.Lock()
+	s.cacheAt = time.Time{}
+	s.cacheMu.Unlock()
+	if activeRestore(s.newest(ctx)) {
+		return domain.Conflict("A restore is running now. Set another once it finishes.")
+	}
+	return nil
+}
+
 // settle clears a running restore the supervisor says has finished, so busy holds
 // the slot for exactly as long as the restore runs.
 func (s *restoreSched) settle(ctx context.Context) {
@@ -596,6 +615,14 @@ func (s *restoreSched) notice(ctx context.Context) map[string]any {
 		return out
 	}
 	rec := s.newest(ctx)
+	if activeRestore(rec) {
+		// A restore the supervisor runs that this core doesn't track, as after the core
+		// restarted mid-restore: users see it running.
+		out["state"] = "running"
+		out["backup_made_at"] = backupMadeAt(rec.BackupID)
+		out["restore_id"] = rec.ID
+		return out
+	}
 	if rec == nil || (rec.Status != "completed" && rec.Status != "failed") || rec.Finished.IsZero() || now.Sub(rec.Finished) >= finishedFor() {
 		return out
 	}

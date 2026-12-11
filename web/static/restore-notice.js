@@ -420,7 +420,10 @@
     req.then(function (r) {
       // Only Togavsu being down keeps the page. A handler's own 502, like a payment
       // whose outcome is unknown, is its answer and shows as a native submit would.
-      if (maintenance(r)) return notSaved(r);
+      // The core's own restore hold refused the save before handling it, so nothing
+      // saved. Caddy's maintenance answer can also come when the core dropped the
+      // connection after saving, so that one may have saved.
+      if (maintenance(r)) return r.headers.get("Togavsu-Unavailable") === "held" ? notSaved(r) : lostAnswer();
       if (r.status === 401) { showSignIn(); return null; }
       // Togavsu has the save. Show its answer as the native submit would have. A
       // redirect comes back as an address (core savenav.go), since a fetch can't

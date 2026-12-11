@@ -646,6 +646,20 @@ test("a save Togavsu's maintenance page answers keeps the page and what was type
   assert.deepStrictEqual(p.assigned, []);
   assert.ok(p.overlay(), "the box is up");
   assert.ok(p.doc.documentElement.hasAttribute("data-restore-hold"));
+  assert.ok(/may have saved/.test(p.overlay().textContent), "Caddy's answer may follow a save the core made");
+});
+
+test("a save the core's restore hold refuses says it didn't save", async () => {
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 503, body: "html", headers: { "content-type": "text/html", "togavsu-unavailable": "held" }, text: "<h1>Togavsu is finishing a restore</h1>" }
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post" });
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.deepStrictEqual(p.doc.written, [], "the hold's page did not replace this one");
+  assert.ok(p.overlay(), "the box is up");
+  assert.ok(!/may have saved/.test(p.overlay().textContent), "the hold refused it, so it didn't save");
 });
 
 test("a payment whose outcome is unknown shows its own 502 page", async () => {

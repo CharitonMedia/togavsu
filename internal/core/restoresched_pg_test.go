@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1323,5 +1324,78 @@ func TestClientsSeeTheCountdownWithoutTheReason(t *testing.T) {
 	}
 	if n := f.notice(t, f.staff); n["reason"] != "Smith matter import went wrong" {
 		t.Fatalf("staff notice: %v", n)
+	}
+}
+
+// Two cores on the same uploads folder, as an old and a new one during an update,
+// share the Idempotency-Key answers: a retry the new core takes while the old one's
+// first request runs waits for it and gets its answer, and starts nothing again.
+func TestRestoreKeysHoldAcrossCores(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	oldCore := &restoreKeys{file: b.keys.file}
+	newCore := &restoreKeys{file: b.keys.file}
+	p := domain.Principal{UserID: domain.ID(f.me)}
+	body := []byte(`{"backup_id":"x"}`)
+	ran := make(chan struct{})
+	release := make(chan struct{})
+	firstDone := make(chan int, 1)
+	go func() {
+		status, _, err := oldCore.do(context.Background(), b, p, "createRestore", "k-handoff", body, func(string) (int, any, error) {
+			close(ran)
+			<-release
+			return http.StatusAccepted, map[string]any{"id": "restore-1"}, nil
+		}, func(string) (int, any, bool, error) { return 0, nil, false, nil })
+		if err != nil {
+			t.Errorf("first request: %v", err)
+		}
+		firstDone <- status
+	}()
+	<-ran
+	second := make(chan int, 1)
+	var again atomic.Int32
+	go func() {
+		status, _, err := newCore.do(context.Background(), b, p, "createRestore", "k-handoff", body, func(string) (int, any, error) {
+			again.Add(1)
+			return http.StatusAccepted, map[string]any{"id": "restore-2"}, nil
+		}, func(string) (int, any, bool, error) {
+			again.Add(1)
+			return 0, nil, false, nil
+		})
+		if err != nil {
+			t.Errorf("retry: %v", err)
+		}
+		second <- status
+	}()
+	select {
+	case <-second:
+		t.Fatal("the retry answered while the first request still ran")
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	if got := <-firstDone; got != http.StatusAccepted {
+		t.Fatalf("first request answered %d", got)
+	}
+	if got := <-second; got != http.StatusAccepted || again.Load() != 0 {
+		t.Fatalf("retry answered %d, ran again %d times", got, again.Load())
+	}
+}
+
+// A core that restarted while the supervisor still runs a restore knows nothing of
+// it in memory: a new countdown gets 409 and every user sees the restore running.
+func TestRestoreRunningBeforeARestartHoldsTheSlot(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{{"id": "restore-20261112T090200Z-00000000000000cc", "backup_id": heldBackup, "status": "running",
+		"started": "2026-11-12T09:02:00Z"}}
+	f.sup.mu.Unlock()
+	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}); r.code != http.StatusConflict {
+		t.Fatalf("a countdown set while the supervisor runs a restore: %d %s", r.code, r.body)
+	}
+	if n := f.notice(t, f.staff); n["state"] != "running" || n["restore_id"] != "restore-20261112T090200Z-00000000000000cc" {
+		t.Fatalf("a restore running before the restart shows %v", n)
+	}
+	if got := f.sup.asked(); len(got) != 0 {
+		t.Fatalf("restores started: %v", got)
 	}
 }
