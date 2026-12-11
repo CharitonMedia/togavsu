@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -34,6 +35,8 @@ type moduleTool struct {
 	Summary    string
 	PathParams []string
 	Body       string // "json", "form" or "" for none
+	// BodyRequired is true when the module's document marks the request body required.
+	BodyRequired bool
 	// Query lists the query parameters the module documents, with their schemas.
 	Query []toolParam
 	// BodySchema is the request body's JSON schema; nil when the module gave none.
@@ -347,7 +350,8 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				Security    *[]map[string][]string `json:"security"`
 				Parameters  []openapiParam         `json:"parameters"`
 				RequestBody *struct {
-					Content map[string]struct {
+					Required bool `json:"required"`
+					Content  map[string]struct {
 						Schema map[string]any `json:"schema"`
 					} `json:"content"`
 				} `json:"requestBody"`
@@ -368,6 +372,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 			}
 			defs := map[string]any{}
 			if op.RequestBody != nil {
+				t.BodyRequired = op.RequestBody.Required
 				if c, has := op.RequestBody.Content["application/json"]; has {
 					t.Body, t.BodySchema = "json", doc.Components.toolSchema(c.Schema, defs)
 				} else if c, has := op.RequestBody.Content["application/x-www-form-urlencoded"]; has {
@@ -498,6 +503,9 @@ func (a *App) listModuleTools(ctx context.Context) []map[string]any {
 				body = map[string]any{"type": "object"}
 			}
 			properties["body"] = body
+			if t.BodyRequired {
+				required = append(required, "body")
+			}
 		}
 		if t.Idempotent {
 			properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars,
@@ -600,7 +608,12 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	var body []byte
 	ctype := ""
-	if t.Body != "" && len(args.Body) > 0 && string(args.Body) != "null" {
+	hasBody := len(args.Body) > 0 && string(args.Body) != "null"
+	if t.BodyRequired && !hasBody {
+		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing body"})
+		return
+	}
+	if t.Body != "" && hasBody {
 		switch t.Body {
 		case "json":
 			body, ctype = args.Body, "application/json"
@@ -660,7 +673,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
-	callCtx := r.Context()
+	callCtx, proxyErr := modules.WithProxyError(r.Context())
 	if wait, limited := a.moduleCallWait(callCtx); limited {
 		var cancel context.CancelFunc
 		callCtx, cancel = context.WithTimeout(callCtx, wait)
@@ -688,6 +701,12 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 			[]byte(`{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The module didn't answer within the firm's bot call wait (modules.tool_call_seconds), so this call may or may not have done its work. Check before you call it again."}`)), nil)
 		return
 	}
+	// The connection dropped after the module may have taken the request: the work
+	// may be done even though no answer came. A module that refused the connection
+	// never got it, and keeps the proxy's plain "not answering" reply.
+	if proxyErr.Err != nil && !requestNeverSent(proxyErr.Err) {
+		rec.aborted = true
+	}
 	if rec.aborted {
 		msg := `{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The module stopped partway through its answer, so this call may or may not have done its work. Check before you call it again."}`
 		if idemKey != "" { // only set where the module's document takes a key
@@ -702,6 +721,13 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		return
 	}
 	rpcReply(w, req.ID, toolResult(rec.Code, rec.Header().Get("Content-Type"), rec.Body.Bytes()), nil)
+}
+
+// requestNeverSent reports whether a proxy failure happened before the module could
+// have read the request: the connection to it was never made.
+func requestNeverSent(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 // queryParam is the tool's documented query parameter called name, or a plain one.

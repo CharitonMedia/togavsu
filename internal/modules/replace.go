@@ -356,13 +356,29 @@ func (s *Service) proxy(module, strip, token string) http.Handler {
 				}
 				return nil
 			},
-			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			ErrorHandler: func(w http.ResponseWriter, in *http.Request, err error) {
+				if pe, ok := in.Context().Value(proxyErrorKey{}).(*ProxyError); ok {
+					pe.Err = err
+				}
 				log.Printf("modules: proxy to %s: %v", module, err)
 				http.Error(w, "module "+module+" is not answering", http.StatusBadGateway)
 			},
 		}
 		rp.ServeHTTP(w, r)
 	})
+}
+
+type proxyErrorKey struct{}
+
+// ProxyError is why the module proxy got no answer from the module, for a caller in
+// the core that has to tell a module that never got the request from one that may
+// have done the work before its connection dropped.
+type ProxyError struct{ Err error }
+
+// WithProxyError returns a context whose module proxy records its failure in pe.
+func WithProxyError(ctx context.Context) (context.Context, *ProxyError) {
+	pe := &ProxyError{}
+	return context.WithValue(ctx, proxyErrorKey{}, pe), pe
 }
 
 // FrameSessionCSRFHeader supplies authenticated /m/ GETs with the current

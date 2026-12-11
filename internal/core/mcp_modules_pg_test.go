@@ -44,7 +44,7 @@ const moduleToolsSpec = `{
           {"name": "filter", "in": "query", "style": "deepObject", "schema": {"type": "object"}}]},
       "post": {"operationId": "createNote", "summary": "Add a note",
         "parameters": [{"name": "Idempotency-Key", "in": "header", "schema": {"type": "string"}}],
-        "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Note"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Note"}}}}}},
     "/api/notes/{id}/pin": {"post": {"operationId": "pinNote", "summary": "Pin a note",
       "parameters": [{"name": "id", "in": "path", "required": true}],
       "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object"}}}}}},
@@ -67,7 +67,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var calls []seen
-	var stall, stallBody, stallCall, stallCallBody atomic.Bool
+	var stall, stallBody, stallCall, stallCallBody, dropCall atomic.Bool
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +91,15 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, moduleToolsSpec)
+			return
+		}
+		if dropCall.Load() {
+			// The module took the request, maybe did the work, and hung up before
+			// any answer.
+			_, _ = io.Copy(io.Discard, r.Body)
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				conn.Close()
+			}
 			return
 		}
 		if stallCall.Load() || stallCallBody.Load() {
@@ -224,6 +233,12 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if props("matter-clock__createNote")["idempotency_key"] == nil || props("matter-clock__listNotes")["idempotency_key"] != nil {
 		t.Fatal("idempotency_key should be offered only where the operation takes one")
 	}
+	if req, _ := json.Marshal(schemas["matter-clock__createNote"]["required"]); string(req) != `["body"]` {
+		t.Fatalf("createNote required arguments: %s", req)
+	}
+	if r := mcpCall(x.staff, "matter-clock__createNote", nil); !strings.Contains(r.body, "missing body") {
+		t.Fatalf("createNote without its required body: %s", r.body)
+	}
 	if req, _ := json.Marshal(schemas["matter-clock__pinNote"]["required"]); string(req) != `["path"]` {
 		t.Fatalf("pinNote required arguments: %s", req)
 	}
@@ -309,6 +324,14 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		if took := time.Since(start); took > 10*time.Second {
 			t.Fatalf("a call past a one-second limit took %v", took)
 		}
+	}
+	// A module that hangs up after taking the request, before any answer, may have
+	// done the work too.
+	dropCall.Store(true)
+	isErr, out = moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "dropped"}}))
+	dropCall.Store(false)
+	if !isErr || out["code"] != "module_answer_cut_off" || out["outcome"] != "unknown" {
+		t.Fatalf("a module that hangs up before answering: %v %v", isErr, out)
 	}
 	if _, err := x.app.Settings.Set(ctx, "modules.tool_call_limit", "false", x.adminP()); err != nil {
 		t.Fatal(err)
