@@ -36,8 +36,13 @@ type publicRate struct {
 
 type publicHit struct {
 	at     time.Time
-	draft  string
+	draft  publicDraft
 	phases uint8
+}
+
+type publicDraft struct {
+	endpoint string
+	id       string
 }
 
 const (
@@ -48,7 +53,10 @@ const (
 
 var publicDraftID = regexp.MustCompile(`^[0-9A-Za-z._-]{1,128}$`)
 
-func publicDraftPhase(r *http.Request) (string, uint8) {
+func publicDraftPhase(r *http.Request, path string) (publicDraft, uint8) {
+	if !strings.HasSuffix(path, "/autosave") {
+		return publicDraft{}, 0
+	}
 	method := r.Method
 	for _, phase := range []struct {
 		name  string
@@ -64,10 +72,10 @@ func publicDraftPhase(r *http.Request) (string, uint8) {
 		}
 		id := r.Header.Get(phase.name)
 		if publicDraftID.MatchString(id) {
-			return id, phase.phase
+			return publicDraft{endpoint: r.URL.RequestURI(), id: id}, phase.phase
 		}
 	}
-	return "", 0
+	return publicDraft{}, 0
 }
 
 func (s *Service) publicHits() *publicRate {
@@ -77,7 +85,7 @@ func (s *Service) publicHits() *publicRate {
 	return s.public
 }
 
-func (s *Service) admitPublic(ctx context.Context, key, draft string, phase uint8) (time.Duration, error) {
+func (s *Service) admitPublic(ctx context.Context, key string, draft publicDraft, phase uint8) (time.Duration, error) {
 	// The settings registry supplies the current limit. Keep the existing hits
 	// when an admin changes it so the new limit applies to the same window.
 	limit, err := s.intSetting(ctx, publicPageRateKey)
@@ -87,7 +95,7 @@ func (s *Service) admitPublic(ctx context.Context, key, draft string, phase uint
 	return s.publicHits().allow(key, draft, phase, limit, s.now()), nil
 }
 
-func (r *publicRate) allow(key, draft string, phase uint8, limit int, now time.Time) time.Duration {
+func (r *publicRate) allow(key string, draft publicDraft, phase uint8, limit int, now time.Time) time.Duration {
 	const window = time.Minute
 	if limit <= 0 {
 		limit = domain.PublicPageRatePerMin
@@ -98,7 +106,7 @@ func (r *publicRate) allow(key, draft string, phase uint8, limit int, now time.T
 		return now.Sub(hit.at) >= window
 	})
 	r.hits[key] = hits
-	if draft != "" {
+	if draft.id != "" {
 		// Each stage can use the latest admission for this draft once. An
 		// additional request for the same stage needs another slot.
 		for i, hit := range slices.Backward(hits) {
@@ -225,15 +233,31 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 	}
 	installed, err := h.Svc.hasInstalledID(r.Context(), moduleID)
 	if err != nil {
-		fail(err)
+		fail(proxyModuleLookupError(err))
 		return
 	}
+	rel := strings.TrimPrefix(r.URL.Path, "/p/"+moduleID)
+	if rel == "" {
+		rel = "/"
+	}
 	// Unknown IDs share one bucket across all addresses, including draft requests.
-	var key, draft string
+	var key string
+	var draft publicDraft
 	var phase uint8
+	var in *Installed
 	if installed {
 		key = clientIP(r) + "/" + moduleID
-		draft, phase = publicDraftPhase(r)
+		draft, phase = publicDraftPhase(r, rel)
+		if phase != 0 {
+			in, err = h.Svc.Installed(r.Context(), moduleID)
+			if err != nil {
+				fail(proxyModuleLookupError(err))
+				return
+			}
+			if !in.Enabled || !in.Approved["public_pages:serve"] || !in.Manifest.PublicPagePath(rel) {
+				draft, phase = publicDraft{}, 0
+			}
+		}
 	}
 	wait, err := h.Svc.admitPublic(r.Context(), key, draft, phase)
 	if err != nil {
@@ -252,22 +276,20 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		fail(domain.NotFound("module"))
 		return
 	}
-	in, err := h.Svc.Installed(r.Context(), moduleID)
-	if err != nil || !in.Enabled || h.Svc.d.Runtime == nil {
+	if in == nil {
+		in, err = h.Svc.Installed(r.Context(), moduleID)
+		if err != nil {
+			fail(proxyModuleLookupError(err))
+			return
+		}
+	}
+	if !in.Enabled || h.Svc.d.Runtime == nil {
 		fail(domain.NotFound("module"))
 		return
 	}
 	if !in.Approved["public_pages:serve"] {
 		fail(&domain.APIError{Code: "scope_denied", Message: "module lacks the public_pages:serve scope"})
 		return
-	}
-	prefix := "/p/" + moduleID
-	rel := strings.TrimPrefix(r.URL.Path, prefix)
-	if rel == "" {
-		rel = "/"
-	}
-	if !strings.HasPrefix(rel, "/") {
-		rel = "/" + rel
 	}
 	if !in.Manifest.PublicPagePath(rel) {
 		fail(domain.NotFound("page"))

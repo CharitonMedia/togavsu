@@ -1816,6 +1816,8 @@ func (s *Service) forget(id string) {
 	s.cacheMu.Unlock()
 }
 
+var errInstalledManifest = errors.New("load installed module manifest")
+
 // Installed returns an installed module's manifest and approvals. It reads through a
 // small cache that lifecycle changes clear, so screens and the API follow installs,
 // updates and removals without a restart.
@@ -1835,7 +1837,7 @@ func (s *Service) Installed(ctx context.Context, id string) (*Installed, error) 
 	}
 	pkg, err := s.loadPackage(ctx, r.PackageID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errInstalledManifest, err)
 	}
 	scopes, err := s.approvedScopes(ctx, id)
 	if err != nil {

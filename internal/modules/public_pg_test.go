@@ -96,6 +96,7 @@ func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 	const rate = "modules.public_page_rate_per_minute"
 	const revisionHeader = "X-Togavsu-Autosave-Revision"
 	var revision string
+	clientAddr := "192.0.2.1:1234"
 	setRate := func(value string) {
 		t.Helper()
 		if _, err := e.app.Settings.Set(e.ctx, rate, value, e.admin); err != nil {
@@ -105,6 +106,7 @@ func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 	request := func(method, path, header, value, token string, want int) http.Header {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader("name=Avery"))
+		req.RemoteAddr = clientAddr
 		req.Header.Set("Origin", "null")
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		if header != "" {
@@ -125,8 +127,8 @@ func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 		}
 		return res.Header()
 	}
-	const installed = "/p/matter-clock/save"
-	const frame = "/m/matter-clock/save"
+	const installed = "/p/matter-clock/api/responses/example/autosave"
+	const frame = "/m/matter-clock/api/responses/example/autosave"
 	const unknown = "/p/missing/save"
 	const prepare = "X-Togavsu-Autosave-Prepare"
 	const draft = "X-Togavsu-Autosave-Draft"
@@ -138,13 +140,14 @@ func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 	request(http.MethodGet, "/p/another-missing/save", "", "", "", http.StatusTooManyRequests)
 
 	var writes atomic.Int32
-	e.rt.Handle("matter-clock", forms.AutosaveHandler(func(*http.Request, forms.AutosavePatch) (forms.Answers, error) {
+	handler := forms.AutosaveHandler(func(*http.Request, forms.AutosavePatch) (forms.Answers, error) {
 		writes.Add(1)
 		return nil, nil
-	}, func(*http.Request) (string, error) { return "response", nil }))
+	}, func(r *http.Request) (string, error) { return r.URL.RequestURI(), nil })
+	e.rt.Handle("matter-clock", handler)
 	res := e.do("POST", "/api/v1/modules", e.build(func(f map[string][]byte) {
 		replace(f, modules.ManifestFile, "permissions:\n", "permissions:\n  - scope: public_pages:serve\n    reason: Public forms.\n")
-		replace(f, modules.ManifestFile, "tabs:\n", "public_pages:\n  - path: /save\ntabs:\n")
+		replace(f, modules.ManifestFile, "tabs:\n", "public_pages:\n  - path: /api/responses\n  - path: /other\ntabs:\n")
 	}), e.as("admin")...)
 	if res.code != http.StatusAccepted {
 		t.Fatalf("install: %d %s", res.code, res.body)
@@ -174,6 +177,23 @@ func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 	}
 	request(http.MethodGet, installed, prepare, "second", token, http.StatusTooManyRequests)
 	request(http.MethodGet, installed, check, "first", token, http.StatusTooManyRequests)
+	for i, tc := range []struct {
+		preparePath, checkPath string
+		prepareStatus          int
+	}{
+		{installed, "/p/matter-clock/api/responses/second/autosave", http.StatusNoContent},
+		{installed, installed + "?response=second", http.StatusNoContent},
+		{"/p/matter-clock/other", "/p/matter-clock/other", http.StatusNoContent},
+		{"/p/matter-clock/hidden/autosave", "/p/matter-clock/hidden/autosave", http.StatusNotFound},
+	} {
+		clientAddr = fmt.Sprintf("192.0.2.%d:1234", i+2)
+		request(http.MethodGet, tc.preparePath, prepare, "first", token, tc.prepareStatus)
+		h := request(http.MethodGet, tc.checkPath, check, "first", token, http.StatusTooManyRequests)
+		if h.Get("Retry-After") == "" {
+			t.Fatal("a request that needs another slot must get a retry time")
+		}
+	}
+	clientAddr = "192.0.2.1:1234"
 	setRate("2")
 	request(http.MethodGet, installed, prepare, "second", token, http.StatusNoContent)
 	if got := writes.Load(); got != 1 {
@@ -184,4 +204,57 @@ func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 	}
 	request(http.MethodOptions, frame, preflight, draft, http.MethodPost, http.StatusNoContent)
 	request(http.MethodPost, frame, draft, "disabled", token, http.StatusNotFound)
+}
+
+func TestPGModuleProxyLookupFailuresAreRetryable(t *testing.T) {
+	e := newEnv(t)
+	e.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/autosave" {
+			t.Errorf("module received %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	res := e.do("POST", "/api/v1/modules", e.build(nil), e.as("admin")...)
+	if res.code != http.StatusAccepted {
+		t.Fatalf("install: %d %s", res.code, res.body)
+	}
+	e.approveAll("matter-clock")
+	exec := func(query string) {
+		t.Helper()
+		if _, err := e.app.Pool.ExecContext(e.ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(routes http.Handler, path string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req.Header.Set("Origin", "null")
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, req)
+		if w.Code != want || w.Header().Get("Access-Control-Allow-Origin") != "null" ||
+			w.Header().Get("Access-Control-Allow-Credentials") != "true" {
+			t.Fatalf("%s: status %d, want %d, headers %v", path, w.Code, want, w.Header())
+		}
+	}
+	const frame = "/m/matter-clock/autosave"
+	const public = "/p/matter-clock/autosave"
+	cold := modules.NewHandler(e.service(t, nil), nil).Routes()
+	exec("ALTER TABLE core.modules RENAME TO unavailable_modules")
+	check(cold, frame, http.StatusServiceUnavailable)
+	check(cold, public, http.StatusServiceUnavailable)
+	exec("ALTER TABLE core.unavailable_modules RENAME TO modules")
+	check(cold, "/m/missing/autosave", http.StatusNotFound)
+	exec("ALTER TABLE core.module_packages RENAME TO unavailable_packages")
+	check(cold, frame, http.StatusServiceUnavailable)
+	check(cold, public, http.StatusServiceUnavailable)
+	exec("ALTER TABLE core.unavailable_packages RENAME TO module_packages")
+	exec("UPDATE core.modules SET pending_package_id = package_id, package_id = 'missing' WHERE id = 'matter-clock'")
+	check(cold, frame, http.StatusServiceUnavailable)
+	check(cold, public, http.StatusServiceUnavailable)
+	exec("UPDATE core.modules SET package_id = pending_package_id, pending_package_id = '' WHERE id = 'matter-clock'")
+	check(cold, frame, http.StatusNoContent)
+	if _, err := e.svc.Disable(e.ctx, e.admin, "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	check(e.h.Routes(), frame, http.StatusNotFound)
 }

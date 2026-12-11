@@ -105,16 +105,24 @@ func TestPublicAutosaveStatusSharesRateLimit(t *testing.T) {
 }
 
 func TestFrameProxyAutosaveStatus(t *testing.T) {
-	upstream := httptest.NewServer(forms.AutosaveHandler(func(*http.Request, forms.AutosavePatch) (forms.Answers, error) {
+	module := http.NewServeMux()
+	module.Handle("/api/responses/{id}/autosave", forms.AutosaveHandler(func(*http.Request, forms.AutosavePatch) (forms.Answers, error) {
 		return nil, nil
-	}, func(r *http.Request) (string, error) { return r.URL.Path, nil }))
+	}, func(r *http.Request) (string, error) {
+		if r.PathValue("id") != "example" {
+			t.Errorf("module route saw response ID %q", r.PathValue("id"))
+		}
+		return r.PathValue("id"), nil
+	}))
+	upstream := httptest.NewServer(module)
 	defer upstream.Close()
 	routes := corsTestRoutes(upstream.URL)
-	post := httptest.NewRequest(http.MethodPost, "/m/forms/save", strings.NewReader("name=Avery"))
+	const path = "/m/forms/api/responses/example/autosave"
+	post := httptest.NewRequest(http.MethodPost, path, strings.NewReader("name=Avery"))
 	post.Header.Set("X-Togavsu-Autosave-Draft", "10.example")
-	check := httptest.NewRequest(http.MethodGet, "/m/forms/save", nil)
+	check := httptest.NewRequest(http.MethodGet, path, nil)
 	check.Header.Set("X-Togavsu-Autosave-Check", "10.example")
-	prepare := httptest.NewRequest(http.MethodGet, "/m/forms/save", nil)
+	prepare := httptest.NewRequest(http.MethodGet, path, nil)
 	prepare.Header.Set("X-Togavsu-Autosave-Prepare", "10.example")
 	for _, req := range []*http.Request{prepare, post, check} {
 		want := "saved"
@@ -127,6 +135,11 @@ func TestFrameProxyAutosaveStatus(t *testing.T) {
 		if res.Code != http.StatusNoContent || res.Header().Get("X-Togavsu-Autosave") != want ||
 			res.Header().Get("Access-Control-Allow-Origin") != "null" {
 			t.Fatalf("%s: status %d, headers %v", req.Method, res.Code, res.Header())
+		}
+		if req == prepare {
+			revision := res.Header().Get("X-Togavsu-Autosave-Revision")
+			post.Header.Set("X-Togavsu-Autosave-Revision", revision)
+			check.Header.Set("X-Togavsu-Autosave-Revision", revision)
 		}
 	}
 }
@@ -187,7 +200,7 @@ func TestSaturatedUnknownPublicAdmissionSkipsModuleLookup(t *testing.T) {
 		Now:      func() time.Time { return now },
 	}}
 	for range 60 {
-		if wait, err := svc.admitPublic(context.Background(), "", "", 0); wait != 0 || err != nil {
+		if wait, err := svc.admitPublic(context.Background(), "", publicDraft{}, 0); wait != 0 || err != nil {
 			t.Fatalf("fill shared bucket: wait %s, error %v", wait, err)
 		}
 	}
@@ -214,6 +227,7 @@ func TestPublicProxyRejectedReplaysAreHeld(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.Header.Get("X-Togavsu-Autosave-Prepare") != "" {
 			w.Header().Set("X-Togavsu-Autosave", "not-saved")
+			w.Header().Set("X-Togavsu-Autosave-Revision", "1")
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

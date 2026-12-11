@@ -676,11 +676,12 @@ How the pieces behave:
   `withCredentials` off and `include` when it was on. Drafts queued directly
   with `enqueue` use `include`. The browser supplies headers such as `Cookie`
   and `Origin`, and the destination's CORS policy applies.
-- With draft receipts, live saves and replays complete when the save URL returns a 2xx with
+- Replay requests stop at HTTP redirects and keep the draft. With draft receipts,
+  live saves and replays complete when the save URL returns a 2xx with
   `X-Togavsu-Autosave: saved` or the status check confirms the save. A 2xx
-  without that acknowledgment starts the check right away, including after a
-  redirect. Replay uses manual redirects and checks the original save URL if the
-  browser hides the redirect response. Replay cancels unused response bodies.
+  without that acknowledgment starts the check right away. The queue also checks
+  the original save URL if the browser hides a redirect response.
+  Replay cancels unused response bodies.
   HTMX fires `HX-Trigger` on an acknowledged live save. The queue defers
   `HX-Redirect`, `HX-Refresh`, and `HX-Location` until all pending drafts are
   saved or durably stored.
@@ -688,13 +689,14 @@ How the pieces behave:
   `X-Togavsu-Autosave-Prepare` set to the draft ID. The server authorizes the
   form and returns its reservation in `X-Togavsu-Autosave-Revision`. Repeat
   preparations keep an existing revision. A 204 with
-  `X-Togavsu-Autosave: not-saved` lets the POST proceed with the ID in
-  `X-Togavsu-Autosave-Draft` and the returned revision. A 204 with
+  `X-Togavsu-Autosave: not-saved` and a valid revision lets the POST proceed
+  with the ID in `X-Togavsu-Autosave-Draft` and that exact revision. A 204 with
   `X-Togavsu-Autosave: saved` completes the draft and skips the POST. Receipt
   checks and retries use the original revision, including after reload.
-- The queue checks the receipt after 60 seconds without a save response,
+- After 60 seconds without a save response, ordinary autosave keeps the draft
+  and retries with backoff. Tagged saves check the receipt after the same wait,
   after an unacknowledged success, and before resending a POST with an unknown
-  outcome. It sends a GET to the original save URL with the draft ID in
+  outcome. The queue sends a GET to the original save URL with the draft ID in
   `X-Togavsu-Autosave-Check`. Preparations, saves, and checks send the response ID
   as a URL-encoded JSON string in `X-Togavsu-Autosave-Form`. A confirmed receipt completes
   the draft. A permanent check rejection such as 403 or 404 puts it on the
@@ -704,9 +706,10 @@ How the pieces behave:
   for. It checks again before resending an uncertain POST, and resends only
   after a `not-saved` reply. Other identified responses can save during backoff
   after a receipt check. Later edits for the same response wait behind the
-  earlier draft, including across screens and route aliases. Public preparation,
-  POST, and receipt check requests for a draft share one slot in the rate window.
-  Their opaque-origin header preflights use no slot.
+  earlier draft, including across screens and route aliases. On public paths
+  covered by the manifest and ending in `/autosave`, a preparation, save, and
+  receipt check can share one rate slot for the same URL and draft. A repeated
+  step costs another slot. Browser preflights for request headers use no slot.
 - Supply an `AutosaveAuthorize` function to resolve a stable server key for
   the answers and check edit access on each request. The same form must
   resolve to the same key across GET and POST, viewers, and route aliases.
@@ -719,8 +722,8 @@ How the pieces behave:
   older drafts. Each response holds up to 32 pending reservations. Preparation
   replaces the oldest unused reservation if the response is full. A committed
   revision prunes older receipts, and a repeated ID with the latest committed
-  receipt returns `saved` without calling the save callback. A stale or missing
-  reservation gets 409 and the draft stays on the held list. Deploy the queue
+  receipt returns `saved` without calling the save callback. A missing or
+  mismatched revision gets 409 and the draft stays on the held list. Deploy the queue
   script and the save route together. A custom route must implement preparation,
   authorization, and receipt lookup before it acknowledges a save. Return an
   error when the receipt lookup fails.
@@ -745,7 +748,7 @@ How the pieces behave:
   on the matching form when present. The queue reports live HTTP errors if
   HTMX has yet to report them. Held drafts include expired CSRF tokens, requests
   rejected with 413, and 404 responses for removed `/p/` routes and disabled or
-  removed core-served `/m/` frames.
+  removed core-served `/m/` frames. A module lookup failure returns a retryable 503.
   Read them with `await TogavsuFormsOffline.heldDrafts()`. They keep their
   original data and the HTTP status as `heldStatus`. The autosave handler
   returns 413 for a body over 1 MiB before it calls the save callback. It returns
@@ -790,7 +793,7 @@ _ = forms.RenderScreen(w, screen, answers, forms.AudiencePublic, forms.RenderOpt
     AutosaveID:         responseID + ":" + screen.ID,
     AutosaveResponseID: responseID,
 })
-mux.Handle("/m/intake/api/responses/{id}/autosave", forms.AutosaveHandlerForm(def, func(r *http.Request, p forms.AutosavePatch) (forms.Answers, error) {
+mux.Handle("/api/responses/{id}/autosave", forms.AutosaveHandlerForm(def, func(r *http.Request, p forms.AutosavePatch) (forms.Answers, error) {
     key := forms.AuthorizedAutosaveForm(r)
     cur, err := load(r.Context(), key)
     if err != nil {

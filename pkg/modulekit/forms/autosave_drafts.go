@@ -58,7 +58,7 @@ type autosaveReceipt struct {
 }
 
 func (r autosaveReceipt) matches(draft autosaveDraft) bool {
-	return draft.revision == "" || draft.revision == fmt.Sprint(r.revision)
+	return draft.revision == fmt.Sprint(r.revision)
 }
 
 type autosaveFormDrafts struct {
@@ -162,7 +162,7 @@ func memoryAutosaveDrafts(save AutosaveFunc) autosaveDrafts {
 func (s *autosaveFormDrafts) trimReservations() {
 	var oldest string
 	var revision int64
-	pending := 0
+	var pending int
 	for id, receipt := range s.receipts {
 		if receipt.saved {
 			continue
