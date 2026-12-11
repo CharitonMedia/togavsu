@@ -13,6 +13,9 @@ type RenderOptions struct {
 	AutosaveURL string
 	// AutosaveID identifies the response and screen for CSRF refresh during replay.
 	AutosaveID string
+	// AutosaveResponseID opts into draft receipts and orders saves across screens
+	// and URLs for the same response. The save route must support the draft protocol.
+	AutosaveResponseID string
 	// FormAction is the full-submit action; empty with AutosaveURL still wraps a <form>.
 	FormAction string
 	// FormMethod defaults to POST.
@@ -369,6 +372,9 @@ func formAutosaveAttrs(opts RenderOptions) string {
 		html.EscapeString(opts.AutosaveURL))
 	if opts.AutosaveID != "" {
 		attrs += fmt.Sprintf(` data-autosave-id="%s"`, html.EscapeString(opts.AutosaveID))
+	}
+	if opts.AutosaveResponseID != "" {
+		attrs += fmt.Sprintf(` data-autosave-response="%s"`, html.EscapeString(opts.AutosaveResponseID))
 	}
 	if opts.CSRFToken != "" {
 		attrs += fmt.Sprintf(` hx-headers="%s"`, html.EscapeString(`{"X-CSRF-Token":"`+jsonStringEscape(opts.CSRFToken)+`"}`))

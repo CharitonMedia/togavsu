@@ -131,6 +131,7 @@ async function checkScriptOrder(inlineQueueFirst) {
   const form = new HTMLFormElement("form", {
     "data-autosave": "1",
     "data-autosave-id": "response-a:screen-1",
+    "data-autosave-response": "response-a",
     "hx-post": "/save",
     "hx-trigger": "change delay:400ms, input delay:400ms",
     "hx-include": "this",
@@ -146,6 +147,7 @@ async function checkScriptOrder(inlineQueueFirst) {
   const sent = [];
   const replayedHeaders = [];
   const checks = [];
+  const preparations = [];
   let checkAcknowledgment = "saved";
   const opened = [];
   const requests = [];
@@ -173,11 +175,11 @@ async function checkScriptOrder(inlineQueueFirst) {
       this.dispatchEvent(new BrowserEvent("abort"));
       this.dispatchEvent(new BrowserEvent("loadend"));
     }
-    fail() {
+    fail(type = "error") {
       live = undefined;
       this.readyState = 4;
       this.status = 0;
-      this.dispatchEvent(new BrowserEvent("error"));
+      this.dispatchEvent(new BrowserEvent(type));
       this.dispatchEvent(new BrowserEvent("loadend"));
     }
     succeed() {
@@ -238,7 +240,8 @@ async function checkScriptOrder(inlineQueueFirst) {
     clearTimeout: (fn) => timers.delete(fn),
     fetch: async (url, { method, body, headers }) => {
       if (headers["X-Togavsu-Autosave-Prepare"]) {
-        return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "not-saved" }) };
+        preparations.push(url);
+        return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "not-saved", "X-Togavsu-Autosave-Revision": "7" }) };
       }
       if (method === "GET") {
         checks.push({ url, headers });
@@ -311,10 +314,12 @@ async function checkScriptOrder(inlineQueueFirst) {
   }
   assert.equal(form.getAttribute("hx-sync"), null);
   assert.equal(live.headers.authorization, "request-auth");
+  assert.equal(live.headers["x-togavsu-autosave-revision"], "7");
   live.succeed();
   await new Promise(setImmediate);
   assert.equal(live.headers["x-togavsu-public-step"], "request-step");
   assert.equal(live.headers["x-togavsu-context-token"], "request-context");
+  assert.equal(live.headers["x-togavsu-autosave-revision"], "7");
   live.succeed();
   await new Promise(setImmediate);
   assert.equal(live.headers.authorization, "request-auth");
@@ -394,10 +399,38 @@ async function checkScriptOrder(inlineQueueFirst) {
   assert.deepEqual({ ...checks[1].headers }, {
     "X-Togavsu-Autosave-Check": stalled.headers["x-togavsu-autosave-draft"],
     "X-Togavsu-Autosave-Form": stalled.headers["x-togavsu-autosave-form"],
+    "X-Togavsu-Autosave-Revision": "7",
   });
   assert.deepEqual(outcomes, [true, "aborted", true], "recovering a saved draft settles HTMX without a queued or abort event");
   await window.TogavsuFormsOffline.flush();
   assert.equal(values.size, 0);
+
+  const beforeTimeout = sent.length;
+  name.value = "Timed out";
+  const timedOut = window.htmx.ajax("POST", "/save", { source: form });
+  await new Promise(setImmediate);
+  live.fail("timeout");
+  await timedOut;
+  assert.equal(outcomes.pop(), true, "a native XHR timeout resolves when the draft is queued");
+  assert.equal(Array.from(values.values(), JSON.parse).find((entry) => entry.body)?.body, "name=Timed%20out");
+  await advance(1000);
+  assert.equal(sent.length, beforeTimeout + 1, "a saved timed-out request is not posted again");
+  assert.equal(values.size, 0);
+
+  form.removeAttribute("data-autosave-response");
+  const preparedBeforeLegacy = preparations.length;
+  const checkedBeforeLegacy = checks.length;
+  const ordinary = window.htmx.ajax("POST", "/save", { source: form });
+  await new Promise(setImmediate);
+  assert.equal(live.headers["x-togavsu-autosave-draft"], undefined);
+  live.respond(204, new Headers());
+  await ordinary;
+  await window.TogavsuFormsOffline.flush();
+  assert.equal(preparations.length, preparedBeforeLegacy, "a POST-only route receives no preparation");
+  assert.equal(checks.length, checkedBeforeLegacy, "ordinary success needs no receipt");
+  assert.equal(values.size, 0);
+  form.setAttribute("data-autosave-response", "response-a");
+
   const redirected = window.htmx.ajax("POST", "/save", { source: form });
   await new Promise(setImmediate);
   const draft = live.headers["x-togavsu-autosave-draft"];

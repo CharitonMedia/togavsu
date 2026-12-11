@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,77 +24,108 @@ import (
 const (
 	publicPageRateKey     = "modules.public_page_rate_per_minute"
 	publicPageMaxBytesKey = "modules.public_page_max_bytes"
-	publicPageWindow      = time.Minute
 )
 
 // publicRate limits /p/{id}/ by IP for installed modules (CORE-32).
 // ponytail: ceiling: counters live in this process. Upgrade path: shared Postgres hits.
 // Trigger: more than one core process serves public pages.
 type publicRate struct {
-	mu         sync.Mutex
-	hits       map[string][]time.Time
-	limit      int
-	limitUntil time.Time
+	mu   sync.Mutex
+	hits map[string][]publicHit
+}
+
+type publicHit struct {
+	at     time.Time
+	draft  string
+	phases uint8
+}
+
+const (
+	publicPrepare uint8 = 1 << iota
+	publicSave
+	publicCheck
+)
+
+var publicDraftID = regexp.MustCompile(`^[0-9A-Za-z._-]{1,128}$`)
+
+func publicDraftPhase(r *http.Request) (string, uint8) {
+	method := r.Method
+	for _, phase := range []struct {
+		name  string
+		phase uint8
+		valid bool
+	}{
+		{"X-Togavsu-Autosave-Prepare", publicPrepare, method == http.MethodGet},
+		{"X-Togavsu-Autosave-Check", publicCheck, method == http.MethodGet},
+		{"X-Togavsu-Autosave-Draft", publicSave, method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch},
+	} {
+		if !phase.valid {
+			continue
+		}
+		id := r.Header.Get(phase.name)
+		if publicDraftID.MatchString(id) {
+			return id, phase.phase
+		}
+	}
+	return "", 0
 }
 
 func (s *Service) publicHits() *publicRate {
 	s.publicOnce.Do(func() {
-		s.public = &publicRate{hits: map[string][]time.Time{}}
+		s.public = &publicRate{hits: map[string][]publicHit{}}
 	})
 	return s.public
 }
 
-func (s *Service) admitPublic(ctx context.Context, key string, now time.Time) (time.Duration, error) {
-	r := s.publicHits()
+func (s *Service) admitPublic(ctx context.Context, key, draft string, phase uint8) (time.Duration, error) {
+	// The settings registry supplies the current limit. Keep the existing hits
+	// when an admin changes it so the new limit applies to the same window.
+	limit, err := s.intSetting(ctx, publicPageRateKey)
+	if err != nil {
+		return 0, err
+	}
+	return s.publicHits().allow(key, draft, phase, limit, s.now()), nil
+}
+
+func (r *publicRate) allow(key, draft string, phase uint8, limit int, now time.Time) time.Duration {
+	const window = time.Minute
+	if limit <= 0 {
+		limit = domain.PublicPageRatePerMin
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	hits := slices.DeleteFunc(r.hits[key], func(at time.Time) bool {
-		return now.Sub(at) >= publicPageWindow
+	hits := slices.DeleteFunc(r.hits[key], func(hit publicHit) bool {
+		return now.Sub(hit.at) >= window
 	})
 	r.hits[key] = hits
-	// Refuse from memory before refreshing settings or looking up the module.
-	if r.limit != 0 && len(hits) >= r.limit {
-		return max(time.Second, publicPageWindow-now.Sub(hits[0])), nil
-	}
-	if !now.Before(r.limitUntil) {
-		limit, err := s.intSetting(ctx, publicPageRateKey)
-		if err != nil {
-			return 0, err
+	if draft != "" {
+		// Each stage can use the latest admission for this draft once. An
+		// additional request for the same stage needs another slot.
+		for i, hit := range slices.Backward(hits) {
+			if hit.draft == draft {
+				if hit.phases&phase == 0 {
+					hits[i].phases |= phase
+					return 0
+				}
+				break
+			}
 		}
-		if limit <= 0 {
-			limit = domain.PublicPageRatePerMin
-		}
-		r.limit, r.limitUntil = limit, now.Add(publicPageWindow)
 	}
-	if len(hits) >= r.limit {
-		return max(time.Second, publicPageWindow-now.Sub(hits[0])), nil
+	if len(hits) >= limit {
+		return max(time.Second, window-now.Sub(hits[0].at))
 	}
-	r.hits[key] = append(hits, now)
-	r.evict(now, publicPageWindow)
-	return 0, nil
+	r.hits[key] = append(hits, publicHit{at: now, draft: draft, phases: phase})
+	r.evict(now, window)
+	return 0
 }
 
-func (r *publicRate) releaseUnknown(now time.Time) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	hits := r.hits[""]
-	if i := slices.Index(hits, now); i >= 0 {
-		r.hits[""] = slices.Delete(hits, i, i+1)
-	}
-}
-
-// evict drops keys whose hits all fall outside window (caller holds mu).
+// evict drops keys whose hits all fall outside the rate window (caller holds mu).
 func (r *publicRate) evict(now time.Time, window time.Duration) {
 	if len(r.hits) < 64 {
 		return
 	}
-	for k, times := range r.hits {
-		var kept []time.Time
-		for _, at := range times {
-			if now.Sub(at) < window {
-				kept = append(kept, at)
-			}
-		}
+	for k, hits := range r.hits {
+		kept := slices.DeleteFunc(hits, func(hit publicHit) bool { return now.Sub(hit.at) >= window })
 		if len(kept) == 0 {
 			delete(r.hits, k)
 		} else {
@@ -186,52 +218,42 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 	}
 	moduleID := r.PathValue("module_id")
-	now := h.Svc.now()
-	admit := func(key string) bool {
-		wait, err := h.Svc.admitPublic(r.Context(), key, now)
-		if err != nil {
-			fail(err)
-			return false
-		}
-		if wait > 0 {
-			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
-			fail(domain.RateLimited())
-			return false
-		}
-		return true
-	}
-
-	// Unknown IDs share one bucket across all addresses. Reserve a place before
-	// looking up an uncached ID and refund it if the module is installed.
-	h.Svc.cacheMu.RLock()
-	cached := h.Svc.cache[moduleID] != nil
-	h.Svc.cacheMu.RUnlock()
-	key := clientIP(r) + "/" + moduleID
-	if (!cached && !admit("")) || (cached && !admit(key)) {
+	// A header preflight neither identifies a draft nor reaches the module.
+	// Charge the request it permits, including ordinary HTMX saves.
+	if r.Header.Get("Access-Control-Request-Method") != "" && r.Header.Get("Access-Control-Request-Headers") != "" && answerOpaqueOriginCORS(w, r) {
 		return
 	}
-	var in *Installed
-	if slug.MatchString(moduleID) {
-		in, _ = h.Svc.Installed(r.Context(), moduleID)
+	installed, err := h.Svc.hasInstalledID(r.Context(), moduleID)
+	if err != nil {
+		fail(err)
+		return
 	}
-	switch {
-	case !cached && in != nil:
-		h.Svc.publicHits().releaseUnknown(now)
-		if !admit(key) {
-			return
-		}
-	case cached && in == nil:
-		if !admit("") {
-			return
-		}
+	// Unknown IDs share one bucket across all addresses, including draft requests.
+	var key, draft string
+	var phase uint8
+	if installed {
+		key = clientIP(r) + "/" + moduleID
+		draft, phase = publicDraftPhase(r)
 	}
-	// Saves, receipt checks, and preflights share the same rate limit. A
-	// preflight for a removed route still gets a readable HTTP response.
+	wait, err := h.Svc.admitPublic(r.Context(), key, draft, phase)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
+		fail(domain.RateLimited())
+		return
+	}
 	if answerOpaqueOriginCORS(w, r) {
 		return
 	}
-
-	if in == nil || !in.Enabled || h.Svc.d.Runtime == nil {
+	if !installed {
+		fail(domain.NotFound("module"))
+		return
+	}
+	in, err := h.Svc.Installed(r.Context(), moduleID)
+	if err != nil || !in.Enabled || h.Svc.d.Runtime == nil {
 		fail(domain.NotFound("module"))
 		return
 	}

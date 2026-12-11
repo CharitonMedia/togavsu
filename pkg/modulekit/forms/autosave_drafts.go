@@ -8,18 +8,20 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
+	"regexp"
 	"sync"
 )
 
 const (
-	autosaveDraftHeader   = "X-Togavsu-Autosave-Draft"
-	autosaveFormHeader    = "X-Togavsu-Autosave-Form"
-	autosaveCheckHeader   = "X-Togavsu-Autosave-Check"
-	autosavePrepareHeader = "X-Togavsu-Autosave-Prepare"
+	autosaveDraftHeader      = "X-Togavsu-Autosave-Draft"
+	autosaveFormHeader       = "X-Togavsu-Autosave-Form"
+	autosaveCheckHeader      = "X-Togavsu-Autosave-Check"
+	autosavePrepareHeader    = "X-Togavsu-Autosave-Prepare"
+	autosaveRevisionHeader   = "X-Togavsu-Autosave-Revision"
+	autosaveReservationLimit = 1 << 5
 )
 
-var errAutosaveStale = errors.New("a newer draft was saved")
+var errAutosaveStale = errors.New("this draft no longer has a current save reservation")
 var errAutosaveDuplicate = errors.New("draft already saved")
 
 // AutosaveAuthorize resolves the request to a stable key for the form record and
@@ -38,16 +40,15 @@ func AuthorizedAutosaveForm(r *http.Request) string {
 }
 
 type autosaveDraft struct {
-	scope string
-	id    string
+	scope    string
+	id       string
+	revision string
 }
 
-func validAutosaveDraftID(id string) bool {
-	return id != "" && len(id) <= 128 && strings.Trim(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-._") == ""
-}
+var autosaveDraftID = regexp.MustCompile(`^[0-9A-Za-z._-]{1,128}$`)
 
 type autosaveDrafts struct {
-	check func(*http.Request, autosaveDraft, bool) (bool, error)
+	check func(*http.Request, autosaveDraft, bool) (autosaveReceipt, error)
 	apply func(*http.Request, autosaveDraft, AutosavePatch) (Answers, error)
 }
 
@@ -56,18 +57,23 @@ type autosaveReceipt struct {
 	saved    bool
 }
 
+func (r autosaveReceipt) matches(draft autosaveDraft) bool {
+	return draft.revision == "" || draft.revision == fmt.Sprint(r.revision)
+}
+
 type autosaveFormDrafts struct {
 	write    sync.Mutex
 	mu       sync.Mutex // Status and reservation never wait for the save callback.
 	next     int64
 	last     int64
 	receipts map[string]autosaveReceipt
+	active   string
 }
 
 func memoryAutosaveDrafts(save AutosaveFunc) autosaveDrafts {
 	var forms sync.Map
 	return autosaveDrafts{
-		check: func(_ *http.Request, draft autosaveDraft, prepare bool) (bool, error) {
+		check: func(_ *http.Request, draft autosaveDraft, prepare bool) (autosaveReceipt, error) {
 			var v any
 			if prepare {
 				v, _ = forms.LoadOrStore(draft.scope, &autosaveFormDrafts{})
@@ -75,7 +81,7 @@ func memoryAutosaveDrafts(save AutosaveFunc) autosaveDrafts {
 				var ok bool
 				v, ok = forms.Load(draft.scope)
 				if !ok {
-					return false, nil
+					return autosaveReceipt{}, nil
 				}
 			}
 			state := v.(*autosaveFormDrafts)
@@ -87,45 +93,87 @@ func memoryAutosaveDrafts(save AutosaveFunc) autosaveDrafts {
 				if state.receipts == nil {
 					state.receipts = make(map[string]autosaveReceipt)
 				}
-				state.receipts[draft.id] = autosaveReceipt{revision: state.next}
+				receipt = autosaveReceipt{revision: state.next}
+				state.receipts[draft.id] = receipt
+				state.trimReservations()
 			}
-			return receipt.saved, nil
+			return receipt, nil
 		},
 		apply: func(r *http.Request, draft autosaveDraft, patch AutosavePatch) (Answers, error) {
-			if draft.id == "" {
+			if draft.scope == "" {
 				return save(r, patch)
 			}
-			v, ok := forms.Load(draft.scope)
-			if !ok {
-				return nil, ErrAutosaveTransient
-			}
+			v, _ := forms.LoadOrStore(draft.scope, &autosaveFormDrafts{})
 			state := v.(*autosaveFormDrafts)
 			state.write.Lock()
-			defer state.write.Unlock()
-			state.mu.Lock()
-			receipt, exists := state.receipts[draft.id]
-			state.mu.Unlock()
-			switch {
-			case !exists:
-				return nil, ErrAutosaveTransient
-			case receipt.saved:
-				return nil, errAutosaveDuplicate
-			case receipt.revision < state.last:
-				return nil, errAutosaveStale
-			}
+			defer func() {
+				state.mu.Lock()
+				state.active = ""
+				state.mu.Unlock()
+				state.write.Unlock()
+			}()
 			if err := r.Context().Err(); err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrAutosaveTransient, err)
 			}
-			answers, err := save(r, patch)
-			if err == nil {
+			var receipt autosaveReceipt
+			if draft.id != "" {
 				state.mu.Lock()
-				receipt.saved = true
-				state.receipts[draft.id] = receipt
-				state.last = receipt.revision
+				receipt = state.receipts[draft.id]
+				stale := receipt.revision <= state.last
+				matches := receipt.matches(draft)
+				if !stale && matches {
+					state.active = draft.id
+				}
 				state.mu.Unlock()
+				if !matches {
+					return nil, errAutosaveStale
+				}
+				if receipt.saved {
+					return nil, errAutosaveDuplicate
+				}
+				if stale {
+					return nil, errAutosaveStale
+				}
+			}
+			answers, err := save(r, patch)
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			if err == nil {
+				if draft.id == "" {
+					state.next++
+					receipt.revision = state.next
+				} else {
+					receipt.saved = true
+					state.receipts[draft.id] = receipt
+				}
+				state.last = receipt.revision
+				for id, earlier := range state.receipts {
+					if earlier.revision < state.last {
+						delete(state.receipts, id)
+					}
+				}
 			}
 			return answers, err
 		},
+	}
+}
+
+// trimReservations runs with mu held, and leaves the active save's receipt in place.
+func (s *autosaveFormDrafts) trimReservations() {
+	var oldest string
+	var revision int64
+	pending := 0
+	for id, receipt := range s.receipts {
+		if receipt.saved {
+			continue
+		}
+		pending++
+		if id != s.active && (oldest == "" || receipt.revision < revision) {
+			oldest, revision = id, receipt.revision
+		}
+	}
+	if pending > autosaveReservationLimit {
+		delete(s.receipts, oldest)
 	}
 }
 
@@ -135,36 +183,41 @@ func memoryAutosaveDrafts(save AutosaveFunc) autosaveDrafts {
 func PostgresAutosaveHandlerForm(form Form, db *sql.DB, save func(*http.Request, *sql.Tx, AutosavePatch) (Answers, error), authorize ...AutosaveAuthorize) http.Handler {
 	const receiptQuery = `SELECT sequence, saved FROM autosave_drafts WHERE scope = $1 AND draft_id = $2`
 	return autosaveHandler(form, autosaveDrafts{
-		check: func(r *http.Request, draft autosaveDraft, prepare bool) (bool, error) {
+		check: func(r *http.Request, draft autosaveDraft, prepare bool) (autosaveReceipt, error) {
 			ctx := r.Context()
+			var receipt autosaveReceipt
 			if prepare {
 				// A separate lock lets a receipt check complete while a save is open.
 				tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 				if err != nil {
-					return false, err
+					return receipt, err
 				}
 				defer tx.Rollback()
-				if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "autosave-prepare:"+draft.scope); err != nil {
-					return false, err
+				if err := lockAutosavePreparation(ctx, tx, draft.scope); err != nil {
+					return receipt, err
 				}
-				var saved bool
-				err = tx.QueryRowContext(ctx, `SELECT saved FROM autosave_drafts WHERE scope = $1 AND draft_id = $2`, draft.scope, draft.id).Scan(&saved)
+				err = tx.QueryRowContext(ctx, receiptQuery, draft.scope, draft.id).Scan(&receipt.revision, &receipt.saved)
 				if errors.Is(err, sql.ErrNoRows) {
-					_, err = tx.ExecContext(ctx, `INSERT INTO autosave_drafts (scope, draft_id, sequence, saved)
-						SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, false FROM autosave_drafts WHERE scope = $1`, draft.scope, draft.id)
+					err = tx.QueryRowContext(ctx, `INSERT INTO autosave_drafts (scope, draft_id, sequence, saved)
+						SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, false FROM autosave_drafts WHERE scope = $1
+						RETURNING sequence`, draft.scope, draft.id).Scan(&receipt.revision)
+					if err == nil {
+						_, err = tx.ExecContext(ctx, `DELETE FROM autosave_drafts WHERE scope = $1 AND draft_id IN (
+							SELECT draft_id FROM autosave_drafts WHERE scope = $1 AND NOT saved ORDER BY sequence
+							LIMIT (SELECT GREATEST(COUNT(*) - $2, 0) FROM autosave_drafts WHERE scope = $1 AND NOT saved)
+							FOR UPDATE SKIP LOCKED)`, draft.scope, autosaveReservationLimit)
+					}
 				}
 				if err != nil {
-					return false, err
+					return receipt, err
 				}
-				return saved, tx.Commit()
+				return receipt, tx.Commit()
 			}
-			var revision int64
-			var saved bool
-			err := db.QueryRowContext(ctx, receiptQuery, draft.scope, draft.id).Scan(&revision, &saved)
+			err := db.QueryRowContext(ctx, receiptQuery, draft.scope, draft.id).Scan(&receipt.revision, &receipt.saved)
 			if errors.Is(err, sql.ErrNoRows) {
-				return false, nil
+				err = nil
 			}
-			return saved, err
+			return receipt, err
 		},
 		apply: func(r *http.Request, draft autosaveDraft, patch AutosavePatch) (Answers, error) {
 			ctx := r.Context()
@@ -174,18 +227,28 @@ func PostgresAutosaveHandlerForm(form Form, db *sql.DB, save func(*http.Request,
 				return transient(err)
 			}
 			defer tx.Rollback()
-			if draft.id != "" {
+			if draft.scope != "" {
 				if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "autosave:"+draft.scope); err != nil {
 					return transient(err)
 				}
-				var revision int64
-				var saved bool
-				if err := tx.QueryRowContext(ctx, receiptQuery, draft.scope, draft.id).Scan(&revision, &saved); err != nil {
+			}
+			var revision int64
+			if draft.id != "" {
+				var receipt autosaveReceipt
+				err := tx.QueryRowContext(ctx, receiptQuery+` FOR UPDATE`, draft.scope, draft.id).Scan(&receipt.revision, &receipt.saved)
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil, errAutosaveStale
+				}
+				if err != nil {
 					return transient(err)
 				}
-				if saved {
+				if !receipt.matches(draft) {
+					return nil, errAutosaveStale
+				}
+				if receipt.saved {
 					return nil, errAutosaveDuplicate
 				}
+				revision = receipt.revision
 				var newer bool
 				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM autosave_drafts
 					WHERE scope = $1 AND saved AND sequence > $2)`, draft.scope, revision).Scan(&newer); err != nil {
@@ -194,13 +257,30 @@ func PostgresAutosaveHandlerForm(form Form, db *sql.DB, save func(*http.Request,
 				if newer {
 					return nil, errAutosaveStale
 				}
-				if _, err := tx.ExecContext(ctx, `UPDATE autosave_drafts SET saved = true WHERE scope = $1 AND draft_id = $2`, draft.scope, draft.id); err != nil {
-					return transient(err)
-				}
 			}
 			answers, err := save(r, tx, patch)
 			if err != nil {
 				return nil, err
+			}
+			if draft.scope != "" {
+				if err := lockAutosavePreparation(ctx, tx, draft.scope); err != nil {
+					return transient(err)
+				}
+				if draft.id == "" {
+					// The empty ID records an ordinary write's revision and cannot be used by a draft.
+					err = tx.QueryRowContext(ctx, `INSERT INTO autosave_drafts (scope, draft_id, sequence, saved)
+						SELECT $1, '', COALESCE(MAX(sequence), 0) + 1, true FROM autosave_drafts WHERE scope = $1
+						ON CONFLICT (scope, draft_id) DO UPDATE SET sequence = EXCLUDED.sequence
+						RETURNING sequence`, draft.scope).Scan(&revision)
+				} else {
+					_, err = tx.ExecContext(ctx, `UPDATE autosave_drafts SET saved = true WHERE scope = $1 AND draft_id = $2`, draft.scope, draft.id)
+				}
+				if err != nil {
+					return transient(err)
+				}
+				if _, err := tx.ExecContext(ctx, `DELETE FROM autosave_drafts WHERE scope = $1 AND sequence < $2`, draft.scope, revision); err != nil {
+					return transient(err)
+				}
 			}
 			if err := tx.Commit(); err != nil {
 				return transient(err)
@@ -208,6 +288,11 @@ func PostgresAutosaveHandlerForm(form Form, db *sql.DB, save func(*http.Request,
 			return answers, nil
 		},
 	}, authorize...)
+}
+
+func lockAutosavePreparation(ctx context.Context, tx *sql.Tx, scope string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "autosave-prepare:"+scope)
+	return err
 }
 
 func authorizeAutosave(r *http.Request, authorizers []AutosaveAuthorize) (*http.Request, string, error) {

@@ -35,7 +35,8 @@ func (r corsTestRuntime) BaseURL(string) string { return r.url }
 
 func corsTestRoutes(upstream string) http.Handler {
 	svc := &Service{
-		d: Deps{Runtime: corsTestRuntime{url: upstream}, Settings: corsTestSettings{}, Now: time.Now},
+		d:            Deps{Runtime: corsTestRuntime{url: upstream}, Settings: corsTestSettings{}, Now: time.Now},
+		installedIDs: map[string]bool{"forms": true},
 		cache: map[string]*Installed{
 			"forms": {
 				Enabled:  true,
@@ -49,7 +50,7 @@ func corsTestRoutes(upstream string) http.Handler {
 
 func TestOpaqueOriginProxyPreflight(t *testing.T) {
 	routes := corsTestRoutes("http://unused.example.test")
-	requested := []string{"content-type", "x-csrf-token", "hx-request", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "x-togavsu-forms-offline", "x-togavsu-autosave-draft", "x-togavsu-autosave-form", "x-togavsu-autosave-check", "x-togavsu-autosave-prepare", "x-togavsu-public-step", "x-togavsu-context-token"}
+	requested := []string{"content-type", "x-csrf-token", "hx-request", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "x-togavsu-forms-offline", "x-togavsu-autosave-draft", "x-togavsu-autosave-form", "x-togavsu-autosave-check", "x-togavsu-autosave-prepare", "x-togavsu-autosave-revision", "x-togavsu-public-step", "x-togavsu-context-token"}
 	for _, path := range []string{"/p/forms/save", "/m/forms/save"} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodOptions, path, nil)
@@ -84,14 +85,14 @@ func TestPublicAutosaveStatusSharesRateLimit(t *testing.T) {
 	if res.Code != http.StatusNoContent {
 		t.Fatalf("status check preflight returned %d", res.Code)
 	}
-	for i := 1; i <= 60; i++ {
+	for i := 1; i <= 61; i++ {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Origin", "null")
 		req.Header.Set("X-Togavsu-Autosave-Check", "10.example")
 		res := httptest.NewRecorder()
 		routes.ServeHTTP(res, req)
 		want := http.StatusNotFound
-		if i == 60 {
+		if i == 61 {
 			want = http.StatusTooManyRequests
 			if res.Header().Get("Retry-After") == "" {
 				t.Error("status check rate limit lacked Retry-After")
@@ -179,20 +180,19 @@ func TestUnknownPublicModuleIDsShareLimiter(t *testing.T) {
 	}
 }
 
-func TestSaturatedUnknownPublicAdmissionUsesMemory(t *testing.T) {
+func TestSaturatedUnknownPublicAdmissionSkipsModuleLookup(t *testing.T) {
 	now := time.Now()
-	svc := &Service{d: Deps{
+	svc := &Service{installedIDs: map[string]bool{}, d: Deps{
 		Settings: corsTestSettings{},
 		Now:      func() time.Time { return now },
 	}}
 	for range 60 {
-		if wait, err := svc.admitPublic(context.Background(), "", now); wait != 0 || err != nil {
+		if wait, err := svc.admitPublic(context.Background(), "", "", 0); wait != 0 || err != nil {
 			t.Fatalf("fill shared bucket: wait %s, error %v", wait, err)
 		}
 	}
-	// A valid slug would reach the database on a cache miss. Both dependencies
-	// are deliberately nil once the shared bucket is full.
-	svc.d.Settings = nil
+	// A valid slug would reach the module database on a manifest cache miss.
+	// No module database is configured. The limiter still reads the live setting.
 	routes := (&Handler{Svc: svc}).Routes()
 	for i := range 3 {
 		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/p/missing-%d/save", i), nil)

@@ -3,6 +3,7 @@ package forms
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -43,6 +44,9 @@ const OfflineQueueJS = `(function(){
   var FORM_HEADER = "X-Togavsu-Autosave-Form";
   var CHECK_HEADER = "X-Togavsu-Autosave-Check";
   var PREPARE_HEADER = "X-Togavsu-Autosave-Prepare";
+  var REVISION_HEADER = "X-Togavsu-Autosave-Revision";
+  var EMPTY_REVISION = "0000000000000000000";
+  var POST_PENDING = 2;
   // Sandboxed pages without storage keep drafts in this tab.
   var mem = new Map();
   var markers = new Set();
@@ -595,15 +599,20 @@ const OfflineQueueJS = `(function(){
     });
     return matches.length === 1 ? matches[0] : null;
   }
-  function makeEntry(url, body, headers, formId, withCredentials, credentials){
+  function makeEntry(url, body, headers, formId, withCredentials, credentials, response){
     // Reserve room for a rejection status even if storage reaches quota.
     var entry = {id:queueId(), url:saveURL(url), body:body, headers:replayHeaders(headers, false, credentials), at:Date.now(), heldStatus:null};
     if (formId) entry.formId = formId;
+    entry.response = response || "";
+    if (entry.response) {
+      entry.prepared = 0;
+      entry.revision = EMPTY_REVISION;
+    }
     if (withCredentials !== undefined) entry.withCredentials = withCredentials;
     return entry;
   }
-  function enqueue(url, body, headers, formId, credentials){
-    var entry = makeEntry(url, body, headers, formId, undefined, credentials);
+  function enqueue(url, body, headers, formId, credentials, response){
+    var entry = makeEntry(url, body, headers, formId, undefined, credentials, response);
     return admit(function(){ return queueEntry(entry); });
   }
   function queueEntry(entry, form, original){
@@ -631,7 +640,7 @@ const OfflineQueueJS = `(function(){
     for (var name of credentials || []) privateNames.add(name.toLowerCase());
     for (var name of Object.keys(headers || {})) {
       if ((offline && /^x-togavsu-forms-offline(-uri-autoencoded)?$/i.test(name)) ||
-          /^x-togavsu-autosave-(draft|form|check|prepare)$/i.test(name) ||
+          /^x-togavsu-autosave-(draft|form|check|prepare|revision)$/i.test(name) ||
           isCredentialHeader(name, privateNames) ||
           headers[name] == null || /^(proxy-|sec-)/i.test(name) ||
           /^(accept-charset|accept-encoding|access-control-request-headers|access-control-request-method|connection|content-length|cookie2?|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|user-agent|via)$/i.test(name)) continue;
@@ -645,11 +654,19 @@ const OfflineQueueJS = `(function(){
     }
     return saved;
   }
-  function saveResult(url, status, responseURL, redirected, getHeader){
-    if (redirected || (responseURL && saveURL(responseURL) !== saveURL(url))) {
+  function usesReceipts(item){
+    // A stored draft from before opt-in may already have sent a tagged POST.
+    return !!item.response || item.response === undefined;
+  }
+  function saveResult(item, status, responseURL, redirected, getHeader){
+    var success = status >= 200 && status < 300;
+    if (!usesReceipts(item)) return {
+      status:status, saved:success, navigation:success ? readNavigation(getHeader) : null,
+      retryAfter:getHeader("Retry-After")
+    };
+    if (redirected || (responseURL && saveURL(responseURL) !== saveURL(item.url))) {
       return {status:0, redirected:true, verify:true};
     }
-    var success = status >= 200 && status < 300;
     var acknowledgment = getHeader("X-Togavsu-Autosave");
     var saved = success && acknowledgment === "saved";
     return {
@@ -658,6 +675,7 @@ const OfflineQueueJS = `(function(){
       unknown:status === 0,
       verify:success && !saved,
       acknowledgment:acknowledgment,
+      revision:getHeader(REVISION_HEADER),
       navigation:saved ? readNavigation(getHeader) : null,
       retryAfter:getHeader("Retry-After")
     };
@@ -694,7 +712,10 @@ const OfflineQueueJS = `(function(){
     // Earlier per-entry drafts sort by time, before positioned drafts.
     if (!order(id)) id = "0." + String(item.at).padStart(16, "0") + "." + id;
     headers[idHeader] = id;
-    var form = item.formId;
+    if (idHeader !== PREPARE_HEADER && item.revision && item.revision !== EMPTY_REVISION) {
+      headers[REVISION_HEADER] = item.revision.replace(/^0+/, "");
+    }
+    var form = item.response || item.formId;
     if (!form && isWholeForm(item)) {
       var responses = new Set(new URLSearchParams(item.body).getAll("response_id"));
       if (responses.size === 1 && responses.values().next().value) form = [responses.values().next().value, ""];
@@ -708,7 +729,7 @@ const OfflineQueueJS = `(function(){
   async function fetchResult(item, options){
     var res = await fetch(item.url, options);
     if (res.body) Promise.resolve().then(function(){ return res.body.cancel(); }).catch(function(){});
-    return saveResult(item.url, res.status, res.url, res.redirected || res.type === "opaqueredirect",
+    return saveResult(item, res.status, res.url, res.redirected || res.type === "opaqueredirect",
       function(name){ return res.headers.get(name); });
   }
   function freshCredentials(item, form, liveHeaders){
@@ -738,7 +759,8 @@ const OfflineQueueJS = `(function(){
       if (rejected(result.status) || (result.status === 204 && result.saved)) return result;
       return {
         status:0, retryAfter:result.retryAfter,
-        notSaved:result.status === 204 && result.acknowledgment === "not-saved"
+        notSaved:result.status === 204 && result.acknowledgment === "not-saved",
+        revision:result.revision
       };
     } catch (e) { return {status:0}; }
   }
@@ -846,15 +868,18 @@ const OfflineQueueJS = `(function(){
       for (var name of Object.keys(hdrs)) {
         if (header(fresh, name.toLowerCase())) delete hdrs[name];
       }
-      Object.assign(hdrs, fresh, draftHeaders(item, DRAFT_HEADER));
+      Object.assign(hdrs, fresh);
+      var protocol = usesReceipts(item);
+      if (protocol) Object.assign(hdrs, draftHeaders(item, DRAFT_HEADER));
       try { new Headers(hdrs); }
       catch (e) { return invalid; }
-      return await watchSave(item, form, function(signal){
+      function send(signal){
         return fetchResult(item, {
           method: "POST", headers: hdrs, body: body, credentials: requestCredentials(item),
-          redirect: "manual", signal: signal
+          redirect: protocol ? "manual" : "follow", signal: signal
         });
-      }, beforeCheck);
+      }
+      return await (protocol ? watchSave(item, form, send, beforeCheck) : send());
     } catch (e) { return {status:0}; }
   }
   function rejected(status){
@@ -942,18 +967,15 @@ const OfflineQueueJS = `(function(){
     var notice = form.querySelector("[data-autosave-storage-error]");
     if (notice) notice.remove();
   }
-  function sameForm(a, b){
-    if (String(a.url).split("?")[0] !== String(b.url).split("?")[0]) return false;
-    var first = draftHeaders(a, CHECK_HEADER)[FORM_HEADER];
-    var second = draftHeaders(b, CHECK_HEADER)[FORM_HEADER];
-    // When either identity is missing, keep edits to the endpoint in order.
-    return !first || !second || first === second;
+  function sameResponse(a, b){
+    // Without both response IDs, the queue cannot rule out a route alias.
+    return !a.response || !b.response || a.response === b.response;
   }
   async function replayHead(batch){
     var blocked = [];
     for (var item of await readQueue() || []) {
       if (!batch.has(draftId(item.id))) return;
-      if (blocked.some(function(earlier){ return sameForm(earlier, item); })) {
+      if (blocked.some(function(earlier){ return sameResponse(earlier, item); })) {
         blocked.push(item);
         continue;
       }
@@ -993,17 +1015,35 @@ const OfflineQueueJS = `(function(){
       }
       async function sendHead(){
         if (!validEntry(head)) return {status:400};
-        if (head.verifyBeforeRetry) {
+        if (!usesReceipts(head)) return useXHR ? original.transmit(head) : post(head, form, params);
+        if (head.verifyBeforeRetry || head.prepared === POST_PENDING) {
           // The previous POST may have committed after its first check.
           var checked = await boundedCheck(head, false, form, original?.headers, original?.signal);
           if (!checked.notSaved) return checked;
         }
         // Reserve the server revision before the POST can reach the server.
         // This also finds completed drafts left in storage by a closed tab.
-        var prepared = await boundedCheck(head, true, form, original?.headers, original?.signal);
-        if (original?.signal.aborted) return {cancelled:true};
-        if (!prepared.notSaved) return prepared;
-        return useXHR ? original.transmit(beforeCheck) : post(head, form, params, beforeCheck);
+        if (!head.prepared && !(head.response === undefined && head.verifyBeforeRetry)) {
+          var prepared = await boundedCheck(head, true, form, original?.headers, original?.signal);
+          if (original?.signal.aborted) return {cancelled:true};
+          if (!prepared.notSaved) return prepared;
+          // A retry must keep this reservation, even if the server prunes it.
+          head.prepared = 1;
+          if (/^[1-9][0-9]{0,18}$/.test(prepared.revision)) head.revision = prepared.revision.padStart(EMPTY_REVISION.length, "0");
+        }
+        // A tab that closes during the POST leaves the next tab a receipt check.
+        // Keep this marker the same size as the prepared flag at storage quota.
+        if (shared && !await withQueue(function(){
+          try {
+            var key = ENTRY_PREFIX + head.id;
+            var stored = readEntry(key);
+            if (stored && typeof stored.body === "string") {
+              localStorage.setItem(key, JSON.stringify(Object.assign({}, head, {prepared:POST_PENDING})));
+            }
+            return true;
+          } catch (e) { return false; }
+        })) return {status:0};
+        return useXHR ? original.transmit(head, beforeCheck) : post(head, form, params, beforeCheck);
       }
       var result;
       if (useXHR) activeRequests.set(form, original.abort);
@@ -1011,12 +1051,13 @@ const OfflineQueueJS = `(function(){
       finally { if (useXHR) activeRequests.delete(form); }
       if (original?.signal.aborted) result = {cancelled:true};
       // A lost connection keeps its position until the first receipt check.
-      if (result.unknown && !head.verifyBeforeRetry) head.verifyBeforeRetry = "connection-lost";
+      if (usesReceipts(head) && result.unknown && !head.verifyBeforeRetry) head.verifyBeforeRetry = "connection-lost";
       if (useXHR) original.onResult(result);
       var status = result.status;
       if (!result.saved && !result.cancelled && !rejected(status)) {
         if (useXHR && status >= 400 && !result.reported) notifyFailure(form, status);
         var canRelease = await deferRetry(head, result, form);
+        if (useXHR) original.onQueued();
         if (canRelease && head.verifyBeforeRetry !== true) return;
         // Keep control of this draft if storage cannot share its retry state.
         if (canRelease) head = null;
@@ -1091,7 +1132,7 @@ const OfflineQueueJS = `(function(){
         // Keep the original XHR for its first turn. Other tabs can replay the
         // stored copy if this tab closes before sending it.
         var original = navigator.onLine && (!q || retryState(q[0]).at <= Date.now() ||
-          (q[0].verifyBeforeRetry === true && !sameForm(q[0], entry)));
+          (q[0].verifyBeforeRetry === true && !sameResponse(q[0], entry)));
         await queueEntry(entry, form, original ? request : null);
         reportQueued();
       }
@@ -1249,9 +1290,8 @@ const OfflineQueueJS = `(function(){
       var posted = new URLSearchParams(body).getAll("response_id");
       var credentials = credentialHeaders(request.elt);
       var entry = makeEntry(path, body, xhrHeaders.get(xhr), formIdentity(request.elt, posted.length ? posted : ""),
-        !!xhr.withCredentials, credentials);
+        !!xhr.withCredentials, credentials, request.elt.getAttribute("data-autosave-response"));
       if (!isWholeForm(entry)) return send(body);
-      var started = false;
       var queued = false;
       var settled = false;
       var cancel = new AbortController();
@@ -1266,7 +1306,6 @@ const OfflineQueueJS = `(function(){
       var onload = xhr.onload;
       var onabort = xhr.onabort;
       var onerror = xhr.onerror;
-      var ontimeout = xhr.ontimeout;
       xhr.onload = function(e){
         if (abandoned) return;
         settled = true;
@@ -1280,10 +1319,8 @@ const OfflineQueueJS = `(function(){
         else if (settled) window.htmx?.trigger(request.elt, "htmx:sendAbort", detail);
         settled = true;
       };
-      xhr.ontimeout = function(e){
-        settled = true;
-        if (ontimeout) ontimeout.call(this, e);
-      };
+      // loadend hands a native timeout to the queue and settles HTMX after storage.
+      xhr.ontimeout = null;
       function settleHTMX(){
         if (!settled && onload) {
           // Complete HTMX's request bookkeeping without handling a response.
@@ -1309,7 +1346,7 @@ const OfflineQueueJS = `(function(){
         window.htmx?.trigger(request.elt, "togavsu:autosaveQueued", detail);
       }
       var response;
-      function sendLive(signal){
+      function sendLive(signal, draft){
         return new Promise(function(resolve){
           if (xhr.readyState !== 1) { resolve({status:0}); return; }
           var reported = false;
@@ -1339,7 +1376,7 @@ const OfflineQueueJS = `(function(){
           }
           function captureStatus(){
             if (response || xhr.readyState < 2 || !xhr.status) return;
-            response = saveResult(entry.url, xhr.status, xhr.responseURL, false,
+            response = saveResult(entry, xhr.status, xhr.responseURL, false,
               function(name){ return xhr.getResponseHeader(name); });
           }
           function loadEnd(){
@@ -1368,28 +1405,27 @@ const OfflineQueueJS = `(function(){
           xhr.addEventListener("loadend", loadEnd);
           signal.addEventListener("abort", abandon);
           try {
-            var headers = draftHeaders(entry, DRAFT_HEADER);
+            var headers = usesReceipts(draft) ? draftHeaders(draft, DRAFT_HEADER) : {};
             for (var name of Object.keys(headers)) xhr.setRequestHeader(name, headers[name]);
-            started = true;
             send(body);
           }
           catch (err) {
             cleanup();
-            started = false;
             resolve({status:0});
           }
         });
       }
-      function transmit(beforeCheck){
-        return watchSave(entry, request.elt, sendLive, beforeCheck, function(){ return response; },
+      function transmit(draft, beforeCheck){
+        if (!usesReceipts(draft)) return sendLive(cancel.signal, draft);
+        return watchSave(draft, request.elt, function(signal){ return sendLive(signal, draft); }, beforeCheck, function(){ return response; },
           xhrHeaders.get(xhr), cancel.signal);
       }
       function onResult(result){
         queued = !result.saved && !result.cancelled && !rejected(result.status);
-        if (!queued && (abandoned || !started)) settleHTMX();
+        if (!queued) settleHTMX();
       }
       if (!activeRequests.has(request.elt)) activeRequests.set(request.elt, stopRequest);
-      return deliver(entry, {transmit:transmit, onResult:onResult, form:request.elt, headers:xhrHeaders.get(xhr),
+      return deliver(entry, {transmit:transmit, onResult:onResult, onQueued:reportQueued, form:request.elt, headers:xhrHeaders.get(xhr),
         signal:cancel.signal, abort:stopRequest}, reportQueued).finally(function(){
         clearActiveRequest();
         if (queued) reportQueued();
@@ -1634,7 +1670,7 @@ func autosaveHandler(form Form, drafts autosaveDrafts, authorize ...AutosaveAuth
 			if !prepare {
 				id = r.Header.Get(autosaveCheckHeader)
 			}
-			if !validAutosaveDraftID(id) {
+			if !autosaveDraftID.MatchString(id) {
 				http.Error(w, "invalid autosave draft", http.StatusBadRequest)
 				return
 			}
@@ -1646,13 +1682,17 @@ func autosaveHandler(form Form, drafts autosaveDrafts, authorize ...AutosaveAuth
 			}
 			status := "not-saved"
 			if scope != "" {
-				ok, err := drafts.check(r, autosaveDraft{scope: scope, id: id}, prepare)
+				draft := autosaveDraft{scope: scope, id: id, revision: r.Header.Get(autosaveRevisionHeader)}
+				receipt, err := drafts.check(r, draft, prepare)
 				if err != nil {
 					http.Error(w, "save check failed", http.StatusServiceUnavailable)
 					return
 				}
-				if ok {
+				if receipt.saved && (prepare || receipt.matches(draft)) {
 					status = "saved"
+				}
+				if prepare && receipt != (autosaveReceipt{}) {
+					w.Header().Set(autosaveRevisionHeader, fmt.Sprint(receipt.revision))
 				}
 			}
 			w.Header().Set("X-Togavsu-Autosave", status)
@@ -1664,7 +1704,7 @@ func autosaveHandler(form Form, drafts autosaveDrafts, authorize ...AutosaveAuth
 			return
 		}
 		id := r.Header.Get(autosaveDraftHeader)
-		if id != "" && !validAutosaveDraftID(id) {
+		if id != "" && !autosaveDraftID.MatchString(id) {
 			http.Error(w, "invalid autosave draft", http.StatusBadRequest)
 			return
 		}
@@ -1677,7 +1717,7 @@ func autosaveHandler(form Form, drafts autosaveDrafts, authorize ...AutosaveAuth
 			http.Error(w, "save failed", http.StatusForbidden)
 			return
 		}
-		draft := autosaveDraft{scope: scope, id: id}
+		draft := autosaveDraft{scope: scope, id: id, revision: r.Header.Get(autosaveRevisionHeader)}
 		r.Body = http.MaxBytesReader(w, r.Body, autosaveMaxBytes)
 		patch, err := decodeAutosaveRequest(r, form)
 		if err != nil {
@@ -1721,9 +1761,9 @@ func applyFormsOpaqueCORS(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Access-Control-Allow-Origin", "null")
 	w.Header().Set("Access-Control-Allow-Credentials", "true")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-Match, If-None-Match, If-Modified-Since, If-Unmodified-Since, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, HX-Boosted, HX-History-Restore-Request, X-Togavsu-Context-Token, X-Togavsu-Public-Step, X-Togavsu-Forms-Offline, "+autosaveDraftHeader+", "+autosaveFormHeader+", "+autosaveCheckHeader+", "+autosavePrepareHeader)
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-Match, If-None-Match, If-Modified-Since, If-Unmodified-Since, X-CSRF-Token, HX-Request, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Target, HX-Prompt, HX-Boosted, HX-History-Restore-Request, X-Togavsu-Context-Token, X-Togavsu-Public-Step, X-Togavsu-Forms-Offline, "+autosaveDraftHeader+", "+autosaveFormHeader+", "+autosaveCheckHeader+", "+autosavePrepareHeader+", "+autosaveRevisionHeader)
 	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, OPTIONS")
-	w.Header().Add("Access-Control-Expose-Headers", "Retry-After, X-Togavsu-Autosave, HX-Redirect, HX-Refresh, HX-Location, HX-Trigger, HX-Trigger-After-Swap, HX-Trigger-After-Settle")
+	w.Header().Add("Access-Control-Expose-Headers", "Retry-After, X-Togavsu-Autosave, "+autosaveRevisionHeader+", HX-Redirect, HX-Refresh, HX-Location, HX-Trigger, HX-Trigger-After-Swap, HX-Trigger-After-Settle")
 	w.Header().Add("Vary", "Origin")
 }
 

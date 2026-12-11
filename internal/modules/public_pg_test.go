@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
 )
 
 func TestPGUnknownPublicModuleIDsShareLimiter(t *testing.T) {
@@ -86,4 +88,100 @@ func TestPGPublicProxyExpiredCSRFHasOpaqueCORS(t *testing.T) {
 		rejected.Header.Get("Access-Control-Allow-Credentials") != "true" {
 		t.Fatalf("expired CSRF status %d, headers %v", rejected.StatusCode, rejected.Header)
 	}
+}
+
+func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
+	e := newEnv(t)
+	routes := e.h.Routes()
+	const rate = "modules.public_page_rate_per_minute"
+	const revisionHeader = "X-Togavsu-Autosave-Revision"
+	var revision string
+	setRate := func(value string) {
+		t.Helper()
+		if _, err := e.app.Settings.Set(e.ctx, rate, value, e.admin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := func(method, path, header, value, token string, want int) http.Header {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader("name=Avery"))
+		req.Header.Set("Origin", "null")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		if method == http.MethodOptions {
+			req.Header.Set("Access-Control-Request-Method", token)
+		} else if token != "" {
+			req.Header.Set(modules.PublicCSRFHeader, token)
+			if value == "first" && revision != "" {
+				req.Header.Set(revisionHeader, revision)
+			}
+		}
+		res := httptest.NewRecorder()
+		routes.ServeHTTP(res, req)
+		if res.Code != want || res.Header().Get("Access-Control-Allow-Origin") != "null" {
+			t.Fatalf("%s %s %s: status %d, want %d, headers %v, body %s", method, path, header, res.Code, want, res.Header(), res.Body.String())
+		}
+		return res.Header()
+	}
+	const installed = "/p/matter-clock/save"
+	const frame = "/m/matter-clock/save"
+	const unknown = "/p/missing/save"
+	const prepare = "X-Togavsu-Autosave-Prepare"
+	const draft = "X-Togavsu-Autosave-Draft"
+	const check = "X-Togavsu-Autosave-Check"
+	const preflight = "Access-Control-Request-Headers"
+	setRate("2")
+	request(http.MethodGet, unknown, "", "", "", http.StatusNotFound)
+	setRate("1")
+	request(http.MethodGet, "/p/another-missing/save", "", "", "", http.StatusTooManyRequests)
+
+	var writes atomic.Int32
+	e.rt.Handle("matter-clock", forms.AutosaveHandler(func(*http.Request, forms.AutosavePatch) (forms.Answers, error) {
+		writes.Add(1)
+		return nil, nil
+	}, func(*http.Request) (string, error) { return "response", nil }))
+	res := e.do("POST", "/api/v1/modules", e.build(func(f map[string][]byte) {
+		replace(f, modules.ManifestFile, "permissions:\n", "permissions:\n  - scope: public_pages:serve\n    reason: Public forms.\n")
+		replace(f, modules.ManifestFile, "tabs:\n", "public_pages:\n  - path: /save\ntabs:\n")
+	}), e.as("admin")...)
+	if res.code != http.StatusAccepted {
+		t.Fatalf("install: %d %s", res.code, res.body)
+	}
+	e.approveAll("matter-clock")
+	secret := e.rt.Last("matter-clock").Secrets["togavsu_webhook_secret"]
+	token, err := modules.IssueSignedPublicCSRF([]byte(secret), "matter-clock", time.Minute, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []struct{ method, header, acknowledgment string }{
+		{http.MethodGet, prepare, "not-saved"},
+		{http.MethodPost, draft, "saved"},
+		{http.MethodGet, check, "saved"},
+	} {
+		request(http.MethodOptions, installed, preflight, strings.ToLower(stage.header), stage.method, http.StatusNoContent)
+		h := request(stage.method, installed, stage.header, "first", token, http.StatusNoContent)
+		if h.Get("X-Togavsu-Autosave") != stage.acknowledgment {
+			t.Fatalf("%s acknowledgment: %v", stage.header, h)
+		}
+		if stage.header == prepare {
+			revision = h.Get(revisionHeader)
+			if revision == "" {
+				t.Fatalf("preparation did not return the reserved revision: %v", h)
+			}
+		}
+	}
+	request(http.MethodGet, installed, prepare, "second", token, http.StatusTooManyRequests)
+	request(http.MethodGet, installed, check, "first", token, http.StatusTooManyRequests)
+	setRate("2")
+	request(http.MethodGet, installed, prepare, "second", token, http.StatusNoContent)
+	if got := writes.Load(); got != 1 {
+		t.Fatalf("save callback ran %d times", got)
+	}
+	if _, err := e.svc.Disable(e.ctx, e.admin, "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodOptions, frame, preflight, draft, http.MethodPost, http.StatusNoContent)
+	request(http.MethodPost, frame, draft, "disabled", token, http.StatusNotFound)
 }

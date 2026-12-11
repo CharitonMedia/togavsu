@@ -1290,13 +1290,19 @@ func (h *Handler) staffFrameContextToken(w http.ResponseWriter, r *http.Request,
 // In the Compose stack caddy routes /m/{id}/ straight to the module container; this is
 // the same route for a core that serves it itself.
 func (h *Handler) frame(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("module_id")
-	in, err := h.Svc.Installed(r.Context(), id)
-	if err != nil || !in.Enabled || h.Svc.d.Runtime == nil {
-		writeErr(w, domain.NotFound("module"))
+	if answerOpaqueOriginCORS(w, r) {
 		return
 	}
-	h.Svc.proxy(id, "/m/"+id, "").ServeHTTP(w, r)
+	id := r.PathValue("module_id")
+	installed, err := h.Svc.hasInstalledID(r.Context(), id)
+	if err == nil && installed && h.Svc.d.Runtime != nil {
+		if in, err := h.Svc.Installed(r.Context(), id); err == nil && in.Enabled {
+			h.Svc.proxy(id, "/m/"+id, "").ServeHTTP(w, r)
+			return
+		}
+	}
+	applyOpaqueOriginCORS(w.Header(), r)
+	writeErr(w, domain.NotFound("module"))
 }
 
 // --- include= ---

@@ -35,11 +35,12 @@ func TestRenderScreenAudiencesAndHTMX(t *testing.T) {
 	}
 	var buf strings.Builder
 	err := RenderScreen(&buf, screen, answers, AudiencePublic, RenderOptions{
-		AutosaveURL: "/m/intake/api/autosave",
-		AutosaveID:  `response&"1":about`,
-		FormAction:  "/m/intake/submit",
-		CSRFToken:   "tok",
-		Errors:      map[string]string{"email": "bad"},
+		AutosaveURL:        "/m/intake/api/autosave",
+		AutosaveID:         `response&"1":about`,
+		AutosaveResponseID: `response&"1"`,
+		FormAction:         "/m/intake/submit",
+		CSRFToken:          "tok",
+		Errors:             map[string]string{"email": "bad"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +51,7 @@ func TestRenderScreenAudiencesAndHTMX(t *testing.T) {
 		`data-autosave="1"`,
 		`hx-post="/m/intake/api/autosave"`,
 		`data-autosave-id="response&amp;&#34;1&#34;:about"`,
+		`data-autosave-response="response&amp;&#34;1&#34;"`,
 		`name="csrf" value="tok"`,
 		`hx-include="this"`,
 		`hx-trigger="change delay:400ms, input delay:400ms"`,
