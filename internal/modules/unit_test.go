@@ -286,7 +286,7 @@ func TestSupervisorClient(t *testing.T) {
 	if err := s.Stop(ctx, "gone"); err != nil {
 		t.Fatalf("stop with no container: %v", err)
 	}
-	b, err := s.Create(ctx, "before deleting module data")
+	b, err := s.Create(ctx, modules.UninstallBackupReason)
 	if err != nil || b.ID != "b1" || b.SHA256 != "abc" {
 		t.Fatalf("backup: %+v %v", b, err)
 	}

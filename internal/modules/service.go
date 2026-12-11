@@ -1785,7 +1785,7 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, func(), er
 	}
 	var b Backup
 	if err == nil {
-		b, err = s.d.Backups.Create(ctx, "before deleting module "+r.ID+" data")
+		b, err = s.d.Backups.Create(ctx, UninstallBackupReason)
 		if err == nil && (b.ID == "" || b.SHA256 == "") {
 			err = errors.New("the backup is incomplete")
 		}
@@ -1799,6 +1799,11 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, func(), er
 	}
 	return b, undo, nil
 }
+
+// UninstallBackupReason is the reason the core gives the supervisor for the backup it
+// takes before deleting a module's data. The supervisor takes only its own reasons;
+// manual makes a full backup that is listed and kept like one an admin takes.
+const UninstallBackupReason = "manual"
 
 // putBack is what an uninstall changed before it was saved: the login it locked
 // (or began to lock) and the container it stopped.
