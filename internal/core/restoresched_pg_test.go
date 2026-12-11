@@ -1741,3 +1741,43 @@ func TestRestoreAnswerLostIsFoundInTheJournal(t *testing.T) {
 		t.Fatalf("a countdown set while the found restore runs: %d %s", r.code, r.body)
 	}
 }
+
+// A restore the supervisor let go of with its ending not written, left for its
+// recovery, holds nobody: this core answers, so staff can work and a new restore
+// goes to the supervisor to decide.
+func TestRestoreLeftForRecoveryHoldsNobody(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})
+	f.clk.advance(time.Minute)
+	f.last(t).fire()
+	const started = "restore-20261112T090200Z-00000000000000bb"
+	if n := f.notice(t, f.staff); n["state"] != "running" {
+		t.Fatalf("running notice = %v", n)
+	}
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{{"id": started, "backup_id": heldBackup, "status": "running", "recovery": "journal_unpersisted",
+		"started": f.clk.now().UTC().Add(-time.Minute)}}
+	f.sup.mu.Unlock()
+	f.clk.advance(noticeCacheFor() + time.Second)
+	if n := f.notice(t, f.staff); n["state"] == "running" {
+		t.Fatalf("a restore left for recovery reads as running: %v", n)
+	}
+	before := len(f.sup.asked())
+	f.admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0})
+	if got := f.sup.asked(); len(got) != before+1 {
+		t.Fatalf("a new restore did not reach the supervisor: %v", got)
+	}
+}
+
+// The same holds for one this core doesn't track, as after a restart.
+func TestRestoreLeftForRecoveryBeforeARestartHoldsNobody(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{{"id": "restore-20261112T090200Z-00000000000000cc", "backup_id": heldBackup, "status": "running",
+		"recovery": "journal_unpersisted", "started": "2026-11-12T09:02:00Z"}}
+	f.sup.mu.Unlock()
+	if n := f.notice(t, f.staff); n["state"] != "none" {
+		t.Fatalf("a restore left for recovery shows %v", n)
+	}
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})
+}

@@ -177,7 +177,15 @@ func (s *restoreSched) busy() error {
 
 // activeRestore tells whether a supervisor record is a restore still under way.
 func activeRestore(rec *supRestore) bool {
-	return rec != nil && (rec.Status == "accepted" || rec.Status == "running")
+	return rec != nil && (rec.Status == "accepted" || rec.Status == "running") && !leftForRecovery(rec)
+}
+
+// leftForRecovery tells whether the supervisor's restore has let go of the record,
+// leaving it for recovery to close, as when its journal would not take the ending.
+// Nothing runs then: this core answering is the proof, so staff are not held behind
+// the maintenance screen, and a new restore goes to the supervisor to decide.
+func leftForRecovery(rec *supRestore) bool {
+	return rec != nil && rec.Status == "running" && rec.Recovery != ""
 }
 
 // supervisorBusy is the 409 a new restore gets while the supervisor is still running
@@ -665,7 +673,7 @@ func (s *restoreSched) notice(ctx context.Context) map[string]any {
 // reads that restore by its id, so a newer restore can't hide how this one ended.
 func (s *restoreSched) ended(ctx context.Context, id string) bool {
 	rec := s.track(ctx, id)
-	if rec == nil || rec.ID != id || (rec.Status != "completed" && rec.Status != "failed") {
+	if rec == nil || rec.ID != id || (rec.Status != "completed" && rec.Status != "failed" && !leftForRecovery(rec)) {
 		return false
 	}
 	s.mu.Lock()

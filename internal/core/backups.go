@@ -200,11 +200,14 @@ type supDestination struct {
 }
 
 type supRestore struct {
-	ID       string    `json:"id"`
-	BackupID string    `json:"backup_id"`
-	Source   string    `json:"source,omitempty"`
-	Status   string    `json:"status"`
-	Error    string    `json:"error,omitempty"`
+	ID       string `json:"id"`
+	BackupID string `json:"backup_id"`
+	Source   string `json:"source,omitempty"`
+	Status   string `json:"status"`
+	Error    string `json:"error,omitempty"`
+	// Recovery is set on a running record the supervisor's restore left for its
+	// recovery to finish, as when it could not write the ending to its journal.
+	Recovery string    `json:"recovery,omitempty"`
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished,omitempty"`
 	Reenter  []string  `json:"reenter,omitempty"`
