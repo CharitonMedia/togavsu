@@ -230,9 +230,11 @@ func sentInvoices(t *txn) map[domain.ID]bool {
 // queueAutopaySync saves, in the billing write's own transaction, an invoice_autopay_sync
 // row for each invoice t changed that autopay may need to act on: one with a scheduled
 // charge or a call that got no answer, one that already has a row (a sync may be working
-// it now), or one t sent on a matter with an active autopay. An existing row gets a new
-// seq, so a sync that read the invoice before this write commits keeps the row and the
-// invoice is compared again. afterCommit works the rows after the commit and the minute
+// it now), or one t sent on a matter with an active autopay. A new row, and an existing
+// row on each write, gets a new version from the invoice_autopay_sync_version sequence,
+// which never hands out a value twice. A sync that read the invoice before this write
+// commits keeps the row, even when another sync deleted the row it read and this write
+// saved a new one, and the invoice is compared again. afterCommit works the rows after the commit and the minute
 // tick finishes any a crash left, so the change and the work it calls for commit together.
 func (s *Service) queueAutopaySync(t *txn) error {
 	if !s.autopayOn() || inAutopay(t.ctx) || len(t.mirror) == 0 {
@@ -247,7 +249,7 @@ WHERE EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND st
  OR EXISTS (SELECT 1 FROM invoice_autopay_module_calls WHERE invoice_id = $1 AND status = 'waiting')
  OR EXISTS (SELECT 1 FROM invoice_autopay_sync WHERE invoice_id = $1)
  OR ($2 AND EXISTS (SELECT 1 FROM invoice_autopay WHERE matter_id = $3 AND status = 'active'))
-ON CONFLICT (invoice_id) DO UPDATE SET sent = invoice_autopay_sync.sent OR EXCLUDED.sent, seq = invoice_autopay_sync.seq + 1, updated_at = EXCLUDED.updated_at`,
+ON CONFLICT (invoice_id) DO UPDATE SET sent = invoice_autopay_sync.sent OR EXCLUDED.sent, seq = invoice_autopay_sync.seq + 1, version = nextval('invoice_autopay_sync_version'), updated_at = EXCLUDED.updated_at`,
 			string(id), sent[id], string(inv.MatterID), now); err != nil {
 			return err
 		}
@@ -302,12 +304,13 @@ func OnAutopayInvoiceReadForTest(f func(invoice domain.ID)) {
 // again. A cancel that got no answer keeps the row: the charge it cancels may still need
 // its replacement, so the row stays until the cancel is confirmed and the replacement is
 // scheduled. A row left by any other failure is tried again by the minute tick, and a
-// write that commits while the sync runs gives the row a new seq, so it stays for the
-// next sync. Callers hold autopayMu.
+// write that commits while the sync runs gives the row a new version, so it stays for
+// the next sync. The delete compares the version the sync read, which a row saved again
+// after another core's sync deleted it never repeats. Callers hold autopayMu.
 func (s *Service) runAutopaySync(ctx context.Context, id domain.ID) error {
 	var sent bool
-	var seq int64
-	err := s.apConn(ctx).QueryRowContext(ctx, `SELECT sent, seq FROM invoice_autopay_sync WHERE invoice_id = $1`, id).Scan(&sent, &seq)
+	var version int64
+	err := s.apConn(ctx).QueryRowContext(ctx, `SELECT sent, version FROM invoice_autopay_sync WHERE invoice_id = $1`, id).Scan(&sent, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -328,7 +331,7 @@ func (s *Service) runAutopaySync(ctx context.Context, id domain.ID) error {
 	if cerr != nil || cancel != nil {
 		return errors.Join(err, cerr)
 	}
-	if _, derr := s.apConn(ctx).ExecContext(ctx, `DELETE FROM invoice_autopay_sync WHERE invoice_id = $1 AND seq = $2`, id, seq); derr != nil && err == nil {
+	if _, derr := s.apConn(ctx).ExecContext(ctx, `DELETE FROM invoice_autopay_sync WHERE invoice_id = $1 AND version = $2`, id, version); derr != nil && err == nil {
 		err = derr
 	}
 	return err

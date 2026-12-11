@@ -1841,6 +1841,70 @@ func TestAutopayTwoCoresScheduleAnInvoiceOnce(t *testing.T) {
 	}
 }
 
+// TestAutopayTwoCoresKeepWorkSavedAfterTheirRead: a part payment on a scheduled invoice
+// saves its autopay work as a new row, and two cores on one database both read that row.
+// While the first core's sync waits after its read, the second core's sync moves the charge
+// and deletes the row, then a payment of the rest commits and saves the invoice's work as a
+// new row. The first core's sync then finishes and must delete only the row it read: the
+// last payment's row stays, and the next read cancels the paid invoice's charge.
+func TestAutopayTwoCoresKeepWorkSavedAfterTheirRead(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, _ := r.invoice(t, r.matter, 25, 300_00)
+	// The part payment's own work is left for the timed reads, so the two cores' syncs are
+	// the only ones.
+	billing.StopAutopaySyncForTest(true)
+	t.Cleanup(func() { billing.StopAutopaySyncForTest(false) })
+	r.f.admin.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{"contact_id": r.contact, "matter_id": r.matter, "amount_cents": 25000,
+		"destination": "operating", "method": "check", "invoice_id": inv})
+	billing.StopAutopaySyncForTest(false)
+
+	other, err := Open(context.Background(), r.f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+
+	var entered atomic.Bool
+	var otherErr error
+	paid := 0
+	billing.OnAutopayInvoiceReadForTest(func(id domain.ID) {
+		if string(id) != inv || !entered.CompareAndSwap(false, true) {
+			return
+		}
+		otherErr = other.Billing.PollAutopay(context.Background())
+		// The payment's own after-commit work waits behind the first sync in production; here
+		// it is stopped, as a crash would, so only the saved row can finish the work.
+		billing.StopAutopaySyncForTest(true)
+		defer billing.StopAutopaySyncForTest(false)
+		paid = r.f.admin.do("POST", "/api/v1/payments", map[string]any{"contact_id": r.contact, "matter_id": r.matter, "amount_cents": 50000,
+			"destination": "operating", "method": "check", "invoice_id": inv}).code
+	})
+	t.Cleanup(func() { billing.OnAutopayInvoiceReadForTest(nil) })
+	_ = r.f.app.Billing.PollAutopay(context.Background())
+	billing.OnAutopayInvoiceReadForTest(nil)
+	if !entered.Load() || otherErr != nil || paid != http.StatusCreated {
+		t.Fatalf("the second core's sync: ran %v, %v; payment %d", entered.Load(), otherErr, paid)
+	}
+	_, sid, status, amount := r.charge(t, inv)
+	if status != "scheduled" || amount != 50000 {
+		t.Fatalf("the second core didn't move the charge: %s %d", status, amount)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync WHERE invoice_id=$1`, inv) != 1 {
+		t.Fatal("the first core's sync deleted the work the payment saved after its read")
+	}
+
+	r.poll(t)
+	if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("the paid invoice's charge at LawPay: %s", rec.Status)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled'`, inv) != 0 {
+		t.Fatal("the paid invoice is still scheduled")
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync`) != 0 {
+		t.Fatal("finished work was left to do again")
+	}
+}
+
 // TestAutopayCancelKeepsItsWorkUntilReplaced: a write-off moves the invoice's charge and
 // LawPay never sees the cancel. The invoice's work stays saved while the cancel waits. The
 // next read confirms the cancel, then saving the replacement fails, as a crash there would;
