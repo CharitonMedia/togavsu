@@ -182,8 +182,8 @@ function browser(opaque, storage = sharedStorage()) {
     },
   });
   const realAPI = window.TogavsuFormsOffline;
-  const api = { ...realAPI, enqueue(url, body, headers, formId, credentials, response = fixtureResponse(formId)) {
-    return realAPI.enqueue(url, body, headers, formId, credentials, response);
+  const api = { ...realAPI, enqueue(url, body, headers, formId, credentials, response = fixtureResponse(formId), memoryOnly) {
+    return realAPI.enqueue(url, body, headers, formId, credentials, response, memoryOnly);
   } };
   function fixtureResponse(formId) {
     return (typeof formId === "string" ? formId.split(":")[0] : formId?.[0]) || "fixture-response";
@@ -2542,14 +2542,14 @@ async function replayKeepsCredentialPolicy() {
   assert.deepEqual(next.queue(), []);
 }
 
-async function quotaDoesNotShortenRetryAfter(storage, storageRecovers, live = false) {
+async function quotaDoesNotShortenRetryAfter(storage, storageRecovers, live = false, ordinary = false) {
   const first = browser(false, storage);
   const second = browser(false, storage);
   const commits = [];
   const start = first.now();
   const blockedWrite = deferred();
   const old = live ? "name=Old&csrf=csrf" : "name=Old";
-  const response = { status: 429, headers: new Headers({ "Retry-After": "5" }) };
+  const response = { status: ordinary ? 503 : 429, headers: new Headers({ "Retry-After": "5" }) };
   const save = async (url, { method, body }) => {
     if (method === "GET") return notSaved;
     commits.push([body, first.now() - start]);
@@ -2564,10 +2564,10 @@ async function quotaDoesNotShortenRetryAfter(storage, storageRecovers, live = fa
   };
   let turn;
   if (live) {
-    const form = { "hx-post": "/save", "data-autosave": "1" };
+    const form = { "hx-post": "/save", "data-autosave": "1", ...ordinary && { "data-autosave-response": "" } };
     turn = first.sendRequest(first.configureRequest(form, { name: "Old" }), async () => response);
   } else {
-    await first.api.enqueue("/save", old);
+    await first.api.enqueue("/save", old, {}, undefined, undefined, ordinary ? "" : undefined);
     first.fetch(async () => response);
     turn = first.api.flush();
   }
@@ -2594,6 +2594,51 @@ async function quotaDoesNotShortenRetryAfter(storage, storageRecovers, live = fa
   await Promise.all([turn, next, first.api.flush()]);
   assert.deepEqual(commits, [[old, 5000], ["name=New", 5000]]);
   assert.deepEqual(first.queue(), []);
+  assert.equal((await first.api.heldDrafts()).length, 0);
+}
+
+async function maskedDraftStaysInMemory() {
+  const storage = sharedStorage();
+  const tab = browser(false, storage);
+  const other = browser(false, storage);
+  const writes = [];
+  storage.write = (_, value) => writes.push(value);
+  const form = { "hx-post": "/save", "data-autosave": "1", "data-autosave-response": "" };
+  const field = "people[0].masked";
+  const answer = "fixture-sensitive-value";
+  const controls = { "[data-autosave-masked='1']": [{ name: field, value: answer }] };
+  let send;
+  await tab.sendRequest(tab.configureRequest(form, { [field]: answer }, controls), async (body) => {
+    send = body;
+    assert.equal(new URLSearchParams(body).get(field), answer);
+    assert.equal(tab.queue().length, 0, "the live POST has no durable body");
+    return { status: 503 };
+  });
+  assert.equal(other.queue().length, 0, "backoff leaves only a shared position");
+  tab.fetch(async () => ({ status: 422 }));
+  await tab.advance(1000);
+  assert.deepEqual(tab.calls, [send]);
+  assert.deepEqual(Array.from(await tab.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[send, 422]]);
+  assert.equal((await other.api.heldDrafts()).length, 0);
+  assert.ok(writes.length > 0, "the queue reserved a shared position");
+  assert.ok(writes.every((value) => !value.includes(answer)), "no storage write contains the masked answer");
+}
+
+async function abortAfterMarkingPendingBeforePost() {
+  const storage = sharedStorage();
+  const tab = browser(false, storage);
+  const form = { "hx-post": "/save", "data-autosave": "1", "data-autosave-response": "" };
+  const request = tab.configureRequest(form, { name: "Cancelled before sending" });
+  storage.write = (key, value) => {
+    if (!key.startsWith("togavsu-forms:entry:") || JSON.parse(value)?.prepared !== 2) return;
+    delete storage.write;
+    tab.listeners["htmx:abort"]({ detail: { elt: request.elt } });
+  };
+  await tab.sendRequest(request);
+  assert.deepEqual(tab.liveCalls, []);
+  assert.equal((await tab.api.heldDrafts()).length, 0, "an unsent ordinary POST needs no recovery");
+  await tab.sendRequest(tab.configureRequest(form, { name: "Next" }));
+  assert.deepEqual(tab.liveCalls, ["name=Next&csrf=csrf"]);
 }
 
 async function previousPerEntryDraftKeepsItsPlace() {
@@ -2791,6 +2836,9 @@ async function main() {
     quotaDoesNotShortenRetryAfter(sharedStorage(), true),
     quotaDoesNotShortenRetryAfter(sharedStorage(), true, true),
     quotaDoesNotShortenRetryAfter(storageWithIndexedDB(), false), replayKeepsCredentialPolicy(),
+    quotaDoesNotShortenRetryAfter(sharedStorage(), false, false, true),
+    quotaDoesNotShortenRetryAfter(sharedStorage(), false, true, true), maskedDraftStaysInMemory(),
+    abortAfterMarkingPendingBeforePost(),
     liveAndReplayShareOrder(sharedStorage(), false), liveAndReplayShareOrder(sharedStorage(), true),
     liveAndReplayShareOrder(storageWithIndexedDB(), false), liveAndReplayShareOrder(storageWithIndexedDB(), true),
     liveAndReplayShareOrder(both, false, fallback),

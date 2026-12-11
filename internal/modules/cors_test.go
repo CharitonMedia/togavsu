@@ -213,7 +213,7 @@ func TestSaturatedUnknownPublicAdmissionSkipsModuleLookup(t *testing.T) {
 		Now:      func() time.Time { return now },
 	}}
 	for range 60 {
-		if wait, err := svc.admitPublic(context.Background(), "", publicDraft{}, 0); wait != 0 || err != nil {
+		if wait, _, err := svc.admitPublic(context.Background(), "", publicDraft{}, 0); wait != 0 || err != nil {
 			t.Fatalf("fill shared bucket: wait %s, error %v", wait, err)
 		}
 	}

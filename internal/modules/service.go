@@ -1818,14 +1818,17 @@ func (s *Service) forget(id string) {
 
 var errInstalledManifest = errors.New("load installed module manifest")
 
+func (s *Service) cachedInstalled(id string) *Installed {
+	s.cacheMu.RLock()
+	defer s.cacheMu.RUnlock()
+	return s.cache[id]
+}
+
 // Installed returns an installed module's manifest and approvals. It reads through a
 // small cache that lifecycle changes clear, so screens and the API follow installs,
 // updates and removals without a restart.
 func (s *Service) Installed(ctx context.Context, id string) (*Installed, error) {
-	s.cacheMu.RLock()
-	in, ok := s.cache[id]
-	s.cacheMu.RUnlock()
-	if ok {
+	if in := s.cachedInstalled(id); in != nil {
 		return in, nil
 	}
 	r, err := s.row(ctx, id)
@@ -1843,7 +1846,7 @@ func (s *Service) Installed(ctx context.Context, id string) (*Installed, error) 
 	if err != nil {
 		return nil, err
 	}
-	in = &Installed{ID: r.ID, Version: r.Version, Status: r.Status, Enabled: r.Enabled, Manifest: pkg.Manifest, Approved: map[string]bool{}, TokenID: r.TokenID}
+	in := &Installed{ID: r.ID, Version: r.Version, Status: r.Status, Enabled: r.Enabled, Manifest: pkg.Manifest, Approved: map[string]bool{}, TokenID: r.TokenID}
 	for _, sc := range scopes {
 		in.Approved[sc] = true
 	}

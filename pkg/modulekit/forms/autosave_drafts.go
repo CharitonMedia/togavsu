@@ -9,7 +9,11 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -23,6 +27,7 @@ const (
 
 var errAutosaveStale = errors.New("this draft no longer has a current save reservation")
 var errAutosaveDuplicate = errors.New("draft already saved")
+var errAutosaveCommitUnknown = errors.New("save commit outcome is unknown")
 
 // AutosaveAuthorize resolves the request to a stable key for the form record and
 // checks permission to edit it. Return the same key on GET and POST, across URLs
@@ -283,11 +288,25 @@ func PostgresAutosaveHandlerForm(form Form, db *sql.DB, save func(*http.Request,
 				}
 			}
 			if err := tx.Commit(); err != nil {
-				return transient(err)
+				if autosaveCommitRolledBack(err) {
+					return transient(err)
+				}
+				return nil, fmt.Errorf("%w: %w", errAutosaveCommitUnknown, err)
 			}
 			return answers, nil
 		},
 	}, authorize...)
+}
+
+func autosaveCommitRolledBack(err error) bool {
+	if errors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err) {
+		return true
+	}
+	var pg *pgconn.PgError
+	// An integrity or transaction rollback error from COMMIT confirms the
+	// rollback. Connection and transaction completion errors can lose the reply.
+	return errors.As(err, &pg) && (pg.SeverityUnlocalized == "ERROR" || pg.Severity == "ERROR") &&
+		(strings.HasPrefix(pg.Code, "23") || (strings.HasPrefix(pg.Code, "40") && pg.Code != "40003"))
 }
 
 func lockAutosavePreparation(ctx context.Context, tx *sql.Tx, scope string) error {

@@ -31,7 +31,7 @@ import (
 // file answers are set only by the upload endpoint.
 //
 // OfflineQueueJS sends live HTMX autosaves and queued retries in order per storage
-// key. It keeps failed, offline, and waiting saves in localStorage when available.
+// key. Drafts with masked answers stay in memory. Other drafts can use localStorage.
 // Non-retryable replay rejections are available through heldDrafts().
 const OfflineQueueJS = `(function(){
   var KEY = window.TOGAVSU_FORMS_QUEUE_KEY || "togavsu-forms-offline-queue";
@@ -77,6 +77,7 @@ const OfflineQueueJS = `(function(){
   var retry;
   var wakeTimer;
   var wakeAt;
+  var resumeOnline;
   var databases = {};
   var writing = Promise.resolve();
   var sending = Promise.resolve();
@@ -221,7 +222,7 @@ const OfflineQueueJS = `(function(){
     var held = status && Object.assign({}, item, {heldStatus:status});
     var key = ENTRY_PREFIX + item.id;
     var stored = false;
-    if (status && shared) {
+    if (status && shared && !item.memoryOnly) {
       try {
         localStorage.setItem(key, JSON.stringify(held));
         stored = true;
@@ -268,7 +269,7 @@ const OfflineQueueJS = `(function(){
     if (shared && navigation) {
       removeRecoveredHolds();
       for (var held of mem.values()) {
-        if (!held.heldStatus) continue;
+        if (!held.heldStatus || held.memoryOnly) continue;
         var key = ENTRY_PREFIX + held.id;
         var doneKey = DONE_PREFIX + held.id;
         try {
@@ -486,17 +487,19 @@ const OfflineQueueJS = `(function(){
   async function storeEntry(entry, form){
     var first = unpublished.values().next().value;
     if (shared && (!first || first === entry)) {
-      var original = originals.has(draftId(entry.id));
-      if (original && !markers.has(entry.id)) await reserve(entry);
-      var waiting = original && markers.has(entry.id);
-      try {
-        localStorage.setItem(ENTRY_PREFIX + entry.id, JSON.stringify(waiting ? Object.assign({}, entry, {waiting:true}) : entry));
-        mem.delete(entry.id);
-        if (!waiting) forgetMarker(entry.id);
-        unpublished.delete(entry);
-        clearStorageFailure(entry);
-        return;
-      } catch (e) { /* Share just the position if there is room. */ }
+      if (!entry.memoryOnly) {
+        var original = originals.get(draftId(entry.id))?.transmit;
+        if (original && !markers.has(entry.id)) await reserve(entry);
+        var waiting = original && markers.has(entry.id);
+        try {
+          localStorage.setItem(ENTRY_PREFIX + entry.id, JSON.stringify(waiting ? Object.assign({}, entry, {waiting:true}) : entry));
+          mem.delete(entry.id);
+          if (!waiting) forgetMarker(entry.id);
+          unpublished.delete(entry);
+          clearStorageFailure(entry);
+          return;
+        } catch (e) { /* Share just the position if there is room. */ }
+      }
       await reserve(entry);
     }
     if (markers.has(entry.id)) {
@@ -657,8 +660,24 @@ const OfflineQueueJS = `(function(){
     if (withCredentials !== undefined) entry.withCredentials = withCredentials;
     return entry;
   }
-  function enqueue(url, body, headers, formId, credentials, response){
+  function containsMaskedAnswer(body, names){
+    return names.some(function(name){
+      return body.getAll(name).some(function(value){ return value !== "" && value !== "__clear__"; });
+    });
+  }
+  function maskedControls(form){
+    return Array.from(form?.querySelectorAll?.("[data-autosave-masked='1']") || []).filter(function(input){
+      return input?.name;
+    });
+  }
+  function enqueue(url, body, headers, formId, credentials, response, memoryOnly){
     var entry = makeEntry(url, body, headers, formId, undefined, credentials, response);
+    if (memoryOnly) entry.memoryOnly = true;
+    else if (isWholeForm(entry)) {
+      var params = new URLSearchParams(body);
+      var form = findForm(entry, params);
+      if (containsMaskedAnswer(params, maskedControls(form).map(function(input){ return input.name; }))) entry.memoryOnly = true;
+    }
     var context = navigationContext(entry);
     return admit(function(){ return queueEntry(entry, context); });
   }
@@ -854,7 +873,7 @@ const OfflineQueueJS = `(function(){
   }
   async function watchSave(item, matchForm, send, beforeCheck, received, original){
     var cancel = original?.signal;
-    if (cancel?.aborted) return {cancelled:true};
+    if (cancel?.aborted) return {cancelled:true, unsent:true};
     var save = new AbortController();
     var checking = new AbortController();
     var wait;
@@ -885,7 +904,10 @@ const OfflineQueueJS = `(function(){
     try {
       var outcome = await Promise.race([
         new Promise(function(resolve){
-          stop = function(){ resolve({result:{cancelled:true}, abandoned:true}); };
+          stop = function(){
+            var known = received?.() || reply;
+            resolve({result:known?.saved ? known : {cancelled:true}, abandoned:true});
+          };
           cancel?.addEventListener("abort", stop);
         }),
         send(save.signal).catch(function(){ return {status:0, unknown:true}; }).then(function(result){
@@ -982,6 +1004,13 @@ const OfflineQueueJS = `(function(){
     return Number.isFinite(wait) ? wait : 0;
   }
   async function publishRetry(item, form){
+    if (item.memoryOnly) {
+      if (!markers.has(item.id)) return true;
+      try {
+        localStorage.setItem(ENTRY_PREFIX + item.id, JSON.stringify({id:item.id, at:item.at}));
+        return true;
+      } catch (e) { return false; }
+    }
     if (mem.has(item.id)) {
       await storeEntry(item, form);
       return !mem.has(item.id);
@@ -1009,9 +1038,8 @@ const OfflineQueueJS = `(function(){
         await new Promise(function(resolve){ window.setTimeout(resolve, Math.min(1000, remaining)); });
       }
     }
-    var canRelease = published || !item.verifyBeforeRetry;
-    if (canRelease && navigator.onLine) wakeAfter(Math.max(0, item.retryAt - Date.now()));
-    return canRelease;
+    if (published && navigator.onLine) wakeAfter(Math.max(0, item.retryAt - Date.now()));
+    return published;
   }
   function notifyFailure(form, status){
     var target = form || document.body;
@@ -1106,7 +1134,7 @@ const OfflineQueueJS = `(function(){
       blocked.push(item);
     }
   }
-  async function replay(batch, live, liveRequest){
+  async function replay(batch, liveRequest){
     waitingFor = null;
     var head;
     while (head || navigator.onLine) {
@@ -1115,7 +1143,7 @@ const OfflineQueueJS = `(function(){
         if (!navigator.onLine || !head) return;
       }
       var id = draftId(head.id);
-      var original = originals.get(id) || (live && head.id === live.id ? liveRequest : null);
+      var original = originals.get(id);
       var useXHR = original && original === liveRequest && !head.verifyBeforeRetry;
       originals.delete(id);
       delete head.waiting;
@@ -1123,7 +1151,16 @@ const OfflineQueueJS = `(function(){
       function matchForm(){
         return findForm(head, params);
       }
-      var target = original?.form || matchForm();
+      var target = (original?.transmit ? original.form : matchForm()) || original?.form;
+      var request = original;
+      if (!request && target) {
+        var cancel = new AbortController();
+        request = {signal:cancel.signal, abort:function(){
+          if (cancel.signal.aborted) return;
+          cancel.abort();
+          window.htmx?.trigger(target, "htmx:sendAbort", {elt:target});
+        }};
+      }
       function beforeCheck(){
         // A tab that picks up this draft during the check must verify it too.
         head.verifyBeforeRetry = true;
@@ -1134,18 +1171,18 @@ const OfflineQueueJS = `(function(){
         var protocol = usesReceipts(head);
         if (!protocol && head.prepared === POST_PENDING) return {status:UNCONFIRMED, uncertain:true};
         if (!validEntry(head)) return {status:400};
-        if (original?.signal.aborted) return {cancelled:true};
+        if (request?.signal.aborted) return {cancelled:true};
         if (protocol && (head.verifyBeforeRetry || head.prepared === POST_PENDING)) {
           head.verifyBeforeRetry = true;
           // The previous POST may have committed after its first check.
-          var checked = await boundedCheck(head, false, matchForm(), original);
+          var checked = await boundedCheck(head, false, matchForm(), request);
           if (!checked.notSaved) return checked;
         }
         // Reserve the server revision before the POST can reach the server.
         // This also finds completed drafts left in storage by a closed tab.
         if (protocol && !head.prepared && !(head.response === undefined && head.verifyBeforeRetry)) {
-          var prepared = await boundedCheck(head, true, matchForm(), original);
-          if (original?.signal.aborted) return {cancelled:true};
+          var prepared = await boundedCheck(head, true, matchForm(), request);
+          if (request?.signal.aborted) return {cancelled:true};
           if (!prepared.notSaved) return prepared;
           if (!validRevision(prepared.revision)) return {status:0, retryAfter:prepared.retryAfter};
           // A retry must keep this reservation, even if the server prunes it.
@@ -1157,38 +1194,49 @@ const OfflineQueueJS = `(function(){
         if (shared && !await withQueue(function(){
           var key = ENTRY_PREFIX + head.id;
           var stored;
+          function markOrdinaryPosition(){
+            if (protocol || !stored) return true;
+            try {
+              localStorage.setItem(key, JSON.stringify({
+                id:head.id, at:head.at, url:head.url, formId:head.formId,
+                response:"", responseHint:formResponse(head), prepared:POST_PENDING, waiting:true
+              }));
+              return true;
+            } catch (e) { return false; }
+          }
           try {
             stored = readEntry(key);
           } catch (e) { return false; }
+          // A retry that kept the send turn can reuse its pending marker.
+          if (stored?.prepared === POST_PENDING) return true;
+          if (head.memoryOnly) return markOrdinaryPosition();
+          var pending = Object.assign({}, head, {prepared:POST_PENDING});
+          delete pending.retryAt;
+          delete pending.retryDelay;
           try {
-            localStorage.setItem(key, JSON.stringify(Object.assign({}, head, {prepared:POST_PENDING})));
+            localStorage.setItem(key, JSON.stringify(pending));
           } catch (e) {
             // If storage can only hold a position, keep using the memory fallback.
             if (typeof stored?.body === "string") return false;
-            if (!protocol && stored) {
-              try {
-                localStorage.setItem(key, JSON.stringify({
-                  id:head.id, at:head.at, url:head.url, formId:head.formId,
-                  response:"", responseHint:formResponse(head), prepared:POST_PENDING, waiting:true
-                }));
-              } catch (e) { return false; }
-            }
-            return true;
+            return markOrdinaryPosition();
           }
           mem.delete(head.id);
           unpublished.delete(head);
           clearStorageFailure(head);
           return true;
         })) return {status:0};
-        var result = await (useXHR ? original.transmit(head, matchForm, beforeCheck) : post(head, matchForm, params, beforeCheck, original));
-        if (!protocol && (result.unknown || result.cancelled)) return {status:result.status || UNCONFIRMED, uncertain:true};
+        var result = await (useXHR ? original.transmit(head, matchForm, beforeCheck) : post(head, matchForm, params, beforeCheck, request));
+        if (!protocol && (result.unknown || (result.cancelled && !result.unsent))) {
+          return {status:result.status || UNCONFIRMED, uncertain:true};
+        }
         return result;
       }
       var result;
-      if (useXHR) activeRequests.set(original.form, original.abort);
+      if (request && target) activeRequests.set(target, request.abort);
       try { result = await sendHead(); }
-      finally { if (useXHR) activeRequests.delete(original.form); }
-      if (original?.signal.aborted && !result.uncertain) result = {cancelled:true};
+      finally {
+        if (request && target && activeRequests.get(target) === request.abort) activeRequests.delete(target);
+      }
       if (usesReceipts(head) && result.unknown) head.verifyBeforeRetry = true;
       if (useXHR) original.onResult(result);
       var status = result.status;
@@ -1197,8 +1245,10 @@ const OfflineQueueJS = `(function(){
         var canRelease = await deferRetry(head, result, target);
         if (useXHR) original.onQueued();
         if (canRelease && !head.verifyBeforeRetry) return;
-        // Keep control of this draft if storage cannot share its retry state.
         if (canRelease) head = null;
+        // The stored POST may still be marked pending. Retry the in-memory
+        // draft before another tab can interpret it as interrupted.
+        else if (!navigator.onLine) await new Promise(function(resolve){ resumeOnline = resolve; });
         continue;
       }
       retry = null;
@@ -1256,7 +1306,7 @@ const OfflineQueueJS = `(function(){
         await storeEntry(entry, form);
         if (unpublished.has(entry)) liveOnly = entry;
         turn = scheduleReplay(async function(){
-          try { await replay(new Set([draftId(entry.id)]), entry, request); }
+          try { await replay(new Set([draftId(entry.id)]), request); }
           finally {
             await withQueue(async function(){
               if (liveOnly === entry) liveOnly = null;
@@ -1268,7 +1318,9 @@ const OfflineQueueJS = `(function(){
         // Keep the request headers in memory for the first queued fetch.
         var original = navigator.onLine && (!q || retryState(q[0]).at <= Date.now() ||
           (q[0].verifyBeforeRetry && !sameResponse(q[0], entry)));
-        await queueEntry(entry, request.context, form, original ? request : null);
+        await queueEntry(entry, request.context, form, original ? request : {
+          form:form, signal:request.signal, abort:request.abort
+        });
         reportQueued();
       }
     });
@@ -1390,10 +1442,10 @@ const OfflineQueueJS = `(function(){
     // strip file inputs entirely (answers come from the upload endpoint only).
     var root = elt;
     if (root && root.querySelectorAll) {
-      var masked = root.querySelectorAll("[data-autosave-masked='1']");
+      var masked = maskedControls(root);
+      request._togavsuMasked = masked.map(function(input){ return input.name; });
       for (var mi=0; mi<masked.length; mi++){
         var inp = masked[mi];
-        if (!inp || !inp.name) continue;
         if (inp.value == null || String(inp.value) === "") {
           delete params[inp.name];
         }
@@ -1436,11 +1488,13 @@ const OfflineQueueJS = `(function(){
     var send = xhr.send.bind(xhr);
     xhr.send = function(body){
       if (typeof body !== "string") return send(body);
-      var posted = new URLSearchParams(body).getAll("response_id");
+      var params = new URLSearchParams(body);
+      var posted = params.getAll("response_id");
       var credentials = credentialHeaders(request.elt);
       var entry = makeEntry(path, body, xhrHeaders.get(xhr), formIdentity(request.elt, posted.length ? posted : ""),
         !!xhr.withCredentials, credentials, request.elt.getAttribute("data-autosave-response"));
       if (!isWholeForm(entry)) return send(body);
+      if (containsMaskedAnswer(params, request._togavsuMasked || [])) entry.memoryOnly = true;
       var queued = false;
       var settled = false;
       var cancel = new AbortController();
@@ -1463,6 +1517,7 @@ const OfflineQueueJS = `(function(){
       xhr.onabort = function(e){
         if (abandoned) return;
         if (cancel.signal.aborted) return;
+        if (response?.saved) { settleHTMX(true); return; }
         cancel.abort();
         if (!settled && onabort) onabort.call(this, e);
         else if (settled) window.htmx?.trigger(request.elt, "htmx:sendAbort", detail);
@@ -1470,8 +1525,12 @@ const OfflineQueueJS = `(function(){
       };
       // loadend hands a native timeout to the queue and settles HTMX after storage.
       xhr.ontimeout = null;
-      function settleHTMX(){
+      function settleHTMX(saved){
         if (!settled && onload) {
+          if (saved) {
+            detail.successful = true;
+            detail.failed = false;
+          }
           // Complete HTMX's request bookkeeping without handling a response.
           function skipResponse(e){
             if (e.detail && e.detail.xhr === xhr) e.preventDefault();
@@ -1542,7 +1601,8 @@ const OfflineQueueJS = `(function(){
           }
           xhr.onerror = function(e){
             captureStatus();
-            if (!settled && onerror && response && (response.saved || rejected(response.status))) {
+            if (response?.saved) settleHTMX(true);
+            else if (!settled && onerror && response && rejected(response.status)) {
               settled = true;
               onerror.call(this, e);
             }
@@ -1569,7 +1629,7 @@ const OfflineQueueJS = `(function(){
       }
       function onResult(result){
         queued = !result.saved && !result.cancelled && !result.uncertain && !rejected(result.status);
-        if (!queued) settleHTMX();
+        if (!queued) settleHTMX(result.saved);
       }
       if (!activeRequests.has(request.elt)) activeRequests.set(request.elt, stopRequest);
       return deliver(entry, {transmit:transmit, onResult:onResult, onQueued:reportQueued, form:request.elt, headers:xhrHeaders.get(xhr),
@@ -1585,7 +1645,13 @@ const OfflineQueueJS = `(function(){
         e.key === DONE_PREFIX + waitingFor || (e.key.startsWith(ENTRY_PREFIX) &&
           (markers.size || unconfirmedIDs.has(e.key.slice(ENTRY_PREFIX.length))))) flush();
   });
-  window.addEventListener("online", flush);
+  window.addEventListener("online", function(){
+    if (resumeOnline) {
+      resumeOnline();
+      resumeOnline = null;
+    }
+    return flush();
+  });
   window.TogavsuFormsOffline = {enqueue:enqueue, flush:flush, heldDrafts:heldDrafts, recoverDraft:recoverDraft, key:KEY, csrfToken:csrfToken};
   function onLoad(){
     if (!navigator.onLine) return withQueue(readQueue);
@@ -1904,6 +1970,8 @@ func autosaveHandler(form Form, drafts autosaveDrafts, authorize ...AutosaveAuth
 				status = http.StatusUnprocessableEntity
 			case errors.Is(err, ErrAutosaveTransient):
 				status = http.StatusServiceUnavailable
+			case errors.Is(err, errAutosaveCommitUnknown):
+				status = http.StatusGatewayTimeout
 			}
 			http.Error(w, "save failed", status)
 			return

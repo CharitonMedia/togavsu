@@ -187,6 +187,13 @@ async function checkScriptOrder(inlineQueueFirst) {
     succeed() {
       this.respond(204, new Headers({ "X-Togavsu-Autosave": "saved" }));
     }
+    receiveHeaders(status, headers) {
+      this.readyState = 2;
+      this.status = status;
+      this.responseURL = new URL(this.url, document.baseURI).href;
+      this.responseHeaders = headers;
+      this.dispatchEvent(new BrowserEvent("readystatechange"));
+    }
     respond(status, headers, responseURL = new URL(this.url, document.baseURI).href) {
       live = undefined;
       this.readyState = 4;
@@ -240,7 +247,7 @@ async function checkScriptOrder(inlineQueueFirst) {
     btoa,
     Date: class extends Date { static now() { return start + elapsed; } },
     clearTimeout: (fn) => timers.delete(fn),
-    fetch: async (url, { method, body, headers }) => {
+    fetch: async (url, { method, body, headers, signal }) => {
       if (headers["X-Togavsu-Autosave-Prepare"]) {
         preparations.push(url);
         return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "not-saved", "X-Togavsu-Autosave-Revision": "7" }) };
@@ -252,7 +259,7 @@ async function checkScriptOrder(inlineQueueFirst) {
       assert.equal(live, undefined, "replay waits for the live HTMX request");
       sent.push({ body, csrf: headers["X-CSRF-Token"] });
       replayedHeaders.push(new Headers(headers));
-      return replayResponse(body);
+      return replayResponse(body, signal);
     },
     console: { ...console, error(message) {
       if (!/^(htmx:(afterRequest|sendAbort|responseError),|Response Status Error Code (304|503) from \/save,)/.test(message)) console.error(message);
@@ -373,6 +380,57 @@ async function checkScriptOrder(inlineQueueFirst) {
   await window.TogavsuFormsOffline.flush();
   assert.equal(sent.length, beforeAbort, "an abort before the POST retires the draft");
   assert.equal(outcomes.pop(), "aborted");
+
+  for (const tagged of [true, false]) {
+    if (!tagged) form.removeAttribute("data-autosave-response");
+    const blocker = window.htmx.ajax("POST", "/save", { source: form });
+    await new Promise(setImmediate);
+    assert.ok(live);
+    await window.htmx.ajax("POST", "/save", { source: form });
+    assert.equal(outcomes.pop(), true);
+    let startReplay;
+    const replayStarted = new Promise((resolve) => { startReplay = resolve; });
+    let fetchSignal;
+    replayResponse = (_, signal) => new Promise((resolve, reject) => {
+      fetchSignal = signal;
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      startReplay();
+    });
+    live.succeed();
+    await blocker;
+    const flushing = window.TogavsuFormsOffline.flush();
+    await replayStarted;
+    window.htmx.trigger(form, "htmx:abort");
+    assert.equal(outcomes.pop(), "aborted");
+    await flushing;
+    assert.equal(fetchSignal.aborted, true, "HTMX abort cancels the active queued fetch");
+    const held = await window.TogavsuFormsOffline.heldDrafts();
+    assert.equal(held.length, tagged ? 0 : 1);
+    if (!tagged) {
+      assert.equal(held[0].heldStatus, 504);
+      assert.equal(await window.TogavsuFormsOffline.recoverDraft(held[0].id), true);
+    }
+  }
+  form.setAttribute("data-autosave-response", "response-a");
+  replayResponse = () => saveAcknowledged;
+
+  let afterRequest;
+  const observeResult = (event) => { afterRequest = event.detail; };
+  form.addEventListener("htmx:afterRequest", observeResult);
+  const acknowledged = window.htmx.ajax("POST", "/save", { source: form });
+  await new Promise(setImmediate);
+  const acknowledgedSends = sent.length;
+  live.receiveHeaders(200, saveAcknowledged.headers);
+  live.fail();
+  await acknowledged;
+  await window.TogavsuFormsOffline.flush();
+  form.removeEventListener("htmx:afterRequest", observeResult);
+  assert.equal(afterRequest.successful, true, "a lost response body still completes the HTMX request");
+  assert.deepEqual(outcomes, [true, "aborted"], "a saved acknowledgment suppresses the body error");
+  assert.equal(values.size, 0);
+  await advance(1000);
+  assert.equal(sent.length, acknowledgedSends, "the acknowledged POST is never retried");
+
   const beforeLoss = sent.length;
   const networkFailure = window.htmx.ajax("POST", "/save", { source: form });
   await new Promise(setImmediate);

@@ -3,6 +3,7 @@ package forms
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 func TestAutosavePatchApply(t *testing.T) {
@@ -383,6 +386,103 @@ func TestPostgresAutosaveDraftReceipts(t *testing.T) {
 			t.Fatalf("after committing, got %d receipts, want 5", receipts)
 		}
 	})
+}
+
+func TestPostgresAutosaveCommitOutcomes(t *testing.T) {
+	dsn := testkit.NewDatabase(t, "forms", t.Name())
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loseReply bool
+	conn := sql.OpenDB(commitReplyConnector{stdlib.GetConnector(*config), &loseReply})
+	t.Cleanup(func() { _ = conn.Close() })
+	ctx := context.Background()
+	for _, ddl := range []string{
+		`CREATE TABLE autosave_drafts (
+			scope text NOT NULL, draft_id text NOT NULL, sequence bigint NOT NULL, saved boolean NOT NULL,
+			PRIMARY KEY (scope, draft_id))`,
+		`CREATE TABLE answers (name text UNIQUE DEFERRABLE INITIALLY DEFERRED)`,
+		`INSERT INTO answers VALUES ('existing')`,
+	} {
+		if _, err := conn.ExecContext(ctx, ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saves := 0
+	handler := PostgresAutosaveHandlerForm(Form{}, conn, func(r *http.Request, tx *sql.Tx, patch AutosavePatch) (Answers, error) {
+		saves++
+		_, err := tx.ExecContext(r.Context(), `INSERT INTO answers VALUES ($1)`, patch.Value)
+		return nil, err
+	}, authorizeTestForm)
+	post := func(id, revision, value string, want int) {
+		t.Helper()
+		req := autosaveDraftRequest(http.MethodPost, id, "form", strings.NewReader(fmt.Sprintf(`{"field":"name","value":%q}`, value)))
+		req.Header.Set(autosaveRevisionHeader, revision)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != want || (res.Header().Get("X-Togavsu-Autosave") == "saved") != (want == http.StatusNoContent) {
+			t.Fatalf("post %q: got %d, want %d, headers %v", value, res.Code, want, res.Header())
+		}
+	}
+	post("", "", "existing", http.StatusServiceUnavailable)
+	loseReply = true
+	post("", "", "ordinary", http.StatusGatewayTimeout)
+	revision := prepareAutosave(t, handler, "tagged", "form")
+	loseReply = true
+	post("tagged", revision, "tagged", http.StatusGatewayTimeout)
+	assertAutosaveStatus(t, handler, "tagged", "form", "saved")
+	post("tagged", revision, "duplicate", http.StatusNoContent)
+	var names string
+	if err := conn.QueryRowContext(ctx, `SELECT string_agg(name, ',' ORDER BY name) FROM answers`).Scan(&names); err != nil {
+		t.Fatal(err)
+	}
+	if names != "existing,ordinary,tagged" || saves != 3 {
+		t.Fatalf("answers %q, save calls %d", names, saves)
+	}
+}
+
+// Drop the result after a real COMMIT to model a connection loss at that point.
+type commitReplyConnector struct {
+	driver.Connector
+	loseReply *bool
+}
+
+func (c commitReplyConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return commitReplyConn{conn, c.loseReply}, nil
+}
+
+type commitReplyConn struct {
+	driver.Conn
+	loseReply *bool
+}
+
+func (c commitReplyConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	tx, err := c.Conn.(driver.ConnBeginTx).BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return commitReplyTx{tx, c.loseReply}, nil
+}
+
+type commitReplyTx struct {
+	driver.Tx
+	loseReply *bool
+}
+
+func (tx commitReplyTx) Commit() error {
+	if err := tx.Tx.Commit(); err != nil {
+		return err
+	}
+	if *tx.loseReply {
+		*tx.loseReply = false
+		return io.ErrUnexpectedEOF
+	}
+	return nil
 }
 
 func TestMemoryAutosaveOrdinaryWritesAndReservationLimits(t *testing.T) {

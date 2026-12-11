@@ -302,3 +302,36 @@ func TestPGModuleProxyLookupFailuresAreRetryable(t *testing.T) {
 	}
 	check(e.h.Routes(), frame, http.StatusNotFound)
 }
+
+func TestPGPublicManifestFailureConsumesRateSlot(t *testing.T) {
+	e := newEnv(t)
+	res := e.do("POST", "/api/v1/modules", e.build(nil), e.as("admin")...)
+	if res.code != http.StatusAccepted {
+		t.Fatalf("install: %d %s", res.code, res.body)
+	}
+	e.approveAll("matter-clock")
+	if _, err := e.app.Settings.Set(e.ctx, "modules.public_page_rate_per_minute", "1", e.admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET package_id = 'missing' WHERE id = 'matter-clock'`); err != nil {
+		t.Fatal(err)
+	}
+	routes := modules.NewHandler(e.service(t, nil), nil).Routes()
+	request := func(addr, method, stage string, want int) {
+		t.Helper()
+		r := httptest.NewRequest(method, "/p/matter-clock/autosave", nil)
+		r.RemoteAddr = addr
+		r.Header.Set("Origin", "null")
+		r.Header.Set("X-Togavsu-Autosave-"+stage, "draft")
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, r)
+		if w.Code != want || w.Header().Get("Access-Control-Allow-Origin") != "null" ||
+			(want == http.StatusTooManyRequests && w.Header().Get("Retry-After") == "") {
+			t.Fatalf("%s from %s: got %d, want %d, headers %v", stage, addr, w.Code, want, w.Header())
+		}
+	}
+	request("192.0.2.1:1234", http.MethodGet, "Prepare", http.StatusServiceUnavailable)
+	request("192.0.2.1:5678", http.MethodPost, "Draft", http.StatusTooManyRequests)
+	request("192.0.2.1:1234", http.MethodGet, "Prepare", http.StatusTooManyRequests)
+	request("192.0.2.2:1234", http.MethodGet, "Check", http.StatusServiceUnavailable)
+}

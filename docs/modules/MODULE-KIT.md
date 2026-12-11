@@ -649,12 +649,17 @@ How the pieces behave:
   for its turn sends through fetch and can use credential headers kept in memory
   for its first queued send. Failed, offline, and waiting saves are queued in `localStorage`.
   This includes each JSON patch and each masked clear, including
-  a checked “I don't know” in a repeating row. Loading the queue drops drafts
-  stored in the old format before this change and logs how many it dropped.
+  a checked “I don't know” in a repeating row. A draft containing a masked
+  answer stays in memory, including during retries or after rejection. Keep
+  the tab open until the save is confirmed. Mark masked controls in custom
+  forms with `data-autosave-masked="1"`. For direct `enqueue` calls that
+  contain masked answers, pass `true` as the seventh argument. Loading the
+  queue drops drafts stored in the old format and logs how many it dropped.
 - A queued HTMX request, including a retryable XHR timeout, emits
   `togavsu:autosaveQueued` with `event.detail.queued` set to `true`. Its
   `htmx.ajax()` promise resolves. Use the event to show that the draft is waiting
-  to be saved. An explicit HTMX abort emits `htmx:sendAbort`. The queue retires
+  to be saved. An explicit HTMX abort of a live XHR or queued fetch emits
+  `htmx:sendAbort`. The queue retires
   the draft if it was tagged or its POST had yet to start. An untagged POST
   interrupted after it starts is held for recovery.
 - Replay always sets `X-Togavsu-Forms-Offline: 1` and keeps headers set on the
@@ -686,7 +691,9 @@ How the pieces behave:
   without that acknowledgment starts the check right away. The queue also checks
   the original save URL if the browser hides a redirect response.
   Replay cancels unused response bodies.
-  HTMX fires `HX-Trigger` on an acknowledged live save. The queue defers
+  HTMX fires `HX-Trigger` on an acknowledged live save. If the response body
+  fails after the acknowledgment, HTMX completes the request successfully
+  and skips processing the response. The queue defers
   `HX-Redirect`, `HX-Refresh`, and `HX-Location` until all pending drafts are
   saved or durably stored. Those headers apply only in the page that queued
   the save and only while its request context is still current.
@@ -723,7 +730,8 @@ How the pieces behave:
   earlier draft, including across screens and route aliases. On public paths
   covered by the manifest and ending in `/autosave`, a preparation, save, and
   receipt check can each use the latest rate slot once for the same URL and
-  draft in the current window. A repeated stage requires another slot. Only browser
+  draft in the current window. A failed manifest lookup uses a regular
+  per-address slot. A repeated stage requires another slot. Only browser
   preflights from an opaque origin with a requested method and requested
   headers use no slot.
 - Supply an `AutosaveAuthorize` function to resolve a stable server key for
@@ -761,9 +769,9 @@ How the pieces behave:
   the connection also check the receipt before resending. Other 5xx responses
   and HTTP 408, 425, and 429 trigger a retry. The retry delay starts at one
   second and doubles up to 60 seconds. A longer `Retry-After` delay takes
-  precedence. If storage is full, the queue keeps the send turn until it can
-  share the retry time or that time passes. Other 4xx responses and final 3xx
-  responses move the draft to the held-drafts list and fire `htmx:responseError`
+  precedence. If storage still refuses the retry record when the delay ends,
+  the same tab keeps the send turn and retries the draft from memory. Other
+  4xx responses and final 3xx responses move the draft to the held-drafts list and fire `htmx:responseError`
   on the matching form when present. The queue reports live HTTP errors if
   HTMX has yet to report them. Held drafts include expired CSRF tokens, requests
   rejected with 413, and 404 responses for removed `/p/` routes and disabled or
@@ -835,7 +843,10 @@ keep revisions and receipts in memory for the lifetime of the handler. Use one
 handler instance across aliases that write the same record. After a restart a
 prepared draft loses its reservation and goes to the held list on retry.
 Use `PostgresAutosaveHandlerForm(form, db, save, authorize)` to make both the receipt and
-the answers survive restarts across module instances. Add this table and index
+the answers survive restarts across module instances. A confirmed commit rollback
+returns a retryable 503. An unknown commit outcome returns 504, which sends a
+tagged draft through receipt recovery and holds an ordinary draft for review.
+Add this table and index
 to a module migration and use the same module schema for the handler's database
 connection and the answers.
 
