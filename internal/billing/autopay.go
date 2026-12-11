@@ -470,7 +470,10 @@ ON CONFLICT (invoice_id) DO NOTHING`, string(id), s.now()); err != nil {
 // is and nothing new is scheduled for its autopay now. An invoice that needs a new charge
 // on such an autopay answers errAutopaySyncWaits, so its work stays saved and the charge
 // is scheduled once the module is back. A charge staff need to check holds the invoice until
-// they mark it checked. A module call that got no answer is sent again first, only while
+// they mark it checked. A module charge flagged occurrence_mismatch or transaction_conflict
+// whose schedule may still run is still cancelled with its module when the invoice no
+// longer matches it; the flag and its hold stay, and a cancel that got no answer keeps the
+// invoice's saved work (runAutopaySync) until the module confirms it. A module call that got no answer is sent again first, only while
 // the state it was made for holds; a schedule_invoice call whose autopay was turned off or
 // replaced is abandoned instead, and the invoice is compared as a sent one, so the new
 // autopay schedules it with a new request_id.
@@ -508,7 +511,15 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 			}
 		}
 	}
-	if cur != nil && (cur.ScheduledFor <= today || cur.AttentionCode != "") {
+	// A charge staff need to check is left alone, except a module charge flagged
+	// occurrence_mismatch or transaction_conflict whose schedule may still run
+	// (scheduleMayRun): it is still compared with the invoice, and cancelled with its
+	// module when the invoice was paid, voided or credited or its balance or due date
+	// changed, so the client is never charged for an invoice that no longer owes it. Its
+	// flag stays (cancelledFlagged) and holds the invoice from a new schedule until staff
+	// mark it checked.
+	held := cur != nil && scheduleMayRun(*cur)
+	if cur != nil && (cur.ScheduledFor <= today || cur.AttentionCode != "" && !held) {
 		return nil
 	}
 	inv, err := s.invoice(ctx, id)
@@ -565,6 +576,11 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 		}
 		if err != nil {
 			return err
+		}
+		if held {
+			// The module confirmed the flagged schedule won't run; the charge keeps its flag
+			// and holds the invoice, so nothing new is scheduled until staff check it.
+			return nil
 		}
 		if ap != nil && !s.autopayProcessorReady(ctx, ap.Processor) {
 			// The old charge is cancelled; the new one waits for the autopay's module.
