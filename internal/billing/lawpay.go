@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -538,8 +539,18 @@ func (s *Service) LogPaymentClientError(ctx context.Context, p domain.Principal,
 	if code == "" {
 		code = "PAY-UNKNOWN"
 	}
-	s.logPaymentError(ctx, matter, code, message, ua, page)
+	s.logPaymentError(ctx, matter, code, maskTypedNumbers(message), ua, maskTypedNumbers(page))
 	return nil
+}
+
+// typedNumber is a run of nine or more digits, with at most one space or hyphen between
+// two of them: the shape of a card, bank account or routing number a client types.
+var typedNumber = regexp.MustCompile(`\d(?:[ -]?\d){8,}`)
+
+// maskTypedNumbers removes such runs from text a browser reports, so a Hosted Fields
+// error that quotes what the client typed never stores the number (PLN-13).
+func maskTypedNumbers(s string) string {
+	return typedNumber.ReplaceAllString(s, "[number removed]")
 }
 
 type LawPayWebhookLog struct {

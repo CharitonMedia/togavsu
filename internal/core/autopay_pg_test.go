@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -658,37 +663,66 @@ func TestAutopayScreens(t *testing.T) {
 	}
 }
 
-// TestAutopayPLN13KeepsNoSecrets is PLN-13 for autopay: after an autopay is turned on,
-// scheduled, paid, failed and stopped, no table, log line, page, event or response holds
-// the card token or a LawPay key.
-func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
-	var logs bytes.Buffer
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+// PLN-13 synthetic values. Each is distinctive, so a match anywhere is a leak and never a
+// coincidence. The card and bank numbers are what the client types into LawPay's Hosted
+// Fields; the tokens are what Hosted Fields hands back; the keys are the firm's LawPay
+// settings.
+const (
+	pln13CardNumber    = "4242818175753939"
+	pln13BankAccount   = "60718293045"
+	pln13RoutingNumber = "091300159"
+	pln13SecretKey     = "synthetic-secret-pln13-key"
+	pln13PublicKey     = "synthetic-public-pln13-key"
+	pln13HookToken     = "synthetic-hook-pln13-token"
+)
 
-	r := newAutopayRig(t)
-	f := r.f
-	var seen []string
-	paid, due := r.invoice(t, r.matter, 25, 300_00)
-	failed, _ := r.invoice(t, r.matter, 10, 300_00)
-	_, sid, _, _ := r.charge(t, failed)
-	r.g.OccurrenceOutcomes(sid, fake.Decline)
-	r.reach(t, due)
-	hookPMS(t, f, []byte(`{"data":{"id":"`+sid+`","status":"FAILED"}}`))
-	r.poll(t)
-	for _, path := range []string{"/api/v1/invoice-autopay", "/api/v1/invoice-autopay/" + r.autopayID, "/billing/autopay", "/billing/autopay/" + r.autopayID,
-		"/billing/invoices/" + paid, "/api/v1/events?limit=100", "/api/v1/audit-log?limit=200"} {
-		seen = append(seen, f.admin.do("GET", path, nil).body)
-	}
-	seen = append(seen, r.client.do("GET", "/api/v1/invoice-autopay/"+r.autopayID, nil).body)
-	seen = append(seen, f.atty.must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+r.autopayID+"/stop", nil).body)
-	for _, m := range f.smtp.messages() {
-		seen = append(seen, m.Data)
-	}
+// rawInbox records the raw body of every module event delivered to it.
+type rawInbox struct {
+	mu     sync.Mutex
+	bodies []string
+}
 
+func (p *rawInbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	p.mu.Lock()
+	p.bodies = append(p.bodies, string(raw))
+	p.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// pln13Needles are the forms a PLN-13 value could take when stored: as written, as the
+// hex of a bytea column, and base64 encoded.
+func pln13Needles(values ...string) map[string]string {
+	out := map[string]string{}
+	for _, v := range values {
+		out[v] = v
+		out[hex.EncodeToString([]byte(v))] = v
+		out[base64.StdEncoding.EncodeToString([]byte(v))] = v
+		out[base64.RawURLEncoding.EncodeToString([]byte(v))] = v
+	}
+	return out
+}
+
+// pln13Scan fails the test if any surface holds any of values, in any form pln13Needles
+// lists. Each surface is named, so a failure says where the value was found.
+func pln13Scan(t *testing.T, surfaces map[string]string, values ...string) {
+	t.Helper()
+	for needle, value := range pln13Needles(values...) {
+		for name, body := range surfaces {
+			if i := strings.Index(body, needle); i >= 0 {
+				t.Errorf("PLN-13: %s holds %q (as %q): ...%s...", name, value, needle, body[max(0, i-120):min(len(body), i+len(needle)+40)])
+			}
+		}
+	}
+}
+
+// pln13Tables is every row of every base table in every schema of the test database,
+// each column as JSON (bytea as hex), keyed by table name.
+func pln13Tables(t *testing.T, f *fin) map[string]string {
+	t.Helper()
 	su := f.superuser()
 	defer su.Close()
-	tables, err := su.Query(`SELECT table_schema || '.' || table_name FROM information_schema.tables WHERE table_type='BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')`)
+	tables, err := su.Query(`SELECT quote_ident(table_schema) || '.' || quote_ident(table_name) FROM information_schema.tables WHERE table_type='BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -701,24 +735,213 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 		names = append(names, n)
 	}
 	tables.Close()
+	out := map[string]string{}
 	for _, table := range names {
 		var data string
-		if err := su.QueryRow(`SELECT coalesce(string_agg(row_to_json(r)::text, ''), '') FROM ` + table + ` r`).Scan(&data); err != nil {
+		if err := su.QueryRow(`SELECT coalesce(string_agg(row_to_json(r)::text, E'\n'), '') FROM ` + table + ` r`).Scan(&data); err != nil {
 			t.Fatal(table, err)
 		}
-		seen = append(seen, table+": "+data)
+		out["table "+table] = data
 	}
-	seen = append(seen, logs.String())
-	for _, secret := range []string{fake.CardToken, "synthetic-secret", "synthetic-public", "synthetic-hook"} {
-		for _, body := range seen {
-			if strings.Contains(body, secret) {
-				i := strings.Index(body, secret)
-				t.Fatalf("%s found in %.80s ... %s", secret, body, body[max(0, i-120):min(len(body), i+40)])
+	return out
+}
+
+// TestAutopayPLN13KeepsNoSecrets is PLN-13 for autopay, once with a card and once with a
+// bank account (ACH). The run goes end to end: the pay page, a client error report and a
+// tampered pay request that carry the typed numbers, the deposit with autopay on, a
+// charge LawPay schedules and runs, one that fails, an invoice over the limit that emails
+// the client and the attorney, LawPay's webhooks, module event delivery and the stop.
+// Then no table row, log line, email, module event, API response or page holds the card
+// number, the bank account or routing number, either Hosted Fields token or a LawPay
+// key. The public key is the one exception: the Hosted Fields setup response must hand
+// it to the browser, so that response alone may carry it.
+func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
+	for _, method := range []struct{ name, token, kind string }{{"card", fake.CardToken, "card"}, {"bank", fake.BankToken, "ach"}} {
+		t.Run(method.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+			g := fake.NewLawPay()
+			x := newExt(t, func(c *Config) { c.LawPayGateway = func(string, string) adapters.LawPay { return g } })
+			f := x.fin
+			ctx := context.Background()
+			for k, v := range map[string]string{"lawpay.webhook_token": pln13HookToken, "lawpay.secret_key": pln13SecretKey, "lawpay.public_key": pln13PublicKey,
+				"lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": f.account} {
+				f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
 			}
-		}
-	}
-	if f.count(`SELECT count(*) FROM core.invoice_autopay_charges`) != 2 {
-		t.Fatal("expected two charges")
+			x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+			inbox := &rawInbox{}
+			x.rt.Handle("pln13-watch", inbox)
+			manifest := strings.ReplaceAll(strings.Replace(cu3WatcherManifest, "%s", "pln13-watch", 2), "%s", "  - scope: payments:read\n  - scope: invoices:read\n")
+			if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {
+				t.Fatalf("install: %s", problem)
+			}
+			x.approveOnTab("pln13-watch")
+
+			matter, contact := f.matter("Sample v. Placeholder", apClientEmail, nil)
+			c := pmsClient(t, f, contact, apClientEmail)
+			seen := map[string]string{}
+			see := func(name string, res resp) resp {
+				t.Helper()
+				seen[name] = res.body
+				return res
+			}
+
+			// The pay page: the numbers go into LawPay's frames, never into a field of
+			// the page's own form, so a submitted form can't carry them.
+			page := see("page /portal/pay", c.must(http.StatusOK, "GET", "/portal/pay?matter_id="+matter, nil)).body
+			for _, frame := range []string{`<div id="card-number" class="lawpay-field">`, `<div id="card-cvv" class="lawpay-field">`,
+				`<div id="routing-number" class="lawpay-field">`, `<div id="bank-account-number" class="lawpay-field">`} {
+				if !strings.Contains(page, frame) {
+					t.Fatalf("pay page lacks the Hosted Fields frame %s", frame)
+				}
+			}
+			doc, err := html.Parse(strings.NewReader(page))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var named []string
+			var walk func(*html.Node)
+			walk = func(n *html.Node) {
+				if n.Type == html.ElementNode && (n.Data == "input" || n.Data == "select" || n.Data == "textarea" || n.Data == "button") {
+					for _, a := range n.Attr {
+						if a.Key == "name" {
+							named = append(named, a.Val)
+						}
+					}
+				}
+				for k := n.FirstChild; k != nil; k = k.NextSibling {
+					walk(k)
+				}
+			}
+			walk(doc)
+			for _, name := range named {
+				switch name {
+				case "csrf", "pay_with", "autopay", "autopay_cap":
+				default:
+					t.Fatalf("pay page form field %q would send typed details to the server", name)
+				}
+			}
+			see("response /portal/pay/hostedfields.js", c.must(http.StatusOK, "GET", "/portal/pay/hostedfields.js", nil))
+			hosted := c.must(http.StatusOK, "GET", "/api/v1/payments/hosted-fields", nil)
+			if !strings.Contains(hosted.body, pln13PublicKey) {
+				t.Fatalf("Hosted Fields setup lacks the public key: %s", hosted.body)
+			}
+			pln13Scan(t, map[string]string{"response /api/v1/payments/hosted-fields": hosted.body}, pln13SecretKey, pln13HookToken)
+
+			// The browser reports a Hosted Fields error that quotes what was typed.
+			see("response client-error", c.must(http.StatusNoContent, "POST", "/api/v1/portal/pay/client-error", map[string]any{"matter_id": matter, "error_code": "PAY-104",
+				"error_message": "Invalid card " + pln13CardNumber + " or bank account " + pln13BankAccount + " routing " + pln13RoutingNumber,
+				"page_url":      f.srv.URL + "/portal/pay?matter_id=" + matter + "&account=" + pln13BankAccount}))
+
+			init := see("response pay/init", c.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": matter}))
+			offer, _ := init.json["autopay"].(map[string]any)
+			if offer == nil || offer["offered"] != true {
+				t.Fatalf("autopay offer: %s", init.body)
+			}
+			body := map[string]any{"token_id": method.token, "session_token": str(t, init.json, "session_token"), "amount_cents": 10000,
+				"autopay": true, "autopay_cap_cents": apCapCents, "autopay_authorization_text": str(t, offer, "authorization_text")}
+			// A tampered page sends the typed numbers beside the token: refused, nothing charged.
+			tampered := map[string]any{"card_number": pln13CardNumber, "bank_account_number": pln13BankAccount, "routing_number": pln13RoutingNumber}
+			for k, v := range body {
+				tampered[k] = v
+			}
+			if res := see("response tampered pay", c.do("POST", "/api/v1/portal/pay", tampered, "Idempotency-Key", "pln13-tampered")); res.code != http.StatusBadRequest {
+				t.Fatalf("tampered pay %d %s", res.code, res.body)
+			}
+			if g.ChargeCalls != 0 {
+				t.Fatal("the tampered pay request charged")
+			}
+			res := see("response pay", c.do("POST", "/api/v1/portal/pay", body, "Idempotency-Key", "pln13-pay"))
+			if res.code != http.StatusOK {
+				t.Fatalf("pay %d %s", res.code, res.body)
+			}
+			payment := str(t, res.json, "payment_id")
+			autopayID := str(t, res.json, "autopay_id")
+			if f.count(`SELECT count(*) FROM core.payments WHERE id=$1 AND method=$2`, payment, method.kind) != 1 {
+				t.Fatalf("deposit not recorded as %s: %s", method.kind, res.body)
+			}
+			r := &autopayRig{f: f, g: g, matter: matter, contact: contact, client: c, autopayID: autopayID, sourceTx: str(t, res.json, "lawpay_transaction_id")}
+
+			paid, due := r.invoice(t, matter, 25, 300_00)
+			failed, _ := r.invoice(t, matter, 10, 300_00)
+			mails := len(f.smtp.messages())
+			over, _ := r.invoice(t, matter, 25, 1000_00)
+			if len(f.smtp.messages()) != mails+2 {
+				t.Fatalf("over-limit invoice sent %d emails; want the client's and the attorney's", len(f.smtp.messages())-mails)
+			}
+			paidCharge, paidSID, _, _ := r.charge(t, paid)
+			failedCharge, failedSID, _, _ := r.charge(t, failed)
+			g.OccurrenceOutcomes(failedSID, fake.Decline)
+			r.reach(t, due)
+			last4 := map[string]string{"card": `"type":"card","number":"************` + pln13CardNumber[12:] + `"`,
+				"bank": `"type":"bank","number":"*******` + pln13BankAccount[7:] + `"`}[method.name]
+			for sid, status := range map[string]string{paidSID: "COMPLETED", failedSID: "FAILED"} {
+				raw := []byte(`{"data":{"id":"` + sid + `","status":"` + status + `","method":{` + last4 + `}}}`)
+				hook, err := http.Post(f.srv.URL+"/hooks/lawpay?token="+pln13HookToken, "application/json", bytes.NewReader(raw))
+				if err != nil {
+					t.Fatal(err)
+				}
+				out, _ := io.ReadAll(hook.Body)
+				hook.Body.Close()
+				seen["response webhook "+status] = string(out)
+			}
+			r.poll(t)
+			if f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid'`, paidCharge) != 1 ||
+				f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='failed'`, failedCharge) != 1 {
+				t.Fatal("expected one paid and one failed charge")
+			}
+			if _, err := x.app.Modules.Pump(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := x.app.Modules.Deliver(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, path := range []string{"/api/v1/invoice-autopay", "/api/v1/invoice-autopay/" + autopayID, "/api/v1/invoice-autopay?matter_id=" + matter,
+				"/api/v1/payments", "/api/v1/payments/" + payment, "/api/v1/events?limit=200", "/api/v1/audit-log?limit=500",
+				"/api/v1/webhook-deliveries?module_id=pln13-watch", "/api/v1/settings"} {
+				see("response admin "+path, f.admin.must(http.StatusOK, "GET", path, nil))
+			}
+			for _, path := range []string{"/billing/autopay", "/billing/autopay/" + autopayID, "/billing/invoices/" + paid, "/billing/invoices/" + failed,
+				"/billing/invoices/" + over, "/billing/payments"} {
+				see("page admin "+path, f.admin.must(http.StatusOK, "GET", path, nil))
+			}
+			see("response client autopay", c.must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopayID, nil))
+			see("response client autopay list", c.must(http.StatusOK, "GET", "/api/v1/invoice-autopay", nil))
+			see("page client /portal", c.must(http.StatusOK, "GET", "/portal", nil))
+			see("response stop", f.atty.must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopayID+"/stop", nil))
+			see("response stopped", f.admin.must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopayID, nil))
+
+			inbox.mu.Lock()
+			if len(inbox.bodies) == 0 {
+				t.Fatal("the module got no events")
+			}
+			for i, b := range inbox.bodies {
+				seen[fmt.Sprintf("module event %d", i)] = b
+			}
+			inbox.mu.Unlock()
+			msgs := f.smtp.messages()
+			if len(msgs) < 2 {
+				t.Fatalf("expected the over-limit emails, got %d", len(msgs))
+			}
+			for i, m := range msgs {
+				seen[fmt.Sprintf("email %d", i)] = m.Data
+				seen[fmt.Sprintf("email %d unfolded", i)] = unfold([]smtpMsg{m})[0].Data
+				seen[fmt.Sprintf("email %d text", i)] = cu3MailText(t, m.Data)
+			}
+			maps.Copy(seen, pln13Tables(t, f))
+			seen["log"] = logs.String()
+			if !strings.Contains(seen["table core.invoice_autopay"], autopayID) || !strings.Contains(seen["table core.invoice_autopay_charges"], failedCharge) {
+				t.Fatal("the table dump missed the autopay rows")
+			}
+			pln13Scan(t, seen, pln13CardNumber, pln13BankAccount, pln13RoutingNumber, fake.CardToken, fake.BankToken,
+				pln13SecretKey, pln13PublicKey, pln13HookToken)
+			if !strings.Contains(seen["table core.billing_records"], "Invalid card [number removed] or bank account [number removed] routing [number removed]") {
+				t.Error("the client error report was not logged with its numbers removed")
+			}
+		})
 	}
 }
 
@@ -1761,7 +1984,8 @@ func TestAutopayMissedChargeEmailKeepsTheWall(t *testing.T) {
 // TestAutopayBankAccountOnThePortalPayPage: the client's pay page offers a bank account
 // (ACH) in LawPay's Hosted Fields beside the card (PRD 5.2 and 5.7). A bank token makes
 // the deposit, recorded as ACH, and turns autopay on from that charge, so the next invoice
-// is scheduled on the same bank account.
+// is scheduled on the same bank account. TestAutopayPLN13KeepsNoSecrets/bank checks the same
+// bank account run for leaked numbers, tokens and keys.
 func TestAutopayBankAccountOnThePortalPayPage(t *testing.T) {
 	f, g := pmsCore(t)
 	matter, contact := f.matter("Sample v. Placeholder", apClientEmail, nil)

@@ -446,3 +446,22 @@ func TestPortalPayRejectsSignedInvoicePurpose(t *testing.T) {
 		t.Fatalf("signed invoice session: %v, calls %d", err, g.ChargeCalls)
 	}
 }
+
+// TestMaskTypedNumbers: a client's error report loses any card, bank account or routing
+// number it quotes, typed with or without spaces or hyphens; dates, amounts and short
+// numbers stay.
+func TestMaskTypedNumbers(t *testing.T) {
+	for in, want := range map[string]string{
+		"Invalid card 4242818175753939":             "Invalid card [number removed]",
+		"card 4242 8181 7575 3939 declined":         "card [number removed] declined",
+		"card 4242-8181-7575-3939":                  "card [number removed]",
+		"routing 091300159 account 60718293045":     "routing [number removed] account [number removed]",
+		"/portal/pay?matter_id=a1&acct=60718293045": "/portal/pay?matter_id=a1&acct=[number removed]",
+		"due 2026-12-11, amount 10000, last 3939":   "due 2026-12-11, amount 10000, last 3939",
+		"PAY-104 field 12345678 too short":          "PAY-104 field 12345678 too short",
+	} {
+		if got := maskTypedNumbers(in); got != want {
+			t.Errorf("maskTypedNumbers(%q) = %q; want %q", in, got, want)
+		}
+	}
+}
