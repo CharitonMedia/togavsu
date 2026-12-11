@@ -120,6 +120,10 @@ type ProcessorInit struct {
 	// AuthorizationURL is the module's own page from start_autopay_payment's answer. It is
 	// only in the answer to the client's browser and is never stored, logged or audited.
 	AuthorizationURL string `json:"-"`
+	// SetAsideAt is when the module reported this checkout's payment completed after its
+	// client lost access to the matter (setAsideCheckout): the money was recorded as a trust
+	// deposit, no autopay turns on from it, and staff were told to check it.
+	SetAsideAt *time.Time `json:"set_aside_at,omitempty"`
 }
 
 // processorFields are the payment fields a processor sets on its granted calls.
@@ -544,6 +548,8 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	}
 	row.ID = grant.PaymentID
 	row.ReplenishmentRequestID = grant.ReplenishmentRequestID
+	gone := s.checkoutClientGone(ctx, grant)
+	aside := false
 	var out Payment
 	err = s.write(ctx, dp, func(t *txn) error {
 		if grant.Checkout != nil {
@@ -560,14 +566,78 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 			out = prior
 			return nil
 		}
+		if gone && row.Status != PayCompleted {
+			return errCheckoutClientGone()
+		}
 		out = row
-		return s.insertPayment(t, &out)
+		if err := s.insertPayment(t, &out); err != nil {
+			return err
+		}
+		if gone {
+			aside = true
+			return s.setAsideCheckoutIn(t, grant.ID)
+		}
+		return nil
 	})
 	if err != nil {
 		return Payment{}, err
 	}
+	if aside {
+		s.checkoutAsideAttention(ctx, grant, out)
+		return out, nil
+	}
 	s.autopayFromProcessor(ctx, grant, out)
 	return out, nil
+}
+
+// checkoutClientGone reports whether grant is an autopay checkout whose client can no
+// longer pay on its matter, checked as a new pay page submission would be
+// (autopayClientAccess): walled out of the matter or taken off it since the module's page
+// opened. Its grant then records no new payment except one the module already completed,
+// which is set aside (setAsideCheckoutIn).
+func (s *Service) checkoutClientGone(ctx context.Context, grant ProcessorInit) bool {
+	return grant.Autopay != nil && s.autopayClientAccess(ctx, grant) != nil
+}
+
+// errCheckoutClientGone refuses a pending or failed payment under an autopay checkout whose
+// client lost access to the matter.
+func errCheckoutClientGone() error {
+	return domain.Forbidden("the client who started this payment can no longer pay on this matter; this authorization records only a payment the processor already completed")
+}
+
+// setAsideCheckoutIn marks initialization id set aside in t, once, with an audit row: the
+// module completed its payment after the client lost access, so the money is kept as a
+// trust deposit and no autopay turns on from it.
+func (s *Service) setAsideCheckoutIn(t *txn, id domain.ID) error {
+	var row ProcessorInit
+	if err := s.d.Store.Get(t.ctx, kindProcessorInit, string(id), &row); err != nil {
+		return err
+	}
+	if row.SetAsideAt != nil {
+		return nil
+	}
+	now := s.now()
+	row.SetAsideAt = &now
+	if err := t.put(kindProcessorInit, row.ID, row); err != nil {
+		return err
+	}
+	t.audit("processor_initialization", row.ID, "set_aside", "", "client lost access", "completed payment kept as a trust deposit; no autopay")
+	return nil
+}
+
+// checkoutAsideAttention logs a set-aside checkout payment and tells the matter's
+// responsible attorney and admins inside the wall, once the recording commits. The client
+// gets nothing: they can no longer see the matter.
+func (s *Service) checkoutAsideAttention(ctx context.Context, grant ProcessorInit, pay Payment) {
+	ctx = context.WithoutCancel(ctx)
+	name := s.autopayProcessorName(ctx, grant.ProcessorModuleID)
+	s.logPaymentError(ctx, grant.MatterID, "PAY-AUTOPAY-ASIDE", name+" reported charge "+pay.ReferenceNumber+" completed for the autopay payment of processor initialization "+string(grant.ID)+
+		", but the client who started it can no longer pay on this matter. Togavsu recorded it as a trust deposit, turned on no autopay, and set it aside for staff to check.", "", "")
+	text := "The client started a payment with autopay on " + name + "'s page, then was walled out of this matter or taken off it before " + name + " reported the charge. " + name +
+		" charged " + dollars(pay.AmountCents) + ", so Togavsu recorded it once as a trust deposit on the matter, but didn't turn on autopay and didn't apply it to any invoice. " +
+		"Check the charge with the payment module and decide whether the firm keeps the deposit or refunds it." +
+		"\nPayment id: " + string(pay.ID) + "\nTransaction id: " + pay.ReferenceNumber
+	s.sendMatterAttention(ctx, grant.MatterID, grant.ContactID, "Check a payment from a client who lost access", text, "/billing/payments")
 }
 
 // UpdateProcessorPaymentStatus is updatePaymentStatus under a processor grant: only the
@@ -580,9 +650,32 @@ func (s *Service) UpdateProcessorPaymentStatus(ctx context.Context, p domain.Pri
 	if id != grant.PaymentID {
 		return Payment{}, domain.NotFound("payment")
 	}
-	out, err := s.UpdatePaymentStatus(ctx, dp, id, status)
+	if err := statusUpdateAllowed(dp, status); err != nil {
+		return Payment{}, err
+	}
+	// A payment recorded before its client lost access may still move; one completed after
+	// is kept as a trust deposit and set aside, in the same transaction.
+	gone := s.checkoutClientGone(ctx, grant)
+	aside := false
+	var out Payment
+	err = s.write(ctx, dp, func(t *txn) error {
+		var changed bool
+		var err error
+		if out, changed, err = s.updatePaymentStatusIn(t, dp, id, status); err != nil {
+			return err
+		}
+		if gone && changed && out.Status == PayCompleted {
+			aside = true
+			return s.setAsideCheckoutIn(t, grant.ID)
+		}
+		return nil
+	})
 	if err != nil {
 		return Payment{}, err
+	}
+	if aside {
+		s.checkoutAsideAttention(ctx, grant, out)
+		return out, nil
 	}
 	s.autopayFromProcessor(ctx, grant, out)
 	return out, nil
