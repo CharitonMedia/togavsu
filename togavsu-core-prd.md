@@ -182,7 +182,7 @@ Model calls and their cost go to the AI call log (section 8.7).
 - Each night in the firm's update window (default 2:00 to 4:00 a.m. firm time), the supervisor checks the registry for a newer signed core image.
 - It verifies the Cosign signature against the Togavsu release key, backs up the database, runs migrations, starts the new core container, waits for its health check, switches caddy to it and stops the old one. Users see no interruption.
 - Migrations follow expand-then-contract so the old and new core run against the same schema during the swap.
-- A failed signature check, migration or health check aborts the update, keeps the running version, restores the backup if a migration ran, and emails the admin.
+- A failed signature check, migration or health check aborts the update, keeps the running version, and emails the admin. When migrations committed and the new core never started, the supervisor undoes them in place with their down sections, or restores the pre-update backup when one has none. Once the new core has started, it may have saved data on the new schema, so the database changes stay and the email names the backup to restore; restoring is the admin's call. A fault writing the update journal before the new core starts gets the same rollback, so no failure before then leaves the changes in place (decision 2026-12-11-failed-update-after-start).
 - The admin can change the window or pause updates. Updates never apply outside the window unless the admin starts one.
 
 **Backups and logs:**

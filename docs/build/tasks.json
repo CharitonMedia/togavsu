@@ -3699,6 +3699,44 @@
       ],
       "stage_report": true,
       "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 core task that the batch 3 PRD doesn't cover: this prompt and docs/decisions/2026-12-09-filed-text-records.md are its scope, and togavsu-features-batch3-prd.md section 4.1's rules apply. Your branch is claude/togavsu-b3-file-records. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Why: on December 9, 2026 Patrick wrote about texts: \"I would want to make sure that any text received cannot be deleted. We had an occasion where a person sent a threatening text via iPhone and \"unsent\" it cause it to be deleted from my system.\" He also wrote: \"In 15 years I have never deleted a matter electronically. I have archived them, but the texts should be in the matter documents.\" and \"Yes filed in full with all transmission coding (for proof if needed)\". The texting module files every text in full as a core file on its matter and needs the core to guarantee that a filed text can't be edited or deleted afterwards. Build file records. A core file can be created as a record: publishFile and files:bulk (the staff API and a module's files:write token), the matter Files page upload and a pkg/modulekit helper take an optional record flag. Only creation sets it, nothing clears it, and the File JSON shows it. A record file's content never changes: no new version and no restored version, from any route (API, page, MCP tool, module, Doc Tender, the editor, the drop folder). It can't be trashed, purged or moved to another matter, by anyone, admins included. Its name and folder may change, because Doc Tender names and files texts. Each refusal is a plain sentence, for example \"This file is kept as a record and can't be changed or deleted.\" A matter that holds record files can be closed and reopened as today; if any core path deletes a matter or purges files automatically, it refuses a matter with record files and skips record files. Enforce in the files service layer and with a database guard on the files and file_versions tables, so no route can get around it. Show \"Kept as record\" on the file's row and page and hide the delete, purge, replace and new-version controls for it. Walls still apply to reading it. Document the flag in docs/modules/MODULE-KIT.md and docs/modules/CORE-UPDATE-3.md and add a help guide line. Acceptance (docs/decisions/2026-12-09-filed-text-records.md): REC-01 a file is created as a record through publishFile and files:bulk (staff API and a module's files:write token), the Files page upload and the modulekit helper; only creation sets the flag, no route clears it, and the JSON shows it. REC-02 every route that would change a record file's content or remove it is refused with a plain sentence for every caller, admins included: a new version, a restored version, trash, purge and a move to another matter; renaming it and moving it between folders still work, and walls still apply to reading it. REC-03 a matter holding record files can be closed and reopened; deleting such a matter is refused and any automated purge skips record files. REC-04 a database guard refuses a raw delete of a record file or its versions and a raw update that changes its content, matter, trash or purge marks or clears the flag; the row and page show \"Kept as record\" and hide the delete, purge, replace and new-version controls. Done when REC-01 to REC-04 pass in automated tests against Postgres, named with their REC ids. Other batch 3 lanes edit the same shared files at the same time (the OpenAPI spec and MCP tool list, api/contract, docs/api, the module kit docs and the help guide). Add your own entries beside theirs, never reorder, rename or rewrite another lane's entries, and leave merge conflicts to the integration lead. Every new field is in the OpenAPI spec and docs/api, with walls, roles and attorney-only rules decided in the service layer, and tested against real Postgres with the synthetic firm of PRD 13.3, failure paths included. Old modules keep working unchanged: a publish without the flag behaves as today. Schema migrations: use versions 2320-2329 only, the b3-file-records block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every migration is expand-only. Never edit the PRDs, docs/build/, docs/decisions/, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again. You own internal/db/migrations and internal/db/schema_test.go only for your own migration block: add your migrations there and only your own version entries to the TestRangesAndEmbedded expectations; leave any merge conflict in schema_test.go with another b3 lane to the integration lead."
+    },
+    {
+      "id": "update-rollback",
+      "wave": "update-rollback",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "cmd/core/",
+        "cmd/supervisor/main.go",
+        "deploy/core/entrypoint.sh",
+        "internal/supervisor/",
+        "internal/db/migrate.go",
+        "internal/db/ledgers.go",
+        "internal/db/ledgers_test.go",
+        "internal/db/rollback_test.go",
+        "internal/core/app.go",
+        "internal/core/migration_down_test.go",
+        "internal/settings/check.go",
+        "docs/platform/",
+        "docs/release/INSTALL.md",
+        "tests/test_install_guide.py",
+        "scripts/ci/test-bootstrap.sh",
+        "PONYTAIL-DEBT.md"
+      ],
+      "prd_sections": [
+        "6",
+        "11"
+      ],
+      "acceptance_ids": [],
+      "required_checks": [
+        "Core tests",
+        "Supervisor tests",
+        "Supervisor image",
+        "Backup integration",
+        "Core settings checks",
+        "Setup checks"
+      ],
+      "prompt": "A core fix Patrick approved on December 10, 2026: a failed update puts the install back by itself. When an update's migrations committed and the new core never started, the supervisor undoes them in place with their goose down sections (core migrate-down) while the old core keeps serving, or restores the pre-update backup when a migration has no down section or the undo fails; then it stops the update and emails the admin what failed. Once the new core has started, a later failure leaves the database changes in place and emails the admin the backup to restore. A fault writing the update journal before the new core starts gets the same rollback as any other failure there; no failure before the new core starts leaves the changes in place. togavsu-core-prd.md section 6 and docs/decisions/2026-12-11-failed-update-after-start.md, which quotes Patrick's answers word for word, are the scope. Add tests that force a failed migration, and update INSTALL and the known-limits docs. This lane is built by hand in PR 201 on branch claude/project-thread-qfsclg; it is held in controller-plan.json, so the controller never starts it on its own."
     }
   ],
   "max_repairs": 3
