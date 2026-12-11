@@ -24,7 +24,9 @@ update_method, cancel_plan, schedule_invoice and cancel_scheduled, and the admin
 push. The consumer is the core itself, so no module consumes this contract and there's no consumer-provider link:
 the module recorded on each plan, autopay and scheduled charge takes the link's place, and the admin's choice in
 `payments.processor` (Payment processor) decides only where new ones go. The sixth operation,
-start_autopay_payment, is optional for plans and required for new autopay. A module with the setup but without it
+start_autopay_payment, is optional: a module that provides only the five operations meets this contract
+(see `docs/decisions/2026-12-11-autopay-start-payment-optional.md`). The core offers new autopay only through a
+module that also provides it. A module with the setup but without it
 keeps everything the five operations give, plans and autopays already running included, but the pay page shows no
 autopay box for it: the core's pay page has no card or bank account fields for a module, and an ordinary module
 payment on it gives the client no way to pay either, so the page start_autopay_payment opens is the only place a

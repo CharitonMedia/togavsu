@@ -65,7 +65,7 @@ The over-limit and failed-charge emails follow the wall too. On a walled matter,
 
 ## Another processor
 
-With a processor module as `payments.processor`, autopay is offered only while that module provides `payment.plans.v1` with its setup and also `start_autopay_payment`, which the contract leaves optional for plans (see `docs/modules/contracts/payment.plans.v1.md`). Without both there is no box, `pay/init` answers without `autopay` offered, and `processor-initializations` with `autopay` set is refused with 409 `autopay_unavailable` before anything is stored or any grant goes out.
+With a processor module as `payments.processor`, autopay is offered only while that module provides `payment.plans.v1` with its setup and also `start_autopay_payment`, which the contract leaves optional (see `docs/modules/contracts/payment.plans.v1.md` and Patrick's Dec 11 decision in `docs/decisions/2026-12-11-autopay-start-payment-optional.md`). Without both there is no box, `pay/init` answers without `autopay` offered, and `processor-initializations` with `autopay` set is refused with 409 `autopay_unavailable` before anything is stored or any grant goes out.
 
 Why the sixth operation is needed: Togavsu's pay page has no card or bank account fields for a payment module. An ordinary module payment on it gives the client no way to pay either; the page only says the selected module handles the payment. The only place a client can enter a card or bank account for a module is the page `start_autopay_payment` opens. A module with only the five base operations therefore gets no autopay box, so the client is never told the module has a payment when nothing was paid. Such a module keeps its plans, and any autopay already running on it keeps running.
 
