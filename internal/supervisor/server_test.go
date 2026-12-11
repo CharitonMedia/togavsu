@@ -95,7 +95,10 @@ func TestAPIAuthBackupAndRedaction(t *testing.T) {
 	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/octet-stream" {
 		t.Fatalf("download %d %s", res.StatusCode, res.Header.Get("Content-Type"))
 	}
-	whole, _ := io.ReadAll(res.Body)
+	whole, err := io.ReadAll(res.Body)
+	if err != nil || res.ContentLength != int64(len(whole)) || res.ContentLength != meta.Bytes {
+		t.Fatalf("whole download length %d, received %d, %v", res.ContentLength, len(whole), err)
+	}
 	// A Range header reads one part of the archive; the parts join to the whole.
 	ranged := func(rg string) (int, string, []byte) {
 		t.Helper()
@@ -1004,4 +1007,72 @@ func TestRestoreAdmittedAtReleaseKeepsEarlierRecord(t *testing.T) {
 	if err := ops.Wait(ctx); err != nil {
 		t.Fatalf("Wait after both restores: %v", err)
 	}
+}
+
+func TestBackupDownloadAbortsOnShortFile(t *testing.T) {
+	for _, rg := range []string{"", "bytes=1-"} {
+		t.Run("range="+rg, func(t *testing.T) {
+			store := testStore(t)
+			meta, err := store.Create(context.Background(), reasonManual)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mux := NewMux("local-token", &Operations{Store: store}, nil)
+			aborted := make(chan any, 1)
+			truncated := make(chan error, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer func() {
+					v := recover()
+					aborted <- v
+					if v != nil {
+						panic(v)
+					}
+				}()
+				mux.ServeHTTP(truncateOnArchiveHeader{w, func() {
+					truncated <- os.Truncate(filepath.Join(store.Dir, meta.ID+".tgbk"), meta.Bytes/2)
+				}}, r)
+			}))
+			defer srv.Close()
+
+			req, err := http.NewRequest(http.MethodGet, srv.URL+"/v1/backups/"+meta.ID+"/archive", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer local-token")
+			wantCode, wantSize := http.StatusOK, meta.Bytes
+			if rg != "" {
+				req.Header.Set("Range", rg)
+				wantCode, wantSize = http.StatusPartialContent, meta.Bytes-1
+			}
+			res, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != wantCode || res.ContentLength != wantSize {
+				t.Fatalf("status %d, Content-Length %d", res.StatusCode, res.ContentLength)
+			}
+			data, err := io.ReadAll(res.Body)
+			if err == nil || int64(len(data)) >= wantSize {
+				t.Fatalf("short file looked complete: %d bytes, %v", len(data), err)
+			}
+			if err := <-truncated; err != nil {
+				t.Fatal(err)
+			}
+			if v := <-aborted; v != http.ErrAbortHandler {
+				t.Fatalf("handler abort: %v", v)
+			}
+		})
+	}
+}
+
+type truncateOnArchiveHeader struct {
+	http.ResponseWriter
+	truncate func()
+}
+
+func (w truncateOnArchiveHeader) WriteHeader(code int) {
+	w.ResponseWriter.WriteHeader(code)
+	w.ResponseWriter.(http.Flusher).Flush()
+	w.truncate()
 }

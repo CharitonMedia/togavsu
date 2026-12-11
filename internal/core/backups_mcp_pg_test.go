@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
@@ -230,14 +232,11 @@ func TestBackupFilesMoveOverMCPInParts(t *testing.T) {
 	}
 	bot.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": restToken, "passphrase": "synthetic-backup-passphrase"})
 
-	// A part for a token that doesn't exist leaves no lock behind.
+	// A part for a token that doesn't exist is refused.
 	ghost := strings.Repeat("ab", 32)
 	if r := bot.kit().Raw("POST", "/api/v1/backup-uploads?upload_token="+ghost, held[:10], "Content-Type", "application/octet-stream",
 		"Content-Range", fmt.Sprintf("bytes 10-19/%d", len(held))); r.Code != http.StatusNotFound {
 		t.Fatalf("unknown upload token: %d %s", r.Code, r.Body)
-	}
-	if _, held := app.backups.chunks.Load(ghost); held {
-		t.Fatal("an unknown upload token left a lock in the map")
 	}
 
 	// An upload left unfinished past backups.unfinished_upload_hours is deleted
@@ -317,12 +316,8 @@ func rawGet(t *testing.T, bot *client, path, name, value string) (*http.Response
 	return res, body, err
 }
 
-// A supervisor older than the core ignores Range and answers 200 with the whole
-// archive (the nightly update replaces only the core). The core still answers each
-// range with only its bytes and its Content-Range, so a large backup comes over
-// /mcp in parts. A supervisor stream that ends short of what its headers promise
-// never passes for a whole answer: /mcp answers response_incomplete, and REST cuts
-// the connection.
+// The old supervisor can serve a small range through one whole response. Large
+// archives need a supervisor update, and a short transfer never returns bytes.
 func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	held := make([]byte, mcpBinaryLimit+1234)
@@ -330,41 +325,52 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 		held[i] = byte(rng.Uint32())
 	}
 	heldID := "20261112T090000Z-0123456789abcdef"
-	sum := sha256.Sum256(held)
+	small := held[:4096]
 	var mode atomic.Value
-	mode.Store("old")
+	mode.Store("old-small")
 	rangeHdr := regexp.MustCompile(`^bytes=([0-9]+)-([0-9]*)$`)
 	supSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+supSecret {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized", "message": "token"})
 			return
 		}
+		current := mode.Load().(string)
+		data := small
+		if strings.HasPrefix(current, "old-large") {
+			data = held
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/backups/"+heldID+"/archive" {
 			w.Header().Set("Content-Type", "application/octet-stream")
-			if mode.Load() == "old" {
-				// The supervisor before ranges: the whole archive, streamed with no length.
+			if strings.HasPrefix(current, "old-") {
+				if current == "old-large-length" {
+					w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+				}
 				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write(held)
+				w.(http.Flusher).Flush()
+				if current == "old-short" {
+					data = data[:len(data)/2]
+				}
+				_, _ = w.Write(data)
 				return
 			}
 			// short: headers for the full answer, then half its bytes.
-			start, end := 0, len(held)-1
+			start, end := 0, len(data)-1
 			if m := rangeHdr.FindStringSubmatch(r.Header.Get("Range")); m != nil {
 				start, _ = strconv.Atoi(m[1])
 				if m[2] != "" {
 					end, _ = strconv.Atoi(m[2])
 				}
-				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(held)))
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)))
 				w.Header().Set("Content-Length", strconv.Itoa(end-start+1))
 				w.WriteHeader(http.StatusPartialContent)
 			} else {
-				w.Header().Set("Content-Length", strconv.Itoa(len(held)))
+				w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 				w.WriteHeader(http.StatusOK)
 			}
-			_, _ = w.Write(held[start : start+(end-start+1)/2])
+			_, _ = w.Write(data[start : start+(end-start+1)/2])
 			return
 		}
-		meta := map[string]any{"id": heldID, "created_at": "2026-11-12T09:00:00Z", "reason": "manual", "sha256": hex.EncodeToString(sum[:]), "bytes": len(held), "files": true}
+		meta := map[string]any{"id": heldID, "created_at": "2026-11-12T09:00:00Z", "reason": "manual", "sha256": sha(data), "bytes": len(data), "files": true}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/backups/"+heldID:
 			writeJSON(w, http.StatusOK, meta)
@@ -375,77 +381,89 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 		}
 	}))
 	defer supSrv.Close()
-	_, _, admin, bot := backupBot(t, supSrv.URL)
+	app, _, admin, bot := backupBot(t, supSrv.URL)
+	var read, archives atomic.Int64
+	app.backups.client.Transport = backupDownloadTransport{read: &read, archives: &archives}
 	rangeCall := func(rg string) (bool, map[string]any) {
 		t.Helper()
 		return mcpResult(t, mcpCall(bot, "downloadBackup", map[string]any{"path": map[string]any{"backup_id": heldID}, "headers": map[string]any{"Range": rg}}))
 	}
 
-	// Older supervisor: every MCP range is only its bytes; the parts join to the archive.
-	const chunk = 4 << 20
-	var got []byte
-	for start := 0; start < len(held); start += chunk {
-		end := min(start+chunk, len(held)) - 1
-		isErr, out := rangeCall(fmt.Sprintf("bytes=%d-%d", start, end))
-		if isErr {
-			t.Fatalf("range %d-%d from an older supervisor: %v", start, end, out)
-		}
-		if want := fmt.Sprintf("bytes %d-%d/%d", start, end, len(held)); out["content_range"] != want {
-			t.Fatalf("range %d-%d answered content_range %v", start, end, out["content_range"])
-		}
-		raw, err := base64.StdEncoding.DecodeString(out["body_base64"].(string))
-		if err != nil || len(raw) != end-start+1 {
-			t.Fatalf("range %d-%d body: %v, %d bytes", start, end, err, len(raw))
-		}
-		got = append(got, raw...)
+	isErr, out := rangeCall("bytes=10-19")
+	if isErr || out["content_range"] != "bytes 10-19/4096" || out["total_bytes"] != float64(len(small)) ||
+		out["body_base64"] != base64.StdEncoding.EncodeToString(small[10:20]) {
+		t.Fatalf("small range from an older supervisor: %v", out)
 	}
-	if !bytes.Equal(got, held) {
-		t.Fatalf("ranges from an older supervisor joined to %d bytes that differ from the archive", len(got))
+	if n, requests := read.Load(), archives.Load(); n != int64(len(small)) || requests != 1 {
+		t.Fatalf("small range used %d bytes over %d responses", n, requests)
 	}
-	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", len(held)-5)); isErr || out["content_range"] != fmt.Sprintf("bytes %d-%d/%d", len(held)-5, len(held)-1, len(held)) {
-		t.Fatalf("open range from an older supervisor: %v", out)
-	}
-	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", len(held))); !isErr || out["status"] != float64(http.StatusRequestedRangeNotSatisfiable) || out["code"] != "range_not_satisfiable" {
+	if isErr, out := rangeCall("bytes=4096-"); !isErr || out["code"] != "range_not_satisfiable" {
 		t.Fatalf("range past the end from an older supervisor: %v", out)
 	}
-	res, body, err := rawGet(t, bot, "/api/v1/backups/"+heldID+"/download", "Range", "bytes=10-19")
-	if err != nil || res.StatusCode != http.StatusPartialContent || res.Header.Get("Content-Range") != fmt.Sprintf("bytes 10-19/%d", len(held)) || !bytes.Equal(body, held[10:20]) {
-		t.Fatalf("REST range from an older supervisor: %v %v %q", err, res, body)
+	if rows := auditFields(t, admin, "backup", heldID); !strings.Contains(rows, `"new_value":"bytes 10-19/4096"`) {
+		t.Fatalf("range from an older supervisor was not audited: %s", rows)
 	}
-	if isErr, out := mcpResult(t, mcpCall(bot, "downloadBackup", map[string]any{"path": map[string]any{"backup_id": heldID}})); !isErr || out["code"] != "response_too_large" {
-		t.Fatalf("whole archive over MCP: %v", out)
+	for _, encoding := range []string{"old-large-length", "old-large-stream"} {
+		mode.Store(encoding)
+		read.Store(0)
+		if isErr, out := rangeCall("bytes=0-9"); !isErr || out["code"] != "supervisor_range_unsupported" ||
+			!strings.Contains(fmt.Sprint(out["message"]), "Update the supervisor") || out["body_base64"] != nil {
+			t.Fatalf("large range from an older supervisor (%s): %v", encoding, out)
+		}
+		if n := read.Load(); n != 0 {
+			t.Fatalf("large refused range (%s) read %d archive bytes", encoding, n)
+		}
 	}
-	if rows := auditFields(t, admin, "backup", heldID); !strings.Contains(rows, `"new_value":"bytes 10-19/`) || !strings.Contains(rows, `"new_value":"bytes 4194304-8388607/`) {
-		t.Fatalf("ranges from an older supervisor not audited by range: %s", rows)
+	mode.Store("old-short")
+	if isErr, out := rangeCall("bytes=10-19"); !isErr || out["code"] != "response_incomplete" || out["body_base64"] != nil {
+		t.Fatalf("small legacy range from a short archive: %v", out)
 	}
 
 	// Short supervisor stream: never a successful answer.
 	mode.Store("short")
-	if isErr, out := rangeCall("bytes=0-1048575"); !isErr || out["code"] != "response_incomplete" || out["status"] != float64(http.StatusBadGateway) || out["body_base64"] != nil {
+	if isErr, out := rangeCall("bytes=0-1023"); !isErr || out["code"] != "response_incomplete" || out["status"] != float64(http.StatusBadGateway) || out["body_base64"] != nil {
 		t.Fatalf("short range over MCP: %v %v", isErr, out)
 	}
-	if res, body, err := rawGet(t, bot, "/api/v1/backups/"+heldID+"/download", "Range", "bytes=0-1048575"); err == nil {
+	if res, body, err := rawGet(t, bot, "/api/v1/backups/"+heldID+"/download", "Range", "bytes=0-1023"); err == nil {
 		t.Fatalf("short range over REST read whole: %d, %d bytes", res.StatusCode, len(body))
 	}
 	if res, body, err := rawGet(t, bot, "/api/v1/backups/"+heldID+"/download", "", ""); err == nil {
 		t.Fatalf("short whole archive over REST read whole: %d, %d bytes", res.StatusCode, len(body))
 	}
-	// The connection is fine after the short answer: the next call works.
-	mode.Store("old")
-	if isErr, out := rangeCall("bytes=0-9"); isErr || out["content_range"] != fmt.Sprintf("bytes 0-9/%d", len(held)) {
-		t.Fatalf("range after a short answer: %v", out)
+	if isErr, out := mcpResult(t, mcpCall(bot, "downloadBackup", map[string]any{"path": map[string]any{"backup_id": heldID}})); !isErr || out["code"] != "response_incomplete" || out["body_base64"] != nil {
+		t.Fatalf("short whole archive over MCP: %v", out)
 	}
 }
 
-// The last part of a chunked upload is written as {token}.part, audited, and only
-// then becomes the {token}.tgbk a restore takes, so no restore starts from an upload
-// whose completion is not in the audit log. A last part whose audit row can't be
-// written leaves the upload open, and the same part sent again finishes it.
+type backupDownloadTransport struct {
+	read, archives *atomic.Int64
+}
+
+func (t backupDownloadTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil && strings.HasSuffix(r.URL.Path, "/archive") {
+		t.archives.Add(1)
+		res.Body = countedArchiveBody{ReadCloser: res.Body, read: t.read}
+	}
+	return res, err
+}
+
+type countedArchiveBody struct {
+	io.ReadCloser
+	read *atomic.Int64
+}
+
+func (b countedArchiveBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.read.Add(int64(n))
+	return n, err
+}
+
 func TestBackupUploadRestorableOnlyOnceAudited(t *testing.T) {
 	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
 	supSrv := httptest.NewServer(sup.handler(t))
 	defer supSrv.Close()
-	app, dsn, _, bot := backupBot(t, supSrv.URL)
+	app, dsn, admin, bot := backupBot(t, supSrv.URL)
 	super, err := db.OpenPostgres(dsn, "core")
 	if err != nil {
 		t.Fatal(err)
@@ -458,98 +476,191 @@ func TestBackupUploadRestorableOnlyOnceAudited(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-
-	rng := rand.New(rand.NewPCG(7, 8))
-	archive := make([]byte, 3<<20+11)
-	for i := range archive {
-		archive[i] = byte(rng.Uint32())
-	}
-	archiveSum := sha256.Sum256(archive)
-	half := len(archive) / 2
-	part := func(token string, start, end int) testkit.Resp {
-		t.Helper()
-		path := "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000cc"
-		if token != "" {
-			path = "/api/v1/backup-uploads?upload_token=" + token
-		}
-		return bot.kit().Raw("POST", path, archive[start:end+1], "Content-Type", "application/octet-stream",
-			"Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(archive)))
-	}
-	restore := func(token string) resp {
-		t.Helper()
-		return bot.do("POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
-	}
-	first := part("", 0, half-1)
+	first := sendBackupPart(bot, "", "bytes 0-2/6", "abc")
 	if first.Code != http.StatusCreated {
-		t.Fatalf("first part %d %s", first.Code, first.Body)
+		t.Fatalf("first part: %d %s", first.Code, first.Body)
 	}
 	token := str(t, first.JSON, "upload_token")
-	tgbk := filepath.Join(app.backups.uploads, token+".tgbk")
-
-	// The uploaded row can't be written: an error, no archive to restore, and the
-	// upload holds only the parts before the last.
-	exec(`CREATE OR REPLACE FUNCTION test_refuse_upload() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN IF NEW.entity = 'backup_upload' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END $$`)
-	exec(`CREATE TRIGGER test_refuse_upload BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION test_refuse_upload()`)
-	if r := part(token, half, len(archive)-1); r.Code < 500 {
-		t.Fatalf("last part with its audit row refused: %d %s", r.Code, r.Body)
-	}
-	exec(`DROP TRIGGER test_refuse_upload ON audit_log`)
-	if _, err := os.Stat(tgbk); !os.IsNotExist(err) {
-		t.Fatalf("an upload whose completion was not audited is restorable: %v", err)
-	}
-	if st, err := os.Stat(filepath.Join(app.backups.uploads, token+".part")); err != nil || st.Size() != int64(half) {
-		t.Fatalf("the upload after a failed last part: %v", err)
-	}
-	if r := restore(token); r.code != http.StatusUnprocessableEntity || !strings.Contains(r.body, "not finished") {
-		t.Fatalf("restore after a failed last part: %d %s", r.code, r.body)
+	base := filepath.Join(app.backups.uploads, token)
+	last := func() testkit.Resp { return sendBackupPart(bot, token, "bytes 3-5/6", "def") }
+	restore := func(want int) {
+		t.Helper()
+		bot.must(want, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
 	}
 
-	// While the uploaded row is being written, the archive is not yet restorable.
-	// The audit insert waits on an advisory lock this test holds.
-	exec(`CREATE OR REPLACE FUNCTION test_hold_upload() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN IF NEW.entity = 'backup_upload' THEN PERFORM pg_advisory_xact_lock(424242); END IF; RETURN NEW; END $$`)
-	exec(`CREATE TRIGGER test_hold_upload BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION test_hold_upload()`)
-	defer exec(`DROP TRIGGER IF EXISTS test_hold_upload ON audit_log`)
-	holder, err := super.Conn(ctx)
+	// A real filesystem error during rename must leave the complete part
+	// available for retry and create a failed outcome with the cause.
+	if err := os.Mkdir(base+uploadedArchiveSuffix, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if r := last(); r.Code != http.StatusInternalServerError {
+		t.Fatalf("failed rename: %d %s", r.Code, r.Body)
+	}
+	meta, err := readChunkMeta(base + ".part.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Close()
-	if _, err := holder.ExecContext(ctx, `SELECT pg_advisory_lock(424242)`); err != nil {
+	rows := auditFields(t, admin, "backup_upload", meta.AuditID)
+	if !strings.Contains(rows, `"field":"requested"`) || !strings.Contains(rows, `"field":"failed"`) ||
+		!strings.Contains(rows, "rename archive:") || strings.Contains(rows, `"field":"uploaded"`) || strings.Contains(rows, token) {
+		t.Fatalf("failed rename audit: %s", rows)
+	}
+	if part, err := os.ReadFile(base + ".part"); err != nil || string(part) != "abcdef" || meta.Offset != 6 {
+		t.Fatalf("part after the failed rename: %q, offset %d, %v", part, meta.Offset, err)
+	}
+	restore(http.StatusUnprocessableEntity)
+	if err := os.Remove(base + uploadedArchiveSuffix); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan testkit.Resp, 1)
-	go func() { done <- part(token, half, len(archive)-1) }()
-	for {
-		var waiting int
-		if err := super.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 424242 AND NOT granted`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+
+	// The outcome insert fails after rename. The archive is present, but
+	// restore must still refuse it until a retry records the outcome.
+	exec(`CREATE FUNCTION test_refuse_upload() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.entity = 'backup_upload' AND NEW.field = 'uploaded' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END $$`)
+	exec(`CREATE TRIGGER test_refuse_upload BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION test_refuse_upload()`)
+	if r := last(); r.Code != http.StatusInternalServerError {
+		t.Fatalf("upload with outcome refused: %d %s", r.Code, r.Body)
 	}
-	if _, err := os.Stat(tgbk); !os.IsNotExist(err) {
-		t.Fatalf("the archive is restorable before its upload is audited: %v", err)
+	exec(`DROP TRIGGER test_refuse_upload ON audit_log`)
+	if data, err := os.ReadFile(base + uploadedArchiveSuffix); err != nil || string(data) != "abcdef" {
+		t.Fatalf("archive waiting for the outcome row: %q, %v", data, err)
 	}
-	if r := restore(token); r.code != http.StatusUnprocessableEntity || !strings.Contains(r.body, "not finished") {
-		t.Fatalf("restore while the upload is being audited: %d %s", r.code, r.body)
+	restore(http.StatusUnprocessableEntity)
+	if _, err := os.Stat(base + ".tgbk"); !os.IsNotExist(err) {
+		t.Fatalf("pending archive is visible to an older core: %v", err)
 	}
-	if _, err := holder.ExecContext(ctx, `SELECT pg_advisory_unlock(424242)`); err != nil {
-		t.Fatal(err)
+
+	// Repeating the last part reuses the renamed bytes and finishes the
+	// outstanding audit outcome.
+	if r := last(); r.Code != http.StatusOK || r.JSON["checksum"] != sha([]byte("abcdef")) || r.JSON["complete"] != true {
+		t.Fatalf("last part retry: %d %s", r.Code, r.Body)
 	}
-	last := <-done
-	if last.Code != http.StatusOK || last.JSON["complete"] != true || last.JSON["checksum"] != hex.EncodeToString(archiveSum[:]) {
-		t.Fatalf("last part sent again: %d %s", last.Code, last.Body)
+	if rows := auditFields(t, admin, "backup_upload", meta.AuditID); strings.Count(rows, `"field":"uploaded"`) != 1 {
+		t.Fatalf("successful upload audit: %s", rows)
 	}
-	if r := restore(token); r.code != http.StatusCreated {
-		t.Fatalf("restore of the finished upload: %d %s", r.code, r.body)
-	}
+	restore(http.StatusCreated)
 	sup.mu.Lock()
 	defer sup.mu.Unlock()
-	if sup.uploadBody != string(archive) {
-		t.Fatalf("the restore got %d bytes", len(sup.uploadBody))
+	if sup.uploadBody != "abcdef" {
+		t.Fatalf("restore got %q", sup.uploadBody)
+	}
+}
+
+func sendBackupPart(bot *client, token, header, body string) testkit.Resp {
+	path := "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000cc"
+	if token != "" {
+		path = "/api/v1/backup-uploads?upload_token=" + token
+	}
+	return bot.kit().Raw("POST", path, []byte(body), "Content-Type", "application/octet-stream", "Content-Range", header)
+}
+
+func TestBackupUploadIdempotency(t *testing.T) {
+	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
+	srv := httptest.NewServer(sup.handler(t))
+	defer srv.Close()
+	app, _, _, bot := backupBot(t, srv.URL)
+	send := func(key, token, header, data string) (bool, map[string]any) {
+		t.Helper()
+		query := map[string]any{"backup_id": "20261101T000000Z-00000000000000cc"}
+		if token != "" {
+			query = map[string]any{"upload_token": token}
+		}
+		return mcpResult(t, mcpCall(bot, "createBackupUpload", map[string]any{
+			"query": query, "idempotency_key": key,
+			"headers": map[string]any{"Content-Range": header}, "body_base64": base64.StdEncoding.EncodeToString([]byte(data)),
+		}))
+	}
+	isErr, first := send("first", "", "bytes 0-2/6", "abc")
+	if isErr || first["complete"] != false {
+		t.Fatalf("first chunk: %v", first)
+	}
+	token := str(t, first, "upload_token")
+	if isErr, out := send("first", "", "bytes 0-2/6", "abc"); isErr || !reflect.DeepEqual(first, out) {
+		t.Fatalf("first chunk replay: %v", out)
+	}
+	if parts, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*.part")); len(parts) != 1 {
+		t.Fatalf("first chunk retry created %d uploads", len(parts))
+	}
+	if isErr, out := send("first", "", "bytes 0-2/6", "xyz"); !isErr || out["code"] != "idempotency_conflict" {
+		t.Fatalf("same key with different bytes: %v", out)
+	}
+	if isErr, out := send("first", token, "bytes 3-5/6", "abc"); !isErr || out["code"] != "idempotency_conflict" {
+		t.Fatalf("same key at a different offset: %v", out)
+	}
+	isErr, last := send("last", token, "bytes 3-5/6", "def")
+	if isErr || last["checksum"] != sha([]byte("abcdef")) || last["complete"] != true {
+		t.Fatalf("last chunk: %v", last)
+	}
+	if isErr, out := send("last", token, "bytes 3-5/6", "def"); isErr || !reflect.DeepEqual(last, out) {
+		t.Fatalf("last chunk replay: %v", out)
+	}
+	if isErr, out := send("last", token, "bytes 3-5/6", "xyz"); !isErr || out["code"] != "idempotency_conflict" {
+		t.Fatalf("last key reused with different bytes: %v", out)
+	}
+}
+
+func TestBackupUploadLockAndResume(t *testing.T) {
+	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
+	srv := httptest.NewServer(sup.handler(t))
+	defer srv.Close()
+	app, dsn, _, bot := backupBot(t, srv.URL)
+	first := sendBackupPart(bot, "", "bytes 0-2/6", "abc")
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first part: %d %s", first.Code, first.Body)
+	}
+	token := str(t, first.JSON, "upload_token")
+	base := filepath.Join(app.backups.uploads, token)
+
+	restarted, err := Open(context.Background(), Config{
+		SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example",
+		DataDir: dataDir(t, dsn), SupervisorURL: srv.URL, SupervisorSecret: supSecret,
+		BackupPassphraseFile: app.backups.passFile, NoBackground: true, MailEvery: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	restartSrv := httptest.NewServer(restarted.Handler())
+	defer restartSrv.Close()
+	other := newClient(t, restartSrv.URL)
+	other.bearer = bot.bearer
+
+	err = audit.WithTx(context.Background(), app.Pool, func(ctx context.Context) error {
+		locked, err := app.backups.tryUploadLock(ctx, token)
+		if err != nil || !locked {
+			return fmt.Errorf("writer lock: %v, %w", locked, err)
+		}
+		// The first core appends the final bytes while holding the lock. A
+		// second core with a separate pool cannot append or publish them.
+		if err := writeChunk(base+".part", uploadChunk{Start: 3, End: 5}, strings.NewReader("def")); err != nil {
+			return err
+		}
+		if r := sendBackupPart(other, token, "bytes 3-5/6", "def"); r.Code != http.StatusConflict ||
+			!strings.Contains(r.Body, "another chunk") {
+			t.Errorf("other core during the write: %d %s", r.Code, r.Body)
+		}
+		meta, err := readChunkMeta(base + ".part.json")
+		if err != nil {
+			return err
+		}
+		meta.Offset, meta.LastFrom, meta.LastSHA = 6, 3, sha([]byte("def"))
+		return saveChunkMeta(base+".part.json", meta)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the first writer exiting after the last offset was saved, before
+	// publishing or replying. The other core can finish from the saved bytes.
+	if _, err := os.Stat(base + uploadedArchiveSuffix); !os.IsNotExist(err) {
+		t.Fatalf("archive was published before finishing: %v", err)
+	}
+	if r := sendBackupPart(other, token, "bytes 3-5/6", "xyz"); r.Code != http.StatusConflict {
+		t.Fatalf("different final chunk on restart: %d %s", r.Code, r.Body)
+	}
+	if r := sendBackupPart(other, token, "bytes 3-5/6", "def"); r.Code != http.StatusOK || r.JSON["checksum"] != sha([]byte("abcdef")) {
+		t.Fatalf("same final chunk on restart: %d %s", r.Code, r.Body)
+	}
+	if data, err := os.ReadFile(base + uploadedArchiveSuffix); err != nil || string(data) != "abcdef" {
+		t.Fatalf("published archive: %q, %v", data, err)
 	}
 }

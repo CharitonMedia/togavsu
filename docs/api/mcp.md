@@ -60,8 +60,8 @@ Every method except `notifications/initialized` needs a session or a bearer toke
 `/mcp` moves file bytes as base64, as each operation's `transfer` object in the OpenAPI document says.
 
 - **Bytes in.** An operation whose `transfer.arguments` lists `body_base64` takes its request body that way: `putFileChunk`, `createBackupUpload`, and `postInboundWebhook`. `/mcp` decodes it and sends the bytes as the operation's body. Bad base64 is error `-32602`, and so are `body_base64` on any other operation and `body_base64` sent with `body`.
-- **Bytes out.** An answer the contract marks base64 comes back with `content` holding one text item, the bytes in base64. `structuredContent` holds `body_base64` (the same text), `media_type`, `bytes` (the count before encoding), and `content_range` for a 206. That covers `downloadFileVersion`, `downloadFileRendition`, `getInvoicePdf`, `createFileArchive`, `getHelpGuidePdf`, `downloadBackup`, the PDF from `getReconciliationReport`, and a binary answer from `postInboundWebhook`. A file download is base64 whatever media type the file was stored with, a file labeled `application/json` too. A JSON or text answer from `postInboundWebhook` or `getReconciliationReport`, and every error, comes back as described under Answers. For `getInvoicePdf`, `/mcp` asks for `application/pdf`.
-- **Size.** One `/mcp` request is at most 4 MiB, so one `body_base64` part holds about 3 MiB of bytes. A `downloadBackup` answer holds at most 16 MiB of bytes, since it takes a `Range` header; a larger one is refused with `isError: true`, `status` 413, and code `response_too_large`, and its bytes are not returned. Other downloads have no range and come back whole. An answer whose bytes end short of what the operation promised is `isError: true`, `status` 502, code `response_incomplete`, with no bytes; call again.
+- **Bytes out.** An answer the contract marks base64 comes back with `content` holding one text item, the bytes in base64. `structuredContent` holds `body_base64` (the same text), `media_type`, `bytes` (the count before encoding), and `content_range` for a byte range. That covers `downloadFileVersion`, `downloadFileRendition`, `getInvoicePdf`, `createFileArchive`, `getHelpGuidePdf`, `downloadBackup`, the PDF from `getReconciliationReport`, and a binary answer from `postInboundWebhook`. A file download is base64 whatever media type the file was stored with, a file labeled `application/json` too. A JSON or text answer from `postInboundWebhook` or `getReconciliationReport`, and every error, comes back as described under Answers. For `getInvoicePdf`, `/mcp` asks for `application/pdf`.
+- **Size.** One `/mcp` request is at most 4 MiB, so one `body_base64` part holds about 3 MiB of bytes. Binary answers are limited to 16 MiB before encoding. A larger answer returns status 413 and code `response_too_large`. A transfer that ends before all its bytes arrive returns status 502 and code `response_incomplete`. Both errors set `isError: true` and return none of the file bytes.
 
 `package_base64` for `installModule` and `updateModule` is still ignored: send a module package to the REST route. Their JSON `body` works through `/mcp`.
 
@@ -89,6 +89,12 @@ Here is the OpenAPI shape for a chunk upload. `/mcp` reads `path`, `query`, `ide
 }
 ```
 
+### Downloading files in parts
+
+`downloadFileVersion`, `downloadFileRendition`, `createFileArchive`, and `downloadBackup` accept a single `Range` in `headers`. Use `bytes=start-end` with both offsets included, or `bytes=start-` to read to the end. For example, `bytes=0-8388607` starts an 8 MiB download. Omit `Range` to fetch the whole file if it fits. The answer gives `total_bytes` for the whole file, `bytes` for this answer, and `content_range` for a part. A range that starts at or past the end returns status 416 and code `range_not_satisfiable`.
+
+For a ZIP, repeat the same request body with each range. Each call builds the ZIP again and returns the SHA-256 of the complete ZIP in `checksum`. Keep the parts only if their checksums match. Use version or rendition IDs in `entries` to keep the selection fixed. After joining the parts, compare the SHA-256 of the joined bytes with that checksum.
+
 ### Backup files
 
 A backup archive is often larger than one call carries, so a bot moves it in parts. The bytes stay the encrypted archive; restoring still needs the backup passphrase.
@@ -110,7 +116,7 @@ To download, read the size from `getBackup` (`bytes`), then call `downloadBackup
 }
 ```
 
-Join the parts in order and compare their SHA-256 with `checksum` from `getBackup`. A range that starts at byte 0 also has the supervisor check the archive first. A range past the end is `range_not_satisfiable` (416). Each range is a `downloaded` row in the audit log. A supervisor older than the core ignores `Range` and sends the whole archive; the core then skips to the range and returns only its bytes, so the parts come back the same. A call with no `Range` for an archive over 16 MiB is refused as `response_too_large`, and it still writes its `downloaded` row.
+Join the parts in order and compare their SHA-256 with `checksum` from `getBackup`. A range that starts at byte 0 also has the supervisor check the archive first. Each range writes a `downloaded` row in the audit log. An older supervisor sends the whole archive. If it fits within 16 MiB, the core reads it once for that request and returns the requested bytes. For a larger archive, the core refuses the range before reading the body. The error is `supervisor_range_unsupported`. Update the supervisor to download that archive in parts.
 
 To upload, call `createBackupUpload` once per part, 2 MiB parts or smaller. Each part has `Content-Range` in `headers` and its bytes in `body_base64`. Send `backup_id` in `query` with the first part, which starts at 0. Its answer holds `upload_token`. Send each later part with `upload_token` in `query`, starting at `next_offset`:
 
@@ -123,6 +129,7 @@ To upload, call `createBackupUpload` once per part, 2 MiB parts or smaller. Each
     "name": "createBackupUpload",
     "arguments": {
       "query": {"upload_token": "9f2c..."},
+      "idempotency_key": "backup-part-2",
       "headers": {"Content-Range": "bytes 2097152-4194303/9000000"},
       "body_base64": "AAECAw=="
     }
@@ -130,7 +137,9 @@ To upload, call `createBackupUpload` once per part, 2 MiB parts or smaller. Each
 }
 ```
 
-A part that doesn't start at `next_offset` is `conflict` and writes nothing, so a part that failed can be sent again. The last part's answer has `complete: true` and `checksum`. Then call `createRestore` with `upload_token` and `passphrase`.
+Give each part a separate `idempotency_key`. Retry with the same key, bytes, range, and query to get the original answer, including for the first and last parts. Reusing the key with a different request returns `idempotency_conflict`. A part sent out of order returns `conflict` with the saved offset.
+
+If the last part fails while the archive is being published, send the same last part again. A core restart can also resume from the saved offset. The audit log records the intent before publication, then records the rename failure or the completed upload. The last part's successful answer has `complete: true` and `checksum`. After that, call `createRestore` with `upload_token` and `passphrase`.
 
 ## Where the tool list comes from
 

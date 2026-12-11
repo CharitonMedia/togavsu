@@ -5437,7 +5437,7 @@ def _admin(api: Contract) -> None:
             "as 206 with Content-Range, so an agent can read a large archive over /mcp in parts. Only one range is "
             "taken. A read that starts at byte 0, or reads the whole archive, checks its checksum first. Join the "
             "parts and compare their SHA-256 with checksum from getBackup. Each read, whole or ranged, is in the "
-            "audit log."
+            "audit log. An older supervisor can serve a range only when the whole archive fits within 16 MiB."
         ),
         tag="Backups",
         features=["backups"],
@@ -5540,7 +5540,8 @@ def _admin(api: Contract) -> None:
             "To send the archive in parts, as /mcp must, give each part a Content-Range header, bytes "
             "start-end/total. The first part starts at 0 and answers 201 with upload_token. Send each later part "
             "with that upload_token in the query, starting at next_offset; it answers 200. complete is true and "
-            "checksum is set once the last byte is in. A part that doesn't start at next_offset is conflict."
+            "checksum is set when the archive is ready to restore. Use a separate Idempotency-Key for each part "
+            "and reuse it with the same request on retry. A part that starts at a different offset is conflict."
         ),
         tag="Backups",
         features=["backups", "restores"],

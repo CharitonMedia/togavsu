@@ -219,37 +219,41 @@ func (h *handlers) downloadBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", "attachment; filename=\""+meta.ID+".tgbk\"")
-	if m == nil {
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, f)
-		return
-	}
 	st, err := f.Stat()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	size := st.Size()
-	if end < 0 || end > size-1 {
-		end = size - 1
-	}
-	if start >= size {
-		w.Header().Del("Content-Disposition")
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
-		writeJSON(w, http.StatusRequestedRangeNotSatisfiable, map[string]any{"error": "range_not_satisfiable",
-			"message": fmt.Sprintf("the archive has %d bytes", size)})
+	if size != meta.Bytes {
+		writeErr(w, ErrChecksum)
 		return
 	}
-	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		writeErr(w, err)
-		return
+	status, length := http.StatusOK, size
+	if m != nil {
+		if start >= size {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+			writeJSON(w, http.StatusRequestedRangeNotSatisfiable, map[string]any{"error": "range_not_satisfiable",
+				"message": fmt.Sprintf("the archive has %d bytes", size)})
+			return
+		}
+		if end < 0 || end >= size {
+			end = size - 1
+		}
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			writeErr(w, err)
+			return
+		}
+		status, length = http.StatusPartialContent, end-start+1
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 	}
-	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
-	w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
-	w.WriteHeader(http.StatusPartialContent)
-	_, _ = io.CopyN(w, f, end-start+1)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", "attachment; filename=\""+meta.ID+".tgbk\"")
+	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
+	w.WriteHeader(status)
+	if _, err := io.CopyN(w, f, length); err != nil {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (h *handlers) deleteBackup(w http.ResponseWriter, r *http.Request) {

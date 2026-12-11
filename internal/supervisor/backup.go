@@ -1458,7 +1458,11 @@ func (s *Store) observedUncertainCleanup(ctx context.Context, dest Destination, 
 
 // Open verifies the sidecar checksum and returns the encrypted bytes.
 func (s *Store) Open(id string) (io.ReadCloser, BackupMeta, error) {
-	return s.OpenArchive(id, true)
+	f, meta, err := s.OpenArchive(id, true)
+	if err != nil {
+		return nil, BackupMeta{}, err
+	}
+	return f, meta, nil
 }
 
 // OpenArchive returns the encrypted archive as a seekable file. With verify it
@@ -1473,18 +1477,24 @@ func (s *Store) OpenArchive(id string, verify bool) (*os.File, BackupMeta, error
 	if err != nil {
 		return nil, BackupMeta{}, err
 	}
-	if verify {
-		sum, err := hashFile(path)
-		if err != nil {
-			return nil, BackupMeta{}, err
-		}
-		if sum != meta.SHA256 {
-			return nil, BackupMeta{}, ErrChecksum
-		}
-	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, BackupMeta{}, err
+	}
+	if verify {
+		// Check the same open file the handler will send.
+		h := sha256.New()
+		if _, err = io.Copy(h, f); err == nil {
+			if hex.EncodeToString(h.Sum(nil)) != meta.SHA256 {
+				err = ErrChecksum
+			} else {
+				_, err = f.Seek(0, io.SeekStart)
+			}
+		}
+		if err != nil {
+			_ = f.Close()
+			return nil, BackupMeta{}, err
+		}
 	}
 	return f, meta, nil
 }

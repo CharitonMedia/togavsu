@@ -1,0 +1,589 @@
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// Keep uploads with a pending outcome away from the path used by older cores.
+const uploadedArchiveSuffix = ".uploaded.tgbk"
+
+var uploadToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var contentRange = regexp.MustCompile(`^bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19})$`)
+
+type uploadChunk struct {
+	Start, End, Total int64
+	Token, BackupID   string
+	SHA256            string
+}
+
+func (c *uploadChunk) parseRange(header string) error {
+	m := contentRange.FindStringSubmatch(header)
+	if m != nil {
+		for i, dst := range []*int64{&c.Start, &c.End, &c.Total} {
+			if n, err := strconv.ParseInt(m[i+1], 10, 64); err == nil {
+				*dst = n
+			} else {
+				m = nil
+				break
+			}
+		}
+	}
+	if m == nil || c.End < c.Start || c.End >= c.Total || c.Total > maxBackupUpload {
+		return domain.Invalid("Content-Range", "Content-Range must be bytes start-end/total, such as bytes 0-2097151/9000000")
+	}
+	return nil
+}
+
+// chunkMeta commits the offset after the part is synced. AuditID also gates
+// restore after the rename and before the uploaded audit row commits.
+type chunkMeta struct {
+	Total    int64  `json:"total"`
+	BackupID string `json:"backup_id,omitempty"`
+	Offset   int64  `json:"offset"`
+	AuditID  string `json:"audit_id"`
+	LastSHA  string `json:"last_sha256,omitempty"`
+	LastFrom int64  `json:"last_from,omitempty"`
+	Checksum string `json:"checksum,omitempty"`
+}
+
+func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
+	p, ok := b.admin(w, r)
+	if !ok {
+		return
+	}
+	chunk := uploadChunk{
+		Token:    r.URL.Query().Get("upload_token"),
+		BackupID: strings.TrimSuffix(r.URL.Query().Get("backup_id"), ".tgbk"),
+	}
+	if chunk.BackupID != "" && !backupID.MatchString(chunk.BackupID) {
+		writeErr(w, domain.Invalid("backup_id", "backup_id is the archive's file name, such as 20261112T090000Z-0123456789abcdef"))
+		return
+	}
+	if chunk.Token != "" && !uploadToken.MatchString(chunk.Token) {
+		writeErr(w, domain.NotFound("backup upload"))
+		return
+	}
+	ranged := r.Header.Get("Content-Range") != "" || chunk.Token != ""
+	limit := int64(maxBackupUpload)
+	if ranged {
+		if err := chunk.parseRange(r.Header.Get("Content-Range")); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if chunk.Token == "" && chunk.Start != 0 {
+			writeErr(w, domain.Invalid("upload_token", "a chunk after the first needs the upload_token the first chunk returned"))
+			return
+		}
+		limit = chunk.End - chunk.Start + 1
+	}
+	if err := os.MkdirAll(b.uploads, 0o700); err != nil {
+		writeErr(w, err)
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if !ranged && key == "" {
+		b.uploadWhole(w, r, p, chunk.BackupID)
+		return
+	}
+	// Hash the body without holding a transaction or keeping a large chunk in
+	// memory. The unlinked file is reclaimed even if a core exits during a write.
+	in, err := os.CreateTemp(b.uploads, ".incoming-*")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer in.Close()
+	if err := os.Remove(in.Name()); err != nil {
+		writeErr(w, err)
+		return
+	}
+	h := sha256.New()
+	n, readErr := io.Copy(io.MultiWriter(in, h), http.MaxBytesReader(w, r.Body, limit))
+	chunk.SHA256 = hex.EncodeToString(h.Sum(nil))
+	var bodyErr error
+	switch {
+	case readErr != nil:
+		var tooLong *http.MaxBytesError
+		if errors.As(readErr, &tooLong) {
+			bodyErr = domain.Invalid("body", fmt.Sprintf("the upload exceeds the allowed size of %d bytes", limit))
+		} else {
+			bodyErr = domain.Invalid("body", "the archive upload did not finish")
+		}
+	case ranged && n != limit:
+		bodyErr = domain.Invalid("body", fmt.Sprintf("the chunk has %d bytes but Content-Range says %d", n, limit))
+	case n == 0:
+		bodyErr = domain.Invalid("body", "the archive is empty")
+	}
+	if !ranged {
+		chunk.Total, chunk.End = n, n-1
+	}
+	if _, err := in.Seek(0, io.SeekStart); err != nil {
+		writeErr(w, err)
+		return
+	}
+	ctx := r.Context()
+	// Include the range, token, and archive name so a key cannot replay a
+	// write to a different offset or upload, even if its bytes are identical.
+	fingerprint, _ := json.Marshal(struct {
+		uploadChunk
+		Ranged, Invalid bool
+	}{chunk, ranged, bodyErr != nil})
+	if err := ctx.Err(); err != nil {
+		return
+	}
+	// Let the write finish if the caller disconnects. Canceling the SQL
+	// transaction during a file write would release its advisory lock early.
+	var finished string
+	res, _, err := b.app.idempotentTx(context.WithoutCancel(ctx), p, "createBackupUpload", key, fingerprint, func(ctx context.Context) (idemResult, error) {
+		if bodyErr != nil {
+			return idemResult{}, bodyErr
+		}
+		if chunk.Token == "" && ranged {
+			b.sweepChunks(audit.Detach(ctx))
+		}
+		reply, status, err := b.writeUploadChunk(ctx, p, chunk, in)
+		if err == nil && reply.Complete {
+			finished = reply.Token
+		}
+		return idemResult{Status: status, Body: reply}, err
+	})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if finished != "" {
+		// With the outcome committed, the marker is no longer needed. If a
+		// core stops here, restore can still check the audit row directly.
+		_ = os.Remove(filepath.Join(b.uploads, finished+".part.json"))
+	}
+	writeJSON(w, res.Status, res.Body)
+}
+
+// A whole upload without a key can stream directly to its part, as the
+// restore form does. The only copy on disk becomes the published archive.
+func (b *backups) uploadWhole(w http.ResponseWriter, r *http.Request, p domain.Principal, backupID string) {
+	ctx := r.Context()
+	b.sweepChunks(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	token, err := newUploadToken()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	base := filepath.Join(b.uploads, token)
+	var size int64
+	var sum string
+	err = audit.WithTx(context.WithoutCancel(ctx), b.app.Pool, func(ctx context.Context) error {
+		locked, err := b.tryUploadLock(ctx, token)
+		if err != nil {
+			return err
+		}
+		if !locked {
+			return domain.Conflict("the upload is busy; send it again")
+		}
+		id, err := domain.NewID()
+		if err != nil {
+			return err
+		}
+		meta := chunkMeta{BackupID: backupID, AuditID: string(id)}
+		state, part := base+".part.json", base+".part"
+		if err := saveChunkMeta(state, meta); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		digest := sha256.New()
+		size, err = io.Copy(io.MultiWriter(f, digest), http.MaxBytesReader(w, r.Body, maxBackupUpload))
+		if err != nil || size == 0 {
+			_ = f.Close()
+			_ = os.Remove(part)
+			_ = os.Remove(state)
+			if err != nil {
+				return domain.Invalid("body", "the archive upload did not finish")
+			}
+			return domain.Invalid("body", "the archive is empty")
+		}
+		if err := errors.Join(f.Sync(), f.Close()); err != nil {
+			return err
+		}
+		meta.Total, meta.Offset, meta.Checksum = size, size, hex.EncodeToString(digest.Sum(nil))
+		if err := saveChunkMeta(state, meta); err != nil {
+			return err
+		}
+		sum, err = b.publishUpload(ctx, p, base, meta)
+		return err
+	})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	_ = os.Remove(base + ".part.json")
+	writeJSON(w, http.StatusCreated, backupUploadReply{Token: token, Checksum: &sum, Bytes: size, NextOffset: size, Complete: true})
+}
+
+func newUploadToken() (string, error) {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+type backupUploadReply struct {
+	Token      string  `json:"upload_token"`
+	Checksum   *string `json:"checksum"`
+	Bytes      int64   `json:"bytes"`
+	NextOffset int64   `json:"next_offset"`
+	Complete   bool    `json:"complete"`
+}
+
+func (b *backups) tryUploadLock(ctx context.Context, token string) (bool, error) {
+	var locked bool
+	err := audit.Tx(ctx, b.app.Pool).QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0))`,
+		"togavsu.backup_upload/"+token).Scan(&locked)
+	return locked, err
+}
+
+func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c uploadChunk, in io.Reader) (reply backupUploadReply, status int, err error) {
+	first := c.Token == ""
+	status = http.StatusOK
+	if first {
+		c.Token, err = newUploadToken()
+		if err != nil {
+			return reply, 0, err
+		}
+		status = http.StatusCreated
+	}
+	locked, err := b.tryUploadLock(ctx, c.Token)
+	if err != nil {
+		return reply, 0, err
+	}
+	if !locked {
+		return reply, 0, domain.Conflict("another chunk of this upload is being written; send this one again when it finishes")
+	}
+
+	base := filepath.Join(b.uploads, c.Token)
+	part, state := base+".part", base+".part.json"
+	meta := chunkMeta{Total: c.Total, BackupID: c.BackupID}
+	if !first {
+		meta, err = readChunkMeta(state)
+		if errors.Is(err, os.ErrNotExist) {
+			return reply, 0, domain.NotFound("backup upload")
+		}
+		if err != nil {
+			return reply, 0, err
+		}
+		if c.BackupID != "" && c.BackupID != meta.BackupID {
+			return reply, 0, domain.Invalid("backup_id", "send backup_id with the first chunk only, or the same one again")
+		}
+		if c.Total != meta.Total {
+			return reply, 0, domain.Invalid("Content-Range", fmt.Sprintf("the total must stay %d, as the first chunk said", meta.Total))
+		}
+	}
+	if meta.AuditID == "" {
+		// Older sidecars have no committed offset. The part size was their
+		// offset, including when the last append finished before a restart.
+		if !first {
+			st, err := os.Stat(part)
+			if err != nil {
+				return reply, 0, err
+			}
+			meta.Offset = st.Size()
+		}
+		id, err := domain.NewID()
+		if err != nil {
+			return reply, 0, err
+		}
+		meta.AuditID = string(id)
+		if err := saveChunkMeta(state, meta); err != nil {
+			return reply, 0, err
+		}
+	}
+	switch {
+	case c.Start == meta.Offset:
+		if err := writeChunk(part, c, in); err != nil {
+			return reply, 0, err
+		}
+		meta.Offset, meta.LastFrom, meta.LastSHA = c.End+1, c.Start, c.SHA256
+		if err := saveChunkMeta(state, meta); err != nil {
+			return reply, 0, err
+		}
+	case c.End+1 == meta.Offset && c.Start == meta.LastFrom && c.SHA256 == meta.LastSHA:
+		// The offset survived, but the reply or its database commit may not
+		// have. In particular, the last chunk can retry publication.
+	case meta.Offset == meta.Total && c.End+1 == meta.Total && meta.LastSHA == "":
+		// A full part from the older format can finish with its last chunk.
+		f, err := os.Open(part)
+		if err != nil {
+			return reply, 0, err
+		}
+		h := sha256.New()
+		_, err = io.CopyN(h, io.NewSectionReader(f, c.Start, c.End-c.Start+1), c.End-c.Start+1)
+		_ = f.Close()
+		if err != nil {
+			return reply, 0, err
+		}
+		if hex.EncodeToString(h.Sum(nil)) != c.SHA256 {
+			return reply, 0, uploadOffsetConflict(meta.Offset)
+		}
+		meta.LastFrom, meta.LastSHA = c.Start, c.SHA256
+		if err := saveChunkMeta(state, meta); err != nil {
+			return reply, 0, err
+		}
+	default:
+		return reply, 0, uploadOffsetConflict(meta.Offset)
+	}
+	reply = backupUploadReply{Token: c.Token, Bytes: meta.Offset, NextOffset: meta.Offset, Complete: meta.Offset == meta.Total}
+	if reply.Complete {
+		sum, err := b.publishUpload(ctx, p, base, meta)
+		if err != nil {
+			return reply, 0, err
+		}
+		reply.Checksum = &sum
+	}
+	return reply, status, nil
+}
+
+func uploadOffsetConflict(offset int64) error {
+	return domain.Conflict(fmt.Sprintf("the upload has %d bytes; send the chunk that starts at byte %d", offset, offset))
+}
+
+func writeChunk(part string, c uploadChunk, in io.Reader) error {
+	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if st.Size() < c.Start {
+		return io.ErrUnexpectedEOF
+	}
+	// Discard bytes from any append that stopped before saving the offset.
+	if err := f.Truncate(c.Start); err != nil {
+		return err
+	}
+	if _, err := f.Seek(c.Start, io.SeekStart); err != nil {
+		return err
+	}
+	if _, err := io.CopyN(f, in, c.End-c.Start+1); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+func readChunkMeta(path string) (chunkMeta, error) {
+	var meta chunkMeta
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(raw, &meta)
+	}
+	return meta, err
+}
+
+func saveChunkMeta(path string, meta chunkMeta) error {
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	return saveUploadFile(path, raw)
+}
+
+func saveUploadFile(path string, raw []byte) error {
+	f, err := os.OpenFile(path+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(raw); err == nil {
+		err = f.Sync()
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return err
+	}
+	return syncUploadDir(filepath.Dir(path))
+}
+
+func syncUploadDir(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
+}
+
+func (b *backups) publishUpload(ctx context.Context, p domain.Principal, base string, meta chunkMeta) (string, error) {
+	part, archive := base+".part", base+uploadedArchiveSuffix
+	done, err := b.uploadAudited(ctx, meta.AuditID)
+	if err != nil {
+		return "", err
+	}
+	if done {
+		return meta.Checksum, nil
+	}
+	st, err := os.Stat(part)
+	switch {
+	case err == nil:
+		if !st.Mode().IsRegular() || st.Size() != meta.Total {
+			return "", io.ErrUnexpectedEOF
+		}
+		if meta.Checksum == "" {
+			meta.Checksum, err = fileSHA(part)
+			if err != nil {
+				return "", err
+			}
+			if err := saveChunkMeta(base+".part.json", meta); err != nil {
+				return "", err
+			}
+		}
+		if meta.BackupID != "" {
+			if err := saveUploadFile(base+".id", []byte(meta.BackupID)); err != nil {
+				return "", err
+			}
+		}
+		// The intent and a failed rename are durable even if idempotentTx
+		// rolls back. The success row commits with the replayable answer.
+		intent := audit.Detach(ctx)
+		if err := b.record(intent, p, "backup_upload", meta.AuditID, "requested", meta.Checksum); err != nil {
+			return "", err
+		}
+		if err := os.Rename(part, archive); err != nil {
+			var link *os.LinkError
+			cause := err
+			if errors.As(err, &link) {
+				cause = link.Err // Keep the upload token out of the audit log.
+			}
+			auditErr := b.record(intent, p, "backup_upload", meta.AuditID, "failed", "rename archive: "+cause.Error())
+			return "", errors.Join(err, auditErr)
+		}
+	case errors.Is(err, os.ErrNotExist) && meta.Checksum != "":
+		// The rename may have succeeded before the database transaction
+		// committed. Restore still checks the outcome row.
+		st, err := os.Stat(archive)
+		if err != nil {
+			return "", err
+		}
+		if !st.Mode().IsRegular() || st.Size() != meta.Total {
+			return "", io.ErrUnexpectedEOF
+		}
+	default:
+		return "", err
+	}
+	if err := syncUploadDir(filepath.Dir(base)); err != nil {
+		return "", err
+	}
+	if err := b.record(ctx, p, "backup_upload", meta.AuditID, "uploaded", meta.Checksum); err != nil {
+		return "", err
+	}
+	return meta.Checksum, nil
+}
+
+func (b *backups) uploadAudited(ctx context.Context, id string) (bool, error) {
+	rows, err := b.app.Audit.Rows(ctx, audit.RowQuery{Entity: "backup_upload", EntityID: domain.ID(id), Field: "uploaded"})
+	return len(rows) > 0, err
+}
+
+func (b *backups) uploadReady(ctx context.Context, base string) (bool, error) {
+	meta, err := readChunkMeta(base + ".part.json")
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil // Published upload, including those from older cores.
+	}
+	if err != nil || meta.AuditID == "" || meta.Offset != meta.Total {
+		return false, err
+	}
+	return b.uploadAudited(ctx, meta.AuditID)
+}
+
+// sweepChunks leaves busy uploads alone. The offset and age are read under the
+// same database lock the writer takes, even when two cores share the folder.
+func (b *backups) sweepChunks(ctx context.Context) {
+	hours, err := b.app.intSetting(ctx, "backups.unfinished_upload_hours")
+	if err != nil {
+		return
+	}
+	keep, err := time.ParseDuration(strconv.Itoa(hours) + "h")
+	if err == nil {
+		b.sweepIdleChunks(ctx, time.Now().Add(-keep))
+	}
+}
+
+func (b *backups) sweepIdleChunks(ctx context.Context, cutoff time.Time) {
+	metas, _ := filepath.Glob(filepath.Join(b.uploads, "*.part.json"))
+	for _, state := range metas {
+		token := strings.TrimSuffix(filepath.Base(state), ".part.json")
+		if !uploadToken.MatchString(token) {
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		_ = audit.WithTx(context.WithoutCancel(ctx), b.app.Pool, func(ctx context.Context) error {
+			locked, err := b.tryUploadLock(ctx, token)
+			if err != nil || !locked {
+				return err
+			}
+			return b.sweepIdleUpload(ctx, state, cutoff)
+		})
+	}
+}
+
+func (b *backups) sweepIdleUpload(ctx context.Context, state string, cutoff time.Time) error {
+	info, err := os.Stat(state)
+	if err != nil || info.ModTime().After(cutoff) {
+		return err
+	}
+	base := strings.TrimSuffix(state, ".part.json")
+	if info, err := os.Stat(base + ".part"); err == nil && info.ModTime().After(cutoff) {
+		return nil
+	}
+	meta, err := readChunkMeta(state)
+	if err != nil {
+		return err
+	}
+	if meta.AuditID != "" && meta.Offset == meta.Total {
+		done, err := b.uploadAudited(ctx, meta.AuditID)
+		if err != nil {
+			return err
+		}
+		if done {
+			return os.Remove(state)
+		}
+		// Keep the restore gate if cleanup cannot remove a pending archive.
+		if err := os.Remove(base + uploadedArchiveSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := syncUploadDir(filepath.Dir(base)); err != nil {
+			return err
+		}
+		_ = os.Remove(base + ".id")
+		_ = os.Remove(base + ".id.tmp")
+	}
+	_ = os.Remove(base + ".part")
+	_ = os.Remove(state + ".tmp")
+	return os.Remove(state)
+}

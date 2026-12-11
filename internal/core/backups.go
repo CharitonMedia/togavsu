@@ -3,7 +3,6 @@ package core
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -19,7 +18,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -57,9 +55,6 @@ type backups struct {
 	uploads  string
 	client   *http.Client
 	now      func() time.Time
-	// chunks holds one lock per chunked upload token, so two chunks of the
-	// same upload are never written at once.
-	chunks sync.Map
 }
 
 func newBackups(app *App, cfg Config, dataDir string, now func() time.Time) *backups {
@@ -479,13 +474,7 @@ func (b *backups) remove(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// byteRange is the one Range form downloadBackup takes: a single range,
-// bytes=start-end or bytes=start-.
-var byteRange = regexp.MustCompile(`^bytes=([0-9]{1,19})-([0-9]{0,19})$`)
-
-// download streams the encrypted archive to the admin's computer, or one byte
-// range of it. Taking a copy of every record is recorded in the audit log, and
-// so is each range.
+// download streams the encrypted archive or one range. Each download is audited.
 func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 	p, ok := b.admin(w, r)
 	if !ok {
@@ -495,23 +484,17 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rg := r.Header.Get("Range")
+	rawRange := r.Header.Get("Range")
 	var hdr http.Header
-	first, last := int64(0), int64(-1)
-	if rg != "" {
-		m := byteRange.FindStringSubmatch(rg)
-		var err1, err2 error
-		if m != nil {
-			first, err1 = strconv.ParseInt(m[1], 10, 64)
-			if m[2] != "" {
-				last, err2 = strconv.ParseInt(m[2], 10, 64)
-			}
-		}
-		if m == nil || err1 != nil || err2 != nil || (m[2] != "" && last < first) {
-			writeErr(w, domain.Invalid("Range", "Range must be one byte range, such as bytes=0-8388607 or bytes=8388608-"))
+	var requested byteRange
+	if rawRange != "" {
+		var err error
+		requested, err = parseByteRange(rawRange)
+		if err != nil {
+			writeErr(w, err)
 			return
 		}
-		hdr = http.Header{"Range": {rg}}
+		hdr = http.Header{"Range": {rawRange}}
 	}
 	res, err := b.send(r.Context(), http.MethodGet, "/v1/backups/"+id+"/archive", "", nil, hdr)
 	var se *supError
@@ -524,51 +507,49 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer res.Body.Close()
-	// body is what goes to the caller and length its size, -1 when the
-	// supervisor didn't say. got is the audit row's value: true for the whole
-	// archive, else the range's Content-Range.
+
 	var body io.Reader = res.Body
-	length, got, status := res.ContentLength, "true", http.StatusOK
+	size, length, status := res.ContentLength, res.ContentLength, res.StatusCode
+	got := "true"
+	var first int64
+	var legacy bool
+	var legacySHA string
 	switch {
-	case rg == "" && res.StatusCode == http.StatusOK:
-	case rg != "" && res.StatusCode == http.StatusPartialContent:
+	case rawRange == "" && status == http.StatusOK:
+	case rawRange != "" && status == http.StatusPartialContent:
 		got = res.Header.Get("Content-Range")
-		var s, e int64
-		if _, serr := fmt.Sscanf(got, "bytes %d-%d/", &s, &e); serr != nil || s != first || e < s {
-			problem(w, http.StatusBadGateway, "supervisor_error", "the supervisor answered the range with Content-Range "+strconv.Quote(got))
+		actual, total, ok := parseContentRange(got)
+		want, fits := requested.within(total)
+		if !ok || !fits || actual != want || (length >= 0 && length != actual.length()) {
+			problem(w, http.StatusBadGateway, "supervisor_error", "the supervisor sent an invalid Content-Range or Content-Length")
 			return
 		}
-		length, status = e-s+1, http.StatusPartialContent
-	case rg != "" && res.StatusCode == http.StatusOK:
-		// A supervisor older than this core ignores Range and sends the whole
-		// archive (the nightly update replaces only the core). Skip to the
-		// range here and send only its bytes.
-		size := res.ContentLength
+		length = actual.length()
+	case rawRange != "" && status == http.StatusOK:
+		// Older supervisors ignore Range. Only use the whole-archive response
+		// when its total size fits in one MCP download.
 		if size < 0 {
 			var meta supBackup
 			if err := b.call(r.Context(), http.MethodGet, "/v1/backups/"+id, "", nil, &meta); err != nil {
 				fail(w, err)
 				return
 			}
-			size = meta.Bytes
+			size, legacySHA = meta.Bytes, meta.SHA256
 		}
-		if first >= size {
+		if size > mcpBinaryLimit {
+			problem(w, http.StatusBadGateway, "supervisor_range_unsupported", "This supervisor cannot send backups in parts. Update the supervisor to download this backup in parts.")
+			return
+		}
+		part, ok := requested.within(size)
+		if !ok {
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 			problem(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", fmt.Sprintf("the archive has %d bytes", size))
 			return
 		}
-		if last < 0 || last > size-1 {
-			last = size - 1
-		}
-		if n, err := io.CopyN(io.Discard, res.Body, first); err != nil {
-			problem(w, http.StatusBadGateway, "supervisor_unavailable", fmt.Sprintf("the supervisor sent %d bytes of the archive, short of byte %d", n, first))
-			return
-		}
-		length, status = last-first+1, http.StatusPartialContent
-		got = fmt.Sprintf("bytes %d-%d/%d", first, last, size)
-		body = io.LimitReader(res.Body, length)
+		first, length, status = part.first, part.length(), http.StatusPartialContent
+		got, legacy = part.contentRange(size), true
 	default:
-		problem(w, http.StatusBadGateway, "supervisor_error", fmt.Sprintf("the supervisor answered the download with HTTP %d", res.StatusCode))
+		problem(w, http.StatusBadGateway, "supervisor_error", fmt.Sprintf("the supervisor answered the download with HTTP %d", status))
 		return
 	}
 	if err := b.record(r.Context(), p, "backup", id, "downloaded", got); err != nil {
@@ -585,13 +566,38 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Range", got)
 	}
 	w.WriteHeader(status)
-	// A stream that breaks, or ends short of the length the supervisor gave,
-	// aborts: the caller never takes a cut archive (or range) for a whole one.
-	n, err := io.Copy(w, body)
-	if err == nil && length >= 0 && n != length {
-		err = io.ErrUnexpectedEOF
+	if legacy {
+		// Read this response once, including the suffix, to detect a short
+		// archive even when the requested range stops before the break.
+		digest := sha256.New()
+		if legacySHA != "" {
+			body = io.TeeReader(body, digest)
+		}
+		if _, err := io.CopyN(io.Discard, body, first); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		if _, err := io.CopyN(w, body, length-1); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		// Leave one byte unsent until the suffix arrives, so a REST client
+		// also receives a short body if the old supervisor stops early.
+		var last [1]byte
+		if _, err := io.ReadFull(body, last[:]); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		if _, err := io.CopyN(io.Discard, body, size-first-length); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		if legacySHA != "" && hex.EncodeToString(digest.Sum(nil)) != legacySHA {
+			panic(http.ErrAbortHandler)
+		}
+		if _, err := w.Write(last[:]); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		return
 	}
-	if err != nil {
+	n, err := io.Copy(w, body)
+	if err != nil || length >= 0 && n != length {
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -907,310 +913,6 @@ func (b *backups) testDestination(w http.ResponseWriter, r *http.Request) {
 
 // --- uploads and restores ---
 
-var uploadToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-// upload keeps an archive the admin holds (for one downloaded earlier) on
-// the core volume until a restore takes it. backup_id, the archive's file
-// name without .tgbk, is kept beside it: the archive's encrypted manifest
-// names that id, and the supervisor checks it.
-func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
-	p, ok := b.admin(w, r)
-	if !ok {
-		return
-	}
-	named := strings.TrimSuffix(r.URL.Query().Get("backup_id"), ".tgbk")
-	if named != "" && !backupID.MatchString(named) {
-		writeErr(w, domain.Invalid("backup_id", "backup_id is the archive's file name, such as 20261112T090000Z-0123456789abcdef"))
-		return
-	}
-	if r.Header.Get("Content-Range") != "" || r.URL.Query().Get("upload_token") != "" {
-		b.uploadChunk(w, r, p, named)
-		return
-	}
-	if err := os.MkdirAll(b.uploads, 0o700); err != nil {
-		fail(w, err)
-		return
-	}
-	var raw [32]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		fail(w, err)
-		return
-	}
-	token := hex.EncodeToString(raw[:])
-	path := filepath.Join(b.uploads, token+".tgbk")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), http.MaxBytesReader(w, r.Body, maxBackupUpload))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil && n == 0 {
-		err = domain.Invalid("body", "the archive is empty")
-	}
-	if err != nil {
-		_ = os.Remove(path)
-		var api *domain.APIError
-		if !errors.As(err, &api) {
-			err = domain.Invalid("body", "the archive upload did not finish")
-		}
-		writeErr(w, err)
-		return
-	}
-	sum := hex.EncodeToString(h.Sum(nil))
-	if named != "" {
-		err = os.WriteFile(filepath.Join(b.uploads, token+".id"), []byte(named), 0o600)
-	}
-	id, nerr := domain.NewID()
-	if err == nil {
-		err = nerr
-	}
-	if err == nil {
-		err = b.record(r.Context(), p, "backup_upload", string(id), "uploaded", sum)
-	}
-	if err != nil {
-		_ = os.Remove(path)
-		_ = os.Remove(filepath.Join(b.uploads, token+".id"))
-		fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"upload_token": token, "checksum": sum, "bytes": n, "next_offset": n, "complete": true})
-}
-
-// contentRange is the Content-Range form one chunk of an upload takes.
-var contentRange = regexp.MustCompile(`^bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19})$`)
-
-// chunkMeta sits beside an unfinished chunked upload ({token}.part.json).
-type chunkMeta struct {
-	Total    int64  `json:"total"`
-	BackupID string `json:"backup_id,omitempty"`
-}
-
-// uploadChunk takes an archive in pieces, as /mcp must: each request carries
-// Content-Range "bytes start-end/total". The first chunk starts at 0 and gets
-// the upload_token; each later one sends that token and starts where the last
-// ended. Bytes collect in {token}.part, which no restore takes. The last chunk
-// renames it to {token}.tgbk and writes the same checksum and audit row as a
-// whole upload.
-func (b *backups) uploadChunk(w http.ResponseWriter, r *http.Request, p domain.Principal, named string) {
-	m := contentRange.FindStringSubmatch(r.Header.Get("Content-Range"))
-	var start, end, total int64
-	var perr error
-	if m != nil {
-		for i, dst := range []*int64{&start, &end, &total} {
-			if *dst, perr = strconv.ParseInt(m[i+1], 10, 64); perr != nil {
-				break
-			}
-		}
-	}
-	if m == nil || perr != nil || end < start || end >= total || total > maxBackupUpload {
-		writeErr(w, domain.Invalid("Content-Range", "Content-Range must be bytes start-end/total for this chunk, such as bytes 0-2097151/9000000"))
-		return
-	}
-	token := r.URL.Query().Get("upload_token")
-	first := token == ""
-	var meta chunkMeta
-	if first {
-		if start != 0 {
-			writeErr(w, domain.Invalid("upload_token", "a chunk after the first needs the upload_token the first chunk returned"))
-			return
-		}
-		if err := os.MkdirAll(b.uploads, 0o700); err != nil {
-			fail(w, err)
-			return
-		}
-		b.sweepChunks(r.Context())
-		var raw [32]byte
-		if _, err := rand.Read(raw[:]); err != nil {
-			fail(w, err)
-			return
-		}
-		token = hex.EncodeToString(raw[:])
-		meta = chunkMeta{Total: total, BackupID: named}
-		f, err := os.OpenFile(filepath.Join(b.uploads, token+".part"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			err = f.Close()
-		}
-		if err == nil {
-			raw, _ := json.Marshal(meta)
-			err = os.WriteFile(filepath.Join(b.uploads, token+".part.json"), raw, 0o600)
-		}
-		if err != nil {
-			b.dropChunks(token)
-			fail(w, err)
-			return
-		}
-	} else if !uploadToken.MatchString(token) {
-		writeErr(w, domain.NotFound("backup upload"))
-		return
-	} else if _, err := os.Stat(filepath.Join(b.uploads, token+".part.json")); err != nil {
-		writeErr(w, domain.NotFound("backup upload"))
-		return
-	}
-	lock, _ := b.chunks.LoadOrStore(token, &sync.Mutex{})
-	mu := lock.(*sync.Mutex)
-	if !mu.TryLock() {
-		writeErr(w, domain.Conflict("another chunk of this upload is being written; send this one again when it finishes"))
-		return
-	}
-	defer mu.Unlock()
-	part := filepath.Join(b.uploads, token+".part")
-	if !first {
-		raw, err := os.ReadFile(filepath.Join(b.uploads, token+".part.json"))
-		if err != nil || json.Unmarshal(raw, &meta) != nil {
-			b.chunks.CompareAndDelete(token, lock) // removed since the check above
-			writeErr(w, domain.NotFound("backup upload"))
-			return
-		}
-		if named != "" && named != meta.BackupID {
-			writeErr(w, domain.Invalid("backup_id", "send backup_id with the first chunk only, or the same one again"))
-			return
-		}
-		if total != meta.Total {
-			writeErr(w, domain.Invalid("Content-Range", fmt.Sprintf("the total must stay %d, as the first chunk said", meta.Total)))
-			return
-		}
-	}
-	st, err := os.Stat(part)
-	if err != nil {
-		writeErr(w, domain.NotFound("backup upload"))
-		return
-	}
-	if start != st.Size() {
-		writeErr(w, domain.Conflict(fmt.Sprintf("the upload has %d bytes; send the chunk that starts at byte %d", st.Size(), st.Size())))
-		return
-	}
-	want := end - start + 1
-	f, err := os.OpenFile(part, os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, want))
-	var tooLong *http.MaxBytesError
-	if errors.As(err, &tooLong) {
-		err = domain.Invalid("body", fmt.Sprintf("the chunk is longer than the %d bytes Content-Range says", want))
-	} else if err == nil && n != want {
-		err = domain.Invalid("body", fmt.Sprintf("the chunk has %d bytes; Content-Range says %d", n, want))
-	}
-	if err != nil {
-		// Drop what this chunk wrote, so the same chunk can be sent again.
-		_ = f.Truncate(start)
-		_ = f.Close()
-		var api *domain.APIError
-		if !errors.As(err, &api) {
-			err = domain.Invalid("body", "the chunk upload did not finish")
-		}
-		if first {
-			b.dropChunks(token)
-		}
-		writeErr(w, err)
-		return
-	}
-	if err := f.Close(); err != nil {
-		fail(w, err)
-		return
-	}
-	status := http.StatusOK
-	if first {
-		status = http.StatusCreated
-	}
-	if end+1 < total {
-		writeJSON(w, status, map[string]any{"upload_token": token, "checksum": nil, "bytes": end + 1, "next_offset": end + 1, "complete": false})
-		return
-	}
-	// The last chunk: the archive is whole. Its uploaded row is written while
-	// the bytes are still {token}.part, which no restore takes; only then is it
-	// renamed to {token}.tgbk. If a step fails, this chunk's bytes are dropped
-	// and the upload stays open, so the same last chunk can be sent again.
-	path := filepath.Join(b.uploads, token+".tgbk")
-	idFile := filepath.Join(b.uploads, token+".id")
-	sum, err := fileSHA(part)
-	if err == nil && meta.BackupID != "" {
-		err = os.WriteFile(idFile, []byte(meta.BackupID), 0o600)
-	}
-	id, nerr := domain.NewID()
-	if err == nil {
-		err = nerr
-	}
-	if err == nil {
-		err = b.record(r.Context(), p, "backup_upload", string(id), "uploaded", sum)
-	}
-	if err == nil {
-		err = os.Rename(part, path)
-	}
-	if err != nil {
-		_ = os.Remove(idFile)
-		if first {
-			// The caller never got this token, so there is nothing to resume.
-			b.dropChunks(token)
-		} else {
-			_ = os.Truncate(part, start)
-		}
-		fail(w, err)
-		return
-	}
-	_ = os.Remove(filepath.Join(b.uploads, token+".part.json"))
-	b.chunks.Delete(token)
-	writeJSON(w, status, map[string]any{"upload_token": token, "checksum": sum, "bytes": total, "next_offset": total, "complete": true})
-}
-
-// sweepChunks removes chunked uploads nobody has added to for
-// backups.unfinished_upload_hours, so a bot that stops partway doesn't leave
-// its bytes in the upload folder for good.
-func (b *backups) sweepChunks(ctx context.Context) {
-	hours, err := b.app.intSetting(ctx, "backups.unfinished_upload_hours")
-	if err != nil {
-		return
-	}
-	keep, err := time.ParseDuration(strconv.Itoa(hours) + "h")
-	if err != nil {
-		return
-	}
-	b.sweepIdleChunks(time.Now().Add(-keep))
-}
-
-// sweepIdleChunks removes the chunked uploads last added to before cutoff. It
-// reads an upload's time only while holding the lock its chunks are written
-// under, so a chunk that lands just before the sweep keeps the upload. An
-// upload whose chunk is being written right now is left alone.
-func (b *backups) sweepIdleChunks(cutoff time.Time) {
-	metas, _ := filepath.Glob(filepath.Join(b.uploads, "*.part.json"))
-	for _, m := range metas {
-		token := strings.TrimSuffix(filepath.Base(m), ".part.json")
-		if !uploadToken.MatchString(token) {
-			continue
-		}
-		lock, _ := b.chunks.LoadOrStore(token, &sync.Mutex{})
-		mu := lock.(*sync.Mutex)
-		if !mu.TryLock() {
-			continue
-		}
-		last, err := os.Stat(filepath.Join(b.uploads, token+".part"))
-		if err != nil {
-			last, err = os.Stat(m)
-		}
-		switch {
-		case err != nil:
-			// Finished or dropped since the glob; leave no lock behind.
-			b.chunks.CompareAndDelete(token, lock)
-		case !last.ModTime().After(cutoff):
-			b.dropChunks(token)
-		}
-		mu.Unlock()
-	}
-}
-
-// dropChunks removes an unfinished chunked upload.
-func (b *backups) dropChunks(token string) {
-	_ = os.Remove(filepath.Join(b.uploads, token+".part"))
-	_ = os.Remove(filepath.Join(b.uploads, token+".part.json"))
-	b.chunks.Delete(token)
-}
-
 func restoreJSON(rec supRestore, by string) map[string]any {
 	status := rec.Status
 	switch status {
@@ -1305,23 +1007,40 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusUnprocessableEntity, "validation_failed", "upload_token is not an upload")
 			return
 		}
-		path := filepath.Join(b.uploads, in.UploadToken+".tgbk")
-		if _, serr := os.Stat(path); serr != nil {
-			msg := "upload_token is not an upload"
-			if _, perr := os.Stat(filepath.Join(b.uploads, in.UploadToken+".part")); perr == nil {
-				msg = "the upload is not finished; send its remaining chunks first"
+		base := filepath.Join(b.uploads, in.UploadToken)
+		path := base + uploadedArchiveSuffix
+		st, statErr := os.Stat(path)
+		if errors.Is(statErr, os.ErrNotExist) {
+			// Earlier cores published to this path after their audit write.
+			legacy := base + ".tgbk"
+			if info, err := os.Stat(legacy); err == nil && info.Mode().IsRegular() {
+				path, st, statErr = legacy, info, nil
 			}
-			problem(w, http.StatusUnprocessableEntity, "validation_failed", msg)
+		}
+		if path != base+".tgbk" {
+			ready, err := b.uploadReady(r.Context(), base)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			if !ready {
+				problem(w, http.StatusUnprocessableEntity, "validation_failed", "the upload is not finished; send its remaining chunks first")
+				return
+			}
+		}
+		if statErr != nil || !st.Mode().IsRegular() {
+			problem(w, http.StatusUnprocessableEntity, "validation_failed", "upload_token is not an upload")
 			return
 		}
 		if err := b.record(r.Context(), p, "restore", in.UploadToken[:32], "started", "upload"); err != nil {
 			fail(w, err)
 			return
 		}
-		rec, err = b.restoreUpload(r.Context(), in.UploadToken)
+		rec, err = b.restoreUpload(r.Context(), path, base+".id")
 		if err == nil {
 			_ = os.Remove(path)
-			_ = os.Remove(filepath.Join(b.uploads, in.UploadToken+".id"))
+			_ = os.Remove(base + ".id")
+			_ = os.Remove(base + ".part.json")
 		}
 	}
 	if err != nil {
@@ -1336,8 +1055,7 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 // restored by its id. Any other is sent with its checksum sidecar, under the
 // backup id it was uploaded with, to the supervisor's restore upload, which
 // checks, decrypts and admits it.
-func (b *backups) restoreUpload(ctx context.Context, token string) (supRestore, error) {
-	path := filepath.Join(b.uploads, token+".tgbk")
+func (b *backups) restoreUpload(ctx context.Context, path, idFile string) (supRestore, error) {
 	sum, err := fileSHA(path)
 	if err != nil {
 		return supRestore{}, err
@@ -1355,7 +1073,7 @@ func (b *backups) restoreUpload(ctx context.Context, token string) (supRestore, 
 			return rec, err
 		}
 	}
-	raw, err := os.ReadFile(filepath.Join(b.uploads, token+".id"))
+	raw, err := os.ReadFile(idFile)
 	id := strings.TrimSpace(string(raw))
 	if err != nil || !backupID.MatchString(id) {
 		return supRestore{}, domain.Invalid("backup_id", "this installation does not hold the archive; upload it again with backup_id set to its file name")

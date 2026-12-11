@@ -3,11 +3,12 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"sort"
@@ -69,64 +70,6 @@ func (t tool) binaryResult(contentType string) bool {
 	case "per_media_type":
 		return t.Transfer.Result.MediaTypes[media] == "base64"
 	}
-	return false
-}
-
-// takesRange reports whether the operation reads its bytes one range at a
-// time (Range is one of its transfer headers), as downloadBackup does. Only
-// such an answer is capped at mcpBinaryLimit, because a larger one has a way
-// to come back in parts. Every other answer comes back whole.
-func (t tool) takesRange() bool {
-	for _, name := range t.Transfer.Headers {
-		if strings.EqualFold(name, "Range") {
-			return true
-		}
-	}
-	return false
-}
-
-// mcpBinaryLimit is the most bytes one /mcp call returns as base64 for an
-// operation that takes a Range header. A larger answer is read in parts.
-const mcpBinaryLimit = 16 << 20
-
-var errResponseTooLarge = errors.New("mcp: response is over the binary limit")
-
-// capRecorder records a response and stops taking body bytes past limit, so a
-// large download can't fill the core's memory.
-type capRecorder struct {
-	*httptest.ResponseRecorder
-	limit int
-	over  bool
-}
-
-func (c *capRecorder) Write(p []byte) (int, error) {
-	if c.over || c.Body.Len()+len(p) > c.limit {
-		c.over = true
-		return 0, errResponseTooLarge
-	}
-	return c.ResponseRecorder.Write(p)
-}
-
-func (c *capRecorder) WriteString(s string) (int, error) {
-	return c.Write([]byte(s))
-}
-
-// serveCapped runs one tool's handler into rec and reports whether it aborted. A
-// download handler aborts with http.ErrAbortHandler when its copy fails: at the cap
-// (rec.over), or when the bytes it streams end short. On the REST route the abort cuts
-// the connection, so the client sees a short body; here it ends, and the caller answers
-// an error instead of the cut bytes. Any other panic goes on up.
-func serveCapped(h http.Handler, rec *capRecorder, r *http.Request) (aborted bool) {
-	defer func() {
-		if v := recover(); v != nil {
-			if v == http.ErrAbortHandler {
-				aborted = true
-				return
-			}
-			panic(v)
-		}
-	}()
-	h.ServeHTTP(rec, r)
 	return false
 }
 
@@ -490,41 +433,72 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 	if t.Name == "getInvoicePdf" {
 		inner.Header.Set("Accept", "application/pdf")
 	}
-	rec := &capRecorder{ResponseRecorder: httptest.NewRecorder(), limit: int(^uint(0) >> 1)}
-	if t.takesRange() {
-		rec.limit = mcpBinaryLimit
+	rec := newToolRecorder(t)
+	var requested *byteRange
+	if t.takesRange() && inner.Header.Get("Range") != "" {
+		part, err := parseByteRange(inner.Header.Get("Range"))
+		if err != nil {
+			toolProblem(w, req.ID, http.StatusBadRequest, "validation_failed", err.Error())
+			return
+		}
+		requested = &part
+	}
+	if t.Name != "downloadBackup" {
+		rec.requested = requested
+	}
+	if t.Name == "createFileArchive" {
+		rec.digest = sha256.New()
 	}
 	aborted := serveCapped(a.Handler(), rec, inner)
 	if rec.over {
-		toolProblem(w, req.ID, http.StatusRequestEntityTooLarge, "response_too_large",
-			"The answer is over 16 MiB, more than /mcp returns in one call. Ask for part of it with a Range header.")
-		return
-	}
-	if aborted {
-		toolProblem(w, req.ID, http.StatusBadGateway, "response_incomplete",
-			"The answer ended before all of its bytes arrived, so /mcp returns none of them. Call again.")
-		return
-	}
-	if rec.Code < http.StatusBadRequest && t.binaryResult(rec.Header().Get("Content-Type")) {
-		encoded := base64.StdEncoding.EncodeToString(rec.Body.Bytes())
-		structured := map[string]any{"body_base64": encoded, "media_type": rec.Header().Get("Content-Type"), "bytes": rec.Body.Len()}
-		if cr := rec.Header().Get("Content-Range"); cr != "" {
-			structured["content_range"] = cr
+		message := "This answer is over the 16 MiB limit for /mcp."
+		if t.takesRange() {
+			message += " Fetch it in parts using a Range header, such as bytes=0-8388607."
 		}
-		rpcReply(w, req.ID, map[string]any{
-			"content":           []map[string]any{{"type": "text", "text": encoded}},
-			"isError":           false,
-			"structuredContent": structured,
-		}, nil)
+		toolProblem(w, req.ID, http.StatusRequestEntityTooLarge, "response_too_large", message)
 		return
 	}
-	text := rec.Body.String()
+	binary := rec.Code < http.StatusBadRequest && t.binaryResult(rec.Header().Get("Content-Type"))
+	if aborted || binary && rec.incomplete() {
+		toolProblem(w, req.ID, http.StatusBadGateway, "response_incomplete",
+			"The answer ended before all of its bytes arrived. Call again.")
+		return
+	}
+	if binary {
+		meta := map[string]any{"media_type": rec.Header().Get("Content-Type"), "bytes": len(rec.data)}
+		contentRange := rec.Header().Get("Content-Range")
+		if contentRange != "" {
+			meta["content_range"] = contentRange
+		}
+		switch {
+		case rec.requested != nil:
+			part, ok := rec.requested.within(rec.written)
+			if !ok {
+				toolProblem(w, req.ID, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable",
+					fmt.Sprintf("The file has %d bytes. Start the range before the end of the file.", rec.written))
+				return
+			}
+			meta["content_range"], meta["total_bytes"] = part.contentRange(rec.written), rec.written
+		case t.takesRange():
+			total := rec.written
+			if contentRange != "" {
+				_, total, _ = parseContentRange(contentRange)
+			}
+			meta["total_bytes"] = total
+		}
+		if rec.digest != nil {
+			meta["checksum"] = hex.EncodeToString(rec.digest.Sum(nil))
+		}
+		rpcBinaryReply(w, req.ID, rec.data, meta)
+		return
+	}
+	text := string(rec.data)
 	result := map[string]any{
 		"content": []map[string]any{{"type": "text", "text": text}},
 		"isError": rec.Code >= http.StatusBadRequest,
 	}
 	var structured any
-	if json.Unmarshal(rec.Body.Bytes(), &structured) == nil {
+	if json.Unmarshal(rec.data, &structured) == nil {
 		if obj, ok := structured.(map[string]any); ok {
 			result["structuredContent"] = obj
 		} else {

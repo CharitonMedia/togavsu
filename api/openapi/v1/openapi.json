@@ -30253,7 +30253,8 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/pdf"
+              "media_type": "application/pdf",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -40972,7 +40973,8 @@
               "media_types": {
                 "application/pdf": "base64",
                 "text/csv": "text"
-              }
+              },
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -48645,6 +48647,9 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
             "credentials": {
               "context_token": {
                 "header": "X-Togavsu-Context-Token",
@@ -48668,11 +48673,22 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true
             },
             "arguments": [
               "path",
               "query",
+              "headers",
               "context_token",
               "task_authorization"
             ]
@@ -48901,7 +48917,8 @@
             "query": "Object of query parameters.",
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -49614,6 +49631,9 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
             "credentials": {
               "context_token": {
                 "header": "X-Togavsu-Context-Token",
@@ -49634,11 +49654,22 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true
             },
             "arguments": [
               "path",
               "query",
+              "headers",
               "context_token"
             ]
           }
@@ -50417,6 +50448,9 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
             "credentials": {
               "context_token": {
                 "header": "X-Togavsu-Context-Token",
@@ -50434,12 +50468,24 @@
             },
             "result": {
               "encoding": "base64",
-              "media_type": "application/zip"
+              "media_type": "application/zip",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true,
+              "checksum": "SHA-256 of the complete ZIP, in checksum."
             },
             "arguments": [
               "path",
               "query",
               "idempotency_key",
+              "headers",
               "context_token",
               "body"
             ]
@@ -63512,7 +63558,8 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/pdf"
+              "media_type": "application/pdf",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -68197,7 +68244,7 @@
       "get": {
         "operationId": "downloadBackup",
         "summary": "Download a backup",
-        "description": "Downloads the encrypted archive. Admin only. A Range header such as bytes=0-8388607 returns that part as 206 with Content-Range, so an agent can read a large archive over /mcp in parts. Only one range is taken. A read that starts at byte 0, or reads the whole archive, checks its checksum first. Join the parts and compare their SHA-256 with checksum from getBackup. Each read, whole or ranged, is in the audit log.",
+        "description": "Downloads the encrypted archive. Admin only. A Range header such as bytes=0-8388607 returns that part as 206 with Content-Range, so an agent can read a large archive over /mcp in parts. Only one range is taken. A read that starts at byte 0, or reads the whole archive, checks its checksum first. Join the parts and compare their SHA-256 with checksum from getBackup. Each read, whole or ranged, is in the audit log. An older supervisor can serve a range only when the whole archive fits within 16 MiB.",
         "tags": [
           "Backups"
         ],
@@ -68316,7 +68363,17 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true
             },
             "arguments": [
               "path",
@@ -69345,7 +69402,7 @@
       "post": {
         "operationId": "createBackupUpload",
         "summary": "Upload a backup archive",
-        "description": "Accepts the encrypted archive from downloadBackup, or another backup file the admin holds, and returns upload_token. It doesn't start a restore; createRestore takes the token and the passphrase. To send the archive in parts, as /mcp must, give each part a Content-Range header, bytes start-end/total. The first part starts at 0 and answers 201 with upload_token. Send each later part with that upload_token in the query, starting at next_offset; it answers 200. complete is true and checksum is set once the last byte is in. A part that doesn't start at next_offset is conflict.",
+        "description": "Accepts the encrypted archive from downloadBackup, or another backup file the admin holds, and returns upload_token. It doesn't start a restore; createRestore takes the token and the passphrase. To send the archive in parts, as /mcp must, give each part a Content-Range header, bytes start-end/total. The first part starts at 0 and answers 201 with upload_token. Send each later part with that upload_token in the query, starting at next_offset; it answers 200. complete is true and checksum is set when the archive is ready to restore. Use a separate Idempotency-Key for each part and reuse it with the same request on retry. A part that starts at a different offset is conflict.",
         "tags": [
           "Backups"
         ],
@@ -75181,7 +75238,8 @@
             },
             "result": {
               "encoding": "base64",
-              "media_type": "*/*"
+              "media_type": "*/*",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",

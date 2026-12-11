@@ -1,13 +1,17 @@
 package core
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"os"
 	"path/filepath"
-	"sync"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 )
 
 // The sweep of unfinished chunked uploads reads an upload's last-write time only
@@ -15,7 +19,13 @@ import (
 // a fresh one is kept, one whose chunk is being written is left alone, and once that
 // chunk lands the next sweep sees its new time and keeps the upload.
 func TestSweepIdleChunksReadsTimesUnderTheUploadLock(t *testing.T) {
-	b := &backups{uploads: t.TempDir()}
+	pool, err := db.OpenPostgres(testDSN(t), "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	b := &backups{app: &App{Pool: pool}, uploads: t.TempDir()}
+	ctx := context.Background()
 	now := time.Now()
 	upload := func(age time.Duration) string {
 		t.Helper()
@@ -41,30 +51,75 @@ func TestSweepIdleChunksReadsTimesUnderTheUploadLock(t *testing.T) {
 	}
 	cutoff := now.Add(-24 * time.Hour)
 	idle, fresh, busy := upload(25*time.Hour), upload(time.Hour), upload(25*time.Hour)
-	lock, _ := b.chunks.LoadOrStore(busy, &sync.Mutex{})
-	lock.(*sync.Mutex).Lock()
-
-	b.sweepIdleChunks(cutoff)
-	if present(idle) {
-		t.Fatal("an idle upload was kept")
-	}
-	if _, err := os.Stat(filepath.Join(b.uploads, idle+".part.json")); !os.IsNotExist(err) {
-		t.Fatalf("an idle upload's meta was kept: %v", err)
-	}
-	if _, held := b.chunks.Load(idle); held {
-		t.Fatal("a swept upload left a lock behind")
-	}
-	if !present(fresh) || !present(busy) {
-		t.Fatalf("fresh kept %v, busy kept %v", present(fresh), present(busy))
-	}
-
-	// The chunk being written lands, then the writer lets go of the lock.
-	if err := os.Chtimes(filepath.Join(b.uploads, busy+".part"), time.Now(), time.Now()); err != nil {
+	err = audit.WithTx(ctx, pool, func(lockCtx context.Context) error {
+		locked, err := b.tryUploadLock(lockCtx, busy)
+		if err != nil || !locked {
+			t.Fatalf("hold upload lock: %v, %v", locked, err)
+		}
+		b.sweepIdleChunks(ctx, cutoff)
+		if present(idle) {
+			t.Fatal("an idle upload was kept")
+		}
+		if _, err := os.Stat(filepath.Join(b.uploads, idle+".part.json")); !os.IsNotExist(err) {
+			t.Fatalf("an idle upload's meta was kept: %v", err)
+		}
+		if !present(fresh) || !present(busy) {
+			t.Fatalf("fresh kept %v, busy kept %v", present(fresh), present(busy))
+		}
+		return os.Chtimes(filepath.Join(b.uploads, busy+".part"), now, now)
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	lock.(*sync.Mutex).Unlock()
-	b.sweepIdleChunks(cutoff)
+	b.sweepIdleChunks(ctx, cutoff)
 	if !present(busy) || !present(fresh) {
 		t.Fatalf("after its chunk landed, busy kept %v, fresh kept %v", present(busy), present(fresh))
+	}
+}
+
+// A restart can leave bytes on disk that were never committed in the sidecar.
+func TestBackupChunkReplacesUncommittedTail(t *testing.T) {
+	part := filepath.Join(t.TempDir(), "archive.part")
+	if err := os.WriteFile(part, []byte("abcunfinished"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeChunk(part, uploadChunk{Start: 3, End: 5}, strings.NewReader("def")); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(part); err != nil || string(data) != "abcdef" {
+		t.Fatalf("resumed part: %q, %v", data, err)
+	}
+}
+
+func TestSweepKeepsFreshPartFiles(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	cutoff := old.Add(time.Hour)
+	for _, fresh := range []bool{false, true} {
+		base := filepath.Join(dir, "upload")
+		state, part := base+".part.json", base+".part"
+		if err := saveChunkMeta(state, chunkMeta{Total: 6, Offset: 3}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(state, old, old); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(part, []byte("abc"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !fresh {
+			if err := os.Chtimes(part, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := (&backups{}).sweepIdleUpload(context.Background(), state, cutoff); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{state, part} {
+			_, err := os.Stat(path)
+			if fresh && err != nil || !fresh && !os.IsNotExist(err) {
+				t.Fatalf("fresh=%v, stat %s: %v", fresh, filepath.Base(path), err)
+			}
+		}
 	}
 }
