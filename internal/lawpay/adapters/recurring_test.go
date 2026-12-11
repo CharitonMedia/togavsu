@@ -229,6 +229,25 @@ func TestListOccurrencesReadsTransactionOnceCharged(t *testing.T) {
 	}
 }
 
+// A paid occurrence with no amount, or a null one, reads as zero cents, which the core
+// treats as no confirmed amount: it posts nothing for it (recordAutopayPaid).
+func TestListOccurrencesReadsAbsentAmountAsZero(t *testing.T) {
+	list := `[{"id":"oc_1","status":"PAID","due_date":"2026-12-10","attempts":1,"transactions":[{"id":"tx_1","status":"COMPLETED"}]},
+	{"id":"oc_2","amount":null,"status":"PAID","due_date":"2027-01-10","attempts":1,"transactions":[{"id":"tx_2","status":"COMPLETED"}]}]`
+	g, _ := local8am(t, func(seen) (int, string) { return 200, list })
+	occ, err := g.ListOccurrences(context.Background(), "rc_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Occurrence{
+		{ID: "oc_1", Status: OccurrencePaid, DueDate: "2026-12-10", TransactionID: "tx_1", Attempts: 1},
+		{ID: "oc_2", Status: OccurrencePaid, DueDate: "2027-01-10", TransactionID: "tx_2", Attempts: 1},
+	}
+	if !reflect.DeepEqual(occ, want) {
+		t.Fatalf("occurrences\n got %+v\nwant %+v", occ, want)
+	}
+}
+
 // Every new call maps 8am's errors the way Charge does: the first message and code with
 // the HTTP status, or the compact body with code unknown.
 func TestRecurringCallsMapProviderErrors(t *testing.T) {

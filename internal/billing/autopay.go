@@ -1120,12 +1120,17 @@ func (s *Service) autopayNudge(ctx context.Context, raw []byte) {
 	}
 }
 
-// recordAutopayPaid writes a charge LawPay reports paid.
+// recordAutopayPaid writes a charge LawPay reports paid, for the amount LawPay reports it
+// collected. That amount may differ from the scheduled one; the deposit is what LawPay
+// collected. A paid occurrence whose amount is missing, zero or negative says nothing
+// about how much was collected, so nothing is posted: the charge is flagged
+// amount_unknown for staff (flagUnknownAmount) and stays held, and each later read reads
+// it again and records it once LawPay reports a positive amount.
 func (s *Service) recordAutopayPaid(ctx context.Context, c AutopayCharge, o adapters.Occurrence, st lawPaySettings) error {
-	amount := domain.Cents(o.AmountCents)
-	if amount <= noCents {
-		amount = c.AmountCents
+	if !positive(o.AmountCents) {
+		return s.flagUnknownAmount(ctx, c, o)
 	}
+	amount := domain.Cents(o.AmountCents)
 	// The deposit goes to the trust account the autopay's source charge was paid into, not
 	// whichever one the LawPay settings name now, so a settings change between enrollment
 	// and settlement never credits another ledger. Only that account matters: a cleared or
@@ -1333,6 +1338,61 @@ func (s *Service) changedChargeAttention(ctx context.Context, ap InvoiceAutopay,
 		"The charge is marked paid, so autopay won't charge this invoice again. Check the charge with " + name + ", apply the deposit to the invoice by hand if it belongs there or refund it, then mark the charge as checked on the autopay page." +
 		"\nPayment id: " + string(pay.ID) + "\nTransaction id: " + pay.ReferenceNumber
 	s.sendAutopayAttention(ctx, ap, "Check an autopay charge with "+name, text)
+}
+
+// flagUnknownAmount flags a LawPay charge amount_unknown when LawPay reports it paid with
+// no amount, or an amount of zero or less: Togavsu can't tell how much was collected, so
+// no payment or trust deposit is posted, nothing is applied to the invoice and the charge
+// isn't marked paid. It stays scheduled or failed, so each later read reads it again; once
+// LawPay reports a positive amount for it, the read records it paid for that amount and
+// clears the flag. The flag is set once, with an audit row, PAY-AUTOPAY-POST is logged
+// and staff inside the wall are told once after it commits; each later read that finds the
+// amount still missing changes nothing. A charge staff mark checked is marked paid
+// (MarkAutopayChargeChecked): LawPay collected it, and staff record the money by hand.
+func (s *Service) flagUnknownAmount(ctx context.Context, c AutopayCharge, o adapters.Occurrence) error {
+	ap, err := s.autopayRow(ctx, c.AutopayID, false)
+	if err != nil {
+		return err
+	}
+	// The adapter reads an absent or null amount as zero, so zero covers both.
+	reported := "no amount, or an amount of zero"
+	if negative(o.AmountCents) {
+		reported = "an amount below zero"
+	}
+	flagged := false
+	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		flagged = false
+		row, err := s.chargeRow(t.ctx, c.ID, true)
+		if err != nil || row == nil || row.AttentionCode == attentionAmountUnknown || row.Status != AutopayChargeScheduled && row.Status != AutopayChargeFailed {
+			return err
+		}
+		before := *row
+		row.AttentionCode, row.UpdatedAt = attentionAmountUnknown, s.now()
+		if err := s.updateCharge(t.ctx, *row); err != nil {
+			return err
+		}
+		flagged = true
+		return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), "LawPay reported charge "+c.ScheduledID+" paid with transaction "+o.TransactionID+
+			" but with "+reported+"; nothing was posted, the charge wasn't marked paid and it was flagged for staff")
+	})
+	if err != nil || !flagged {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx)
+	number := string(c.InvoiceID)
+	if inv, err := s.invoice(ctx, c.InvoiceID); err == nil {
+		number = inv.Number
+	}
+	name := s.autopayProcessorName(ctx, c.Processor)
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-POST", "Autopay charge "+string(c.ID)+" for invoice "+number+" was reported paid by "+name+" transaction "+o.TransactionID+
+		" with "+reported+", so Togavsu can't tell how much was collected. Nothing was posted; the charge was flagged for staff and is read again.", "", "")
+	text := name + " reported the autopay charge for invoice " + number + " paid, but with " + reported + ", so Togavsu can't tell how much it collected. " +
+		"Togavsu didn't mark the charge paid, posted no trust deposit and applied nothing to invoice " + number + ". " +
+		"Togavsu reads the charge again, and records it once " + name + " reports the amount it collected. " +
+		"Check the transaction with " + name + ". If it never reports the amount, record the money by hand and mark the charge as checked on the autopay page. " +
+		name + " collected it, so the check marks the charge paid and autopay never charges this invoice again."
+	s.sendAutopayAttention(ctx, ap, "Check an autopay charge with "+name, text+"\nScheduled charge id: "+c.ScheduledID+"\nTransaction id: "+o.TransactionID)
+	return nil
 }
 
 // flagReusedPayment flags a LawPay charge transaction_conflict when LawPay reports it paid

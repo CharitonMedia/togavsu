@@ -51,6 +51,10 @@ const (
 	// matter, or already held by another autopay charge on this matter, so nothing was
 	// recorded for it again; it was set aside (setAsideCharge).
 	attentionConflict = "transaction_conflict"
+	// attentionAmountUnknown: LawPay reported the charge paid with no amount, or an amount
+	// of zero or less, so nothing was posted for it (flagUnknownAmount). The charge stays
+	// held and is read again until LawPay reports a positive amount.
+	attentionAmountUnknown = "amount_unknown"
 )
 
 // The payment.plans.v1 operations autopay uses.
@@ -354,6 +358,9 @@ func (s *Service) chargeAttention(ctx context.Context, c AutopayCharge) string {
 			text += " The payment module already confirmed the old schedule won't run and reported no money for it, so the invoice may be scheduled again once this is checked."
 		}
 		return text
+	}
+	if c.AttentionCode == attentionAmountUnknown {
+		return "LawPay reported this charge paid but didn't say how much it collected (the amount was missing, zero or below zero), so Togavsu didn't mark the charge paid, posted no trust deposit and applied nothing to the invoice. The invoice gets no new autopay charge until this is settled. Togavsu reads the charge again and records it once LawPay reports the amount. Check the transaction in LawPay; if it never reports the amount, record the money by hand and mark the charge as checked. LawPay collected it, so the check marks the charge paid and autopay never charges this invoice again."
 	}
 	if c.AttentionCode == attentionConflict {
 		if processorOf(c.Processor) == BuiltinLawPay {
@@ -2119,6 +2126,14 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 			// payment and apply the money by hand.
 			row.Status = AutopayChargePaid
 			why = "Staff checked a charge LawPay reported paid with a transaction Togavsu already holds as a payment that isn't this charge's trust deposit. LawPay collected it, so the charge is marked paid, nothing is recorded or applied for it here, and autopay schedules nothing more for the invoice"
+		}
+		if row.AttentionCode == attentionAmountUnknown && (row.Status == AutopayChargeScheduled || row.Status == AutopayChargeFailed) {
+			// LawPay reported the charge paid without the amount it collected
+			// (flagUnknownAmount). It collected it, so the charge is marked paid: the reads
+			// stop and autopay never schedules the invoice again. Staff record the money by
+			// hand.
+			row.Status = AutopayChargePaid
+			why = "Staff checked a charge LawPay reported paid without the amount it collected. LawPay collected it, so the charge is marked paid, nothing is recorded or applied for it here, and autopay schedules nothing more for the invoice"
 		}
 		if row.AttentionCode == attentionMismatch && row.Status != AutopayChargeScheduled {
 			// A mismatch a stop or a sync already cancelled with its module (cancelledFlagged)
