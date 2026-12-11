@@ -70,6 +70,8 @@ func (h *handlers) postCarryBringBack(w http.ResponseWriter, r *http.Request) {
 		All   bool     `json:"all"`
 		Force bool     `json:"force"`
 		By    string   `json:"by"`
+		// Expect is the matter_now, by key, of the list the caller checked walls on.
+		Expect map[string]string `json:"expect"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
@@ -90,7 +92,7 @@ func (h *handlers) postCarryBringBack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	job, err := c.BringBack(r.Context(), id, body.Items, body.Skip, body.All, body.Force, body.By)
+	job, err := c.BringBackChecked(r.Context(), id, body.Items, body.Skip, body.All, body.Force, body.By, body.Expect)
 	if err != nil {
 		writeCarryErr(w, err)
 		return

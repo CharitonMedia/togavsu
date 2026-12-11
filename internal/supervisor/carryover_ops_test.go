@@ -316,8 +316,8 @@ func TestCarryBringBackAllJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	// pending, same, gone and nullcol, with the two history rows of r1. h3 belongs to a
-	// record that was left out, but all brings every history row still to write.
-	want := []string{"pending", "same", "gone", "nullcol", "h1", "h2", "h3"}
+	// record that was left out, so it stays out with that record.
+	want := []string{"pending", "same", "gone", "nullcol", "h1", "h2"}
 	if got.Status != "completed" || got.Applied != len(want) || strings.Join(got.Items, ",") != strings.Join(want, ",") {
 		t.Fatalf("%+v", got)
 	}

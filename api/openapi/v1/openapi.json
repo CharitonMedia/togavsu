@@ -98086,6 +98086,10 @@
             "type": "string",
             "description": "A second matter the record touches: the matter it had before staff moved it, or the other matter a link joins. The walls of both matters apply."
           },
+          "matter_now": {
+            "type": "string",
+            "description": "The matter the live record belongs to now, when staff moved it to another matter after the restore. Its wall applies too, and bringing the record back is refused if it moves again after the list was read."
+          },
           "matter_name": {
             "type": "string",
             "description": "That matter's name, when it is in the database now and the caller can see it. A matter added after the backup has none until it is brought back."
@@ -98124,7 +98128,7 @@
               "left_out",
               "refused"
             ],
-            "description": "applied: brought back. waiting: this version has no place for the record until an update adds one. refused: a change or delete on a table that only takes new rows. conflict: the record changed again after the restore; bringing it back needs force."
+            "description": "applied: brought back. waiting: this version has no place for the record until an update adds one. refused: a change or delete on a table that only takes new rows, or a secret sealed with a key the restore replaced, which has to be entered again. conflict: the record changed again after the restore; bringing it back needs force."
           },
           "reason": {
             "type": "string",
@@ -98134,6 +98138,15 @@
             "type": "integer",
             "minimum": 0,
             "description": "Audit log and timeline rows about the record. They come back with it."
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Item key, stable within its list."
+            },
+            "description": "Other new work in the list that the record points to, such as a file's new version, and that isn't back yet. Bringing the record back needs these keys named with it."
           },
           "mark": {
             "$ref": "#/components/schemas/CarryoverMark"

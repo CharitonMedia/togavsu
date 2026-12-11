@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -21,7 +22,11 @@ type Carryover struct {
 	Backups *Store
 	DB      CarryDB
 	Runtime Runtime
-	Outbox  *Outbox
+	// FieldKey returns the field key the running core opens sealed values with
+	// (DatabaseFieldKey). An item whose saved secrets don't open with it is refused.
+	// Nil means no key: every sealed value is refused.
+	FieldKey func(ctx context.Context) ([]byte, error)
+	Outbox   *Outbox
 	// Gate is the supervisor's operation gate. A bring-back holds it from the moment
 	// the core stops until the core is healthy again.
 	Gate *Gate
@@ -71,8 +76,14 @@ type CarryItemView struct {
 	MatterID string `json:"matter_id,omitempty"`
 	// WallUser is set on a matter wall row: the user it lets in. The core reads it to
 	// apply the walls the saved work had; it does not pass it on.
-	WallUser     string     `json:"wall_user,omitempty"`
-	MatterFrom   string     `json:"matter_from,omitempty"`
+	WallUser   string `json:"wall_user,omitempty"`
+	MatterFrom string `json:"matter_from,omitempty"`
+	// MatterNow is the matter the live record names now, when that isn't MatterID: staff
+	// moved it after the restore. The core applies its wall too.
+	MatterNow string `json:"matter_now,omitempty"`
+	// Needs are the keys of other new work the record can't come back without, not
+	// brought back yet, such as a file's new version. A bring-back names them too.
+	Needs        []string   `json:"needs,omitempty"`
 	Op           string     `json:"op"`
 	Fields       []string   `json:"fields,omitempty"`
 	Status       string     `json:"status"`
@@ -273,6 +284,11 @@ type carryEval struct {
 	status string
 	reason string
 	mark   *CarryMark
+	// live is the live row read for it, found whether there was one, and matterNow the
+	// matter that row names. Set only for items read live.
+	live      []string
+	found     bool
+	matterNow string
 }
 
 // carryHistoryOf is the record id a history or mirror row goes with: core.audit_log's
@@ -350,6 +366,19 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 		return nil, err
 	}
 	evals := make([]carryEval, len(set.Items))
+	// closed reads the field key once, and only when an item could hold a sealed value.
+	// A key it can't read closes every sealed value.
+	var key []byte
+	keyRead, keyErr := false, error(nil)
+	closed := func(it CarryItem) bool {
+		if !keyRead {
+			keyRead = true
+			if c.FieldKey != nil {
+				key, keyErr = c.FieldKey(ctx)
+			}
+		}
+		return keyErr != nil || carrySealedClosed(it, key)
+	}
 	var probe []CarryItem
 	var probeAt []int
 	for i, it := range set.Items {
@@ -370,6 +399,9 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 			if missing := carryMissing(it, live); len(missing) > 0 {
 				e.base = CarryWaiting
 				e.reason = "This version of " + it.Table + " has no " + carryColumnWords(missing) + " yet. The record waits for an update that adds it."
+			} else if carrySealed(it) && (e.mark == nil || e.mark.State != CarryApplied) && closed(it) {
+				e.base = CarryRefused
+				e.reason = "It holds a secret sealed with a key Togavsu no longer uses since the restore, so written back it couldn't be opened. Enter that secret again in Settings."
 			} else if e.mark == nil || e.mark.State != CarryApplied {
 				probe = append(probe, it)
 				probeAt = append(probeAt, i)
@@ -385,6 +417,10 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 		for j, it := range probe {
 			e := &evals[probeAt[j]]
 			row, found := rows[it.Key]
+			e.live, e.found = row, found
+			if found {
+				e.matterNow = carryRowMatter(it.Table, carryRowVal(schema[it.Table].Columns, row), it.RecordID)
+			}
 			if reason := carryConflict(it, schema[it.Table], row, found); reason != "" {
 				e.base, e.reason = CarryConflict, reason
 			}
@@ -518,15 +554,22 @@ func carryDetailOf(set CarrySet, st CarryState, evals []carryEval) CarryDetail {
 			}
 		}
 	}
-	for _, e := range evals {
+	need := carryNeeds(evals)
+	for i := range evals {
+		e := &evals[i]
 		if e.item.History {
 			continue
 		}
 		it := e.item
 		carryCount(&d.Counts, e.status)
+		now := e.matterNow
+		if now == it.MatterID {
+			now = ""
+		}
 		d.Items = append(d.Items, CarryItemView{Key: it.Key, Table: it.Table, Kind: it.Kind, RecordID: it.RecordID,
-			MatterID: it.MatterID, MatterFrom: it.MatterFrom, WallUser: it.WallUser, Op: it.Op, Fields: it.Fields, Status: e.status, Reason: e.reason,
-			HistoryCount: hist[it.RecordID], Mark: e.mark})
+			MatterID: it.MatterID, MatterFrom: it.MatterFrom, MatterNow: now, WallUser: it.WallUser, Op: it.Op, Fields: it.Fields,
+			Needs:  carryNeedsMissing([]*carryEval{e}, need, map[string]bool{it.Key: true}),
+			Status: e.status, Reason: e.reason, HistoryCount: hist[it.RecordID], Mark: e.mark})
 	}
 	d.Job = carryLatestJob(st)
 	return d
@@ -560,6 +603,14 @@ func carryRunning(st CarryState, keys map[string]bool) bool {
 // walled from the admin); their history and mirror rows stay too. The job runs on
 // after this returns.
 func (c *Carryover) BringBack(ctx context.Context, id string, keys, skip []string, all, force bool, by string) (CarryJob, error) {
+	return c.BringBackChecked(ctx, id, keys, skip, all, force, by, nil)
+}
+
+// BringBackChecked is BringBack for a caller that checked matter walls on the list it
+// read: expect holds, by key, the matter_now that list showed ("" for none). A chosen
+// item whose live record names another matter now moved after the caller checked it,
+// so the request is refused. Nil expect checks nothing.
+func (c *Carryover) BringBackChecked(ctx context.Context, id string, keys, skip []string, all, force bool, by string, expect map[string]string) (CarryJob, error) {
 	if c.shutting.Load() {
 		return CarryJob{}, ErrShuttingDown
 	}
@@ -572,14 +623,14 @@ func (c *Carryover) BringBack(ctx context.Context, id string, keys, skip []strin
 	if !ok {
 		return CarryJob{}, ErrBusy
 	}
-	job, err := c.bringBack(ctx, id, keys, skip, all, force, by, release)
+	job, err := c.bringBack(ctx, id, keys, skip, all, force, by, expect, release)
 	if err != nil {
 		release()
 	}
 	return job, err
 }
 
-func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []string, all, force bool, by string, release func()) (CarryJob, error) {
+func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []string, all, force bool, by string, expect map[string]string, release func()) (CarryJob, error) {
 	set, st, err := c.Store.Load(id)
 	if err != nil {
 		return CarryJob{}, err
@@ -595,11 +646,10 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	ready := func(e *carryEval) bool {
 		return e.status != CarryApplied && (e.base == CarryPending || (force && e.base == CarryConflict))
 	}
-	skipped, skippedRecords := map[string]bool{}, map[string]bool{}
+	skipped := map[string]bool{}
 	for _, k := range skip {
 		if e, ok := byKey[k]; ok && !e.item.History {
 			skipped[k] = true
-			skippedRecords[e.item.RecordID] = true
 		}
 	}
 	var chosen []*carryEval
@@ -642,9 +692,36 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	if len(chosen) == 0 {
 		return CarryJob{}, &CarryRefusal{Message: "Nothing in this carry-over is ready to bring back."}
 	}
+	if expect != nil {
+		var moved []string
+		for _, e := range chosen {
+			now := e.matterNow
+			if now == e.item.MatterID {
+				now = ""
+			}
+			if now != expect[e.item.Key] {
+				moved = append(moved, e.item.Key)
+			}
+		}
+		if len(moved) > 0 {
+			sort.Strings(moved)
+			return CarryJob{}, &CarryRefusal{Message: "Staff moved these records to another matter since the list was opened. Open the list again before bringing them back.", Items: moved}
+		}
+	}
 	records := map[string]bool{}
 	for _, e := range chosen {
 		records[e.item.RecordID] = true
+	}
+	// held are the listed records that stay out of this job and were never brought
+	// back: skipped, left out, waiting, refused, in conflict without force, or held back
+	// for what they need. Their history and mirror rows stay out with them, so Bring
+	// back all never writes the core.matters copy of a matter that was left out.
+	held := map[string]bool{}
+	for i := range evals {
+		e := &evals[i]
+		if !e.item.History && !seen[e.item.Key] && e.status != CarryApplied {
+			held[e.item.RecordID] = true
+		}
 	}
 	for i := range evals {
 		e := &evals[i]
@@ -657,7 +734,7 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 			continue
 		}
 		of := carryHistoryOf(e.item)
-		if records[of] || (all && !skippedRecords[of]) {
+		if records[of] || (all && !held[of]) {
 			chosen = append(chosen, e)
 			seen[e.item.Key] = true
 		}
@@ -671,12 +748,12 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	}
 	job := CarryJob{ID: "job-" + jobID, SetID: id, Status: "running", Force: force, By: by, Started: c.now().UTC()}
 	items := make([]CarryItem, len(chosen))
-	forced := map[string]bool{}
+	forced := map[string]carryLive{}
 	for i, e := range chosen {
 		items[i] = e.item
 		job.Items = append(job.Items, e.item.Key)
 		if e.base == CarryConflict {
-			forced[e.item.Key] = true
+			forced[e.item.Key] = carryLive{row: e.live, found: e.found}
 		}
 	}
 	if err := c.Store.PutJob(id, job); err != nil {
@@ -809,12 +886,19 @@ func carryWithNeeds(chosen []*carryEval, need map[*carryEval][]*carryEval, seen 
 	}
 }
 
+// carryLive is the live row a forced item replaces, as read when it was chosen.
+type carryLive struct {
+	row   []string
+	found bool
+}
+
 // run stops every running core, checks the items again, writes them in one
 // transaction, and starts the cores again so they load the rows they keep in memory. It
-// holds the gate throughout. forced names the items the admin chose to bring back over
-// a change made after the restore; every other item must still read as it did when the
-// admin chose it, since staff could save in the moment before the cores stopped.
-func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]bool, release func()) {
+// holds the gate throughout. forced holds the items the admin chose to bring back over
+// a change made after the restore, with the live row each replaces; every item must
+// still read as it did when the admin chose it, since staff could save in the moment
+// before the cores stopped.
+func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carryLive, release func()) {
 	defer c.active.Done()
 	defer release()
 	ctx := context.Background()
@@ -914,15 +998,12 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]bool,
 	}
 }
 
-// recheck reads the items again once the cores have stopped and fails when any that is
-// not in forced was saved over since the admin chose it.
-func (c *Carryover) recheck(ctx context.Context, items []CarryItem, forced map[string]bool) error {
-	var probe []CarryItem
-	for _, it := range items {
-		if !forced[it.Key] {
-			probe = append(probe, it)
-		}
-	}
+// recheck reads the items again once the cores have stopped and fails when any was
+// saved over since the admin chose it: an item not in forced must still read as the
+// restore left it, and a forced one as it read when it was chosen, so a record staff
+// moved to a walled matter in that moment is never written over.
+func (c *Carryover) recheck(ctx context.Context, items []CarryItem, forced map[string]carryLive) error {
+	probe := items
 	if len(probe) == 0 {
 		return nil
 	}
@@ -937,6 +1018,12 @@ func (c *Carryover) recheck(ctx context.Context, items []CarryItem, forced map[s
 	changed := 0
 	for _, it := range probe {
 		row, found := rows[it.Key]
+		if was, ok := forced[it.Key]; ok {
+			if found != was.found || !slices.Equal(row, was.row) {
+				changed++
+			}
+			continue
+		}
 		if carryConflict(it, schema[it.Table], row, found) != "" {
 			changed++
 		}

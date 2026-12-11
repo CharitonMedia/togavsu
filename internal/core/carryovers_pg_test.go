@@ -339,6 +339,29 @@ func TestCarryoversAPI(t *testing.T) {
 		t.Fatalf("force did not reach the supervisor: %v", last)
 	}
 
+	// A record staff moved to a matter walled from the admin after the restore: its live
+	// matter's wall applies too, so it is hidden and can't be forced back, and the
+	// supervisor gets the matters the walls were checked against.
+	const carryMoved = "4123456789abcdef0123456789abcdef"
+	carry.mu.Lock()
+	carry.extra = append(carry.extra, map[string]any{"key": carryMoved, "table": "core.billing_records", "kind": "time_entry", "record_id": "t-2",
+		"matter_id": carry.open, "matter_now": carry.walled, "op": "changed", "status": "conflict", "history_count": 0})
+	carry.mu.Unlock()
+	if d := admin.must(http.StatusOK, "GET", "/api/v1/carryovers/"+carrySetA, nil); strings.Contains(d.body, carryMoved) {
+		t.Fatalf("a record moved to a walled matter is shown: %s", d.body)
+	}
+	if r := admin.do("POST", "/api/v1/carryovers/"+carrySetA+"/bring-back", map[string]any{"items": []string{carryMoved}, "force": true}); r.code != http.StatusForbidden {
+		t.Fatalf("forced a record now on a walled matter: %d %s", r.code, r.body)
+	}
+	admin.must(http.StatusAccepted, "POST", "/api/v1/carryovers/"+carrySetA+"/bring-back", map[string]any{"items": []string{carryTime}})
+	_, bodies = carry.seen()
+	if exp, _ := bodies[len(bodies)-1]["expect"].(map[string]any); exp[carryMoved] != carry.walled {
+		t.Fatalf("expect did not reach the supervisor: %v", bodies[len(bodies)-1])
+	}
+	carry.mu.Lock()
+	carry.extra = carry.extra[:len(carry.extra)-1]
+	carry.mu.Unlock()
+
 	// Refusals: a body naming nothing, a bad key or an unknown field never reaches the
 	// supervisor; the supervisor's 422 keeps its code and items, and its 409 its code.
 	before, _ = carry.seen()

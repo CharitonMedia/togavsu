@@ -151,3 +151,31 @@ func TestCarryoverPanelRenders(t *testing.T) {
 		t.Fatalf("error panel: %s", broken)
 	}
 }
+
+// A record that needs other new work, such as a file and its new version, says so, and
+// its Bring back form sends that work with it.
+func TestCarryoverPanelBringsBackWhatARecordNeeds(t *testing.T) {
+	h, err := NewHandler(nil, nil, nil, nil, nil, os.DirFS("../../web/templates/shell"), os.DirFS("../../web/templates/dashboard"), os.DirFS("../../web/templates/admin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 12, 9, 2, 0, 0, time.UTC)
+	set := NewCarryoverSet(CarryoverSet{ID: "carry-1", RestoredAt: at, BackupID: "20261112T090000Z-0123456789abcdef"}, []CarryItemRow{
+		{Key: "k-file", Label: "file", MatterID: "m-2", Op: "added", Status: "pending", Needs: []string{"k-store", "k-version"}},
+		{Key: "k-version", Label: "file version", MatterID: "m-2", Op: "added", Status: "pending"},
+		{Key: "k-store", Label: "stored file", MatterID: "m-2", Op: "added", Status: "pending"},
+	})
+	var b bytes.Buffer
+	cell := adminCell{P: pagelayout.Placed{ID: pagelayout.AdminPanelCarryover}, V: adminView{BackupsTab: &BackupsPanel{Carryovers: []CarryoverSet{set}}}, CSRF: "tok"}
+	if err := h.tpl.ExecuteTemplate(&b, "admin-panel-body", cell); err != nil {
+		t.Fatal(err)
+	}
+	_, row, _ := strings.Cut(b.String(), `<tr id="carry-k-file">`)
+	row, _, _ = strings.Cut(row, "</tr>")
+	for _, want := range []string{"It needs 2 other new records", ">Bring back with 2 more<",
+		`name="item" value="k-file"`, `name="item" value="k-store"`, `name="item" value="k-version"`} {
+		if !strings.Contains(row, want) {
+			t.Errorf("file row has no %q: %s", want, row)
+		}
+	}
+}

@@ -15,7 +15,9 @@ import (
 // backup holds. keep picks the schema-qualified tables to return; nil keeps every table.
 //
 // It reads COPY ... FROM stdin blocks and "ALTER TABLE [ONLY] t ADD CONSTRAINT c PRIMARY
-// KEY (...)" and "... FOREIGN KEY (...) REFERENCES p(...)" statements. Everything else in the dump (functions, views, grants) is skipped,
+// KEY (...)" and "... FOREIGN KEY (...) REFERENCES p(...)" statements, and each column's
+// DEFAULT from CREATE TABLE and ALTER COLUMN statements, which CarryDiff reads through
+// the table's Defaults. Everything else in the dump (functions, views, grants) is skipped,
 // with quoting and dollar quoting followed, so a function body that holds the word COPY
 // never reads as data. pg_dump leaves generated columns out of COPY, and so does
 // PsqlCarry.Read, so both sides carry the same columns.
@@ -25,6 +27,7 @@ func ParseDump(r io.Reader, keep func(table string) bool) (CarryData, error) {
 	data := CarryData{}
 	keys := map[string][]string{}
 	fks := map[string][]CarryForeignKey{}
+	defaults := map[string]CarryDefaults{}
 	br := bufio.NewReaderSize(r, 1<<20)
 	var stmt strings.Builder
 	var sc sqlScan
@@ -77,11 +80,20 @@ func ParseDump(r io.Reader, keep func(table string) bool) (CarryData, error) {
 					data[name] = t
 				}
 			}
+		case hasWordPrefix(s, "CREATE"):
+			if name, defs, ok := parseCreateTable(s); ok {
+				defaults[name] = defs
+			}
 		case hasWordPrefix(s, "ALTER"):
 			if name, key, ok := parsePrimaryKey(s); ok {
 				keys[name] = key
 			} else if name, fk, ok := parseForeignKey(s); ok {
 				fks[name] = append(fks[name], fk)
+			} else if name, col, def, ok := parseColumnDefault(s); ok {
+				if defaults[name] == nil {
+					defaults[name] = CarryDefaults{}
+				}
+				defaults[name][col] = def
 			}
 		}
 		if err != nil {
@@ -100,6 +112,7 @@ func ParseDump(r io.Reader, keep func(table string) bool) (CarryData, error) {
 				t.ForeignKeys = append(t.ForeignKeys, fk)
 			}
 		}
+		t.Defaults = defaults[name]
 	}
 	return data, nil
 }
@@ -416,6 +429,309 @@ func carryHasAll(cols, want []string) bool {
 	return true
 }
 
+// carryDefault is a column's DEFAULT as the dump declares it.
+type carryDefault struct {
+	known bool   // false when the default is an expression, such as now() or nextval(...)
+	null  bool   // the default is NULL, or the column has none
+	val   string // the literal's value; booleans as COPY writes them, t or f
+	num   bool   // val is a number, compared by value so 0 matches 0.00
+}
+
+// holds reports whether a COPY field is what the column holds anyway: its default, or
+// NULL when the default is unknown.
+func (d carryDefault) holds(v string) bool {
+	switch {
+	case !d.known:
+		return v == CarryNull
+	case d.null || v == CarryNull:
+		return d.null && v == CarryNull
+	}
+	u := carryUnescape(v)
+	if u == d.val {
+		return true
+	}
+	if d.num {
+		a, err1 := strconv.ParseFloat(u, 64)
+		b, err2 := strconv.ParseFloat(d.val, 64)
+		return err1 == nil && err2 == nil && a == b
+	}
+	return false
+}
+
+// CarryDefaults are a table's column defaults by column. A column missing from it has an
+// unknown default.
+type CarryDefaults map[string]carryDefault
+
+// parseCreateTable reads the column defaults of `CREATE [UNLOGGED] TABLE t (col type
+// [DEFAULT expr] [NOT NULL], ..., CONSTRAINT c CHECK (...))`. A column with no DEFAULT
+// defaults to NULL.
+func parseCreateTable(s string) (string, CarryDefaults, bool) {
+	rest := strings.TrimSpace(s[len("CREATE"):])
+	if hasWordPrefix(rest, "UNLOGGED") {
+		rest = strings.TrimSpace(rest[len("UNLOGGED"):])
+	}
+	rest, ok := readWords(rest, "TABLE")
+	if !ok {
+		return "", nil, false
+	}
+	name, rest, err := readQualified(rest)
+	if err != nil {
+		return "", nil, false
+	}
+	parts, ok := carrySplitList(strings.TrimSpace(rest))
+	if !ok {
+		return "", nil, false
+	}
+	defs := CarryDefaults{}
+	for _, p := range parts {
+		if p == "" || hasWordPrefix(p, "CONSTRAINT") || hasWordPrefix(p, "CHECK") {
+			continue
+		}
+		col, def, err := readIdent(p)
+		if err != nil {
+			continue
+		}
+		defs[col] = carryColumnDefault(def)
+	}
+	return name, defs, true
+}
+
+// carryColumnDefault reads the default from what follows a column's name in CREATE TABLE.
+func carryColumnDefault(def string) carryDefault {
+	if carryTopWord(def, "IDENTITY") >= 0 {
+		return carryDefault{}
+	}
+	i := carryTopWord(def, "DEFAULT")
+	if i < 0 {
+		return carryDefault{known: true, null: true}
+	}
+	return carryReadDefault(def[i+len("DEFAULT"):])
+}
+
+// parseColumnDefault reads `ALTER TABLE [ONLY] t ALTER COLUMN c SET DEFAULT expr;`, which
+// pg_dump writes for a serial column, and `... ALTER COLUMN c ADD GENERATED ... AS
+// IDENTITY`, whose default comes from a sequence.
+func parseColumnDefault(s string) (string, string, carryDefault, bool) {
+	rest, ok := readWords(s, "ALTER", "TABLE")
+	if !ok {
+		return "", "", carryDefault{}, false
+	}
+	if hasWordPrefix(rest, "ONLY") {
+		rest = strings.TrimSpace(rest[len("ONLY"):])
+	}
+	name, rest, err := readQualified(rest)
+	if err != nil {
+		return "", "", carryDefault{}, false
+	}
+	if rest, ok = readWords(strings.TrimSpace(rest), "ALTER"); !ok {
+		return "", "", carryDefault{}, false
+	}
+	if hasWordPrefix(rest, "COLUMN") {
+		rest = strings.TrimSpace(rest[len("COLUMN"):])
+	}
+	col, rest, err := readIdent(rest)
+	if err != nil {
+		return "", "", carryDefault{}, false
+	}
+	rest = strings.TrimSpace(rest)
+	if expr, ok := readWords(rest, "SET", "DEFAULT"); ok {
+		return name, col, carryReadDefault(expr), true
+	}
+	if hasWordPrefix(rest, "ADD") && carryTopWord(rest, "IDENTITY") >= 0 {
+		return name, col, carryDefault{}, true
+	}
+	return "", "", carryDefault{}, false
+}
+
+// carryReadDefault reads a DEFAULT expression, up to a NOT NULL or CONSTRAINT after it.
+// Only a literal is known: NULL, a number, true or false, or a quoted string, each with
+// an optional ::type cast. Anything else, such as now(), is unknown.
+func carryReadDefault(expr string) carryDefault {
+	for _, w := range []string{"NOT", "CONSTRAINT"} {
+		if i := carryTopWord(expr, w); i >= 0 {
+			expr = expr[:i]
+		}
+	}
+	e := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(expr), ";"))
+	var d carryDefault
+	var rest string
+	switch {
+	case e == "":
+		return carryDefault{}
+	case e[0] == '\'':
+		val, after, ok := carryReadString(e)
+		if !ok {
+			return carryDefault{}
+		}
+		d, rest = carryDefault{known: true, val: val}, after
+	case carryIsWord(e, "NULL"):
+		d, rest = carryDefault{known: true, null: true}, e[len("NULL"):]
+	case carryIsWord(e, "true"):
+		d, rest = carryDefault{known: true, val: "t"}, e[len("true"):]
+	case carryIsWord(e, "false"):
+		d, rest = carryDefault{known: true, val: "f"}, e[len("false"):]
+	default:
+		n := carryNumberLen(e)
+		if n == 0 {
+			return carryDefault{}
+		}
+		d, rest = carryDefault{known: true, val: e[:n], num: true}, e[n:]
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return d
+	}
+	if !strings.HasPrefix(rest, "::") {
+		return carryDefault{}
+	}
+	for _, c := range rest {
+		if !(c == ':' || c == ' ' || c == '.' || c == '"' || c == '(' || c == ')' || c == '[' || c == ']' || c == ',' || c < 128 && identByte(byte(c))) {
+			return carryDefault{}
+		}
+	}
+	if !d.null && !d.num && carryNumericType(rest[strings.LastIndex(rest, "::")+2:]) {
+		if _, err := strconv.ParseFloat(d.val, 64); err == nil {
+			d.num = true
+		}
+	}
+	return d
+}
+
+// carryReadString reads a quoted SQL string, where a doubled quote stands for one, and
+// returns its value and what follows.
+func carryReadString(s string) (string, string, bool) {
+	var b strings.Builder
+	for i := 1; i < len(s); i++ {
+		if s[i] != '\'' {
+			b.WriteByte(s[i])
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == '\'' {
+			b.WriteByte('\'')
+			i++
+			continue
+		}
+		return b.String(), s[i+1:], true
+	}
+	return "", "", false
+}
+
+// carryNumberLen is the length of the number s starts with, such as -1, 2.50 or 1e10.
+func carryNumberLen(s string) int {
+	i := 0
+	if i < len(s) && s[i] == '-' {
+		i++
+	}
+	digits := 0
+	for i < len(s) && (s[i] >= '0' && s[i] <= '9' || s[i] == '.') {
+		if s[i] != '.' {
+			digits++
+		}
+		i++
+	}
+	if digits == 0 {
+		return 0
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		j := i + 1
+		if j < len(s) && (s[j] == '+' || s[j] == '-') {
+			j++
+		}
+		k := j
+		for k < len(s) && s[k] >= '0' && s[k] <= '9' {
+			k++
+		}
+		if k > j {
+			i = k
+		}
+	}
+	return i
+}
+
+// carryNumericType reports whether a cast's type is a number type.
+func carryNumericType(typ string) bool {
+	typ = strings.ToLower(strings.TrimSpace(typ))
+	if i := strings.IndexAny(typ, " ("); i >= 0 {
+		typ = typ[:i]
+	}
+	switch typ {
+	case "smallint", "integer", "bigint", "int", "int2", "int4", "int8", "numeric", "decimal", "real", "double", "float4", "float8":
+		return true
+	}
+	return false
+}
+
+// carryIsWord reports whether s starts with the keyword word as a whole word.
+func carryIsWord(s, word string) bool {
+	return strings.EqualFold(s, word) || hasWordPrefix(s, word)
+}
+
+// carryTopWord returns where the keyword word first stands outside quotes and
+// parentheses in s, or -1.
+func carryTopWord(s, word string) int {
+	depth := 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				if i+1 < len(s) && s[i+1] == quote {
+					i++
+				} else {
+					quote = 0
+				}
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case depth == 0 && (i == 0 || !identByte(s[i-1])) && carryIsWord(s[i:], word):
+			return i
+		}
+	}
+	return -1
+}
+
+// carrySplitList splits "(a, b(c, d), 'e,f')" at its top-level commas.
+func carrySplitList(s string) ([]string, bool) {
+	if !strings.HasPrefix(s, "(") {
+		return nil, false
+	}
+	depth := 0
+	var quote byte
+	start := 1
+	var parts []string
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				if i+1 < len(s) && s[i+1] == quote {
+					i++
+				} else {
+					quote = 0
+				}
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+			if depth == 0 {
+				return append(parts, strings.TrimSpace(s[start:i])), true
+			}
+		case c == ',' && depth == 1:
+			parts = append(parts, strings.TrimSpace(s[start:i]))
+			start = i + 1
+		}
+	}
+	return nil, false
+}
+
 // CarryDiff compares the database staff left (saved, from the safety backup) with the one
 // the restore loaded (restored, read live) and returns one item per row that differs:
 // rows only in saved are added, rows only in restored are deleted, and rows in both whose
@@ -423,11 +739,14 @@ func carryHasAll(cols, want []string) bool {
 // that dropped a table is not staff deleting its rows.
 //
 // Rows are matched on the saved table's primary key, or on the whole row when it has none
-// (or the restored table lacks a key column). Values are compared only on columns both
-// tables have, so a column the newer version added does not turn every row into a change;
-// an item still carries its whole saved row, and Detail marks it waiting when a column
-// that holds a value has no place in the restored table. Items come back in a fixed
-// order: by table, then key.
+// (or the restored table lacks a key column). Values are compared on columns both tables
+// have. A saved column the restored table lacks (the restore went back to a version
+// before it) counts as changed only when its value is not the column's default, since
+// the migration that added the column filled every row with that default; staff's work
+// saved there is listed, and Detail marks it waiting for an update that adds the column.
+// A table ParseDump read no CREATE TABLE for has no defaults to judge by, so its newer
+// columns are not compared. An item carries its whole saved row. Items come back in a
+// fixed order: by table, then key.
 func CarryDiff(saved, restored CarryData) []CarryItem {
 	names := make([]string, 0, len(saved))
 	for name := range saved {
@@ -480,6 +799,7 @@ func carryDiffTable(s, r *CarryTable) []CarryItem {
 		k := keyOf(row, rIdx)
 		rRows[strings.Join(k, "\x00")] = rowRef{row, k}
 	}
+	defs := s.Defaults
 	seen := make(map[string]bool, len(s.Rows))
 	var items []CarryItem
 	for _, row := range s.Rows {
@@ -492,8 +812,12 @@ func carryDiffTable(s, r *CarryTable) []CarryItem {
 			continue
 		}
 		var fields []string
-		for _, c := range common {
-			if row[sIdx[c]] != other.vals[rIdx[c]] {
+		for i, c := range s.Columns {
+			if j, ok := rIdx[c]; ok {
+				if row[i] != other.vals[j] {
+					fields = append(fields, c)
+				}
+			} else if defs != nil && !defs[c].holds(row[i]) {
 				fields = append(fields, c)
 			}
 		}

@@ -41,7 +41,15 @@ func carryRefused(t *testing.T, err error) []string {
 
 func TestCarryBringBackNamedFileNeedsItsVersion(t *testing.T) {
 	c, db, _, _ := testCarryoverWith(t, carryNeedsFixture)
-	_, err := c.BringBack(t.Context(), carryTestSet, []string{"file"}, nil, false, false, "u1")
+	// The list names what each item needs, so the page can bring them back together.
+	d, err := c.Detail(t.Context(), carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := carryStatuses(d); !reflect.DeepEqual(st["file"].Needs, []string{"storage", "version"}) || st["storage"].Needs != nil {
+		t.Fatalf("needs: %v %v", st["file"].Needs, st["storage"].Needs)
+	}
+	_, err = c.BringBack(t.Context(), carryTestSet, []string{"file"}, nil, false, false, "u1")
 	if got := carryRefused(t, err); !reflect.DeepEqual(got, []string{"storage", "version"}) {
 		t.Fatalf("refused %v", got)
 	}

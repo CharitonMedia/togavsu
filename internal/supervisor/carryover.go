@@ -76,6 +76,10 @@ type CarryTable struct {
 	// follows them to find the matter a row belongs to when the row names none itself.
 	// Empty for a table read live.
 	ForeignKeys []CarryForeignKey
+	// Defaults are the column defaults the dump's CREATE TABLE declares, for telling a
+	// value staff saved in a column the restored table lacks from the one a migration
+	// filled in. Nil for a table read live.
+	Defaults CarryDefaults
 	// Rows are COPY text rows split on tabs: each field is exactly as COPY writes it,
 	// with its escapes, and \N is NULL. Kept raw so a row is compared byte for byte and
 	// written back through COPY FROM STDIN unchanged.

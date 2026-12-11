@@ -154,6 +154,9 @@ type CarryItemRow struct {
 	Status      string
 	Reason      string
 	History     int
+	// Needs are the keys of other new work the record can't come back without, such as
+	// a file's new version. Its Bring back forms send them with it.
+	Needs []string
 }
 
 // OpLabel says what staff did to the record after the backup.

@@ -240,15 +240,16 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 				Finished time.Time `json:"finished"`
 			} `json:"job"`
 			Items []struct {
-				Key          string `json:"key"`
-				Label        string `json:"label"`
-				MatterID     string `json:"matter_id"`
-				MatterName   string `json:"matter_name"`
-				MatterNumber string `json:"matter_number"`
-				Op           string `json:"op"`
-				Status       string `json:"status"`
-				Reason       string `json:"reason"`
-				HistoryCount int    `json:"history_count"`
+				Key          string   `json:"key"`
+				Label        string   `json:"label"`
+				MatterID     string   `json:"matter_id"`
+				MatterName   string   `json:"matter_name"`
+				MatterNumber string   `json:"matter_number"`
+				Op           string   `json:"op"`
+				Status       string   `json:"status"`
+				Reason       string   `json:"reason"`
+				HistoryCount int      `json:"history_count"`
+				Needs        []string `json:"needs"`
 			} `json:"items"`
 		}
 		if msg, err := shown(a.call(r, http.MethodGet, "/api/v1/carryovers/"+url.PathEscape(c.ID), "", nil, &d)); err != nil || msg != "" {
@@ -269,7 +270,7 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 				name = it.MatterNumber + " · " + name
 			}
 			items = append(items, dashboard.CarryItemRow{Key: it.Key, Label: it.Label, MatterID: it.MatterID, MatterName: name,
-				Op: it.Op, Status: it.Status, Reason: it.Reason, History: it.HistoryCount})
+				Op: it.Op, Status: it.Status, Reason: it.Reason, History: it.HistoryCount, Needs: it.Needs})
 		}
 		out = append(out, dashboard.NewCarryoverSet(set, items))
 	}
