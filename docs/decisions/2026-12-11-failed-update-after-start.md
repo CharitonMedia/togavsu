@@ -8,7 +8,7 @@ When an update's migrations committed and the new core never started, the superv
 
 Once the new core has started, it may have saved data on the new schema through its startup work, background jobs or staff requests, and undoing the migrations or restoring the backup could delete that data. So any later failure, a failed health check included, leaves the database changes in place. The old core keeps running, and the admin gets an email naming the backup taken just before the update. Restoring it is the admin's call. This replaces the core PRD's earlier line that a failed health check restores the backup when a migration ran.
 
-The supervisor never restores the backup because the update journal couldn't be written. It leaves the changes and emails the admin the backup to restore.
+A fault writing the update journal before the new core starts gets the same rollback as any other failure there. The supervisor takes a backup before every update starts. It undoes the committed migrations in place, or restores that backup when it can't, then stops the update and emails the admin what failed. No failure before the new core starts leaves the changes in place.
 
 When Docker's reply is lost while core migrate runs, the supervisor still reads core migrate's saved report. It keeps the one-shot container until the report is in the journal or saved to the log folder. A report counts only when it is complete; one cut off partway is an unknown outcome, and the database is left as it is.
 
@@ -57,6 +57,17 @@ Patrick's answer (question 3 part):
 
 > 3, i think you misunderstood my previous answer. My previous answer is that we don't. We're not going to make the decision to delete data that is an Admin decision. If they want to roll something, delete data that's something that they can decide. I 'm not going to make that decision for them.
 
-### The update journal fault
+### Dec 11, 2026, 16:49:51: the update journal fault
 
-The third paragraph of the Decision section, no backup restore when the update journal can't be written, follows the 01:58:34 and 02:50:38 answers above. Restoring the pre-update backup on its own deletes data written after that backup, and those answers put that call with the admin. So the supervisor leaves the changes, stops, and emails the admin what failed and the backup to restore. This is the one case before the new core starts where it doesn't restore the backup.
+Question (16:39:12):
+
+> One question on the failed-update undo (PR 201). I applied your earlier answer here, and the review wants it confirmed in your words because it changes the PRD.
+>
+> 1. During an update, if Togavsu can't write its update records and the database changes can't be undone in place, I set it to leave the changes, stop the update, and email the admin what failed with the pre-update backup. The PRD had it restore that backup automatically, which would throw away anything written after the backup. I based this on your "We're not going to make the decision to delete data that is an Admin decision." Is that right for this case?
+
+Patrick's answer (PR 201 part):
+
+> pr 201: No that is exactly what I told you not to do.
+> Okay. So the situation during an update, if the Gosu can't write its update record and database changes can't be undone, you have it set to leave changes, stop the update, and email admin. This is what I can't fucking comprehend. If it can't write its update records and database changes can't be undone, I don't see how this is fucking possible. Okay? So, that's where I'm totally not following. If it can't write the fucking update, then it hasn't done anything. It's not doing a partial fucking update. Unless you're saying that database changes as it started the update can't be undone. Well, that's bullshit. You roll it back. Before you start an update, you take a fucking snapshot, right?
+
+This covers the third paragraph of the Decision section. The new core hasn't started in this case, so the PRD's rollback stands: undo in place, or restore the pre-update backup.

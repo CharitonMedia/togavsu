@@ -658,6 +658,10 @@ func (r *scriptRuntime) ContainerLog(_ context.Context, id string) (string, erro
 		return "", errors.New("docker logs timeout")
 	}
 	logs, ok := r.liveLogs[id]
+	if !ok {
+		// "*" stands for a container whose generated name the test can't know.
+		logs, ok = r.liveLogs["*"]
+	}
 	if !ok || r.removed[id] {
 		return "", ErrNotFound
 	}

@@ -49,6 +49,10 @@ func TestCanceledMigrationCleanupFailureBlocksAdmission(t *testing.T) {
 	mux.HandleFunc("/v1.44/containers/mig-1/stop", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// migrate was cut off before its report, so the log holds no complete report.
+	mux.HandleFunc("/v1.44/containers/mig-1/logs", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("starting\n"))
+	})
 	mux.HandleFunc("/v1.44/containers/mig-1", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete {
 			http.NotFound(w, r)

@@ -309,6 +309,17 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 	}
 	store := &ledgerStore{owner: spec.Owner, dialect: spec.Dialect, checksums: sums}
 
+	if spec.Dialect == "postgres" {
+		// One run at a time per schema: the ledger read before and after a run then
+		// shows only this run's commits, never another process's.
+		key := "togavsu.migrate:" + spec.Schema
+		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, key); err != nil {
+			return nil, fmt.Errorf("lock migrations: %w", err)
+		}
+		defer func() {
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key)
+		}()
+	}
 	changed := false
 	defer func() {
 		if changed {

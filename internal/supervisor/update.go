@@ -267,7 +267,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		} else if !st.Known {
 			// The outcome is unknown, so the changes may have gone in. Togavsu can't
 			// tell which ones to undo; going back is the admin's call.
-			body += " Some of the update's database changes may have gone in. When that container is gone, Togavsu reads the report it saved from it. If the report lists changes that went in, Togavsu undoes them and emails you what it did. If not, Togavsu can't tell which went in, so it leaves the database as it is."
+			body += " Some of the update's database changes may have gone in. Before it removes that container, Togavsu reads the report in it. If the report lists changes that went in, Togavsu undoes them and emails you what it did. If not, Togavsu can't tell which went in, so it leaves the database as it is."
 			if backupID != "" {
 				body += " If staff see errors, restore backup " + backupID + ", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them."
 			}
@@ -285,7 +285,15 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			reason = "journal"
 		}
 		rolled := u.abort(ctx, opID, backupID, ran, applied, nil, reason, release.Image)
-		if cerr := u.confirmMigrationGone(opID, st); cerr != nil {
+		var cerr error
+		if errors.Is(err, ErrMigrationNotJournaled) && !u.reportHandled(opID) {
+			// The report is in no journal record, so the container that holds it stays
+			// for Recover to read.
+			cerr = errors.New("core migrate's report isn't in the update journal")
+		} else {
+			cerr = u.confirmMigrationGone(opID, st)
+		}
+		if cerr != nil {
 			_ = u.note(opID, func(rec *updateIntent) {
 				rec.Status = "running"
 				rec.Phase = cleanupPhase(rec.Phase)
@@ -555,11 +563,23 @@ func (u *Updater) setStarted(opID string, started bool) {
 // run it again.
 func (u *Updater) dropHold(opID string) {
 	_ = u.note(opID, func(rec *updateIntent) {
+		// The report is handled, so Recover never reads it again and repeats the undo.
+		rec.ReportRead = true
 		rec.RollbackPending = false
 		rec.RollbackStarted = false
 		rec.RollbackMayHaveServed = false
 		rec.RollbackApplied = nil
 	})
+}
+
+// reportHandled reports whether the journal records that core migrate's report was
+// handled: its undo was journaled as begun, or the update settled it.
+func (u *Updater) reportHandled(opID string) bool {
+	if u.Journal == nil {
+		return true
+	}
+	rec, ok, err := u.Journal.Latest(opID)
+	return err == nil && ok && rec.ReportRead
 }
 
 // mayHaveServed reports whether the new core could have answered requests after
@@ -649,19 +669,6 @@ func (u *Updater) rollback(ctx context.Context, opID, backupID, image, reason st
 		u.notify(ctx, "Update stopped: undo outcome unknown", body)
 		return rollbackOutcome{Mode: "preserved_writes"}
 	}
-	if errors.Is(revertErr, ErrUpdateJournal) || reason == "journal" {
-		// The update journal can't be written, so a restore couldn't be tracked if
-		// the supervisor stopped partway. A journal fault never replaces the live
-		// database: the changes stay, and going back is the admin's call.
-		body := cause + " It couldn't undo the update's database changes (" + Scrub(revertErr.Error()) + "), so those changes are still in the database. The current version is running. Togavsu didn't restore a backup on its own, because its update records can't be written."
-		if backupID != "" {
-			body += " To go back, restore backup " + backupID + ", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them."
-		} else {
-			body += " To go back, restore the last backup from before the update in Backups. Togavsu is down while it loads, and changes made since that backup are lost."
-		}
-		u.notify(ctx, "Update stopped: database changes not undone", body)
-		return rollbackOutcome{Mode: "preserved_writes"}
-	}
 	if !restore && backupID != "" {
 		u.notify(ctx, "Update stopped: database changes not undone", cause+" It couldn't undo the update's database changes ("+Scrub(revertErr.Error())+"), so those changes are still in the database. The current version is running. Togavsu didn't restore the pre-update backup on its own, because staff may have saved work since it was taken. To go back, restore backup "+backupID+", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them.")
 		return rollbackOutcome{Mode: "preserved_writes"}
@@ -694,6 +701,7 @@ func (u *Updater) revert(ctx context.Context, opID, image string, applied []int)
 		// supervisor that stops partway emails the admin instead of running it again.
 		rec.RollbackPending = true
 		rec.RollbackStarted = true
+		rec.ReportRead = true
 		rec.RollbackApplied = append([]int(nil), applied...)
 		if rec.RollbackImage == "" {
 			rec.RollbackImage = image

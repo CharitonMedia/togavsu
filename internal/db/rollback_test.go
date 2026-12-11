@@ -131,6 +131,44 @@ func TestFailedMigrationReportsTheOnesBeforeIt(t *testing.T) {
 	}
 }
 
+// Two migration runs on one schema never overlap, so the ledger read after a failed
+// run holds only that run's commits.
+func TestMigrationRunsOnOneSchemaWaitForEachOther(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	other, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	// Another process is migrating the same schema.
+	if _, err := other.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, "togavsu.migrate:"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := applyVersions(ctx, db, ApplySpec{Owner: CoreOwner, Dialect: "postgres", Migrations: []Migration{{Version: 1, SQL: "CREATE TABLE clients (id TEXT PRIMARY KEY);\n"}}})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the run went ahead while another held the schema: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if tableExists(t, db, "clients") {
+		t.Fatal("migration ran while another run held the schema")
+	}
+	if _, err := other.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, "togavsu.migrate:"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !tableExists(t, db, "clients") {
+		t.Fatal("migration did not run once the schema was free")
+	}
+}
+
 // A canceled run rolls back too, and the session is clean for the next borrower.
 func TestOneTransactionCanceledRunRollsBack(t *testing.T) {
 	db := openDB(t)

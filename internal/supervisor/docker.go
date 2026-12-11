@@ -802,7 +802,12 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 		stop, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		_ = m.Docker.Stop(stop, id)
 		cancel()
-		if logs, lerr := m.logs(context.Background(), id); lerr == nil && completeMigrateReport(logs) {
+		logs, lerr := m.logs(context.Background(), id)
+		if lerr != nil {
+			// The log couldn't be read, so the container keeps the report for Recover.
+			return migrationStatus{Name: name, ID: id, CleanupPending: true}, fmt.Errorf("%w: %v; reading its log failed: %v", ErrMigrationUnknown, err, lerr)
+		}
+		if completeMigrateReport(logs) {
 			st := migrationReport(name, id, logs)
 			if rerr := before("migration_reported", st); rerr != nil {
 				// The container keeps the report until the update settles.
@@ -817,6 +822,11 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 	}
 	logs, err := m.logs(ctx, id)
 	st := migrationStatus{Name: name, ID: id}
+	if err != nil {
+		// The report is still in the container, so it stays for Recover to read.
+		st.CleanupPending = true
+		return st, fmt.Errorf("%w: reading migrate's log failed: %v", ErrMigrationUnknown, err)
+	}
 	// core migrate prints its report once its database work is over, also when it
 	// fails. Without a complete report the process stopped partway (it was killed,
 	// or the container died), and some migrations may have committed: the outcome is

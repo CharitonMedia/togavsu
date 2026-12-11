@@ -173,9 +173,9 @@ func TestImmediateUndoIsJournaledAsBegun(t *testing.T) {
 }
 
 // A journal write that fails while the new core is being set up stops the update
-// for that reason. When the changes can't be undone in place, the backup isn't
-// restored: the changes stay and the admin gets the backup to restore.
-func TestStartJournalFailureNeverRestoresTheBackup(t *testing.T) {
+// for that reason, before the new core runs. When the changes can't be undone in
+// place, the pre-update backup is restored, so no change is left behind.
+func TestStartJournalFailureRestoresTheBackup(t *testing.T) {
 	for _, phase := range []string{"candidate_intended", "candidate_created"} {
 		t.Run(phase, func(t *testing.T) {
 			var order []string
@@ -185,16 +185,93 @@ func TestStartJournalFailureNeverRestoresTheBackup(t *testing.T) {
 			up.Journal.failPhase = phase
 			up.Journal.failRemaining = 1
 			got, err := up.Apply(context.Background(), true)
-			if !errors.Is(err, ErrUpdateJournal) || got.Reason != "journal" || got.Rollback != "preserved_writes" || got.Restored {
+			if !errors.Is(err, ErrUpdateJournal) || got.Reason != "journal" || got.Rollback != "backup_restored" || !got.Restored {
 				t.Fatalf("result %+v %v order %v", got, err, order)
 			}
-			if containsStep(order, "restore") {
+			if !containsStep(order, "restore") {
 				t.Fatalf("order %v", order)
 			}
 			notes := mailed(t, up)
-			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database changes not undone") || !strings.Contains(notes[0], "restore backup "+got.BackupID) {
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: pre-update backup restored") || !strings.Contains(notes[0], "restored backup "+got.BackupID) {
 				t.Fatalf("notes %q", notes)
 			}
 		})
 	}
+}
+
+// The report couldn't be journaled, so the changes were undone right away, and then
+// the one-shot container couldn't be removed. The undo is in the journal, so the
+// restart removes the container without reading the report or undoing again.
+func TestUndoneReportIsNotUndoneAgainAfterARestart(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, rt := rollbackUpdater(t, &order, nil, rev)
+	up.Migrator = startingMigrator{versionMigrator{order: &order, applied: []int{3000, 3001}, stuck: true}, nil}
+	rt.removed = map[string]bool{}
+	rt.liveLogs = map[string]string{"*": completeReport}
+	rt.failRemove = 1
+	up.Journal.failPhase = "migration_reported"
+	up.Journal.failRemaining = 1
+	if _, err := up.Apply(context.Background(), true); !errors.Is(err, ErrMigrationNotJournaled) {
+		t.Fatalf("%v order %v", err, order)
+	}
+	if n := countSteps(order, "revert:"); n != 1 || stepIndex(order, "remove-fail:") < stepIndex(order, "revert:") {
+		t.Fatalf("order %v", order)
+	}
+	order = nil
+	if err := up.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if countSteps(order, "revert:") != 0 || stepIndex(order, "log:") >= 0 || stepIndex(order, "remove:") < 0 {
+		t.Fatalf("order %v", order)
+	}
+}
+
+// With the journal down, the report is in no record, so the container that holds
+// it stays for the next start to read.
+func TestUnjournaledReportKeepsItsContainer(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, rt := rollbackUpdater(t, &order, nil, rev)
+	// Once core migrate starts, every journal write fails, the undo's among them.
+	up.Migrator = startingMigrator{versionMigrator{order: &order, applied: []int{3000, 3001}, stuck: true}, func() { up.Journal.failRemaining = 1 << 30 }}
+	rt.removed = map[string]bool{}
+	if _, err := up.Apply(context.Background(), true); err == nil {
+		t.Fatalf("order %v", order)
+	}
+	for _, step := range order {
+		if strings.HasPrefix(step, "remove:") || strings.HasPrefix(step, "revert:") {
+			t.Fatalf("order %v", order)
+		}
+	}
+}
+
+func countSteps(order []string, prefix string) int {
+	n := 0
+	for _, s := range order {
+		if strings.HasPrefix(s, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+// startingMigrator journals migration_starting with the container's ID before core
+// migrate runs, as DockerMigrator does.
+type startingMigrator struct {
+	versionMigrator
+	// started runs once migration_starting is journaled.
+	started func()
+}
+
+func (m startingMigrator) RunMigration(ctx context.Context, image, name string, before migrationStep) (migrationStatus, error) {
+	if before != nil {
+		if err := before("migration_starting", migrationStatus{Name: name, ID: "mig-stuck"}); err != nil {
+			return migrationStatus{Name: name}, err
+		}
+	}
+	if m.started != nil {
+		m.started()
+	}
+	return m.versionMigrator.RunMigration(ctx, image, name, before)
 }

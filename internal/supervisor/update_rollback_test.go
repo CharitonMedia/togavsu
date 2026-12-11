@@ -1246,12 +1246,12 @@ func (m journalBreaker) RunMigration(ctx context.Context, image, name string, be
 	})
 }
 
-// A journal write failure never replaces the live database with the pre-update
-// backup. When the journal stays unwritable the undo can't be recorded, so it
-// doesn't run; when only the report's write failed and the undo then fails, the
-// backup isn't restored either. Either way the changes stay and the admin gets the
-// backup to restore.
-func TestJournalFailureNeverRestoresTheBackup(t *testing.T) {
+// A journal write failure before the new core starts rolls the update back like any
+// other failure there. When the journal stays unwritable the undo can't be recorded,
+// so it doesn't run and the pre-update backup is restored; when only the report's
+// write failed and the undo then fails, the backup is restored too. No case leaves
+// the changes in place.
+func TestJournalFailureRestoresTheBackup(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		persistent bool
@@ -1272,14 +1272,14 @@ func TestJournalFailureNeverRestoresTheBackup(t *testing.T) {
 				up.Journal.failRemaining = 1
 			}
 			got, err := up.Apply(context.Background(), true)
-			if !errors.Is(err, ErrMigrationNotJournaled) || got.Rollback != "preserved_writes" || got.Restored || stepIndex(order, "start:") >= 0 {
+			if !errors.Is(err, ErrMigrationNotJournaled) || got.Rollback != "backup_restored" || !got.Restored || stepIndex(order, "start:") >= 0 {
 				t.Fatalf("result %+v %v order %v", got, err, order)
 			}
-			if containsStep(order, "restore") || (stepIndex(order, "revert:") >= 0) != tc.reverted {
+			if !containsStep(order, "restore") || (stepIndex(order, "revert:") >= 0) != tc.reverted {
 				t.Fatalf("order %v", order)
 			}
 			notes := mailed(t, up)
-			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database changes not undone") || !strings.Contains(notes[0], "restore backup "+got.BackupID) {
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: pre-update backup restored") || !strings.Contains(notes[0], "restored backup "+got.BackupID) {
 				t.Fatalf("notes %q", notes)
 			}
 		})
