@@ -25,9 +25,10 @@ type BackupsAdmin interface {
 	Act(r *http.Request, p domain.Principal, action string) (string, error)
 }
 
-// BackupsActionPrefix is where the Backups tab's forms post. Restore from a file is
-// multipart (the backup archive); its body is capped before sign-in reads the CSRF
-// field, as for the Modules tab's package upload.
+// BackupsActionPrefix is where the Backups tab's forms post. Restore is multipart and
+// can carry a backup archive of many gigabytes, so sign-in (core/ui.go authenticate)
+// checks only the session there and reads none of the body; the CSRF token is checked
+// by the API calls the restore handler makes with it, before the archive is read.
 const BackupsActionPrefix = "/admin/backups/"
 
 // UpdatesActionPrefix is where the Updates tab's form posts.
