@@ -109,3 +109,9 @@ Signing a reconciliation uses the fifth named tool, `sign_reconciliation`. It si
 ## Module records and walls
 
 Module record reads use the same scopes and service-layer walls as REST. A read of a walled record needs a context token for a user inside the wall; a module's own service call gets `not_found`. Events grant no extra access.
+
+## Module tools
+
+`tools/list` also lists every action of each enabled module. The core reads the module's `/m/{module}/api/openapi.json` and lists each operation that has an `operationId` and takes the context token. Its name is `{module}__{operationId}`, as in `email__listUnfiledEmail`. A webhook, a device route and a file-upload-only form aren't listed.
+
+A module tool takes `path`, `query`, `body` and `matter_id`. On a call, the core first issues a context token through `POST /api/v1/modules/{module_id}/context-tokens` with your credentials. A bearer token needs `modules:read` there, and a `matter_id` you can't see behind a wall answers `not_found` before the module hears anything. The core then calls the module's route under `/m/{module}` with that token, so the module checks your role as it does on the screen. A JSON answer comes back as text; any other answer comes back in `structuredContent.body_base64`, up to 16 MiB. The list follows installs, updates and removals, and a disabled module's tools are gone.

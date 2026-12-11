@@ -1,0 +1,444 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/CharitonMedia/togavsu/internal/modules"
+)
+
+// moduleTool is one operation an enabled module lists in its /api/openapi.json for a
+// context token. /mcp lists it as "{module}__{operationId}" and runs it the way a
+// person's screen does: the core issues a context token for the caller (role, matter
+// wall and module access checked there), and the module checks that token.
+type moduleTool struct {
+	Module     string
+	ModuleName string
+	Name       string
+	Method     string
+	Path       string // under /m/{module}
+	Summary    string
+	PathParams []string
+	Body       string // "json", "form" or "" for none
+}
+
+type moduleToolEntry struct {
+	version string
+	tools   []moduleTool
+}
+
+// moduleToolCache keeps each module's tools until its installed version changes.
+type moduleToolCache struct {
+	mu       sync.Mutex
+	byModule map[string]moduleToolEntry
+}
+
+const moduleToolSep = "__"
+
+// moduleToolLimit is the most bytes one module tool call returns, as for core files.
+const moduleToolLimit = 16 << 20
+
+var unsafeToolChars = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+
+var errModuleAnswerTooLarge = errors.New("mcp: module answer is over the limit")
+
+// moduleRecorder records a module's answer and stops taking bytes past the limit.
+type moduleRecorder struct {
+	*httptest.ResponseRecorder
+	over bool
+}
+
+func (m *moduleRecorder) Write(p []byte) (int, error) {
+	if m.over || m.Body.Len()+len(p) > moduleToolLimit {
+		m.over = true
+		return 0, errModuleAnswerTooLarge
+	}
+	return m.ResponseRecorder.Write(p)
+}
+
+func (m *moduleRecorder) WriteString(s string) (int, error) { return m.Write([]byte(s)) }
+
+// serveModule runs one request into rec. The module proxy aborts with
+// http.ErrAbortHandler when the limit stops its copy; that abort ends here.
+func (a *App) serveModule(rec *moduleRecorder, r *http.Request) {
+	defer func() {
+		if v := recover(); v != nil {
+			if v == http.ErrAbortHandler && rec.over {
+				return
+			}
+			panic(v)
+		}
+	}()
+	a.Handler().ServeHTTP(rec, r)
+}
+
+// moduleTools lists the MCP tools of every enabled module.
+func (a *App) moduleTools(ctx context.Context) []moduleTool {
+	if a.ext == nil || a.ext.Modules == nil {
+		return nil
+	}
+	enabled, err := a.ext.Modules.Enabled(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []moduleTool
+	for _, in := range enabled {
+		out = append(out, a.toolsOf(ctx, in)...)
+	}
+	return out
+}
+
+func (a *App) toolsOf(ctx context.Context, in *modules.Installed) []moduleTool {
+	c := &a.modTools
+	c.mu.Lock()
+	if e, ok := c.byModule[in.ID]; ok && e.version == in.Version {
+		c.mu.Unlock()
+		return e.tools
+	}
+	c.mu.Unlock()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/m/"+in.ID+"/api/openapi.json", nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Accept", "application/json")
+	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
+	a.serveModule(rec, req)
+	if rec.over || rec.Code != http.StatusOK {
+		return nil // not cached: a module that is starting is read again on the next list
+	}
+	name := in.Manifest.Name
+	if name == "" {
+		name = in.ID
+	}
+	tools := parseModuleTools(in.ID, name, rec.Body.Bytes())
+	c.mu.Lock()
+	if c.byModule == nil {
+		c.byModule = map[string]moduleToolEntry{}
+	}
+	c.byModule[in.ID] = moduleToolEntry{version: in.Version, tools: tools}
+	c.mu.Unlock()
+	return tools
+}
+
+type openapiParam struct {
+	Name string `json:"name"`
+	In   string `json:"in"`
+}
+
+// parseModuleTools reads a module's OpenAPI document. An operation is a tool when it
+// has an operationId and takes the context token: a webhook, a device grant or an
+// unauthenticated route is not something a person does on a screen.
+func parseModuleTools(module, moduleName string, raw []byte) []moduleTool {
+	var doc struct {
+		Security []map[string][]string                 `json:"security"`
+		Paths    map[string]map[string]json.RawMessage `json:"paths"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return nil
+	}
+	var out []moduleTool
+	seen := map[string]bool{}
+	for path, item := range doc.Paths {
+		if !strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/openapi.json") {
+			continue
+		}
+		var shared []openapiParam
+		if p, ok := item["parameters"]; ok {
+			_ = json.Unmarshal(p, &shared)
+		}
+		for method, rawOp := range item {
+			switch method {
+			case "get", "post", "put", "patch", "delete":
+			default:
+				continue
+			}
+			var op struct {
+				OperationID string                 `json:"operationId"`
+				Summary     string                 `json:"summary"`
+				Description string                 `json:"description"`
+				Security    *[]map[string][]string `json:"security"`
+				Parameters  []openapiParam         `json:"parameters"`
+				RequestBody *struct {
+					Content map[string]json.RawMessage `json:"content"`
+				} `json:"requestBody"`
+			}
+			if json.Unmarshal(rawOp, &op) != nil || op.OperationID == "" {
+				continue
+			}
+			security := doc.Security
+			if op.Security != nil {
+				security = *op.Security
+			}
+			if !takesContextToken(security) {
+				continue
+			}
+			t := moduleTool{Module: module, ModuleName: moduleName, Method: strings.ToUpper(method), Path: path, Summary: op.Summary}
+			if t.Summary == "" {
+				t.Summary = op.Description
+			}
+			if op.RequestBody != nil {
+				switch {
+				case op.RequestBody.Content["application/json"] != nil:
+					t.Body = "json"
+				case op.RequestBody.Content["application/x-www-form-urlencoded"] != nil:
+					t.Body = "form"
+				default:
+					continue // a file upload form; the module's JSON routes cover the rest
+				}
+			}
+			for _, p := range append(shared, op.Parameters...) {
+				if p.In == "path" && !containsString(t.PathParams, p.Name) {
+					t.PathParams = append(t.PathParams, p.Name)
+				}
+			}
+			for _, seg := range strings.Split(path, "/") {
+				if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") && !containsString(t.PathParams, strings.Trim(seg, "{}")) {
+					t.PathParams = append(t.PathParams, strings.Trim(seg, "{}"))
+				}
+			}
+			sort.Strings(t.PathParams)
+			t.Name = module + moduleToolSep + unsafeToolChars.ReplaceAllString(op.OperationID, "_")
+			if seen[t.Name] {
+				continue
+			}
+			seen[t.Name] = true
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func takesContextToken(security []map[string][]string) bool {
+	for _, req := range security {
+		only := true
+		for scheme := range req {
+			if scheme != "contextToken" {
+				only = false
+			}
+		}
+		if _, ok := req["contextToken"]; ok && only {
+			return true
+		}
+	}
+	return false
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// listModuleTools describes the module tools for tools/list.
+func (a *App) listModuleTools(ctx context.Context) []map[string]any {
+	var out []map[string]any
+	for _, t := range a.moduleTools(ctx) {
+		pathProps := map[string]any{}
+		for _, p := range t.PathParams {
+			pathProps[p] = map[string]any{"type": "string"}
+		}
+		required := t.PathParams
+		if required == nil {
+			required = []string{}
+		}
+		properties := map[string]any{
+			"path":  map[string]any{"type": "object", "properties": pathProps, "required": required},
+			"query": map[string]any{"type": "object"},
+			"matter_id": map[string]any{"type": "string",
+				"description": "The matter this call is about, when the module's screen is opened from a matter. You must be able to see the matter."},
+		}
+		if t.Body != "" {
+			properties["body"] = map[string]any{"type": "object"}
+		}
+		description := t.ModuleName + ": " + t.Summary
+		if t.Summary == "" {
+			description = t.ModuleName + ": " + t.Method + " /m/" + t.Module + t.Path
+		}
+		out = append(out, map[string]any{
+			"name":        t.Name,
+			"description": description,
+			"inputSchema": map[string]any{"type": "object", "properties": properties},
+		})
+	}
+	return out
+}
+
+// findModuleTool finds a module tool by name, reading only that module's document.
+func (a *App) findModuleTool(ctx context.Context, name string) (moduleTool, bool) {
+	module, _, ok := strings.Cut(name, moduleToolSep)
+	if !ok || a.ext == nil || a.ext.Modules == nil {
+		return moduleTool{}, false
+	}
+	in, err := a.ext.Modules.Installed(ctx, module)
+	if err != nil || !in.Enabled {
+		return moduleTool{}, false
+	}
+	for _, t := range a.toolsOf(ctx, in) {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return moduleTool{}, false
+}
+
+type moduleArgs struct {
+	Path     map[string]string `json:"path"`
+	Query    map[string]any    `json:"query"`
+	Body     json.RawMessage   `json:"body"`
+	MatterID string            `json:"matter_id"`
+}
+
+// callModuleTool runs a module tool for the /mcp caller: a context token issued
+// through the core's own route with the caller's credentials, then the module's route
+// under /m/{module} with that token.
+func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq, t moduleTool, rawArgs json.RawMessage) {
+	var args moduleArgs
+	if len(rawArgs) > 0 && json.Unmarshal(rawArgs, &args) != nil {
+		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		return
+	}
+	path := t.Path
+	for _, p := range t.PathParams {
+		v := args.Path[p]
+		if v == "" {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing path argument {" + p + "}"})
+			return
+		}
+		path = strings.ReplaceAll(path, "{"+p+"}", url.PathEscape(v))
+	}
+	q := url.Values{}
+	for k, v := range args.Query {
+		q.Set(k, argString(v))
+	}
+	var body []byte
+	ctype := ""
+	if t.Body != "" && len(args.Body) > 0 && string(args.Body) != "null" {
+		switch t.Body {
+		case "json":
+			body, ctype = args.Body, "application/json"
+		case "form":
+			var fields map[string]any
+			if json.Unmarshal(args.Body, &fields) != nil {
+				rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "body must be an object of form fields"})
+				return
+			}
+			form := url.Values{}
+			for k, v := range fields {
+				if list, ok := v.([]any); ok {
+					for _, item := range list {
+						form.Add(k, argString(item))
+					}
+					continue
+				}
+				form.Set(k, argString(v))
+			}
+			body, ctype = []byte(form.Encode()), "application/x-www-form-urlencoded"
+		}
+	}
+
+	// The context token: the core's route, so its scope, role, CSRF and wall checks apply.
+	tokenBody := map[string]any{}
+	if args.MatterID != "" {
+		tokenBody["matter_id"] = args.MatterID
+	}
+	raw, _ := json.Marshal(tokenBody)
+	issue, err := http.NewRequestWithContext(context.WithValue(r.Context(), callerKey{}, &callerMemo{}), http.MethodPost,
+		"/api/v1/modules/"+url.PathEscape(t.Module)+"/context-tokens", bytes.NewReader(raw))
+	if err != nil {
+		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		return
+	}
+	for _, h := range []string{"Authorization", "Cookie", "X-CSRF-Token"} {
+		if v := r.Header.Get(h); v != "" {
+			issue.Header.Set(h, v)
+		}
+	}
+	issue.Header.Set("Content-Type", "application/json")
+	got := httptest.NewRecorder()
+	a.Handler().ServeHTTP(got, issue)
+	if got.Code != http.StatusCreated {
+		rpcReply(w, req.ID, toolResult(got.Code, got.Header().Get("Content-Type"), got.Body.Bytes()), nil)
+		return
+	}
+	var tok struct {
+		Token string `json:"token"`
+	}
+	if json.Unmarshal(got.Body.Bytes(), &tok) != nil || tok.Token == "" {
+		rpcReply(w, req.ID, toolResult(http.StatusBadGateway, "", []byte(`{"code":"bad_gateway","message":"the core issued no context token"}`)), nil)
+		return
+	}
+
+	target := "/m/" + t.Module + path
+	if len(q) > 0 {
+		target += "?" + q.Encode()
+	}
+	call, err := http.NewRequestWithContext(r.Context(), t.Method, target, bytes.NewReader(body))
+	if err != nil {
+		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		return
+	}
+	call.Header.Set(modules.ContextHeader, tok.Token)
+	call.Header.Set("Accept", "application/json")
+	if ctype != "" {
+		call.Header.Set("Content-Type", ctype)
+	}
+	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
+	a.serveModule(rec, call)
+	if rec.over {
+		rpcReply(w, req.ID, toolResult(http.StatusRequestEntityTooLarge, "application/json",
+			[]byte(`{"code":"response_too_large","status":413,"message":"The module's answer is over 16 MiB, more than /mcp returns in one call."}`)), nil)
+		return
+	}
+	rpcReply(w, req.ID, toolResult(rec.Code, rec.Header().Get("Content-Type"), rec.Body.Bytes()), nil)
+}
+
+func argString(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// toolResult is a tools/call result: JSON and text as text, anything else as base64.
+func toolResult(code int, contentType string, body []byte) map[string]any {
+	media, _, _ := strings.Cut(contentType, ";")
+	media = strings.ToLower(strings.TrimSpace(media))
+	isErr := code >= http.StatusBadRequest
+	textual := media == "" || strings.HasPrefix(media, "text/") || media == "application/json" || strings.HasSuffix(media, "+json") || media == "application/xml"
+	if !textual {
+		encoded := base64.StdEncoding.EncodeToString(body)
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": encoded}},
+			"isError":           isErr,
+			"structuredContent": map[string]any{"body_base64": encoded, "media_type": media, "bytes": len(body), "status": code},
+		}
+	}
+	result := map[string]any{
+		"content": []map[string]any{{"type": "text", "text": string(body)}},
+		"isError": isErr,
+	}
+	var structured any
+	if json.Unmarshal(body, &structured) == nil {
+		if obj, ok := structured.(map[string]any); ok {
+			result["structuredContent"] = obj
+		} else {
+			result["structuredContent"] = map[string]any{"result": structured}
+		}
+	}
+	return result
+}

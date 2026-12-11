@@ -181,7 +181,7 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		rpcReply(w, req.ID, map[string]any{}, nil)
 	case "tools/list":
-		rpcReply(w, req.ID, map[string]any{"tools": a.listTools()}, nil)
+		rpcReply(w, req.ID, map[string]any{"tools": append(a.listTools(), a.listModuleTools(r.Context())...)}, nil)
 	case "tools/call":
 		a.callTool(w, r, req)
 	default:
@@ -289,6 +289,16 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 		if c.Name == params.Name {
 			t, found = c, true
 			break
+		}
+	}
+	if !found {
+		if mt, ok := a.findModuleTool(r.Context(), params.Name); ok {
+			var raw struct {
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			_ = json.Unmarshal(req.Params, &raw)
+			a.callModuleTool(w, r, req, mt, raw.Arguments)
+			return
 		}
 	}
 	if !found || !a.mounted(t) {

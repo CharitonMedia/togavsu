@@ -141,11 +141,13 @@ type App struct {
 	// providerURLs is Config.ProviderURLs, for the AI tab's Provider check.
 	providerURLs map[string]string
 
-	ext      *extensions
-	backups  *backups
-	handler  http.Handler
-	ledger   *audit.Postgres
-	tools    []tool
+	ext     *extensions
+	backups *backups
+	handler http.Handler
+	ledger  *audit.Postgres
+	tools   []tool
+	// modTools caches each enabled module's MCP tools, read from its openapi.json.
+	modTools moduleToolCache
 	practice http.Handler
 	// domains are the service muxes behind the core routes, first match wins: trust and
 	// billing own their reports ahead of practice's mirrored ones.
