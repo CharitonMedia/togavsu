@@ -294,6 +294,82 @@ func TestAutopayModuleCancelAnswers(t *testing.T) {
 	}
 }
 
+// TestAutopayModuleStopCancelsRetriesOfAFailedCharge: the processor may retry a failed
+// module charge on its own, and the module reports a retry it collects as a later paid
+// occurrence. Turning autopay off sends the module cancel_scheduled for the failed charge
+// too. While the module doesn't confirm the retries are cancelled, the stop is refused
+// with 409 and autopay stays on; once it confirms, autopay is off and the charge stays
+// failed and settled.
+func TestAutopayModuleStopCancelsRetriesOfAFailedCharge(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-retry")
+	invoice, _ := sendModuleInvoice(t, c, 10)
+	held := pp.ScheduledInvoices()
+	if len(held) != 1 || held[0].InvoiceID != invoice {
+		t.Fatalf("scheduled: %+v", held)
+	}
+	sid := held[0].ID
+	if r, _ := pp.RunScheduledInvoice(sid, false, "Synthetic card declined"); r.Code != http.StatusNoContent {
+		t.Fatalf("failed event: %d %s", r.Code, r.Body)
+	}
+	ch := chargeOf(t, c, autopay, sid)
+	if ch["status"] != "failed" {
+		t.Fatalf("charge after the failed event: %v", ch)
+	}
+	cancels := func() int {
+		n := 0
+		for _, call := range scheduleCalls(pp, "cancel_scheduled") {
+			if call.Input["scheduled_id"] == sid {
+				n++
+			}
+		}
+		return n
+	}
+	calls := func(status string) int {
+		return c.Count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE operation = 'cancel_scheduled' AND charge_id = $1 AND status = $2`, ch["id"], status)
+	}
+	stop := "/api/v1/invoice-autopay/" + autopay + "/stop"
+
+	// The module can't say whether the processor's retries are cancelled, or doesn't
+	// answer: autopay stays on, and the call is answered so the next stop asks again.
+	for i, code := range []string{"outcome_unknown", "unavailable"} {
+		pp.FailNext("cancel_scheduled", code)
+		res := c.Client.Do("POST", stop, nil)
+		if res.Code != http.StatusConflict || res.JSON["code"] != "autopay_cancel_failed" || !strings.Contains(res.Body, "may still try it again") ||
+			!strings.Contains(res.Body, "autopay is still on") {
+			t.Fatalf("a stop the module didn't confirm the retries' cancel for (%s): %d %s", code, res.Code, res.Body)
+		}
+		if cancels() != i+1 {
+			t.Fatalf("cancel_scheduled calls for the failed charge after %s: %d", code, cancels())
+		}
+		if got := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopay, nil); got.JSON["status"] != "active" {
+			t.Fatalf("autopay was turned off while the processor could still retry its failed charge: %s", got.Body)
+		}
+		if calls("answered") != i+1 || calls("waiting") != 0 {
+			t.Fatalf("the unconfirmed cancel call: answered %d, waiting %d", calls("answered"), calls("waiting"))
+		}
+		if pp.ScheduledInvoices()[0].Status != "failed" {
+			t.Fatalf("the module cancelled the retries it refused to: %+v", pp.ScheduledInvoices())
+		}
+	}
+
+	// The stop again: the module confirms the retries are cancelled, so autopay is off.
+	c.Client.Must(http.StatusOK, "POST", stop, nil)
+	if cancels() != 3 || pp.ScheduledInvoices()[0].Status != "cancelled" {
+		t.Fatalf("the module didn't cancel the failed charge's retries: %d calls, %+v", cancels(), pp.ScheduledInvoices())
+	}
+	if got := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopay, nil); got.JSON["status"] != "stopped" {
+		t.Fatalf("autopay after a confirmed cancel: %s", got.Body)
+	}
+	if ch = chargeOf(t, c, autopay, sid); ch["status"] != "failed" ||
+		c.Count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id = $1 AND status = 'failed' AND processor_settled`, ch["id"]) != 1 {
+		t.Fatalf("the failed charge after the confirmed cancel: %v", ch)
+	}
+	if calls("answered") != 3 || calls("waiting") != 0 {
+		t.Fatalf("cancel calls: answered %d, waiting %d", calls("answered"), calls("waiting"))
+	}
+}
+
 // TestAutopayModuleCancelAnswerNamesTheCharge: a cancel_scheduled answer of "cancelled"
 // that names another scheduled id, or none, counts as no answer. The charge stays
 // scheduled, autopay stays on, and the invoice gets no new schedule while the first

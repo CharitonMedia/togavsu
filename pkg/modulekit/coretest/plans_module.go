@@ -86,7 +86,8 @@ type PlanProcessor struct {
 type ScheduledInvoice struct {
 	ID, AutopayID, InvoiceID, MatterID, SourceChargeID, ScheduledFor string
 	AmountCents                                                      int64
-	// Status is scheduled, cancelled, paid or failed.
+	// Status is scheduled, cancelled, paid or failed. A failed charge may still be retried
+	// by the processor until cancel_scheduled cancels it.
 	Status        string
 	TransactionID string
 }
@@ -376,7 +377,9 @@ func (p *PlanProcessor) serve(op, plan string, in map[string]any) (map[string]an
 			if si.Status == "paid" {
 				return nil, "already_charged"
 			}
-			if si.Status == "scheduled" {
+			// A failed charge's processor retries are cancelled too, so it can't collect
+			// the charge later; the answer comes once nothing more will run.
+			if si.Status == "scheduled" || si.Status == "failed" {
 				si.Status = "cancelled"
 			}
 			return map[string]any{"scheduled_id": si.ID, "status": "cancelled"}, ""

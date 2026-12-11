@@ -666,6 +666,65 @@ func (s *Service) cancelOnModuleCharge(ctx context.Context, c AutopayCharge, rea
 	return err
 }
 
+// stopModuleRetries asks a failed module charge's module to cancel it (cancel_scheduled)
+// when autopay is turned off: the processor may retry a failed charge on its own, and the
+// module reports a retry it collects as a later paid occurrence, which the core records.
+// The module answers cancelled only once the processor's retries for the charge are ended
+// or cancelled, so that answer settles the charge, which stays failed. already_charged
+// means a retry already collected: nothing more runs, and its occurrence event records
+// the money. Any other answer, or none, confirms nothing, and the stop is refused (409)
+// with autopay still on. Nothing else sends that cancel again, so the call is answered
+// instead of left waiting; the next stop asks again, and the module answers a cancel it
+// already made as cancelled. Callers hold autopayMu.
+func (s *Service) stopModuleRetries(ctx context.Context, c AutopayCharge, reason string) error {
+	ctx = audit.Detach(ctx)
+	if _, err := s.retireAutopayCalls(ctx, c.InvoiceID); err != nil {
+		return err
+	}
+	call, err := s.waitingCall(ctx, `operation = 'cancel_scheduled' AND charge_id = $1`, c.ID)
+	if err != nil {
+		return err
+	}
+	if call == nil {
+		call = &autopayCall{Module: c.Processor, Operation: opCancelScheduled, AutopayID: c.AutopayID, InvoiceID: c.InvoiceID, ChargeID: c.ID, State: cancelCallState(c)}
+		if err := s.insertCall(ctx, call); err != nil {
+			return err
+		}
+	}
+	var result struct {
+		ScheduledID string `json:"scheduled_id"`
+		Status      string `json:"status"`
+	}
+	raw, code, message, err := s.sendAutopayCall(ctx, *call, map[string]any{"scheduled_id": c.ScheduledID}, func(raw json.RawMessage) bool {
+		return json.Unmarshal(raw, &result) == nil && result.Status == AutopayChargeCancelled && result.ScheduledID == c.ScheduledID
+	})
+	switch {
+	case err == nil && raw != nil:
+		return s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+			if err := s.answerCall(t.ctx, call.RequestID, AutopayChargeCancelled); err != nil {
+				return err
+			}
+			_, err := s.apConn(t.ctx).ExecContext(t.ctx, `UPDATE invoice_autopay_charges SET processor_settled = true WHERE id = $1 AND status = 'failed'`, c.ID)
+			return err
+		})
+	case err == nil && code == "already_charged":
+		return s.answerCall(ctx, call.RequestID, code)
+	}
+	outcome, said := outcomeUnknown, ""
+	if err == nil {
+		outcome, said = code, code+": "+message
+	} else {
+		said = err.Error()
+	}
+	if aerr := s.answerCall(ctx, call.RequestID, outcome); aerr != nil {
+		return aerr
+	}
+	name := s.autopayProcessorName(ctx, c.Processor)
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" failed, "+name+" may still retry it, and "+name+
+		" didn't confirm a cancel of those retries ("+reason+"): "+said, "", "")
+	return s.retriesUnconfirmed(ctx, name, c)
+}
+
 // setChargeAttentionIn flags a scheduled charge for staff to check, in t, so the flag
 // commits with the call answer that calls for it.
 func (s *Service) setChargeAttentionIn(t *txn, id domain.ID, code, why string) error {

@@ -737,13 +737,19 @@ func (s *Service) failedCancelUnconfirmed(ctx context.Context, c AutopayCharge, 
 	if aerr := s.answerCall(ctx, request, outcome); aerr != nil {
 		return aerr
 	}
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" failed, LawPay may still retry it, and LawPay didn't confirm a cancel of those retries: "+err.Error(), "", "")
+	return s.retriesUnconfirmed(ctx, "LawPay", c)
+}
+
+// retriesUnconfirmed refuses a stop (409) because the processor named name didn't confirm
+// that a failed charge's retries are cancelled, so it could still collect the charge.
+func (s *Service) retriesUnconfirmed(ctx context.Context, name string, c AutopayCharge) error {
 	number := string(c.InvoiceID)
 	if inv, ierr := s.invoice(ctx, c.InvoiceID); ierr == nil {
 		number = inv.Number
 	}
-	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" failed, LawPay may still retry it, and LawPay didn't confirm a cancel of those retries: "+err.Error(), "", "")
-	return &PaymentError{Message: "The autopay charge of " + dollars(c.AmountCents) + " for invoice " + number + " failed, and LawPay may still try it again by itself. " +
-		"LawPay didn't confirm a cancel of that charge, so it could still collect it, and autopay is still on. Try again in a few minutes. If this keeps happening, the firm can check the charge in LawPay.",
+	return &PaymentError{Message: "The autopay charge of " + dollars(c.AmountCents) + " for invoice " + number + " failed, and " + name + " may still try it again by itself. " +
+		name + " didn't confirm a cancel of that charge, so it could still collect it, and autopay is still on. Try again in a few minutes. If this keeps happening, the firm can check the charge in " + name + ".",
 		Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
 }
 
@@ -1380,13 +1386,13 @@ func (s *Service) withCharges(ctx context.Context, rows []InvoiceAutopay) ([]Inv
 }
 
 // StopAutopay turns an autopay off: it cancels every charge its processor still holds for
-// it, then marks it stopped. That includes a failed LawPay charge LawPay hasn't settled,
-// since LawPay may retry it (stopLawPayRetries). If the processor doesn't confirm a
-// cancel, or its module can't be reached, autopay stays on and the caller is told why. A
-// schedule_unknown hold on the autopay refuses the stop (409) until staff mark it checked,
-// since the processor may still run a charge Togavsu can't cancel (stopHeld). A charge
-// the module says already ran is left for its occurrence event. Stopping a stopped
-// autopay changes nothing.
+// it, then marks it stopped. That includes a failed charge its processor hasn't settled,
+// since the processor may retry it (stopLawPayRetries, stopModuleRetries). If the
+// processor doesn't confirm a cancel, or its module can't be reached, autopay stays on and
+// the caller is told why. A schedule_unknown hold on the autopay refuses the stop (409)
+// until staff mark it checked, since the processor may still run a charge Togavsu can't
+// cancel (stopHeld). A charge the module says already ran is left for its occurrence
+// event. Stopping a stopped autopay changes nothing.
 func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain.ID) (InvoiceAutopay, error) {
 	if err := s.autopayReady(); err != nil {
 		return InvoiceAutopay{}, err
@@ -1438,16 +1444,21 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 			return InvoiceAutopay{}, stopRefused(s.autopayProcessorName(ctx, c.Processor), err)
 		}
 	}
-	// A failed LawPay charge LawPay hasn't settled may still be collected by LawPay's own
-	// retry, so its scheduled charge is cancelled at LawPay too before autopay is off. A
-	// module answers cancel_scheduled for a failed charge as cancelled (no charge will
-	// run), so a module's failed charge needs no call.
-	retrying, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND processor = $2 AND status = 'failed' AND NOT processor_settled ORDER BY scheduled_for, id`, id, BuiltinLawPay)
+	// A failed charge the processor hasn't settled may still be collected by the
+	// processor's own retry, so it is cancelled with its processor too before autopay is
+	// off: at LawPay (stopLawPayRetries), or with its module's cancel_scheduled, which
+	// answers cancelled only once the processor's retries are ended or cancelled
+	// (stopModuleRetries).
+	retrying, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND status = 'failed' AND NOT processor_settled ORDER BY scheduled_for, id`, id)
 	if err != nil {
 		return InvoiceAutopay{}, err
 	}
 	for _, c := range retrying {
-		if err := s.stopLawPayRetries(ctx, c, "Autopay "+string(id)+" turned off"); err != nil {
+		stopRetries := s.stopLawPayRetries
+		if processorOf(c.Processor) != BuiltinLawPay {
+			stopRetries = s.stopModuleRetries
+		}
+		if err := stopRetries(ctx, c, "Autopay "+string(id)+" turned off"); err != nil {
 			var pe *PaymentError
 			if errors.As(err, &pe) && pe.HTTPStatus == http.StatusConflict {
 				return InvoiceAutopay{}, pe
