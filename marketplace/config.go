@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/netpolicy"
 	"github.com/CharitonMedia/togavsu/internal/smtpsend"
 )
@@ -138,6 +139,12 @@ func validateConfig(c Config) error {
 	}
 	if _, err := smtpsend.ImplicitTLS(c.SMTPSecurity, "0"); err != nil {
 		return errors.New("marketplace: smtp_security must be auto, starttls or implicit_tls")
+	}
+	// Port 465 is SMTP over TLS. A STARTTLS send there waits for a plain greeting while the
+	// server waits for the TLS handshake, and that send would hold the outbox, so the pair
+	// is refused here.
+	if c.SMTPHost != "" && c.SMTPPort == 465 && c.SMTPSecurity == domain.MailSecuritySTARTTLS {
+		return errors.New("marketplace: smtp_security starttls can't be used on port 465; use auto or implicit_tls")
 	}
 	for _, address := range []string{c.PublicURL, c.ScannerURL, c.StripeURL} {
 		if address != "" {

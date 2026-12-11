@@ -684,5 +684,14 @@ func (m *systemMailer) Configured(ctx context.Context) error {
 	if _, err := mail.ParseAddress(from); err != nil {
 		return domain.Conflict(errMailNotConfigured.Error())
 	}
+	// The send refuses an unreadable or unknown encryption setting, so the preflight
+	// refuses it too, before a No-Go refund starts.
+	security, err := m.Settings.Get(ctx, "mail.smtp_security")
+	if err != nil {
+		return fmt.Errorf("system mail: read mail.smtp_security: %w", err)
+	}
+	if _, err := smtpsend.ImplicitTLS(security, port); err != nil {
+		return domain.Conflict(errMailNotConfigured.Error())
+	}
 	return nil
 }

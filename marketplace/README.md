@@ -177,7 +177,7 @@ Each email is saved in the same atomic state write as the action that caused it.
 
 Delivery is at least once. If the service crashes after the SMTP server takes a message but before state is saved, that message can go out twice.
 
-On `smtp_security` auto, port 465 uses TLS from the start and port 587 requires STARTTLS. Set `starttls` or `implicit_tls` when the server needs the other one. No other port is accepted.
+On `smtp_security` auto, port 465 uses TLS from the start and port 587 requires STARTTLS. Set `implicit_tls` when the server on 587 needs TLS from the start. `starttls` is refused on port 465, since a send there would wait on the server forever. No other port is accepted.
 
 ## Secrets
 

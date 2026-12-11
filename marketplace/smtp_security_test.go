@@ -33,6 +33,19 @@ func TestSMTPSecurityConfig(t *testing.T) {
 	if err := validateConfig(cfg); err == nil || !strings.Contains(err.Error(), "smtp_security") {
 		t.Fatalf("accepted smtp_security ssl: %v", err)
 	}
+	// STARTTLS on 465 would wait on a TLS server's handshake with no end, so it is refused;
+	// auto and implicit_tls are fine there.
+	cfg.SMTPPort = 465
+	for _, v := range []string{domain.MailSecurityAuto, domain.MailSecurityImplicitTLS} {
+		cfg.SMTPSecurity = v
+		if err := validateConfig(cfg); err != nil {
+			t.Fatalf("465 %s: %v", v, err)
+		}
+	}
+	cfg.SMTPSecurity = domain.MailSecuritySTARTTLS
+	if err := validateConfig(cfg); err == nil || !strings.Contains(err.Error(), "465") {
+		t.Fatalf("accepted starttls on port 465: %v", err)
+	}
 }
 
 // smtpConfig points mail at ln with security.

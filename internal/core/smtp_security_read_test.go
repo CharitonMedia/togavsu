@@ -43,3 +43,22 @@ func TestSMTPSecurityReadErrorStopsSend(t *testing.T) {
 		t.Fatalf("err = %v, want the mail.smtp_security read error", err)
 	}
 }
+
+// The No-Go preflight reads mail.smtp_security too, so a failed read stops the decision
+// before any refund instead of after it.
+func TestSMTPSecurityReadErrorFailsMailPreflight(t *testing.T) {
+	ctx := context.Background()
+	mem := settings.NewMemory()
+	for k, v := range map[string]string{"mail.smtp_host": "127.0.0.1", "mail.smtp_port": "465", "mail.smtp_from": "firm@example.test"} {
+		if err := mem.Put(ctx, k, v, time.Unix(1800000000, 0), domain.ID("")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg, err := settings.New(securityReadFails{mem}, core30NopAudit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&systemMailer{Settings: reg}).Configured(ctx); !errors.Is(err, errSecurityRead) {
+		t.Fatalf("err = %v, want the mail.smtp_security read error", err)
+	}
+}
