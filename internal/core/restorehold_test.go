@@ -63,3 +63,37 @@ func TestHeldCoreRefusesModuleEgress(t *testing.T) {
 		t.Fatal("an open core refused module egress")
 	}
 }
+
+// A request that reaches a held update candidate asks the supervisor at once, so
+// the first requests Caddy sends after the switch are served instead of waiting
+// for the next poll. The workers start once, and a held answer still refuses.
+func TestHeldCandidateAsksAgainForARequest(t *testing.T) {
+	var hold atomic.Bool
+	hold.Store(true)
+	var asks atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asks.Add(1)
+		writeJSON(w, http.StatusOK, map[string]bool{"hold": hold.Load()})
+	}))
+	defer srv.Close()
+	h := newRestoreHold(&backups{url: srv.URL, secret: "supervisor-secret", client: srv.Client()}, "togavsu-core-abc")
+	var opens atomic.Int32
+	h.watch(time.Hour, func() { opens.Add(1) })
+	defer h.close()
+	a := &App{hold: h}
+	served := 0
+	gate := a.holdGate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
+	w := httptest.NewRecorder()
+	gate.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/matters", nil))
+	if w.Code != http.StatusServiceUnavailable || served != 0 || asks.Load() != 2 {
+		t.Fatalf("held candidate answered %d, served %d, asks %d", w.Code, served, asks.Load())
+	}
+	hold.Store(false)
+	time.Sleep(recheckGap)
+	w = httptest.NewRecorder()
+	gate.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/matters", nil))
+	gate.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/matters", nil))
+	if served != 2 || opens.Load() != 1 || h.held.Load() {
+		t.Fatalf("released candidate served %d, opened %d times, held %v", served, opens.Load(), h.held.Load())
+	}
+}

@@ -369,7 +369,7 @@ func (h *handlers) restoreHold(w http.ResponseWriter, r *http.Request) {
 		h.log.Warn("restore hold: journal unreadable", "error", Scrub(err.Error()))
 	}
 	if name := r.URL.Query().Get("candidate"); name != "" && !hold {
-		held, cerr := h.ops.CandidateHold(name)
+		held, cerr := h.ops.CandidateHold(r.Context(), name)
 		if cerr != nil {
 			h.log.Warn("update hold: journal unreadable", "error", Scrub(cerr.Error()))
 		}

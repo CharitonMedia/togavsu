@@ -40,7 +40,7 @@ func (a *App) EgressProxy() http.Handler {
 // writes nothing.
 func (a *App) HoldEgress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if a.hold != nil && a.hold.held.Load() {
+		if a.hold != nil && !a.hold.recheck(r.Context()) {
 			w.Header().Set("Retry-After", "5")
 			http.Error(w, "Togavsu is not open yet", http.StatusServiceUnavailable)
 			return

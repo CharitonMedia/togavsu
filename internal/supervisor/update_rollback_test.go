@@ -1403,6 +1403,48 @@ func TestNewCoreStaysHeldUntilTheSwitch(t *testing.T) {
 	}
 }
 
+// Caddy sends the new core its first requests the moment the switch lands, before
+// the update journals the release. The hold answer then follows Caddy's live
+// route, so those requests are served; before Caddy routes there, it holds.
+func TestNewCoreOpensOnceCaddyRoutesToIt(t *testing.T) {
+	var order []string
+	up, rt := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order})
+	live := "core:8080"
+	sp := up.Proxy.(*scriptProxy)
+	sp.live = &live
+	ops := &Operations{UpdateJournal: up.Journal, Updater: up}
+	name := ""
+	rt.afterStart = func() { name = rt.started[len(rt.started)-1].Name }
+	heldBefore, heldAfter := false, true
+	up.Proxy = routeCheckProxy{sp: sp, before: func() { heldBefore = candidateHoldOf(t, ops, name) }, after: func() { heldAfter = candidateHoldOf(t, ops, name) }}
+	res, err := up.Apply(context.Background(), false)
+	if err != nil || res.Status != "applied" {
+		t.Fatalf("apply %+v %v (order %v)", res, err, order)
+	}
+	if !heldBefore {
+		t.Fatal("new core opened before Caddy routed to it")
+	}
+	if heldAfter {
+		t.Fatal("new core held after Caddy routed requests to it")
+	}
+}
+
+type routeCheckProxy struct {
+	sp            *scriptProxy
+	before, after func()
+}
+
+func (p routeCheckProxy) Switch(ctx context.Context, upstream string) error {
+	p.before()
+	err := p.sp.Switch(ctx, upstream)
+	p.after()
+	return err
+}
+
+func (p routeCheckProxy) ActiveUpstream(ctx context.Context) (string, error) {
+	return p.sp.ActiveUpstream(ctx)
+}
+
 // A new core from an image that predates the update hold could write through
 // module requests and its background workers before any switch. When it then
 // fails its health check, its database changes stay and the admin is emailed,

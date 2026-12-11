@@ -167,6 +167,26 @@ func (j *UpdateJournal) CandidateHold(name string) (bool, error) {
 	return false, nil
 }
 
+// CandidateSwitchTo returns the upstream that a held new core named name is
+// being switched to, while the switch itself is under way (phase
+// switch_intended). Caddy may start sending it requests before the supervisor
+// journals the release, so the hold answer checks Caddy's live route then.
+func (j *UpdateJournal) CandidateSwitchTo(name string) (string, bool, error) {
+	if name == "" {
+		return "", false, nil
+	}
+	all, err := j.read()
+	if err != nil {
+		return "", false, err
+	}
+	for _, rec := range all {
+		if rec.NextName == name && rec.Status != "completed" && !rec.CandidateReleased && rec.Phase == "switch_intended" && rec.SwitchTo != "" {
+			return rec.SwitchTo, true, nil
+		}
+	}
+	return "", false, nil
+}
+
 func (j *UpdateJournal) Incomplete() ([]updateIntent, error) {
 	all, err := j.read()
 	if err != nil {
