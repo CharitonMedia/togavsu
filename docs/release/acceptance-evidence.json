@@ -91,7 +91,7 @@
       "needs": [
         "docker"
       ],
-      "about": "The supervisor pulls the Matter Clock image by digest and creates, starts, replaces and removes its container on a real Docker engine."
+      "about": "The supervisor pulls the Matter Clock image by digest and creates, starts, replaces and removes its container on a real Docker engine, then backs up and restores the module's rows in a throwaway Postgres 17 and its data volume in one restore."
     },
     "ui-qc": {
       "command": "sh scripts/ci/ui-qc.sh",
