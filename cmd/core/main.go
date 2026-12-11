@@ -195,7 +195,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	app, err := core.Open(ctx, core.Config{DatabaseURL: cfg.DatabaseURL, Key: cfg.EncryptionKey, Domain: cfg.Domain,
 		SupervisorURL: core.SupervisorURL, SupervisorSecret: cfg.SupervisorSecret, RequireSealed: true,
-		UpdateCandidate: strings.TrimSpace(os.Getenv("TOGAVSU_UPDATE_CANDIDATE"))})
+		UpdateCandidate: bootstrap.UpdateCandidate()})
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 1
