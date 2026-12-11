@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1483,8 +1484,11 @@ func TestModuleToolHeadersStatusAndRetries(t *testing.T) {
 	    "requestBody":{"content":{"application/json":{"schema":{"type":"object"}}}}}},
 	  "/api/hints":{"get":{"operationId":"hinted"}},
 	  "/api/drop":{"post":{"operationId":"dropOnce","parameters":[{"name":"Idempotency-Key","in":"header"}],
+	    "requestBody":{"content":{"application/json":{"schema":{"type":"object"}}}}}},
+	  "/api/resend/{id}":{"put":{"operationId":"resendPut","parameters":[{"name":"id","in":"path","required":true},
+	    {"name":"If-Match","in":"header","required":true},{"name":"Idempotency-Key","in":"header"}],
 	    "requestBody":{"content":{"application/json":{"schema":{"type":"object"}}}}}}}}`
-	var drops atomic.Int64
+	var drops, resends atomic.Int64
 	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/openapi.json":
@@ -1496,6 +1500,22 @@ func TestModuleToolHeadersStatusAndRetries(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = io.WriteString(w, `{"code":"broken"}`)
+		case "/api/resend/n1":
+			// The first try reaches the module, which reads it whole and hangs up
+			// before it answers, as if the write was done and its answer lost. The
+			// transport's second try on a new connection gets a 412, as a write whose
+			// first try changed the ETag would.
+			_, _ = io.Copy(io.Discard, r.Body)
+			if resends.Add(1) == 1 {
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err == nil {
+					conn.Close()
+				}
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusPreconditionFailed)
+			_, _ = io.WriteString(w, `{"code":"precondition_failed"}`)
 		case "/api/drop":
 			// The module reads the whole request, goes away, and hangs up before it
 			// answers, so the transport's second try finds nothing to connect to.
@@ -1543,9 +1563,25 @@ func TestModuleToolHeadersStatusAndRetries(t *testing.T) {
 	}
 
 	// The call before this one leaves a connection to the module open, so the
+	// transport sends this write on it and, since it carries an Idempotency-Key, sends
+	// it again on a new connection when the module hangs up. The module refuses the
+	// second try, which says nothing of what the first did.
+	isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__resendPut", map[string]any{
+		"path": map[string]any{"id": "n1"}, "body": map[string]any{}, "headers": map[string]any{"If-Match": `"v1"`}, "idempotency_key": "resend-1"}))
+	if resends.Load() != 2 {
+		t.Fatalf("the module got the call %d times, want a first try and a resend", resends.Load())
+	}
+	if !isErr || out["code"] != "module_answer_cut_off" || out["outcome"] != "unknown" || out["status"] != float64(http.StatusBadGateway) {
+		t.Fatalf("a resent write the module refused with 412: %v %v", isErr, out)
+	}
+	if msg, _ := out["message"].(string); !strings.Contains(msg, "same key") {
+		t.Fatalf("a resent write with a key: message %q", msg)
+	}
+
+	// The call before this one leaves a connection to the module open, so the
 	// transport sends this one on it and, since it carries an Idempotency-Key, tries
 	// again on a new connection when the module hangs up.
-	isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__dropOnce", map[string]any{"body": map[string]any{}, "idempotency_key": "drop-1"}))
+	isErr, out = moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__dropOnce", map[string]any{"body": map[string]any{}, "idempotency_key": "drop-1"}))
 	if drops.Load() != 1 {
 		t.Fatalf("the module got the call %d times", drops.Load())
 	}
@@ -1690,5 +1726,119 @@ func TestModuleToolCacheDropsStaleModules(t *testing.T) {
 	x.app.moduleTools(ctx)
 	if e, ok := cached(); ok {
 		t.Fatalf("the module's tools from before its update stayed cached: version %s deploy %d", e.version, e.deploys)
+	}
+}
+
+// A form body's per-field encoding is part of a tool's revision, with OpenAPI's
+// defaults filled in: leaving it out and writing the default agree. An operation
+// whose form encoding a call couldn't send the way the module reads it isn't listed.
+func TestModuleToolRevisionFollowsFormEncoding(t *testing.T) {
+	parse := func(encoding string) []moduleTool {
+		t.Helper()
+		doc := `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{"/notes":{"post":{"operationId":"tagNotes",
+		  "requestBody":{"content":{"application/x-www-form-urlencoded":{` + encoding + `"schema":{"type":"object",
+		    "properties":{"tags":{"type":"array","items":{"type":"string"}},"note":{"type":"string"}}}}}}}}}}`
+		tools, ok := parseModuleTools("m", "M", []byte(doc))
+		if !ok {
+			t.Fatalf("document with encoding %s wasn't read", encoding)
+		}
+		return tools
+	}
+	revision := func(encoding string) string {
+		t.Helper()
+		tools := parse(encoding)
+		if len(tools) != len("x") || tools[0].Revision == "" {
+			t.Fatalf("encoding %s: tools %+v", encoding, tools)
+		}
+		return tools[0].Revision
+	}
+	plain := revision("")
+	if revision(`"encoding":{"tags":{"style":"form","explode":true}},`) != plain {
+		t.Fatal("writing out the default form encoding changed the revision")
+	}
+	if revision(`"encoding":{"tags":{"allowReserved":false,"headers":{}}},`) != plain {
+		t.Fatal("writing out allowReserved false and no headers changed the revision")
+	}
+	joined := revision(`"encoding":{"tags":{"explode":false}},`)
+	if joined == plain {
+		t.Fatal("turning a form field's explode off kept the revision")
+	}
+	if revision(`"encoding":{"tags":{"style":"form","explode":false}},`) != joined {
+		t.Fatal("style form written out counted apart from leaving it out")
+	}
+	if got := parse(`"encoding":{"tags":{"explode":false}},`)[0].FormJoined; !slices.Equal(got, []string{"tags"}) {
+		t.Fatalf("joined form fields: %v", got)
+	}
+	for _, encoding := range []string{
+		`"encoding":{"tags":{"style":"deepObject"}},`,
+		`"encoding":{"tags":{"style":"spaceDelimited","explode":false}},`,
+		`"encoding":{"note":{"contentType":"text/plain"}},`,
+		`"encoding":{"note":{"headers":{"X-Rate":{"schema":{"type":"string"}}}}},`,
+		`"encoding":{"tags":{"allowReserved":true}},`,
+	} {
+		if tools := parse(encoding); len(tools) != len("") {
+			t.Fatalf("a form operation with encoding %s was listed: %+v", encoding, tools)
+		}
+	}
+}
+
+// A form field the module's document reads as one value (style form, explode false)
+// goes as one comma-joined value; other array fields go as one name=value per item.
+// An item that holds a comma is refused before the module hears anything.
+func TestModuleToolSendsFormFieldEncoding(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	const spec = `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{
+	  "/api/tags":{"post":{"operationId":"tagNotes",
+	    "requestBody":{"content":{"application/x-www-form-urlencoded":{
+	      "encoding":{"tags":{"style":"form","explode":false},"ids":{"explode":true}},
+	      "schema":{"type":"object","properties":{"tags":{"type":"array","items":{"type":"string"}},
+	        "ids":{"type":"array","items":{"type":"string"}},"note":{"type":"string"}}}}}}}}}}`
+	var (
+		mu     sync.Mutex
+		bodies []string
+	)
+	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/openapi.json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, spec)
+		default:
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			bodies = append(bodies, string(b))
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}
+	}))
+	x.installSample()
+
+	call := func(body map[string]any) resp {
+		return modCall(x.app, x.staff, "matter-clock__tagNotes", map[string]any{"body": body})
+	}
+	if isErr, out := moduleToolOut(t, call(map[string]any{"tags": []any{"red", "blue"}, "ids": []any{"n1", "n2"}, "note": "a,b"})); isErr || out["ok"] != true {
+		t.Fatalf("tagNotes: %v %v", isErr, out)
+	}
+	mu.Lock()
+	got := append([]string(nil), bodies...)
+	mu.Unlock()
+	if len(got) != len("x") {
+		t.Fatalf("the module got %d calls", len(got))
+	}
+	form, err := url.ParseQuery(got[0])
+	if err != nil {
+		t.Fatalf("form body %q: %v", got[0], err)
+	}
+	if !slices.Equal(form["tags"], []string{"red,blue"}) || !slices.Equal(form["ids"], []string{"n1", "n2"}) || !slices.Equal(form["note"], []string{"a,b"}) {
+		t.Fatalf("form body %q", got[0])
+	}
+	if r := call(map[string]any{"tags": []any{"red,blue", "green"}}); !strings.Contains(r.body, "body field tags can't hold") {
+		t.Fatalf("a joined item holding a comma: %s", r.body)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != len("x") {
+		t.Fatalf("a refused call reached the module: %v", bodies)
 	}
 }

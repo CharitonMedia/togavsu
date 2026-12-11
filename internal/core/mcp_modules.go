@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -48,6 +49,10 @@ type moduleTool struct {
 	// value that is one string, number or boolean.
 	PathParams []toolParam
 	Body       string // "json", "form" or "" for none
+	// FormJoined are the form body's fields that the module's document reads as one
+	// comma-joined value (encoding style form, explode false), sorted. Every other
+	// field takes OpenAPI's default: each array item as its own name=value.
+	FormJoined []string
 	// BodyRequired is true when the module's document marks the request body required.
 	BodyRequired bool
 	// Query lists the query parameters the module documents, with their schemas.
@@ -449,8 +454,67 @@ type openapiBodySpec struct {
 	Required bool   `json:"required"`
 	Content  map[string]struct {
 		Schema map[string]any `json:"schema"`
+		// Encoding says how each field of a form body is sent.
+		Encoding map[string]openapiEncoding `json:"encoding"`
 	} `json:"content"`
 }
+
+// openapiEncoding is how one field of a form body is sent, as in OpenAPI.
+type openapiEncoding struct {
+	ContentType   string                     `json:"contentType"`
+	Headers       map[string]json.RawMessage `json:"headers"`
+	Style         string                     `json:"style"`
+	Explode       *bool                      `json:"explode"`
+	AllowReserved bool                       `json:"allowReserved"`
+}
+
+// formJoined reads a form body's per-field encoding: the fields sent as one
+// comma-joined value, sorted. ok is false when a field's encoding is one a call can't
+// send as the module reads it: a style other than form, or a contentType, headers or
+// allowReserved.
+func formJoined(encoding map[string]openapiEncoding) (joined []string, ok bool) {
+	for name, e := range encoding {
+		if (e.Style != "" && e.Style != "form") || e.ContentType != "" || len(e.Headers) > len("") || e.AllowReserved {
+			return nil, false
+		}
+		if e.Explode != nil && !*e.Explode {
+			joined = append(joined, name)
+		}
+	}
+	sort.Strings(joined)
+	return joined, true
+}
+
+// joinFormField is a form field the module reads as one value (style form, explode
+// false): an array's items, or an object's fields and values in turn, joined by
+// commas. An item that holds a comma is refused, because the module couldn't tell it
+// from two items.
+func joinFormField(name string, v any) (string, error) {
+	var parts []string
+	switch x := v.(type) {
+	case []any:
+		for _, item := range x {
+			parts = append(parts, argString(item))
+		}
+	case map[string]any:
+		keys := slices.Sorted(maps.Keys(x))
+		for _, k := range keys {
+			parts = append(parts, k, argString(x[k]))
+		}
+	default:
+		return argString(v), nil
+	}
+	for _, part := range parts {
+		if strings.Contains(part, formSep) {
+			return "", errors.New("body field " + name + " can't hold " + strconv.Quote(formSep) + " in a value, because the module reads it as the separator between values")
+		}
+	}
+	return strings.Join(parts, formSep), nil
+}
+
+// formSep is what a form field read as one value (style form, explode false) puts
+// between its items.
+const formSep = ","
 
 // openapiResponse is one response of an operation. Only its media types are read,
 // so a call asks for what the module says it sends.
@@ -529,9 +593,9 @@ func unescapePointer(segment string) string {
 }
 
 // contractRevision is the SHA-256 of what a call to t depends on: its method, its
-// route, how it takes a body, how each path and query value is sent, whether it needs
-// an idempotency key, and its inputSchema, which holds the path and query values'
-// schemas. A new summary alone keeps it. A path or query parameter's style and
+// route, how it takes a body, how each path and query value and form field is sent,
+// whether it needs an idempotency key, and its inputSchema, which holds the path and
+// query values' schemas. A new summary alone keeps it. A path or query parameter's style and
 // explode count with OpenAPI's defaults filled in, so leaving one out and writing
 // its default agree. A query parameter declared with content counts as its media
 // type instead, so moving a parameter between the two changes the revision.
@@ -558,13 +622,21 @@ func (t moduleTool) contractRevision() string {
 		style, explode := p.serialization()
 		query[p.Name] = style + " explode=" + strconv.FormatBool(explode)
 	}
+	// A form field counts only when the module reads it as one joined value, so a
+	// document that writes the default encoding agrees with one that leaves it out,
+	// and a tool with no such field keeps the revision it had before fields counted.
+	form := make(map[string]string, len(t.FormJoined))
+	for _, name := range t.FormJoined {
+		form[name] = "form explode=" + strconv.FormatBool(false)
+	}
 	b, _ := json.Marshal(struct {
 		Method, Path, Body string
 		PathStyles         map[string]string
 		Query              map[string]string
+		Form               map[string]string `json:",omitempty"`
 		Idempotency        string
 		Input              any
-	}{t.Method, t.Path, t.Body, pathStyles, query, idempotency, t.listEntry()["inputSchema"]})
+	}{t.Method, t.Path, t.Body, pathStyles, query, form, idempotency, t.listEntry()["inputSchema"]})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -715,7 +787,11 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				if c, has := reqBody.Content["application/json"]; has {
 					t.Body, t.BodySchema = "json", doc.Components.toolSchema(c.Schema, defs, cache)
 				} else if c, has := reqBody.Content["application/x-www-form-urlencoded"]; has {
-					t.Body, t.BodySchema = "form", doc.Components.toolSchema(c.Schema, defs, cache)
+					joined, sendable := formJoined(c.Encoding)
+					if !sendable {
+						continue // a field the module reads some way a call can't send
+					}
+					t.Body, t.BodySchema, t.FormJoined = "form", doc.Components.toolSchema(c.Schema, defs, cache), joined
 				} else {
 					continue // a file upload form; the module's JSON routes cover the rest
 				}
@@ -1166,6 +1242,15 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 			}
 			form := url.Values{}
 			for k, v := range fields {
+				if slices.Contains(t.FormJoined, k) {
+					joined, err := joinFormField(k, v)
+					if err != nil {
+						rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: err.Error()})
+						return
+					}
+					form.Set(k, joined)
+					continue
+				}
 				if list, ok := v.([]any); ok {
 					for _, item := range list {
 						form.Add(k, argString(item))
@@ -1246,9 +1331,16 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	// request: the transport sends a request with an Idempotency-Key again on a new
 	// connection when a reused one drops before the answer, and if that redial is
 	// refused the last error is a dial error though the module may have the first try.
-	var wrote, sent atomic.Bool
+	// resent is set when a try starts writing after an earlier one was written whole:
+	// the answer then is to the later try, and says nothing of what the first did.
+	var wrote, sent, resent atomic.Bool
 	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{
-		WroteHeaders: func() { wrote.Store(true) },
+		WroteHeaders: func() {
+			if sent.Load() {
+				resent.Store(true)
+			}
+			wrote.Store(true)
+		},
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
 				sent.Store(true)
@@ -1327,6 +1419,19 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 			}
 		}
 		rpcReply(w, req.ID, toolResult(http.StatusRequestEntityTooLarge, "application/json", []byte(msg)), nil)
+		return
+	}
+	// The transport sent a write again on a new connection after the first try was
+	// written whole, and the module refused the later try. The refusal may come from
+	// what the first try did, such as a 412 once the first write changed the ETag, so
+	// it can't tell whether the work was done.
+	refused := rec.Code < http.StatusOK || rec.Code >= http.StatusMultipleChoices
+	if resent.Load() && t.Method != http.MethodGet && refused {
+		msg := `{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The connection to the module dropped after it got this call, and the module refused the call when it was sent again, so this call may or may not have done its work. Check before you call it again."}`
+		if idemKey != "" {
+			msg = `{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The connection to the module dropped after it got this call, and the module refused the call when it was sent again, so this call may or may not have done its work. This operation takes an idempotency key, so calling again with the same key should not do the work twice."}`
+		}
+		rpcReply(w, req.ID, toolResult(http.StatusBadGateway, "application/json", []byte(msg)), nil)
 		return
 	}
 	rpcReply(w, req.ID, moduleResult(t.Method, rec.Code, rec.Header(), rec.Body.Bytes()), nil)
