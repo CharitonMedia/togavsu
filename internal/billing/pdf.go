@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pdffont"
@@ -108,7 +109,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	// The firm block keeps left of the invoice block: a long name or contact line wraps
 	// within that column instead of running under the invoice details.
 	firmWidth := L.HeaderX - L.Gap - L.Margin
-	for i, line := range wrapText(firm, fontBold, L.FirmSize, firmWidth) {
+	for i, line := range fitLines(firm, fontBold, L.FirmSize, firmWidth) {
 		if i > 0 {
 			y -= L.FirmSize + 2
 		}
@@ -128,7 +129,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		}
 	}
 	for _, line := range contact {
-		for _, part := range wrapText(line, fontRegular, L.SmallSize+0.5, firmWidth) {
+		for _, part := range fitLines(line, fontRegular, L.SmallSize+0.5, firmWidth) {
 			page.text(L.Margin, y, fontRegular, L.SmallSize+0.5, mutedColor, part)
 			y -= L.SmallLine
 		}
@@ -196,7 +197,12 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	newPage := func() {
 		page = doc.page()
 		y = L.Top - L.SmallSize
-		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, firm+" · Invoice "+inv.Number+" (continued)")
+		for i, part := range fitLines(firm+" · Invoice "+inv.Number+" (continued)", fontRegular, L.SmallSize, L.Right-L.Margin) {
+			if i > 0 {
+				y -= L.SmallLine
+			}
+			page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, part)
+		}
 		y -= L.Section
 	}
 	heading := func(title string) {
@@ -352,14 +358,14 @@ func wrapText(s string, f pdfFont, size, width float64) []string {
 	for _, para := range strings.Split(s, "\n") {
 		line := ""
 		for _, w := range strings.Fields(para) {
-			for textWidth(w, f, size) > width {
-				cut := fitPrefix(w, f, size, width)
+			if textWidth(w, f, size) > width {
 				if line != "" {
 					out = append(out, line)
 					line = ""
 				}
-				out = append(out, w[:cut])
-				w = w[cut:]
+				pieces := breakWord(w, f, size, width)
+				out = append(out, pieces[:len(pieces)-1]...)
+				w = pieces[len(pieces)-1]
 			}
 			if line != "" && textWidth(line+" "+w, f, size) > width {
 				out = append(out, line)
@@ -407,23 +413,47 @@ var loadFonts = sync.OnceValue(func() pdfFonts {
 	return f
 })
 
-// fitPrefix is the byte length of the longest prefix of w, at least one character, that fits
-// in width. It measures each character once.
-func fitPrefix(w string, f pdfFont, size, width float64) int {
-	var cut int
-	var used float64
-	first := true
-	for i, r := range w {
-		used += textWidth(string(r), f, size)
-		// A combining accent stays with the letter before it, so a break never strands one
-		// at the start of a line.
-		if used > width && !first && !unicode.Is(unicode.Mn, r) {
-			return cut
+// breakWord cuts a word wider than width into pieces that each fit, at least one character
+// to a piece. It measures each character once, as printed: a letter and the accents that
+// follow it are one character, never split, and measure as the glyph they compose into.
+func breakWord(w string, f pdfFont, size, width float64) []string {
+	var out []string
+	start, used := 0, 0.0
+	for i := 0; i < len(w); {
+		j := clusterEnd(w, i)
+		cw := textWidth(w[i:j], f, size)
+		if used+cw > width && i > start {
+			out = append(out, w[start:i])
+			start, used = i, 0
 		}
-		first = false
-		cut = i + len(string(r))
+		used += cw
+		i = j
 	}
-	return cut
+	return append(out, w[start:])
+}
+
+// clusterEnd is the byte offset just past the character that starts at i in w: its first
+// rune and every combining accent after it.
+func clusterEnd(w string, i int) int {
+	_, n := utf8.DecodeRuneInString(w[i:])
+	i += n
+	for i < len(w) {
+		r, n := utf8.DecodeRuneInString(w[i:])
+		if !unicode.Is(unicode.Mn, r) {
+			break
+		}
+		i += n
+	}
+	return i
+}
+
+// fitLines is s on one line, exactly as written, when it fits in width, and wrapped
+// otherwise. Header lines go through it so a name that fits prints unchanged.
+func fitLines(s string, f pdfFont, size, width float64) []string {
+	if !strings.Contains(s, "\n") && textWidth(s, f, size) <= width {
+		return []string{s}
+	}
+	return wrapText(s, f, size, width)
 }
 
 // textWidth is the printed width of s in points.

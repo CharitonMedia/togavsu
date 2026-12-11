@@ -113,7 +113,17 @@ type Run struct {
 // client name in one of those scripts.
 func Split(s string, bold bool) []Run {
 	var runs []Run
+	// The standard-font run being built is kept in a builder and added once it ends, so
+	// splitting stays linear in the length of s.
+	var text strings.Builder
+	flush := func() {
+		if text.Len() > 0 {
+			runs = append(runs, Run{Text: text.String()})
+			text.Reset()
+		}
+	}
 	glyph := func(f *Font, g uint16, fake bool, r rune, src string) {
+		flush()
 		if n := len(runs); n > 0 && runs[n-1].Font == f && runs[n-1].FakeBold == fake {
 			runs[n-1].Glyphs = append(runs[n-1].Glyphs, g)
 			runs[n-1].Runes = append(runs[n-1].Runes, r)
@@ -124,20 +134,12 @@ func Split(s string, bold bool) []Run {
 	}
 	add := func(r rune) {
 		if Standard(r) {
-			if n := len(runs); n > 0 && runs[n-1].Font == nil {
-				runs[n-1].Text += string(r)
-				return
-			}
-			runs = append(runs, Run{Text: string(r)})
+			text.WriteRune(r)
 			return
 		}
 		f, g, fake, ok := Lookup(r, bold)
 		if !ok {
-			if n := len(runs); n > 0 && runs[n-1].Font == nil {
-				runs[n-1].Text += "?"
-				return
-			}
-			runs = append(runs, Run{Text: "?"})
+			text.WriteByte('?')
 			return
 		}
 		glyph(f, g, fake, r, string(r))
@@ -161,6 +163,7 @@ func Split(s string, bold bool) []Run {
 		add(rs[i])
 		i++
 	}
+	flush()
 	return runs
 }
 

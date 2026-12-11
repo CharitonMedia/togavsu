@@ -66,7 +66,7 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 		y = L.Top - h - L.Gap - L.FirmSize
 	}
 	if firm != "" {
-		for i, part := range wrapText(firm, fontBold, L.FirmSize, width) {
+		for i, part := range fitLines(firm, fontBold, L.FirmSize, width) {
 			if i > 0 {
 				y -= L.FirmSize + 2
 			}
@@ -82,7 +82,12 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 	newPage := func() {
 		page = doc.page()
 		y = L.Top - L.SmallSize
-		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, strings.TrimSpace(firm+" · "+r.Title+" (continued)"))
+		for i, part := range fitLines(strings.TrimSpace(firm+" · "+r.Title+" (continued)"), fontRegular, L.SmallSize, width) {
+			if i > 0 {
+				y -= L.SmallLine
+			}
+			page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, part)
+		}
 		y -= L.Section
 	}
 	room := func(need float64) {

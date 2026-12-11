@@ -199,3 +199,18 @@ func TestComposedAccents(t *testing.T) {
 		t.Fatalf("ToUnicode:\n%s", tu)
 	}
 }
+
+// Splitting a long Latin-1 string builds each run once, so its allocations do not grow with
+// the length of the text.
+func TestSplitLatin1Linear(t *testing.T) {
+	s := strings.Repeat("Conference with client. ", 2000)
+	allocs := testing.AllocsPerRun(5, func() {
+		runs := Split(s, false)
+		if len(runs) != 1 || runs[0].Text != s {
+			t.Fatalf("got %d runs", len(runs))
+		}
+	})
+	if allocs > 40 {
+		t.Fatalf("Split made %.0f allocations for one %d-byte run", allocs, len(s))
+	}
+}
