@@ -1,0 +1,11 @@
+# Temporary test for PR 206: the Render-1 runner guard must refuse this job
+# before any step runs, even a step marked always(). Removed in the next commit.
+name: Runner guard test
+on: pull_request
+permissions: {}
+jobs:
+  guard-test:
+    runs-on: [self-hosted, linux, codex-render-1]
+    steps:
+      - if: always()
+        run: echo "STEP_RAN_AFTER_GUARD_REFUSAL"

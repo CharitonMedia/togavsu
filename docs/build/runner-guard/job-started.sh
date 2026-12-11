@@ -12,7 +12,21 @@
 # review workflow itself. Keep that file empty otherwise.
 set -euo pipefail
 
-deny() { echo "Render-1 runner guard refused this job: $1"; exit 1; }
+deny() {
+  echo "Render-1 runner guard refused this job: $1"
+  # A failed hook alone still lets steps marked always() run, so end this job's
+  # Runner.Worker process before any step can start. The runner service keeps
+  # running and takes the next job as usual.
+  local pid=$$ comm
+  while pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ') && [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+    comm=$(ps -o comm= -p "$pid" 2>/dev/null || true)
+    if [ "$comm" = Runner.Worker ]; then
+      kill -KILL "$pid" 2>/dev/null || true
+      break
+    fi
+  done
+  exit 1
+}
 
 repo=CharitonMedia/togavsu
 [ "${GITHUB_REPOSITORY:-}" = "$repo" ] || deny "repository ${GITHUB_REPOSITORY:-unset}"

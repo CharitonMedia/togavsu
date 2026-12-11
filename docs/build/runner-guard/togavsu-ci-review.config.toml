@@ -1,8 +1,10 @@
 # Togavsu CI review profile for the togavsu-review runner account on Render-1
 # (codex exec -p togavsu-ci-review). Commands the reviewer runs may read the
 # review workspace and basic system files only; the Codex sign-in is not
-# readable. Writes are blocked. This account has no MCP servers.
+# readable. Writes are blocked, web search is off, and this account has no
+# MCP servers.
 default_permissions = "togavsu-ci-review"
+web_search = "disabled"
 
 [permissions.togavsu-ci-review.filesystem]
 ":minimal" = "read"

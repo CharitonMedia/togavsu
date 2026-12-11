@@ -73,7 +73,7 @@ jobs:
           # The Codex permission profile that keeps the reviewer's commands inside the
           # workspace must be the reviewed copy in docs/build/runner-guard, and no MCP
           # server may be switched on. Either check failing stops the job.
-          echo "70220835c078dda94b97ed1a3d0c4e07d12f639743debcd8fba18c79e0ce101e  $HOME/.codex/togavsu-ci-review.config.toml" \
+          echo "20b8c004081290c67d176326ae0bb8381379e580dae779cc127f7de779e7c8e5  $HOME/.codex/togavsu-ci-review.config.toml" \
             | sha256sum --check --quiet --status || { echo "Codex review profile is missing or changed"; exit 1; }
           "$codex_bin" -p togavsu-ci-review mcp list --json 2>/dev/null \
             | python3 -c 'import json,sys; sys.exit(any(s.get("enabled", True) for s in json.load(sys.stdin)))' \
@@ -86,8 +86,8 @@ jobs:
           # /mnt, /media, /srv, /run and /tmp. The workspace is read-only and only the
           # output folder is writable. Inside it, Codex's togavsu-ci-review permission
           # profile lets each shell command it runs read only the workspace and basic
-          # system files, never the Codex sign-in, and blocks writes and network. Rules,
-          # MCP servers, apps, plugins and hooks stay out of the review.
+          # system files, never the Codex sign-in, and blocks writes, network and web
+          # search. Rules, MCP servers, apps, plugins and hooks stay out of the review.
           "$bwrap_bin" \
             --ro-bind / / \
             --tmpfs "$HOME" --bind "$HOME/.codex" "$HOME/.codex" \
