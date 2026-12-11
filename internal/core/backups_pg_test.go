@@ -33,6 +33,7 @@ type fakeSupervisor struct {
 	uploadBody   string
 	uploadName   string
 	restoredFrom string
+	archive      []byte // the held backup's archive; nil serves "ARCHIVE"
 }
 
 func (f *fakeSupervisor) handler(t *testing.T) http.Handler {
@@ -66,7 +67,13 @@ func (f *fakeSupervisor) handler(t *testing.T) http.Handler {
 		writeJSON(w, http.StatusOK, meta)
 	})
 	mux.HandleFunc("GET /v1/backups/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, "ARCHIVE")
+		f.mu.Lock()
+		archive := f.archive
+		f.mu.Unlock()
+		if archive == nil {
+			archive = []byte("ARCHIVE")
+		}
+		_, _ = w.Write(archive)
 	})
 	mux.HandleFunc("DELETE /v1/backups/{id}", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("POST /v1/backup-destinations", func(w http.ResponseWriter, r *http.Request) {

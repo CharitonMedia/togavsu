@@ -247,7 +247,11 @@ func TestBackupsAndUpdatesTabs(t *testing.T) {
 	}
 	sup.mu.Unlock()
 	// A warning delay sets the restore instead of starting it: the supervisor isn't
-	// asked yet, and staff see the reason. Calling it off clears the way.
+	// asked yet, and staff see the reason. Calling it off clears the way. The held
+	// backup's archive passes the restore checks first.
+	sup.mu.Lock()
+	sup.archive = testArchive(t, held, "synthetic-backup-passphrase", testDumpSum)
+	sup.mu.Unlock()
 	n, e = formOutcome(t, admin.do("POST", "/admin/backups/restore", url.Values{"csrf": {admin.csrf}, "backup_id": {held},
 		"passphrase": {"synthetic-backup-passphrase"}, "confirm": {"yes"}, "delay": {"5"}, "reason": {"Rolling back a bad import"}}))
 	if e != "" || !strings.Contains(n, "Restore scheduled") {

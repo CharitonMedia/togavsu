@@ -119,7 +119,7 @@ func (b *backups) sweepFormUploads() {
 
 // removeUpload removes an uploaded archive and the files beside it.
 func (b *backups) removeUpload(token string) {
-	for _, ext := range []string{".tgbk", ".id", formUploadMark} {
+	for _, ext := range []string{".tgbk", ".id", formUploadMark, formUploadMark + ".tmp"} {
 		_ = os.Remove(filepath.Join(b.uploads, token+ext))
 	}
 }
@@ -1130,6 +1130,33 @@ func (b *backups) checkUpload(ctx context.Context, token, id string) error {
 	}
 }
 
+// checkStored reads a stored backup's archive from the supervisor and holds it to
+// the same restore checks as checkUpload, so a missing or damaged archive is refused
+// before a countdown is set. Nothing is written.
+func (b *backups) checkStored(ctx context.Context, id string) error {
+	pass, err := b.app.Settings.Get(ctx, "backups.passphrase")
+	if err != nil {
+		return err
+	}
+	res, err := b.send(ctx, http.MethodGet, "/v1/backups/"+id+"/archive", "", nil)
+	if err != nil {
+		var se *supError
+		if errors.As(err, &se) && se.Status == http.StatusNotFound {
+			return domain.Invalid("backup_id", "this backup's file is missing; choose another backup")
+		}
+		return err
+	}
+	defer res.Body.Close()
+	_, err = supervisor.CheckArchive(ctxReader{ctx, res.Body}, id, pass)
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	if err != nil {
+		return domain.Invalid("backup_id", "this backup is damaged or won't open with this installation's passphrase; choose another backup")
+	}
+	return nil
+}
+
 // uploadIdentity is the backup an upload restores as: the backup the supervisor
 // holds byte for byte as the upload (held true), else the name the upload was given.
 // With neither, the error names what the admin must do. Scheduling and starting both
@@ -1212,6 +1239,9 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string)
 	if err := b.sched.vacant(); err != nil {
 		return 0, nil, err
 	}
+	// Archives left by a core that stopped during its countdown go once their
+	// restore can no longer start, not only when this core starts.
+	b.sweepFormUploads()
 	req, err := b.restoreRequest(r)
 	if err != nil {
 		return 0, nil, err
@@ -1225,16 +1255,23 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string)
 	pend := &pendingRestore{src: req.src, formOwned: owned && req.src.upload != "", by: p, createdAt: now,
 		startsAt: now.Add(time.Duration(req.warning) * time.Minute), warning: req.warning, reason: req.reason, reqID: reqID}
 	if req.warning > 0 {
-		// A stored backup must be there now, so users are never warned about a restore
-		// that can't run. The supervisor checks it again when the countdown ends.
+		// The archive the restore will use must pass the supervisor's restore checks
+		// now, so users are never warned about a restore that can't run. The
+		// supervisor checks it again when the countdown ends.
 		if req.src.backup != "" {
 			if err := b.heldBackup(r.Context(), req.src.backup); err != nil {
 				return 0, nil, err
 			}
+			if err := b.checkStored(r.Context(), req.src.backup); err != nil {
+				return 0, nil, err
+			}
 		}
-		// An upload must open with this installation's passphrase from end to end, so
-		// a damaged or wrong file is refused before anyone is warned.
-		if req.src.upload != "" && !req.held {
+		if req.src.upload != "" && req.held {
+			// The upload has a stored backup's bytes: that backup's check is its check.
+			if err := b.checkStored(r.Context(), req.src.madeOf); err != nil {
+				return 0, nil, err
+			}
+		} else if req.src.upload != "" {
 			if err := b.checkUpload(r.Context(), req.src.upload, req.src.madeOf); err != nil {
 				return 0, nil, err
 			}
@@ -1250,7 +1287,14 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string)
 		}
 		if pend.formOwned {
 			due := b.formUploadDeadline(req.warning).UTC().Format(time.RFC3339Nano)
-			if err := os.WriteFile(filepath.Join(b.uploads, req.src.upload+formUploadMark), []byte(due), 0o600); err != nil {
+			// Written whole and renamed into place, so a sweep running beside this never
+			// reads a mark that has no time yet and takes the archive.
+			mark := filepath.Join(b.uploads, req.src.upload+formUploadMark)
+			if err := os.WriteFile(mark+".tmp", []byte(due), 0o600); err != nil {
+				b.sched.release(pend)
+				return 0, nil, err
+			}
+			if err := os.Rename(mark+".tmp", mark); err != nil {
 				b.sched.release(pend)
 				return 0, nil, err
 			}

@@ -41,6 +41,7 @@ type countdownSupervisor struct {
 	noList   bool          // GET /v1/restores (the whole list) answers 500
 	stall    chan struct{} // GET /v1/restores waits on it before answering
 	reqIDs   []string
+	archive  []byte // GET /v1/backups/{heldBackup}/archive; nil answers 404
 }
 
 func (f *countdownSupervisor) handler() http.Handler {
@@ -57,6 +58,17 @@ func (f *countdownSupervisor) handler() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"id": heldBackup, "sha256": heldSum, "bytes": 4})
+	})
+	mux.HandleFunc("GET /v1/backups/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		archive := f.archive
+		f.mu.Unlock()
+		if r.PathValue("id") != heldBackup || archive == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found", "message": "no backup"})
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(archive)
 	})
 	mux.HandleFunc("POST /v1/restores", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
@@ -165,6 +177,7 @@ type countdownFixture struct {
 func newCountdownFixture(t *testing.T) *countdownFixture {
 	t.Helper()
 	f := &countdownFixture{sup: &countdownSupervisor{}, clk: newTestClock(), passOK: "synthetic-backup-passphrase"}
+	f.sup.archive = testArchive(t, heldBackup, f.passOK, testDumpSum)
 	supSrv := httptest.NewServer(f.sup.handler())
 	t.Cleanup(supSrv.Close)
 	dsn := testDSN(t)
@@ -809,7 +822,8 @@ func TestFormUploadRemovedWhenRestoreWontStart(t *testing.T) {
 		t.Fatal("a starting core removed the archive of a restore another core still holds")
 	}
 	f.clk.advance(5*time.Minute + restoreStartTimeout() + 2*time.Minute)
-	b.sweepFormUploads()
+	// The next restore request sweeps too, with no restart.
+	f.admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": "not-a-token", "passphrase": f.passOK})
 	if there(liveTok) {
 		t.Fatal("an archive whose restore can no longer start stayed")
 	}
@@ -1480,29 +1494,8 @@ func TestRestoreCountdownChecksAnUploadFirst(t *testing.T) {
 		}
 		return out["upload_token"].(string)
 	}
-	dump := []byte("-- dump")
-	dumpSum := fmt.Sprintf("%x", sha256.Sum256(dump))
-	archive := func(id, pass, sum string) []byte {
-		t.Helper()
-		var plain, out bytes.Buffer
-		tw := tar.NewWriter(&plain)
-		man, _ := json.Marshal(supervisor.Manifest{Format: "togavsu-backup-v1", ID: id, DumpSHA256: sum})
-		for name, body := range map[string][]byte{"manifest.json": man, "db/dump.sql": dump} {
-			if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := tw.Write(body); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := tw.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := supervisor.Encrypt(&out, &plain, pass); err != nil {
-			t.Fatal(err)
-		}
-		return out.Bytes()
-	}
+	archive := func(id, pass, sum string) []byte { return testArchive(t, id, pass, sum) }
+	dumpSum := testDumpSum
 	good := archive("20261001T080000Z-0123456789abcdef", f.passOK, dumpSum)
 	damaged := append([]byte(nil), good...)
 	damaged[len(damaged)-10] ^= 0xff
@@ -1597,4 +1590,65 @@ func TestRestoreWithdrawnAndRefusedEarly(t *testing.T) {
 	if n := f.notice(t, f.staff); n["state"] != "none" {
 		t.Fatalf("notice after a withdrawal = %v", n)
 	}
+}
+
+// testDump is the database dump inside testArchive's archives.
+var testDump = []byte("-- dump")
+
+var testDumpSum = fmt.Sprintf("%x", sha256.Sum256(testDump))
+
+// testArchive is an encrypted backup archive of id under pass whose manifest gives
+// the dump checksum sum.
+func testArchive(t *testing.T, id, pass, sum string) []byte {
+	t.Helper()
+	var plain, out bytes.Buffer
+	tw := tar.NewWriter(&plain)
+	man, _ := json.Marshal(supervisor.Manifest{Format: "togavsu-backup-v1", ID: id, DumpSHA256: sum})
+	for _, e := range []struct {
+		name string
+		body []byte
+	}{{"manifest.json", man}, {"db/dump.sql", testDump}} {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o600, Size: int64(len(e.body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(e.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.Encrypt(&out, &plain, pass); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// A stored backup whose archive is missing or won't pass the restore checks is
+// refused before anyone is warned.
+func TestRestoreCountdownChecksAStoredBackupFirst(t *testing.T) {
+	f := newCountdownFixture(t)
+	set := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 5}
+	damaged := testArchive(t, heldBackup, f.passOK, testDumpSum)
+	damaged[len(damaged)-10] ^= 0xff
+	for name, archive := range map[string][]byte{
+		"missing":                nil,
+		"damaged":                damaged,
+		"dump checksum off":      testArchive(t, heldBackup, f.passOK, strings.Repeat("0", 64)),
+		"another installation's": testArchive(t, heldBackup, "another installation's passphrase", testDumpSum),
+	} {
+		f.sup.mu.Lock()
+		f.sup.archive = archive
+		f.sup.mu.Unlock()
+		if r := f.admin.do("POST", "/api/v1/restores", set); r.code != http.StatusBadRequest || r.json["field"] != "backup_id" {
+			t.Fatalf("%s archive: %d %s", name, r.code, r.body)
+		}
+	}
+	if f.count() != 0 {
+		t.Fatal("a backup that can't be restored was scheduled")
+	}
+	f.sup.mu.Lock()
+	f.sup.archive = testArchive(t, heldBackup, f.passOK, testDumpSum)
+	f.sup.mu.Unlock()
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", set)
 }
