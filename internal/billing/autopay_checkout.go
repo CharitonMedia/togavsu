@@ -51,14 +51,25 @@ func checkoutOpened(row ProcessorInit) bool {
 	return row.Checkout == nil || row.Checkout.Status == checkoutAnswered
 }
 
+// lockProcessorInit locks initialization id's row in t, in Postgres, until t ends.
+// CreateProcessorPayment and UpdateProcessorPaymentStatus take it before they read the
+// grant's payment, and a checkout denial's write to the row waits on it too, so those
+// writes are ordered across every core process on the database, not only by Service.mu
+// within one.
+func (s *Service) lockProcessorInit(t *txn, id domain.ID) error {
+	pg, ok := s.d.Store.(*Postgres)
+	if !ok {
+		return nil
+	}
+	var locked string
+	return audit.Conn(t.ctx, pg.pool).QueryRowContext(t.ctx, `SELECT id FROM billing_records WHERE kind=$1 AND id=$2 FOR UPDATE`, kindProcessorInit, string(id)).Scan(&locked)
+}
+
 // lockedCheckoutOpen reads initialization id again in t, locked against a denial being
 // written at the same time, and refuses when its checkout isn't open or it was revoked.
 func (s *Service) lockedCheckoutOpen(t *txn, id domain.ID) error {
-	if pg, ok := s.d.Store.(*Postgres); ok {
-		var locked string
-		if err := audit.Conn(t.ctx, pg.pool).QueryRowContext(t.ctx, `SELECT id FROM billing_records WHERE kind=$1 AND id=$2 FOR UPDATE`, kindProcessorInit, string(id)).Scan(&locked); err != nil {
-			return err
-		}
+	if err := s.lockProcessorInit(t, id); err != nil {
+		return err
 	}
 	var row ProcessorInit
 	if err := s.d.Store.Get(t.ctx, kindProcessorInit, string(id), &row); err != nil {

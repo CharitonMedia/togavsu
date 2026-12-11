@@ -80,10 +80,16 @@ func cancelCallState(c AutopayCharge) string { return c.Status + "/" + c.Schedul
 // with the same idempotency key is the only way to learn whether it holds one
 // (finishLawPaySchedule).
 func (s *Service) retireAutopayCalls(ctx context.Context, invoice domain.ID) (bool, error) {
+	return s.retireCalls(ctx, invoice, "")
+}
+
+// retireCalls is retireAutopayCalls for the invoice's calls, or, when request isn't
+// empty, for that one call alone.
+func (s *Service) retireCalls(ctx context.Context, invoice domain.ID, request string) (bool, error) {
 	ctx = audit.Detach(ctx)
 	// Most syncs find nothing to retire, so they take no billing write.
 	var stale bool
-	if err := s.apConn(ctx).QueryRowContext(ctx, `SELECT EXISTS (`+staleScheduleCalls+`) OR EXISTS (`+staleCancelCalls+`)`, invoice, BuiltinLawPay).Scan(&stale); err != nil || !stale {
+	if err := s.apConn(ctx).QueryRowContext(ctx, `SELECT EXISTS (`+staleScheduleCalls+`) OR EXISTS (`+staleCancelCalls+`)`, invoice, BuiltinLawPay, request).Scan(&stale); err != nil || !stale {
 		return false, err
 	}
 	// Each abandoned schedule_invoice and its schedule_unknown hold commit together, so a
@@ -94,9 +100,9 @@ func (s *Service) retireAutopayCalls(ctx context.Context, invoice domain.ID) (bo
 		held, abandoned = nil, false
 		rows, err := s.apConn(t.ctx).QueryContext(t.ctx, `UPDATE invoice_autopay_module_calls c SET status = 'abandoned', updated_at = $2
 FROM invoice_autopay a WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'schedule_invoice' AND a.id = c.autopay_id
- AND c.module_id <> $3 AND a.status || '/' || a.source_charge_id <> c.call_state
+ AND c.module_id <> $3 AND a.status || '/' || a.source_charge_id <> c.call_state AND ($4 = '' OR c.request_id = $4)
  RETURNING c.request_id, c.module_id, c.operation, c.autopay_id, c.invoice_id, c.charge_id, c.amount_cents, COALESCE(to_char(c.scheduled_for, 'YYYY-MM-DD'), ''), c.call_state`,
-			invoice, s.now(), BuiltinLawPay)
+			invoice, s.now(), BuiltinLawPay, request)
 		if err != nil {
 			return err
 		}
@@ -126,7 +132,7 @@ FROM invoice_autopay a WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.op
 		}
 		_, err = s.apConn(t.ctx).ExecContext(t.ctx, `UPDATE invoice_autopay_module_calls c SET status = 'abandoned', updated_at = $2
 FROM invoice_autopay_charges ch WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'cancel_scheduled' AND ch.id = c.charge_id
- AND ch.status || '/' || ch.scheduled_id <> c.call_state`, invoice, s.now())
+ AND ch.status || '/' || ch.scheduled_id <> c.call_state AND ($3 = '' OR c.request_id = $3)`, invoice, s.now(), request)
 		return err
 	})
 	if err != nil {
@@ -144,13 +150,14 @@ FROM invoice_autopay_charges ch WHERE c.invoice_id = $1 AND c.status = 'waiting'
 // The invoice's ($1) waiting calls that retireAutopayCalls abandons: a module's
 // schedule_invoice whose autopay is no longer active with the same source (a LawPay one,
 // $2, is never abandoned), and a cancel_scheduled whose charge is no longer scheduled with
-// the same id.
+// the same id. A request id in $3 narrows them to that call.
 const (
 	staleScheduleCalls = `SELECT 1 FROM invoice_autopay_module_calls c JOIN invoice_autopay a ON a.id = c.autopay_id
  WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'schedule_invoice' AND c.module_id <> $2
- AND a.status || '/' || a.source_charge_id <> c.call_state`
+ AND a.status || '/' || a.source_charge_id <> c.call_state AND ($3 = '' OR c.request_id = $3)`
 	staleCancelCalls = `SELECT 1 FROM invoice_autopay_module_calls c JOIN invoice_autopay_charges ch ON ch.id = c.charge_id
- WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'cancel_scheduled' AND ch.status || '/' || ch.scheduled_id <> c.call_state`
+ WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'cancel_scheduled' AND ch.status || '/' || ch.scheduled_id <> c.call_state
+ AND ($3 = '' OR c.request_id = $3)`
 )
 
 // autopaySourceMu keeps a processor payment's create and status calls from turning on its
@@ -803,7 +810,7 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 	c, err := s.moduleCharge(ctx, module, scheduled)
 	if err == nil && c == nil {
 		// The answer to schedule_invoice may not have reached the core yet.
-		if _, rerr := s.retryScheduleCall(ctx, domain.ID(optString(in.InvoiceID))); rerr != nil {
+		if rerr := s.occurrenceScheduleCall(ctx, module, in); rerr != nil {
 			logPlan("autopay event %s: %v", eventID, rerr)
 		}
 		c, err = s.moduleCharge(ctx, module, scheduled)
@@ -877,6 +884,36 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 		}
 		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionSetAside})
 	}
+	return err
+}
+
+// occurrenceScheduleCall sends again the schedule_invoice call an occurrence event may be
+// the first word of, when the module's answer to it never reached the core. Only the call
+// the pushing module was asked to make is sent: the autopay the event names must be
+// recorded with module, the event's invoice must be on the autopay's matter, and the call
+// must be waiting for that module, autopay and invoice. Anything else sends nothing and
+// changes nothing, so a push from one module never reaches another processor or saves a
+// charge for it; the event is then answered as one naming a charge the core never recorded.
+// A call whose autopay was turned off or replaced is abandoned with its hold, as a sync
+// would, instead of being sent.
+func (s *Service) occurrenceScheduleCall(ctx context.Context, module string, in ModuleOccurrence) error {
+	ap, err := first(s.queryAutopay(ctx, `WHERE id = $1`, optString(in.AutopayID)))
+	if err != nil || ap == nil || processorOf(ap.Processor) != module {
+		return err
+	}
+	inv, err := s.invoice(ctx, domain.ID(optString(in.InvoiceID)))
+	if err != nil || inv.MatterID != ap.MatterID {
+		return nil
+	}
+	call, err := s.waitingCall(ctx, `operation = 'schedule_invoice' AND module_id = $1 AND autopay_id = $2 AND invoice_id = $3`, module, string(ap.ID), string(inv.ID))
+	if err != nil || call == nil {
+		return err
+	}
+	if call.State != scheduleCallState(*ap) {
+		_, err := s.retireCalls(ctx, inv.ID, call.RequestID)
+		return err
+	}
+	_, err = s.finishScheduleCall(ctx, *call)
 	return err
 }
 
