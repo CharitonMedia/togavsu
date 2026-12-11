@@ -1234,8 +1234,27 @@ func (s *Service) transactionHeldElsewhere(t *txn, c AutopayCharge, transaction 
 // errAlreadyApplied rolls back an application another read already made.
 var errAlreadyApplied = errors.New("billing: the autopay deposit was already applied")
 
+// autopayApplyRead runs right after an application reads the invoice and before the
+// transaction that applies the deposit, so a test can commit a billing write at that
+// point. Tests set it with OnAutopayApplyReadForTest.
+var autopayApplyRead atomic.Pointer[func(domain.ID)]
+
+// OnAutopayApplyReadForTest sets (or, with nil, clears) a func that each autopay
+// application runs after it reads the invoice and before it applies the deposit.
+func OnAutopayApplyReadForTest(f func(invoice domain.ID)) {
+	if f == nil {
+		autopayApplyRead.Store(nil)
+		return
+	}
+	autopayApplyRead.Store(&f)
+}
+
 // applyAutopay moves the deposit from trust to the invoice it was scheduled for, as a
-// system trust-to-invoice application audited with the autopay id.
+// system trust-to-invoice application audited with the autopay id. The amount is decided
+// in the applying transaction, from the deposit and the invoice as it reads them: the
+// smaller of the deposit and the balance due. A payment or credit that commits after the
+// read above leaves a smaller application, and an invoice paid in full by then gets none:
+// apply_pending is cleared as finished and the deposit stays in trust.
 func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, pay Payment, trustID domain.ID) error {
 	inv, err := s.invoice(ctx, c.InvoiceID)
 	if err != nil {
@@ -1244,9 +1263,21 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 	if !inv.Open() {
 		return s.clearApplyPending(ctx, nil, c.ID)
 	}
-	amount := min(pay.AmountCents, inv.BalanceDueCents)
-	_, _, err = s.applyTrust(ctx, domain.SystemPrincipal(), inv.ID, ap.ContactID, trustID, amount,
-		"Applied to invoice "+inv.Number+" by autopay "+string(ap.ID), func(t *txn, applied Payment) error {
+	if f := autopayApplyRead.Load(); f != nil {
+		(*f)(inv.ID)
+	}
+	fit := func(t *txn, now Invoice) (domain.Cents, error) {
+		if !now.Open() {
+			return 0, nil
+		}
+		dep, err := s.payment(t.ctx, pay.ID)
+		if err != nil {
+			return 0, err
+		}
+		return min(dep.AmountCents, now.BalanceDueCents), nil
+	}
+	_, _, err = s.applyTrust(ctx, domain.SystemPrincipal(), inv.ID, ap.ContactID, trustID, pay.AmountCents,
+		"Applied to invoice "+inv.Number+" by autopay "+string(ap.ID), fit, func(t *txn, applied Payment) error {
 			row, err := s.chargeRow(t.ctx, c.ID, true)
 			if err != nil {
 				return err
@@ -1255,7 +1286,11 @@ func (s *Service) applyAutopay(ctx context.Context, ap InvoiceAutopay, c Autopay
 				// Another read applied it first.
 				return errAlreadyApplied
 			}
-			t.audit(AutopayChargeRecord, c.ID, "applied_payment_id", "", string(applied.ID), "Autopay "+string(ap.ID)+" applied its trust deposit to invoice "+inv.Number)
+			if applied.ID.IsZero() {
+				t.audit(AutopayChargeRecord, c.ID, "apply_pending", "true", "false", "Autopay "+string(ap.ID)+" applied nothing: invoice "+inv.Number+" had no balance due, so its deposit stays in trust")
+			} else {
+				t.audit(AutopayChargeRecord, c.ID, "applied_payment_id", "", string(applied.ID), "Autopay "+string(ap.ID)+" applied its trust deposit to invoice "+inv.Number)
+			}
 			return s.clearApplyPending(ctx, t, c.ID)
 		})
 	if errors.Is(err, errAlreadyApplied) {
