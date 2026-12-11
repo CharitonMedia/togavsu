@@ -1285,14 +1285,18 @@ func (h *Handler) getPayment(w http.ResponseWriter, r *http.Request, p domain.Pr
 }
 
 func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	pay, err := h.Svc.Payment(r.Context(), p, domain.ID(r.PathValue("payment_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if pay.Source == BuiltinLawPay {
-		writeErr(w, domain.Forbidden("LawPay payment status is maintained by its payment flow and webhook"))
-		return
+	// A processor grant names its one payment and is checked by UpdateProcessorPaymentStatus,
+	// which also refuses a LawPay payment; the module token alone may not see a walled matter.
+	if r.Header.Get(ProcessorHeader) == "" {
+		pay, err := h.Svc.Payment(r.Context(), p, domain.ID(r.PathValue("payment_id")))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if pay.Source == BuiltinLawPay {
+			writeErr(w, domain.Forbidden("LawPay payment status is maintained by its payment flow and webhook"))
+			return
+		}
 	}
 	var body struct {
 		Status string `json:"status"`

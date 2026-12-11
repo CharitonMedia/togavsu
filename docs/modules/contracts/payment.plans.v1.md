@@ -177,7 +177,12 @@ the charge the call asked for. The shared `not_found` means the provider made no
   can arrive before the grant's delivery does: the provider opens the session from the request, and charges only
   once it holds that grant, so every charge it makes can be recorded. The grant records nothing until the core has
   the provider's answer: a payment presented under it while the call still waits is refused (403), so the provider
-  charges only on its page, after it answered. A new start_autopay_payment for the same
+  charges only on its page, after it answered. If the client is walled out of the matter or taken off it after
+  the page opened, the grant records no new pending or failed payment (403, nothing written); a completed payment
+  is recorded once as the trust deposit, because the provider already took the money, but no autopay turns on
+  from it and the core sets it aside for staff to check. A pending payment the grant recorded before then can
+  still be moved with `updatePaymentStatus`, and one completed that way is set aside the same way. The provider
+  needs to do nothing different: it reports the charge as usual. A new start_autopay_payment for the same
   `initialization_id` ends any open session for it. Charging nothing at the time of the call, it has no unknown
   outcome. When the provider refuses it, answers `unavailable`, or gives no answer the core can read, the core
   sends the browser nowhere, tells the client nothing was charged, and denies the initialization, so its grant

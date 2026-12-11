@@ -375,14 +375,32 @@ func (s *Service) applyToInvoice(t *txn, id domain.ID, amount domain.Cents) erro
 // UpdatePaymentStatus moves a pending payment to completed or failed. The same status writes
 // nothing. Completed, failed and reversed payments do not move here.
 func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, id domain.ID, status string) (Payment, error) {
-	if status != PayPending && status != PayCompleted && status != PayFailed {
-		return Payment{}, domain.Invalid("status", "must be pending, completed, or failed")
-	}
-	if err := viewerless(p); err != nil {
+	if err := statusUpdateAllowed(p, status); err != nil {
 		return Payment{}, err
 	}
 	var out Payment
 	err := s.write(ctx, p, func(t *txn) error {
+		var err error
+		out, _, err = s.updatePaymentStatusIn(t, p, id, status)
+		return err
+	})
+	return out, err
+}
+
+// statusUpdateAllowed checks a status update's status and caller before any read.
+func statusUpdateAllowed(p domain.Principal, status string) error {
+	if status != PayPending && status != PayCompleted && status != PayFailed {
+		return domain.Invalid("status", "must be pending, completed, or failed")
+	}
+	return viewerless(p)
+}
+
+// updatePaymentStatusIn is UpdatePaymentStatus inside t. changed reports whether the
+// status moved; a repeat of the current status changes nothing.
+func (s *Service) updatePaymentStatusIn(t *txn, p domain.Principal, id domain.ID, status string) (Payment, bool, error) {
+	var out Payment
+	changed := false
+	err := func() error {
 		row, err := s.payment(t.ctx, id)
 		if err != nil {
 			return err
@@ -428,7 +446,7 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 		if err := t.put(kindPayment, id, row); err != nil {
 			return err
 		}
-		out = row
+		out, changed = row, true
 		if err := t.diff("payment", id, before, row, ""); err != nil {
 			return err
 		}
@@ -437,8 +455,8 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 			action = "payment.completed"
 		}
 		return t.event(action, "payment", id, row.MatterID, "Payment "+status, false)
-	})
-	return out, err
+	}()
+	return out, changed, err
 }
 
 // ReversePayment reverses a completed payment. The payment row keeps its amount; its status

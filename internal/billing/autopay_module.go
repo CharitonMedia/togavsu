@@ -159,11 +159,12 @@ var autopaySourceMu sync.Mutex
 // autopayFromProcessor turns on the autopay a client asked for with a processor payment,
 // once the module records that payment completed with its own charge id as the
 // reference_number. It runs once per payment; a failure leaves the payment as it is and
-// is logged for the firm. The client is checked again first (autopayClientAccess): a
-// client walled out or taken off the matter since the checkout opened gets no autopay,
-// though the payment that came back is kept.
+// is logged for the firm. A checkout set aside because its client lost access before the
+// payment was recorded (setAsideCheckoutIn) never turns autopay on. The client is checked
+// again first (autopayClientAccess): a client walled out or taken off the matter after the
+// payment was recorded gets no autopay, though the payment is kept.
 func (s *Service) autopayFromProcessor(ctx context.Context, grant ProcessorInit, pay Payment) {
-	if grant.Autopay == nil || !s.autopayOn() || pay.Status != PayCompleted || pay.ReferenceNumber == "" {
+	if grant.Autopay == nil || grant.SetAsideAt != nil || !s.autopayOn() || pay.Status != PayCompleted || pay.ReferenceNumber == "" {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
@@ -1069,18 +1070,24 @@ func (s *Service) autopayPaymentByReference(t *txn, matter domain.ID, module, tr
 // sendAutopayAttention emails and notifies the matter's responsible attorney and admins,
 // inside the wall. It runs after the recording transaction commits.
 func (s *Service) sendAutopayAttention(ctx context.Context, ap InvoiceAutopay, title, text string) {
-	m, err := s.d.Practice.Matter(ctx, ap.MatterID)
+	s.sendMatterAttention(ctx, ap.MatterID, ap.ContactID, title, text, "/billing/autopay/"+string(ap.ID))
+}
+
+// sendMatterAttention is sendAutopayAttention for matter and contact, with the notice
+// linking to link.
+func (s *Service) sendMatterAttention(ctx context.Context, matter, contact domain.ID, title, text, link string) {
+	m, err := s.d.Practice.Matter(ctx, matter)
 	if err != nil {
 		return
 	}
 	client := ""
-	if ct, err := s.d.Practice.Contact(ctx, ap.ContactID); err == nil {
+	if ct, err := s.d.Practice.Contact(ctx, contact); err == nil {
 		client = ct.FullName
 	}
-	to, ids := s.planStaff(ctx, ap.MatterID, settings.PlanNotifyAttorneyAndAdmins)
+	to, ids := s.planStaff(ctx, matter, settings.PlanNotifyAttorneyAndAdmins)
 	s.mailPlan(ctx, to, title+" on "+m.Number, fmt.Sprintf("%s\n\nClient: %s\nMatter: %s, %s\nTime: %s\n", text, client, m.Number, m.Name, s.now().UTC().Format(time.RFC3339)))
 	if s.plans.Notify != nil && len(ids) > planZero {
-		if err := s.plans.Notify(ctx, ids, "invoice_autopay_attention", title, "/billing/autopay/"+string(ap.ID), ap.MatterID); err != nil {
+		if err := s.plans.Notify(ctx, ids, "invoice_autopay_attention", title, link, matter); err != nil {
 			logPlan("notice: %v", err)
 		}
 	}

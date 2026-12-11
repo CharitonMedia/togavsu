@@ -272,27 +272,101 @@ func TestAutopayModuleCheckoutReplayWall(t *testing.T) {
 	}
 }
 
+// checkoutPayment presents one payment for initialization start under its grant, as the
+// module would, with status and charge as its reference.
+func checkoutPayment(c *coretest.Core, pp *coretest.PlanProcessor, start coretest.Resp, status, charge string) coretest.Resp {
+	body := map[string]any{"contact_id": start.JSON["contact_id"], "matter_id": start.JSON["matter_id"], "amount_cents": start.JSON["amount_cents"],
+		"destination": start.JSON["destination"], "trust_account_id": start.JSON["trust_account_id"], "method": "card", "status": status, "reference_number": charge}
+	return c.ModuleClient("synthetic-plans").Do(http.MethodPost, "/api/v1/payments", body, modules.TaskAuthorizationHeader, pp.Grant(start.JSON["payment_id"].(string)))
+}
+
+// checkoutSetAside checks a checkout payment set aside after its client lost access: the
+// money recorded once as a completed trust deposit, no autopay, the initialization marked,
+// one set-aside line in the payment error log and one email and notice to the attorney on the wall.
+func checkoutSetAside(t *testing.T, c *coretest.Core, start coretest.Resp, charge string, mails int) {
+	t.Helper()
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE id = $1 AND reference_number = $2 AND status = 'completed' AND destination = 'trust'`, start.JSON["payment_id"], charge); n != 1 {
+		t.Fatalf("the charge the module collected was not kept as a trust deposit: %d", n)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.invoice_autopay`); n != 0 {
+		t.Fatalf("autopay turned on for a client who lost access: %d", n)
+	}
+	if n := c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'processor_initialization' AND id = $1 AND body::jsonb ? 'set_aside_at'`, start.JSON["id"]); n != 1 {
+		t.Fatalf("initialization not set aside: %d", n)
+	}
+	if n := c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'payment_error_log' AND body LIKE '%set it aside for staff%' AND body LIKE '%' || $1 || '%'`, charge); n != 1 {
+		t.Fatalf("set-aside log rows: %d", n)
+	}
+	if n := c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'payment_error_log' AND body LIKE '%PAY-AUTOPAY-SAVE%'`); n != 0 {
+		t.Fatalf("autopay was tried for a set-aside payment: %d", n)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.notifications WHERE kind = 'invoice_autopay_attention' AND link = '/billing/payments' AND user_id = $1`, c.Attorney.ID); n != 1 {
+		t.Fatalf("attorney notices: %d", n)
+	}
+	c.DeliverMail()
+	told := 0
+	for _, m := range c.Mail.To(c.Attorney.Email)[mails:] {
+		if strings.Contains(m.Data, "Check a payment from a client who lost access") && strings.Contains(m.Data, charge) {
+			told++
+		}
+	}
+	if told != 1 {
+		t.Fatalf("staff emails: %d", told)
+	}
+}
+
 // TestAutopayModuleCheckoutWalledBeforePayment: a client walled out of the matter after
-// the module's page opened still pays there, and the module's charge is recorded as the
-// trust deposit, so no money goes missing. The standing autopay is not turned on, and the
-// firm's payment error log says why.
+// the module's page opened can't have a new payment recorded through the grant: a pending
+// one is refused and nothing is written. The module's completed charge is money already
+// collected, so it is kept once as a trust deposit but set aside: no autopay, the
+// initialization is marked, and staff on the wall are told by email and notice.
 func TestAutopayModuleCheckoutWalledBeforePayment(t *testing.T) {
 	c, pp := planModuleFixture(t)
 	start := c.Client.Must(http.StatusCreated, "POST", "/api/v1/payments/processor-initializations", autopayCheckoutBody(t, c))
+	c.DeliverMail()
+	mails := len(c.Mail.To(c.Attorney.Email))
 
 	c.Wall(c.Open, c.Attorney)
+	if r := checkoutPayment(c, pp, start, "pending", "synthetic-walled-charge"); r.Code != http.StatusForbidden {
+		t.Fatalf("pending payment after the wall: %d %s", r.Code, r.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE id = $1`, start.JSON["payment_id"]); n != 0 {
+		t.Fatalf("a payment was recorded for a walled client: %d", n)
+	}
 	if r := pp.Pay(start, "synthetic-walled-charge"); r.Code != http.StatusCreated {
-		t.Fatalf("module payment after the wall: %d %s", r.Code, r.Body)
+		t.Fatalf("completed module payment after the wall: %d %s", r.Code, r.Body)
 	}
-	if n := c.Count(`SELECT count(*) FROM core.payments WHERE id = $1 AND reference_number = 'synthetic-walled-charge' AND status = 'completed' AND destination = 'trust'`, start.JSON["payment_id"]); n != 1 {
-		t.Fatalf("the walled client's payment was not recorded: %d", n)
+	if r := checkoutPayment(c, pp, start, "completed", "synthetic-walled-charge"); r.Code != http.StatusCreated {
+		t.Fatalf("repeat of the completed payment: %d %s", r.Code, r.Body)
 	}
-	if n := c.Count(`SELECT count(*) FROM core.invoice_autopay`); n != 0 {
-		t.Fatalf("autopay turned on for a client walled out of the matter: %d", n)
+	checkoutSetAside(t, c, start, "synthetic-walled-charge", mails)
+}
+
+// TestAutopayModuleCheckoutWalledBeforeCompletion: a pending payment recorded while the
+// client could still pay, completed by the module after the client was walled out, is kept
+// as the trust deposit and set aside in the same way, with no autopay.
+func TestAutopayModuleCheckoutWalledBeforeCompletion(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	start := c.Client.Must(http.StatusCreated, "POST", "/api/v1/payments/processor-initializations", autopayCheckoutBody(t, c))
+	if r := checkoutPayment(c, pp, start, "pending", "synthetic-ach-charge"); r.Code != http.StatusCreated {
+		t.Fatalf("pending payment: %d %s", r.Code, r.Body)
 	}
-	if n := c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'payment_error_log' AND body LIKE '%synthetic-walled-charge%'`); n != 1 {
-		t.Fatalf("payment error log rows for the refused autopay: %d", n)
+	c.DeliverMail()
+	mails := len(c.Mail.To(c.Attorney.Email))
+
+	c.Wall(c.Open, c.Attorney)
+	grant := pp.Grant(start.JSON["payment_id"].(string))
+	done := func() coretest.Resp {
+		return c.ModuleClient("synthetic-plans").Do(http.MethodPost, "/api/v1/payments/"+start.JSON["payment_id"].(string)+"/status", map[string]any{"status": "completed"},
+			modules.TaskAuthorizationHeader, grant)
 	}
+	if r := done(); r.Code != http.StatusOK {
+		t.Fatalf("completing the pending payment after the wall: %d %s", r.Code, r.Body)
+	}
+	if r := done(); r.Code != http.StatusOK {
+		t.Fatalf("repeat completion: %d %s", r.Code, r.Body)
+	}
+	checkoutSetAside(t, c, start, "synthetic-ach-charge", mails)
 }
 
 // TestAutopayModuleCheckoutConcurrentKey: first submissions with one Idempotency-Key sent
