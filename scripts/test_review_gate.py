@@ -1,6 +1,7 @@
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,10 +41,10 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / ".github/workflows/codex-checkpoint.yml").read_text()
 
 
-def step_script(name):
+def step_script(name, index=0):
     """The inline Python of a workflow step, exactly as the workflow runs it."""
-    step = WORKFLOW.split("- name: " + name + "\n", 1)[1]
-    body = step.split("python3 - <<'PY'\n", 1)[1].split("\n          PY\n", 1)[0]
+    step = WORKFLOW.split("- name: " + name + "\n", 1)[1].split("\n      - ", 1)[0]
+    body = step.split("python3 - <<'PY'\n")[index + 1].split("\n          PY", 1)[0]
     return textwrap.dedent(body)
 
 
@@ -78,8 +79,8 @@ class ReviewContextTests(unittest.TestCase):
         self.assertIsNone(self.context("togavsu-task:a", "togavsu-task:b"))
         self.assertIsNone(self.context("togavsu-task:unassigned"))
 
-    def live(self, task_id, head, *names):
-        body = json.dumps({"head": {"sha": head}, "labels": labels(*names)}).encode()
+    def live(self, task_id, head, *names, title="T", text="B"):
+        body = json.dumps({"head": {"sha": head}, "labels": labels(*names), "title": title, "body": text}).encode()
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -93,7 +94,7 @@ class ReviewContextTests(unittest.TestCase):
         server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
-        (self.cwd / "review-context.json").write_text(json.dumps({"pr": 7, "task_id": task_id}))
+        (self.cwd / "review-context.json").write_text(json.dumps({"pr": 7, "task_id": task_id, "title": "T", "body": "B"}))
         env = dict(os.environ, API_URL=f"http://127.0.0.1:{server.server_port}", REPO="o/r",
                    GH_TOKEN="t", HEAD_SHA="b" * 40)
         env.pop("HTTP_PROXY", None); env.pop("http_proxy", None)
@@ -111,6 +112,33 @@ class ReviewContextTests(unittest.TestCase):
 
     def test_live_head_must_be_the_reviewed_head(self):
         self.assertNotEqual(self.live("unassigned", "c" * 40), 0)
+
+    def test_live_title_and_description_must_be_the_reviewed_ones(self):
+        self.assertNotEqual(self.live("unassigned", "b" * 40, title="Other"), 0)
+        self.assertNotEqual(self.live("unassigned", "b" * 40, text="Other"), 0)
+
+    def gate(self, task_id, path):
+        shutil.rmtree(self.cwd / "candidate", ignore_errors=True)
+        repo = self.cwd / "candidate"
+        git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout.strip()
+        repo.mkdir()
+        git("init", "-q")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")
+        base = git("rev-parse", "HEAD")
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("x")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "head")
+        (self.cwd / "review-context.json").write_text(json.dumps({"task_id": task_id}))
+        env = dict(os.environ, BASE_SHA=base, HEAD_SHA=git("rev-parse", "HEAD"))
+        return subprocess.run([sys.executable, "-c", step_script("Prepare exact revision context", 1)],
+                              cwd=self.cwd, env=env, capture_output=True, text=True).returncode
+
+    def test_gate_files_change_only_under_the_control_task(self):
+        self.assertNotEqual(self.gate("unassigned", ".github/workflows/x.yml"), 0)
+        self.assertNotEqual(self.gate("core-1", "scripts/check_review.py"), 0)
+        self.assertEqual(self.gate("control", "docs/build/prompts/codex-review.md"), 0)
+        self.assertEqual(self.gate("unassigned", "internal/core/app.go"), 0)
 
 
 if __name__ == "__main__":

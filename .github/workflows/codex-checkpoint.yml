@@ -52,6 +52,18 @@ jobs:
           }))
           PY
           git -C candidate diff "$BASE_SHA...$HEAD_SHA" > review.diff
+          # The review gate and the controller change only under the control task.
+          python3 - <<'PY'
+          import json,pathlib,subprocess,os
+          context=json.loads(pathlib.Path("review-context.json").read_text())
+          gate=(".github/workflows/","docs/build/prompts/","docs/build/review.schema.json","docs/build/tasks.json",
+                "docs/build/controller-plan.json","scripts/check_review.py","scripts/build_controller.py")
+          changed=subprocess.run(["git","-C","candidate","diff","--name-only",os.environ["BASE_SHA"]+"..."+os.environ["HEAD_SHA"]],
+                                 check=True,capture_output=True,text=True).stdout.split()
+          hit=[f for f in changed if f.startswith(gate)]
+          if hit and context["task_id"]!="control":
+              raise SystemExit("These files change only with the togavsu-task:control label: "+", ".join(hit))
+          PY
       - name: Prepare review output
         run: mkdir -p "$RUNNER_TEMP/codex-review-output"
       # OpenAI Codex on Patrick's ChatGPT sign-in, which lives on Render-1, so
@@ -202,6 +214,8 @@ jobs:
           live="unassigned" if not task_labels else task_labels[0] if len(task_labels)==1 and task_labels[0]!="unassigned" else None
           if live!=context["task_id"]:
               raise SystemExit("The PR's task labels changed after this review started")
+          if (pr.get("title") or "")!=context["title"] or (pr.get("body") or "")!=(context["body"] or ""):
+              raise SystemExit("The PR's title or description changed after this review started")
           PY
           python3 scripts/check_review.py "$RUNNER_TEMP/codex-review-output/review-result.json" "$BASE_SHA" "$HEAD_SHA" review-context.json
       - name: Retain review evidence
