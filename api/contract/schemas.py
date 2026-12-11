@@ -1390,7 +1390,7 @@ SCHEMAS = _register(
                 "autopay": {"type": "boolean", "description": "True when the client ticked the autopay box for this payment."},
                 "authorization_url": {
                     "type": "string", "format": "uri",
-                    "description": "Only in the answer to a client's request with autopay true: the payment module's own https page from payment.plans.v1 start_autopay_payment, where the client enters the card or bank account for this payment. Send the browser there at once. Togavsu never stores, logs or audits it, and an answer that carries it isn't kept for an Idempotency-Key replay: a repeat runs again.",
+                    "description": "Only in the answer to a client's request with autopay true: the payment module's https page from payment.plans.v1 start_autopay_payment, where the client enters the card or bank account for this payment. Send the browser there at once. Togavsu never stores, logs or audits it, and an answer that carries it isn't kept for an Idempotency-Key replay: a repeat runs again.",
                 },
             },
             ["id", "payment_id", "processor_module_id", "contact_id", "matter_id", "amount_cents", "destination", "trust_account_id", "status", "expires_at"],

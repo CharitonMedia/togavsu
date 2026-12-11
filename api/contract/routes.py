@@ -2403,7 +2403,7 @@ def _billing(api: Contract) -> None:
             "checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. "
             "The processor's later callback needs no iframe or signed-in viewer. "
             "With autopay true (a client trust deposit with the autopay box ticked, on a module with its payment.plans.v1 setup), "
-            "Togavsu then calls the module's start_autopay_payment and answers with authorization_url, the module's own page where "
+            "Togavsu then calls the module's start_autopay_payment and answers with authorization_url, the module's page where "
             "the client enters the card or bank account; the browser goes there at once. Togavsu never stores, logs or audits that "
             "address, and that answer isn't kept for an Idempotency-Key replay. When the module refuses or gives no answer, the "
             "answer is 502 module_refused or module_unavailable, nothing is charged, and the initialization is denied so its grant "
