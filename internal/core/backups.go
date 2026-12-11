@@ -1,7 +1,6 @@
 package core
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -16,7 +15,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -1103,10 +1101,10 @@ func (b *backups) restoreRequest(r *http.Request) (restoreRequest, error) {
 	return out, nil
 }
 
-// checkUpload decrypts an uploaded archive with this installation's passphrase and
-// reads it through, so every chunk is checked the way the supervisor will check it
-// when the restore starts, and its manifest must name the backup id the countdown
-// shows. Nothing is written.
+// checkUpload reads an uploaded archive through with this installation's passphrase
+// and holds it to the supervisor's own restore checks (format, backup id, dump and
+// file checksums, field key), so a file the restore would refuse is refused before a
+// countdown is set. Nothing is written.
 func (b *backups) checkUpload(ctx context.Context, token, id string) error {
 	pass, err := b.app.Settings.Get(ctx, "backups.passphrase")
 	if err != nil {
@@ -1117,37 +1115,19 @@ func (b *backups) checkUpload(ctx context.Context, token, id string) error {
 		return err
 	}
 	defer f.Close()
-	pr, pw := io.Pipe()
-	defer pr.Close()
-	go func() { pw.CloseWithError(supervisor.Decrypt(pw, ctxReader{ctx, f}, pass)) }()
-	var man supervisor.Manifest
-	found := false
-	tr := tar.NewReader(pr)
-	for err == nil {
-		var hdr *tar.Header
-		if hdr, err = tr.Next(); err != nil {
-			break
-		}
-		if path.Clean(hdr.Name) == "manifest.json" && hdr.Typeflag == tar.TypeReg && !found {
-			found = json.NewDecoder(tr).Decode(&man) == nil
-		}
-		_, err = io.Copy(io.Discard, tr)
-	}
-	if errors.Is(err, io.EOF) {
-		// Whatever follows the archive's end is still decrypted and checked.
-		_, err = io.Copy(io.Discard, pr)
-	}
+	man, err := supervisor.CheckArchive(ctxReader{ctx, f}, id, pass)
 	if cerr := ctx.Err(); cerr != nil {
 		return cerr
 	}
-	// Decrypt reports a file it can't read as a damaged archive too.
-	if err != nil || !found {
+	switch {
+	case err == nil:
+		return nil
+	case man.ID != "" && man.ID != id:
+		return domain.Invalid("upload_token", "this file holds a different backup than its name says; upload it again under the name it was made with")
+	default:
+		// The supervisor reports a file it can't read as a damaged archive too.
 		return domain.Invalid("upload_token", "this file is damaged or isn't a backup of this installation; upload the backup file again")
 	}
-	if man.ID != id {
-		return domain.Invalid("upload_token", "this file holds a different backup than its name says; upload it again under the name it was made with")
-	}
-	return nil
 }
 
 // uploadIdentity is the backup an upload restores as: the backup the supervisor

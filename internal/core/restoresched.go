@@ -612,6 +612,7 @@ func (s *restoreSched) notice(ctx context.Context) map[string]any {
 	}
 	s.mu.Lock()
 	waiting, running, runningID, off := s.waiting, s.running, s.runningID, s.off
+	unsure := s.unsure && !s.starting
 	s.mu.Unlock()
 	switch {
 	case waiting != nil:
@@ -619,6 +620,10 @@ func (s *restoreSched) notice(ctx context.Context) map[string]any {
 		out["state"] = "scheduled"
 		out["seconds_left"] = secondsLeft(waiting.startsAt, now)
 		return out
+	case running != nil && unsure:
+		// A start whose answer was lost keeps the slot (busy refuses a second restore)
+		// but blocks nobody's work on its own: only the supervisor's word that a
+		// restore is running, read below, puts staff behind the maintenance screen.
 	case running != nil:
 		// A restore the supervisor ended without stopping this core is not running.
 		if runningID == "" || !s.ended(ctx, runningID) {

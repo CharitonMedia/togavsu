@@ -2,8 +2,11 @@ package supervisor
 
 import (
 	"archive/tar"
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -215,4 +218,117 @@ func newRestoreOpID(now time.Time) (string, error) {
 		return "", err
 	}
 	return "restore-" + id, nil
+}
+
+// archiveEntry is what a check knows of one archive entry.
+type archiveEntry struct {
+	sha     string
+	size    int64
+	regular bool
+}
+
+// checkManifest holds an archive's manifest to the rules a restore applies: its
+// format and backup id, the dump's checksum, every stored file's checksum, the file
+// export's name, size and checksum, and the sealed field key opening with the
+// passphrase. entry reports an archive path ("db/dump.sql"); an error means the
+// entry is missing. It returns the opened field key, if the archive has one.
+func checkManifest(man Manifest, id, passphrase string, entry func(name string) (archiveEntry, error)) ([]byte, error) {
+	if man.Format != manifestFormat || man.ID != id {
+		return nil, ErrArchive
+	}
+	sumOK := func(name, want string) bool {
+		e, err := entry(name)
+		return err == nil && e.regular && e.sha == want
+	}
+	if !sumOK("db/dump.sql", man.DumpSHA256) {
+		return nil, ErrChecksum
+	}
+	for _, file := range man.Files {
+		if !sumOK("files/"+file.SHA256, file.SHA256) {
+			return nil, ErrChecksum
+		}
+	}
+	if fb := man.FileBytes; fb != nil {
+		if fb.Name != fileBytesName {
+			return nil, ErrArchive
+		}
+		e, err := entry(fileBytesName)
+		if err != nil || !e.regular || e.size != fb.Bytes || e.sha != fb.SHA256 {
+			return nil, ErrChecksum
+		}
+	}
+	if man.FieldKey == nil {
+		return nil, nil
+	}
+	return openFieldKey(passphrase, id, man.FieldKey)
+}
+
+// CheckArchive reads an encrypted archive through without writing it anywhere and
+// applies the checks a restore of backup id applies: every chunk decrypts with the
+// passphrase, every path is safe, and the manifest passes checkManifest. The
+// manifest comes back whenever one was read, so a caller can tell an archive of
+// another backup from a damaged one.
+func CheckArchive(r io.Reader, id, passphrase string) (Manifest, error) {
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	go func() { pw.CloseWithError(Decrypt(pw, r, passphrase)) }()
+	var man Manifest
+	found := false
+	entries := map[string]archiveEntry{}
+	tr := tar.NewReader(pr)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return man, err
+		}
+		name := path.Clean(hdr.Name)
+		if name == "." || name == "" {
+			continue
+		}
+		if strings.HasPrefix(name, "/") || name == ".." || strings.HasPrefix(name, "../") || strings.Contains(name, "\\") {
+			return man, ErrUnsafePath
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+		case tar.TypeReg:
+			if _, dup := entries[name]; dup {
+				return man, ErrArchive
+			}
+			var body io.Reader = tr
+			var raw bytes.Buffer
+			if name == "manifest.json" {
+				body = io.TeeReader(tr, &raw)
+			}
+			h := sha256.New()
+			n, err := io.Copy(h, body)
+			if err != nil {
+				return man, err
+			}
+			entries[name] = archiveEntry{sha: fmt.Sprintf("%x", h.Sum(nil)), size: n, regular: true}
+			if name == "manifest.json" {
+				found = json.Unmarshal(raw.Bytes(), &man) == nil
+			}
+		default:
+			return man, ErrUnsafePath
+		}
+	}
+	// Whatever follows the archive's end is still decrypted and checked.
+	if _, err := io.Copy(io.Discard, pr); err != nil {
+		return man, err
+	}
+	if !found {
+		return man, ErrArchive
+	}
+	key, err := checkManifest(man, id, passphrase, func(name string) (archiveEntry, error) {
+		e, ok := entries[name]
+		if !ok {
+			return e, os.ErrNotExist
+		}
+		return e, nil
+	})
+	clear(key)
+	return man, err
 }

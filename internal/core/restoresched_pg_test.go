@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1097,8 +1098,9 @@ func TestRestoreAnswerLostIsAskedNotRepeated(t *testing.T) {
 	if r := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "lost-2"); r.code < 500 {
 		t.Fatalf("a restore with no answer and no list: %d %s", r.code, r.body)
 	}
-	// It may be running, so users see it running and no other restore can be set.
-	if n := f.notice(t, f.staff); n["state"] != "running" {
+	// It may be running, so no other restore can be set; with no word from the
+	// supervisor that it runs, nobody's work is blocked.
+	if n := f.notice(t, f.staff); n["state"] != "none" {
 		t.Fatalf("an unsure immediate restore shows %v", n)
 	}
 	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}); r.code != http.StatusConflict {
@@ -1143,7 +1145,8 @@ func TestRestoreCountdownStartsUnderItsKeysRequestID(t *testing.T) {
 		t.Fatalf("kept keys: %v %s", err, raw)
 	}
 	// The answer is lost and the list can't be read either: the restore may be
-	// running, so users see it running and the slot stays held.
+	// running, so the slot stays held, but nobody is blocked without the
+	// supervisor's word that it runs.
 	f.sup.mu.Lock()
 	f.sup.lose, f.sup.noList = true, true
 	f.sup.mu.Unlock()
@@ -1158,11 +1161,11 @@ func TestRestoreCountdownStartsUnderItsKeysRequestID(t *testing.T) {
 	if got := f.sup.asked(); len(got) != 1 {
 		t.Fatalf("restores started: %v", got)
 	}
-	if n := f.notice(t, f.staff); n["state"] != "running" {
+	if n := f.notice(t, f.staff); n["state"] != "none" {
 		t.Fatalf("an unsure start shows %v", n)
 	}
 	// A supervisor that stalls on the lookup doesn't hold the notice, which every save
-	// waits on: the start stays unsure and shows as running.
+	// waits on: the start stays unsure and blocks nobody.
 	stall := make(chan struct{})
 	f.sup.mu.Lock()
 	f.sup.stall = stall
@@ -1174,7 +1177,7 @@ func TestRestoreCountdownStartsUnderItsKeysRequestID(t *testing.T) {
 	f.sup.stall = nil
 	f.sup.mu.Unlock()
 	close(stall)
-	if n["state"] != "running" || waited > 20*time.Second {
+	if n["state"] != "none" || waited > 20*time.Second {
 		t.Fatalf("a stalled lookup gave %v after %s", n, waited)
 	}
 	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}); r.code != http.StatusConflict {
@@ -1477,12 +1480,14 @@ func TestRestoreCountdownChecksAnUploadFirst(t *testing.T) {
 		}
 		return out["upload_token"].(string)
 	}
-	archive := func(id, pass string) []byte {
+	dump := []byte("-- dump")
+	dumpSum := fmt.Sprintf("%x", sha256.Sum256(dump))
+	archive := func(id, pass, sum string) []byte {
 		t.Helper()
 		var plain, out bytes.Buffer
 		tw := tar.NewWriter(&plain)
-		man, _ := json.Marshal(supervisor.Manifest{Format: "togavsu-backup-v1", ID: id})
-		for name, body := range map[string][]byte{"manifest.json": man, "db/dump.sql": []byte("-- dump")} {
+		man, _ := json.Marshal(supervisor.Manifest{Format: "togavsu-backup-v1", ID: id, DumpSHA256: sum})
+		for name, body := range map[string][]byte{"manifest.json": man, "db/dump.sql": dump} {
 			if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
 				t.Fatal(err)
 			}
@@ -1498,14 +1503,16 @@ func TestRestoreCountdownChecksAnUploadFirst(t *testing.T) {
 		}
 		return out.Bytes()
 	}
-	good := archive("20261001T080000Z-0123456789abcdef", f.passOK)
+	good := archive("20261001T080000Z-0123456789abcdef", f.passOK, dumpSum)
 	damaged := append([]byte(nil), good...)
 	damaged[len(damaged)-10] ^= 0xff
 	cases := map[string][]byte{
 		"not an archive":         []byte("ARCHIVE"),
 		"damaged":                damaged,
-		"another installation's": archive("20261001T080000Z-0123456789abcdef", "another installation's passphrase"),
-		"misnamed":               archive("20250101T080000Z-0123456789abcdef", f.passOK),
+		"another installation's": archive("20261001T080000Z-0123456789abcdef", "another installation's passphrase", dumpSum),
+		"misnamed":               archive("20250101T080000Z-0123456789abcdef", f.passOK, dumpSum),
+		"dump checksum missing":  archive("20261001T080000Z-0123456789abcdef", f.passOK, ""),
+		"dump checksum off":      archive("20261001T080000Z-0123456789abcdef", f.passOK, strings.Repeat("0", 64)),
 	}
 	for name, body := range cases {
 		token := upload(body)

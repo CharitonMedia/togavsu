@@ -1,0 +1,104 @@
+package supervisor
+
+import (
+	"archive/tar"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"testing"
+)
+
+// repack decrypts archive, lets edit change its entries, and encrypts it again.
+func repack(t *testing.T, archive []byte, pass string, edit func(map[string][]byte)) []byte {
+	t.Helper()
+	var plain bytes.Buffer
+	if err := Decrypt(&plain, bytes.NewReader(archive), pass); err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string][]byte{}
+	var order []string
+	tr := tar.NewReader(&plain)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		body, _ := io.ReadAll(tr)
+		entries[hdr.Name] = body
+		order = append(order, hdr.Name)
+	}
+	edit(entries)
+	var out, packed bytes.Buffer
+	tw := tar.NewWriter(&packed)
+	for _, name := range order {
+		body, ok := entries[name]
+		if !ok {
+			continue
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		tw.Write(body)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Encrypt(&out, &packed, pass); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// CheckArchive refuses exactly what a restore refuses, without writing anything.
+func TestCheckArchiveMatchesTheRestoreChecks(t *testing.T) {
+	id, archive, _ := sourceArchive(t)
+	const pass = "synthetic-passphrase"
+	editManifest := func(change func(*Manifest)) func(map[string][]byte) {
+		return func(e map[string][]byte) {
+			var m Manifest
+			if err := json.Unmarshal(e["manifest.json"], &m); err != nil {
+				t.Fatal(err)
+			}
+			change(&m)
+			e["manifest.json"], _ = json.Marshal(m)
+		}
+	}
+	cases := map[string]struct {
+		body []byte
+		pass string
+		want error
+	}{
+		"good":             {archive, pass, nil},
+		"wrong passphrase": {archive, "another installation's", ErrDecrypt},
+		"dump changed":     {repack(t, archive, pass, func(e map[string][]byte) { e["db/dump.sql"] = []byte("-- other") }), pass, ErrChecksum},
+		"dump missing":     {repack(t, archive, pass, func(e map[string][]byte) { delete(e, "db/dump.sql") }), pass, ErrChecksum},
+		"no dump sum":      {repack(t, archive, pass, editManifest(func(m *Manifest) { m.DumpSHA256 = "" })), pass, ErrChecksum},
+		"other format":     {repack(t, archive, pass, editManifest(func(m *Manifest) { m.Format = "something-else" })), pass, ErrArchive},
+		"other backup":     {repack(t, archive, pass, editManifest(func(m *Manifest) { m.ID = "20250101T000000Z-0123456789abcdef" })), pass, ErrArchive},
+		"no manifest":      {repack(t, archive, pass, func(e map[string][]byte) { delete(e, "manifest.json") }), pass, ErrArchive},
+		"stored file lost": {repack(t, archive, pass, editManifest(func(m *Manifest) {
+			m.Files = append(m.Files, ManifestFile{Name: "a.txt", SHA256: "0000000000000000000000000000000000000000000000000000000000000000"})
+		})), pass, ErrChecksum},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, got := CheckArchive(bytes.NewReader(c.body), id, c.pass)
+			if (c.want == nil) != (got == nil) || (c.want != nil && !errors.Is(got, c.want)) {
+				t.Fatalf("CheckArchive = %v, want %v", got, c.want)
+			}
+			s := testStore(t)
+			_, cleanup, restoreErr := s.decryptLocked(bytes.NewReader(c.body), id, c.pass)
+			cleanup()
+			if (restoreErr == nil) != (got == nil) {
+				t.Fatalf("a restore says %v but the check says %v", restoreErr, got)
+			}
+		})
+	}
+}
