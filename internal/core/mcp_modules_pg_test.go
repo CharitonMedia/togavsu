@@ -465,6 +465,17 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if bad := modCall(x.app, x.staff, "matter-clock__fileNote", map[string]any{"path": map[string]any{"id": 7}}); bad.json["error"] == nil || !strings.Contains(bad.body, "missing idempotency_key") || count() != fileCalls {
 		t.Fatalf("fileNote without a key: %s, module calls %d to %d", bad.body, fileCalls, count())
 	}
+	// A blank key, as the argument or the header, counts as no key.
+	for _, blank := range []string{"", "   ", "\t"} {
+		if bad := modCall(x.app, x.staff, "matter-clock__fileNote", map[string]any{"path": map[string]any{"id": 7}, "idempotency_key": blank}); bad.json["error"] == nil || !strings.Contains(bad.body, "missing idempotency_key") || count() != fileCalls {
+			t.Fatalf("fileNote with key %q: %s, module calls %d to %d", blank, bad.body, fileCalls, count())
+		}
+		bad := x.staff.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "matter-clock__fileNote", "arguments": withRevision(x.app, "matter-clock__fileNote", map[string]any{"path": map[string]any{"id": 7}})}}, "Idempotency-Key", blank)
+		if bad.json["error"] == nil || !strings.Contains(bad.body, "missing idempotency_key") || count() != fileCalls {
+			t.Fatalf("fileNote with header key %q: %s, module calls %d to %d", blank, bad.body, fileCalls, count())
+		}
+	}
 	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__fileNote", map[string]any{"path": map[string]any{"id": 7}, "idempotency_key": "file-7"})); isErr {
 		t.Fatalf("fileNote with a key: %v", out)
 	}

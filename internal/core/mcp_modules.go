@@ -1073,13 +1073,16 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	// A key reaches the module only when its document says the operation takes one;
 	// an /mcp request's own Idempotency-Key header is not passed to any other.
-	idemKey := args.IdempotencyKey
+	// A blank or whitespace-only key counts as no key: HTTP trims it to nothing
+	// for the module, yet a header that is present lets the transport replay the
+	// write, so it would promise protection the module never gets.
+	idemKey := strings.TrimSpace(args.IdempotencyKey)
 	if idemKey != "" && !t.Idempotent {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is not allowed for this operation"})
 		return
 	}
 	if idemKey == "" && t.Idempotent {
-		idemKey = r.Header.Get("Idempotency-Key")
+		idemKey = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	}
 	if idemKey == "" && t.IdempotencyRequired {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing idempotency_key; this operation needs one, as the argument or an Idempotency-Key header"})
