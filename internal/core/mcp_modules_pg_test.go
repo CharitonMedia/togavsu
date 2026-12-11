@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 // moduleToolsSpec is a module's /api/openapi.json: two context-token routes, a form
@@ -36,7 +38,10 @@ const moduleToolsSpec = `{
     "/api/openapi.json": {"get": {"operationId": "getOpenAPI", "security": []}},
     "/api/notes": {
       "get": {"operationId": "listNotes", "summary": "List the viewer's notes",
-        "parameters": [{"$ref": "#/components/parameters/Limit"}, {"name": "folder", "in": "query", "required": true, "schema": {"type": "string"}}]},
+        "parameters": [{"$ref": "#/components/parameters/Limit"}, {"name": "folder", "in": "query", "required": true, "schema": {"type": "string"}},
+          {"name": "tag", "in": "query", "schema": {"type": "array", "items": {"$ref": "#/components/schemas/Tag"}}},
+          {"name": "ids", "in": "query", "explode": false, "schema": {"type": "array", "items": {"type": "string"}}},
+          {"name": "filter", "in": "query", "style": "deepObject", "schema": {"type": "object"}}]},
       "post": {"operationId": "createNote", "summary": "Add a note",
         "parameters": [{"name": "Idempotency-Key", "in": "header", "schema": {"type": "string"}}],
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Note"}}}}}},
@@ -162,9 +167,39 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		t.Fatalf("listNotes required arguments: %s", req)
 	}
 	body := props("matter-clock__createNote")["body"].(map[string]any)
-	defs, _ := body["$defs"].(map[string]any)
-	if body["$ref"] != "#/$defs/Note" || defs["Note"] == nil || defs["Tag"] == nil || defs["Unused"] != nil {
-		t.Fatalf("createNote body schema: %v", body)
+	defs, _ := schemas["matter-clock__createNote"]["$defs"].(map[string]any)
+	if body["$ref"] != "#/$defs/Note" || body["$defs"] != nil || defs["Note"] == nil || defs["Tag"] == nil || defs["Unused"] != nil {
+		t.Fatalf("createNote input schema: %v", schemas["matter-clock__createNote"])
+	}
+	// Every reference resolves from the root of its inputSchema, where clients look.
+	for name, schema := range schemas {
+		if !strings.HasPrefix(name, "matter-clock__") {
+			continue
+		}
+		rootDefs, _ := schema["$defs"].(map[string]any)
+		var walk func(v any)
+		walk = func(v any) {
+			switch x := v.(type) {
+			case map[string]any:
+				for k, val := range x {
+					if ref, ok := val.(string); k == "$ref" && ok {
+						def, found := strings.CutPrefix(ref, "#/$defs/")
+						if !found || rootDefs[def] == nil {
+							t.Fatalf("%s: %s doesn't resolve from the input schema's root", name, ref)
+						}
+					}
+					walk(val)
+				}
+			case []any:
+				for _, val := range x {
+					walk(val)
+				}
+			}
+		}
+		walk(schema)
+	}
+	if tag := props("matter-clock__listNotes")["query"].(map[string]any)["properties"].(map[string]any)["tag"].(map[string]any); tag["items"].(map[string]any)["$ref"] != "#/$defs/Tag" {
+		t.Fatalf("listNotes tag schema: %v", tag)
 	}
 	if raw, _ := json.Marshal(defs["Note"]); !strings.Contains(string(raw), `"#/$defs/Tag"`) {
 		t.Fatalf("createNote nested schema: %s", raw)
@@ -184,6 +219,24 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if c := last(); c.method != "GET" || c.path != "/api/notes" || c.query != "limit=5" {
 		t.Fatalf("listNotes reached the module as %+v", c)
 	}
+	// Arrays and objects go the way the document's style and explode say.
+	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"query": map[string]any{
+		"tag": []any{"court", "billing"}, "ids": []any{"a", "b"}, "filter": map[string]any{"color": "red", "size": 2}}})); isErr {
+		t.Fatalf("listNotes with arrays: %v", out)
+	}
+	if c := last(); c.query != "filter%5Bcolor%5D=red&filter%5Bsize%5D=2&ids=a%2Cb&tag=court&tag=billing" {
+		t.Fatalf("listNotes arrays reached the module as %q", c.query)
+	}
+	// Many lists at once share the cached schemas without changing them.
+	var lists sync.WaitGroup
+	for range 8 {
+		lists.Go(func() {
+			if _, err := json.Marshal(x.app.listModuleTools(context.Background())); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	lists.Wait()
 
 	// A JSON write and a form write reach the module with their bodies.
 	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "call the clerk"}})); isErr {
@@ -201,6 +254,24 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	if r := mcpCall(x.staff, "matter-clock__listNotes", map[string]any{"idempotency_key": "k"}); !strings.Contains(r.body, "idempotency_key is not allowed") {
 		t.Fatalf("idempotency_key on an operation that takes none: %s", r.body)
+	}
+	// The /mcp request's own Idempotency-Key header reaches only an operation that
+	// takes a key.
+	call := func(name string, args map[string]any) resp {
+		return x.staff.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": name, "arguments": args}}, "Idempotency-Key", "header-key")
+	}
+	if isErr, out := moduleToolOut(t, call("matter-clock__listNotes", nil)); isErr {
+		t.Fatalf("listNotes with a header key: %v", out)
+	}
+	if c := last(); c.idem != "" {
+		t.Fatalf("listNotes passed the header key %q to the module", c.idem)
+	}
+	if isErr, out := moduleToolOut(t, call("matter-clock__createNote", map[string]any{"body": map[string]any{"text": "header"}})); isErr {
+		t.Fatalf("createNote with a header key: %v", out)
+	}
+	if c := last(); c.idem != "header-key" {
+		t.Fatalf("createNote passed Idempotency-Key %q to the module", c.idem)
 	}
 	// A path argument that would change the route stops before the module.
 	before := count()
@@ -330,5 +401,64 @@ func TestParseModuleToolsTellsBrokenFromEmpty(t *testing.T) {
 	}
 	if tools, ok := parseModuleTools("m", "M", []byte(`{"openapi":"3.1.0","paths":{}}`)); !ok || len(tools) != 0 {
 		t.Fatalf("an empty document: %v %v", tools, ok)
+	}
+}
+
+// An update saves the new version before the new container is up. A tools/list in
+// that window reads the old container's document; once the new container is up, the
+// list shows the new version's tools instead of keeping the old ones.
+func TestModuleToolsFollowTheDeployedContainer(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	building, proceed := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(proceed) }) })
+	x.rt.Serve("matter-clock", func(m testkit.Module) http.Handler {
+		spec := moduleToolsSpec
+		if m.Deployment.Version == "1.0.1" {
+			close(building)
+			<-proceed
+			spec = strings.Replace(spec, `"pinNote"`, `"pinNoteAgain"`, 1)
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, spec)
+		})
+	})
+	x.installSample()
+	list := func() string {
+		return x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).body
+	}
+	if !strings.Contains(list(), `"matter-clock__pinNote"`) {
+		t.Fatal("the installed module's tools are not listed")
+	}
+	newer := x.build(func(f map[string][]byte) {
+		f[modules.ManifestFile] = bytes.Replace(f[modules.ManifestFile], []byte(`version: "1.0.0"`), []byte(`version: "1.0.1"`), 1)
+	})
+	done := make(chan string, 1)
+	go func() {
+		_, problem := x.tabForm(x.admin, "update", url.Values{"module_id": {"matter-clock"}}, newer)
+		done <- problem
+	}()
+	select {
+	case <-building:
+	case problem := <-done:
+		t.Fatalf("the update ended before its container was deployed: %s", problem)
+	case <-time.After(time.Minute):
+		t.Fatal("the update never deployed its container")
+	}
+	if in, err := x.app.Modules.Installed(context.Background(), "matter-clock"); err != nil || in.Version != "1.0.1" {
+		t.Fatalf("while the new container comes up the stored version is %v %v", in, err)
+	}
+	if body := list(); !strings.Contains(body, `"matter-clock__pinNote"`) {
+		t.Fatalf("the old container's tools during the update: %s", body)
+	}
+	once.Do(func() { close(proceed) })
+	if problem := <-done; problem != "" {
+		t.Fatalf("update: %s", problem)
+	}
+	body := list()
+	if !strings.Contains(body, `"matter-clock__pinNoteAgain"`) || strings.Contains(body, `"matter-clock__pinNote"`) {
+		t.Fatalf("after the update the list kept the old container's tools: %s", body)
 	}
 }

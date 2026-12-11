@@ -92,6 +92,8 @@ type Service struct {
 	mu      sync.Mutex // serializes lifecycle changes
 	cacheMu sync.RWMutex
 	cache   map[string]*Installed
+	// deploys counts each module's container deployments in this process; see Deploys.
+	deploys map[string]uint64
 	aiOnce  sync.Once
 	aiErr   error
 	// AIBaseURLs overrides provider endpoints, as doctender.Router.BaseURLs does.
@@ -1081,6 +1083,7 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 		if err == nil {
 			err = s.d.Runtime.Deploy(ctx, dep)
 		}
+		s.deployed(r.ID)
 		if err != nil {
 			errs = append(errs, "container: "+err.Error())
 		}
@@ -1113,6 +1116,7 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 // bringDown removes the module from the screens and stops its container.
 func (s *Service) bringDown(ctx context.Context, module string, remove bool) []string {
 	s.forget(module)
+	defer s.deployed(module)
 	var errs []string
 	if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM core.module_public_pages WHERE module_id = $1`, module); err != nil {
 		errs = append(errs, "public_pages: "+err.Error())
@@ -1770,6 +1774,25 @@ func (s *Service) forget(id string) {
 	s.cacheMu.Lock()
 	delete(s.cache, id)
 	s.cacheMu.Unlock()
+}
+
+func (s *Service) deployed(id string) {
+	s.cacheMu.Lock()
+	if s.deploys == nil {
+		s.deploys = map[string]uint64{}
+	}
+	s.deploys[id]++
+	s.cacheMu.Unlock()
+}
+
+// Deploys counts the container deployments this process has run for a module. An
+// update saves the new version before its container is up, so a reader that keeps
+// what a module serves goes by this count too: a document read in between came from
+// the old container and is read again once the count moves.
+func (s *Service) Deploys(id string) uint64 {
+	s.cacheMu.RLock()
+	defer s.cacheMu.RUnlock()
+	return s.deploys[id]
 }
 
 // Installed returns an installed module's manifest and approvals. It reads through a

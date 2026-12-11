@@ -36,27 +36,36 @@ type moduleTool struct {
 	Body       string // "json", "form" or "" for none
 	// Query lists the query parameters the module documents, with their schemas.
 	Query []toolParam
-	// BodySchema is the request body's JSON schema, with the module's shared
-	// schemas carried along under $defs; nil when the module gave none.
+	// BodySchema is the request body's JSON schema; nil when the module gave none.
 	BodySchema map[string]any
+	// Defs holds the module's shared schemas that the body and query schemas point
+	// at as "#/$defs/{name}". It goes at the root of the tool's inputSchema, where
+	// those references resolve.
+	Defs map[string]any
 	// Idempotent is true when the operation takes an Idempotency-Key header.
 	Idempotent bool
 }
 
 // toolParam is one query parameter of a module tool.
 type toolParam struct {
-	Name        string
-	Required    bool
-	Description string
-	Schema      map[string]any
+	Name     string
+	Required bool
+	// Schema carries the parameter's description, added when the list is read.
+	Schema map[string]any
+	// Style and Explode say how the module reads an array or object value, as in
+	// OpenAPI; empty Style is "form" and nil Explode is OpenAPI's default for it.
+	Style   string
+	Explode *bool
 }
 
 type moduleToolEntry struct {
 	version string
+	deploys uint64
 	tools   []moduleTool
 }
 
-// moduleToolCache keeps each module's tools until its installed version changes.
+// moduleToolCache keeps each module's tools until its installed version changes or
+// its container is deployed again.
 type moduleToolCache struct {
 	mu       sync.Mutex
 	byModule map[string]moduleToolEntry
@@ -159,8 +168,12 @@ func (a *App) moduleToolWait(ctx context.Context) time.Duration {
 
 func (a *App) toolsOf(ctx context.Context, in *modules.Installed) []moduleTool {
 	c := &a.modTools
+	// The count is read before the document, so a document an old container serves
+	// while an update brings up the new one is kept under the old count and read
+	// again once the new container is up.
+	deploys := a.ext.Modules.Deploys(in.ID)
 	c.mu.Lock()
-	if e, ok := c.byModule[in.ID]; ok && e.version == in.Version {
+	if e, ok := c.byModule[in.ID]; ok && e.version == in.Version && e.deploys == deploys {
 		c.mu.Unlock()
 		return e.tools
 	}
@@ -187,7 +200,7 @@ func (a *App) toolsOf(ctx context.Context, in *modules.Installed) []moduleTool {
 	if c.byModule == nil {
 		c.byModule = map[string]moduleToolEntry{}
 	}
-	c.byModule[in.ID] = moduleToolEntry{version: in.Version, tools: tools}
+	c.byModule[in.ID] = moduleToolEntry{version: in.Version, deploys: deploys, tools: tools}
 	c.mu.Unlock()
 	return tools
 }
@@ -199,6 +212,8 @@ type openapiParam struct {
 	Required    bool           `json:"required"`
 	Description string         `json:"description"`
 	Schema      map[string]any `json:"schema"`
+	Style       string         `json:"style"`
+	Explode     *bool          `json:"explode"`
 }
 
 // openapiComponents is the part of a module's document that $refs point into.
@@ -223,13 +238,13 @@ func (c openapiComponents) resolveParam(p openapiParam) (openapiParam, bool) {
 const componentSchemaRef = "#/components/schemas/"
 
 // toolSchema copies a schema for an MCP inputSchema. References to the module's
-// shared schemas point at $defs instead, and every schema they reach rides along
-// there, so a client sees the whole shape without the module's document.
-func (c openapiComponents) toolSchema(schema map[string]any) map[string]any {
+// shared schemas point at "#/$defs/{name}" instead, and every schema they reach is
+// copied into defs, which the caller puts at the root of the inputSchema, so a client
+// sees the whole shape without the module's document.
+func (c openapiComponents) toolSchema(schema, defs map[string]any) map[string]any {
 	if schema == nil {
 		return nil
 	}
-	defs := map[string]any{}
 	var walk func(v any) any
 	walk = func(v any) any {
 		switch x := v.(type) {
@@ -275,9 +290,6 @@ func (c openapiComponents) toolSchema(schema map[string]any) map[string]any {
 			def = map[string]any{}
 		}
 		defs[name] = walk(def)
-	}
-	if len(defs) > 0 {
-		root["$defs"] = defs
 	}
 	return root
 }
@@ -340,11 +352,12 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 			if t.Summary == "" {
 				t.Summary = op.Description
 			}
+			defs := map[string]any{}
 			if op.RequestBody != nil {
 				if c, has := op.RequestBody.Content["application/json"]; has {
-					t.Body, t.BodySchema = "json", doc.Components.toolSchema(c.Schema)
+					t.Body, t.BodySchema = "json", doc.Components.toolSchema(c.Schema, defs)
 				} else if c, has := op.RequestBody.Content["application/x-www-form-urlencoded"]; has {
-					t.Body, t.BodySchema = "form", doc.Components.toolSchema(c.Schema)
+					t.Body, t.BodySchema = "form", doc.Components.toolSchema(c.Schema, defs)
 				} else {
 					continue // a file upload form; the module's JSON routes cover the rest
 				}
@@ -369,7 +382,16 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				case p.In == "path" && !containsString(t.PathParams, p.Name):
 					t.PathParams = append(t.PathParams, p.Name)
 				case p.In == "query":
-					t.Query = append(t.Query, toolParam{Name: p.Name, Required: p.Required, Description: p.Description, Schema: doc.Components.toolSchema(p.Schema)})
+					// The copy is this tool's own, so the description goes on it here,
+					// before the tool is cached and shared by every list.
+					schema := doc.Components.toolSchema(p.Schema, defs)
+					if schema == nil {
+						schema = map[string]any{"type": "string"}
+					}
+					if _, has := schema["description"]; !has && p.Description != "" {
+						schema["description"] = p.Description
+					}
+					t.Query = append(t.Query, toolParam{Name: p.Name, Required: p.Required, Schema: schema, Style: p.Style, Explode: p.Explode})
 				case p.In == "header" && strings.EqualFold(p.Name, "Idempotency-Key"):
 					t.Idempotent = true
 				}
@@ -378,6 +400,9 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") && !containsString(t.PathParams, strings.Trim(seg, "{}")) {
 					t.PathParams = append(t.PathParams, strings.Trim(seg, "{}"))
 				}
+			}
+			if len(defs) > 0 {
+				t.Defs = defs
 			}
 			sort.Strings(t.PathParams)
 			t.Name = module + moduleToolSep + unsafeToolChars.ReplaceAllString(op.OperationID, "_")
@@ -439,17 +464,10 @@ func (a *App) listModuleTools(ctx context.Context) []map[string]any {
 		}
 		queryProps := map[string]any{}
 		var queryRequired []string
+		// The cached schemas are shared by every list running at once, so they are
+		// only read here, never changed.
 		for _, q := range t.Query {
-			prop := q.Schema
-			if prop == nil {
-				prop = map[string]any{"type": "string"}
-			}
-			if q.Description != "" {
-				if _, has := prop["description"]; !has {
-					prop["description"] = q.Description
-				}
-			}
-			queryProps[q.Name] = prop
+			queryProps[q.Name] = q.Schema
 			if q.Required {
 				queryRequired = append(queryRequired, q.Name)
 			}
@@ -476,6 +494,9 @@ func (a *App) listModuleTools(ctx context.Context) []map[string]any {
 			description = t.ModuleName + ": " + t.Method + " /m/" + t.Module + t.Path
 		}
 		schema := map[string]any{"type": "object", "properties": properties}
+		if t.Defs != nil {
+			schema["$defs"] = t.Defs
+		}
 		if len(required) > 0 {
 			schema["required"] = required
 		}
@@ -545,13 +566,15 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		}
 		path = strings.ReplaceAll(path, "{"+p+"}", url.PathEscape(v))
 	}
+	// A key reaches the module only when its document says the operation takes one;
+	// an /mcp request's own Idempotency-Key header is not passed to any other.
 	idemKey := args.IdempotencyKey
-	if idemKey == "" {
-		idemKey = r.Header.Get("Idempotency-Key")
-	}
-	if args.IdempotencyKey != "" && !t.Idempotent {
+	if idemKey != "" && !t.Idempotent {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is not allowed for this operation"})
 		return
+	}
+	if idemKey == "" && t.Idempotent {
+		idemKey = r.Header.Get("Idempotency-Key")
 	}
 	if len(idemKey) > domain.IdempotencyKeyMaxChars {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is too long"})
@@ -559,7 +582,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	q := url.Values{}
 	for k, v := range args.Query {
-		q.Set(k, argString(v))
+		addQuery(q, t.queryParam(k), v)
 	}
 	var body []byte
 	ctype := ""
@@ -640,8 +663,8 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	a.serveModule(rec, call)
 	if rec.aborted {
 		msg := `{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The module stopped partway through its answer, so this call may or may not have done its work. Check before you call it again."}`
-		if idemKey != "" {
-			msg = `{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The module stopped partway through its answer, so this call may or may not have done its work. Calling again with the same idempotency key does it at most once."}`
+		if idemKey != "" { // only set where the module's document takes a key
+			msg = `{"code":"module_answer_cut_off","status":502,"outcome":"unknown","message":"The module stopped partway through its answer, so this call may or may not have done its work. This operation takes an idempotency key, so calling again with the same key should not do the work twice."}`
 		}
 		rpcReply(w, req.ID, toolResult(http.StatusBadGateway, "application/json", []byte(msg)), nil)
 		return
@@ -652,6 +675,76 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		return
 	}
 	rpcReply(w, req.ID, toolResult(rec.Code, rec.Header().Get("Content-Type"), rec.Body.Bytes()), nil)
+}
+
+// queryParam is the tool's documented query parameter called name, or a plain one.
+func (t moduleTool) queryParam(name string) toolParam {
+	for _, p := range t.Query {
+		if p.Name == name {
+			return p
+		}
+	}
+	return toolParam{Name: name}
+}
+
+// addQuery puts one query argument on q the way the module's document says it reads
+// it (OpenAPI style and explode). Form style, the default, sends each item of an
+// array as its own key=value and each field of an object as field=value; with
+// explode off they go comma-separated in one value. deepObject sends name[field].
+func addQuery(q url.Values, p toolParam, v any) {
+	style := p.Style
+	if style == "" {
+		style = "form"
+	}
+	explode := style == "form"
+	if p.Explode != nil {
+		explode = *p.Explode
+	}
+	switch x := v.(type) {
+	case []any:
+		if explode {
+			for _, item := range x {
+				q.Add(p.Name, argString(item))
+			}
+			return
+		}
+		sep := ","
+		switch style {
+		case "spaceDelimited":
+			sep = " "
+		case "pipeDelimited":
+			sep = "|"
+		}
+		var parts []string
+		for _, item := range x {
+			parts = append(parts, argString(item))
+		}
+		q.Add(p.Name, strings.Join(parts, sep))
+	case map[string]any:
+		var keys []string
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		switch {
+		case style == "deepObject":
+			for _, k := range keys {
+				q.Add(p.Name+"["+k+"]", argString(x[k]))
+			}
+		case explode:
+			for _, k := range keys {
+				q.Add(k, argString(x[k]))
+			}
+		default:
+			var parts []string
+			for _, k := range keys {
+				parts = append(parts, k, argString(x[k]))
+			}
+			q.Add(p.Name, strings.Join(parts, ","))
+		}
+	default:
+		q.Add(p.Name, argString(v))
+	}
 }
 
 func argString(v any) string {
