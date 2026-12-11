@@ -503,8 +503,11 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 			return err
 		}
 		// Nor does it schedule while a schedule whose outcome is unknown stands: the processor
-		// may hold that charge, so a second one could charge the invoice twice.
-		unknown, err := s.queryCharges(ctx, `WHERE invoice_id = $1 AND attention = $2`, id, attentionScheduleUnknown)
+		// may hold that charge, so a second one could charge the invoice twice. An
+		// occurrence_mismatch or transaction_conflict charge no longer scheduled holds the
+		// invoice the same way until staff mark it checked: its module confirmed a cancel of
+		// the old schedule (cancelledFlagged), but what it reported isn't checked yet.
+		unknown, err := s.queryCharges(ctx, `WHERE invoice_id = $1 AND attention IN ($2, $3, $4)`, id, attentionScheduleUnknown, attentionMismatch, attentionConflict)
 		if err != nil {
 			return err
 		}
