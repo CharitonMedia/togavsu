@@ -644,11 +644,17 @@ const OfflineQueueJS = `(function(){
     return saved;
   }
   function saveResult(url, status, responseURL, redirected, getHeader){
-    if (redirected || (responseURL && saveURL(responseURL) !== saveURL(url))) return {status:0, redirected:true};
-    var saved = status >= 200 && status < 300 && getHeader("X-Togavsu-Autosave") === "saved";
+    if (redirected || (responseURL && saveURL(responseURL) !== saveURL(url))) {
+      return {status:0, redirected:true, verify:true};
+    }
+    var success = status >= 200 && status < 300;
+    var acknowledgment = getHeader("X-Togavsu-Autosave");
+    var saved = success && acknowledgment === "saved";
     return {
       status:status,
       saved:saved,
+      verify:success && !saved,
+      acknowledgment:acknowledgment,
       navigation:saved ? readNavigation(getHeader) : null,
       retryAfter:getHeader("Retry-After")
     };
@@ -708,37 +714,71 @@ const OfflineQueueJS = `(function(){
         method: "GET", headers: draftHeaders(item, true), credentials: requestCredentials(item),
         cache: "no-store", redirect: "manual", signal: signal
       });
-      return result.saved ? result : {status:0, retryAfter:result.retryAfter};
+      if (result.status === 204 && result.saved) return result;
+      return {
+        status:0, retryAfter:result.retryAfter,
+        notSaved:result.status === 204 && result.acknowledgment === "not-saved"
+      };
     } catch (e) { return {status:0}; }
   }
-  async function watchSave(item, send, received){
+  async function boundedCheck(item, check){
+    var wait;
+    try {
+      return await Promise.race([
+        checkSaved(item, check.signal),
+        new Promise(function(resolve){
+          wait = window.setTimeout(function(){ resolve({status:0}); }, SAVE_WAIT);
+        })
+      ]);
+    } finally {
+      window.clearTimeout(wait);
+      check.abort();
+    }
+  }
+  async function watchSave(item, send, beforeCheck, received){
     var save = new AbortController();
     var check = new AbortController();
     var wait;
-    var response = send(save.signal);
+    var startCheck;
+    var publishing;
+    var reply;
     var recovery = new Promise(function(resolve){
-      wait = window.setTimeout(function(){
-        var known = received?.();
-        if (known) { resolve(known); return; }
-        wait = window.setTimeout(function(){ resolve({status:0}); }, SAVE_WAIT);
-        checkSaved(item, check.signal).then(resolve);
-      }, SAVE_WAIT);
+      startCheck = resolve;
+      wait = window.setTimeout(startCheck, SAVE_WAIT);
+    }).then(function(){
+      window.clearTimeout(wait);
+      var known = received?.();
+      if (known && !known.verify) return known;
+      publishing = beforeCheck();
+      return boundedCheck(item, check);
+    });
+    var recovered = recovery.then(function(result){
+      var known = received?.() || reply;
+      if (!result.saved && known) {
+        if (!known.verify && known.status) result = known;
+        else result.saveRetryAfter = known.retryAfter;
+      }
+      return {result:result, abandoned:true};
     });
     try {
       var outcome = await Promise.race([
-        response.then(function(result){ return {result:result}; }),
-        recovery.then(function(result){
-          return {result:result.saved ? result : received?.() || result, abandoned:true};
-        })
+        send(save.signal).catch(function(){ return {status:0}; }).then(function(result){
+          reply = result;
+          if (result.verify) startCheck();
+          if (result.verify || (publishing && !result.status)) return recovered;
+          return {result:result};
+        }),
+        recovered
       ]);
       if (outcome.abandoned) save.abort();
       return outcome.result;
     } finally {
       window.clearTimeout(wait);
       check.abort();
+      await publishing;
     }
   }
-  async function post(item, form, params){
+  async function post(item, form, params, beforeCheck){
     var invalid = {status:400};
     if (typeof item.url !== "string" || !item.url || typeof item.body !== "string") return invalid;
     if (document.baseURI) {
@@ -775,7 +815,7 @@ const OfflineQueueJS = `(function(){
           method: "POST", headers: hdrs, body: body, credentials: requestCredentials(item),
           redirect: "manual", signal: signal
         });
-      });
+      }, beforeCheck);
     } catch (e) { return {status:0}; }
   }
   function rejected(status){
@@ -797,36 +837,42 @@ const OfflineQueueJS = `(function(){
     if (retry && retry.id === draftId(item.id) && retry.at > (item.retryAt || 0)) return retry;
     return {at:item.retryAt || 0, delay:item.retryDelay || 0};
   }
-  async function deferRetry(item, retryAfter, form){
+  function retryAfterDelay(value, now){
+    var hint = (value || "").trim();
+    var wait = /^\d+$/.test(hint) ? Number(hint) * 1000 : Date.parse(hint) - now;
+    return Number.isFinite(wait) ? wait : 0;
+  }
+  async function publishRetry(item, form){
+    if (mem.has(item.id)) {
+      await storeEntry(item, form);
+      return !mem.has(item.id);
+    }
+    try {
+      localStorage.setItem(ENTRY_PREFIX + item.id, JSON.stringify(item));
+      forgetMarker(item.id);
+      return true;
+    } catch (e) { return false; }
+  }
+  async function deferRetry(item, result, form){
     var now = Date.now();
     var delay = Math.min(60000, (retryState(item).delay || 500) * 2);
-    var hint = (retryAfter || "").trim();
-    var wait = /^\d+$/.test(hint) ? Number(hint) * 1000 : Date.parse(hint) - now;
-    if (Number.isFinite(wait)) wait = Math.max(delay, wait);
-    else wait = delay;
+    var wait = Math.max(delay, retryAfterDelay(result.retryAfter, now), retryAfterDelay(result.saveRetryAfter, now));
     retry = {id:draftId(item.id), at:now + wait, delay:delay};
     item.retryAt = retry.at;
     item.retryDelay = delay;
     // Keep the send turn until the retry time is shared or has passed.
-    while (shared && Date.now() < item.retryAt) {
-      var published = await withQueue(async function(){
-        if (mem.has(item.id)) {
-          await storeEntry(item, form);
-          return !mem.has(item.id);
-        }
-        try {
-          localStorage.setItem(ENTRY_PREFIX + item.id, JSON.stringify(item));
-          forgetMarker(item.id);
-          return true;
-        } catch (e) { return false; }
-      });
+    var published = !shared;
+    while (!published && Date.now() < item.retryAt) {
+      published = await withQueue(function(){ return publishRetry(item, form); });
       if (published) break;
       var remaining = item.retryAt - Date.now();
       if (remaining > 0) {
         await new Promise(function(resolve){ window.setTimeout(resolve, Math.min(1000, remaining)); });
       }
     }
-    if (navigator.onLine) wakeAfter(Math.max(0, item.retryAt - Date.now()));
+    var canRelease = published || !item.verifyBeforeRetry;
+    if (canRelease && navigator.onLine) wakeAfter(Math.max(0, item.retryAt - Date.now()));
+    return canRelease;
   }
   function notifyFailure(form, status){
     var target = form || document.body;
@@ -857,35 +903,73 @@ const OfflineQueueJS = `(function(){
     var notice = form.querySelector("[data-autosave-storage-error]");
     if (notice) notice.remove();
   }
+  function sameForm(a, b){
+    if (String(a.url).split("?")[0] !== String(b.url).split("?")[0]) return false;
+    var first = draftHeaders(a, true)[FORM_HEADER];
+    var second = draftHeaders(b, true)[FORM_HEADER];
+    // When either identity is missing, keep edits to the endpoint in order.
+    return !first || !second || first === second;
+  }
+  async function replayHead(batch){
+    var blocked = [];
+    for (var item of await readQueue() || []) {
+      if (!batch.has(draftId(item.id))) return;
+      if (blocked.some(function(earlier){ return sameForm(earlier, item); })) {
+        blocked.push(item);
+        continue;
+      }
+      if (isMarker(item)) {
+        // Subscribe before releasing the queue lock so removal can wake us.
+        waitingFor = item.id;
+        watchOwner(item);
+        return;
+      }
+      var wait = retryState(item).at - Date.now();
+      if (wait <= 0) return item;
+      wakeAfter(wait);
+      if (!item.verifyBeforeRetry) return;
+      blocked.push(item);
+    }
+  }
   async function replay(batch, live, transmit, liveForm){
     waitingFor = null;
-    while (navigator.onLine) {
-      var head = await withQueue(async function(){
-        var q = await readQueue();
-        var item = q && q[0];
-        if (isMarker(item) && batch.has(draftId(item.id))) {
-          // Subscribe before releasing the queue lock so removal can wake us.
-          waitingFor = item.id;
-          watchOwner(item);
-        }
-        return item;
-      });
-      if (!navigator.onLine || !head || !batch.has(draftId(head.id)) || isMarker(head)) return;
-      var wait = retryState(head).at - Date.now();
-      if (wait > 0) { wakeAfter(wait); return; }
+    var head;
+    while (head || navigator.onLine) {
+      if (!head) {
+        head = await withQueue(function(){ return replayHead(batch); });
+        if (!navigator.onLine || !head) return;
+      }
       var id = draftId(head.id);
       var original = originals.get(id);
-      var useXHR = original || (live && head.id === live.id);
+      var useXHR = !head.verifyBeforeRetry && (original || (live && head.id === live.id));
       originals.delete(id);
       delete head.waiting;
       var params = isWholeForm(head) ? new URLSearchParams(head.body) : null;
       var form = original ? original.form : useXHR ? liveForm : findForm(head, params);
-      var result = original ? await original.transmit() : useXHR ? await transmit() : await post(head, form, params);
+      function beforeCheck(){
+        // A tab that picks up this draft during the check must verify it too.
+        head.verifyBeforeRetry = true;
+        if (shared) return withQueue(function(){ return publishRetry(head, form); }).catch(function(){});
+        return Promise.resolve();
+      }
+      var result;
+      if (head.verifyBeforeRetry) {
+        // The previous POST may have committed after the check. Ask again
+        // before any resend, including after another tab picks up the draft.
+        result = await boundedCheck(head, new AbortController());
+        if (result.notSaved) result = await post(head, form, params, beforeCheck);
+      } else {
+        result = original ? await original.transmit(beforeCheck) :
+          useXHR ? await transmit(beforeCheck) : await post(head, form, params, beforeCheck);
+      }
       var status = result.status;
       if (!result.saved && !rejected(status)) {
         if (useXHR && status >= 400 && !result.reported) notifyFailure(form, status);
-        await deferRetry(head, result.retryAfter, form);
-        return;
+        var canRelease = await deferRetry(head, result, form);
+        if (!head.verifyBeforeRetry) return;
+        // Keep control of this draft if storage cannot share its retry state.
+        if (canRelease) head = null;
+        continue;
       }
       retry = null;
       var completed = new Promise(function(release){
@@ -897,6 +981,7 @@ const OfflineQueueJS = `(function(){
       // Keep the send turn until other tabs can see the terminal result.
       await withQueue(finishEntry);
       await completed;
+      head = null;
     }
   }
   function flush(){
@@ -952,7 +1037,8 @@ const OfflineQueueJS = `(function(){
       } else {
         // Keep the original XHR for its first turn. Other tabs can replay the
         // stored copy if this tab closes before sending it.
-        var original = navigator.onLine && (!q || retryState(q[0]).at <= Date.now());
+        var original = navigator.onLine && (!q || retryState(q[0]).at <= Date.now() ||
+          (q[0].verifyBeforeRetry && !sameForm(q[0], entry)));
         await queueEntry(entry, form, original ? {transmit:transmit, form:form} : null);
         reportQueued();
       }
@@ -1225,8 +1311,8 @@ const OfflineQueueJS = `(function(){
           }
         });
       }
-      async function transmit(){
-        var result = await watchSave(entry, sendLive, function(){ return response; });
+      async function transmit(beforeCheck){
+        var result = await watchSave(entry, sendLive, beforeCheck, function(){ return response; });
         queued = !result.saved && !rejected(result.status);
         if (abandoned && !queued) settleHTMX();
         return result;
@@ -1474,8 +1560,13 @@ func autosaveHandler(form Form, drafts autosaveDrafts) http.Handler {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			ok, err := drafts.check(r, draft)
+			if err != nil {
+				http.Error(w, "save check failed", http.StatusServiceUnavailable)
+				return
+			}
 			status := "not-saved"
-			if ok, err := drafts.check(r, draft); ok && err == nil {
+			if ok {
 				status = "saved"
 			}
 			w.Header().Set("X-Togavsu-Autosave", status)

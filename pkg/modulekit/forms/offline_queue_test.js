@@ -9,6 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, "autosave.go"), "utf8");
 const js = source.split("const OfflineQueueJS = `")[1].split("`\n\n// RepeatingJS")[0];
 
 const saved = { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "saved" }) };
+const notSaved = { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "not-saved" }) };
 
 function deferred() {
   let resolve;
@@ -1329,7 +1330,7 @@ async function unpublishedDraftBlocksLaterPublication() {
   assert.deepEqual(first.calls, ["name=" + old + "&csrf=csrf", "name=New&csrf=csrf"]);
 }
 
-async function completeAcrossTabsWhenDraftCleanupFails(storage) {
+async function completeAcrossTabsWhenDraftCleanupFails(storage, confirmByCheck = false) {
   const first = browser(false, storage);
   const second = browser(false, storage);
   const gate = deferred();
@@ -1337,10 +1338,11 @@ async function completeAcrossTabsWhenDraftCleanupFails(storage) {
   const blockedWrite = deferred();
   await first.api.enqueue("/save", "name=Old");
   const oldKey = Array.from(storage.values.keys()).find((key) => key.startsWith("togavsu-forms:entry:"));
-  first.fetch(async () => {
+  first.fetch(async (url, options) => {
+    if (options.method === "GET") return saved;
     started.resolve();
     await gate.promise;
-    return saved;
+    return confirmByCheck ? { status: 204 } : saved;
   });
   const turn = first.api.flush();
   await started.promise;
@@ -1360,7 +1362,7 @@ async function completeAcrossTabsWhenDraftCleanupFails(storage) {
     if (key === oldKey) throw new Error("entry overwrite failed");
   };
   await Promise.all([turn, next, first.api.flush()]);
-  assert.deepEqual(first.calls, ["name=Old"]);
+  assert.deepEqual(first.calls, confirmByCheck ? ["name=Old", undefined] : ["name=Old"]);
   assert.deepEqual(second.calls, ["name=New"]);
   assert.ok(storage.values.has(oldKey), "the old body is still in storage");
   const reloaded = browser(false, storage);
@@ -1445,10 +1447,11 @@ async function checksHungReplay(outcome) {
   let original, statusCheck;
   b.fetch(async (url, options) => {
     if (options.method === "GET") {
+      if (statusCheck) return outcome === "landed after check" ? saved : notSaved;
       statusCheck = options;
       if (outcome === "hung") return hungCheck.promise;
       if (outcome === "failed") throw new TypeError("Network error");
-      return outcome === "saved" ? saved : { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "not-saved" }) };
+      return outcome === "saved" ? saved : notSaved;
     }
     attempts.push(options);
     if (attempts.length === 1) {
@@ -1485,16 +1488,148 @@ async function checksHungReplay(outcome) {
     await b.advance(999);
     assert.equal(attempts.length, 1);
     await b.advance(1);
-    assert.equal(attempts[1].headers["X-Togavsu-Autosave-Draft"], original.headers["X-Togavsu-Autosave-Draft"]);
+    if (outcome !== "landed after check") {
+      assert.equal(attempts[1].headers["X-Togavsu-Autosave-Draft"], original.headers["X-Togavsu-Autosave-Draft"]);
+    }
   }
-  assert.deepEqual(attempts.map(({ body }) => body), outcome === "saved" ?
+  const confirmed = outcome === "saved" || outcome === "landed after check";
+  assert.deepEqual(attempts.map(({ body }) => body), confirmed ?
     ["name=First", "name=Second"] : ["name=First", "name=First", "name=Second"]);
   assert.deepEqual(b.queue(), []);
   hungSave.resolve(saved);
   hungCheck.resolve(saved);
   await new Promise(setImmediate);
   await b.api.flush();
-  assert.equal(attempts.length, outcome === "saved" ? 2 : 3);
+  assert.equal(attempts.length, confirmed ? 2 : 3);
+}
+
+async function checksBareSave(live, outcome, redirected = false) {
+  const b = browser(false);
+  const form = { "hx-post": "/save?view=old", "data-autosave-id": "response-a" };
+  const body = live ? "name=Old&csrf=csrf" : "name=Old";
+  const origin = "https://forms.example.test";
+  const response = {
+    status: 204,
+    url: new URL(redirected ? "/after-save" : form["hx-post"], origin).href,
+    headers: new Headers(outcome === "retry after" ? { "Retry-After": "3" } : {}),
+  };
+  const requests = [];
+  const checks = [];
+  const record = (url, options) => requests.push({ url, ...options });
+  const start = b.now();
+  const checkStarted = deferred();
+  const stalledCheck = deferred();
+  let updatedModule = false;
+  b.fetch(async (url, options) => {
+    if (options.method === "GET") {
+      checks.push({ url, ...options });
+      checkStarted.resolve();
+      if (updatedModule || outcome === "saved") return saved;
+      if (outcome === "not saved" || outcome === "retry after") return notSaved;
+      if (outcome === "hung") return stalledCheck.promise;
+      if (outcome === "bad status") return { ...saved, status: 200 };
+      return { status: 204 };
+    }
+    record(url, options);
+    return !live && requests.length === 1 ? response : saved;
+  });
+  let sending;
+  if (live) {
+    sending = b.sendRequest(b.configureRequest(form, { name: "Old" }), async (body, headers) => {
+      record(form["hx-post"], { body, headers });
+      return response;
+    });
+  } else {
+    await b.api.enqueue(form["hx-post"], body, {}, "response-a");
+    sending = b.api.flush();
+  }
+  await checkStarted.promise;
+  assert.equal(b.now(), start, "a bare success starts the check immediately");
+  assert.equal(checks[0].url, origin + "/save?view=old");
+  assert.equal(checks[0].headers["X-Togavsu-Autosave-Check"], requests[0].headers["X-Togavsu-Autosave-Draft"]);
+  assert.equal(checks[0].headers["X-Togavsu-Autosave-Form"], requests[0].headers["X-Togavsu-Autosave-Form"]);
+  if (outcome === "hung") {
+    await b.advance(59999);
+    assert.equal(checks[0].signal.aborted, false);
+    await b.advance(1);
+    assert.equal(checks[0].signal.aborted, true);
+  }
+  await sending;
+  if (outcome === "saved") {
+    assert.deepEqual(b.queue(), []);
+    await b.advance(60000);
+    assert.equal(checks.length, 1);
+    assert.deepEqual(requests.map(({ body }) => body), [body]);
+    return;
+  }
+
+  assert.deepEqual(b.queue().map(({ body }) => body), [body]);
+  const firstCheckEnd = b.now();
+  const delay = outcome === "retry after" ? 3000 : 1000;
+  assert.equal(b.queue()[0].retryAt, firstCheckEnd + delay);
+  await b.api.enqueue("/save?view=new", "name=New", {}, "response-a");
+  await b.api.enqueue("/save?view=other", "name=Other", {}, "response-b");
+  await b.api.flush();
+  assert.deepEqual(requests.map(({ body }) => body), [body, "name=Other"]);
+  assert.deepEqual(b.queue().map(({ body }) => body), [body, "name=New"]);
+  await b.advance(delay - 1);
+  assert.equal(checks.length, 1);
+  if (outcome === "hung") updatedModule = true;
+  await b.advance(1);
+  if (outcome === "legacy" || outcome === "bad status") {
+    assert.deepEqual(requests.map(({ body }) => body), [body, "name=Other"], "an unsupported check cannot authorize a resend");
+    assert.equal(b.queue()[0].retryAt, firstCheckEnd + 3000);
+    const reopened = browser(false, b.storage);
+    reopened.fetch(async (url, options) => {
+      if (options.method === "GET") return saved;
+      record(url, options);
+      return saved;
+    });
+    await reopened.advance(2000);
+    await reopened.api.flush();
+  }
+  assert.deepEqual(requests.map(({ body }) => body), outcome === "not saved" || outcome === "retry after" ?
+    [body, "name=Other", body, "name=New"] : [body, "name=Other", "name=New"]);
+  assert.equal(checks[1].headers["X-Togavsu-Autosave-Check"], requests[0].headers["X-Togavsu-Autosave-Draft"]);
+  assert.deepEqual(b.queue(), []);
+  stalledCheck.resolve(saved);
+}
+
+async function resumesAnUnconfirmedSave(live) {
+  const first = browser(false);
+  const checkStarted = deferred();
+  const checkReply = deferred();
+  const form = { "hx-post": "/save", "data-autosave-id": "response-a" };
+  first.fetch(async (url, options) => {
+    if (options.method === "POST") return { status: 204 };
+    checkStarted.resolve(options.headers["X-Togavsu-Autosave-Check"]);
+    return checkReply.promise;
+  });
+  let sending;
+  if (live) {
+    const request = first.configureRequest(form, { name: "Old" });
+    sending = first.sendRequest(request, async () => ({ status: 204 }));
+  } else {
+    await first.api.enqueue("/save", "name=Old", {}, "response-a");
+    sending = first.api.flush();
+  }
+  const id = await checkStarted.promise;
+  await first.api.heldDrafts();
+  // A tab that closes loses its locks and XHRs. Its localStorage remains.
+  const storage = sharedStorage();
+  storage.values = new Map(first.storage.values);
+  const reopened = browser(false, storage);
+  const requests = [];
+  reopened.fetch(async (url, options) => {
+    requests.push(options);
+    return saved;
+  });
+  await reopened.api.flush();
+  assert.deepEqual(requests.map(({ method }) => method), ["GET"]);
+  assert.equal(requests[0].headers["X-Togavsu-Autosave-Check"], id);
+  assert.deepEqual(reopened.queue(), []);
+  checkReply.resolve(saved);
+  await sending;
 }
 
 async function retriesWithoutNewEdits(live, retryAfter = null) {
@@ -1717,22 +1852,22 @@ async function unsuccessfulAcknowledgmentKeepsDraft(live, response) {
   const b = browser(false);
   const form = { "hx-post": "/save", "data-autosave": "1" };
   const old = "name=Old&csrf=csrf";
+  b.fetch(async (url, options) => {
+    assert.equal(options.redirect, "manual", "replay does not send the body to a redirect destination");
+    return options.method === "GET" ? notSaved : response;
+  });
   if (live) {
     await b.sendRequest(b.configureRequest(form, { name: "Old" }), async () => response);
   } else {
     await b.api.enqueue("/save", old);
-    b.fetch(async (url, options) => {
-      assert.equal(options.redirect, "manual", "replay does not send the body to a redirect destination");
-      return response;
-    });
     await b.api.flush();
   }
   assert.deepEqual(b.queue().map(({ body }) => body), [old]);
   assert.equal((await b.api.heldDrafts()).length, 0);
   await b.api.enqueue("/save", "name=New");
-  b.fetch(async () => saved);
+  b.fetch(async (url, options) => options.method === "GET" ? notSaved : saved);
   await b.advance(1000);
-  assert.deepEqual(b.calls, live ? [old, "name=New"] : [old, old, "name=New"]);
+  assert.deepEqual(b.calls, live ? [undefined, undefined, old, "name=New"] : [old, undefined, undefined, old, "name=New"]);
   assert.deepEqual(b.queue(), []);
 }
 
@@ -1958,12 +2093,17 @@ async function main() {
     maskedUnknownClearStaysPending(), recoversAfterStorageFailure(), repeatingRowRemovalReplaysInOrder(),
     unreadableDraftsStillGetSharedPositions(), unpublishedDraftBlocksLaterPublication(),
     completeAcrossTabsWhenDraftCleanupFails(sharedStorage()), completeAcrossTabsWhenDraftCleanupFails(storageWithIndexedDB()),
+    completeAcrossTabsWhenDraftCleanupFails(sharedStorage(), true),
     draftKeepsItsTurnWhenPlaceholderBecomesWritable(),
     offlineKeepsSaveInFlight(true), offlineKeepsSaveInFlight(false), previousPerEntryDraftKeepsItsPlace(),
     retriesWithoutNewEdits(true, "75"), retriesWithoutNewEdits(false, "date"), retriesWithoutNewEdits(false),
     interruptedResponseKeepsItsStatus(true), interruptedResponseKeepsItsStatus(false),
     acknowledgmentReleasesReplayWithOpenBody(), replayNavigationWaitsForMemoryDraft(), navigationKeepsHeldDraftThroughCleanup(),
-    ...["saved", "not saved", "failed", "hung"].map(checksHungReplay),
+    ...["saved", "not saved", "failed", "hung", "landed after check"].map(checksHungReplay),
+    ...[false, true].flatMap((live) => ["saved", "not saved", "legacy"].map((outcome) => checksBareSave(live, outcome))),
+    checksBareSave(true, "saved", true), checksBareSave(false, "saved", true),
+    checksBareSave(false, "hung"), checksBareSave(false, "bad status"), checksBareSave(false, "retry after"),
+    resumesAnUnconfirmedSave(true), resumesAnUnconfirmedSave(false),
     errorResponsesReleaseReplayWithOpenBody(), enqueueDropsCredentialHeaders(),
     unsuccessfulAcknowledgmentKeepsDraft(true, { status: 200, url: "https://forms.example.test/sign-in" }),
     unsuccessfulAcknowledgmentKeepsDraft(true, { ...saved, url: "https://forms.example.test/other-save" }),

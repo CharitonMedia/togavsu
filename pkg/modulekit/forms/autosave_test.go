@@ -140,6 +140,19 @@ func TestAutosaveDraftRepeatWhileSaving(t *testing.T) {
 	assertAutosaveStatus(t, AutosaveHandler(nil), "1.draft", "form", "not-saved")
 }
 
+func TestAutosaveCheckFailureDoesNotReportNotSaved(t *testing.T) {
+	h := autosaveHandler(Form{}, autosaveDrafts{
+		check: func(_ *http.Request, _ autosaveDraft) (bool, error) {
+			return false, errors.New("receipt lookup failed")
+		},
+	})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, autosaveDraftRequest(http.MethodGet, "1.draft", "form", nil))
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("X-Togavsu-Autosave") != "" {
+		t.Fatalf("failed check: status %d, headers %v", w.Code, w.Header())
+	}
+}
+
 func TestPostgresAutosaveDraftReceipts(t *testing.T) {
 	dsn := testkit.NewDatabase(t, "forms", t.Name())
 	conn, err := db.OpenPostgres(dsn, "")

@@ -663,18 +663,27 @@ How the pieces behave:
   `withCredentials` off and `include` when it was on. Drafts queued directly
   with `enqueue` use `include`. The browser supplies headers such as `Cookie`
   and `Origin`, and the destination's CORS policy applies.
-- Live saves and replays need a 2xx with `X-Togavsu-Autosave: saved` from the
-  save URL. A 2xx without the header keeps the draft queued. Replay uses manual
-  redirects and cancels the unused body after reading the status and headers.
+- Live saves and replays complete when the save URL returns a 2xx with
+  `X-Togavsu-Autosave: saved` or the status check confirms the save. A 2xx
+  without that acknowledgment starts the check right away, including after a
+  redirect. Replay uses manual redirects and checks the original save URL if the
+  browser hides the redirect response. Replay cancels unused response bodies.
   The queue applies `HX-Redirect`, `HX-Refresh`, or `HX-Location` from an
   acknowledged save only after all pending drafts are saved or durably stored.
-- After 60 seconds without a save response, the queue issues a GET to the same
-  URL. It sends the ID from `X-Togavsu-Autosave-Draft` in
+- The queue also checks after 60 seconds without a save response. It issues a
+  GET to the original save URL with the ID from `X-Togavsu-Autosave-Draft` in
   `X-Togavsu-Autosave-Check` and keeps `X-Togavsu-Autosave-Form` when present.
-  A 204 with `X-Togavsu-Autosave: saved` completes the draft. A check that
-  reports `not-saved`, fails, or goes unanswered for 60 seconds sends the draft
-  through the usual retry backoff. The queue cancels requests it stops waiting
-  for. Public status checks and their preflights share the public page rate limit.
+  A valid reply is a 204 with `X-Togavsu-Autosave: saved` or
+  `X-Togavsu-Autosave: not-saved`. A `saved` reply completes the draft. A
+  `not-saved` reply, an invalid reply, a failed check, or 60 seconds without a
+  check response keeps the draft queued with the usual retry backoff. The queue
+  cancels requests it stops waiting for. It checks again at retry time and
+  resends only after a `not-saved` reply. Other forms can save during backoff.
+  Later edits to the same form wait behind the earlier draft. Public status
+  checks and their preflights share the public page rate limit.
+- Update older modules to send the acknowledgment after committing a save and
+  answer the status check at the same URL. The current autosave handlers provide
+  both. A custom handler should return an error if it cannot read the receipt.
 - The handler serializes tagged saves for the same URL and form. It returns a
   saved acknowledgment for the exact ID of a committed draft without running
   the callback again. It returns 409 for an older, unsaved ID once a newer one

@@ -146,6 +146,7 @@ async function checkScriptOrder(inlineQueueFirst) {
   const sent = [];
   const replayedHeaders = [];
   const checks = [];
+  let checkAcknowledgment = "saved";
   const opened = [];
   const requests = [];
   let live;
@@ -238,7 +239,7 @@ async function checkScriptOrder(inlineQueueFirst) {
     fetch: async (url, { method, body, headers }) => {
       if (method === "GET") {
         checks.push({ url, headers });
-        return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "saved" }) };
+        return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": checkAcknowledgment }) };
       }
       assert.equal(live, undefined, "replay waits for the live HTMX request");
       sent.push({ body, csrf: headers["X-CSRF-Token"] });
@@ -315,6 +316,7 @@ async function checkScriptOrder(inlineQueueFirst) {
   await new Promise(setImmediate);
   assert.equal(live.headers.authorization, "request-auth");
   // XHR exposes the final URL and status after following a same-URL 303.
+  checkAcknowledgment = "not-saved";
   live.respond(204, new Headers());
   await window.TogavsuFormsOffline.flush();
   assert.deepEqual(sent, [
@@ -323,8 +325,12 @@ async function checkScriptOrder(inlineQueueFirst) {
     { body: "name=last", csrf: "header-only" },
   ]);
   assert.equal(replayedHeaders.length, 0, "the missing acknowledgment leaves the final edit queued for retry");
+  assert.equal(checks.length, 1, "the bare 204 starts a status check before backoff");
   assert.equal(Array.from(values.values(), JSON.parse).find((entry) => entry.body)?.body, "name=last");
   await advance(1000);
+  assert.equal(checks.length, 2, "the queue checks again before resending");
+  checkAcknowledgment = "saved";
+  checks.length = 0;
   assert.equal(replayedHeaders.length, 1);
   for (const headers of replayedHeaders) {
     assert.equal(headers.get("If-Match"), '"current", "other"');
@@ -379,6 +385,18 @@ async function checkScriptOrder(inlineQueueFirst) {
   assert.deepEqual(outcomes, [true, "aborted", true], "recovering a saved draft settles HTMX without a queued or abort event");
   await window.TogavsuFormsOffline.flush();
   assert.equal(values.size, 0);
+  const redirected = window.htmx.ajax("POST", "/save", { source: form });
+  await new Promise(setImmediate);
+  const draft = live.headers["x-togavsu-autosave-draft"];
+  const sends = sent.length;
+  live.respond(204, new Headers(), new URL("/after-save", document.baseURI).href);
+  await redirected;
+  await window.TogavsuFormsOffline.flush();
+  assert.equal(checks.at(-1).url, new URL("/save", document.baseURI).href);
+  assert.equal(checks.at(-1).headers["X-Togavsu-Autosave-Check"], draft);
+  assert.equal(values.size, 0);
+  await advance(1000);
+  assert.equal(sent.length, sends, "a confirmed redirected save does not send again");
   globals.navigator.onLine = false;
   form.setAttribute("hx-request", '{"noHeaders":true}');
   name.value = "without HTMX headers";
@@ -454,6 +472,7 @@ async function checkScriptOrder(inlineQueueFirst) {
     });
     rejectStorage = true;
   }
+  checkAcknowledgment = "not-saved";
   live.respond(inlineQueueFirst ? 503 : 200, navigationHeaders);
   await request;
   if (inlineQueueFirst) {
@@ -469,6 +488,7 @@ async function checkScriptOrder(inlineQueueFirst) {
   assert.ok(Array.from(values.values(), (value) => JSON.parse(value)).some(({ body, heldStatus }) =>
     body === "name=unsaved" && !heldStatus), "the unsaved edit is still retryable");
   await advance(1000);
+  checkAcknowledgment = "saved";
 
   for (const [header, value] of [
     ["HX-Redirect", "https://forms.example.test/next"], ["HX-Refresh", "true"],
