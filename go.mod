@@ -7,6 +7,7 @@ require (
 	github.com/pressly/goose/v3 v3.24.1
 	golang.org/x/crypto v0.60.0
 	golang.org/x/net v0.63.0
+	golang.org/x/text v0.44.0
 	rsc.io/qr v0.2.0
 )
 
@@ -22,5 +23,4 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
 )

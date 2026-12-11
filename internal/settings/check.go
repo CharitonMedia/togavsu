@@ -694,7 +694,24 @@ func fixedSite(path, fn string) bool {
 		}
 	case strings.HasSuffix(slash, "internal/billing/pdf.go"):
 		// Logo decoding: zero-size image checks and the opaque alpha value of 8-bit color.
-		return fn == "parseLogo" || fn == "flateImage"
+		// Text drawing: the one-run check that keeps an all-Latin-1 string a single Tj.
+		return fn == "parseLogo" || fn == "flateImage" || fn == "text"
+	case strings.HasSuffix(slash, "internal/pdffont/pdffont.go"):
+		// PDF font objects: run indexes, code numbering from 1, descriptor flags and stem
+		// widths, object offsets, subset-tag letters, and the 100-entry bfchar blocks the
+		// CMap format allows. Fixed by the PDF format, not firm limits.
+		switch fn {
+		case "Split", "Use", "Objects", "tag", "toUnicode":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/pdffont/ttf.go"):
+		// TrueType tables: byte offsets, field widths, table tags, cmap formats, glyph
+		// flags and checksum constants of the sfnt format. Not firm limits.
+		switch fn {
+		case "parse", "readCmap", "cmap4", "cmap12", "readLoca", "readAdvances", "scale", "Width",
+			"components", "Subset", "writeSfnt", "checksum", "u16", "u32":
+			return true
+		}
 	case strings.HasSuffix(slash, "internal/billing/money.go"):
 		// Exact multiplication: a zero factor and the int64 overflow check.
 		return fn == "product"
