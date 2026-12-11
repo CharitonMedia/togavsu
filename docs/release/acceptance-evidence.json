@@ -342,7 +342,9 @@
         "update-load",
         "supervisor-suite"
       ],
-      "gaps": []
+      "gaps": [
+        "rollback: no release check yet runs a candidate with a schema change and shows a failure before the new core starts undoing it in place or restoring the backup, or a failure after it starts leaving the change and emailing the admin which backup to restore"
+      ]
     },
     "AC-017": {
       "checks": [
