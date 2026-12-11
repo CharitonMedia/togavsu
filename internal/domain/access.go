@@ -156,18 +156,35 @@ func (p Policy) Authorize(ctx context.Context, pr Principal, ref ResourceRef) (D
 // storedID matches an id anywhere in a stored request or answer, a link's path included.
 var storedID = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
 
+// RecordMatters is a WallReader that also names the matters a stored record sits on
+// when the record isn't a matter, such as the matters a contact is a party to.
+type RecordMatters interface {
+	RecordMatters(ctx context.Context, id ID) ([]ID, error)
+}
+
 // ReplayBlocked reports whether a stored answer, an Idempotency-Key replay or a kept
 // page, must not be shown to pr again. Every id the stored request or answer names is
 // read as a matter through the wall reader and Decide, the rule every matter read
-// applies. When Decide refuses pr one of them for its wall, the whole answer is kept
-// back, so someone walled out after the first request never gets that answer again.
-// An admin passes every wall (PassesWalls), so an admin's replay is shown. An id that
-// names no matter has no wall and passes; only the wall is judged here, since the
+// applies. When the wall reader is also a RecordMatters, an id that sits on matters
+// (a contact on its matters) is kept back unless pr can read at least one of them, as
+// a contact read is. When Decide refuses pr one of them for its wall, the whole answer
+// is kept back, so someone walled out after the first request never gets that answer
+// again. An admin passes every wall (PassesWalls), so an admin's replay is shown. An
+// id on no matter has no wall and passes; only the wall is judged here, since the
 // first request already passed every other check.
 func (p Policy) ReplayBlocked(ctx context.Context, pr Principal, stored ...[]byte) (bool, error) {
 	if pr.Source == SourceSystem || PassesWalls(pr) {
 		return false, nil
 	}
+	if p.Walls == nil {
+		for _, raw := range stored {
+			if storedID.Match(raw) {
+				return false, ErrWallReader
+			}
+		}
+		return false, nil
+	}
+	records, _ := p.Walls.(RecordMatters)
 	seen := map[ID]bool{}
 	for _, raw := range stored {
 		for _, match := range storedID.FindAll(raw, -1) {
@@ -176,20 +193,45 @@ func (p Policy) ReplayBlocked(ctx context.Context, pr Principal, stored ...[]byt
 				continue
 			}
 			seen[id] = true
-			if p.Walls == nil {
-				return false, ErrWallReader
+			walled, err := p.wallBlocks(ctx, pr, id)
+			if err != nil || walled {
+				return walled, err
 			}
-			view, err := p.Walls.View(ctx, pr, id)
+			if records == nil {
+				continue
+			}
+			matters, err := records.RecordMatters(ctx, id)
 			if err != nil {
 				return false, err
 			}
-			in := AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: id, Walled: view.Walled, WallAllows: view.Allows, ClientMatter: view.ClientMatter}
-			if d := Decide(pr, in); !d.Allow && d.Reason == ReasonMatterWall {
+			readable := len(matters) == 0
+			for _, matter := range matters {
+				walled, err := p.wallBlocks(ctx, pr, matter)
+				if err != nil {
+					return false, err
+				}
+				if !walled {
+					readable = true
+					break
+				}
+			}
+			if !readable {
 				return true, nil
 			}
 		}
 	}
 	return false, nil
+}
+
+// wallBlocks reports whether Decide refuses pr a read of matter for its wall.
+func (p Policy) wallBlocks(ctx context.Context, pr Principal, matter ID) (bool, error) {
+	view, err := p.Walls.View(ctx, pr, matter)
+	if err != nil {
+		return false, err
+	}
+	in := AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: view.Walled, WallAllows: view.Allows, ClientMatter: view.ClientMatter}
+	d := Decide(pr, in)
+	return !d.Allow && d.Reason == ReasonMatterWall, nil
 }
 
 // Decide applies the role and wall rules. Walls are already resolved.

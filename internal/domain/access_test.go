@@ -160,6 +160,14 @@ func (w wallsByMatter) View(_ context.Context, p Principal, matter ID) (WallView
 	return view, nil
 }
 
+// contactWalls is wallsByMatter that also knows which matters a contact is on.
+type contactWalls struct {
+	wallsByMatter
+	on map[ID][]ID
+}
+
+func (c contactWalls) RecordMatters(_ context.Context, id ID) ([]ID, error) { return c.on[id], nil }
+
 // A stored answer (an Idempotency-Key replay) goes through the wall again before it is
 // shown: someone walled out since the first request is kept from it, an admin passes,
 // and an id that names no walled matter passes.
@@ -197,5 +205,27 @@ func TestReplayBlocked(t *testing.T) {
 	}
 	if got, err := (Policy{}).ReplayBlocked(ctx, principal(RoleAdmin), answer); err != nil || got {
 		t.Fatalf("admin needs no reader: %v %v", got, err)
+	}
+
+	// A contact sits on its matters: its answer is kept back from someone who can read
+	// none of them, and shown to someone who can read one, or to an admin.
+	contact := ID("018f1a00-7b3c-7d4e-8a11-666666666666")
+	saved := []byte(`{"id":"` + string(contact) + `","full_name":"Synthetic Contact"}`)
+	only := Policy{Walls: contactWalls{wallsByMatter{walled: {"user-on"}}, map[ID][]ID{contact: {walled}}}}
+	both := Policy{Walls: contactWalls{wallsByMatter{walled: {"user-on"}}, map[ID][]ID{contact: {walled, open}}}}
+	for _, tc := range []struct {
+		name string
+		p    Policy
+		pr   Principal
+		want bool
+	}{
+		{"staff off the contact's only matter", only, principal(RoleStaff), true},
+		{"admin off the contact's only matter", only, principal(RoleAdmin), false},
+		{"staff on the contact's matter", only, Principal{UserID: "user-on", Roles: []Role{RoleStaff}, Source: SourceUI}, false},
+		{"staff with one open matter", both, principal(RoleStaff), false},
+	} {
+		if got, err := tc.p.ReplayBlocked(ctx, tc.pr, nil, saved); err != nil || got != tc.want {
+			t.Fatalf("%s: got %v, %v; want %v", tc.name, got, err, tc.want)
+		}
 	}
 }

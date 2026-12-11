@@ -43,6 +43,18 @@ func (w wallSource) View(ctx context.Context, p domain.Principal, matterID domai
 	return w.s.viewWall(ctx, p, matterID)
 }
 
+// RecordMatters names the matters a contact is a party to, so a replayed answer about the
+// contact goes through those matters' walls (domain.Policy.ReplayBlocked).
+func (w wallSource) RecordMatters(_ context.Context, id domain.ID) ([]domain.ID, error) {
+	var matters []domain.ID
+	for _, party := range w.s.db.Parties(domain.ID(""), id) {
+		if party.ContactID == id {
+			matters = append(matters, party.MatterID)
+		}
+	}
+	return matters, nil
+}
+
 type quietAudit struct{}
 
 func (quietAudit) SettingChanged(context.Context, settings.Change) error { return nil }
