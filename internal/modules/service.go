@@ -1730,12 +1730,28 @@ func (s *Service) backupHasFiles(ctx context.Context, r modRow, b Backup) error 
 	if pkg.Manifest.Container.DataDir == "" {
 		return nil
 	}
+	listed := false
 	for _, m := range b.ModuleData {
-		if m == r.ID {
-			return nil
-		}
+		listed = listed || m == r.ID
 	}
-	return errors.New("the backup has no copy of the module's files")
+	if !listed {
+		return errors.New("the backup has no copy of the module's files")
+	}
+	// The record lists the module; the archive itself must be there and open.
+	// Checked now, while nothing has been stopped, dropped or removed.
+	dc, ok := s.d.Runtime.(DataChecker)
+	if !ok {
+		return nil
+	}
+	err = dc.CheckData(ctx, r.ID, b.ID)
+	if errors.Is(err, ErrSupervisorTooOld) || errors.Is(err, errSupervisorNotFound) {
+		// A supervisor without the check still checks at the delete itself.
+		return nil
+	}
+	if errors.Is(err, ErrBackupLacksModuleData) {
+		return errors.New("the backup's copy of the module's files can't be read back")
+	}
+	return err
 }
 
 // freshBackup locks the module's login and stops its container, so nothing writes

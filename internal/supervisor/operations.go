@@ -204,6 +204,25 @@ func (o *Operations) recoveryTimeout() time.Duration {
 	return time.Minute
 }
 
+// readPass reads the passphrase without publishing it on Store, for a check that
+// runs outside the operation gate.
+func (o *Operations) readPass() (string, error) {
+	var pass string
+	if o.Passphrase != nil {
+		got, err := o.Passphrase()
+		if err != nil {
+			return "", err
+		}
+		pass = got
+	} else if o.Store != nil {
+		pass = o.Store.Passphrase
+	}
+	if pass == "" {
+		return "", ErrPassphraseRequired
+	}
+	return pass, nil
+}
+
 // snapshotPass reads the passphrase and publishes it on Store. The caller
 // must already hold the operation gate. Busy, invalid, and shutting-down
 // requests return before this runs, so they cannot race a backup or restore

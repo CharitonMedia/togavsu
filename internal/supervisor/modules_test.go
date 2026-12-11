@@ -329,7 +329,12 @@ func moduleAPIStore(t *testing.T, engine *fakeEngine) (*httptest.Server, *bytes.
 	var logs bytes.Buffer
 	log := slog.New(ScrubHandler{Next: slog.NewTextHandler(&logs, nil)})
 	store := testStore(t)
-	srv := httptest.NewServer(NewMux("local-token", &Operations{Runtime: rt, Store: store}, log))
+	// As after a supervisor restart: the passphrase is in the secret file, and
+	// nothing has cached it on Store yet.
+	pass := store.Passphrase
+	store.Passphrase = ""
+	ops := &Operations{Runtime: rt, Store: store, Passphrase: func() (string, error) { return pass, nil }}
+	srv := httptest.NewServer(NewMux("local-token", ops, log))
 	t.Cleanup(srv.Close)
 	return srv, &logs, store.Dir
 }
@@ -603,6 +608,9 @@ func TestModuleDataFolderIsAVolumeThatOutlivesTheContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"20261211T010203Z-fedcba9876543210", other, gone} {
+		if res, body := authJSON(t, srv.URL, http.MethodGet, "/v1/modules/matter-clock/data?backup="+id, ""); res.StatusCode != http.StatusConflict || !strings.Contains(string(body), "backup_lacks_module_data") {
+			t.Fatalf("check data against backup %s: %d %s", id, res.StatusCode, body)
+		}
 		if res, body := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock/data?backup="+id, ""); res.StatusCode != http.StatusConflict || !strings.Contains(string(body), "backup_lacks_module_data") {
 			t.Fatalf("delete data against backup %s: %d %s", id, res.StatusCode, body)
 		}
@@ -611,6 +619,14 @@ func TestModuleDataFolderIsAVolumeThatOutlivesTheContainer(t *testing.T) {
 		t.Fatal("the volume went against a backup without its files")
 	}
 	good := moduleBackup(t, storeDir, "matter-clock")
+	if res, body := authJSON(t, srv.URL, http.MethodGet, "/v1/modules/matter-clock/data", ""); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("check data without a backup %d %s", res.StatusCode, body)
+	}
+	// The check opens the archive with the passphrase from the secret file, though
+	// this supervisor has run no backup or restore since it started.
+	if res, body := authJSON(t, srv.URL, http.MethodGet, "/v1/modules/matter-clock/data?backup="+good, ""); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("check data %d %s", res.StatusCode, body)
+	}
 	for i := 0; i < 2; i++ {
 		if res, body := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock/data?backup="+good, ""); res.StatusCode != http.StatusNoContent {
 			t.Fatalf("delete data %d %s", res.StatusCode, body)

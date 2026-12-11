@@ -329,6 +329,9 @@ func TestSupervisorFromBeforeLeases(t *testing.T) {
 		if err := s.RemoveData(ctx, "matter-clock", "b1"); !errors.Is(err, modules.ErrSupervisorTooOld) {
 			t.Fatalf("%d: data delete on an older supervisor: %v", status, err)
 		}
+		if err := s.CheckData(ctx, "matter-clock", "b1"); !errors.Is(err, modules.ErrSupervisorTooOld) {
+			t.Fatalf("%d: data check on an older supervisor: %v", status, err)
+		}
 		srv.Close()
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -343,5 +346,26 @@ func TestSupervisorFromBeforeLeases(t *testing.T) {
 	}
 	if err := s.RemoveData(context.Background(), "matter-clock", "b1"); err == nil || errors.Is(err, modules.ErrSupervisorTooOld) {
 		t.Fatalf("a supervisor's own not-found answer read as an older supervisor: %v", err)
+	}
+}
+
+// The supervisor's data check names the backup, and its refusal reads as a backup
+// without the module's files.
+func TestSupervisorDataCheck(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.URL.RequestURI()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":"backup_lacks_module_data","message":"the backup has no copy of the module's files"}`)
+	}))
+	defer srv.Close()
+	s := &modules.Supervisor{URL: srv.URL, Secret: "local-secret"}
+	err := s.CheckData(context.Background(), "matter-clock", "20261211T010203Z-0123456789abcdef")
+	if !errors.Is(err, modules.ErrBackupLacksModuleData) {
+		t.Fatalf("refusal: %v", err)
+	}
+	if got != "GET /v1/modules/matter-clock/data?backup=20261211T010203Z-0123456789abcdef" {
+		t.Fatalf("request %q", got)
 	}
 }

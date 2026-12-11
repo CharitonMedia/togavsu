@@ -73,6 +73,14 @@ type DataRemover interface {
 	RemoveData(ctx context.Context, module, backupID string) error
 }
 
+// DataChecker reads a backup's copy of a module's data volume back without changing
+// anything. Uninstall with data=delete calls it before it stops, drops or removes
+// anything, so a backup the supervisor would refuse at the delete is refused while
+// the module is still whole.
+type DataChecker interface {
+	CheckData(ctx context.Context, module, backupID string) error
+}
+
 // Backup is one supervisor backup.
 type Backup struct {
 	ID        string    `json:"id"`
@@ -325,6 +333,12 @@ func (s *Supervisor) Remove(ctx context.Context, module string) error {
 // a module that never had one has nothing to remove.
 func (s *Supervisor) RemoveData(ctx context.Context, module, backupID string) error {
 	return s.call(ctx, http.MethodDelete, "/v1/modules/"+url.PathEscape(module)+"/data?backup="+url.QueryEscape(backupID), nil, nil)
+}
+
+// CheckData reads the backup's copy of the module's data volume back (GET
+// /v1/modules/{name}/data); a backup with no readable copy is ErrBackupLacksModuleData.
+func (s *Supervisor) CheckData(ctx context.Context, module, backupID string) error {
+	return s.call(ctx, http.MethodGet, "/v1/modules/"+url.PathEscape(module)+"/data?backup="+url.QueryEscape(backupID), nil, nil)
 }
 
 // BaseURL is the module's address on the stack network.

@@ -30,6 +30,7 @@ func NewMux(token string, ops *Operations, log *slog.Logger) http.Handler {
 	mux.HandleFunc("POST /v1/modules/lease", h.postLease)
 	mux.HandleFunc("PUT /v1/modules/{name}", h.putModule)
 	mux.HandleFunc("DELETE /v1/modules/{name}", h.deleteModule)
+	mux.HandleFunc("GET /v1/modules/{name}/data", h.getModuleData)
 	mux.HandleFunc("DELETE /v1/modules/{name}/data", h.deleteModuleData)
 	mux.HandleFunc("POST /v1/modules/{name}/start", h.module("start"))
 	mux.HandleFunc("POST /v1/modules/{name}/stop", h.module("stop"))
@@ -234,6 +235,27 @@ func (h *handlers) deleteModule(w http.ResponseWriter, r *http.Request) {
 // deleteModuleData removes the module's data volume. The core calls it only when an
 // uninstall deletes the module's data, naming the backup the delete relies on
 // (?backup=); a volume that backup holds no copy of is kept.
+// getModuleData checks, without changing anything, that the named backup holds a
+// copy of the module's files a restore can put back, so the core can check before
+// it removes the module's container.
+func (h *handlers) getModuleData(w http.ResponseWriter, r *http.Request) {
+	md, ok := h.ops.Runtime.(ModuleData)
+	if !ok {
+		writeErr(w, ErrNotFound)
+		return
+	}
+	backup := r.URL.Query().Get("backup")
+	if backup == "" {
+		writeErr(w, fmt.Errorf("%w: name the backup that holds the module's files (backup)", ErrBadRequest))
+		return
+	}
+	if err := h.ops.backupCoversModuleData(r.Context(), md, r.PathValue("name"), backup); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *handlers) deleteModuleData(w http.ResponseWriter, r *http.Request) {
 	md, ok := h.ops.Runtime.(ModuleData)
 	if !ok {

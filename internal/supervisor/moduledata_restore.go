@@ -548,7 +548,13 @@ func (o *Operations) backupCoversModuleData(ctx context.Context, md ModuleData, 
 	}
 	// The record alone isn't enough: the archive itself has to open, pass its
 	// checks and hold a copy of the module's files a restore can put back.
-	err = o.Store.Restore(ctx, backup, "", func(_ context.Context, p RestorePayload) error {
+	// The passphrase is read here, not taken from Store: a supervisor that hasn't run
+	// a backup or restore since it started has none cached there.
+	pass, err := o.readPass()
+	if err != nil {
+		return fmt.Errorf("%w: backup %s can't be opened: %v", ErrNoModuleCopy, backup, err)
+	}
+	err = o.Store.Restore(ctx, backup, pass, func(_ context.Context, p RestorePayload) error {
 		for _, e := range p.ModuleData {
 			if e.Module != module {
 				continue

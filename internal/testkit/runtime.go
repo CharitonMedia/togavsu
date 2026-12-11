@@ -42,6 +42,9 @@ type Runtime struct {
 	StopFail error
 	// RemoveDataFail, when set, is RemoveData's error, which then keeps the volume.
 	RemoveDataFail error
+	// CheckDataFail, when set, is CheckData's error: the backup's copy of the
+	// module's files can't be read back.
+	CheckDataFail error
 	// DeployBusy is how many coming Deploy calls answer modules.ErrSupervisorBusy, as
 	// the supervisor does while a backup or restore holds the modules. Set it only
 	// while no module call is running.
@@ -61,6 +64,7 @@ type Runtime struct {
 	requests    map[string][]*http.Request
 	stopped     []string
 	dataRemoved []string
+	dataChecked []string
 	leases      int
 	held        string
 	// underLease is each lifecycle call, as "step module", made while a lease was
@@ -231,6 +235,22 @@ func (f *Runtime) RemoveData(ctx context.Context, module, _ string) error {
 	}
 	f.dataRemoved = append(f.dataRemoved, module)
 	return nil
+}
+
+// CheckData implements modules.DataChecker: CheckDataFail, when set, is the
+// supervisor finding the backup's copy unreadable.
+func (f *Runtime) CheckData(ctx context.Context, module, backup string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dataChecked = append(f.dataChecked, module+"@"+backup)
+	return f.CheckDataFail
+}
+
+// DataChecked is every module@backup check so far, in order.
+func (f *Runtime) DataChecked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.dataChecked...)
 }
 
 // DataRemoved is every module whose data volume was deleted so far, in order.

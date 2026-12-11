@@ -267,6 +267,29 @@ func TestPGUninstallNeedsTheModuleFiles(t *testing.T) {
 		t.Fatal("a refused delete removed the module data")
 	}
 	e.rt.StopFail = nil
+	// The record lists the module, but the supervisor can't read the archive's copy
+	// back (gone, or unreadable): refused while the schema and the container are
+	// still there, for a named backup and for a new one.
+	e.rt.CheckDataFail = fmt.Errorf("synthetic: %w", modules.ErrBackupLacksModuleData)
+	stops := len(e.rt.Stopped())
+	if r := del(withFiles.ID); r.code != http.StatusConflict || !strings.Contains(r.body, "can't be read back") {
+		t.Fatalf("a backup whose copy can't be read was accepted: %d %s", r.code, r.body)
+	}
+	if len(e.rt.Stopped()) != stops {
+		t.Fatal("the container was stopped before the backup's copy was checked")
+	}
+	if r := del(""); r.code != http.StatusConflict || !strings.Contains(r.body, "can't be read back") {
+		t.Fatalf("a new backup whose copy can't be read was accepted: %d %s", r.code, r.body)
+	}
+	if !e.schemaExists("matter-clock") || len(e.rt.DataRemoved()) != 0 ||
+		e.count(`SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND delete_backup_id = ''`) != 1 {
+		t.Fatal("a backup whose copy can't be read let the delete go ahead")
+	}
+	checked := e.rt.DataChecked()
+	if len(checked) < 2 || checked[0] != "matter-clock@"+withFiles.ID {
+		t.Fatalf("checks %v", checked)
+	}
+	e.rt.CheckDataFail = nil
 	// The supervisor finds a volume the backup has no copy of (the update that
 	// dropped data_dir left it): nothing is deleted, and the backup isn't kept for
 	// a retry.
