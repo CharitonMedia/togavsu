@@ -38,7 +38,7 @@ Final acceptance additionally requires the full suite on a fresh Docker Desktop 
 Cursor does not assume Ponytail's Claude Code slash commands or hooks work. Preserve their substance explicitly: reuse existing code and the Go standard library first, review each phase diff for unnecessary complexity, apply only cuts that preserve PRD requirements, rerun tests, and record net lines and PONYTAIL-DEBT.md count. Every deliberate shortcut needs a ceiling, upgrade path and concrete upgrade trigger. Perform a whole-repo audit before the release tag.
 
 ## Credentials and cost
-The review gate runs OpenAI Codex (scripts/codex_review.sh) on Patrick's ChatGPT sign-in, never an API key. That sign-in lives on Render-1, so the Codex checkpoint and Module checkpoint jobs run on the Render-1 self-hosted runner (label codex-render-1) at high reasoning effort. The job only checks out code and calls Codex; nothing is built or tested there. The check keeps the name Codex checkpoint so branch protection and the build controller are unchanged.
+The review gate runs OpenAI Codex on Patrick's ChatGPT sign-in, never an API key. That sign-in lives on Render-1, so the Codex checkpoint and Module checkpoint jobs run on the Render-1 self-hosted runner (label codex-render-1) at high reasoning effort. The job only checks out code and calls Codex; nothing is built or tested there. The check keeps the name Codex checkpoint so branch protection and the build controller are unchanged.
 Keys remain in the control environment or GitHub Secrets. Do not copy local credential files into cloud VMs or the repository.
 
 ## Repository enforcement
