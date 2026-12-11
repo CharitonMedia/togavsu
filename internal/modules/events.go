@@ -834,7 +834,11 @@ func (s *Service) sendable(ctx context.Context, module, sender, payload string) 
 	if err != nil {
 		return nil, false, err
 	}
-	ok, err := s.moduleMayRead(ctx, in, deliveryEvent(p.ID, module, payload))
+	ev, err := s.deliveryEvent(ctx, p.ID, module, payload)
+	if err != nil {
+		return nil, false, err
+	}
+	ok, err := s.moduleMayRead(ctx, in, ev)
 	if err != nil || !ok {
 		return nil, err == nil, err
 	}
@@ -964,7 +968,10 @@ ORDER BY created_at DESC, id DESC LIMIT $4`, q.Module, at, id, q.Limit+one)
 		}
 		for _, d := range batch {
 			at, id = d.created, d.ID
-			ev := deliveryEvent(d.EventID, d.Module, d.payload)
+			ev, err := s.deliveryEvent(ctx, d.EventID, d.Module, d.payload)
+			if err != nil {
+				return nil, "", err
+			}
 			if !ev.MatterID.IsZero() {
 				ok, seen := readable[ev.MatterID]
 				if !seen {
@@ -1019,16 +1026,29 @@ func coreBroadcast(sender, action string) bool {
 
 // deliveryEvent reads back the event a queued payload names. A file_upload event is
 // queued only to the module that opened the upload, so the row's module is its owner.
-func deliveryEvent(eventID, module, payload string) domain.Event {
+// The payload names the receiving module, not the one the event came from, so a
+// payment_plan_occurrence event reads its processor module from its core.events row:
+// the installment id is that processor's, and the payment read matches it by both.
+func (s *Service) deliveryEvent(ctx context.Context, eventID, module, payload string) (domain.Event, error) {
 	var p EventPayload
 	_ = json.Unmarshal([]byte(payload), &p)
 	ev := domain.Event{Meta: domain.Meta{ID: domain.ID(eventID)}, Action: p.Action, RecordType: p.RecordType,
 		RecordID: domain.ID(p.RecordID), MatterID: domain.ID(p.MatterID)}
-	if ev.RecordType == "file_upload" {
+	switch ev.RecordType {
+	case "file_upload":
 		ev.ModuleID = module
+	case occurrenceRecord:
+		err := s.q(ctx).QueryRowContext(ctx, `SELECT module_id FROM core.events WHERE id = $1`, eventID).Scan(&ev.ModuleID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return ev, err
+		}
 	}
-	return ev
+	return ev, nil
 }
+
+// occurrenceRecord is the record type of a payments.plan_occurrence_* event (billing's
+// RecordPlanOccurrence).
+const occurrenceRecord = "payment_plan_occurrence"
 
 // Run pumps and delivers until ctx ends, every interval. The core starts it beside its
 // other background jobs.
