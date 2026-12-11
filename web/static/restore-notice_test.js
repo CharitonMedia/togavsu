@@ -61,6 +61,7 @@ function load(opts) {
     getElementById(id) { return this.body.id === id ? this.body : this.body.find((e) => e.id === id); },
   };
   doc.body = new Element(doc, "body");
+  doc.documentElement = new Element(doc, "html");
   doc.dispatch = function (type, extra) {
     const e = event(type, doc.body, extra);
     for (const fn of doc.listeners[type] || []) { fn(e); if (e.stopped) break; }
@@ -88,6 +89,7 @@ function load(opts) {
     page.requests.push({ url, init, at: t.now });
     const r = page.respond(t.now);
     if (r === "network") return Promise.reject(new Error("network"));
+    if (r && typeof r.then === "function") return r.then((x) => ({ status: x.status, json: () => Promise.resolve(x.body) }));
     return Promise.resolve({ status: r.status, json: () => Promise.resolve(r.body) });
   }
   const storage = opts.storage || new Map();
@@ -467,6 +469,33 @@ test("a plain form submit while the restore is running shows the box", async () 
   await p.flush();
   assert.strictEqual(f.navigated, 0);
   assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu is restoring a backup");
+});
+
+test("pressing save again while the check runs sends the form once", async () => {
+  let r = () => ({ status: 200, body: { state: "none" } });
+  const p = load({ respond: (now) => r(now) });
+  await p.flush();
+  const f = form(p);
+  let answer;
+  r = () => new Promise((res) => { answer = res; });
+  const n = p.requests.length;
+  for (let i = 0; i < 3; i++) assert.ok(p.doc.dispatch("submit", { target: f }).defaultPrevented, "press " + i + " held");
+  await p.flush();
+  assert.strictEqual(p.requests.length, n + 1, "one check for three presses");
+  answer({ status: 200, body: { state: "none" } });
+  await p.flush();
+  assert.strictEqual(f.navigated, 1, "sent once");
+});
+
+test("the box holds the page against the idle sign-out until it closes", async () => {
+  let r = () => ({ status: 503, body: { code: "unavailable" } });
+  const p = load({ respond: (now) => r(now) });
+  await p.flush();
+  assert.ok(p.doc.documentElement.hasAttribute("data-restore-hold"), "held while the box is up");
+  r = () => ({ status: 200, body: { state: "none" } });
+  await p.advance(5000);
+  assert.strictEqual(p.overlay(), null);
+  assert.ok(!p.doc.documentElement.hasAttribute("data-restore-hold"), "released when it closes");
 });
 
 test("htmx forms and forms for another window skip the check", async () => {

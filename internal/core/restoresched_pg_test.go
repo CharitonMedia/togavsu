@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
@@ -120,6 +121,7 @@ type countdownFixture struct {
 	mu     sync.Mutex
 	armed  []*armedCountdown
 	passOK string
+	dsn    string
 }
 
 func newCountdownFixture(t *testing.T) *countdownFixture {
@@ -146,7 +148,7 @@ func newCountdownFixture(t *testing.T) *countdownFixture {
 			return true
 		}
 	}
-	f.app = app
+	f.app, f.dsn = app, dsn
 	f.srv = httptest.NewServer(app.Handler())
 	t.Cleanup(func() { f.srv.Close(); _ = app.Close() })
 	f.admin = firstRun(t, f.srv.URL)
@@ -641,7 +643,7 @@ func TestRestoreSlotHeldUntilArmed(t *testing.T) {
 	if err := s.reserve(q); err == nil {
 		t.Fatal("a second restore reserved the slot")
 	}
-	s.cancel()
+	callOffNow(t, s)
 	if err := s.reserve(q); err != nil {
 		t.Fatal(err)
 	}
@@ -691,7 +693,7 @@ func TestFormUploadRemovedWhenRestoreWontStart(t *testing.T) {
 		if err := b.sched.arm(p); err != nil {
 			t.Fatal(err)
 		}
-		b.sched.cancel()
+		callOffNow(t, b.sched)
 	}
 	if there(formTok) {
 		t.Fatal("calling off left the form's upload")
@@ -718,11 +720,111 @@ func TestFormUploadRemovedWhenRestoreWontStart(t *testing.T) {
 		t.Fatal("a restore that didn't start left the form's upload")
 	}
 
-	// A core that starts removes form uploads a waiting restore left behind.
+	// A core that starts removes form uploads a waiting restore left behind: one whose
+	// mark holds no time, and one whose restore can no longer start.
 	place(oldTok, true)
 	b.sweepFormUploads()
 	if there(oldTok) || !there(apiTok) {
 		t.Fatalf("sweep: form upload there %v, API upload there %v", there(oldTok), there(apiTok))
+	}
+	// During an update the core whose restore waits may still be serving: its archive
+	// stays until the restore could no longer start, then goes.
+	liveTok := tok('d')
+	place(liveTok, true)
+	due := b.formUploadDeadline(5).UTC().Format(time.RFC3339Nano)
+	if err := os.WriteFile(filepath.Join(b.uploads, liveTok+formUploadMark), []byte(due), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.sweepFormUploads()
+	if !there(liveTok) {
+		t.Fatal("a starting core removed the archive of a restore another core still holds")
+	}
+	f.clk.advance(5*time.Minute + restoreStartTimeout() + 2*time.Minute)
+	b.sweepFormUploads()
+	if there(liveTok) {
+		t.Fatal("an archive whose restore can no longer start stayed")
+	}
+}
+
+// callOffNow calls off s's waiting restore as an audited call-off would.
+func callOffNow(t *testing.T, s *restoreSched) {
+	t.Helper()
+	p, err := s.hold()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.callOff(p)
+}
+
+// A call-off the audit log can't record calls nothing off: the restore keeps waiting,
+// with the time it had left, and the admin gets the error, not a 204.
+func TestCallOffWaitsForItsAuditRow(t *testing.T) {
+	f := newCountdownFixture(t)
+	super, err := db.OpenPostgres(f.dsn, "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer super.Close()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := super.ExecContext(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 2, "reason": "Moving servers"})
+	f.clk.advance(30 * time.Second)
+	exec(`CREATE OR REPLACE FUNCTION test_refuse_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.field = 'cancelled' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END $$`)
+	exec(`CREATE TRIGGER test_refuse_audit BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION test_refuse_audit()`)
+	if r := f.admin.do("DELETE", "/api/v1/restores/scheduled", nil); r.code < 500 {
+		t.Fatalf("a call-off the log refused: %d %s", r.code, r.body)
+	}
+	if n := f.notice(t, f.staff); n["state"] != "scheduled" || n["seconds_left"] != float64(90) {
+		t.Fatalf("after a refused call-off the notice reads %v, want the countdown with 90 seconds left", n)
+	}
+	if a := f.last(t); f.count() != 2 || a.d <= 89*time.Second || a.d > 90*time.Second || a.stopped {
+		t.Fatalf("the countdown was not given back its 90 seconds: %d armed, last %v", f.count(), f.last(t).d)
+	}
+	f.clk.advance(90 * time.Second)
+	f.last(t).fire()
+	f.sup.mu.Lock()
+	got := append([]string(nil), f.sup.restores...)
+	f.sup.mu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("the restore whose call-off failed did not start when its time came: %v", got)
+	}
+	exec(`DROP TRIGGER IF EXISTS test_refuse_audit ON audit_log`)
+}
+
+// The answers outlast the core: a restore restarts it, and a retry that comes after
+// still gets the first answer instead of setting or calling off a restore again.
+func TestRestoreKeysOutlastARestart(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	set := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "First"}
+	first := f.admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "set-1")
+	if first.code != http.StatusAccepted {
+		t.Fatalf("schedule: %d %s", first.code, first.body)
+	}
+	if r := f.admin.do("DELETE", "/api/v1/restores/scheduled", nil, "Idempotency-Key", "off-1"); r.code != http.StatusNoContent {
+		t.Fatalf("call off: %d %s", r.code, r.body)
+	}
+	// A new process: nothing waits, and the answers come only from the file.
+	b.keys = &restoreKeys{file: b.keys.file}
+	again := f.admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "set-1")
+	if again.code != http.StatusAccepted || again.body != first.body {
+		t.Fatalf("replay after a restart: %d %s, first %s", again.code, again.body, first.body)
+	}
+	if f.count() != 1 {
+		t.Fatalf("a replay after a restart armed %d countdowns", f.count())
+	}
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Second"})
+	b.keys = &restoreKeys{file: b.keys.file}
+	if r := f.admin.do("DELETE", "/api/v1/restores/scheduled", nil, "Idempotency-Key", "off-1"); r.code != http.StatusNoContent {
+		t.Fatalf("retried call off after a restart: %d %s", r.code, r.body)
+	}
+	if r := f.admin.do("GET", "/api/v1/restores/scheduled", nil); r.code != http.StatusOK || r.json["reason"] != "Second" {
+		t.Fatalf("a call-off retried after a restart called off the next restore: %d %s", r.code, r.body)
 	}
 }
 

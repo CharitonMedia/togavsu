@@ -175,8 +175,17 @@
     card.appendChild(blockedLine);
     return card;
   }
+  // While the box is up the page is held: data-restore-hold tells the shell's idle
+  // sign-out (app.js) not to leave the page. The server still ends an idle session.
+  function hold(on) {
+    var root = document.documentElement;
+    if (!root) return;
+    if (on) root.setAttribute("data-restore-hold", "");
+    else root.removeAttribute("data-restore-hold");
+  }
   function showRunning() {
     blocking = true;
+    hold(true);
     if (overlay && overlayMode === "running" && !outage) return;
     if (!overlay) {
       lastFocus = document.activeElement || null;
@@ -192,6 +201,7 @@
   // update, or a restart. The box keeps a save from replacing this page with an error.
   function showOutage() {
     blocking = true;
+    hold(true);
     if (overlay && overlayMode === "running") return;
     if (!overlay) {
       lastFocus = document.activeElement || null;
@@ -227,6 +237,7 @@
     outage = false;
     blockedLine = null;
     blocking = false;
+    hold(false);
     if (lastFocus && lastFocus.focus) lastFocus.focus();
     lastFocus = null;
   }
@@ -242,6 +253,7 @@
   // htmx forms stay on the page whatever the answer, so they skip the check, as does a
   // form that opens in another window.
   var released = null; // the form the check let through; its next submit goes on
+  var checking = [];    // forms whose check is under way; another press waits for it
   function otherWindow(f, by) {
     var t = (by && by.getAttribute && by.getAttribute("formtarget")) || (f.getAttribute && f.getAttribute("target")) || "";
     return t !== "" && t !== "_self";
@@ -283,6 +295,10 @@
       // No answer at all: the submit would fail the same way and lose the page.
       showOutage();
       return false;
+    }).then(null, function () {
+      // An answer that can't be read keeps the page too.
+      showOutage();
+      return false;
     });
   }
   function submitted(e) {
@@ -293,7 +309,12 @@
     if (!f || typeof f.requestSubmit !== "function" || !f.hasAttribute || htmxForm(f) || otherWindow(f, by)) return;
     e.preventDefault();
     if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    // A second press while the first is checked sends nothing more: the first goes or
+    // doesn't, once.
+    if (checking.indexOf(f) >= 0) return;
+    checking.push(f);
     preflight().then(function (ok) {
+      checking.splice(checking.indexOf(f), 1);
       if (!ok) { stopSave(); schedule(nextDelay()); return; }
       released = f;
       if (by && by.form === f) f.requestSubmit(by); else f.requestSubmit();

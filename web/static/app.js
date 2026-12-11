@@ -101,6 +101,9 @@
     var reset = function () {
       clearTimeout(timer);
       timer = setTimeout(function () {
+        // The restore box holds this page so nothing typed is lost; signing out would
+        // leave it. The server's idle limit still ends the session.
+        if (document.documentElement.hasAttribute("data-restore-hold")) { reset(); return; }
         var f = document.createElement("form");
         f.method = "post"; f.action = "/logout";
         var i = document.createElement("input");

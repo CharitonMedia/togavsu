@@ -113,6 +113,7 @@ type restoreSched struct {
 	mu        sync.Mutex
 	reserved  *pendingRestore // holds the one slot while its audit row is written; not yet shown or armed
 	waiting   *pendingRestore
+	held      *pendingRestore // waiting, with its countdown stopped while its call-off is audited
 	stop      func() bool
 	starting  bool      // a start, scheduled or immediate, is asking the supervisor
 	startedAt time.Time // when that start began
@@ -227,21 +228,55 @@ func (s *restoreSched) started(p *pendingRestore, id string) {
 	}
 }
 
-// cancel calls off the waiting restore.
-func (s *restoreSched) cancel() (*pendingRestore, bool) {
+// hold stops the waiting restore's countdown while its call-off is audited. The
+// restore stays shown and keeps its slot; fire skips it while it is held.
+func (s *restoreSched) hold() (*pendingRestore, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.waiting
 	if p == nil {
-		return nil, false
+		return nil, domain.NotFound("scheduled restore")
+	}
+	if s.held == p {
+		return nil, domain.Conflict("this restore is already being called off")
 	}
 	if s.stop != nil {
 		s.stop()
 	}
-	s.waiting, s.stop = nil, nil
-	s.off = &calledOff{p: p, outcome: "cancelled", at: s.b.now()}
+	s.stop, s.held = nil, p
+	return p, nil
+}
+
+// resume gives p its countdown back, for the time it had left, after its call-off
+// could not be audited. A countdown that ran out while held starts p now.
+func (s *restoreSched) resume(p *pendingRestore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held == p {
+		s.held = nil
+	}
+	if s.closed || s.waiting != p {
+		return
+	}
+	d := p.startsAt.Sub(s.b.now())
+	if d < 0 {
+		d = 0
+	}
+	s.stop = s.after(d, func() { s.fire(p) })
+}
+
+// callOff ends p once its call-off is audited.
+func (s *restoreSched) callOff(p *pendingRestore) {
+	s.mu.Lock()
+	if s.held == p {
+		s.held = nil
+	}
+	if s.waiting == p {
+		s.waiting = nil
+		s.off = &calledOff{p: p, outcome: "cancelled", at: s.b.now()}
+	}
+	s.mu.Unlock()
 	s.b.dropFormUpload(p)
-	return p, true
 }
 
 func (s *restoreSched) peek() *pendingRestore {
@@ -254,7 +289,7 @@ func (s *restoreSched) peek() *pendingRestore {
 // takes, as the admin who set it. It runs outside any request.
 func (s *restoreSched) fire(p *pendingRestore) {
 	s.mu.Lock()
-	if s.closed || s.waiting != p {
+	if s.closed || s.waiting != p || s.held == p {
 		s.mu.Unlock()
 		return
 	}
@@ -454,13 +489,17 @@ func (b *backups) cancelScheduled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status, _, err := b.keys.do(r.Context(), b, who, "cancelScheduledRestore", r.Header.Get("Idempotency-Key"), nil, func() (int, any, error) {
-		p, ok := b.sched.cancel()
-		if !ok {
-			return 0, nil, domain.NotFound("scheduled restore")
+		p, err := b.sched.hold()
+		if err != nil {
+			return 0, nil, err
 		}
-		if err := b.record(r.Context(), who, "restore", p.src.entity(), "cancelled", p.src.desc()); err != nil {
-			log.Printf("backups: the restore of %s was called off but that was not audited: %v", p.src.desc(), err)
+		// The call-off takes effect only once the audit log records it: a call-off the
+		// log can't record leaves the restore waiting, with the time it had left.
+		if err := b.record(context.WithoutCancel(r.Context()), who, "restore", p.src.entity(), "cancelled", p.src.desc()); err != nil {
+			b.sched.resume(p)
+			return 0, nil, err
 		}
+		b.sched.callOff(p)
 		return http.StatusNoContent, nil, nil
 	})
 	if err != nil {

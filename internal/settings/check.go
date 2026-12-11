@@ -552,11 +552,12 @@ func fixedSite(path, fn string) bool {
 		// Private file modes for the passphrase and uploaded archives, a page size of at
 		// least one, a positive retention, the TCP port range, the length of an upload
 		// token, subtle.ConstantTimeCompare's 1 for equal and the 300-character cap on a
-		// restore's reason. None is a firm setting; the firm's backup tunables are
-		// backups.* settings the supervisor reads, and a restore's warning range is
-		// backups.restore_warning_minutes' own.
+		// restore's reason, and the minute a form upload's mark allows for the gap
+		// between writing it and arming the countdown. None is a firm setting; the
+		// firm's backup tunables are backups.* settings the supervisor reads, and a
+		// restore's warning range is backups.restore_warning_minutes' own.
 		switch fn {
-		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "makeRestore", "restoreRequest", "supervisor":
+		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "makeRestore", "restoreRequest", "supervisor", "formUploadDeadline":
 			return true
 		}
 		return false
@@ -565,14 +566,19 @@ func fixedSite(path, fn string) bool {
 		// finished for a day, the supervisor read once a minute (its newest restore, and
 		// the running one by its id), the bound on a start that runs outside any request,
 		// a backup id's 16-character time prefix, the audit entity's 32-character token
-		// prefix, whole-second rounding and the warning's minutes as a duration. The
-		// countdown itself is backups.restore_warning_minutes.
+		// prefix, whole-second rounding, the warning's minutes as a duration and a
+		// countdown given back with no time left starting at once. The countdown itself
+		// is backups.restore_warning_minutes.
 		switch fn {
 		case "restoreStartTimeout", "calledOffFor", "finishedFor", "noticeCacheFor", "entity", "backupMadeAt",
-			"secondsLeft", "fire", "newest", "track", "arm":
+			"secondsLeft", "fire", "newest", "track", "arm", "resume":
 			return true
 		}
 		return false
+	case strings.HasSuffix(slash, "internal/core/restoreidem.go"):
+		// Private modes for the file that keeps the restore Idempotency-Key answers and
+		// its folder. How long an answer is kept is api.idempotency_retention_hours.
+		return fn == "save"
 	case strings.HasSuffix(slash, "internal/core/updates.go"):
 		// The RFC 9562 UUIDv7 layout: a 48-bit millisecond time, the version and variant
 		// bits, and the 8-4-4-4-12 hex grouping.

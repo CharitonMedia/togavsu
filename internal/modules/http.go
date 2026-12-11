@@ -966,8 +966,10 @@ var framePage = template.Must(template.New("frame").Parse(`<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/ui/static/app.css">
 <script nonce="{{.Nonce}}">{{.Bridge}}</script>
+{{if .Notice}}<script src="/ui/static/restore-notice.js" nonce="{{.Nonce}}" defer></script>{{end}}
 </head>
 <body class="module-embed"><main aria-label="{{.Title}}" data-module="{{.Module}}">
+{{if .Notice}}<div class="restore-notice" id="restore-notice" role="status" aria-live="polite" hidden></div>{{end}}
 {{template "iframe" .}}
 </main></body></html>
 {{define "iframe"}}<iframe class="module-frame" title="{{.Title}}" src="{{.Src}}" sandbox="{{.Sandbox}}" referrerpolicy="no-referrer" data-module="{{.Module}}"></iframe>{{end}}`))
@@ -989,7 +991,10 @@ func writeFrameSandbox(w http.ResponseWriter, r *http.Request, screen bool, titl
 	nonce := frameNonce()
 	script := frameBridgeScript(moduleID, staff)
 	bridge := template.JS(script)
-	data := map[string]any{"Title": title, "Src": src, "Nonce": nonce, "Sandbox": sandbox, "Module": moduleID, "Bridge": bridge}
+	// A client portal tab is a page of its own, not the shell: it carries the restore
+	// notice the shell gives staff. A panel or widget inside another page doesn't.
+	notice := !staff && r.Header.Get("Sec-Fetch-Dest") != "iframe"
+	data := map[string]any{"Title": title, "Src": src, "Nonce": nonce, "Sandbox": sandbox, "Module": moduleID, "Bridge": bridge, "Notice": notice}
 	var buf bytes.Buffer
 	if screen && r.Header.Get("Sec-Fetch-Dest") != "iframe" {
 		if err := framePage.ExecuteTemplate(&buf, "iframe", data); err != nil {

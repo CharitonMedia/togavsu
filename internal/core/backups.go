@@ -56,7 +56,7 @@ type backups struct {
 	client   *http.Client
 	now      func() time.Time
 	sched    *restoreSched
-	keys     restoreKeys // Idempotency-Key answers for the restore writes
+	keys     *restoreKeys // Idempotency-Key answers for the restore writes
 }
 
 func newBackups(app *App, cfg Config, dataDir string, now func() time.Time) *backups {
@@ -73,6 +73,7 @@ func newBackups(app *App, cfg Config, dataDir string, now func() time.Time) *bac
 	b := &backups{app: app, url: strings.TrimRight(url, "/"), secret: cfg.SupervisorSecret, passFile: pass,
 		uploads: filepath.Join(dataDir, "backup-uploads"), client: &http.Client{}, now: now}
 	b.sched = newRestoreSched(b)
+	b.keys = &restoreKeys{file: filepath.Join(b.uploads, restoreKeysFile)}
 	b.sweepFormUploads()
 	return b
 }
@@ -82,15 +83,33 @@ func newBackups(app *App, cfg Config, dataDir string, now func() time.Time) *bac
 type formUploadKey struct{}
 
 // formUploadMark is the file beside an archive the dashboard form uploaded for a
-// waiting restore. A waiting restore lives in this process only, so a core that
-// starts removes every marked archive.
+// waiting restore. It holds the time after which no core can still start that
+// restore: its countdown's end plus restoreStartTimeout.
 const formUploadMark = ".form"
 
+// formUploadDeadline is what a mark written now holds for a countdown of warning
+// minutes. arm times the countdown a moment later, so a minute covers the gap.
+func (b *backups) formUploadDeadline(warning int) time.Time {
+	return b.now().Add(time.Duration(warning)*time.Minute + restoreStartTimeout() + time.Minute)
+}
+
+// sweepFormUploads removes the archives the form uploaded for restores that can no
+// longer start. A waiting restore lives in its own process, and during an update the
+// core it waits in may still be serving, so an archive whose mark is not yet due stays.
+// A mark that holds no time is from a core that kept none, and its restore is gone.
 func (b *backups) sweepFormUploads() {
 	marks, _ := filepath.Glob(filepath.Join(b.uploads, "*"+formUploadMark))
+	now := b.now()
 	for _, m := range marks {
 		token := strings.TrimSuffix(filepath.Base(m), formUploadMark)
 		if !uploadToken.MatchString(token) {
+			continue
+		}
+		raw, err := os.ReadFile(m)
+		if err != nil {
+			continue
+		}
+		if due, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(raw))); err == nil && due.After(now) {
 			continue
 		}
 		b.removeUpload(token)
@@ -1163,7 +1182,8 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal) (int, any, er
 			return 0, nil, err
 		}
 		if pend.formOwned {
-			if err := os.WriteFile(filepath.Join(b.uploads, req.src.upload+formUploadMark), nil, 0o600); err != nil {
+			due := b.formUploadDeadline(req.warning).UTC().Format(time.RFC3339Nano)
+			if err := os.WriteFile(filepath.Join(b.uploads, req.src.upload+formUploadMark), []byte(due), 0o600); err != nil {
 				b.sched.release(pend)
 				return 0, nil, err
 			}
