@@ -508,6 +508,23 @@ func (p *PlanProcessor) RunScheduledInvoice(id string, paid bool, reason string)
 	return p.PushEvent(event, data)
 }
 
+// RunScheduledInvoiceUnreported charges one scheduled invoice charge as the processor
+// would on its date, paid with a transaction, and pushes no occurrence event, as a module
+// whose event never reached the core. Every later cancel_scheduled for it answers
+// already_charged, as a real module's does once the schedule ran.
+func (p *PlanProcessor) RunScheduledInvoiceUnreported(id string) {
+	p.core.T.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range p.scheduled {
+		if s.ID == id {
+			s.Status, s.TransactionID = "paid", s.ID+"-tx"
+			return
+		}
+	}
+	p.core.T.Fatalf("coretest: no scheduled invoice charge %s", id)
+}
+
 // DropScheduledInvoice forgets a scheduled invoice charge, as a processor that lost it
 // would; cancel_scheduled then answers not_found.
 func (p *PlanProcessor) DropScheduledInvoice(id string) {

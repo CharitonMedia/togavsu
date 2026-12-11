@@ -6725,12 +6725,18 @@ def _invoice_autopay(api: Contract) -> None:
             "recorded by hand is never charged twice; not_charged lets the invoice be scheduled again. Other flags need no body. "
             "A charge the module didn't know is marked cancelled; a charge whose fate the "
             "module couldn't tell stays scheduled and the invoice is compared with it again, so it may be cancelled and "
-            "scheduled anew. The module's occurrence event for the charge, when one comes, is still recorded. A charge set "
+            "scheduled anew. Either one for which an earlier report from the module set money aside as a trust deposit on "
+            "the matter is settled as a mismatch whose money was set aside: the module cancels the old schedule first, then "
+            "the charge is marked paid and its invoice isn't scheduled again. "
+            "The module's occurrence event for the charge, when one comes, is still recorded. A charge set "
             "aside (attention_code set_aside) keeps its status, and the money recorded for it stays a trust deposit; only the "
             "flag is cleared. A scheduled module charge flagged occurrence_mismatch or transaction_conflict is cancelled with "
             "its module first: the answer is 409 autopay_cancel_failed, the flag and hold kept, until the module confirms the "
             "schedule ended. A mismatch whose money was set aside is then marked paid and its invoice isn't scheduled again; "
-            "otherwise the charge is marked cancelled and the invoice may be scheduled anew. A charge with nothing to check is "
+            "otherwise the charge is marked cancelled and the invoice may be scheduled anew. When the module answers that the "
+            "schedule already ran (already_charged) and no money is recorded for the charge, the charge is marked paid with "
+            "its flag kept, so its invoice isn't scheduled again, and the answer is 409 autopay_cancel_failed asking staff to "
+            "record the payment and check it again; that next check clears the flag. A charge with nothing to check is "
             "returned unchanged. Clients can't call it." + about
         ),
         tag="Billing",

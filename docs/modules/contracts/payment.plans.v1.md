@@ -160,7 +160,10 @@ the charge the call asked for. The shared `not_found` means the provider made no
   An unknown `scheduled_id` answers the shared `not_found`, never `cancelled`; the core then keeps the scheduled
   charge as scheduled and shows it to staff as needing attention. Errors add:
   - `already_charged`: the charge already ran and was paid. Nothing is cancelled; the occurrence event reports
-    the payment.
+    the payment. When staff check a charge whose earlier report didn't count as its payment (its amount or date
+    didn't match, or its transaction is recorded elsewhere) and the core holds no money for it, this answer marks
+    the charge paid, so the core never schedules that invoice again, and an occurrence event for it that comes
+    later is recorded once as a trust deposit set aside on the matter.
   - `outcome_unknown`: the charge was running when the cancel came, and the processor can't say whether it
     charged. The core keeps the scheduled charge as scheduled, shows it to staff as needing attention, schedules
     nothing more for that invoice until staff resolve it, and records the occurrence event for it when one

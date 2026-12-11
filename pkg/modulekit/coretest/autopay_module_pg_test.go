@@ -1396,8 +1396,9 @@ func TestAutopayModuleConflictNamesNoOtherMatter(t *testing.T) {
 // schedules nothing new for the invoice, and a stop still sends the cancel for the charge
 // (and is refused) instead of skipping it. Once the module confirms, the check marks the
 // charge cancelled and the invoice is scheduled anew. An already_charged answer, with no
-// money recorded for the charge, refuses the check until the module's occurrence event
-// records the payment.
+// money recorded for the charge, marks the charge paid with its flag kept and answers
+// 409; the module's later report of the payment is set aside on the paid charge, and the
+// next check clears the flag.
 func TestAutopayModuleConflictCheckedKeepsTheHold(t *testing.T) {
 	c, pp := planModuleFixture(t)
 	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-conflict-check")
@@ -1489,8 +1490,10 @@ func TestAutopayModuleConflictCheckedKeepsTheHold(t *testing.T) {
 		t.Fatalf("the invoice wasn't scheduled anew: %v", got)
 	}
 
-	// already_charged: the schedule ran, but Togavsu holds no money for it, so the check is
-	// refused until the module's occurrence event records the payment.
+	// already_charged: the schedule ran, but Togavsu holds no money for it. The check marks
+	// the charge paid with its flag kept and answers 409, so autopay never charges the
+	// invoice again; a payment the module reports later is set aside on the paid charge,
+	// and the next check clears the flag.
 	inv3, _ := sendModuleInvoice(t, c, 4)
 	held = pp.ScheduledInvoices()
 	held3 := held[len(held)-1]
@@ -1509,17 +1512,26 @@ func TestAutopayModuleConflictCheckedKeepsTheHold(t *testing.T) {
 		t.Fatalf("an already_charged conflict check: %d %s", r.Code, r.Body)
 	}
 	c.PollAutopay()
-	if got := chargeOf(t, c, autopay, held3.ID); got["status"] != "scheduled" || got["attention_code"] != "transaction_conflict" {
+	if got := chargeOf(t, c, autopay, held3.ID); got["status"] != "paid" || got["attention_code"] != "transaction_conflict" {
 		t.Fatalf("third charge after already_charged: %v", got)
 	}
 	if n := len(scheduleCalls(pp, "schedule_invoice")); n != schedules {
 		t.Fatalf("schedule_invoice calls after already_charged: %d, before %d", n, schedules)
 	}
 	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv3, held3.ID, held3.ScheduledFor, "synthetic-conflict-check-own-tx", held3.AmountCents)
-	if got := chargeOf(t, c, autopay, held3.ID); got["status"] != "paid" || got["attention_code"] != nil || got["lawpay_transaction_id"] != "synthetic-conflict-check-own-tx" {
+	if got := chargeOf(t, c, autopay, held3.ID); got["status"] != "paid" || got["attention_code"] != "set_aside" {
 		t.Fatalf("third charge after its own payment: %v", got)
 	}
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'synthetic-conflict-check-own-tx' AND destination = 'trust' AND status = 'completed'`); n != 1 {
+		t.Fatalf("set-aside deposits for the charge's own payment: %d", n)
+	}
 	c.Attorney.Must(http.StatusOK, "POST", checked, nil)
+	if got := chargeOf(t, c, autopay, held3.ID); got["status"] != "paid" || got["attention_code"] != nil {
+		t.Fatalf("third charge after the last check: %v", got)
+	}
+	if n := len(scheduleCalls(pp, "schedule_invoice")); n != schedules {
+		t.Fatalf("schedule_invoice calls after the last check: %d, before %d", n, schedules)
+	}
 	c.Client.Must(http.StatusOK, "POST", stop, nil)
 }
 
