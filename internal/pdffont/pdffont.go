@@ -97,6 +97,10 @@ type Run struct {
 
 // Split breaks s into runs: Latin-1 text stays in the standard font, every other character
 // comes from Lookup, and a character no font has becomes "?" in the standard font.
+// ponytail: ceiling: one glyph per character, left to right, with no shaping, bidi or mark
+// positioning, so Arabic, Hebrew, Devanagari and other scripts that need them print as "?",
+// and combining accents sit at their default offset. Upgrade path: a shaping and bidi pass
+// with fonts for those scripts. Trigger: a firm or client name in one of those scripts.
 func Split(s string, bold bool) []Run {
 	var runs []Run
 	add := func(r rune) {
