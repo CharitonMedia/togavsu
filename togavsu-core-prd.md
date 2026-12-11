@@ -182,8 +182,15 @@ Model calls and their cost go to the AI call log (section 8.7).
 - Each night in the firm's update window (default 2:00 to 4:00 a.m. firm time), the supervisor checks the registry for a newer signed core image.
 - It verifies the Cosign signature against the Togavsu release key, backs up the database, runs migrations, starts the new core container, waits for its health check, switches caddy to it and stops the old one. Users see no interruption.
 - Migrations follow expand-then-contract so the old and new core run against the same schema during the swap.
-- A failed signature check, migration or health check aborts the update, keeps the running version, restores the backup if a migration ran, and emails the admin.
+- A failed signature check, download, backup, migration or health check stops the update and keeps the running version. What happens to the database depends only on how far the update got, as the table below says (decision 2026-12-11-failed-update-after-start). After a restart the supervisor reads its update journal, the undo's own report and the restore journal, and applies the same table.
 - The admin can change the window or pause updates. Updates never apply outside the window unless the admin starts one.
+
+| Where the update stopped | The database | The admin |
+| --- | --- | --- |
+| 1. Before the pre-update backup (the snapshot) exists | Nothing was applied, so it stays as it is. An update never changes the database before its snapshot exists. | Emailed that the update stopped. |
+| 2. Snapshot taken, new core never started: migrating, undoing, a fault writing the update journal, the new core not created, or created and never started | If no update database changes were made, leave the live database untouched. If the undo's report says it committed, the rolled-back database stays. Otherwise (a migration with no down section, an undo that failed, was cut off or can't be read, or a migration or undo whose outcome is unknown) the snapshot is restored, once. Nothing is left partial. | Emailed what failed and what was put back. |
+| 3. New core started: Togavsu asked Docker to start it, unless Docker shows the container still created and never started | The database changes stay, since the new core may have saved data on them. | Emailed which snapshot to restore. Restoring it is the admin's call. |
+
 
 **Backups and logs:**
 

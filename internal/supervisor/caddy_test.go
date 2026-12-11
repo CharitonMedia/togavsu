@@ -712,3 +712,51 @@ func freePort(t *testing.T) string {
 	}
 	return port
 }
+
+// A failed read of Caddy's settings stops the switch before /load. When a second read
+// shows the previous core still live, the switch counts as not applied, so the
+// update can undo its changes at once.
+func TestUnreadCaddyConfigCountsAsNotSwitched(t *testing.T) {
+	for _, mode := range []string{"recovers", "stays down"} {
+		t.Run(mode, func(t *testing.T) {
+			initial := caddyConfig(t, "core:8080", "127.0.0.1:2019", ":80", ":443", "localhost")
+			var reads, loads int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/config/":
+					reads++
+					if reads == 1 || mode == "stays down" {
+						http.Error(w, "busy", http.StatusInternalServerError)
+						return
+					}
+					json.NewEncoder(w).Encode(initial)
+				case "/load":
+					loads++
+					w.WriteHeader(http.StatusOK)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			file := filepath.Join(t.TempDir(), "upstream")
+			if err := os.WriteFile(file, []byte("core:8080\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			proxy := &CaddyProxy{AdminURL: srv.URL, UpstreamFile: file, HTTP: srv.Client()}
+			err := proxy.Switch(context.Background(), "core-next:8080")
+			if !errors.Is(err, ErrSwitchNotApplied) || loads != 0 || reads < 2 {
+				t.Fatalf("switch %v loads %d reads %d", err, loads, reads)
+			}
+			if errors.Is(err, ErrProxyUnreconciled) != (mode == "stays down") {
+				t.Fatalf("switch %v", err)
+			}
+			if mayHaveServed(err) {
+				t.Fatalf("counted as served: %v", err)
+			}
+			raw, _ := os.ReadFile(file)
+			if strings.TrimSpace(string(raw)) != "core:8080" {
+				t.Fatalf("file %q", raw)
+			}
+		})
+	}
+}

@@ -29,12 +29,20 @@ type scriptRuntime struct {
 	cancelStops  bool
 	onList       func()
 	afterStart   func()
+	// beforeStart runs when Start is called, before the start goes to Docker.
+	beforeStart  func(id string)
 	trackStarted bool
 	started      []ContainerInfo
 	removed      map[string]bool
 	loseCreate   bool
 	failRemove   int
 	failInspect  int
+	savedLogs    map[string]string
+	// liveLogs is the output Docker still holds for a container that isn't removed.
+	liveLogs    map[string]string
+	failLiveLog int
+	// neverStart makes Docker refuse to start the update's new core.
+	neverStart bool
 }
 
 func (r *scriptRuntime) add(step string) {
@@ -140,6 +148,9 @@ func (r *scriptRuntime) Start(ctx context.Context, id string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if r.beforeStart != nil {
+		r.beforeStart(id)
+	}
 	r.add("restart:" + id)
 	if r.states == nil {
 		r.states = map[string]string{}
@@ -148,6 +159,16 @@ func (r *scriptRuntime) Start(ctx context.Context, id string) error {
 		return nil
 	}
 	if id == r.failStart {
+		return errors.New("start failed")
+	}
+	if r.neverStart && strings.HasPrefix(id, "new-") {
+		// Docker refused the start: the new core stays created and never ran.
+		r.states[id] = "created"
+		for i := range r.started {
+			if r.started[i].ID == id {
+				r.started[i].State, r.started[i].Running = "created", false
+			}
+		}
 		return errors.New("start failed")
 	}
 	r.states[id] = "running"
@@ -305,6 +326,8 @@ func TestUpdateWithoutReleaseKeyIsRefusedWithoutNotice(t *testing.T) {
 	}
 }
 
+// The new core started before it failed its health check, so it may have changed
+// data; the update's database changes stay for the admin.
 func TestUpdateHealthFailureRestoresBackup(t *testing.T) {
 	var order []string
 	rt := &scriptRuntime{
@@ -486,9 +509,9 @@ func (p errProxy) Switch(context.Context, string) error { return p.err }
 
 func TestRollbackFailureIsReported(t *testing.T) {
 	var order []string
-	rt := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Labels: map[string]string{"togavsu.version": "1.0.0"}}}, health: errors.New("unhealthy")}
+	rt := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Labels: map[string]string{"togavsu.version": "1.0.0"}}}, neverStart: true}
 	up := testUpdater(t, rt, &order)
-	up.Rollback = func(context.Context, string) error { return errors.New("restore exploded") }
+	up.Restore = func(context.Context, string) error { return errors.New("restore exploded") }
 	_, err := up.Apply(context.Background(), true)
 	if err == nil || !strings.Contains(err.Error(), "restore exploded") {
 		t.Fatalf("got %v", err)
@@ -631,4 +654,29 @@ func TestParseCosignFlagsRefusesUnlistedFlags(t *testing.T) {
 	if _, err := LoadFrom(func(k string) string { return env[k] }); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("config accepted an unlisted cosign flag: %v", err)
 	}
+}
+
+func (r *scriptRuntime) ContainerLog(_ context.Context, id string) (string, error) {
+	if r.failLiveLog > 0 {
+		r.failLiveLog--
+		r.add("log-fail:" + id)
+		return "", errors.New("docker logs timeout")
+	}
+	logs, ok := r.liveLogs[id]
+	if !ok {
+		// "*" stands for a container whose generated name the test can't know.
+		logs, ok = r.liveLogs["*"]
+	}
+	if !ok || r.removed[id] {
+		return "", ErrNotFound
+	}
+	r.add("log:" + id)
+	return logs, nil
+}
+
+func (r *scriptRuntime) SavedLog(id, _ string) (string, error) {
+	if logs, ok := r.savedLogs[id]; ok {
+		return logs, nil
+	}
+	return "", ErrNotFound
 }
