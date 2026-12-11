@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -574,9 +575,10 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	}
 	row.ID = grant.PaymentID
 	row.ReplenishmentRequestID = grant.ReplenishmentRequestID
-	aside := false
+	aside, reused := false, false
 	var out Payment
 	err = s.write(ctx, dp, func(t *txn) error {
+		aside, reused = false, false
 		// Another core process on the database can take the same grant's calls at once; the
 		// initialization's row lock orders them (lockProcessorInit).
 		if grant.Checkout != nil {
@@ -594,6 +596,16 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 			}
 			out = prior
 			return nil
+		}
+		// The processor's transaction may already be an autopay trust deposit, recorded from
+		// an occurrence the module reported first. Under the lock both paths share on the
+		// transaction, that deposit is this payment when it is the same money; otherwise the
+		// report is refused and nothing is recorded (grantDepositConflict).
+		if dep, err := s.grantTransactionDeposit(t, grant, row); err != nil || dep != nil {
+			if dep != nil {
+				out, reused = *dep, true
+			}
+			return err
 		}
 		if gone && row.Status != PayCompleted {
 			return errCheckoutClientGone()
@@ -613,8 +625,20 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 		}
 		return nil
 	})
+	var gc *grantDepositConflict
+	if errors.As(err, &gc) {
+		// The other matter may be walled from whoever reads the log, so it isn't named.
+		s.logPaymentError(context.WithoutCancel(ctx), grant.MatterID, "PAY-AUTOPAY-ASIDE", s.autopayProcessorName(ctx, grant.ProcessorModuleID)+" reported charge "+row.ReferenceNumber+
+			" for processor initialization "+string(grant.ID)+", but Togavsu already recorded that transaction as an autopay trust deposit that "+gc.Why+
+			". Nothing more was recorded. Check the charge with the payment module.", "", "")
+		return Payment{}, domain.Conflict("this processor transaction is already recorded as an autopay trust deposit that " + gc.Why)
+	}
 	if err != nil {
 		return Payment{}, err
+	}
+	if reused {
+		// The money is already the autopay deposit; it turns on no autopay of its own.
+		return out, nil
 	}
 	if aside {
 		s.checkoutAsideAttention(ctx, grant, out)
@@ -622,6 +646,79 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	}
 	s.autopayFromProcessor(ctx, grant, out)
 	return out, nil
+}
+
+// grantDepositConflict: the processor reported, under a grant, a transaction already
+// recorded as an autopay trust deposit that isn't the same money as the reported payment.
+type grantDepositConflict struct {
+	// Why says how they differ, in plain words that name no other matter.
+	Why string
+}
+
+func (e *grantDepositConflict) Error() string {
+	return "billing: the processor transaction is already recorded as an autopay trust deposit that " + e.Why
+}
+
+// grantTransactionDeposit takes, in t, the lock on row's processor transaction that the
+// autopay deposit path takes too (lockProcessorTransaction), then reads the autopay trust
+// deposit already recorded for it (invoice_autopay_deposits). So one processor
+// transaction gives at most one trust deposit whichever path reports it first, also when
+// two core processes take the two reports at once. With no such deposit it answers nil,
+// and the grant records its payment; an autopay deposit reported later finds that payment
+// by its reference (autopayPaymentsByReference). A deposit that is the same money (on the
+// grant's matter, for its contact and amount, in its trust account, completed, and the
+// grant asks for no autopay of its own) is returned for reuse, so nothing is recorded
+// again. Anything else answers *grantDepositConflict.
+func (s *Service) grantTransactionDeposit(t *txn, grant ProcessorInit, row Payment) (*Payment, error) {
+	if !s.autopayOn() || row.ReferenceNumber == "" {
+		return nil, nil
+	}
+	if err := s.lockProcessorTransaction(t, row.Source, row.ReferenceNumber); err != nil {
+		return nil, err
+	}
+	var payment string
+	err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT payment_id FROM invoice_autopay_deposits WHERE processor = $1 AND transaction_id = $2`,
+		row.Source, row.ReferenceNumber).Scan(&payment)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	dep, err := s.payment(t.ctx, domain.ID(payment))
+	if err != nil {
+		return nil, err
+	}
+	if why := grantDepositMisfit(grant, row, dep); why != "" {
+		return nil, &grantDepositConflict{Why: why}
+	}
+	return &dep, nil
+}
+
+// grantDepositMisfit says why dep, the autopay trust deposit of row's transaction, isn't
+// the payment row the processor reports under grant, or "" when it is the same money.
+func grantDepositMisfit(grant ProcessorInit, row, dep Payment) string {
+	switch {
+	case dep.MatterID != row.MatterID:
+		return "is recorded on another matter"
+	case dep.ContactID != row.ContactID:
+		return "is recorded for another client on this matter"
+	case dep.Status == PayReversed:
+		return "was reversed"
+	case dep.Status != PayCompleted:
+		return "isn't completed"
+	case row.Status != PayCompleted && row.Status != PayPending:
+		return "is completed, but this report says the charge " + row.Status
+	case row.Destination != DestTrust:
+		return "went to trust, and this payment goes to the operating account"
+	case dep.TrustAccountID != row.TrustAccountID:
+		return "is in another trust account"
+	case dep.AmountCents != row.AmountCents:
+		return "is for " + dollars(dep.AmountCents) + ", not the " + dollars(row.AmountCents) + " reported"
+	case grant.Autopay != nil:
+		return "belongs to an autopay already, so it can't turn on another"
+	}
+	return ""
 }
 
 // errCheckoutClientGone refuses a new pending or failed payment under a client's grant once

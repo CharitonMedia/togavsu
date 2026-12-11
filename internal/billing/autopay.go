@@ -1334,8 +1334,9 @@ func (s *Service) clearApplyPending(ctx context.Context, t *txn, id domain.ID) e
 // matter, where portal payments go. Every autopay path records through here, so one rule
 // keeps the money once: a processor transaction is deposited once across every matter.
 // invoice_autopay_deposits holds each deposit by processor and transaction id (its primary
-// key holds under concurrency, and t also takes a lock on that pair so two paths racing
-// for the same transaction wait for each other). A transaction already deposited on this
+// key holds under concurrency, and t also takes the lock on that pair,
+// lockProcessorTransaction, so two paths racing for the same transaction wait for each
+// other, a processor's payment under its grant included). A transaction already deposited on this
 // matter returns that deposit instead of a second one, unless a set-aside event recorded it
 // for another charge (depositAsideElsewhere), which answers *reuseConflict; one already
 // deposited on another matter answers *depositConflict and records nothing, so the caller
@@ -1345,7 +1346,7 @@ func (s *Service) clearApplyPending(ctx context.Context, t *txn, id domain.ID) e
 // nothing.
 func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Payment, error) {
 	if in.TransactionID != "" {
-		if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "autopay-deposit:"+in.Source+":"+in.TransactionID); err != nil {
+		if err := s.lockProcessorTransaction(t, in.Source, in.TransactionID); err != nil {
 			return Payment{}, err
 		}
 		var matter, payment string
@@ -1425,6 +1426,16 @@ func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Paym
 		}
 	}
 	return pay, nil
+}
+
+// lockProcessorTransaction takes, in t, the lock on one processor transaction (processor
+// and transaction id) that every path recording its money shares: an autopay deposit
+// (autopayDeposit) and a payment a processor records under its grant
+// (CreateProcessorPayment). Whichever records the transaction first commits before the
+// other reads, so the second finds the first's payment and records no second deposit.
+func (s *Service) lockProcessorTransaction(t *txn, processor, transaction string) error {
+	_, err := s.apConn(t.ctx).ExecContext(t.ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "autopay-deposit:"+processor+":"+transaction)
+	return err
 }
 
 // depositAsideElsewhere reports whether a set-aside event of a charge other than
