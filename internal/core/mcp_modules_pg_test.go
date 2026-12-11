@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
@@ -21,7 +22,8 @@ import (
 )
 
 // moduleToolsSpec is a module's /api/openapi.json: two context-token routes, a form
-// route, a file-upload-only route, a webhook and a device route.
+// route, a file-upload-only route, a route whose query value is plain text by media
+// type, a webhook and a device route.
 const moduleToolsSpec = `{
   "openapi": "3.1.0",
   "servers": [{"url": "/m/matter-clock"}],
@@ -44,7 +46,8 @@ const moduleToolsSpec = `{
           {"name": "tag", "in": "query", "schema": {"type": "array", "items": {"$ref": "#/components/schemas/Tag"}}},
           {"name": "ids", "in": "query", "explode": false, "schema": {"type": "array", "items": {"type": "string"}}},
           {"name": "filter", "in": "query", "style": "deepObject", "schema": {"type": "object"}},
-          {"name": "where", "in": "query", "schema": {"type": "object"}}]},
+          {"name": "where", "in": "query", "schema": {"type": "object"}},
+          {"name": "match", "in": "query", "description": "Notes that match", "content": {"application/json": {"schema": {"type": "object", "properties": {"color": {"type": "string"}}}}}}]},
       "post": {"operationId": "createNote", "summary": "Add a note",
         "parameters": [{"name": "Idempotency-Key", "in": "header", "schema": {"type": "string"}}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Note"}}}}}},
@@ -52,6 +55,8 @@ const moduleToolsSpec = `{
       "parameters": [{"name": "id", "in": "path", "required": true}],
       "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object"}}}},
       "responses": {"200": {"$ref": "#/components/responses/Receipt"}, "404": {"content": {"text/plain": {}}}}}},
+    "/api/notes/search": {"get": {"operationId": "searchNotes",
+      "parameters": [{"name": "q", "in": "query", "content": {"text/plain": {"schema": {"type": "string"}}}}]}},
     "/api/notes/import": {"post": {"operationId": "importNotes",
       "requestBody": {"content": {"multipart/form-data": {"schema": {"type": "object"}}}}}},
     "/events": {"post": {"operationId": "receiveEvent", "security": [{"signature": []}]}},
@@ -201,9 +206,9 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 			t.Fatalf("tools/list lacks %s", want)
 		}
 	}
-	for _, not := range []string{"getOpenAPI", "importNotes", "receiveEvent", "addinPing"} {
+	for _, not := range []string{"getOpenAPI", "importNotes", "searchNotes", "receiveEvent", "addinPing"} {
 		if strings.Contains(list.body, "matter-clock__"+not) {
-			t.Fatalf("tools/list lists %s, which takes no context token or only a file upload", not)
+			t.Fatalf("tools/list lists %s, which takes no context token, only a file upload, or a query value as plain text", not)
 		}
 	}
 	if !strings.Contains(list.body, `"name":"`+toolName(t, "GET", "/api/v1/matters")+`"`) {
@@ -345,6 +350,16 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if c := last(); c.query != "color=red&folder=inbox" || c.accept != "application/json" {
 		t.Fatalf("where.color reached the module as %q with Accept %q", c.query, c.accept)
 	}
+	// A query value the document declares as JSON content is listed with its schema
+	// and goes as one value holding the object's JSON, numbers as written.
+	if match := listQuery["properties"].(map[string]any)["match"].(map[string]any); match["type"] != "object" || match["description"] != "Notes that match" {
+		t.Fatalf("listNotes match schema: %v", match)
+	}
+	x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 12, "method": "tools/call",
+		"params": map[string]any{"name": "matter-clock__listNotes", "arguments": json.RawMessage(`{"tool_revision":"` + toolRevision(x.app, "matter-clock__listNotes") + `","query":{"folder":"inbox","match":{"color":"red & blue","size":9007199254740993}}}`)}})
+	if c, want := last(), (url.Values{"folder": {"inbox"}, "match": {`{"color":"red & blue","size":9007199254740993}`}}).Encode(); c.query != want {
+		t.Fatalf("match reached the module as %q, want %q", c.query, want)
+	}
 	// A call asks for the media types the operation's success responses declare,
 	// through a shared response too, so a module that answers with a PDF can.
 	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__pinNote", map[string]any{"path": map[string]any{"id": "n1"}})); isErr {
@@ -367,7 +382,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	var lists sync.WaitGroup
 	for range 8 {
 		lists.Go(func() {
-			if _, err := json.Marshal(x.app.listModuleTools(context.Background())); err != nil {
+			if _, err := json.Marshal(x.app.listModuleTools(context.Background(), nil, nil)); err != nil {
 				t.Error(err)
 			}
 		})
@@ -942,6 +957,135 @@ func TestJoinModuleToolsKeepsUnderTheLimit(t *testing.T) {
 	out := joinModuleTools([]string{"a", "b", "c"}, lists, 100)
 	if len(out) != len("ac") || out[0].Name != "a__x" || out[1].Name != "c__x" {
 		t.Fatalf("joined: %+v", out)
+	}
+}
+
+// The tools/list answer, core tools, envelope and commas included, keeps within the
+// limit: a module that fits to the byte goes on, and one that would pass the limit
+// by one byte is left out, while a smaller one after it still fits.
+func TestAppendModuleToolsKeepsTheAnswerUnderTheLimit(t *testing.T) {
+	id := json.RawMessage(`7`)
+	core := []map[string]any{{"name": "listMatters", "description": "List matters <a&b>"}, {"name": "getMatter", "description": "Get a matter"}}
+	module := func(name string, tools, summary int) moduleToolEntry {
+		var list []moduleTool
+		for i := range tools {
+			list = append(list, moduleTool{Module: name, ModuleName: name, Name: name + "__op" + strconv.Itoa(i), Method: "GET", Path: "/x", Summary: strings.Repeat("s", summary)})
+		}
+		return moduleToolEntry{tools: list, size: listingSize(list)}
+	}
+	a, b, c := module("a", 3, 400), module("b", 2, 900), module("c", 2, 100)
+	ids, lists := []string{"a", "b", "c"}, []moduleToolEntry{a, b, c}
+	answer := func(tools []map[string]any) int {
+		rec := httptest.NewRecorder()
+		rpcReply(rec, id, map[string]any{"tools": tools}, nil)
+		return rec.Body.Len()
+	}
+	names := func(tools []map[string]any) string {
+		var out []string
+		for _, tool := range tools {
+			out = append(out, tool["name"].(string))
+		}
+		return strings.Join(out, " ")
+	}
+	limit := answer(core) + a.size + c.size
+	out := appendModuleTools(id, core, ids, lists, limit)
+	if got := names(out); got != "listMatters getMatter a__op0 a__op1 a__op2 c__op0 c__op1" {
+		t.Fatalf("at the limit the list is %s", got)
+	}
+	if n := answer(out); n != limit {
+		t.Fatalf("the answer is %d bytes, the limit %d", n, limit)
+	}
+	// One byte less and c would pass it: c is left out, and a still fits.
+	out = appendModuleTools(id, core, ids, lists, limit-len("x"))
+	if got := names(out); got != "listMatters getMatter a__op0 a__op1 a__op2" {
+		t.Fatalf("one byte under the limit the list is %s", got)
+	}
+	if n := answer(out); n > limit-len("x") {
+		t.Fatalf("the answer is %d bytes, over the limit %d", n, limit-len("x"))
+	}
+	// With no core tools the answer still keeps within the limit.
+	if out := appendModuleTools(id, nil, ids, lists, limit); answer(out) > limit || len(out) == 0 {
+		t.Fatalf("with no core tools the answer is %d bytes for %d tools, the limit %d", answer(out), len(out), limit)
+	}
+}
+
+// A query parameter declared with content is read only when its one media type is
+// JSON. Its schema is listed, and its value goes as one query value holding the
+// value's compact JSON, whatever style the document gives.
+func TestParseModuleToolsReadsJSONContentQuery(t *testing.T) {
+	doc := `{"openapi":"3.1.0","security":[{"contextToken":[]}],
+	  "components":{"parameters":{"Shared":{"name":"where","in":"query","content":{"application/vnd.notes+json; charset=utf-8":{}}}}},
+	  "paths":{
+	    "/a":{"get":{"operationId":"search","parameters":[
+	      {"name":"filter","in":"query","style":"deepObject","description":"Which notes","content":{"application/json":{"schema":{"type":"object","properties":{"color":{"type":"string"}}}}}},
+	      {"$ref":"#/components/parameters/Shared"}]}},
+	    "/b":{"get":{"operationId":"plainText","parameters":[{"name":"q","in":"query","content":{"text/plain":{"schema":{"type":"string"}}}}]}},
+	    "/c":{"get":{"operationId":"twoTypes","parameters":[{"name":"q","in":"query","content":{"application/json":{},"application/xml":{}}}]}},
+	    "/d":{"get":{"operationId":"schemaAndContent","parameters":[{"name":"q","in":"query","schema":{"type":"object"},"content":{"application/json":{}}}]}},
+	    "/e":{"get":{"operationId":"noTypes","parameters":[{"name":"q","in":"query","content":{}}]}}}}`
+	tools, ok := parseModuleTools("m", "M", []byte(doc))
+	if !ok || len(tools) != len("x") || tools[0].Name != "m__search" {
+		t.Fatalf("tools: %+v %v", tools, ok)
+	}
+	search := tools[0]
+	filter, where := search.queryParam("filter"), search.queryParam("where")
+	if filter.Content != "application/json" || filter.Style != "" || where.Content != "application/vnd.notes+json" {
+		t.Fatalf("query parameters: %+v", search.Query)
+	}
+	props := search.listEntry()["inputSchema"].(map[string]any)["properties"].(map[string]any)["query"].(map[string]any)["properties"].(map[string]any)
+	if f := props["filter"].(map[string]any); f["type"] != "object" || f["description"] != "Which notes" || f["properties"] == nil {
+		t.Fatalf("filter schema: %v", f)
+	}
+	if w := props["where"].(map[string]any); len(w) != 0 {
+		t.Fatalf("where schema, which the document leaves open: %v", w)
+	}
+	var arg any
+	if err := decodeNumbers([]byte(`{"size":9007199254740993,"color":"<red & blue>","tags":["a,b"]}`), &arg); err != nil {
+		t.Fatal(err)
+	}
+	q := url.Values{}
+	if err := addQuery(q, filter, arg); err != nil {
+		t.Fatal(err)
+	}
+	if want := (url.Values{"filter": {`{"color":"<red & blue>","size":9007199254740993,"tags":["a,b"]}`}}); q.Encode() != want.Encode() {
+		t.Fatalf("filter went as %q, want %q", q.Encode(), want.Encode())
+	}
+	q = url.Values{}
+	if err := addQuery(q, where, "inbox"); err != nil || q.Get("where") != `"inbox"` {
+		t.Fatalf("a string where went as %q: %v", q.Encode(), err)
+	}
+}
+
+// A query parameter that moves between a schema and JSON content changes the tool's
+// revision, though its query schema stays the same.
+func TestModuleToolRevisionFollowsQueryContent(t *testing.T) {
+	revision := func(param string) moduleTool {
+		t.Helper()
+		doc := `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{"/notes":{"get":{"operationId":"listNotes",
+		  "parameters":[{"name":"filter","in":"query",` + param + `}]}}}}`
+		tools, ok := parseModuleTools("m", "M", []byte(doc))
+		if !ok || len(tools) != len("x") || tools[0].Revision == "" {
+			t.Fatalf("tools: %+v %v", tools, ok)
+		}
+		return tools[0]
+	}
+	bySchema := revision(`"schema":{"type":"object"}`)
+	byContent := revision(`"content":{"application/json":{"schema":{"type":"object"}}}`)
+	query := func(tool moduleTool) string {
+		b, _ := json.Marshal(tool.listEntry()["inputSchema"].(map[string]any)["properties"].(map[string]any)["query"])
+		return string(b)
+	}
+	if query(bySchema) != query(byContent) {
+		t.Fatalf("the query schemas differ: %s and %s", query(bySchema), query(byContent))
+	}
+	if bySchema.Revision == byContent.Revision {
+		t.Fatal("moving filter from a schema to JSON content kept the revision")
+	}
+	if revision(`"content":{"application/json; charset=utf-8":{"schema":{"type":"object"}}}`).Revision != byContent.Revision {
+		t.Fatal("a charset on the media type changed the revision")
+	}
+	if revision(`"content":{"application/vnd.notes+json":{"schema":{"type":"object"}}}`).Revision == byContent.Revision {
+		t.Fatal("a new media type kept the revision")
 	}
 }
 

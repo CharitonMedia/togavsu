@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -78,13 +79,18 @@ type toolParam struct {
 	// OpenAPI; empty Style is "form" and nil Explode is OpenAPI's default for it.
 	Style   string
 	Explode *bool
+	// Content is the JSON media type of a parameter the module declares with
+	// content instead of a schema, such as application/json; "" otherwise. The
+	// value then goes as one query value holding its compact JSON, and Style and
+	// Explode don't apply.
+	Content string
 }
 
 type moduleToolEntry struct {
 	version string
 	deploys uint64
 	tools   []moduleTool
-	size    int // the tools' listing in bytes
+	size    int // the tools' listing in bytes, with the comma before each tool
 }
 
 // moduleToolCache keeps each module's tools until its installed version changes, its
@@ -184,12 +190,19 @@ func (a *App) serveModule(rec *moduleRecorder, r *http.Request) {
 
 // moduleTools lists the MCP tools of every enabled module.
 func (a *App) moduleTools(ctx context.Context) []moduleTool {
+	ids, lists := a.moduleToolLists(ctx)
+	return joinModuleTools(ids, lists, moduleToolLimit)
+}
+
+// moduleToolLists reads the tools of every enabled module: ids[i] is the module whose
+// tools are lists[i].
+func (a *App) moduleToolLists(ctx context.Context) (ids []string, lists []moduleToolEntry) {
 	if a.ext == nil || a.ext.Modules == nil {
-		return nil
+		return nil, nil
 	}
 	enabled, err := a.ext.Modules.Enabled(ctx)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	// A module disabled, removed or deployed again since the last list drops its old
 	// tools here, so its schemas don't stay in memory until a restart.
@@ -199,7 +212,7 @@ func (a *App) moduleTools(ctx context.Context) []moduleTool {
 	}
 	a.modTools.keepOnly(current)
 	wait := a.moduleToolWait(ctx)
-	lists := make([]moduleToolEntry, len(enabled))
+	lists = make([]moduleToolEntry, len(enabled))
 	var wg sync.WaitGroup
 	for i, in := range enabled {
 		wg.Go(func() {
@@ -217,16 +230,27 @@ func (a *App) moduleTools(ctx context.Context) []moduleTool {
 		})
 	}
 	wg.Wait()
-	ids := make([]string, len(enabled))
+	ids = make([]string, len(enabled))
 	for i, in := range enabled {
 		ids[i] = in.ID
 	}
-	return joinModuleTools(ids, lists, moduleToolLimit)
+	return ids, lists
 }
 
-// joinModuleTools joins the modules' tools into one list that keeps under limit
-// bytes, the same limit as one module's: a module whose tools would pass it is left
-// out of this list.
+// listingSize is how many bytes tools add to a tools/list answer: each one's listing
+// and the comma before it.
+func listingSize(tools []moduleTool) int {
+	var size int
+	for _, t := range tools {
+		b, _ := json.Marshal(t.listEntry())
+		size += len(b) + len(",")
+	}
+	return size
+}
+
+// joinModuleTools joins the modules' tools into one list whose listing, commas
+// included, keeps within limit bytes: a module whose tools would pass it is left out
+// of this list.
 func joinModuleTools(ids []string, lists []moduleToolEntry, limit int) []moduleTool {
 	var out []moduleTool
 	var listed int
@@ -338,11 +362,7 @@ func (a *App) readToolsOf(ctx context.Context, in *modules.Installed, deploys ui
 	if !ok {
 		return moduleToolEntry{} // not cached: a document that doesn't parse is read again next time
 	}
-	entry := moduleToolEntry{version: in.Version, deploys: deploys, tools: tools}
-	for _, t := range tools {
-		b, _ := json.Marshal(t.listEntry())
-		entry.size += len(b)
-	}
+	entry := moduleToolEntry{version: in.Version, deploys: deploys, tools: tools, size: listingSize(tools)}
 	c.mu.Lock()
 	if c.byModule == nil {
 		c.byModule = map[string]moduleToolEntry{}
@@ -361,6 +381,29 @@ type openapiParam struct {
 	Schema      map[string]any `json:"schema"`
 	Style       string         `json:"style"`
 	Explode     *bool          `json:"explode"`
+	// Content is set when the parameter is declared by media type instead of by
+	// schema, style and explode.
+	Content map[string]struct {
+		Schema map[string]any `json:"schema"`
+	} `json:"content"`
+}
+
+// jsonContent reads a parameter declared with content. ok is true only for a single
+// JSON media type (application/json, or one ending in +json) with no schema beside
+// it, the one kind a call can send as the module reads it; media is that type
+// without its parameters.
+func (p openapiParam) jsonContent() (media string, schema map[string]any, ok bool) {
+	if p.Schema != nil {
+		return "", nil, false
+	}
+	for declared, c := range p.Content {
+		essence, _, err := mime.ParseMediaType(declared)
+		if ok || err != nil || (essence != "application/json" && !strings.HasSuffix(essence, "+json")) {
+			return "", nil, false
+		}
+		media, schema, ok = essence, c.Schema, true
+	}
+	return media, schema, ok
 }
 
 // openapiComponents is the part of a module's document that $refs point into.
@@ -479,11 +522,17 @@ func unescapePointer(segment string) string {
 // contractRevision is the SHA-256 of what a call to t depends on: its method, its
 // route, how it takes a body, how each query value is sent, and its inputSchema. A
 // new summary alone keeps it. A query parameter's style and explode count with
-// OpenAPI's defaults filled in, so leaving one out and writing its default agree.
+// OpenAPI's defaults filled in, so leaving one out and writing its default agree. A
+// parameter declared with content counts as its media type instead, so moving a
+// parameter between the two changes the revision.
 func (t moduleTool) contractRevision() string {
 	t.Revision = ""
 	query := make(map[string]string, len(t.Query))
 	for _, p := range t.Query {
+		if p.Content != "" {
+			query[p.Name] = "content " + p.Content
+			continue
+		}
 		style, explode := p.serialization()
 		query[p.Name] = style + " explode=" + strconv.FormatBool(explode)
 	}
@@ -661,6 +710,8 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				}
 				params[key] = p
 			}
+			// unsendable is set by a parameter a call couldn't send the way the module
+			// reads it; listing the operation anyway would mislead.
 			unsendable := false
 			for _, key := range order {
 				p := params[key]
@@ -669,16 +720,31 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 				case p.In == "path" && !containsString(t.PathParams, p.Name):
 					t.PathParams = append(t.PathParams, p.Name)
 				case p.In == "query":
+					source, media := p.Schema, ""
+					if p.Content != nil {
+						var readable bool
+						if media, source, readable = p.jsonContent(); !readable {
+							unsendable = true // another media type, or more than one
+							continue
+						}
+					}
 					// The copy is this tool's own, so the description goes on it here,
 					// before the tool is cached and shared by every list.
-					schema := doc.Components.toolSchema(p.Schema, defs, cache)
-					if schema == nil {
+					schema := doc.Components.toolSchema(source, defs, cache)
+					switch {
+					case schema == nil && media != "":
+						schema = map[string]any{} // any JSON value
+					case schema == nil:
 						schema = map[string]any{"type": "string"}
 					}
 					if _, has := schema["description"]; !has && p.Description != "" {
 						schema["description"] = p.Description
 					}
-					t.Query = append(t.Query, toolParam{Name: p.Name, Required: p.Required, Schema: schema, Style: p.Style, Explode: p.Explode})
+					param := toolParam{Name: p.Name, Required: p.Required, Schema: schema, Style: p.Style, Explode: p.Explode, Content: media}
+					if media != "" {
+						param.Style, param.Explode = "", nil
+					}
+					t.Query = append(t.Query, param)
 				case p.In == "header" && header == "Idempotency-Key":
 					t.Idempotent = true
 				case p.In == "header" && forwardableHeader(t.Method, header):
@@ -790,10 +856,21 @@ func containsString(list []string, s string) bool {
 	return false
 }
 
-// listModuleTools describes the module tools for tools/list.
-func (a *App) listModuleTools(ctx context.Context) []map[string]any {
-	var out []map[string]any
-	for _, t := range a.moduleTools(ctx) {
+// listModuleTools adds the module tools to core, the core tools of the tools/list
+// answer to id. Each enabled module's tools go on only while the whole answer, as
+// rpcReply writes it, keeps within moduleToolLimit bytes; a module whose tools would
+// pass that is left out.
+func (a *App) listModuleTools(ctx context.Context, id json.RawMessage, core []map[string]any) []map[string]any {
+	ids, lists := a.moduleToolLists(ctx)
+	return appendModuleTools(id, core, ids, lists, moduleToolLimit)
+}
+
+// appendModuleTools adds the tools of each module in lists to core while the tools/list
+// answer to id, envelope and commas included, keeps within limit bytes.
+func appendModuleTools(id json.RawMessage, core []map[string]any, ids []string, lists []moduleToolEntry, limit int) []map[string]any {
+	out := slices.Clip(core)
+	room := limit - rpcAnswerSize(id, map[string]any{"tools": core})
+	for _, t := range joinModuleTools(ids, lists, room) {
 		out = append(out, t.listEntry())
 	}
 	return out
@@ -1306,7 +1383,19 @@ func (p toolParam) serialization() (style string, explode bool) {
 // explode off they go in one value, joined by the style's separator. deepObject
 // sends name[field]. A joined value whose item holds the separator is refused:
 // the module couldn't tell that item from two, so the call would mean something else.
+// A parameter declared with JSON content goes as one value: the compact JSON of what
+// the call sent, numbers as written.
 func addQuery(q url.Values, p toolParam, v any) error {
+	if p.Content != "" {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(v); err != nil {
+			return errors.New("query argument " + p.Name + " can't be sent as JSON")
+		}
+		q.Add(p.Name, strings.TrimSuffix(b.String(), "\n"))
+		return nil
+	}
 	style, explode := p.serialization()
 	sep := ","
 	switch style {

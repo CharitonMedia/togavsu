@@ -142,6 +142,11 @@ type rpcErr struct {
 }
 
 func rpcReply(w http.ResponseWriter, id json.RawMessage, result any, e *rpcErr) {
+	writeJSON(w, http.StatusOK, rpcEnvelope(id, result, e))
+}
+
+// rpcEnvelope is the JSON-RPC answer rpcReply writes.
+func rpcEnvelope(id json.RawMessage, result any, e *rpcErr) map[string]any {
 	out := map[string]any{"jsonrpc": "2.0", "id": id}
 	if len(id) == 0 {
 		out["id"] = nil
@@ -151,7 +156,15 @@ func rpcReply(w http.ResponseWriter, id json.RawMessage, result any, e *rpcErr) 
 	} else {
 		out["result"] = result
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
+}
+
+// rpcAnswerSize is how many bytes rpcReply writes for result, encoded as writeJSON
+// encodes it.
+func rpcAnswerSize(id json.RawMessage, result any) int {
+	var b bytes.Buffer
+	_ = json.NewEncoder(&b).Encode(rpcEnvelope(id, result, nil))
+	return b.Len()
 }
 
 // mcp serves JSON-RPC 2.0 over HTTP POST. Every tools/call is dispatched through the
@@ -184,7 +197,7 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	case "tools/list":
 		tools := a.listTools()
 		if seesModuleTools(caller) {
-			tools = append(tools, a.listModuleTools(r.Context())...)
+			tools = a.listModuleTools(r.Context(), req.ID, tools)
 		}
 		rpcReply(w, req.ID, map[string]any{"tools": tools}, nil)
 	case "tools/call":
