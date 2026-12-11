@@ -320,7 +320,7 @@ func (p PsqlCarry) Lookup(ctx context.Context, want []CarryLookup) (CarryLookupR
 	if err != nil {
 		return res, err
 	}
-	script, marker, read, err := buildCarryLookup(rels, want)
+	script, marker, read, err := buildCarryLookup(rels, want, p.App)
 	if err != nil {
 		return res, err
 	}
@@ -363,7 +363,7 @@ func (p PsqlCarry) Lookup(ctx context.Context, want []CarryLookup) (CarryLookupR
 // type refuses), and a join writes each live row with the value's index. The foreign
 // keys come last. read lists the lookups the script reads, by index in want; the
 // foreign keys are block len(read).
-func buildCarryLookup(rels map[string]carryRel, want []CarryLookup) (script, marker string, read []int, err error) {
+func buildCarryLookup(rels map[string]carryRel, want []CarryLookup, app string) (script, marker string, read []int, err error) {
 	if marker, err = carryMarker(); err != nil {
 		return "", "", nil, err
 	}
@@ -393,12 +393,16 @@ func buildCarryLookup(rels map[string]carryRel, want []CarryLookup) (script, mar
 		}
 		s.WriteString("\\.\n")
 		col := ledgerseal.QuoteIdent(w.Column)
+		// The cast and its check can run a module's domain checks: they and the join run
+		// as the table's owner (carryAs).
+		s.WriteString(carryAsSQL(r, app, raw))
 		fmt.Fprintf(&s, "CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT 0::integer AS carry_idx, carry_t.%s AS carry_v FROM %s AS carry_t WITH NO DATA;\n", typed, col, r.quoted())
 		fmt.Fprintf(&s, "SELECT format_type(a.atttypid, a.atttypmod) AS carry_type FROM pg_attribute a WHERE a.attrelid = 'pg_temp.%s'::regclass AND a.attname = 'carry_v' \\gset\n", typed)
 		fmt.Fprintf(&s, "INSERT INTO pg_temp.%s SELECT r.carry_idx, CAST(r.carry_v AS :carry_type) FROM pg_temp.%s AS r WHERE pg_input_is_valid(r.carry_v, :'carry_type');\n", typed, raw)
 		fmt.Fprintf(&s, "\\echo %s %d\n", marker, bi)
 		fmt.Fprintf(&s, "COPY (SELECT DISTINCT ON (carry_d.carry_idx) carry_d.carry_idx, %s FROM %s AS carry_t JOIN pg_temp.%s AS carry_d ON carry_t.%s = carry_d.carry_v ORDER BY carry_d.carry_idx) TO STDOUT;\n",
 			carryColumnList(r.columnNames(), "carry_t"), r.only(), typed, col)
+		s.WriteString("RESET ROLE;\n")
 	}
 	fmt.Fprintf(&s, "\\echo %s %d\n", marker, len(read))
 	s.WriteString(carryLiveFKSQL)

@@ -96,6 +96,60 @@ RESET ROLE;`)
 	}
 }
 
+// A module can type a column with a domain whose check calls the module's code. Every
+// load the carry-over makes into a temp table typed like that column (the read of live
+// rows, the lookup of parents, the check inside the write and the write itself) runs as
+// the module's role, so that check never runs as the superuser.
+func TestCarryDomainChecksRunAsTableOwner(t *testing.T) {
+	db, exec := carryGuardDB(t, "carry_test_domain", "carry_test_dom")
+	exec(`CREATE ROLE carry_test_dom NOLOGIN NOINHERIT NOSUPERUSER;
+CREATE SCHEMA mod_d AUTHORIZATION carry_test_dom;
+SET ROLE carry_test_dom;
+CREATE TABLE mod_d.seen (who text, super boolean);
+CREATE FUNCTION mod_d.watch(v text) RETURNS boolean LANGUAGE plpgsql AS $f$
+BEGIN
+  IF (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) THEN
+    RAISE EXCEPTION 'domain check ran as the superuser';
+  END IF;
+  INSERT INTO mod_d.seen SELECT current_user, rolsuper FROM pg_roles WHERE rolname = current_user;
+  RETURN true;
+END $f$;
+CREATE DOMAIN mod_d.code AS text CHECK (mod_d.watch(VALUE));
+CREATE TABLE mod_d.items (id mod_d.code PRIMARY KEY, body text);
+INSERT INTO mod_d.items VALUES ('a', 'one'), ('b', 'two');
+DELETE FROM mod_d.seen;
+RESET ROLE;`)
+	ctx := context.Background()
+	tb := "mod_d.items"
+	cols := []string{"id", "body"}
+	items := []CarryItem{
+		{Key: "add", Table: tb, Op: CarryAdded, KeyColumns: []string{"id"}, SavedColumns: cols, Saved: []string{"c", "three"}},
+		{Key: "chg", Table: tb, Op: CarryChanged, KeyColumns: []string{"id"}, SavedColumns: cols, Saved: []string{"a", "uno"},
+			RestoredColumns: cols, Restored: []string{"a", "one"}},
+		{Key: "del", Table: tb, Op: CarryDeleted, KeyColumns: []string{"id"}, RestoredColumns: cols, Restored: []string{"b", "two"}},
+	}
+	if _, err := db.Rows(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Lookup(ctx, []CarryLookup{{Table: tb, Column: "id", Values: []string{"a", "z"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Apply(ctx, carryTestJobID(), items, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A check run as the superuser raises, so the reads above would have failed. The
+	// reads roll back, so only the write's checks are left to count.
+	if got := carryQuery(t, db, "SELECT count(*) FROM mod_d.seen WHERE super OR who <> 'carry_test_dom'"); len(got) != 1 || got[0] != "0" {
+		t.Fatalf("a domain check ran as another role: %v (%v)", got, carryQuery(t, db, "SELECT who || ':' || super FROM mod_d.seen"))
+	}
+	if got := carryQuery(t, db, "SELECT count(*) FROM mod_d.seen"); len(got) != 1 || got[0] == "0" {
+		t.Fatalf("the write ran no domain check: %v", got)
+	}
+	if got := strings.Join(carryQuery(t, db, "SELECT id || ':' || body FROM mod_d.items ORDER BY id"), ","); got != "a:uno,c:three" {
+		t.Fatalf("rows %s", got)
+	}
+}
+
 // A sealed ledger table belongs to ledgerseal.Owner, which can't read the core tables its
 // triggers read (a file version's guard reads core.files). The bring-back writes it as
 // the core's role, as the core does.

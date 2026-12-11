@@ -141,17 +141,21 @@ func TestCarryApplyScript(t *testing.T) {
 		carrySession + "BEGIN;\n",
 		// Every table written, and every table that points at one deleted from, is locked.
 		`LOCK TABLE "app"."child", "app"."nokey", "app"."parent", "core"."audit_log" IN EXCLUSIVE MODE NOWAIT;`,
-		// Each item is checked inside the write: the changed row still reads as restored.
+		// Each item is checked inside the write, as the table's owner: the changed row
+		// still reads as restored.
+		`WHERE c.oid = '"app"."parent"'::regclass;`,
+		`EXECUTE format('SET LOCAL ROLE %I', carry_o);`,
 		`CREATE TEMP TABLE carry_check_2 ON COMMIT DROP AS SELECT "id" AS carry_v0, "name" AS carry_v1 FROM "app"."parent" WITH NO DATA;`,
 		"COPY pg_temp.carry_check_2 (carry_v0, carry_v1) FROM STDIN;\n1\tone\n\\.\n",
 		`IF EXISTS (SELECT 1 FROM pg_temp.carry_check_2 AS carry_d WHERE NOT EXISTS (SELECT 1 FROM ONLY "app"."parent" AS carry_t WHERE carry_t."id"::text IS NOT DISTINCT FROM carry_d.carry_v0::text AND carry_t."name"::text IS NOT DISTINCT FROM carry_d.carry_v1::text)) THEN RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'carry-over row changed before the write';`,
+		"RESET ROLE;\n",
 		// Parents before children; tables with no parent among them come first, by name.
+		// The rows are loaded and written as the table's owner, so a module's domain
+		// check never runs as the superuser.
+		`WHERE c.oid = '"app"."parent"'::regclass;`,
+		`EXECUTE format('SET LOCAL ROLE %I', carry_o);`,
 		`CREATE TEMP TABLE carry_0 ON COMMIT DROP AS SELECT "id", "name" FROM "app"."parent" WITH NO DATA;`,
 		"COPY pg_temp.carry_0 (\"id\", \"name\") FROM STDIN;\n3\tthree\n1\tuno\n\\.\n",
-		// The write runs as the table's owner, who may read the temp table.
-		`WHERE c.oid = '"app"."parent"'::regclass;`,
-		`EXECUTE format('GRANT SELECT ON pg_temp.%I TO %I', 'carry_0', carry_o);`,
-		`EXECUTE format('SET LOCAL ROLE %I', carry_o);`,
 		`INSERT INTO "app"."parent" ("id", "name") SELECT "id", "name" FROM pg_temp.carry_0 ON CONFLICT ("id") DO UPDATE SET "name" = EXCLUDED."name";`,
 		"RESET ROLE;\n",
 		`INSERT INTO "core"."audit_log" ("id", "msg") SELECT "id", "msg" FROM pg_temp.carry_1 ON CONFLICT DO NOTHING;`,
@@ -161,11 +165,12 @@ func TestCarryApplyScript(t *testing.T) {
 		"COPY pg_temp.carry_3 (\"id\") FROM STDIN;\n12\n\\.\n",
 		`DELETE FROM ONLY "app"."child" AS carry_t USING pg_temp.carry_3 AS carry_d WHERE carry_t."id" = carry_d."id";`,
 		"COPY pg_temp.carry_4 (\"id\") FROM STDIN;\n2\n\\.\n",
+		"RESET ROLE;\n",
 		// No row the job keeps may point at a row it deletes.
 		`WHERE con.contype = 'f' AND con.confrelid = '"app"."parent"'::regclass`,
 		`|| ' JOIN pg_temp.carry_4 AS carry_d ON ' || 'carry_t."id" = carry_d."id"'`,
 		`MESSAGE = 'carry-over row still referenced by a newer row'`,
-		`EXECUTE format('GRANT SELECT ON pg_temp.%I TO %I', 'carry_4', carry_o);`,
+		`EXECUTE format('SET LOCAL ROLE %I', carry_o);`,
 		`DELETE FROM ONLY "app"."parent" AS carry_t USING pg_temp.carry_4 AS carry_d WHERE carry_t."id" = carry_d."id";`,
 		"RESET ROLE;\n",
 		"COPY pg_temp.carry_5 (\"carry_item\", \"a\", \"b\") FROM STDIN;\n0\t1\t\\N\n\\.\n",
@@ -233,7 +238,7 @@ func TestCarryRowsScript(t *testing.T) {
 		{Key: "c", Table: "app.nokey", RestoredColumns: []string{"a", "b"}, Restored: []string{"1", "2"}},
 		{Key: "d", Table: "app.gone", KeyColumns: []string{"id"}, Saved: []string{"1"}, SavedColumns: []string{"id"}},
 	}
-	plan, err := buildCarryRows(rels, items)
+	plan, err := buildCarryRows(rels, items, "")
 	if err != nil {
 		t.Fatal(err)
 	}

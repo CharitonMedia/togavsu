@@ -458,7 +458,7 @@ func (p PsqlCarry) Rows(ctx context.Context, items []CarryItem) (map[string][]st
 	if err != nil {
 		return nil, err
 	}
-	plan, err := buildCarryRows(rels, items)
+	plan, err := buildCarryRows(rels, items, p.App)
 	if err != nil {
 		return nil, err
 	}
@@ -565,7 +565,7 @@ type carryRowsPlan struct {
 // buildCarryRows builds the read of keyed items: per table and key, a temp table of the
 // keys loaded by COPY and a join that writes each live row with the item's index. It runs
 // in a transaction that rolls back.
-func buildCarryRows(rels map[string]carryRel, items []CarryItem) (carryRowsPlan, error) {
+func buildCarryRows(rels map[string]carryRel, items []CarryItem, app string) (carryRowsPlan, error) {
 	plan := carryRowsPlan{whole: map[string][]CarryItem{}}
 	marker, err := carryMarker()
 	if err != nil {
@@ -608,6 +608,9 @@ func buildCarryRows(rels map[string]carryRel, items []CarryItem) (carryRowsPlan,
 		cols := g.rel.columnNames()
 		idx := carryTempName(cols, "carry_item")
 		tmp := fmt.Sprintf("carry_rows_%d", gi)
+		// The keys are typed like the live columns, so loading them can run a module's
+		// domain checks: that and the read run as the table's owner (carryAs).
+		s.WriteString(carryAsSQL(g.rel, app))
 		fmt.Fprintf(&s, "CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT 0::integer AS %s, %s FROM %s WITH NO DATA;\n",
 			tmp, ledgerseal.QuoteIdent(idx), carryColumnList(g.key, ""), g.rel.quoted())
 		fmt.Fprintf(&s, "COPY pg_temp.%s (%s, %s) FROM STDIN;\n", tmp, ledgerseal.QuoteIdent(idx), carryColumnList(g.key, ""))
@@ -637,6 +640,7 @@ func buildCarryRows(rels map[string]carryRel, items []CarryItem) (carryRowsPlan,
 		fmt.Fprintf(&s, "\\echo %s %d\n", marker, gi)
 		fmt.Fprintf(&s, "COPY (SELECT carry_d.%s, %s FROM %s AS carry_t JOIN pg_temp.%s AS carry_d ON %s) TO STDOUT;\n",
 			ledgerseal.QuoteIdent(idx), carryColumnList(cols, "carry_t"), g.rel.only(), tmp, strings.Join(on, " AND "))
+		s.WriteString("RESET ROLE;\n")
 	}
 	fmt.Fprintf(&s, "\\echo %s end\n", marker)
 	s.WriteString("ROLLBACK;\n")
@@ -845,7 +849,7 @@ func buildCarryApply(rels map[string]carryRel, items []CarryItem, forced map[str
 	// NOWAIT: a module holding one of these tables in an open transaction fails the
 	// write at once (nothing written) instead of keeping the cores stopped behind it.
 	s.add("LOCK TABLE " + strings.Join(quoted, ", ") + " IN EXCLUSIVE MODE NOWAIT;\n")
-	if err := carryCheck(s, &plan, rels, items, forced); err != nil {
+	if err := carryCheck(s, &plan, rels, items, forced, app); err != nil {
 		return plan, err
 	}
 	n := 0
@@ -926,6 +930,11 @@ func carryRaise(cond, msg string) string {
 // superuser keeps the session role. The owner is read from the catalog inside the
 // transaction, after the locks.
 func carryAs(s *carryScript, r carryRel, ledger string, temps ...string) {
+	s.add(carryAsSQL(r, ledger, temps...))
+}
+
+// carryAsSQL is the statement carryAs adds.
+func carryAsSQL(r carryRel, ledger string, temps ...string) string {
 	as := "NULL"
 	if ledger != "" {
 		as = carryLiteral(ledger)
@@ -934,14 +943,14 @@ func carryAs(s *carryScript, r carryRel, ledger string, temps ...string) {
 	for _, t := range temps {
 		fmt.Fprintf(&grants, "    EXECUTE format('GRANT SELECT ON pg_temp.%%I TO %%I', %s, carry_o);\n", carryLiteral(t))
 	}
-	s.add(fmt.Sprintf(`DO $carry$ DECLARE carry_o name; BEGIN
+	return fmt.Sprintf(`DO $carry$ DECLARE carry_o name; BEGIN
   SELECT CASE WHEN o.rolname = %s THEN %s ELSE o.rolname END INTO carry_o
     FROM pg_class c JOIN pg_roles o ON o.oid = c.relowner WHERE c.oid = %s::regclass;
   IF carry_o IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = carry_o AND rolsuper) THEN
 %s    EXECUTE format('SET LOCAL ROLE %%I', carry_o);
   END IF;
 END $carry$;
-`, carryLiteral(ledgerseal.Owner), as, carryLiteral(r.quoted()), grants.String()))
+`, carryLiteral(ledgerseal.Owner), as, carryLiteral(r.quoted()), grants.String())
 }
 
 // carryWant is what an item's live row has to read inside the write: absent, or
@@ -1026,7 +1035,7 @@ func carryWantOf(r carryRel, it CarryItem, forced map[string]carryLive) (w carry
 // typed like the live columns, and both sides are compared as text, so a value is
 // compared in the form Rows reads it: a value written differently but read the same
 // passes. Any item that differs raises carryChangedMessage, so nothing is written.
-func carryCheck(s *carryScript, plan *carryApplyPlan, rels map[string]carryRel, items []CarryItem, forced map[string]carryLive) error {
+func carryCheck(s *carryScript, plan *carryApplyPlan, rels map[string]carryRel, items []CarryItem, forced map[string]carryLive, app string) error {
 	type group struct {
 		rel   carryRel
 		want  carryWant
@@ -1070,6 +1079,9 @@ func carryCheck(s *carryScript, plan *carryApplyPlan, rels map[string]carryRel, 
 			cond = append(cond, "carry_t."+ledgerseal.QuoteIdent(c)+"::text IS NOT DISTINCT FROM carry_d."+name+"::text")
 		}
 		s.mark(g.rel.full())
+		// The expected values are typed like the live columns, so loading and comparing
+		// them can run a module's domain checks: the check runs as the table's owner.
+		carryAs(s, g.rel, app)
 		s.add(fmt.Sprintf("CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT %s FROM %s WITH NO DATA;\n", tmp, strings.Join(sel, ", "), g.rel.quoted()))
 		s.add(fmt.Sprintf("COPY pg_temp.%s (%s) FROM STDIN;\n", tmp, strings.Join(names, ", ")))
 		for i, row := range g.rows {
@@ -1086,6 +1098,7 @@ func carryCheck(s *carryScript, plan *carryApplyPlan, rels map[string]carryRel, 
 			found = "NOT " + found
 		}
 		s.add(carryRaise(fmt.Sprintf("EXISTS (SELECT 1 FROM pg_temp.%s AS carry_d WHERE %s)", tmp, found), carryChangedMessage))
+		s.add("RESET ROLE;\n")
 	}
 	return nil
 }
@@ -1185,11 +1198,13 @@ func carryLiteral(v string) string {
 	return "'" + strings.ReplaceAll(v, "'", "''") + "'"
 }
 
-// carryUpsert writes an upsert group: the rows go into a temp table as the session role,
-// then the insert and what follows it run as the table's owner (app for a sealed ledger
-// table; carryAs), and the role is reset.
+// carryUpsert writes an upsert group as the table's owner (app for a sealed ledger table;
+// carryAs): the rows go into a temp table typed like the live columns, so even that load
+// runs a module's domain checks with the module's rights; then the insert and what
+// follows it, and the role is reset.
 func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp, app string) error {
 	list := carryColumnList(g.cols, "")
+	carryAs(s, r, app)
 	s.add(fmt.Sprintf("CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT %s FROM %s WITH NO DATA;\n", tmp, list, r.quoted()))
 	s.add(fmt.Sprintf("COPY pg_temp.%s (%s) FROM STDIN;\n", tmp, list))
 	for _, it := range g.items {
@@ -1205,7 +1220,6 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp, app string
 		s.add(line)
 	}
 	s.add("\\.\n")
-	carryAs(s, r, app, tmp)
 	override := ""
 	for _, c := range g.cols {
 		if col, _ := r.column(c); col.Identity == "a" {
@@ -1263,9 +1277,10 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp, app string
 	return nil
 }
 
-// carryDelete writes a delete group: the keys go into a temp table as the session role,
-// which then checks that no row it keeps points at a row being deleted (carryRefCheck);
-// the deletes run as the table's owner (carryAs), and the role is reset.
+// carryDelete writes a delete group: the keys go into a temp table as the table's owner
+// (carryAs; the load can run a module's domain checks), the session role checks that no
+// row it keeps points at a row being deleted (carryRefCheck), and the deletes run as the
+// owner again, and the role is reset.
 func carryDelete(s *carryScript, r carryRel, g *carryWriteGroup, tmp, app string) error {
 	whole := g.cols != nil
 	cols := g.key
@@ -1276,6 +1291,7 @@ func carryDelete(s *carryScript, r carryRel, g *carryWriteGroup, tmp, app string
 		extra = append(extra, idx)
 	}
 	all := append(append([]string{}, extra...), cols...)
+	carryAs(s, r, app)
 	if whole {
 		s.add(fmt.Sprintf("CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT 0::integer AS %s, %s FROM %s WITH NO DATA;\n",
 			tmp, ledgerseal.QuoteIdent(idx), carryColumnList(cols, ""), r.quoted()))
@@ -1299,8 +1315,9 @@ func carryDelete(s *carryScript, r carryRel, g *carryWriteGroup, tmp, app string
 		s.add(line)
 	}
 	s.add("\\.\n")
+	s.add("RESET ROLE;\n")
 	carryRefCheck(s, r, g, tmp)
-	carryAs(s, r, app, tmp)
+	carryAs(s, r, app)
 	if !whole {
 		// Primary key columns are never NULL, so = matches and can use the key's index.
 		cmp := " = "
