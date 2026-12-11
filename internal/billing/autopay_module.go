@@ -48,7 +48,8 @@ const (
 	// that scheduled payment; it was set aside (setAsideCharge).
 	attentionMismatch = "occurrence_mismatch"
 	// attentionConflict: the module reported a transaction already deposited on another
-	// matter, so nothing was recorded for it again; it was set aside (setAsideCharge).
+	// matter, or already held by another autopay charge on this matter, so nothing was
+	// recorded for it again; it was set aside (setAsideCharge).
 	attentionConflict = "transaction_conflict"
 )
 
@@ -274,7 +275,7 @@ func (s *Service) chargeAttention(ctx context.Context, c AutopayCharge) string {
 		return "The payment module reported this charge with an amount or date that doesn't match the schedule Togavsu holds, so Togavsu didn't count it as the scheduled payment. Togavsu recorded any money it charged as a trust deposit on the matter, once, and didn't apply it to the invoice. The invoice gets no new autopay charge until this is checked. Check it with the payment module and apply the deposit to the invoice if it belongs there, then mark it as checked."
 	}
 	if c.AttentionCode == attentionConflict {
-		return "The payment module reported this charge paid with a transaction that Togavsu already recorded as a trust deposit on another matter, so Togavsu recorded nothing for it here. The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked."
+		return "The payment module reported this charge paid with a transaction that Togavsu already recorded, as a trust deposit on another matter or for another autopay charge, so Togavsu recorded nothing more for it here. The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked."
 	}
 	if c.Status != AutopayChargeScheduled {
 		return ""
@@ -820,6 +821,12 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 		// The transaction is already deposited on another matter; nothing was recorded.
 		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionConflict, other: dc.Matter})
 	}
+	var cc *chargeConflict
+	if errors.As(err, &cc) {
+		// Another charge on the matter already holds the transaction; nothing more was
+		// recorded.
+		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionConflict, other: c.MatterID, charge: cc.Charge})
+	}
 	if errors.Is(err, errChargeNotOwn) {
 		// The charge changed after it was read; nothing was recorded.
 		if c, err = s.chargeRow(ctx, c.ID, false); err != nil || c == nil {
@@ -923,6 +930,9 @@ type aside struct {
 	mismatch string
 	// other is the matter the transaction is already deposited on, for attentionConflict.
 	other domain.ID
+	// charge is the other autopay charge on this matter that already holds the
+	// transaction, for attentionConflict; other is then this matter.
+	charge domain.ID
 }
 
 // setAsideCharge records an occurrence event that doesn't count toward an autopay charge
@@ -982,6 +992,9 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 			note = "The payment module reported charge " + c.ScheduledID + " " + what + " with values that don't match its schedule; it was set aside. " + why.mismatch
 		case attentionConflict:
 			note = "The payment module reported charge " + c.ScheduledID + " paid with transaction " + transaction + ", already deposited on matter " + string(why.other) + "; nothing was recorded and it was set aside"
+			if !why.charge.IsZero() {
+				note = "The payment module reported charge " + c.ScheduledID + " paid with transaction " + transaction + ", already recorded on autopay charge " + string(why.charge) + "; nothing more was recorded and it was set aside"
+			}
 		}
 		return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), note)
 	})
@@ -1017,6 +1030,19 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 		}
 		text += "The invoice gets no new autopay charge until this is checked. Check the charge with the payment module and apply the deposit to the invoice if it belongs there, then mark it as checked on the autopay page."
 	case attentionConflict:
+		if !why.charge.IsZero() {
+			held := "another autopay charge on this matter"
+			if oc, err := s.chargeRow(ctx, why.charge, false); err == nil && oc != nil {
+				if oi, err := s.invoice(ctx, oc.InvoiceID); err == nil {
+					held = "the autopay charge for invoice " + oi.Number + " on this matter"
+				}
+			}
+			logText = name + " reported charge " + c.ScheduledID + " for invoice " + inv.Number + " paid with transaction " + tx + ", which Togavsu already recorded for " + held +
+				". Nothing more was recorded for it, and it was set aside for staff to check."
+			text = name + " reported the autopay charge for invoice " + inv.Number + " paid with a transaction that Togavsu already recorded for " + held +
+				". A transaction is recorded once, so Togavsu recorded nothing more for it and didn't apply anything to invoice " + inv.Number + ". The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked on the autopay page."
+			break
+		}
 		other := s.otherMatterName(ctx, why.other)
 		logText = name + " reported charge " + c.ScheduledID + " for invoice " + inv.Number + " paid with transaction " + tx + ", which Togavsu already recorded as a trust deposit on " + other +
 			". Nothing was recorded for it here, and it was set aside for staff to check."

@@ -1117,6 +1117,55 @@ func TestAutopayModuleTransactionOnceAcrossMatters(t *testing.T) {
 	}
 }
 
+// TestAutopayModuleTransactionOnceAcrossCharges: the module reports two held charges on the
+// same matter paid with the same transaction. The first is recorded; the second reuses
+// nothing and doesn't fail on the charge's unique transaction: it is set aside as
+// transaction_conflict, keeps its status, posts and applies nothing, its event is marked
+// set aside so the module stops pushing it, and staff are told which invoice holds the
+// transaction.
+func TestAutopayModuleTransactionOnceAcrossCharges(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/payments.autopay_apply_to_invoice", map[string]any{"value": "true"})
+	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-same")
+	inv1, _ := sendModuleInvoice(t, c, 10)
+	inv2, balance2 := sendModuleInvoice(t, c, 6)
+	held := pp.ScheduledInvoices()
+	if len(held) < 2 || held[len(held)-2].InvoiceID != inv1 || held[len(held)-1].InvoiceID != inv2 {
+		t.Fatalf("schedules: %+v", held)
+	}
+	held1, held2 := held[len(held)-2], held[len(held)-1]
+	c.DeliverMail()
+	mails := len(c.Mail.To(c.Attorney.Email))
+
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv1, held1.ID, held1.ScheduledFor, "synthetic-shared-tx", held1.AmountCents)
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv2, held2.ID, held2.ScheduledFor, "synthetic-shared-tx", held2.AmountCents)
+	if n := c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'synthetic-shared-tx' AND matter_id = $1 AND destination = 'trust' AND status = 'completed'`, c.Open); n != 1 {
+		t.Fatalf("deposits for a transaction reported for two charges: %d", n)
+	}
+	if ch := chargeOf(t, c, autopay, held1.ID); ch["status"] != "paid" || ch["lawpay_transaction_id"] != "synthetic-shared-tx" {
+		t.Fatalf("the first charge: %v", ch)
+	}
+	second := chargeOf(t, c, autopay, held2.ID)
+	if second["status"] != "scheduled" || second["attention_code"] != "transaction_conflict" || second["payment_id"] != nil || second["lawpay_transaction_id"] != nil && second["lawpay_transaction_id"] != "" {
+		t.Fatalf("the second charge after the repeat transaction: %v", second)
+	}
+	if n := c.Count(`SELECT count(*) FROM core.invoice_autopay_module_events WHERE charge_id = $1 AND set_aside`, second["id"]); n != 1 {
+		t.Fatalf("set-aside event rows for the second charge: %d", n)
+	}
+	if inv := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoices/"+inv2, nil); inv.JSON["balance_due_cents"].(float64) != float64(balance2) {
+		t.Fatalf("the repeat transaction was applied to the second invoice: %s", inv.Body)
+	}
+	number1 := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoices/"+inv1, nil).JSON["number"].(string)
+	if got := attentionMails(c, c.Attorney.Email, mails); len(got) != 1 || !strings.Contains(got[0], number1) {
+		t.Fatalf("staff email for the repeat transaction names the invoice that holds it: %q", got)
+	}
+	// Staff mark it checked: the module reported that schedule ran, so it is cancelled.
+	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopay+"/charges/"+second["id"].(string)+"/checked", nil)
+	if ch := chargeOf(t, c, autopay, held2.ID); ch["status"] != "cancelled" || ch["attention_code"] != "" && ch["attention_code"] != nil {
+		t.Fatalf("the second charge after Mark as checked: %v", ch)
+	}
+}
+
 // mismatchedOccurrence has the module report the autopay's newest scheduled charge paid
 // with the amount and due date that change gives it, and checks that the occurrence is set
 // aside: the charge stays scheduled and is flagged occurrence_mismatch, its money is one

@@ -639,7 +639,10 @@ func (s *Service) cancelCharge(ctx context.Context, c AutopayCharge, reason stri
 // running it), is answered, the charge is marked cancel_unknown for staff to check, which
 // holds its invoice until they mark it checked, and the responsible attorney is emailed to
 // check LawPay. A cancel_scheduled call whose charge is no longer scheduled with the same
-// id is abandoned (retireAutopayCalls).
+// id is abandoned (retireAutopayCalls). A stop also cancels a failed charge LawPay hasn't
+// settled, since LawPay may retry it: the same call and confirmation rules apply, a
+// confirmed cancel leaves the charge failed for the read to settle, and one LawPay doesn't
+// confirm refuses the stop (failedCancelUnconfirmed).
 func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, reason string) error {
 	ctx = audit.Detach(ctx)
 	if _, err := s.retireAutopayCalls(ctx, c.InvoiceID); err != nil {
@@ -690,6 +693,9 @@ func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, rea
 		})
 	}
 	lp, refused := lawPayRefused(err)
+	if c.Status == AutopayChargeFailed {
+		return s.failedCancelUnconfirmed(ctx, c, call.RequestID, refused, lp, err)
+	}
 	if !refused && c.ScheduledFor > s.today(ctx) {
 		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" couldn't be confirmed cancelled; Togavsu asks LawPay again on the next read: "+err.Error(), "", "")
 		return err
@@ -713,6 +719,29 @@ func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, rea
 	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+": "+msg+" LawPay said: "+err.Error(), "", "")
 	s.cancelUnknownEmail(ctx, c)
 	return &PaymentError{Message: msg, Code: "autopay_cancel_failed", HTTPStatus: http.StatusBadGateway}
+}
+
+// failedCancelUnconfirmed answers a cancel of a failed charge's LawPay retries that LawPay
+// didn't confirm, and refuses the stop that asked for it (409). Nothing else sends that
+// cancel again, so the call is answered instead of left waiting; the next stop asks again
+// with the same idempotency key, so a cancel LawPay made from this try is confirmed then.
+// The charge keeps its status and the read keeps recording anything LawPay collects.
+func (s *Service) failedCancelUnconfirmed(ctx context.Context, c AutopayCharge, request string, refused bool, lp *adapters.LawPayError, err error) error {
+	outcome := outcomeUnknown
+	if refused {
+		outcome = "refused:" + lp.Code
+	}
+	if aerr := s.answerCall(ctx, request, outcome); aerr != nil {
+		return aerr
+	}
+	number := string(c.InvoiceID)
+	if inv, ierr := s.invoice(ctx, c.InvoiceID); ierr == nil {
+		number = inv.Number
+	}
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" failed, LawPay may still retry it, and LawPay didn't confirm a cancel of those retries: "+err.Error(), "", "")
+	return &PaymentError{Message: "The autopay charge of " + dollars(c.AmountCents) + " for invoice " + number + " failed, and LawPay may still try it again by itself. " +
+		"LawPay didn't confirm a cancel of that charge, so it could still collect it, and autopay is still on. Try again in a few minutes. If this keeps happening, the firm can check the charge in LawPay.",
+		Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
 }
 
 // cancelledAt reports whether a LawPay answer names scheduled charge id and shows it
@@ -797,11 +826,6 @@ func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool
 		return err
 	}
 	var firstErr error
-	keep := func(err error) {
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
 	for _, c := range rows {
 		if !pick(c) {
 			continue
@@ -810,30 +834,45 @@ func (s *Service) pollCharges(ctx context.Context, pick func(AutopayCharge) bool
 		if err != nil {
 			return err
 		}
-		occ, err := g.ListOccurrences(ctx, c.ScheduledID)
-		if err != nil {
-			keep(err)
-			continue
+		if err := s.readLawPayCharge(ctx, g, st, c); err != nil && firstErr == nil {
+			firstErr = err
 		}
-		paid := false
-		for _, o := range occ {
-			switch o.Status {
-			case adapters.OccurrencePaid:
-				if o.TransactionID != "" {
-					paid = true
-					keep(s.recordAutopayPaid(ctx, c, o, st))
-				}
-			case adapters.OccurrenceFailed:
-				reason := fmt.Sprintf("LawPay reported the charge failed after %d attempts.", o.Attempts)
-				if o.Attempts == autopayOne {
-					reason = "LawPay reported the charge failed."
-				}
-				keep(s.recordChargeFailed(ctx, c, reason, nil))
+	}
+	return firstErr
+}
+
+// readLawPayCharge reads one LawPay charge's occurrences and records what it finds: a paid
+// occurrence once, a failed one once, and a failed charge LawPay finished as settled. It
+// answers the first error. Callers hold autopayMu.
+func (s *Service) readLawPayCharge(ctx context.Context, g adapters.LawPay, st lawPaySettings, c AutopayCharge) error {
+	occ, err := g.ListOccurrences(ctx, c.ScheduledID)
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	paid := false
+	for _, o := range occ {
+		switch o.Status {
+		case adapters.OccurrencePaid:
+			if o.TransactionID != "" {
+				paid = true
+				keep(s.recordAutopayPaid(ctx, c, o, st))
 			}
+		case adapters.OccurrenceFailed:
+			reason := fmt.Sprintf("LawPay reported the charge failed after %d attempts.", o.Attempts)
+			if o.Attempts == autopayOne {
+				reason = "LawPay reported the charge failed."
+			}
+			keep(s.recordChargeFailed(ctx, c, reason, nil))
 		}
-		if c.Status == AutopayChargeFailed && !paid {
-			keep(s.settleFailedCharge(ctx, g, c, occ))
-		}
+	}
+	if c.Status == AutopayChargeFailed && !paid {
+		keep(s.settleFailedCharge(ctx, g, c, occ))
 	}
 	return firstErr
 }
@@ -953,6 +992,12 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		if err != nil {
 			return err
 		}
+		// A transaction is one charge's: one another charge already holds (two held charges
+		// on the matter reported with the same transaction) answers *chargeConflict, and the
+		// transaction rolls back, so the deposit above records nothing a second time.
+		if err := s.transactionHeldElsewhere(t, *row, in.TransactionID); err != nil {
+			return err
+		}
 		now := s.now()
 		before := *row
 		row.Status, row.TransactionID, row.PaymentID, row.AttentionCode, row.UpdatedAt = AutopayChargePaid, in.TransactionID, pay.ID, "", now
@@ -969,7 +1014,8 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		return nil
 	}
 	var dc *depositConflict
-	if errors.Is(err, errChargeNotOwn) || in.Mark != nil && errors.As(err, &dc) {
+	var cc *chargeConflict
+	if errors.Is(err, errChargeNotOwn) || in.Mark != nil && (errors.As(err, &dc) || errors.As(err, &cc)) {
 		return err
 	}
 	if err != nil {
@@ -1115,6 +1161,36 @@ type depositConflict struct {
 
 func (e *depositConflict) Error() string {
 	return "billing: the processor transaction is already deposited on matter " + string(e.Matter)
+}
+
+// chargeConflict: the processor's transaction is already recorded on another autopay
+// charge on the same matter, so the charge reported with it can't be marked paid with it.
+type chargeConflict struct {
+	// Charge is the charge that holds the transaction.
+	Charge domain.ID
+}
+
+func (e *chargeConflict) Error() string {
+	return "billing: the processor transaction is already recorded on autopay charge " + string(e.Charge)
+}
+
+// transactionHeldElsewhere answers *chargeConflict when a charge other than c already
+// holds transaction from c's processor. It runs in t under the deposit's lock on that
+// transaction (autopayDeposit), so two recordings of one transaction wait for each other.
+func (s *Service) transactionHeldElsewhere(t *txn, c AutopayCharge, transaction string) error {
+	if transaction == "" {
+		return nil
+	}
+	var other string
+	err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT id FROM invoice_autopay_charges WHERE processor = $1 AND lawpay_transaction_id = $2 AND id <> $3 ORDER BY id LIMIT 1`,
+		processorOf(c.Processor), transaction, string(c.ID)).Scan(&other)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return &chargeConflict{Charge: domain.ID(other)}
 }
 
 // errAlreadyApplied rolls back an application another read already made.
@@ -1300,9 +1376,11 @@ func (s *Service) withCharges(ctx context.Context, rows []InvoiceAutopay) ([]Inv
 }
 
 // StopAutopay turns an autopay off: it cancels every charge its processor still holds for
-// it, then marks it stopped. If the processor doesn't confirm a cancel, or its module
-// can't be reached, autopay stays on and the caller is told why. A charge the module says
-// already ran is left for its occurrence event. Stopping a stopped autopay changes nothing.
+// it, then marks it stopped. That includes a failed LawPay charge LawPay hasn't settled,
+// since LawPay may retry it (stopLawPayRetries). If the processor doesn't confirm a
+// cancel, or its module can't be reached, autopay stays on and the caller is told why. A
+// charge the module says already ran is left for its occurrence event. Stopping a stopped
+// autopay changes nothing.
 func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain.ID) (InvoiceAutopay, error) {
 	if err := s.autopayReady(); err != nil {
 		return InvoiceAutopay{}, err
@@ -1342,6 +1420,23 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 			return InvoiceAutopay{}, stopRefused(s.autopayProcessorName(ctx, c.Processor), err)
 		}
 	}
+	// A failed LawPay charge LawPay hasn't settled may still be collected by LawPay's own
+	// retry, so its scheduled charge is cancelled at LawPay too before autopay is off. A
+	// module answers cancel_scheduled for a failed charge as cancelled (no charge will
+	// run), so a module's failed charge needs no call.
+	retrying, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND processor = $2 AND status = 'failed' AND NOT processor_settled ORDER BY scheduled_for, id`, id, BuiltinLawPay)
+	if err != nil {
+		return InvoiceAutopay{}, err
+	}
+	for _, c := range retrying {
+		if err := s.stopLawPayRetries(ctx, c, "Autopay "+string(id)+" turned off"); err != nil {
+			var pe *PaymentError
+			if errors.As(err, &pe) && pe.HTTPStatus == http.StatusConflict {
+				return InvoiceAutopay{}, pe
+			}
+			return InvoiceAutopay{}, stopRefused(s.autopayProcessorName(ctx, c.Processor), err)
+		}
+	}
 	actor := p
 	if ClientOnly(p) {
 		// The client role stays read-only; this write carries out the client's own stop.
@@ -1371,6 +1466,34 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 		return InvoiceAutopay{}, err
 	}
 	return s.GetAutopay(ctx, p, id)
+}
+
+// stopLawPayRetries cancels at LawPay the scheduled charge of a failed charge LawPay hasn't
+// settled, so LawPay's own retry can't collect it once autopay is off. The charge is read
+// first, so a retry LawPay already collected is recorded and one LawPay already finished
+// is settled, and nothing is cancelled for either. A confirmed cancel is read again, so the
+// charge is settled now when LawPay shows it cancelled; a read that fails leaves that to
+// the timed read, which still records anything LawPay collected before the cancel.
+// Callers hold autopayMu.
+func (s *Service) stopLawPayRetries(ctx context.Context, c AutopayCharge, reason string) error {
+	g, st, err := s.autopayGateway(ctx)
+	if err != nil {
+		return err
+	}
+	if err := s.readLawPayCharge(ctx, g, st, c); err != nil {
+		log.Printf("autopay charge %s: read before stop: %v", c.ID, err)
+	}
+	cur, err := first(s.queryCharges(ctx, `WHERE id = $1 AND status = 'failed' AND NOT processor_settled`, c.ID))
+	if err != nil || cur == nil {
+		return err
+	}
+	if err := s.cancelOnLawPayCharge(ctx, *cur, reason); err != nil {
+		return err
+	}
+	if err := s.readLawPayCharge(ctx, g, st, *cur); err != nil {
+		log.Printf("autopay charge %s: read after its retries were cancelled: %v", c.ID, err)
+	}
+	return nil
 }
 
 // stopRefused is a stop that couldn't cancel a charge, in plain words.

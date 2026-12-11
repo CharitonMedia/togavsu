@@ -103,12 +103,16 @@ func (f *LawPay) OccurrenceOutcomes(id string, outcomes ...string) {
 
 // SettleOccurrence decides a PENDING or FAILED occurrence, as 8am does on a later attempt:
 // Paid charges it, Decline adds a failed attempt, Ignored ends it with no further attempts.
-// It reports whether the occurrence exists and was still open.
+// It reports whether the occurrence exists and was still open. A cancelled charge makes no
+// later attempt, so its occurrences stay as they are.
 func (f *LawPay) SettleOccurrence(occurrenceID, outcome string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, id := range f.recOrder {
 		rec := f.recs[id]
+		if rec.r.Status == adapters.RecurringCancelled {
+			continue
+		}
 		for _, o := range rec.occ {
 			if o.ID == occurrenceID && o.Status != adapters.OccurrencePaid && o.Status != adapters.OccurrenceIgnored {
 				f.apply(rec, o, outcome)
@@ -203,6 +207,17 @@ func (rec *recurring) dueAt(i int) time.Time {
 		return rec.start.AddDate(none, none, daysPerWeek*d)
 	}
 	return rec.start.AddDate(none, d, none)
+}
+
+// retrying reports whether an occurrence is still open (pending or failed), so a later
+// attempt may still decide it.
+func (rec *recurring) retrying() bool {
+	for _, o := range rec.occ {
+		if o.Status != adapters.OccurrencePaid && o.Status != adapters.OccurrenceIgnored {
+			return true
+		}
+	}
+	return false
 }
 
 func (rec *recurring) done() bool {
@@ -425,6 +440,12 @@ func (f *LawPay) CancelRecurring(_ context.Context, id, key string) (adapters.Re
 
 func (f *LawPay) cancel(call, id, key string) (adapters.Recurring, error) {
 	return f.patch(call, id, key, id, func(rec *recurring) error {
+		if rec.r.Status == adapters.RecurringCompleted && rec.retrying() {
+			// Every occurrence has come due, but one still open may be tried again; a
+			// cancel ends those attempts.
+			rec.r.Status, rec.r.NextPayment = adapters.RecurringCancelled, ""
+			return nil
+		}
 		if err := f.active(rec); err != nil {
 			return err
 		}

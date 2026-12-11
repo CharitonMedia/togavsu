@@ -1298,6 +1298,65 @@ func TestAutopayLawPayFailedChargeReadUntilSettled(t *testing.T) {
 	}
 }
 
+// TestAutopayLawPayStopCancelsRetriesOfAFailedCharge: a failed LawPay charge LawPay hasn't
+// settled may still be collected by LawPay's own retry, so turning autopay off cancels its
+// scheduled charge at LawPay too, through a stored cancel_scheduled call. When LawPay
+// doesn't confirm that cancel, the stop is refused with 409 and autopay stays on. Once it
+// confirms, autopay is off, the charge is settled, and LawPay can't retry it: a later
+// attempt charges nothing and nothing more is recorded.
+func TestAutopayLawPayStopCancelsRetriesOfAFailedCharge(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	charge, sid, _, _ := r.charge(t, inv)
+	r.g.OccurrenceOutcomes(sid, fake.Decline)
+	r.reach(t, due)
+	r.poll(t)
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='failed' AND NOT processor_settled`, charge) != 1 {
+		t.Fatal("charge not failed and unsettled")
+	}
+	stop := "/api/v1/invoice-autopay/" + r.autopayID + "/stop"
+
+	// LawPay refuses the cancel and a read doesn't show it cancelled: autopay stays on.
+	r.g.Script("invalid")
+	res := r.f.atty.do("POST", stop, nil)
+	if res.code != http.StatusConflict || !strings.Contains(res.body, "autopay_cancel_failed") || !strings.Contains(res.body, "may still try it again") ||
+		!strings.Contains(res.body, "autopay is still on") {
+		t.Fatalf("a stop LawPay didn't confirm the retries' cancel for: %d %s", res.code, res.body)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay WHERE id=$1 AND status='active'`, r.autopayID) != 1 {
+		t.Fatal("autopay was turned off while LawPay could still retry its failed charge")
+	}
+	if r.lawPayCancels(inv, "answered") != 1 || r.lawPayCancels(inv, "waiting") != 0 {
+		t.Fatalf("the refused cancel call: answered %d, waiting %d", r.lawPayCancels(inv, "answered"), r.lawPayCancels(inv, "waiting"))
+	}
+
+	// The stop again: LawPay confirms the cancel, so autopay is off and the charge settled.
+	r.f.atty.must(http.StatusOK, "POST", stop, nil)
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay WHERE id=$1 AND status='stopped'`, r.autopayID) != 1 {
+		t.Fatal("autopay wasn't turned off")
+	}
+	if rec, err := r.g.GetScheduled(context.Background(), sid); err != nil || rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("the failed charge wasn't cancelled at LawPay: %+v %v", rec, err)
+	}
+	if r.lawPayCancels(inv, "answered") != 2 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='failed' AND processor_settled`, charge) != 1 {
+		t.Fatal("the confirmed cancel didn't settle the failed charge")
+	}
+	// LawPay's later attempt can't run, and the read records nothing.
+	occ, err := r.g.ListOccurrences(context.Background(), sid)
+	if err != nil || len(occ) != 1 {
+		t.Fatalf("occurrences: %+v %v", occ, err)
+	}
+	payments := r.f.count(`SELECT count(*) FROM core.payments`)
+	if r.g.SettleOccurrence(occ[0].ID, fake.Paid) {
+		t.Fatal("LawPay retried a charge cancelled when autopay was turned off")
+	}
+	r.poll(t)
+	if r.f.count(`SELECT count(*) FROM core.payments`) != payments ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='failed'`, charge) != 1 {
+		t.Fatal("something was recorded for the cancelled charge after the stop")
+	}
+}
+
 // TestAutopayDepositGoesToTheSourceTrustAccount: the firm changes the Togavsu trust
 // account in the LawPay settings between enrollment and the charge. The deposit still goes
 // to the trust account the client's source payment went to, and is recorded even though
