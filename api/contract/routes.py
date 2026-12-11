@@ -6740,6 +6740,13 @@ def _payment_plans(api: Contract) -> None:
             },
         },
     }
+    plan_notice = {
+        "type": "object",
+        "additionalProperties": False,
+        "description": "What a module's own token, with no viewer, reads of a plan.",
+        "required": ["id", "matter_id", "payer_contact_id", "status"],
+        "properties": {k: plan["properties"][k] for k in ("id", "matter_id", "payer_contact_id", "status")},
+    }
     plan_list = obj({"data": {"type": "array", "items": plan}, "page": {"$ref": "#/components/schemas/Page"}}, ["data", "page"])
     occurrence = obj(
         {
@@ -6817,8 +6824,14 @@ def _payment_plans(api: Contract) -> None:
     )
     api.add(
         "get", "/api/v1/payment-plans/{plan_id}", operation_id="getPaymentPlan", summary="Read a payment plan",
-        description="One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay." + rules,
-        tag="Billing", features=["payment-plans"], roles=ANY, scopes=["payments:read"], response_schema=plan, extra_access=access,
+        description=(
+            "One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay. "
+            "A module with a viewer reads what the viewer may. A module with its own token and payments:read gets only the plan's id, matter, payer "
+            "and status, enough to word a plan notice: no amounts, dates, invoices, authorization record or LawPay ids. Its own token sits outside "
+            "every wall, so a plan on a walled matter answers 404 not_found." + rules
+        ),
+        tag="Billing", features=["payment-plans"], roles=ANY, scopes=["payments:read"], response_schema={"oneOf": [plan, plan_notice]},
+        extra_access={**access, "module_delegation": "delegated_viewer_or_service_principal"},
     )
     api.add(
         "patch", "/api/v1/payment-plans/{plan_id}", operation_id="updatePaymentPlan", summary="Change an offered payment plan",
