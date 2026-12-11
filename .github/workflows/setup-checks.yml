@@ -2,10 +2,11 @@ name: Setup checks
 on: [push, pull_request]
 permissions:
   contents: read
+# Same-repo pushes and pull requests run on the LawLab runners; pull requests from forks stay on GitHub's runners.
 jobs:
   setup:
     name: Setup checks
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

@@ -364,6 +364,25 @@ func batchOf(ctx context.Context) *batch {
 	return b
 }
 
+// AfterCommit is for a caller that runs Create inside its own enclosing transaction
+// (the core's Idempotency-Key transaction for createPleading). Files created with the
+// returned context hold their after-commit work, Doc Tender's version callback, until
+// finish(nil), and finish(err) drops the bytes they stored instead, as bulkFile does
+// for its batch. Call finish once, after the enclosing transaction commits or fails.
+func AfterCommit(ctx context.Context) (context.Context, func(err error)) {
+	b := &batch{}
+	after := ctx
+	return context.WithValue(ctx, batchKey{}, b), func(err error) {
+		run := b.commit
+		if err != nil {
+			run = b.rollback
+		}
+		for _, f := range run {
+			f(after)
+		}
+	}
+}
+
 // PublishBatch is bulkFile: every item publishes its staged upload in one transaction,
 // or none does. Each upload is locked first, so a concurrent publish cannot take one
 // mid-batch. An upload that already has a file replays it and adds nothing. A failed

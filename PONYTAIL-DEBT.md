@@ -16,6 +16,10 @@ ponytail: ceiling: The trailer points at a Standard encrypt dictionary. The stre
 
 ponytail: ceiling: problem identity is the exact normalized finding text, so a reviewer that rewords one unresolved defect on each head gets a fresh per-problem budget every time; only the per-assignment correction volume bounds it (attention at 10, corrections held at 30 by default). Upgrade path: match findings by file plus a stable defect key the review schema requires, or a similarity check against prior findings for the same assignment. trigger: an assignment reaches `stalled.kind=correction_ceiling` and its recent findings name the same file and defect in different words.
 
+## internal/core/backups_admin.go restore warning delay
+
+ponytail: ceiling: the Backups tab's Restore form sends no warning delay and never shows the scheduled notice, because POST /api/v1/restores starts every restore at once. Upgrade path: set `restoreDelayField` to the API's delay field and `restoreDelays` to its choices; the form, the request and the notice are already wired. trigger: POST /api/v1/restores takes a warning delay and answers "scheduled".
+
 ## Platform ceilings
 
 1. `internal/supervisor/ledger.go` — each schedule tick rereads the ledger. Ceiling: linear scan. Upgrade: keep a rebuilt tail offset beside the ledger. Trigger: a tick's scan exceeds 50ms or the file passes 50k events.
@@ -64,7 +68,7 @@ ponytail: since 2026-11-16 new assignments run Cursor's CLI in the lane job with
 3. `internal/practice/contact_hub.go` `MatterChoices` — the contact page and the new contact form suggest at most `api.max_page_size` (200 by default) open matters the user can write, newest opened first, and only to a user who may write contacts. Ceiling: an older matter is not in the suggestions; `MatchMatter` still finds it on submit when its full number or name is typed. Upgrade path: a search-as-you-type matter lookup behind the picker. Trigger: a firm reports a matter it cannot find in the picker, or the contact page's p95 passes 300 ms with the cap in place.
 4. `internal/practice/matter_picker.go` `PickerMatters`: every matter picker (billing, trust, calendar, Doc Tender, LawPay, migration and the practice pages) lists at most `api.max_page_size` (200 by default) matters the user can read, open matters first and then newest opened, and the pickable list also leaves out closed, archived and no-go matters. Ceiling: once a firm passes the cap, an older matter is not in the list, and the form takes its typed matter id instead. Upgrade path: a search-as-you-type matter lookup behind the pickers. Trigger: a firm reports a matter it cannot find in a picker, or an install's open matters near the cap.
 
-Debt count: 72.
+Debt count: 73.
 
 ## Integration ceilings
 
