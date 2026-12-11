@@ -131,6 +131,11 @@ type supCarry struct {
 	Job       *supCarryJob   `json:"job,omitempty"`
 	// WalledWork is set by shownCarry when it left out items walled from the caller.
 	WalledWork bool `json:"walled_work,omitempty"`
+	// HistoryReady is set by shownCarry: the history and mirror rows not walled from the
+	// caller that Bring back all writes now. A list can hold such rows and no item ready
+	// (a download of a file that didn't change leaves only an audit row and an event), so
+	// the page offers Bring back all when this or the pending count is above zero.
+	HistoryReady int `json:"history_ready,omitempty"`
 	// Unreadable is set by the core's list for a set whose detail couldn't be read;
 	// Problem says why in one sentence. Such a set shows no counts or job, because
 	// the walls can't be applied without its items.
@@ -195,6 +200,10 @@ type supCarryHistory struct {
 	Matters []string      `json:"matters,omitempty"`
 	Status  string        `json:"status"`
 	Mark    *supCarryMark `json:"mark,omitempty"`
+	// Ready is set by the supervisor on a row that Bring back all writes now, with
+	// nothing skipped. shownCarry counts the ready rows it doesn't wall as
+	// history_ready.
+	Ready bool `json:"ready,omitempty"`
 }
 
 // supSavedWall is the supervisor's CarrySavedWall: the users a saved wall lets in.
@@ -490,12 +499,19 @@ func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarry
 	// the supervisor sends them (a row is walled with its record, and by any matter it
 	// names), else by the history_count of each walled item. Mirror rows aren't counted.
 	byRows := len(d.HistoryRows) > 0
+	d.HistoryReady = 0
 	for _, h := range d.HistoryRows {
 		if walled[h.Key] {
 			d.WalledWork = true
 			if !h.Mirror {
 				d.History--
 			}
+			continue
+		}
+		// A row Bring back all writes now. With no item ready, these are what the
+		// page offers it for.
+		if h.Ready {
+			d.HistoryReady++
 		}
 	}
 	kept := make([]supCarryItem, 0, len(d.Items))

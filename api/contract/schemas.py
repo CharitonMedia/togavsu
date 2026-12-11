@@ -3780,6 +3780,7 @@ SCHEMAS = _register(
                 "job": _ref("CarryoverJob"),
                 "items": _arr(_ref("CarryoverItem"), "The records, from getCarryover and leaveOutCarryover only."),
                 "walled_work": {"type": "boolean", "description": "True when the list holds work on matters walled from the caller. That work is left out of items, counts, history and job, and only an admin on those walls can bring it back or leave it out."},
+                "history_ready": {"type": "integer", "minimum": 0, "description": "Audit log, timeline and other history rows not walled from the caller that bringBackCarryover with all writes now. A list can hold such rows with no item pending, as when a download of a file that didn't change leaves only an audit row and a timeline event; all brings them back on their own."},
                 "unreadable": {"type": "boolean", "description": "From listCarryover only: true when Togavsu couldn't open this list, for example after the Backup passphrase setting changed while the supervisor was stopped. Its counts and history read zero and it has no job; the other lists are shown as usual."},
                 "problem": {"type": "string", "description": "Why an unreadable list couldn't be opened, in one sentence."},
             },
@@ -3789,7 +3790,7 @@ SCHEMAS = _register(
         "CarryoverBringBack": _obj(
             {
                 "items": dict(_arr(_CARRY_KEY, "Keys from getCarryover. A named item that was left out still comes back. An item that points to other new work, such as a file and its new version, needs that work named too, or brought back first; otherwise the call is refused and lists the missing keys. all skips such an item when its other work stays out."), maxItems=10000),
-                "all": {"type": "boolean", "description": "Every pending item not left out."},
+                "all": {"type": "boolean", "description": "Every pending item not left out, and every history row still to write (history_ready), even when no item is pending."},
                 "force": {"type": "boolean", "description": "Also bring back conflict items, replacing what was saved after the restore."},
             },
             description="Name items or set all. Togavsu records the caller as the one who brought them back.",

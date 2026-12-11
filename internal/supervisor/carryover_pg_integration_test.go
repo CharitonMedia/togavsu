@@ -305,14 +305,17 @@ INSERT INTO carry_test_nokey.t VALUES (1, 'x', '{"k": 1}'), (1, 'x', '{"k": 1}')
 	t.Cleanup(func() { exec("DROP SCHEMA IF EXISTS carry_test_nokey CASCADE;") })
 	ctx := context.Background()
 	del := CarryItem{Key: "del", Table: "carry_test_nokey.t", Op: CarryDeleted,
-		RestoredColumns: []string{"a", "b", "doc"}, Restored: []string{"1", "x", `{"k": 1}`}}
+		RestoredColumns: []string{"a", "b", "doc"}, Restored: []string{"1", "x", `{"k": 1}`},
+		Copies: &CarryCopies{Restored: 2, Live: 2}}
 	add := CarryItem{Key: "add", Table: "carry_test_nokey.t", Op: CarryAdded,
-		SavedColumns: []string{"a", "b", "doc"}, Saved: []string{"3", "z", CarryNull}}
+		SavedColumns: []string{"a", "b", "doc"}, Saved: []string{"3", "z", CarryNull},
+		Copies: &CarryCopies{Restored: 0, Live: 0}}
 	rows, err := c.Rows(ctx, []CarryItem{del, add})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string][]string{"del": {"1", "x", `{"k": 1}`}}; !reflect.DeepEqual(rows, want) {
+	// A row with no key ends with how many live rows read the same.
+	if want := map[string][]string{"del": {"1", "x", `{"k": 1}`, "2"}}; !reflect.DeepEqual(rows, want) {
 		t.Fatalf("rows %q, want %q", rows, want)
 	}
 	if err := c.Apply(ctx, carryTestJobID(), []CarryItem{del, add}, nil); err != nil {
@@ -327,6 +330,145 @@ INSERT INTO carry_test_nokey.t VALUES (1, 'x', '{"k": 1}'), (1, 'x', '{"k": 1}')
 		RestoredColumns: []string{"a", "b", "doc"}, Restored: []string{"2", "y", CarryNull}}
 	if err := c.Apply(ctx, carryTestJobID(), []CarryItem{changed}, nil); err == nil {
 		t.Fatal("changed row of a table with no key applied")
+	}
+}
+
+// carryCopiesSetUp makes carry_test_copies.t with two identical rows (1, x) and one
+// (2, y), as a restore loaded them, and returns the items the diff finds against a
+// safety backup where staff kept one (1, x): one deleted copy. evaluate reads them
+// against the live table, as a list or a bring-back does.
+func carryCopiesSetUp(t *testing.T) (PsqlCarry, func(string), []carryEval) {
+	t.Helper()
+	c, exec := carryTestDB(t)
+	exec(`DROP SCHEMA IF EXISTS carry_test_copies CASCADE;
+CREATE SCHEMA carry_test_copies;
+CREATE TABLE carry_test_copies.t (a integer, b text);
+INSERT INTO carry_test_copies.t VALUES (1, 'x'), (1, 'x'), (2, 'y');`)
+	t.Cleanup(func() { exec("DROP SCHEMA IF EXISTS carry_test_copies CASCADE;") })
+	const tbl = "carry_test_copies.t"
+	saved := CarryData{tbl: carryTable(tbl, nil, []string{"a", "b"}, "1\tx", "2\ty")}
+	restored := CarryData{tbl: carryTable(tbl, nil, []string{"a", "b"}, "1\tx", "1\tx", "2\ty")}
+	items := CarryDiff(saved, restored)
+	if len(items) != 1 || items[0].Op != CarryDeleted || items[0].Copies == nil || items[0].Copies.Restored != 2 {
+		t.Fatalf("items %+v", items)
+	}
+	return c, exec, carryCopiesEvaluate(t, c, items)
+}
+
+func carryCopiesEvaluate(t *testing.T, c PsqlCarry, items []CarryItem) []carryEval {
+	t.Helper()
+	set := CarrySet{ID: "carry-20261211T010203Z-00000000000000cc", Items: items}
+	evals, err := (&Carryover{DB: c}).evaluate(context.Background(), set, CarryState{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evals
+}
+
+func carryCopiesCount(t *testing.T, c PsqlCarry) string {
+	t.Helper()
+	return strings.Join(carryQuery(t, c, "SELECT count(*) FROM carry_test_copies.t WHERE a = 1 AND b = 'x'"), ",")
+}
+
+// TestCarryNoKeyCopyRemovedAfterRestore: the restore loaded two identical rows, staff had
+// kept one, and someone removed one after the restore. Deleting would remove the last
+// copy, the one that person kept, so the item is a conflict and the write removes
+// nothing.
+func TestCarryNoKeyCopyRemovedAfterRestore(t *testing.T) {
+	c, exec, _ := carryCopiesSetUp(t)
+	exec(`DELETE FROM carry_test_copies.t WHERE ctid = (SELECT ctid FROM carry_test_copies.t WHERE a = 1 LIMIT 1);`)
+	const tbl = "carry_test_copies.t"
+	saved := CarryData{tbl: carryTable(tbl, nil, []string{"a", "b"}, "1\tx", "2\ty")}
+	restored := CarryData{tbl: carryTable(tbl, nil, []string{"a", "b"}, "1\tx", "1\tx", "2\ty")}
+	evals := carryCopiesEvaluate(t, c, CarryDiff(saved, restored))
+	e := evals[0]
+	if e.base != CarryConflict || !strings.Contains(e.reason, "2 copies of this one should be there, and one is there now") {
+		t.Fatalf("status %s (%s)", e.base, e.reason)
+	}
+	err := c.Apply(context.Background(), carryTestJobID(), []CarryItem{e.item}, nil)
+	if err == nil || !strings.Contains(err.Error(), "a record changed while Togavsu was bringing records back") {
+		t.Fatalf("apply: %v", err)
+	}
+	if n := carryCopiesCount(t, c); n != "1" {
+		t.Fatalf("copies left %s, want 1", n)
+	}
+}
+
+// TestCarryNoKeyDeletesOneCopy: the restore loaded two identical rows, staff had kept one,
+// and nobody touched them since. Bringing the delete back removes exactly one copy.
+func TestCarryNoKeyDeletesOneCopy(t *testing.T) {
+	c, exec, evals := carryCopiesSetUp(t)
+	e := evals[0]
+	if e.base != CarryPending || e.item.Copies == nil || e.item.Copies.Live != 2 {
+		t.Fatalf("status %s (%s) copies %+v", e.base, e.reason, e.item.Copies)
+	}
+	if err := c.Apply(context.Background(), carryTestJobID(), []CarryItem{e.item}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := carryCopiesCount(t, c); n != "1" {
+		t.Fatalf("copies left %s, want 1", n)
+	}
+	if got := carryQuery(t, c, "SELECT count(*) FROM carry_test_copies.t"); strings.Join(got, ",") != "2" {
+		t.Fatalf("rows %q, want 2", got)
+	}
+	// Two items of one value in one job are counted together and delete two copies,
+	// never every match.
+	exec(`INSERT INTO carry_test_copies.t VALUES (1, 'x'), (1, 'x');`)
+	two := []CarryItem{e.item, e.item}
+	two[1].Key = "second"
+	two[0].Copies = &CarryCopies{Restored: 3, Live: 3}
+	two[1].Copies = &CarryCopies{Restored: 3, Live: 3}
+	if err := c.Apply(context.Background(), carryTestJobID(), two, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := carryCopiesCount(t, c); n != "1" {
+		t.Fatalf("copies left %s, want 1", n)
+	}
+}
+
+// TestCarryNoKeyCopiesChangeBeforeWrite: the copies are counted again inside the write,
+// so a copy added or removed between the check and the write fails the job and writes
+// nothing.
+func TestCarryNoKeyCopiesChangeBeforeWrite(t *testing.T) {
+	c, exec, evals := carryCopiesSetUp(t)
+	e := evals[0]
+	if e.base != CarryPending {
+		t.Fatalf("status %s (%s)", e.base, e.reason)
+	}
+	// Someone saves a third copy after the check.
+	exec(`INSERT INTO carry_test_copies.t VALUES (1, 'x');`)
+	err := c.Apply(context.Background(), carryTestJobID(), []CarryItem{e.item}, nil)
+	if err == nil || !strings.Contains(err.Error(), "a record changed while Togavsu was bringing records back") {
+		t.Fatalf("apply after a copy was added: %v", err)
+	}
+	if n := carryCopiesCount(t, c); n != "3" {
+		t.Fatalf("copies %s, want 3", n)
+	}
+	// Someone removes two copies after the check.
+	exec(`DELETE FROM carry_test_copies.t WHERE ctid IN (SELECT ctid FROM carry_test_copies.t WHERE a = 1 LIMIT 2);`)
+	err = c.Apply(context.Background(), carryTestJobID(), []CarryItem{e.item}, nil)
+	if err == nil || !strings.Contains(err.Error(), "a record changed while Togavsu was bringing records back") {
+		t.Fatalf("apply after copies were removed: %v", err)
+	}
+	if n := carryCopiesCount(t, c); n != "1" {
+		t.Fatalf("copies %s, want 1", n)
+	}
+	// An added copy is counted the same way: one copy restored, staff had two, and
+	// someone removed the restored copy between the check and the write.
+	const tbl = "carry_test_copies.t"
+	saved := CarryData{tbl: carryTable(tbl, nil, []string{"a", "b"}, "1\tx", "1\tx", "2\ty")}
+	restored := CarryData{tbl: carryTable(tbl, nil, []string{"a", "b"}, "1\tx", "2\ty")}
+	added := carryCopiesEvaluate(t, c, CarryDiff(saved, restored))
+	if len(added) != 1 || added[0].item.Op != CarryAdded || added[0].base != CarryPending {
+		t.Fatalf("added %+v", added)
+	}
+	exec(`DELETE FROM carry_test_copies.t WHERE a = 1;`)
+	err = c.Apply(context.Background(), carryTestJobID(), []CarryItem{added[0].item}, nil)
+	if err == nil || !strings.Contains(err.Error(), "a record changed while Togavsu was bringing records back") {
+		t.Fatalf("apply of an added copy after the restored copy was removed: %v", err)
+	}
+	if n := carryCopiesCount(t, c); n != "0" {
+		t.Fatalf("copies %s, want 0", n)
 	}
 }
 

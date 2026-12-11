@@ -143,6 +143,26 @@ type CarryItem struct {
 	Restored        []string `json:"restored,omitempty"`
 	// Fields names the columns whose value differs, for a CarryChanged item.
 	Fields []string `json:"fields,omitempty"`
+	// Copies counts identical rows for an item of a table with no primary key, where the
+	// whole row is the key and the diff counts repeated rows (carryDiffWhole). Nil for a
+	// keyed item, and for a set saved before it was kept; evaluate works the count out
+	// from the set's items then (carryCountCopies).
+	Copies *CarryCopies `json:"copies,omitempty"`
+}
+
+// CarryCopies counts the rows that read the same as a whole-row item. Such a row has no
+// id, so a bring-back can't tell one copy from another: it is safe only while the live
+// table holds as many copies as the job expects, and every check compares that count
+// (carryover_copies.go).
+type CarryCopies struct {
+	// Restored is how many rows that read the same as the item the restore loaded, on
+	// the columns the live table had then.
+	Restored int `json:"restored"`
+	// Live is how many such rows the live table holds when nobody changed them since
+	// the restore: Restored, plus one for each identical added row brought back already,
+	// less one for each identical deleted row. evaluate sets it from the set and its
+	// marks, and the job's checks compare against it. It is never saved.
+	Live int `json:"-"`
 }
 
 // CarrySet is one restore's carry-over: everything staff saved after the backup.
@@ -218,13 +238,15 @@ type CarryJob struct {
 	Stopped []string `json:"stopped,omitempty"`
 	// Restart is set while a core the job stopped hasn't come back healthy. The
 	// supervisor keeps starting the cores in Stopped until they are, at startup and on
-	// its schedule, and clears it then.
+	// its schedule, whether or not the job's outcome is recorded yet, and clears it then.
 	Restart bool `json:"restart,omitempty"`
 	// Unconfirmed is set on a running job whose write returned an error before
 	// Togavsu could read whether it committed (the connection dropped, for example).
-	// The job stays running until the commit record settles it: at the next start, and
-	// before any bring-back, leave-out or delete on its list. It stays in the state file
-	// and the core doesn't show it.
+	// The job stays running until the commit record settles it: at the next start, on the
+	// supervisor's schedule, and before any bring-back, leave-out or delete on its list.
+	// It stays in the state file and the core doesn't show it. Restart and LockedRoles
+	// are retried while it waits, and stay on the job once its outcome is recorded until
+	// each is done.
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
 	// LockedRoles are the database logins the job turned off while the cores were
 	// stopped (CarryDB.LoginRoles), saved before any is turned off. The list stays until
@@ -261,7 +283,10 @@ type CarryDB interface {
 	// item's RestoredColumns when it has them, else SavedColumns, then every saved
 	// column the restored row lacks, so the conflict check sees each column a
 	// bring-back writes. A column the live table lacks reads as \N; an item whose row is
-	// not there is absent.
+	// not there is absent. An item with no KeyColumns is found by its whole row, and its
+	// row has one more field after those columns: how many live rows read the same, in
+	// decimal (carryCopiesOf), so the checks compare counts of identical rows and not
+	// only whether one is there.
 	Rows(ctx context.Context, items []CarryItem) (map[string][]string, error)
 	// Lookup returns every live table's foreign keys and, for each lookup, the live rows
 	// of its table whose column holds one of its raw COPY values (the first row per
@@ -287,9 +312,10 @@ type CarryDB interface {
 	Committed(ctx context.Context, job string) (bool, error)
 	// LoginRoles lists the logins a bring-back turns off while the cores are stopped,
 	// sorted: every role that can log in now, is not a superuser and owns a schema in
-	// the core database (each module's role owns its schema), and the core's role, never
-	// the role the supervisor connects as. A role that can't log in (a disabled
-	// module's) is not listed.
+	// the core database (each module's role owns its schema), never the core's role (the
+	// write logs in as it; the cores that use it are stopped then) and never the role the
+	// supervisor connects as. A role that can't log in (a disabled module's) is not
+	// listed.
 	LoginRoles(ctx context.Context) ([]string, error)
 	// CutLogins turns off the login of each role and ends every session those roles
 	// hold on the core database, and returns once none is left. A module that keeps

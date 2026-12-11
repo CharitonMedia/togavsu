@@ -16,14 +16,15 @@ import (
 // separate database login, and a module that keeps running could move a parent record into a
 // walled matter between the recheck and the write. So once the cores have stopped the
 // job turns off the login of every role that owns a schema in the core database (each
-// module's role owns its schema) and the core's role, ends the sessions they hold, and
-// turns the logins back on before it starts the cores again (Carryover.run). The job
-// saves the list before it turns any login off, so a supervisor that restarts mid-job
-// turns them back on (Carryover.Recover).
+// module's role owns its schema), ends the sessions they hold, and turns the logins back
+// on before it starts the cores again (Carryover.run). The core's role keeps its login:
+// the write logs in as it (PsqlCarry.AppURL), and the cores, which use it, are stopped
+// then. The job saves the list before it turns any login off, so a supervisor that
+// restarts mid-job turns them back on (Carryover.Recover).
 
 // carryLoginsMsg begins the line a job gets when the logins it turned off can't be
 // turned back on yet.
-const carryLoginsMsg = "Togavsu couldn't turn the database logins of the core and modules back on yet, so they can't reach the database. It keeps trying. Cause: "
+const carryLoginsMsg = "Togavsu couldn't turn the database logins of the modules back on yet, so they can't reach the database. It keeps trying. Cause: "
 
 // cutLogins turns off the logins a bring-back cuts while the cores are stopped. It
 // saves the list on the job with save before it turns any off, so a supervisor that
@@ -82,22 +83,6 @@ func (c *Carryover) jobSaver(job *CarryJob) func() error {
 	}
 }
 
-// retryJob finishes what an ended job left open: it turns back on the logins it turned
-// off, then, for a finished job, starts the cores it stopped (restartJob). The cores
-// wait for the logins, since the core's role is among them.
-func (c *Carryover) retryJob(ctx context.Context, job CarryJob) error {
-	if len(job.LockedRoles) > 0 {
-		if err := c.restoreLogins(ctx, &job, c.jobSaver(&job)); err != nil {
-			return fmt.Errorf("carry-over %s job %s: turn database logins back on: %w", job.SetID, job.ID, err)
-		}
-		c.notify("Database logins are back on", "Togavsu turned the database logins of the core and modules back on after a bring-back from carry-over "+job.SetID+".")
-	}
-	if job.Restart && job.Status != "running" {
-		return c.restartJob(ctx, job)
-	}
-	return nil
-}
-
 // carryCutPause is the wait between two reads of the sessions CutLogins ended, while
 // they close.
 const carryCutPause = 100 * time.Millisecond
@@ -117,14 +102,16 @@ func carryRoleList(roles []string) string {
 }
 
 // buildCarryLoginRoles is the read of the roles to cut: roles that can log in, are no
-// superuser and own a schema in this database, and app, never the role the session runs as.
+// superuser and own a schema in this database, never app (the core's role, which the
+// write logs in as, even where it owns a schema) and never the role the session runs as.
 func buildCarryLoginRoles(app string) string {
-	owner := "EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspowner = r.oid)"
+	notApp := ""
 	if app != "" {
-		owner = "(" + owner + " OR r.rolname = " + carryLiteral(app) + ")"
+		notApp = " AND r.rolname <> " + carryLiteral(app)
 	}
 	return carrySession + "SELECT coalesce(json_agg(r.rolname::text ORDER BY r.rolname), '[]') FROM pg_catalog.pg_roles r\n" +
-		"WHERE r.rolcanlogin AND NOT r.rolsuper AND r.rolname <> session_user AND r.rolname <> current_user AND " + owner + ";\n"
+		"WHERE r.rolcanlogin AND NOT r.rolsuper AND r.rolname <> session_user AND r.rolname <> current_user" + notApp +
+		" AND EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspowner = r.oid);\n"
 }
 
 // LoginRoles lists the roles a bring-back turns off: see CarryDB.

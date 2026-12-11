@@ -152,6 +152,10 @@ type CarryHistoryView struct {
 	Matters []string   `json:"matters,omitempty"`
 	Status  string     `json:"status"`
 	Mark    *CarryMark `json:"mark,omitempty"`
+	// Ready is set on a row that Bring back all writes now, with nothing skipped and
+	// without force (carryAllHistory). The core counts the ready rows it doesn't wall,
+	// so the page offers Bring back all for a list that holds only history rows.
+	Ready bool `json:"ready,omitempty"`
 }
 
 // CarryRefusal is a request for items that can't be brought back or left out as asked.
@@ -579,12 +583,15 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 		for j, it := range done {
 			evals[doneAt[j]].mattersNow = nows[it.Key]
 		}
+		// A row of a table with no key is checked by counting its copies, against the
+		// count it should have now (carryover_copies.go). The job takes the item with it.
+		carryCountCopies(evals, schema, rows, probeAt)
 		for j, it := range probe {
 			e := &evals[probeAt[j]]
 			row, found := rows[it.Key]
 			e.live, e.found = row, found
 			e.mattersNow = nows[it.Key]
-			if reason := carryConflict(it, schema[it.Table], row, found); reason != "" {
+			if reason := carryConflict(e.item, schema[it.Table], row, found); reason != "" {
 				e.base, e.reason = CarryConflict, reason
 			}
 		}
@@ -623,6 +630,12 @@ func carryConflict(it CarryItem, table CarryLiveTable, row []string, found bool)
 	}
 	cols := carryLiveColumns(it)
 	switch {
+	case carryCounted(it, table.Key):
+		// A row with no key is found by its values, so the copies it reads as are
+		// counted instead (carryover_copies.go).
+		if reason := carryCopiesConflict(it, row, found); reason != "" || it.Op == CarryAdded || !found {
+			return reason
+		}
 	case it.Op == CarryAdded && found:
 		return "A record with this id was saved after the restore. Bringing this one back would replace it."
 	case it.Op == CarryAdded:
@@ -778,11 +791,12 @@ func carryDetailOf(set CarrySet, st CarryState, evals []carryEval) CarryDetail {
 	}
 	need := carryNeeds(evals)
 	hm := carryHistoryMatters(evals)
+	ready := carryAllHistory(evals, need)
 	for i := range evals {
 		e := &evals[i]
 		if e.item.History {
 			d.HistoryRows = append(d.HistoryRows, CarryHistoryView{Key: e.item.Key, Table: e.item.Table, Mirror: e.item.Mirror,
-				Matters: hm[e.item.Key], Status: e.status, Mark: e.mark})
+				Matters: hm[e.item.Key], Status: e.status, Mark: e.mark, Ready: ready[e.item.Key]})
 			continue
 		}
 		it := e.item
@@ -835,8 +849,9 @@ func carryRunning(st CarryState, keys map[string]bool) bool {
 // detail; all takes every item that is ready (pending, or in conflict with force) and
 // was not left out. Waiting, refused and applied items are refused when named and
 // skipped by all; a conflict needs force. History rows of the chosen records come with
-// them (all: every history row still to write), and so do the mirror rows of those
-// records. skip names items all leaves alone, and history and mirror rows no
+// them (all: every history row still to write whose records aren't held, even when no
+// listed item is ready, so a list of history rows alone still comes back), and so do
+// the mirror rows of those records. skip names items all leaves alone, and history and mirror rows no
 // bring-back takes (the core passes the items and rows on matters walled from the
 // admin, by the detail's history_rows for the rows); a skipped item's history and
 // mirror rows stay too, named or all. The job runs on after this returns.
@@ -896,9 +911,7 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	for i := range evals {
 		byKey[evals[i].item.Key] = &evals[i]
 	}
-	ready := func(e *carryEval) bool {
-		return e.status != CarryApplied && (e.base == CarryPending || (force && e.base == CarryConflict))
-	}
+	ready := func(e *carryEval) bool { return carryReady(e, force) }
 	// skip names items and history or mirror rows. A skipped item's record keeps its
 	// history and mirror rows out of the job too, named or all.
 	skipped := map[string]bool{}
@@ -914,13 +927,7 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	var chosen []*carryEval
 	seen := map[string]bool{}
 	if all {
-		for i := range evals {
-			e := &evals[i]
-			if !e.item.History && !skipped[e.item.Key] && e.status != CarryLeftOut && ready(e) {
-				chosen = append(chosen, e)
-				seen[e.item.Key] = true
-			}
-		}
+		chosen = carryAllItems(evals, skipped, force, seen)
 	} else {
 		var refused []string
 		for _, k := range keys {
@@ -953,9 +960,6 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	} else if missing := carryNeedsMissing(chosen, need, seen); len(missing) > 0 {
 		return CarryJob{}, &CarryRefusal{Message: "These items need other saved work brought back with them, such as a file's new version or the record of where a version's contents are stored. Choose the items listed here too; one changed after the restore needs force, and one left out has to be taken back into the list first.", Items: missing}
 	}
-	if len(chosen) == 0 {
-		return CarryJob{}, &CarryRefusal{Message: "Nothing in this carry-over is ready to bring back."}
-	}
 	if expect != nil {
 		var moved []string
 		for _, e := range chosen {
@@ -970,46 +974,12 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 			return CarryJob{}, &CarryRefusal{Message: "Staff moved these records to another matter since the list was opened. Open the list again before bringing them back.", Items: moved}
 		}
 	}
-	records := map[string]bool{}
-	for _, e := range chosen {
-		records[e.item.RecordID] = true
-	}
-	// held are the listed records that stay out of this job and were never brought
-	// back: skipped, left out, waiting, refused, in conflict without force, or held back
-	// for what they need. Their history and mirror rows stay out with them, so Bring
-	// back all never writes the core.matters copy of a matter that was left out.
-	held := map[string]bool{}
-	for i := range evals {
-		e := &evals[i]
-		if !e.item.History && !seen[e.item.Key] && e.status != CarryApplied {
-			held[e.item.RecordID] = true
-		}
-	}
-	// A trust write's replay record goes with every row that write created
-	// (carryover_idem.go); carryNeeds keeps those rows together, so it comes once, in
-	// the job that writes them.
-	covers, _ := carryIdemCovers(evals)
-	for i := range evals {
-		e := &evals[i]
-		if !e.item.History || seen[e.item.Key] {
-			continue
-		}
-		// A mirror row changed after the restore only when its record was, so it comes
-		// with force as its record does. A replay record whose key a client used again
-		// after the restore holds its write in conflict too (carryIdemCheck).
-		if e.status != CarryPending && !(e.item.Mirror && force && e.status == CarryConflict) {
-			continue
-		}
-		// The core skips a row on a matter walled from the admin, and every row of a
-		// skipped item's record, whether that record is listed or not.
-		of := carryHistoryRecords(e, covers)
-		if skipped[e.item.Key] || slices.ContainsFunc(of, func(r string) bool { return skippedRecords[r] }) {
-			continue
-		}
-		if carryHistoryComes(of, records, held, all) {
-			chosen = append(chosen, e)
-			seen[e.item.Key] = true
-		}
+	chosen = append(chosen, carryHistoryWith(evals, chosen, seen, skipped, skippedRecords, all, force)...)
+	// History and mirror rows start a job on their own: a download of a file that didn't
+	// change leaves only an audit row and a timeline event, and Bring back all writes
+	// them. They pass the same wall checks as any item (guardOf, recheck).
+	if len(chosen) == 0 {
+		return CarryJob{}, &CarryRefusal{Message: "Nothing in this carry-over is ready to bring back."}
 	}
 	if carryRunning(st, seen) {
 		return CarryJob{}, ErrBusy
@@ -1038,6 +1008,92 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	c.active.Add(1)
 	go c.run(job, items, forced, guard, release)
 	return job, nil
+}
+
+// carryReady reports whether a bring-back takes the item as it is: not brought back yet,
+// and pending, or in conflict when the admin asked for force.
+func carryReady(e *carryEval, force bool) bool {
+	return e.status != CarryApplied && (e.base == CarryPending || (force && e.base == CarryConflict))
+}
+
+// carryAllItems is the listed items a bring-back of everything starts from: every ready
+// item that is neither skipped nor left out. seen gets their keys. The caller then drops
+// those held back for what they need (carryWithNeeds).
+func carryAllItems(evals []carryEval, skipped map[string]bool, force bool, seen map[string]bool) []*carryEval {
+	var chosen []*carryEval
+	for i := range evals {
+		e := &evals[i]
+		if !e.item.History && !skipped[e.item.Key] && e.status != CarryLeftOut && carryReady(e, force) {
+			chosen = append(chosen, e)
+			seen[e.item.Key] = true
+		}
+	}
+	return chosen
+}
+
+// carryHistoryWith returns the history and mirror rows still to write that come in a
+// job whose listed items are chosen (seen holds their keys, and gets the rows' keys
+// too). A row comes with a record the job writes, or with a bring-back of everything,
+// unless a record it goes with stays held. It never comes when skip names it or a record
+// it goes with. With all and no listed item ready, these rows are the whole job.
+func carryHistoryWith(evals []carryEval, chosen []*carryEval, seen, skipped, skippedRecords map[string]bool, all, force bool) []*carryEval {
+	records := map[string]bool{}
+	for _, e := range chosen {
+		records[e.item.RecordID] = true
+	}
+	// held are the listed records that stay out of this job and were never brought
+	// back: skipped, left out, waiting, refused, in conflict without force, or held back
+	// for what they need. Their history and mirror rows stay out with them, so Bring
+	// back all never writes the core.matters copy of a matter that was left out.
+	held := map[string]bool{}
+	for i := range evals {
+		e := &evals[i]
+		if !e.item.History && !seen[e.item.Key] && e.status != CarryApplied {
+			held[e.item.RecordID] = true
+		}
+	}
+	// A trust write's replay record goes with every row that write created
+	// (carryover_idem.go); carryNeeds keeps those rows together, so it comes once, in
+	// the job that writes them.
+	covers, _ := carryIdemCovers(evals)
+	var out []*carryEval
+	for i := range evals {
+		e := &evals[i]
+		if !e.item.History || seen[e.item.Key] {
+			continue
+		}
+		// A mirror row changed after the restore only when its record was, so it comes
+		// with force as its record does. A replay record whose key a client used again
+		// after the restore holds its write in conflict too (carryIdemCheck).
+		if e.status != CarryPending && !(e.item.Mirror && force && e.status == CarryConflict) {
+			continue
+		}
+		// The core skips a row on a matter walled from the admin, and every row of a
+		// skipped item's record, whether that record is listed or not.
+		of := carryHistoryRecords(e, covers)
+		if skipped[e.item.Key] || slices.ContainsFunc(of, func(r string) bool { return skippedRecords[r] }) {
+			continue
+		}
+		if carryHistoryComes(of, records, held, all) {
+			out = append(out, e)
+			seen[e.item.Key] = true
+		}
+	}
+	return out
+}
+
+// carryAllHistory is, by key, the history and mirror rows a bring-back of everything
+// writes now with nothing skipped and without force. The detail marks them ready, so
+// the core can offer Bring back all for a list that holds only history rows; the core
+// leaves out the rows it walls from the admin, and their records' rows go with them.
+func carryAllHistory(evals []carryEval, need map[*carryEval][]*carryEval) map[string]bool {
+	seen := map[string]bool{}
+	chosen := carryWithNeeds(carryAllItems(evals, nil, false, seen), need, seen)
+	out := map[string]bool{}
+	for _, e := range carryHistoryWith(evals, chosen, seen, nil, nil, true, false) {
+		out[e.item.Key] = true
+	}
+	return out
 }
 
 // carryNeeds maps each listed item to the items it can't come back without: rows added
@@ -1319,7 +1375,8 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 			wrote = true
 		}
 	}
-	// The logins go back on before the cores start, since the core's role is among them.
+	// The logins go back on before the cores start, so the modules the cores call can
+	// reach the database again by then.
 	loginErr := c.restoreLogins(ctx, &job, put)
 	startErr := c.startCores(ctx, job.Stopped)
 	job.Finished = c.now().UTC()
@@ -1333,7 +1390,9 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	case unconfirmed:
 		job.Status = "running"
 		job.Unconfirmed = true
-		job.Error = "Togavsu lost touch with the database while writing and couldn't yet check whether the records went in. It checks again before the next change to this list and when the supervisor starts. Cause: " + Scrub(applyErr.Error())
+		job.Error = "Togavsu lost touch with the database while writing and couldn't yet check whether the records went in. It keeps checking until the database answers, and checks again before the next change to this list. Cause: " + Scrub(applyErr.Error())
+		// The scheduled retry settles the outcome once the commit record can be read.
+		c.restarts.Store(true)
 	case applyErr != nil:
 		job.Status = "failed"
 		job.Error = "Nothing was written. Cause: " + Scrub(applyErr.Error())
@@ -1360,7 +1419,8 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		if markErr = c.Store.FinishJob(job.SetID, job, true); markErr != nil {
 			c.log().Warn("carry-over: job state not saved", "carryover", job.SetID, "job", job.ID, "error", Scrub(markErr.Error()))
 			job.Status, job.Unconfirmed, job.Applied = "running", true, 0
-			job.Error = strings.TrimSpace("The records were written, but Togavsu couldn't record that on the Backups tab yet. It records it before the next change to this list and when the supervisor starts. Cause: " + Scrub(markErr.Error()) + " " + job.Error)
+			job.Error = strings.TrimSpace("The records were written, but Togavsu couldn't record that on the Backups tab yet. It keeps trying, and records it before the next change to this list. Cause: " + Scrub(markErr.Error()) + " " + job.Error)
+			c.restarts.Store(true)
 			_ = put()
 		}
 	} else {
@@ -1416,7 +1476,8 @@ const carryCommitReads = 3
 
 // settle finishes the unconfirmed jobs of a set from their commit records. The caller
 // holds the gate. A job whose record still can't be read stays unconfirmed, and the
-// request waits: ErrBusy, as for a running job.
+// request waits: ErrBusy, as for a running job. A core such a job left down is started
+// by the scheduled retry, not by the request (tendJob).
 func (c *Carryover) settle(ctx context.Context, id string) error {
 	st, err := c.Store.State(id)
 	if err != nil {
@@ -1424,7 +1485,10 @@ func (c *Carryover) settle(ctx context.Context, id string) error {
 	}
 	for _, job := range st.Jobs {
 		if job.Status == "running" && job.Unconfirmed {
-			if err := c.settleJob(ctx, job); err != nil {
+			// Logins the job couldn't turn back on go back on first; a list that still
+			// can't stays on the job for the scheduled retry, and the notice says so.
+			loginErr := c.restoreLogins(ctx, &job, c.jobSaver(&job))
+			if err := c.settleJob(ctx, job, loginErr); err != nil {
 				return err
 			}
 		}
@@ -1432,14 +1496,16 @@ func (c *Carryover) settle(ctx context.Context, id string) error {
 	return nil
 }
 
-// settleJob records how an unconfirmed job ended, from its commit record. The cores it
-// stopped were started again when its write returned, so nothing is restarted here.
-func (c *Carryover) settleJob(ctx context.Context, job CarryJob) error {
-	// Logins the job couldn't turn back on go back on first; a list that still can't
-	// stays on the job for the scheduled retry, and the notice says so.
-	loginErr := c.restoreLogins(ctx, &job, c.jobSaver(&job))
+// settleJob records how an unconfirmed job ended, from its commit record. loginErr is
+// the error of the caller's try to turn the job's logins back on, if any. It starts no
+// core and turns on no login: a job that still has a core down keeps its Restart mark,
+// and one with logins still off keeps its LockedRoles, when its outcome is recorded,
+// and the scheduled retry goes on with them (tendJob). When the record can't be read
+// yet it returns ErrBusy, and the job stays unconfirmed for the next try.
+func (c *Carryover) settleJob(ctx context.Context, job CarryJob, loginErr error) error {
 	done, err := c.committed(ctx, job.ID)
 	if err != nil {
+		c.restarts.Store(true)
 		return ErrBusy
 	}
 	job.Unconfirmed = false
@@ -1455,16 +1521,30 @@ func (c *Carryover) settleJob(ctx context.Context, job CarryJob) error {
 		subject = "Bringing back saved work failed"
 		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose result wasn't recorded. Nothing was written. Open the Backups tab to bring those records back again."
 	}
+	if job.Restart {
+		job.Error = strings.TrimSpace(job.Error + " " + carryCoreDownMsg)
+		body += " " + carryCoreDownMsg
+	}
 	if loginErr != nil {
 		job.Error = strings.TrimSpace(job.Error + " " + carryLoginsMsg + Scrub(loginErr.Error()))
 		body += " " + carryLoginsMsg + Scrub(loginErr.Error())
 	}
+	if job.Restart || len(job.LockedRoles) > 0 {
+		// The outcome is recorded, but a core or a login is still down: the scheduled
+		// retry keeps working on it.
+		c.restarts.Store(true)
+	}
 	if err := c.Store.FinishJob(job.SetID, job, done); err != nil {
+		c.restarts.Store(true)
 		return err
 	}
 	c.notify(subject, body)
 	return nil
 }
+
+// carryCoreDownMsg is the line a settled job gets while a core it stopped still isn't
+// healthy.
+const carryCoreDownMsg = "The core hasn't come back healthy yet. Togavsu keeps trying to start it."
 
 // recheck reads the items again once the cores have stopped and fails when any was
 // saved over since the admin chose it: an item not in forced must still read as the
@@ -1600,7 +1680,10 @@ func carryUnread(table, col string) bool {
 // Recover finishes bring-backs a supervisor restart cut off. It starts the cores the
 // job stopped, then reads whether the job's write committed: Apply is one transaction
 // that records the job in its last statement, so either every item was written (the job
-// completed) or none was (it was interrupted). It tells the admin either way.
+// completed) or none was (it was interrupted). It tells the admin either way. Every other
+// job that left a duty open (logins still off, a core still down, an outcome not yet
+// read) has each duty tried again separately (tendJob), and what still fails is left
+// for the scheduled retry.
 func (c *Carryover) Recover(ctx context.Context) error {
 	if c == nil || c.Store == nil {
 		return nil
@@ -1619,17 +1702,12 @@ func (c *Carryover) Recover(ctx context.Context) error {
 		for _, job := range e.State.Jobs {
 			var err error
 			switch {
-			case job.Status == "running" && job.Unconfirmed:
-				// Its cores came back when the write returned; only its outcome is open.
-				// A record that still can't be read leaves it for the next request.
-				if err = c.settleJob(ctx, job); errors.Is(err, ErrBusy) {
-					err = fmt.Errorf("carry-over %s job %s: Togavsu still can't read whether its write finished", job.SetID, job.ID)
-				}
-			case job.Status == "running":
+			case job.Status == "running" && !job.Unconfirmed:
 				err = c.recoverJob(ctx, job)
-			case job.Restart || len(job.LockedRoles) > 0:
-				// The logins it turned off go back on first, then its cores start.
-				err = c.retryJob(ctx, job)
+			case carryJobOpen(job):
+				// Its logins, its cores and its outcome are each tried separately; a
+				// duty that still fails stays on the job for the scheduled retry.
+				err = c.tendJob(ctx, job)
 			}
 			if err != nil {
 				errs = append(errs, err)
@@ -1639,10 +1717,55 @@ func (c *Carryover) Recover(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// RetryRestarts starts again the cores of any finished job whose cores didn't come back
-// healthy, and turns back on the database logins of any job that couldn't turn them on
-// (retryJob). The supervisor calls it on its schedule; it reads the job states only while
-// such a job may exist, and it waits its turn behind other operations.
+// carryJobOpen reports a job that left a duty open which tendJob takes on: logins still
+// off, a core still down, or an outcome not yet read. A running job that isn't
+// unconfirmed was cut off by a supervisor restart, and only its logins are taken on
+// here; Recover finishes the rest.
+func carryJobOpen(job CarryJob) bool {
+	unsettled := job.Status == "running" && job.Unconfirmed
+	return len(job.LockedRoles) > 0 || unsettled || (job.Restart && (job.Status != "running" || unsettled))
+}
+
+// tendJob retries the duties a job left open, each separately and whatever the job's
+// outcome reads: it turns back on the logins on LockedRoles, starts the cores on
+// Stopped while Restart is set, and reads the commit record of an unconfirmed job to
+// record its outcome (settleJob). The cores wait for the logins, so the modules they
+// call can reach the database again by then; the outcome waits for neither, and a recorded outcome keeps a core start
+// or a login still owed. A duty that fails stays on the job in the state file, so the
+// scheduled retry and the next supervisor start try it again, and the others go ahead.
+// The caller holds the gate.
+func (c *Carryover) tendJob(ctx context.Context, job CarryJob) error {
+	unsettled := job.Status == "running" && job.Unconfirmed
+	var errs []error
+	var loginErr error
+	if len(job.LockedRoles) > 0 {
+		if loginErr = c.restoreLogins(ctx, &job, c.jobSaver(&job)); loginErr != nil {
+			errs = append(errs, fmt.Errorf("carry-over %s job %s: turn database logins back on: %w", job.SetID, job.ID, loginErr))
+		} else {
+			c.notify("Database logins are back on", "Togavsu turned the database logins of the modules back on after a bring-back from carry-over "+job.SetID+".")
+		}
+	}
+	if job.Restart && len(job.LockedRoles) == 0 && (job.Status != "running" || unsettled) {
+		if err := c.restartJob(ctx, &job); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if unsettled {
+		if err := c.settleJob(ctx, job, loginErr); errors.Is(err, ErrBusy) {
+			errs = append(errs, fmt.Errorf("carry-over %s job %s: Togavsu still can't read whether its write finished", job.SetID, job.ID))
+		} else if err != nil {
+			errs = append(errs, fmt.Errorf("carry-over %s job %s: record its outcome: %w", job.SetID, job.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// RetryRestarts retries what ended or unconfirmed jobs left open (tendJob): it turns
+// back on the database logins a job couldn't turn on, starts again the cores that didn't
+// come back healthy, and settles the outcome of a job whose write lost its answer, each
+// whatever the others and the job's outcome read. The supervisor calls it on its
+// schedule; it reads the job states only while such a job may exist, and it waits its
+// turn behind other operations.
 func (c *Carryover) RetryRestarts(ctx context.Context) error {
 	if c == nil || c.Store == nil || !c.restarts.Load() {
 		return nil
@@ -1660,27 +1783,26 @@ func (c *Carryover) RetryRestarts(ctx context.Context) error {
 	var errs []error
 	for _, e := range entries {
 		for _, job := range e.State.Jobs {
-			// A job whose logins are still off is retried whatever its status: the gate is
-			// held here, so no job is mid-run, and one left running is unconfirmed or
-			// waits for Recover, which turns them back on too.
-			if (job.Restart && job.Status != "running") || len(job.LockedRoles) > 0 {
-				errs = append(errs, c.retryJob(ctx, job))
+			// The gate is held here, so no job is mid-run: a job left running is
+			// unconfirmed, or was cut off and waits for Recover (carryJobOpen).
+			if carryJobOpen(job) {
+				errs = append(errs, c.tendJob(ctx, job))
 			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// restartJob starts the cores a finished job stopped. Once they are healthy it clears
-// the job's Restart mark and tells the admin; until then the mark stays and the next
-// try comes on the schedule.
-func (c *Carryover) restartJob(ctx context.Context, job CarryJob) error {
+// restartJob starts the cores a job stopped, whether or not its outcome is recorded yet.
+// Once they are healthy it clears the job's Restart mark, on job and in the state file,
+// and tells the admin; until then the mark stays and the next try comes on the schedule.
+func (c *Carryover) restartJob(ctx context.Context, job *CarryJob) error {
 	if err := c.startCores(ctx, job.Stopped); err != nil {
 		c.restarts.Store(true)
 		return fmt.Errorf("carry-over %s job %s: %w", job.SetID, job.ID, err)
 	}
 	job.Restart = false
-	if err := c.Store.PutJob(job.SetID, job); err != nil {
+	if err := c.Store.PutJob(job.SetID, *job); err != nil {
 		c.restarts.Store(true)
 		return err
 	}
@@ -1709,9 +1831,10 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 		job.Status = "running"
 		job.Unconfirmed = true
 		job.Finished = time.Time{}
-		job.Error = "The supervisor restarted during this bring-back, and Togavsu couldn't yet check whether the records went in. It checks again before the next change to this list and when the supervisor starts. Cause: " + Scrub(err.Error())
+		job.Error = "The supervisor restarted during this bring-back, and Togavsu couldn't yet check whether the records went in. It keeps checking until the database answers, and checks again before the next change to this list. Cause: " + Scrub(err.Error())
 		subject = "Bringing back saved work needs a check"
-		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". Togavsu couldn't yet check what was written; it checks again before that list changes. Cause: " + Scrub(err.Error())
+		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". Togavsu couldn't yet check what was written; it keeps checking, and checks again before that list changes. Cause: " + Scrub(err.Error())
+		c.restarts.Store(true)
 	case written > 0:
 		job.Status = "completed"
 		job.Applied = written

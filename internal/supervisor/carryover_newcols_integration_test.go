@@ -62,7 +62,8 @@ UPDATE carry_test_newcols.docs SET note = E'tab\there' WHERE id = 'd4';`)
 		"staff-label": {"d2", "old", "typed"},
 		"volatile":    {"d3", "old", stamp[0]},
 		"staff-note":  {"d4", "old", `tab\there`},
-		"whole":       {"k1", "1", "y"},
+		// A row with no key ends with how many live rows read the same.
+		"whole": {"k1", "1", "y", "1"},
 	}
 	if !reflect.DeepEqual(rows, want) {
 		t.Fatalf("rows %q, want %q", rows, want)

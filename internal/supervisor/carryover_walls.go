@@ -163,8 +163,8 @@ func carryWallRows(tables []carryWallTable, blocks [][]string) (map[string][]str
 }
 
 // WallVersions returns the wall version of each matter, read in one snapshot: two psql
-// sessions (the schema, then the rows). Every wall row is read and sorted by matter
-// here, so no matter id goes into the SQL.
+// sessions (the schema, as the admin, then the rows, as the core's role). Every wall
+// row is read and sorted by matter here, so no matter id goes into the SQL.
 func (p PsqlCarry) WallVersions(ctx context.Context, matters []string) (map[string]string, error) {
 	out := make(map[string]string, len(matters))
 	if len(matters) == 0 {
@@ -180,7 +180,9 @@ func (p PsqlCarry) WallVersions(ctx context.Context, matters []string) (map[stri
 		if err != nil {
 			return nil, err
 		}
-		stdout, stderr, err := p.run(ctx, script)
+		// The read casts live values to text, and a module can define a cast for a type
+		// it owns, so it logs in as the core's role (runApp), never as the admin.
+		stdout, stderr, err := p.runApp(ctx, script)
 		if err != nil {
 			return nil, fmt.Errorf("carry-over walls: psql: %w: %s", err, carryPsqlError(stderr))
 		}

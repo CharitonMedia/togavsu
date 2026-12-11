@@ -12,7 +12,7 @@ import (
 func carryLoginJob(t *testing.T, edit func(db *fakeCarryDB)) (*Carryover, *fakeCarryDB, CarryJob, []string) {
 	t.Helper()
 	c, db, _, order := testCarryover(t)
-	db.roles = []string{"core_app", "mod_a_1234"}
+	db.roles = []string{"mod_a_1234", "mod_b_5678"}
 	db.onRows = func(f *fakeCarryDB, _ int) { f.step("rows") }
 	if edit != nil {
 		edit(db)
@@ -66,7 +66,7 @@ func TestCarryLoginsCutBetweenStopAndStart(t *testing.T) {
 	if recheck < stop || !(stop < roles && roles < off && off < recheck && recheck < apply && apply < on && on < start) {
 		t.Fatalf("order %v", order)
 	}
-	if strings.Join(during, ",") != "core_app,mod_a_1234" || len(db.locked) != 0 {
+	if strings.Join(during, ",") != "mod_a_1234,mod_b_5678" || len(db.locked) != 0 {
 		t.Fatalf("off during the write %v, still off %v", during, db.locked)
 	}
 }
@@ -125,7 +125,7 @@ func TestCarryLoginsRestoreFailureIsRetried(t *testing.T) {
 	c, db, job, _ := carryLoginJob(t, func(db *fakeCarryDB) {
 		db.restoreErr, db.restoreFails = errors.New("psql: connection refused"), 1
 	})
-	if job.Status != "completed" || strings.Join(job.LockedRoles, ",") != "core_app,mod_a_1234" || !strings.Contains(job.Error, "logins") {
+	if job.Status != "completed" || strings.Join(job.LockedRoles, ",") != "mod_a_1234,mod_b_5678" || !strings.Contains(job.Error, "logins") {
 		t.Fatalf("%+v", job)
 	}
 	if len(db.locked) != 2 || !c.restarts.Load() {
@@ -184,8 +184,8 @@ func TestCarryRecoverRestoresLogins(t *testing.T) {
 			rt.states = map[string]string{"core-1": "exited"}
 			job := tc.job
 			job.ID, job.SetID, job.Items = "job-20261211T020000Z-0000000000000001", carryTestSet, []string{"pending"}
-			job.LockedRoles = []string{"core_app", "mod_a_1234"}
-			db.locked = map[string]bool{"core_app": true, "mod_a_1234": true}
+			job.LockedRoles = []string{"mod_a_1234", "mod_b_5678"}
+			db.locked = map[string]bool{"mod_a_1234": true, "mod_b_5678": true}
 			if err := c.Store.PutJob(carryTestSet, job); err != nil {
 				t.Fatal(err)
 			}
@@ -261,12 +261,13 @@ func TestCarryRelateKeepsAllMatters(t *testing.T) {
 }
 
 // The scripts quote each role as an identifier, and as a literal where they match it.
+// The core's role is never on the list to cut, since the write logs in as it.
 func TestCarryLoginScripts(t *testing.T) {
 	list := buildCarryLoginRoles(`app"x`)
-	if !strings.Contains(list, `r.rolname = 'app"x'`) || !strings.Contains(list, "rolcanlogin AND NOT r.rolsuper") || !strings.Contains(list, "session_user") {
+	if !strings.Contains(list, `r.rolname <> 'app"x'`) || strings.Contains(list, `r.rolname = 'app"x'`) || !strings.Contains(list, "rolcanlogin AND NOT r.rolsuper") || !strings.Contains(list, "session_user") || !strings.Contains(list, "nspowner = r.oid") {
 		t.Fatalf("%s", list)
 	}
-	if strings.Contains(buildCarryLoginRoles(""), "r.rolname = ''") {
+	if strings.Contains(buildCarryLoginRoles(""), "r.rolname <> ''") {
 		t.Fatal("an empty app role is matched")
 	}
 	cut := buildCarryCut([]string{`mod"a`})

@@ -21,7 +21,8 @@ import (
 // that matter. evaluate follows the same links through the live rows and reports every
 // such matter: the first as MatterNow, all of them as MattersNow, so the core's walls
 // and its expect check cover each one. A link row whose two files moved to two other
-// matters is on both.
+// matters is on both. A row that names a matter itself is followed too: a module's row
+// can name a matter the admin may see and point at a file staff moved to a walled one.
 
 // CarryLookup asks for the live rows of Table whose Column holds one of Values. Each
 // value is a raw COPY text field, as the dump and Rows write it.
@@ -204,8 +205,10 @@ func carryLiveMattersNow(it CarryItem, have, ms []string) []string {
 
 // carryMattersNow is, by item key, every matter each item's record belongs to in the
 // live database now, beyond MatterID: first the matter its live row names, when that
-// isn't MatterID, then, for a row that takes its matter from its parents, every matter
-// they lead to that is neither MatterID nor MatterFrom. A link whose two files staff
+// isn't MatterID, then every matter its parents lead to that is neither MatterID nor
+// MatterFrom. The parents are followed even for a row that names a matter itself: a
+// module's row can name matter A and point at a file staff moved from A to a walled
+// matter B after the restore, and that row is on B too. A link whose two files staff
 // moved to two other matters is on both, so every one of their walls is checked. An item
 // with none has no entry. rows are the live rows Rows read for items. evaluate lists the
 // first as matter_now and all of them as matters_now; recheck works them out again once
@@ -305,7 +308,8 @@ func carryParseFKs(out string) (map[string][]CarryForeignKey, error) {
 // holds one of its values: one psql session for the foreign keys alone, or two (the
 // schema, then one read-only transaction) with lookups. A value is compared as the
 // column's type; one that type can't read matches nothing. A table or column that isn't
-// live gives no rows.
+// live gives no rows. The foreign keys alone are read from the catalog in the admin's
+// session; a read with lookups runs in a session logged in as the core's role.
 func (p PsqlCarry) Lookup(ctx context.Context, want []CarryLookup) (CarryLookupResult, error) {
 	res := CarryLookupResult{Found: make([]CarryLookupRows, len(want))}
 	if len(want) == 0 {
@@ -324,7 +328,9 @@ func (p PsqlCarry) Lookup(ctx context.Context, want []CarryLookup) (CarryLookupR
 	if err != nil {
 		return res, err
 	}
-	stdout, stderr, err := p.run(ctx, script)
+	// The values are cast into columns typed like the table's, which can run a module's
+	// domain checks and casts, so this read logs in as the core's role (runApp).
+	stdout, stderr, err := p.runApp(ctx, script)
 	if err != nil {
 		return res, fmt.Errorf("carry-over lookup: psql: %w: %s", err, carryPsqlError(stderr))
 	}
@@ -411,20 +417,19 @@ func buildCarryLookup(rels map[string]carryRel, want []CarryLookup, app string) 
 	return s.String(), marker, read, nil
 }
 
-// carryParentRows are the item's rows that name no matter themselves, to follow to their
-// parents: the row a bring-back would write (Saved), and the live row when there is one.
-// live is the live row in the item's column order (carryRowOf), as Rows answers it.
+// carryParentRows are the item's rows to follow to their parents: the row a bring-back
+// would write (Saved), and the live row when there is one and it reads otherwise. A row
+// is followed even when it names a matter itself, since a parent it points at can be on
+// another matter now; the dump side follows such rows too (carryRelate). live is the
+// live row in the item's column order (carryRowOf), as Rows answers it.
 func carryParentRows(it CarryItem, live []string, found bool) []carryLiveStart {
 	var out []carryLiveStart
-	own := func(cols, row []string) bool {
-		return carryRowMatter(it.Table, carryRowVal(cols, row), it.RecordID) != ""
-	}
-	if it.Saved != nil && !own(it.SavedColumns, it.Saved) {
+	if it.Saved != nil {
 		out = append(out, carryLiveStart{it.Table, it.SavedColumns, it.Saved})
 	}
 	if found {
 		cols, _ := carryRowOf(it)
-		if !own(cols, live) && !carrySameRow(cols, it.SavedColumns, live, it.Saved) {
+		if !carrySameRow(cols, it.SavedColumns, live, it.Saved) {
 			out = append(out, carryLiveStart{it.Table, cols, live})
 		}
 	}

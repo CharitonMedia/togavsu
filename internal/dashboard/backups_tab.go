@@ -260,6 +260,10 @@ type CarryoverSet struct {
 	Job        *CarryJobRow
 	// Ready counts the items Bring back all takes; Conflicts the ones it takes only anyway.
 	Ready, Conflicts, Open int
+	// HistoryReady counts the history rows Bring back all writes now, such as the audit
+	// row and timeline event a download of a file that didn't change leaves. They are
+	// not listed as items, and they can be all that is left to bring back.
+	HistoryReady int
 	// Total counts the items.
 	Total int
 	// Walled is true when the list holds work on matters walled from the viewer, which
@@ -269,6 +273,10 @@ type CarryoverSet struct {
 
 // Saved counts the records in the list, in words.
 func (s CarryoverSet) Saved() string { return CarryCount(s.Total, "record") }
+
+// HistoryRows counts the history rows Bring back all writes now, in words. The panel
+// names them on the Bring back all button when no item is ready.
+func (s CarryoverSet) HistoryRows() string { return CarryCount(s.HistoryReady, "history row") }
 
 // Running is true while a bring-back runs.
 func (s CarryoverSet) Running() bool { return s.Job != nil && s.Job.Status == "running" }

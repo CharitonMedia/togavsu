@@ -24,9 +24,10 @@ func carryRoleURL(t *testing.T, dbURL, role, password string) string {
 	return u.String()
 }
 
-// A bring-back turns off the login of a module's role, which owns its schema, and of
-// the core's role, ends the module's open session, and turns both back on after. A
-// role that couldn't log in before (a disabled module) is never touched.
+// A bring-back turns off the login of a module's role, which owns its schema, ends the
+// module's open session, and turns the login back on after. The core's role keeps its
+// login, even where it owns a schema, since the write logs in as it. A role that
+// couldn't log in before (a disabled module) is never touched.
 func TestCarryLoginsCutEndsModuleSessions(t *testing.T) {
 	db, exec_ := carryGuardDB(t, "carry_test_logins", "carry_test_login_mod", "carry_test_login_off", "carry_test_login_app", "carry_test_login_none")
 	exec_(`CREATE ROLE carry_test_login_mod LOGIN NOSUPERUSER PASSWORD 'carry-mod-pw';
@@ -34,6 +35,7 @@ CREATE SCHEMA mod_login AUTHORIZATION carry_test_login_mod;
 CREATE ROLE carry_test_login_off NOLOGIN NOSUPERUSER;
 CREATE SCHEMA mod_off AUTHORIZATION carry_test_login_off;
 CREATE ROLE carry_test_login_app LOGIN NOSUPERUSER PASSWORD 'carry-app-pw';
+CREATE SCHEMA app_login AUTHORIZATION carry_test_login_app;
 CREATE ROLE carry_test_login_none LOGIN NOSUPERUSER PASSWORD 'carry-none-pw';`)
 	db.App = "carry_test_login_app"
 	ctx := context.Background()
@@ -41,7 +43,7 @@ CREATE ROLE carry_test_login_none LOGIN NOSUPERUSER PASSWORD 'carry-none-pw';`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(roles, ",") != "carry_test_login_app,carry_test_login_mod" {
+	if strings.Join(roles, ",") != "carry_test_login_mod" {
 		t.Fatalf("roles to cut %v", roles)
 	}
 	// A module session, open and idle, as a running module keeps one.
@@ -74,8 +76,13 @@ CREATE ROLE carry_test_login_none LOGIN NOSUPERUSER PASSWORD 'carry-none-pw';`)
 		t.Fatal(err)
 	}
 	logins := "SELECT rolname || ':' || rolcanlogin FROM pg_roles WHERE rolname LIKE 'carry_test_login_%' ORDER BY rolname"
-	if got := carryQuery(t, db, logins); !slices.Equal(got, []string{"carry_test_login_app:false", "carry_test_login_mod:false", "carry_test_login_none:true", "carry_test_login_off:false"}) {
+	if got := carryQuery(t, db, logins); !slices.Equal(got, []string{"carry_test_login_app:true", "carry_test_login_mod:false", "carry_test_login_none:true", "carry_test_login_off:false"}) {
 		t.Fatalf("logins during the cut %v", got)
+	}
+	// The core's role can still sign in, as the write does.
+	appURL := carryRoleURL(t, db.URL, "carry_test_login_app", "carry-app-pw")
+	if got, err := psqlLines(ctx, db.bin(), appURL, "SELECT 'carry-app'"); err != nil || strings.Join(got, "") != "carry-app" {
+		t.Fatalf("the core's role can't sign in during the cut: %v %v", got, err)
 	}
 	if got := carryQuery(t, db, sessions); strings.Join(got, "") != "0" {
 		t.Fatalf("module sessions after the cut %v", got)

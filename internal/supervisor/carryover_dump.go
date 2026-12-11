@@ -908,13 +908,28 @@ func carryDiffWhole(s, r *CarryTable, common []string, sIdx, rIdx map[string]int
 		if g := rg[p]; g != nil {
 			nr = len(g.rows)
 		}
+		// Copies records how many restored rows read the same as each item, on the
+		// columns a live check matches it on (the restored table is the live one now):
+		// an added row is matched on the columns both tables have, so every restored row
+		// of its group counts; a deleted row on every restored column, so only the
+		// restored rows equal to it in full count.
 		for i := nr; i < ns; i++ {
 			row := sg[p].rows[i]
-			items = append(items, carryNewItem(s, nil, carryOccurrence(row, i), CarryAdded, row, nil, nil, nil))
+			it := carryNewItem(s, nil, carryOccurrence(row, i), CarryAdded, row, nil, nil, nil)
+			it.Copies = &CarryCopies{Restored: nr}
+			items = append(items, it)
 		}
 		for i := ns; i < nr; i++ {
 			row := rg[p].rows[i]
-			items = append(items, carryNewItem(r, nil, carryOccurrence(row, i), CarryDeleted, nil, r.Columns, row, nil))
+			same := 0
+			for _, other := range rg[p].rows {
+				if slices.Equal(other, row) {
+					same++
+				}
+			}
+			it := carryNewItem(r, nil, carryOccurrence(row, i), CarryDeleted, nil, r.Columns, row, nil)
+			it.Copies = &CarryCopies{Restored: same}
+			items = append(items, it)
 		}
 	}
 	sortCarryItems(items)
