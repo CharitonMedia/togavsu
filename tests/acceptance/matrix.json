@@ -329,7 +329,7 @@
       "files",
       "modules"
     ],
-    "note": "A wall names the users who keep the matter. Everyone else loses it, including an admin who was not named. List, search, widget, report, and API are the AC-003 surfaces. Module rows are the same rule.",
+    "note": "A wall names the users who keep the matter. Everyone else loses it except an admin: no wall keeps an admin out, named or not (Patrick, Dec 11, 2026). List, search, widget, report, and API are the AC-003 surfaces. Module rows are the same rule.",
     "legacy_failures": [],
     "positive": [
       {
@@ -451,11 +451,11 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Unnamed admin still loses the matter",
+        "title": "Unnamed admin retains access",
         "arrange": "Wall names one attorney. Admin user is not on it.",
         "action": "Admin checks list, search, widget, report, and API.",
         "expect": [
-          "The matter id is absent on all five."
+          "The matter id missing from any one of the five fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
