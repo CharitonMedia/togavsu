@@ -97617,6 +97617,10 @@
                 "type": "null"
               }
             ]
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "The firm's time zone, such as America/Chicago, for showing these times. Empty when it isn't set."
           }
         },
         "required": [
@@ -97627,7 +97631,8 @@
           "backup_made_at",
           "outcome",
           "at",
-          "restore_id"
+          "restore_id",
+          "time_zone"
         ],
         "description": "What every signed-in user should see about a restore. Reading it doesn't count as activity."
       },

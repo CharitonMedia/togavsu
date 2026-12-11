@@ -87,12 +87,12 @@ class RestoreWarningContractTest(unittest.TestCase):
         validator = Draft202012Validator(schema)
         validator.validate({
             "state": "none", "starts_at": None, "seconds_left": None, "reason": "",
-            "backup_made_at": None, "outcome": None, "at": None, "restore_id": None,
+            "backup_made_at": None, "outcome": None, "at": None, "restore_id": None, "time_zone": "",
         })
         validator.validate({
             "state": "finished", "starts_at": None, "seconds_left": None, "reason": "",
             "backup_made_at": "2026-12-10T01:00:00Z", "outcome": "completed", "at": "2026-12-10T22:15:00Z",
-            "restore_id": "restore-20261210T221000Z-0123456789abcdef",
+            "restore_id": "restore-20261210T221000Z-0123456789abcdef", "time_zone": "America/Chicago",
         })
         self.assertFalse(validator.is_valid({"state": "finished"}))
 

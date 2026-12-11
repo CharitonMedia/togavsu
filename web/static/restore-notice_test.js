@@ -163,8 +163,8 @@ function load(opts) {
   return page;
 }
 
-const timeOf = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-const dateOf = (iso) => new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
+const timeOf = (iso) => new Date(iso).toLocaleString([], { hour: "numeric", minute: "2-digit" });
+const dateOf = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", year: "numeric" });
 const RUNNING = "Keep this page open. Anything you typed stays on it. This box goes away when Togavsu is back.";
 const BLOCKED = "This can't save while the restore runs. Press it again when Togavsu is back.";
 const SAVE = "Save what you're working on now. Nobody can use Togavsu while the restore runs.";
@@ -222,6 +222,23 @@ test("scheduled: banner text, reason as text, backup line, ticking countdown, 10
   await p.advance(9000);
   assert.strictEqual(p.requests.length, 2, "polls every 10 s while scheduled");
   assert.strictEqual(p.lines()[0], "Togavsu restore starts at " + timeOf(startsAt) + " (in 9:50).");
+});
+
+test("times show in the firm's time zone, named when it isn't this computer's, and the backup date has its year", async () => {
+  const firm = Intl.DateTimeFormat().resolvedOptions().timeZone === "America/Chicago" ? "Asia/Tokyo" : "America/Chicago";
+  const at = (iso) => new Date(iso).toLocaleString([], { hour: "numeric", minute: "2-digit", timeZone: firm, timeZoneName: "short" });
+  const day = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", year: "numeric", timeZone: firm });
+  const p = load({ respond: () => ({ status: 200, body: { state: "scheduled", starts_at: startsAt, seconds_left: 600, reason: "", backup_made_at: backup, outcome: null, at: null, restore_id: null, time_zone: firm } }) });
+  await p.flush();
+  assert.strictEqual(p.lines()[0], "Togavsu restore starts at " + at(startsAt) + " (in 10:00).");
+  assert.ok(p.lines()[2].startsWith("Togavsu goes back to the backup from " + day(backup) + " at " + at(backup) + "."), p.lines()[2]);
+  assert.ok(/\d{4}/.test(day(backup)), "the backup date carries its year");
+});
+
+test("an unknown time zone falls back to this computer's", async () => {
+  const p = load({ respond: () => ({ status: 200, body: { state: "scheduled", starts_at: startsAt, seconds_left: 600, reason: "", backup_made_at: null, outcome: null, at: null, restore_id: null, time_zone: "Not/AZone" } }) });
+  await p.flush();
+  assert.strictEqual(p.lines()[0], "Togavsu restore starts at " + new Date(startsAt).toLocaleString([], { hour: "numeric", minute: "2-digit" }) + " (in 10:00).");
 });
 
 test("scheduled without reason or backup: two lines; over an hour shows h:mm:ss", async () => {

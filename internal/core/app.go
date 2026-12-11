@@ -577,6 +577,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.hold = newRestoreHold(app.backups)
 	app.hold.watch(time.Second, func() {
 		app.startBackground(func() {
+			// A restore swapped the database for a backup's: the restore audit rows
+			// written after that backup go back in before anything else runs.
+			if n, err := app.backups.recoverRestoreAudit(context.Background()); err != nil {
+				log.Printf("core: restore audit rows were not all put back: %v", err)
+			} else if n > 0 {
+				log.Printf("core: put back %d restore audit rows a restore dropped", n)
+			}
 			// Module events are pumped and their webhooks sent every five seconds.
 			if !cfg.NoBackground {
 				ext.run(5 * time.Second)

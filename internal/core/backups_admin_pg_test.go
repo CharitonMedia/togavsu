@@ -312,7 +312,8 @@ func TestBackupsAndUpdatesTabs(t *testing.T) {
 	if !strings.Contains(e, "passphrase") {
 		t.Fatalf("upload with a wrong passphrase: %q", e)
 	}
-	if left, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*")); len(left) != 0 {
+	// The folder also keeps the restore audit rows; those are no upload.
+	if left, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*")); len(left) != 1 || filepath.Base(left[0]) != restoreAuditFile {
 		t.Fatalf("a refused restore left its upload: %v", left)
 	}
 	n, e = formOutcome(t, restoreUpload(t, admin, url.Values{"passphrase": {"synthetic-backup-passphrase"}, "confirm": {"yes"}, "delay": {"0"}}, other+".tgbk", []byte("FOREIGN")))

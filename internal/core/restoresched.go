@@ -263,7 +263,7 @@ func (s *restoreSched) didNotStart(p *pendingRestore, err error) {
 	log.Printf("backups: the restore of %s set for %s did not start: %v", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339), err)
 	actx, acancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer acancel()
-	if aerr := s.b.record(actx, p.by, "restore", p.src.entity(), "did_not_start", err.Error()); aerr != nil {
+	if aerr := s.b.recordRestore(actx, p.by, p.src.entity(), "did_not_start", err.Error()); aerr != nil {
 		log.Printf("backups: the restore that did not start was not audited: %v", aerr)
 	}
 }
@@ -726,7 +726,7 @@ func (b *backups) cancelScheduled(w http.ResponseWriter, r *http.Request) {
 		// The record gets the time the countdown had left: one it can't make by then
 		// gives the countdown back, and a countdown that ran out starts the restore.
 		actx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), p.startsAt.Sub(b.now()))
-		err = b.record(actx, who, "restore", p.src.entity(), "cancelled", p.src.desc())
+		err = b.recordRestore(actx, who, p.src.entity(), "cancelled", p.src.desc())
 		cancel()
 		if err != nil {
 			b.sched.resume(p)
@@ -763,12 +763,29 @@ func (b *backups) restoreNotice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := b.sched.notice(r.Context())
+	// Times show in the firm's zone, so staff working elsewhere see the firm's restore window.
+	n["time_zone"] = b.firmZone(r.Context())
 	// The admin writes the reason for the firm's people; clients see only the countdown.
 	if !firmSide(c.Principal) {
 		n["reason"] = ""
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, n)
+}
+
+// firmZone is the firm's time zone setting when it names a zone Go knows, else "".
+func (b *backups) firmZone(ctx context.Context) string {
+	if b.app.Settings == nil {
+		return ""
+	}
+	zone, err := b.app.Settings.Get(ctx, "firm.time_zone")
+	if err != nil || zone == "" {
+		return ""
+	}
+	if _, err := time.LoadLocation(zone); err != nil {
+		return ""
+	}
+	return zone
 }
 
 // firmSide reports whether p works at the firm: any role but client.

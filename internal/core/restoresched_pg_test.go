@@ -539,6 +539,20 @@ func TestRestoreWithoutCountdownStartsAtOnce(t *testing.T) {
 // The shell polls the notice every 30 seconds. That read proves the session is live
 // but doesn't count as activity, so it can't keep an idle screen signed in; any
 // other read slides the idle deadline. A token reads it with profile:read.
+// The notice names the firm's time zone, so every browser shows the restore window
+// in the firm's time; an unset zone is empty.
+func TestRestoreNoticeNamesTheFirmTimeZone(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/firm.time_zone", map[string]any{"value": "America/Chicago"})
+	if n := f.notice(t, f.staff); n["time_zone"] != "America/Chicago" {
+		t.Fatalf("notice time_zone = %v", n["time_zone"])
+	}
+	f.admin.must(http.StatusOK, "POST", "/api/v1/settings/firm.time_zone/reset", nil)
+	if n := f.notice(t, f.staff); n["time_zone"] == nil {
+		t.Fatalf("notice has no time_zone: %v", n)
+	}
+}
+
 func TestRestoreNoticeIsAPassiveRead(t *testing.T) {
 	f := newCountdownFixture(t)
 	staff := f.staff

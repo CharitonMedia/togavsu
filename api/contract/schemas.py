@@ -3706,8 +3706,9 @@ SCHEMAS = _register(
                 "outcome": _null(_enum(["completed", "failed", "cancelled", "did_not_start"])),
                 "at": _null(_dt("When the restore was called off or finished.")),
                 "restore_id": _null({"type": "string", "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Supervisor restore id, once the supervisor has one."}),
+                "time_zone": {"type": "string", "description": "The firm's time zone, such as America/Chicago, for showing these times. Empty when it isn't set."},
             },
-            ["state", "starts_at", "seconds_left", "reason", "backup_made_at", "outcome", "at", "restore_id"],
+            ["state", "starts_at", "seconds_left", "reason", "backup_made_at", "outcome", "at", "restore_id", "time_zone"],
             "What every signed-in user should see about a restore. Reading it doesn't count as activity.",
         ),
         "BackupUpload": _obj(

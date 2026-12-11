@@ -29,8 +29,21 @@
     var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
     return h > 0 ? h + ":" + pad(m) + ":" + pad(x) : m + ":" + pad(x);
   }
-  function timeOf(iso) { return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
-  function dateOf(iso) { return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }); }
+  var zone = "";             // the firm's time zone, from the notice; empty uses the browser's
+  // Times show in the firm's zone, named after the time when it isn't this browser's.
+  function fmt(iso, opts) {
+    var d = new Date(iso);
+    return d.toLocaleString([], zone ? Object.assign({ timeZone: zone }, opts) : opts);
+  }
+  function localZone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { return ""; }
+  }
+  function timeOf(iso) {
+    var opts = { hour: "numeric", minute: "2-digit" };
+    if (zone && zone !== localZone()) opts.timeZoneName = "short";
+    return fmt(iso, opts);
+  }
+  function dateOf(iso) { return fmt(iso, { month: "short", day: "numeric", year: "numeric" }); }
   function el(tag, text, cls) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -130,6 +143,14 @@
 
   function render(n) {
     var state = n && n.state;
+    if (n && typeof n.time_zone === "string") {
+      var z = n.time_zone;
+      try { if (z) new Intl.DateTimeFormat([], { timeZone: z }); } catch (e) { z = ""; } // an unknown zone uses the browser's
+      if (z !== zone) {
+        zone = z;
+        key = ""; // the times change, so the banner draws again
+      }
+    }
     watching = state === "scheduled" || state === "running";
     if (state !== "scheduled") stopTick();
     if (state === "scheduled") {

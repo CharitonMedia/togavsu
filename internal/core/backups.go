@@ -337,8 +337,13 @@ func (b *backups) admin(w http.ResponseWriter, r *http.Request) (domain.Principa
 
 // record writes one audit row; a write the ledger refuses fails the request.
 func (b *backups) record(ctx context.Context, p domain.Principal, entity, id, field, value string) error {
-	_, err := b.app.Audit.Record(ctx, p, audit.Change{Entity: entity, EntityID: domain.ID(id), Field: field, New: value})
+	_, err := b.recordRow(ctx, p, entity, id, field, value)
 	return err
+}
+
+// recordRow is record, and gives back the row it wrote.
+func (b *backups) recordRow(ctx context.Context, p domain.Principal, entity, id, field, value string) (domain.AuditEntry, error) {
+	return b.app.Audit.Record(ctx, p, audit.Change{Entity: entity, EntityID: domain.ID(id), Field: field, New: value})
 }
 
 // --- passphrase ---
@@ -1352,7 +1357,7 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 		if err := b.sched.reserve(pend); err != nil {
 			return 0, nil, err
 		}
-		if err := b.record(r.Context(), p, "restore", req.src.entity(), "scheduled", req.src.desc()); err != nil {
+		if err := b.recordRestore(r.Context(), p, req.src.entity(), "scheduled", req.src.desc()); err != nil {
 			b.sched.release(pend)
 			return 0, nil, err
 		}
@@ -1414,7 +1419,7 @@ func (b *backups) startRestore(ctx context.Context, p domain.Principal, src rest
 	if err := b.syncPassphrase(ctx); err != nil {
 		return supRestore{}, err
 	}
-	if err := b.record(ctx, p, "restore", src.entity(), "started", src.desc()); err != nil {
+	if err := b.recordRestore(ctx, p, src.entity(), "started", src.desc()); err != nil {
 		return supRestore{}, err
 	}
 	req := restoreRequestOf(ctx)
