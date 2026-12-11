@@ -6696,8 +6696,10 @@ def _invoice_autopay(api: Contract) -> None:
             "Turns autopay off. Every charge its processor still holds for it is cancelled first, then the autopay is stopped "
             "with who stopped it and when. Invoices stay open. A charge a payment module says already ran is left for the "
             "module's occurrence event to record. If the processor doesn't confirm a cancel, autopay stays on and the answer "
-            "is 502 autopay_cancel_failed; try again. If a charge needs staff to check it with its module, the answer is 409 "
-            "autopay_cancel_failed, and if the autopay's module can't be reached, 409 module_unreachable; autopay stays on. "
+            "is 502 autopay_cancel_failed; try again. If a charge needs staff to check it with its processor, such as a "
+            "schedule whose outcome stayed unknown (attention_code schedule_unknown), which the processor may still run, the "
+            "answer is 409 autopay_cancel_failed until staff mark it checked, and if the autopay's module can't be reached, 409 "
+            "module_unreachable; autopay stays on. "
             "Stopping an autopay that is already off returns it unchanged." + about
         ),
         tag="Billing",

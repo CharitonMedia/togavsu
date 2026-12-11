@@ -1263,6 +1263,52 @@ func TestAutopayLawPayScheduleUnknownCollected(t *testing.T) {
 	}
 }
 
+// TestAutopayLawPayStopWaitsForAScheduleUnknownHold: a LawPay schedule call whose answer
+// stayed unclear until its date leaves a schedule_unknown hold, and LawPay holds the
+// charge it made. Togavsu has no id to cancel it with, so turning autopay off is refused
+// with 409 and autopay stays on. Staff cancel the charge in LawPay and mark the hold
+// checked; the invoice is scheduled again, and the stop then cancels that charge and
+// turns autopay off.
+func TestAutopayLawPayStopWaitsForAScheduleUnknownHold(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, unknown := r.lawPayScheduleUnknown(t)
+	live := r.g.RecurringIDs()
+	if len(live) != 1 {
+		t.Fatalf("LawPay holds %d charges", len(live))
+	}
+	stop := "/api/v1/invoice-autopay/" + r.autopayID + "/stop"
+	res := r.f.atty.do("POST", stop, nil)
+	if res.code != http.StatusConflict || !strings.Contains(res.body, "autopay_cancel_failed") || !strings.Contains(res.body, "check the scheduled charges in LawPay") ||
+		!strings.Contains(res.body, "mark it as checked") || !strings.Contains(res.body, "autopay is still on") {
+		t.Fatalf("a stop with a schedule_unknown hold: %d %s", res.code, res.body)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay WHERE id=$1 AND status='active'`, r.autopayID) != 1 {
+		t.Fatal("autopay was turned off while LawPay may still run the charge its unknown schedule made")
+	}
+	if rec, err := r.g.GetScheduled(context.Background(), live[0]); err != nil || rec.Status == adapters.RecurringCancelled {
+		t.Fatalf("the refused stop touched LawPay's charge: %+v %v", rec, err)
+	}
+
+	// Staff cancel the charge in LawPay and mark the hold checked.
+	if _, err := r.g.CancelScheduled(context.Background(), live[0], "staff-cancel"); err != nil {
+		t.Fatal(err)
+	}
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+r.autopayID+"/charges/"+unknown+"/checked", map[string]any{"outcome": "not_charged"})
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled'`, inv) != 1 {
+		t.Fatal("the invoice wasn't scheduled again after the check")
+	}
+	r.f.atty.must(http.StatusOK, "POST", stop, nil)
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay WHERE id=$1 AND status='stopped'`, r.autopayID) != 1 ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled'`, inv) != 0 {
+		t.Fatal("the stop after the check didn't turn autopay off and cancel its charge")
+	}
+	for _, sid := range r.g.RecurringIDs() {
+		if rec, err := r.g.GetScheduled(context.Background(), sid); err != nil || rec.Status != adapters.RecurringCancelled {
+			t.Fatalf("LawPay still holds charge %s after the stop: %+v %v", sid, rec, err)
+		}
+	}
+}
+
 // TestAutopayLawPayRetryAfterAFailureIsRecorded: a charge LawPay reports failed may be
 // collected by LawPay's own later attempt. The timed read keeps reading it, records the
 // money once as a trust deposit, and marks the charge paid.

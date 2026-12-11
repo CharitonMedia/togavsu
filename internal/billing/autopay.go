@@ -1380,7 +1380,9 @@ func (s *Service) withCharges(ctx context.Context, rows []InvoiceAutopay) ([]Inv
 // it, then marks it stopped. That includes a failed LawPay charge LawPay hasn't settled,
 // since LawPay may retry it (stopLawPayRetries). If the processor doesn't confirm a
 // cancel, or its module can't be reached, autopay stays on and the caller is told why. A
-// charge the module says already ran is left for its occurrence event. Stopping a stopped
+// schedule_unknown hold on the autopay refuses the stop (409) until staff mark it checked,
+// since the processor may still run a charge Togavsu can't cancel (stopHeld). A charge
+// the module says already ran is left for its occurrence event. Stopping a stopped
 // autopay changes nothing.
 func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain.ID) (InvoiceAutopay, error) {
 	if err := s.autopayReady(); err != nil {
@@ -1403,6 +1405,18 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 	// first, so that charge is cancelled too.
 	if err := s.retryAutopayCalls(ctx, id); err != nil {
 		return InvoiceAutopay{}, stopRefused(s.autopayProcessorName(ctx, a.Processor), err)
+	}
+	// A schedule whose outcome stayed unknown (holdUnknownIn), including one the retry above
+	// just answered, may be a charge the processor still holds and runs. Togavsu has no
+	// scheduled id to cancel it with, and its date has come, so nothing Togavsu can ask
+	// confirms it won't run: the stop is refused, before anything is cancelled, until staff
+	// check it with the processor and mark it checked.
+	held, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND attention = $2 ORDER BY scheduled_for, id`, id, attentionScheduleUnknown)
+	if err != nil {
+		return InvoiceAutopay{}, err
+	}
+	if len(held) > 0 {
+		return InvoiceAutopay{}, s.stopHeld(ctx, held[0])
 	}
 	pending, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND status = 'scheduled' ORDER BY scheduled_for, id`, id)
 	if err != nil {
@@ -1495,6 +1509,22 @@ func (s *Service) stopLawPayRetries(ctx context.Context, c AutopayCharge, reason
 		log.Printf("autopay charge %s: read after its retries were cancelled: %v", c.ID, err)
 	}
 	return nil
+}
+
+// stopHeld refuses a stop (409) while a schedule_unknown hold stands on the autopay. The
+// processor may still run the charge the hold stands for, and Togavsu can't find it to
+// cancel it: LawPay is asked for nothing, since its API looks a scheduled charge up only
+// by the id Togavsu never got. Once staff mark the hold checked, the stop goes on.
+func (s *Service) stopHeld(ctx context.Context, c AutopayCharge) error {
+	number := string(c.InvoiceID)
+	if inv, err := s.invoice(ctx, c.InvoiceID); err == nil {
+		number = inv.Number
+	}
+	name := s.autopayProcessorName(ctx, c.Processor)
+	return &PaymentError{Message: "Togavsu asked " + name + " to schedule the autopay charge of " + dollars(c.AmountCents) + " for invoice " + number + " on " + c.ScheduledFor +
+		" and never got a clear answer, so " + name + " may still hold that charge and run it. Togavsu has no record of it to cancel, so autopay is still on. " +
+		"The firm needs to check the scheduled charges in " + name + ", cancel that charge there if it is still scheduled, and mark it as checked on this autopay, choosing what " + name + " did. Then autopay can be turned off.",
+		Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
 }
 
 // stopRefused is a stop that couldn't cancel a charge, in plain words.
