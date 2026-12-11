@@ -167,40 +167,75 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	page.rule(L.Margin, y, L.Right, 0.75, ruleColor)
 	y -= L.Section
 
-	// Bill to, left; matter, right.
+	// A new page starts below a one-line running header.
+	newPage := func() {
+		page = doc.page()
+		y = L.Top - L.SmallSize
+		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, runningHeader(firm, " · Invoice "+inv.Number+" (continued)", L.SmallSize, L.Right-L.Margin))
+		y -= L.Section
+	}
+
+	// Bill to, left; matter, right. A long client list carries on to the next page; the
+	// matter block stays on the first.
 	by, my := y, y
+	first := page
 	clients := s.clientParties(inv.MatterID)
 	today := s.today(ctx)
 	if len(clients) > 0 {
 		page.text(L.Margin, by, fontBold, L.SmallSize, mutedColor, "BILL TO")
 		by -= L.Line + 1
 		width := L.MatterX - L.Margin - L.Gap
+		type billLine struct {
+			bold bool
+			text string
+		}
 		for _, c := range clients {
 			contact, err := s.d.Practice.Contact(ctx, c)
 			if err != nil {
 				continue
 			}
+			var lines []billLine
 			for _, part := range wrapText(contact.FullName, fontBold, L.BodySize, width) {
-				page.text(L.Margin, by, fontBold, L.BodySize, inkColor, part)
-				by -= L.Line
+				lines = append(lines, billLine{true, part})
 			}
 			for _, line := range mailingLines(s.d.Practice.Addresses(c), today) {
 				for _, part := range wrapText(line, fontRegular, L.BodySize, width) {
-					page.text(L.Margin, by, fontRegular, L.BodySize, inkColor, part)
-					by -= L.Line
+					lines = append(lines, billLine{false, part})
 				}
+			}
+			// A client that would reach the footer starts on a new page, so a name and its
+			// address stay together; one too long for a whole page breaks where it must.
+			height := float64(len(lines)) * L.Line
+			if by-height < L.BodyBottom && height <= L.Top-L.BodyBottom-L.Section*3 {
+				newPage()
+				by = y
+			}
+			for _, line := range lines {
+				if by < L.BodyBottom {
+					newPage()
+					by = y
+				}
+				f := fontRegular
+				if line.bold {
+					f = fontBold
+				}
+				page.text(L.Margin, by, f, L.BodySize, inkColor, line.text)
+				by -= L.Line
 			}
 		}
 	}
-	page.text(L.MatterX, my, fontBold, L.SmallSize, mutedColor, "MATTER")
+	first.text(L.MatterX, my, fontBold, L.SmallSize, mutedColor, "MATTER")
 	my -= L.Line + 1
-	page.text(L.MatterX, my, fontBold, L.BodySize, inkColor, inv.MatterNum)
+	first.text(L.MatterX, my, fontBold, L.BodySize, inkColor, inv.MatterNum)
 	my -= L.Line
 	for _, part := range wrapText(inv.MatterName, fontRegular, L.BodySize, L.Right-L.MatterX) {
-		page.text(L.MatterX, my, fontRegular, L.BodySize, inkColor, part)
+		first.text(L.MatterX, my, fontRegular, L.BodySize, inkColor, part)
 		my -= L.Line
 	}
-	y = min(by, my) - L.Section + 4
+	if page == first {
+		by = min(by, my)
+	}
+	y = by - L.Section + 4
 
 	// Line table. A new page repeats the column header and the section heading.
 	totalX := L.Right - L.Inset
@@ -212,12 +247,6 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		page.textRight(L.RateX, y, fontBold, L.SmallSize, inkColor, "Rate")
 		page.textRight(totalX, y, fontBold, L.SmallSize, inkColor, "Total")
 		y -= L.Line + L.Gap + 4
-	}
-	newPage := func() {
-		page = doc.page()
-		y = L.Top - L.SmallSize
-		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, runningHeader(firm, " · Invoice "+inv.Number+" (continued)", L.SmallSize, L.Right-L.Margin))
-		y -= L.Section
 	}
 	heading := func(title string) {
 		page.text(itemX, y, fontBold, L.HeadingSize, accentColor, title)

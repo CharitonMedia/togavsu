@@ -2,11 +2,15 @@ package billing
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 var tdRE = regexp.MustCompile(`([-0-9.]+) ([-0-9.]+) Td`)
@@ -407,5 +411,63 @@ func TestInvoicePDFWrapsLongEmail(t *testing.T) {
 	}
 	if printed != email || lines < 2 {
 		t.Fatalf("email printed as %q over %d lines; want %q wrapped", printed, lines, email)
+	}
+}
+
+// A long client list carries the Bill To block onto the next page under the continued
+// header, instead of running through the footer.
+func TestInvoicePDFBillToCarriesOnToNextPage(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Many clients", "hourly", 0, 0)
+	f.logTime(f.attorney, m.ID, "2026-06-01", 1, nil)
+	name := strings.Repeat("国际商业诉讼", 5)
+	var names []string
+	for i := range 12 {
+		given := fmt.Sprintf("%s%d", name, i)
+		c, err := f.ps.CreateContact(f.ctx, f.staff, practice.ContactInput{Kind: "person", GivenName: given, FamilyName: "李"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, given)
+		if _, err := f.ps.AddParty(f.ctx, f.staff, m.ID, practice.PartyInput{ContactID: c.ID, Role: "client"}); err != nil {
+			t.Fatal(err)
+		}
+		a := domain.ContactAddress{Line1: fmt.Sprintf("%d Long Street", 100+i), City: "Kirksville", Region: "MO", PostalCode: "63501", Primary: true}
+		a.ID, a.ContactID = f.id(), c.ID
+		if err := f.pm.InsertAddress(f.ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inv := f.sent(m.ID)
+	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkXref(t, pdf)
+	L, _ := loadLayout()
+	var printed string
+	for _, p := range pdfPlacedText(t, pdf) {
+		printed += p.text
+		billTo := strings.Contains(p.text, "Long Street") || strings.Contains(p.text, "Kirksville") || strings.ContainsRune(p.text, '国')
+		if billTo && p.y < L.BodyBottom {
+			t.Errorf("%q at y=%.1f runs into the footer (body ends at %.1f)", p.text, p.y, L.BodyBottom)
+		}
+	}
+	for _, n := range names {
+		if !strings.Contains(printed, n) {
+			t.Errorf("client %q missing", n)
+		}
+	}
+	cont, last := -1, -1
+	for i, s := range pdfStrings(pdf) {
+		if strings.HasSuffix(s, " · Invoice "+inv.Number+" (continued)") && cont < 0 {
+			cont = i
+		}
+		if s == "111 Long Street" {
+			last = i
+		}
+	}
+	if cont < 0 || last < cont {
+		t.Fatal("the last client's address isn't on a continued page")
 	}
 }
