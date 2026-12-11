@@ -27,15 +27,32 @@ var writerOrder = []string{"audit_log", "ai_call_log"}
 // app SELECT and INSERT without grant option plus REFERENCES on id. It is safe to run
 // again. app must already be a valid role name; it is quoted here.
 func Script(app string) string {
+	return script(Owner, Writers, app)
+}
+
+// script is Script with the owner and writer role names given, so a test can run it
+// against roles no other database on the server shares.
+func script(owner string, writers map[string]string, app string) string {
+	Owner, Writers := owner, writers
 	a := QuoteIdent(app)
 	var b strings.Builder
 	b.WriteString(`DO $seal$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + Owner + `') THEN
     CREATE ROLE ` + Owner + ` NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
   END IF;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END $seal$;
-ALTER ROLE ` + Owner + ` NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+-- Owner is shared by every database on the server, so seals in two databases can reach
+-- this at once, and two ALTER ROLEs on the same row fail with "tuple concurrently updated".
+-- REVOKE locks Owner until this seal commits, so a second seal waits here and then reads
+-- the attributes the first one set.
 REVOKE ` + Owner + ` FROM ` + a + `;
+DO $seal$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + Owner + `'
+             AND (rolcanlogin OR rolinherit OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) THEN
+    ALTER ROLE ` + Owner + ` NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+  END IF;
+END $seal$;
 -- A schema's owner may DROP any table in it, so schema core moves to the ledger owner.
 -- The application role keeps USAGE (with grant option, for the module logins it
 -- provisions) and CREATE, so it still creates and owns every other core table.
@@ -49,6 +66,7 @@ GRANT CREATE ON SCHEMA core TO ` + a + `;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + w + `') THEN
     CREATE ROLE ` + w + ` NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
   END IF;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END $seal$;
 GRANT USAGE ON SCHEMA core TO ` + w + `;
 `)

@@ -129,6 +129,7 @@ for p in ["AGENTS.md","docs/build/AGENTS.md","docs/build/WORKFLOW.md","docs/buil
           "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/build/acceptance-release.json", "docs/build/acceptance-batch3.json",
           "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json", ".github/workflows/module-checkpoint.yml",
           "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/decisions/2026-12-08-doc-tender-rebuild.md", "docs/build/batch2-plan.json",
-          "docs/decisions/2026-12-09-filed-text-records.md", "docs/build/acceptance-records.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
+          "docs/decisions/2026-12-09-filed-text-records.md", "docs/build/acceptance-records.json",
+          "docs/decisions/2026-12-11-failed-update-after-start.md"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
     assert (root / p).is_file(), p
 print(f"PASS: 52 core, 31 batch 2, 54 batch 3, {len(acceptance_records)} file record, {len(acceptance_lawpay)} LawPay and {len(acceptance_release)} release criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module and batch 3 PRD sections exist. Product acceptance pending.")

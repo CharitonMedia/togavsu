@@ -199,6 +199,7 @@ func (s *Service) viewWall(ctx context.Context, p domain.Principal, matterID dom
 		return view, nil
 	}
 	view.Walled = true
+	view.Allows = domain.PassesWalls(p) // an admin is never walled out
 	for _, wall := range walls {
 		if wall.UserID == p.UserID {
 			view.Allows = true
@@ -254,7 +255,8 @@ func (b *batchWalls) View(_ context.Context, p domain.Principal, matterID domain
 	if p.UserID != b.user {
 		return domain.WallView{}, errBatchPrincipal // fail closed: the rows are p's alone
 	}
-	return domain.WallView{Walled: b.walled[matterID], Allows: b.allows[matterID], ClientMatter: b.client[matterID]}, nil
+	walled := b.walled[matterID]
+	return domain.WallView{Walled: walled, Allows: b.allows[matterID] || (walled && domain.PassesWalls(p)), ClientMatter: b.client[matterID]}, nil
 }
 
 // batchWallsFor reads what viewWall and clientMatter read for p, for every matter at

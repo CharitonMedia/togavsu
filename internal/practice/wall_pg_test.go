@@ -34,7 +34,9 @@ func (s *overlappingWallStore) ReplaceWalls(ctx context.Context, matter domain.I
 }
 
 // The second PUT reaches the unit while the first has authorized but not written.
-// It must wait for that commit and then authorize against the replacement wall.
+// It must wait for that commit and then authorize against the replacement wall. No wall
+// keeps out a signed-in admin, so the second admin, dropped from the wall by the first
+// PUT, is still allowed and writes after the first.
 func TestMatterWallConcurrentPut(t *testing.T) {
 	ctx := context.Background()
 	pool := requirePG(t)
@@ -79,11 +81,14 @@ func TestMatterWallConcurrentPut(t *testing.T) {
 	if r := <-firstDone; r.Code != http.StatusOK {
 		t.Fatalf("first PUT: %d %s", r.Code, r.Body)
 	}
-	if r := <-secondDone; r.Code != http.StatusNotFound || !strings.Contains(r.Body.String(), "not_found") {
-		t.Fatalf("revoked PUT: %d %s", r.Code, r.Body)
+	if r := <-secondDone; r.Code != http.StatusOK {
+		t.Fatalf("second PUT by an admin off the wall: %d %s", r.Code, r.Body)
 	}
-	if count(t, pool, `SELECT count(*) FROM audit_log`) != beforeAudit+1 || len(d.Events()) != beforeEvents+1 {
-		t.Fatal("revoked PUT wrote audit or events")
+	if store.writes.Load() != 2 {
+		t.Fatalf("writes: %d", store.writes.Load())
+	}
+	if count(t, pool, `SELECT count(*) FROM audit_log`) < beforeAudit+1 || len(d.Events()) < beforeEvents+1 {
+		t.Fatal("the PUTs wrote no audit or events")
 	}
 	if ws := d.Walls(matter.ID); len(ws) != 1 || ws[0].UserID != first.UserID {
 		t.Fatalf("wall: %+v", ws)

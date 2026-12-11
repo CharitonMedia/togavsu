@@ -74,13 +74,15 @@ full() {
 # wordcraft-cli (TOGAVSU_REQUIRE_WORDCRAFT_CLI makes a missing CLI a failure, not a skip).
 strict() {
   log=$work/strict.log
-  go test -count=1 -timeout 0 -v -run 'PG|Postgres|Durable|Core|FirstRun|Contract|Walls|Bearer|Practice|Fresh|Setup|Finance|Trust|Billing|DocumentsCalendar|DocumentsStorage|DocumentsLawCraft|DocumentsDocTender|PurgedFile|DTCorpus|ExtensionsModule|ExtensionsMarketplace|ExtensionsAI|ExtensionsUI' ./internal/core/ ./internal/practice/ ./internal/identity/ ./internal/audit/ ./internal/db/ ./internal/trust/ ./internal/billing/ ./internal/calendar/ ./internal/doctender/ >"$log" 2>&1 || { cat "$log"; exit 1; }
+  go test -count=1 -timeout 0 -v -run 'PG|Postgres|Durable|Core|FirstRun|Contract|Walls|Bearer|Practice|Fresh|Setup|Finance|Trust|Billing|DocumentsCalendar|DocumentsStorage|DocumentsLawCraft|DocumentsDocTender|PurgedFile|DTCorpus|ExtensionsModule|ExtensionsMarketplace|ExtensionsAI|ExtensionsUI' ./internal/core/ ./internal/practice/ ./internal/identity/ ./internal/audit/ ./internal/db/ ./internal/ledgerseal/ ./internal/modules/ ./internal/trust/ ./internal/billing/ ./internal/calendar/ ./internal/doctender/ >"$log" 2>&1 || { cat "$log"; exit 1; }
   if grep -E -- '--- SKIP' "$log"; then
     echo "a database test was skipped" >&2
     exit 1
   fi
   for name in TestDocumentsCalendarDeadlines TestDocumentsStorageVersionsMoves TestDocumentsLawCraftEditor TestDocumentsDocTenderCorpus TestDocumentsDocTenderTokensAndMCP \
-    TestExtensionsModuleLifecycle TestExtensionsMarketplaceAlerts TestExtensionsAIMediation TestExtensionsUIModules; do
+    TestExtensionsModuleLifecycle TestExtensionsMarketplaceAlerts TestExtensionsAIMediation TestExtensionsUIModules \
+    TestPostgresScriptConcurrentFromFreshRoles TestPostgresSealLedgersConcurrentAcrossDatabases TestPostgresScriptConcurrentWritersFromHardenedOwner \
+    TestPostgresInstallPrivilegesConcurrentFromAbsentRole TestPostgresInstallAILogConcurrentFromAbsentRole; do
     grep -q -- "--- PASS: $name " "$log" || { cat "$log"; echo "$name did not pass in the strict run" >&2; exit 1; }
   done
 }
