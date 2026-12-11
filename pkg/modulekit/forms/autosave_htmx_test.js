@@ -247,7 +247,7 @@ async function checkScriptOrder(inlineQueueFirst) {
     btoa,
     Date: class extends Date { static now() { return start + elapsed; } },
     clearTimeout: (fn) => timers.delete(fn),
-    fetch: async (url, { method, body, headers, signal }) => {
+    fetch: async (url, { method, body, headers, signal, redirect }) => {
       if (headers["X-Togavsu-Autosave-Prepare"]) {
         preparations.push(url);
         return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "not-saved", "X-Togavsu-Autosave-Revision": "7" }) };
@@ -257,6 +257,36 @@ async function checkScriptOrder(inlineQueueFirst) {
         return { status: 204, headers: new Headers({ "X-Togavsu-Autosave": checkAcknowledgment }) };
       }
       assert.equal(live, undefined, "replay waits for the live HTMX request");
+      if (!new Headers(headers).has("X-Togavsu-Forms-Offline")) {
+        assert.equal(redirect, "manual", "live autosave must use manual redirect handling");
+        requests.push({ ...opened.at(-1), body });
+        const requestHeaders = Object.fromEntries(new Headers(headers).entries());
+        sent.push({body, csrf:requestHeaders["x-csrf-token"]});
+        return new Promise((resolve,reject) => {
+          let received = false, resolveBody, rejectBody;
+          const bodyPromise = new Promise((done,fail) => {resolveBody=done;rejectBody=fail;});
+          // A manual redirect discards its response body; avoid unhandled rejections.
+          bodyPromise.catch(() => {});
+          const request = {
+            headers:requestHeaders, readyState:1,
+            receiveHeaders(status, responseHeaders, responseURL = url) {
+              received=true; this.readyState=2;
+              resolve({status,url:responseURL,headers:responseHeaders || new Headers(),text:() => bodyPromise});
+            },
+            respond(status,responseHeaders,responseURL) {
+              if (!received) this.receiveHeaders(status,responseHeaders,responseURL);
+              this.readyState=4; live=undefined; resolveBody("");
+            },
+            succeed() {this.respond(204,saveAcknowledged.headers);},
+            fail() {this.readyState=4;live=undefined;if(received)rejectBody(new Error("lost body"));else reject(new Error("lost response"));},
+          };
+          live=request;
+          signal.addEventListener("abort", () => {
+            request.readyState=0;if(live===request)live=undefined;
+            if(received)rejectBody(signal.reason);else reject(signal.reason);
+          }, {once:true});
+        });
+      }
       sent.push({ body, csrf: headers["X-CSRF-Token"] });
       replayedHeaders.push(new Headers(headers));
       return replayResponse(body, signal);

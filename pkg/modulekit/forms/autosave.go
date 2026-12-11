@@ -55,6 +55,8 @@ const OfflineQueueJS = `(function(){
   var storageFailures = new Map();
   var pendingPositions = [];
   var originals = new Map();
+  // CSRF material is scoped to this tab, never serialized into a draft.
+  var csrfMemory = new Map();
   var navigationContexts = new Map();
   var admissions = 0;
   var navigation;
@@ -188,8 +190,15 @@ const OfflineQueueJS = `(function(){
   }
   function readEntry(key){
     var raw = localStorage.getItem(key);
-    try { return JSON.parse(raw); }
-    catch (e) { return null; }
+    try {
+      var item = JSON.parse(raw);
+      if (item && scrubCSRF(item)) {
+        // Older per-entry drafts can contain a token. Scrub it before using
+        // the draft; never recover that token as a replay credential.
+        try { localStorage.setItem(key, JSON.stringify(item)); } catch (e) {}
+      }
+      return item;
+    } catch (e) { return null; }
   }
   function isMarker(item){
     return item && /^(web|db)-[^:]+:[^:]+$/.test(item.id) &&
@@ -244,6 +253,7 @@ const OfflineQueueJS = `(function(){
       }
     }
     forgetMarker(item.id);
+    csrfMemory.delete(csrfKey(item));
     unpublished.delete(item);
     if (status && !stored) mem.set(item.id, held);
     else mem.delete(item.id);
@@ -508,7 +518,9 @@ const OfflineQueueJS = `(function(){
     } else {
       mem.set(entry.id, entry);
       if (shared) unpublished.add(entry);
-      showStorageFailure(entry, form);
+      // Sandboxed frames intentionally cannot use localStorage. An online
+      // memory-only save is not a failed save merely because of that policy.
+      if (shared || !navigator.onLine) showStorageFailure(entry, form);
     }
   }
   function watchOwner(item){
@@ -652,6 +664,12 @@ const OfflineQueueJS = `(function(){
   function makeEntry(url, body, headers, formId, withCredentials, credentials, response){
     // Reserve room for a rejection status even if storage reaches quota.
     var entry = {id:queueId(), url:saveURL(url), body:body, headers:replayHeaders(headers, false, credentials), at:Date.now(), heldStatus:null, prepared:0};
+    var token = header(headers, "x-csrf-token");
+    var field = csrfBody(entry, "");
+    if (token || field.present) entry.csrfRequired = true;
+    if (field.present) entry.csrfField = true;
+    if (token || field.token) csrfMemory.set(csrfKey(entry), {header:token, body:field.token});
+    entry.body = field.body;
     if (formId) entry.formId = formId;
     entry.response = response || "";
     if (entry.response) {
@@ -659,6 +677,40 @@ const OfflineQueueJS = `(function(){
     }
     if (withCredentials !== undefined) entry.withCredentials = withCredentials;
     return entry;
+  }
+  // Preserve the encoding and order of all non-CSRF fields. The empty
+  // placeholder records where a fresh token belongs without storing its value.
+  function csrfKey(item){ return draftId(item.id).split(".").pop(); }
+  function csrfBody(item, replacement){
+    if (!isWholeForm(item)) return {body:item.body, present:false, token:""};
+    var present = false;
+    var token = "";
+    var encoded = new URLSearchParams([["csrf", replacement]]).toString();
+    var body = item.body.split("&").map(function(part){
+      var field = new URLSearchParams(part);
+      if (!field.has("csrf")) return part;
+      present = true;
+      token = token || field.get("csrf") || "";
+      return encoded;
+    }).join("&");
+    return {body:body, present:present, token:token};
+  }
+  function scrubCSRF(item){
+    var changed = false;
+    for (var name of Object.keys(item.headers || {})) {
+      if (/^x-csrf-token(-uri-autoencoded)?$/i.test(name)) {
+        delete item.headers[name];
+        item.csrfRequired = true;
+        changed = true;
+      }
+    }
+    var field = csrfBody(item, "");
+    if (field.present && (!item.csrfField || field.body !== item.body)) {
+      item.body = field.body;
+      item.csrfField = item.csrfRequired = true;
+      changed = true;
+    }
+    return changed;
   }
   function containsMaskedAnswer(body, names){
     return names.some(function(name){
@@ -688,7 +740,7 @@ const OfflineQueueJS = `(function(){
   function isCredentialHeader(name, credentials){
     var key = name.toLowerCase();
     var base = key.replace(/-uri-autoencoded$/, "");
-    return /^(authorization|cookie2?|proxy-authorization)$/.test(base) ||
+    return /^(authorization|cookie2?|proxy-authorization|x-csrf-token)$/.test(base) ||
       /^x-togavsu-(public-step|.*(?:token|authorization|csrf|signature)(?:-|$))/.test(base) ||
       (credentials && (credentials.has(key) || credentials.has(base)));
   }
@@ -732,11 +784,12 @@ const OfflineQueueJS = `(function(){
     var success = status >= 200 && status < 300;
     // A gateway can lose the upstream response after the write commits.
     var unknown = status === 0 || status === 502 || status === 504;
-    if (!protocol) return {
-      status:status, saved:success, unknown:unknown, navigation:success ? readNavigation(getHeader) : null,
-      retryAfter:getHeader("Retry-After")
-    };
     var acknowledgment = getHeader("X-Togavsu-Autosave");
+    if (!protocol) {
+      var confirmed = success && (acknowledgment === "saved" || (status === 204 && !acknowledgment));
+      return {status:status, saved:confirmed, unknown:unknown || (success && !confirmed),
+        navigation:confirmed ? readNavigation(getHeader) : null, retryAfter:getHeader("Retry-After")};
+    }
     var saved = success && acknowledgment === "saved";
     return {
       status:status,
@@ -823,7 +876,7 @@ const OfflineQueueJS = `(function(){
     var headers = Object.create(null);
     var privateNames = new Set(credentialHeaders(sourceForm || form).map(function(name){ return name.toLowerCase(); }));
     for (var name of Object.keys(liveHeaders || {})) {
-      if (isCredentialHeader(name, privateNames) && !/^(cookie2?$|proxy-|sec-)/i.test(name)) headers[name] = liveHeaders[name];
+      if (isCredentialHeader(name, privateNames) && !/^(cookie2?$|proxy-|sec-|x-csrf-token(?:-uri-autoencoded)?$)/i.test(name)) headers[name] = liveHeaders[name];
     }
     var fresh = window.TOGAVSU_FORMS_CREDENTIALS?.(item.url, item.formId, form);
     for (var name of Object.keys(fresh || {})) {
@@ -945,23 +998,25 @@ const OfflineQueueJS = `(function(){
         hdrs["Content-Type"] = "application/x-www-form-urlencoded";
       }
       var form = matchForm();
-      var csrf = form ? replayToken(form) : "";
-      var body = item.body;
-      if (csrf) {
-        Object.keys(hdrs).forEach(function(name){
-          if (/^x-csrf-token(-uri-autoencoded)?$/i.test(name)) delete hdrs[name];
-        });
-        hdrs["X-CSRF-Token"] = csrf;
-        if (params && params.getAll("csrf").some(function(value){ return value !== csrf; })) {
-          params.set("csrf", csrf);
-          body = params.toString();
-        }
-      }
       var fresh = freshCredentials(item, form, original?.headers, original?.form);
+      var supplied = (form ? replayToken(form) : "") || header(fresh, "x-csrf-token");
+      var remembered = csrfMemory.get(csrfKey(item));
+      var csrf = supplied || remembered?.header || remembered?.body || "";
+      var body = item.body;
+      // A reloaded draft never uses a stale persisted credential. If its
+      // matching form or credential callback cannot supply one, hold it.
+      if (item.csrfRequired && !csrf) return {status:403};
       for (var name of Object.keys(hdrs)) {
         if (header(fresh, name.toLowerCase())) delete hdrs[name];
       }
       Object.assign(hdrs, fresh);
+      if (csrf) {
+        for (var name of Object.keys(hdrs)) {
+          if (/^x-csrf-token(-uri-autoencoded)?$/i.test(name)) delete hdrs[name];
+        }
+        hdrs["X-CSRF-Token"] = csrf;
+        if (item.csrfField) body = csrfBody(item, supplied || remembered?.body || csrf).body;
+      }
       for (var name of Object.keys(hdrs)) {
         if (/^x-togavsu-forms-offline(-uri-autoencoded)?$/i.test(name)) delete hdrs[name];
       }
@@ -1227,7 +1282,7 @@ const OfflineQueueJS = `(function(){
         })) return {status:0};
         var result = await (useXHR ? original.transmit(head, matchForm, beforeCheck) : post(head, matchForm, params, beforeCheck, request));
         if (!protocol && (result.unknown || (result.cancelled && !result.unsent))) {
-          return {status:result.status || UNCONFIRMED, uncertain:true};
+          return {status:result.status === 502 ? 502 : UNCONFIRMED, uncertain:true};
         }
         return result;
       }
@@ -1240,6 +1295,7 @@ const OfflineQueueJS = `(function(){
       if (usesReceipts(head) && result.unknown) head.verifyBeforeRetry = true;
       if (useXHR) original.onResult(result);
       var status = result.status;
+      if (!shared && !result.saved && !result.cancelled) showStorageFailure(head, target);
       if (!result.saved && !result.cancelled && !result.uncertain && !rejected(status)) {
         if (useXHR && status >= 400 && !result.reported) notifyFailure(target, status);
         var canRelease = await deferRetry(head, result, target);
@@ -1508,7 +1564,6 @@ const OfflineQueueJS = `(function(){
       var abandoned = false;
       var onload = xhr.onload;
       var onabort = xhr.onabort;
-      var onerror = xhr.onerror;
       xhr.onload = function(e){
         if (abandoned) return;
         settled = true;
@@ -1554,75 +1609,70 @@ const OfflineQueueJS = `(function(){
         window.htmx?.trigger(request.elt, "togavsu:autosaveQueued", detail);
       }
       var response;
-      function sendLive(signal, draft){
-        return new Promise(function(resolve){
-          if (xhr.readyState !== 1) { resolve({status:0}); return; }
-          var reported = false;
-          var responseHeader = xhr.getResponseHeader;
-          function responseError(e){
-            if (e.detail && e.detail.xhr === xhr) reported = true;
+      // Never call the native XHR send for an autosave. XHR follows 307/308
+      // before exposing responseURL, potentially forwarding the draft and
+      // its credentials. Fetch with a manual redirect keeps the POST at its
+      // original URL. Bridge only a received response into HTMX bookkeeping.
+      async function sendLive(signal, draft){
+        if (xhr.readyState !== 1) return {status:0};
+        var captured = xhrHeaders.get(xhr);
+        var headers = replayHeaders(captured, false, credentials);
+        var privateNames = new Set(credentials.map(function(name){ return name.toLowerCase(); }));
+        for (var name of Object.keys(captured || {})) {
+          if (isCredentialHeader(name, privateNames) && !/^(cookie2?$|proxy-|sec-)/i.test(name)) headers[name] = captured[name];
+        }
+        var remembered = csrfMemory.get(csrfKey(draft));
+        var csrf = header(captured, "x-csrf-token") || remembered?.header || remembered?.body;
+        if (csrf) {
+          for (var name of Object.keys(headers)) {
+            if (/^x-csrf-token(-uri-autoencoded)?$/i.test(name)) delete headers[name];
           }
-          function beforeOnLoad(e){
-            if (!e.detail || e.detail.xhr !== xhr) return;
-            captureStatus();
-            // Navigation can discard a draft that only lives in this tab.
-            if (response && (!response.saved || response.navigation)) {
-              xhr.getResponseHeader = function(name){
-                if (/^hx-(redirect|refresh|location)$/i.test(name)) return null;
-                return responseHeader.call(this, name);
-              };
-              if (response.redirected || (!response.saved && xhr.status >= 200 && xhr.status < 300)) e.preventDefault();
-            }
-          }
-          function cleanup(){
-            xhr.getResponseHeader = responseHeader;
-            request.elt.removeEventListener("htmx:responseError", responseError, true);
-            request.elt.removeEventListener("htmx:beforeOnLoad", beforeOnLoad, true);
-            xhr.removeEventListener("readystatechange", captureStatus);
-            xhr.removeEventListener("loadend", loadEnd);
-            signal.removeEventListener("abort", abandon);
-          }
-          function captureStatus(){
-            if (response || xhr.readyState < 2 || !xhr.status) return;
-            response = saveResult(entry, xhr.status, xhr.responseURL, false,
-              function(name){ return xhr.getResponseHeader(name); });
-          }
-          function loadEnd(){
-            cleanup();
-            captureStatus();
-            if (response) response.reported = reported;
-            resolve(response || {status:0, unknown:true});
-          }
-          function abandon(){
-            abandoned = true;
-            cleanup();
-            xhr.abort();
-            resolve({status:0});
-          }
-          xhr.onerror = function(e){
-            captureStatus();
-            if (response?.saved) settleHTMX(true);
-            else if (!settled && onerror && response && rejected(response.status)) {
-              settled = true;
-              onerror.call(this, e);
-            }
-          };
-          // XHR can reset its status to zero if the body fails after the headers.
+          headers["X-CSRF-Token"] = csrf;
+        }
+        if (usesReceipts(draft)) Object.assign(headers, draftHeaders(draft, DRAFT_HEADER));
+        var res;
+        try {
+          res = await fetch(draft.url, {method:"POST", headers:headers, body:body,
+            credentials:requestCredentials(draft), redirect:"manual", signal:signal});
+        } catch (e) { return {status:0, unknown:true}; }
+        response = saveResult(draft, res.status, res.url, res.redirected || res.type === "opaqueredirect",
+          function(name){ return res.headers.get(name); });
+        // Never present an unconfirmed success or a redirect as a saved page.
+        if (response.redirected || !res.status || (!response.saved && res.status >= 200 && res.status < 300)) {
+          if (res.body) Promise.resolve().then(function(){ return res.body.cancel(); }).catch(function(){});
+          return response;
+        }
+        var text;
+        try { text = await res.text(); }
+        catch (e) { return response; } // Acknowledgment headers remain authoritative.
+        if (signal.aborted || cancel.signal.aborted) return response;
+        var reported = false;
+        function responseError(e){ if (e.detail?.xhr === xhr) reported = true; }
+        // The native XHR is never transmitted. Shadow its read-only response
+        // accessors on this instance for HTMX's existing response handler.
+        // Keep HX navigation deferred until the queue has secured later edits.
+        var nav = /^hx-(redirect|refresh|location)$/i;
+        try {
+          Object.defineProperties(xhr, {
+            status:{value:res.status, configurable:true},
+            statusText:{value:res.statusText || "", configurable:true},
+            responseURL:{value:res.url || draft.url, configurable:true},
+            responseText:{value:text, configurable:true},
+            response:{value:text, configurable:true},
+            readyState:{value:4, configurable:true}
+          });
+          xhr.getResponseHeader = function(name){ return nav.test(name) ? null : res.headers.get(name); };
+          xhr.getAllResponseHeaders = function(){ return Array.from(res.headers.entries())
+            .filter(function(pair){ return !nav.test(pair[0]); })
+            .map(function(pair){ return pair.join(": "); }).join("\r\n"); };
           request.elt.addEventListener("htmx:responseError", responseError, true);
-          request.elt.addEventListener("htmx:beforeOnLoad", beforeOnLoad, true);
-          xhr.addEventListener("readystatechange", captureStatus);
-          xhr.addEventListener("loadend", loadEnd);
-          signal.addEventListener("abort", abandon);
-          try {
-            var headers = usesReceipts(draft) ? draftHeaders(draft, DRAFT_HEADER) : {};
-            for (var name of Object.keys(headers)) xhr.setRequestHeader(name, headers[name]);
-            send(body);
-          }
-          catch (err) {
-            cleanup();
-            resolve({status:0});
-          }
-        });
+          xhr.onload?.();
+        } catch (e) { /* A UI handler cannot undo a confirmed server save. */ }
+        finally {
+          request.elt.removeEventListener("htmx:responseError", responseError, true);
+          response.reported = reported;
+        }
+        return response;
       }
       function transmit(draft, matchForm, beforeCheck){
         return watchSave(draft, matchForm, function(signal){ return sendLive(signal, draft); }, beforeCheck, function(){ return response; }, this);

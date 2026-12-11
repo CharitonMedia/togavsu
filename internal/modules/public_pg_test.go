@@ -127,7 +127,7 @@ func TestPGModuleProxyBadGatewayHasOpaqueCORS(t *testing.T) {
 	}
 }
 
-func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
+func TestPGPublicSaveChargesEveryRequest(t *testing.T) {
 	e := newEnv(t)
 	routes := e.h.Routes()
 	const rate = "modules.public_page_rate_per_minute"
@@ -195,30 +195,31 @@ func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, stage := range []struct{ method, header, acknowledgment string }{
-		{http.MethodGet, prepare, "not-saved"},
-		{http.MethodPost, draft, "saved"},
-		{http.MethodGet, check, "saved"},
-	} {
-		request(http.MethodOptions, installed, preflight, strings.ToLower(stage.header), stage.method, http.StatusNoContent)
-		h := request(stage.method, installed, stage.header, "first", token, http.StatusNoContent)
-		if h.Get("X-Togavsu-Autosave") != stage.acknowledgment {
-			t.Fatalf("%s acknowledgment: %v", stage.header, h)
-		}
-		if stage.header == prepare {
-			revision = h.Get(revisionHeader)
-			if revision == "" {
-				t.Fatalf("preparation did not return the reserved revision: %v", h)
-			}
-		}
+	// One slot permits preparation only, not a caller-declared sequence of stages.
+	request(http.MethodOptions, installed, preflight, strings.ToLower(prepare), http.MethodGet, http.StatusNoContent)
+	h := request(http.MethodGet, installed, prepare, "first", token, http.StatusNoContent)
+	revision = h.Get(revisionHeader)
+	if revision == "" {
+		t.Fatal("missing revision")
 	}
-	request(http.MethodGet, installed, prepare, "second", token, http.StatusTooManyRequests)
-	request(http.MethodGet, installed, prepare, "first", token, http.StatusTooManyRequests)
 	request(http.MethodPost, installed, draft, "first", token, http.StatusTooManyRequests)
 	request(http.MethodGet, installed, check, "first", token, http.StatusTooManyRequests)
+	setRate("2")
+	h = request(http.MethodPost, installed, draft, "first", token, http.StatusNoContent)
+	if h.Get("X-Togavsu-Autosave") != "saved" {
+		t.Fatal("save not acknowledged")
+	}
+	request(http.MethodGet, installed, check, "first", token, http.StatusTooManyRequests)
+	setRate("3")
+	h = request(http.MethodGet, installed, check, "first", token, http.StatusNoContent)
+	if h.Get("X-Togavsu-Autosave") != "saved" {
+		t.Fatal("receipt not acknowledged")
+	}
+	request(http.MethodGet, installed, prepare, "second", token, http.StatusTooManyRequests)
+	setRate("1")
 	clientAddr = "192.0.2.10:1234"
 	const ordinaryPath = "/p/matter-clock/api/responses/example/save"
-	h := request(http.MethodGet, ordinaryPath, prepare, "first", token, http.StatusNoContent)
+	h = request(http.MethodGet, ordinaryPath, prepare, "first", token, http.StatusNoContent)
 	revision = h.Get(revisionHeader)
 	request(http.MethodPost, ordinaryPath, draft, "first", token, http.StatusTooManyRequests)
 	for i, tc := range []struct {
@@ -238,7 +239,7 @@ func TestPGPublicSaveUsesOneRateSlot(t *testing.T) {
 		}
 	}
 	clientAddr = "192.0.2.1:1234"
-	setRate("2")
+	setRate("4")
 	request(http.MethodGet, installed, prepare, "second", token, http.StatusNoContent)
 	if got := writes.Load(); got != 1 {
 		t.Fatalf("save callback ran %d times", got)

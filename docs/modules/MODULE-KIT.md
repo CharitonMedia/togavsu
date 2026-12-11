@@ -638,8 +638,9 @@ How the pieces behave:
   that supports them. The renderer writes `data-autosave-response`, which custom
   forms can set directly. Use the same response ID across its screens and route
   aliases. For direct `enqueue` calls, pass the response ID as the sixth
-  argument. Omitting it keeps ordinary autosave, with untagged POSTs and a 2xx
-  treated as success.
+  argument. Omitting it keeps ordinary autosave with untagged POSTs. A 2xx
+  with `X-Togavsu-Autosave: saved` or a bare 204 confirms a save; another
+  unacknowledged 2xx is held for reconciliation.
 - Each storage key has one queue. Saves go out one at a time across tabs,
   oldest first. Each debounced edit captures its form body even while a request
   is pending. A custom `htmx:confirm` handler can resume an edit once with
@@ -651,27 +652,29 @@ How the pieces behave:
   This includes each JSON patch and each masked clear, including
   a checked “I don't know” in a repeating row. A draft containing a masked
   answer stays in memory, including during retries or after rejection. Keep
-  the tab open until the save is confirmed. Mark masked controls in custom
+  the tab open until the save is confirmed. In an opaque sandbox without storage,
+  an online save that succeeds does not emit a storage error; an unsaved
+  memory-only draft still warns the user. Mark masked controls in custom
   forms with `data-autosave-masked="1"`. For direct `enqueue` calls that
   contain masked answers, pass `true` as the seventh argument. Loading the
   queue drops drafts stored in the old format and logs how many it dropped.
-- A queued HTMX request, including a retryable XHR timeout, emits
+- A queued HTMX request, including a retryable fetch timeout, emits
   `togavsu:autosaveQueued` with `event.detail.queued` set to `true`. Its
   `htmx.ajax()` promise resolves. Use the event to show that the draft is waiting
-  to be saved. An explicit HTMX abort of a live XHR or queued fetch emits
+  to be saved. An explicit HTMX abort of a live or queued autosave fetch emits
   `htmx:sendAbort`. The queue retires
   the draft if it was tagged or its POST had yet to start. An untagged POST
   interrupted after it starts is held for recovery.
 - Replay always sets `X-Togavsu-Forms-Offline: 1` and keeps headers set on the
   XHR, including preconditions set in `htmx:beforeRequest`. The queue strips
-  `Authorization`, `Cookie`, `Proxy-Authorization`, and Togavsu credential headers
+  `X-CSRF-Token`, `Authorization`, `Cookie`, `Proxy-Authorization`, and Togavsu credential headers
   such as `X-Togavsu-Public-Step` and `X-Togavsu-Context-Token` from the stored
-  copy. Set `window.TOGAVSU_FORMS_CREDENTIALS(url, formId, form)` to a function
+  copy and blanks the `csrf` field in URL-encoded bodies. Set `window.TOGAVSU_FORMS_CREDENTIALS(url, formId, form)` to a function
   that returns fresh headers for preparations, receipt checks, and replay.
   The function receives the save URL, the form hint, and the matching form
   element or `null`. Return credentials only for destinations and forms the
-  page serves. Returned headers stay in memory. The form's `X-CSRF-Token` is
-  kept for CSRF validation.
+  page serves. Returned headers and originating request CSRF values stay in memory,
+  never in persistent storage.
   Mark additional credential headers with `data-autosave-credential-headers`
   on the form or a parent, using commas or spaces between names. For direct
   `enqueue(url, body, headers, formId, credentialHeaders, responseID)` calls, pass additional
@@ -684,7 +687,7 @@ How the pieces behave:
   `withCredentials` off and `include` when it was on. Drafts queued directly
   with `enqueue` use `include`. The browser supplies headers such as `Cookie`
   and `Origin`, and the destination's CORS policy applies.
-- Every queued request uses fetch with manual redirect handling so its body
+- Every live and queued autosave request uses fetch with manual redirect handling so its body
   and headers stay at the save URL. With draft receipts,
   live saves and replays complete when the save URL returns a 2xx with
   `X-Togavsu-Autosave: saved` or the status check confirms the save. A 2xx
@@ -727,11 +730,8 @@ How the pieces behave:
   for. It checks again before resending an uncertain POST, and resends only
   after a `not-saved` reply. Other identified responses can save during backoff
   after a receipt check. Later edits for the same response wait behind the
-  earlier draft, including across screens and route aliases. On public paths
-  covered by the manifest and ending in `/autosave`, a preparation, save, and
-  receipt check can each use the latest rate slot once for the same URL and
-  draft in the current window. A failed manifest lookup uses a regular
-  per-address slot. A repeated stage requires another slot. Only browser
+  earlier draft, including across screens and route aliases. Each public request consumes a separate rate slot, including
+  preparations, saves, receipt checks and failed manifest lookups. Only browser
   preflights from an opaque origin with a requested method and requested
   headers use no slot.
 - Supply an `AutosaveAuthorize` function to resolve a stable server key for
@@ -754,7 +754,10 @@ How the pieces behave:
   error when the receipt lookup fails.
 - When exactly one form in the current document matches the save URL, response and screen, replay uses
   the first available CSRF token from the form's `hx-headers`, its hidden
-  `csrf` field, `TOGAVSU_PUBLIC_CSRF`, and the saved request. The queue can
+  `csrf` field, `TOGAVSU_PUBLIC_CSRF`, or the fresh credential callback. The
+  originating tab may also use its in-memory request token. A reloaded draft
+  that requires CSRF and cannot obtain a fresh matching credential is held
+  with status 403, preserving its answers without transmitting it. The queue can
   read `hx-headers` through HTMX even when the queue script loads first. Set
   `AutosaveID` to a stable response and screen value. The renderer writes it as
   `data-autosave-id`. Custom forms can use that attribute or identify the response

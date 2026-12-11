@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,49 +34,7 @@ type publicRate struct {
 	hits map[string][]*publicHit
 }
 
-type publicHit struct {
-	at     time.Time
-	draft  publicDraft
-	phases uint8
-}
-
-type publicDraft struct {
-	endpoint string
-	id       string
-}
-
-const (
-	publicPrepare uint8 = 1 << iota
-	publicSave
-	publicCheck
-)
-
-var publicDraftID = regexp.MustCompile(`^[0-9A-Za-z._-]{1,128}$`)
-
-func publicDraftPhase(r *http.Request, path string) (publicDraft, uint8) {
-	if !strings.HasSuffix(path, "/autosave") {
-		return publicDraft{}, 0
-	}
-	method := r.Method
-	for _, phase := range []struct {
-		name  string
-		phase uint8
-		valid bool
-	}{
-		{"X-Togavsu-Autosave-Prepare", publicPrepare, method == http.MethodGet},
-		{"X-Togavsu-Autosave-Check", publicCheck, method == http.MethodGet},
-		{"X-Togavsu-Autosave-Draft", publicSave, method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch},
-	} {
-		if !phase.valid {
-			continue
-		}
-		id := r.Header.Get(phase.name)
-		if publicDraftID.MatchString(id) {
-			return publicDraft{endpoint: r.URL.RequestURI(), id: id}, phase.phase
-		}
-	}
-	return publicDraft{}, 0
-}
+type publicHit struct{ at time.Time }
 
 func (s *Service) publicHits() *publicRate {
 	s.publicOnce.Do(func() {
@@ -86,18 +43,17 @@ func (s *Service) publicHits() *publicRate {
 	return s.public
 }
 
-func (s *Service) admitPublic(ctx context.Context, key string, draft publicDraft, phase uint8) (time.Duration, *publicHit, error) {
+func (s *Service) admitPublic(ctx context.Context, key string) (time.Duration, error) {
 	// The settings registry supplies the current limit. Keep the existing hits
 	// when an admin changes it so the new limit applies to the same window.
 	limit, err := s.intSetting(ctx, publicPageRateKey)
 	if err != nil {
-		return 0, nil, err
+		return 0, err
 	}
-	wait, hit := s.publicHits().allow(key, draft, phase, limit, s.now())
-	return wait, hit, nil
+	return s.publicHits().allow(key, limit, s.now()), nil
 }
 
-func (r *publicRate) allow(key string, draft publicDraft, phase uint8, limit int, now time.Time) (time.Duration, *publicHit) {
+func (r *publicRate) allow(key string, limit int, now time.Time) time.Duration {
 	const window = time.Minute
 	if limit <= 0 {
 		limit = domain.PublicPageRatePerMin
@@ -108,32 +64,13 @@ func (r *publicRate) allow(key string, draft publicDraft, phase uint8, limit int
 		return now.Sub(hit.at) >= window
 	})
 	r.hits[key] = hits
-	if draft.id != "" {
-		// Each stage can use the latest admission for this draft once. An
-		// additional request for the same stage needs another slot.
-		for _, hit := range slices.Backward(hits) {
-			if hit.draft == draft {
-				if hit.phases&phase == 0 {
-					hit.phases |= phase
-					return 0, nil
-				}
-				break
-			}
-		}
-	}
+	// Every upstream request consumes a slot, regardless of caller-supplied headers.
 	if len(hits) >= limit {
-		return max(time.Second, window-now.Sub(hits[0].at)), nil
+		return max(time.Second, window-now.Sub(hits[0].at))
 	}
-	hit := &publicHit{at: now, draft: draft, phases: phase}
-	r.hits[key] = append(hits, hit)
+	r.hits[key] = append(hits, &publicHit{at: now})
 	r.evict(now, window)
-	return 0, hit
-}
-
-func (r *publicRate) shareDraft(hit *publicHit, draft publicDraft, phase uint8) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	hit.draft, hit.phases = draft, phase
+	return 0
 }
 
 // evict drops keys whose hits all fall outside the rate window (caller holds mu).
@@ -251,25 +188,10 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// Unknown IDs share one bucket across all addresses, including draft requests.
 	var key string
-	var draft publicDraft
-	var phase uint8
-	var in *Installed
-	validDraftRoute := func(in *Installed) bool {
-		return in != nil && in.Enabled && in.Approved["public_pages:serve"] && in.Manifest.PublicPagePath(rel)
-	}
 	if installed {
 		key = clientIP(r) + "/" + moduleID
-		draft, phase = publicDraftPhase(r, rel)
-		if phase != 0 {
-			in = h.Svc.cachedInstalled(moduleID)
-		}
 	}
-	var admittedDraft publicDraft
-	var admittedPhase uint8
-	if validDraftRoute(in) {
-		admittedDraft, admittedPhase = draft, phase
-	}
-	wait, hit, err := h.Svc.admitPublic(r.Context(), key, admittedDraft, admittedPhase)
+	wait, err := h.Svc.admitPublic(r.Context(), key)
 	if err != nil {
 		fail(err)
 		return
@@ -286,17 +208,10 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		fail(domain.NotFound("module"))
 		return
 	}
-	if in == nil {
-		in, err = h.Svc.Installed(r.Context(), moduleID)
-		if err != nil {
-			fail(proxyModuleLookupError(err))
-			return
-		}
-		// A cache miss uses a regular slot. Only a manifest that permits the
-		// route can let the remaining stages share that slot.
-		if phase != 0 && validDraftRoute(in) {
-			h.Svc.publicHits().shareDraft(hit, draft, phase)
-		}
+	in, err := h.Svc.Installed(r.Context(), moduleID)
+	if err != nil {
+		fail(proxyModuleLookupError(err))
+		return
 	}
 	if !in.Enabled || h.Svc.d.Runtime == nil {
 		fail(domain.NotFound("module"))

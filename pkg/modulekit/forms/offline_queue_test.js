@@ -10,6 +10,13 @@ const js = source.split("const OfflineQueueJS = `")[1].split("`\n\n// RepeatingJ
 
 const saved = { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "saved" }) };
 const notSaved = { status: 204, headers: new Headers({ "X-Togavsu-Autosave": "not-saved" }) };
+// Only the persisted/held copy has an empty credential field. On the wire,
+// matching forms, a fresh credential provider, or this tab's memory restore it.
+function storedBody(body) { return body.replace(/(^|&)csrf=[^&]*/g, "$1csrf="); }
+function supplyFreshCSRF(tab, token = "csrf", path = "/save") {
+  tab.credentials((url) => new URL(url).pathname === path ? {"X-CSRF-Token": token} : {});
+}
+
 const prepared = { status: 204, headers: new Headers({
   "X-Togavsu-Autosave": "not-saved", "X-Togavsu-Autosave-Revision": "1",
 }) };
@@ -168,6 +175,7 @@ function browser(opaque, storage = sharedStorage()) {
   };
   const calls = [];
   const liveCalls = [];
+  const liveTransmissions = [];
   let fetchImpl = async (_url, { method }) => method === "GET" ? notSaved : saved;
   let prepareImpl = async () => prepared;
   const navigator = { onLine: true, locks: storage.locks };
@@ -176,6 +184,15 @@ function browser(opaque, storage = sharedStorage()) {
     btoa,
     async fetch(url, options) {
       if (options.headers["X-Togavsu-Autosave-Prepare"]) return prepareImpl(url, options);
+      if (options.method === "POST" && !new Headers(options.headers).has("X-Togavsu-Forms-Offline")) {
+        assert.equal(options.redirect, "manual", "live autosave must not follow redirects");
+        const pending = liveTransmissions.find((item) => item.body === options.body);
+        assert.ok(pending, "live fetch has an originating HTMX request");
+        liveCalls.push(options.body);
+        const result = await pending.transmit(options.body, options.headers, options.signal);
+        const response = typeof result === "number" ? { status: result } : result;
+        return { headers:new Headers(), text:async () => { if (response.interrupted) throw new Error("lost body"); return ""; }, ...response };
+      }
       calls.push(options.body);
       const response = await fetchImpl(url, options);
       return response.headers ? response : { headers: new Headers(), ...response };
@@ -270,7 +287,11 @@ function browser(opaque, storage = sharedStorage()) {
       for (const [name, parameter] of Object.entries(requestConfig.parameters)) {
         for (const value of [].concat(parameter)) body.append(name, value);
       }
-      return xhr.send(body.toString());
+      const pending = { body:body.toString(), transmit };
+      liveTransmissions.push(pending);
+      return Promise.resolve(xhr.send(pending.body)).finally(() => {
+        liveTransmissions.splice(liveTransmissions.indexOf(pending), 1);
+      });
     },
     async failedAutosave(attrs, parameters, controls) {
       navigator.onLine = false;
@@ -317,7 +338,7 @@ async function checks(opaque) {
   await n.failedAutosave(formWithoutID, { response_id: "a", name: "Alex" });
   await n.failedAutosave(formWithoutID, { response_id: "b", name: "Avery" });
   const differentHiddenIDs = ["response_id=a&name=Alex&csrf=csrf", "response_id=b&name=Avery&csrf=csrf"];
-  if (!opaque) assert.deepEqual(n.queue().map((item) => item.body), differentHiddenIDs);
+  if (!opaque) assert.deepEqual(n.queue().map((item) => item.body), differentHiddenIDs.map(storedBody));
   await n.api.flush();
   assert.deepEqual(n.calls, differentHiddenIDs);
 
@@ -331,7 +352,8 @@ async function checks(opaque) {
   await otherTab.failedAutosave({ "hx-post": "/save", "data-autosave-id": "response-b:screen-1" }, { name: "Bailey" });
   await h.failedAutosave(form, { name: "Alex" });
   const differentResponses = ["name=Avery&csrf=csrf", "name=Bailey&csrf=csrf", "name=Alex&csrf=csrf"];
-  if (!opaque) assert.deepEqual(h.queue().map((item) => item.body), differentResponses);
+  if (!opaque) assert.deepEqual(h.queue().map((item) => item.body), differentResponses.map(storedBody));
+  supplyFreshCSRF(h);
   await h.api.flush();
   assert.deepEqual(h.calls, differentResponses);
 
@@ -584,7 +606,7 @@ async function retriesUncoveredFields() {
   covered.fetch(async (url, { body }) => body.includes("masked=edited") ? saved : { status: 422 });
   await covered.api.flush();
   assert.deepEqual(covered.queue(), []);
-  assert.deepEqual(Array.from(await covered.api.heldDrafts(), ({ body }) => body), ["name=Old&csrf=csrf"]);
+  assert.deepEqual(Array.from(await covered.api.heldDrafts(), ({ body }) => body), ["name=Old&csrf="]);
 
   const repeating = browser(false);
   const childFields = ["children", "children[0].name", "children[0].masked"];
@@ -642,6 +664,7 @@ async function failedLockBackend() {
       otherTab.failedAutosave(form, { masked: "edited" }),
     ]);
     const reloaded = browser(false, storage);
+    supplyFreshCSRF(reloaded);
     await reloaded.api.flush();
     assert.deepEqual(reloaded.calls.sort(), ["masked=edited&csrf=csrf", "name=Alex&csrf=csrf"]);
     assert.deepEqual(reloaded.queue(), []);
@@ -680,11 +703,12 @@ async function liveJoinsFailedReplay() {
   await live.sendRequest(live.configureRequest(sameEndpoint, { name: "New", email: "new@example.com" }));
   assert.deepEqual(live.liveCalls, []);
   assert.deepEqual(live.queue().map(({ body }) => body), [
-    "name=Old&csrf=form-csrf", "name=New&email=new%40example.com&csrf=csrf",
+    "name=Old&csrf=", "name=New&email=new%40example.com&csrf=",
   ]);
   await live.api.flush();
+  supplyFreshCSRF(earlier);
   await earlier.advance(1000);
-  assert.deepEqual(earlier.calls, [undefined, "name=Old&csrf=form-csrf", "name=New&email=new%40example.com&csrf=csrf"]);
+  assert.deepEqual(earlier.calls, [undefined, "name=Old&csrf=csrf", "name=New&email=new%40example.com&csrf=csrf"]);
   assert.deepEqual(earlier.queue(), []);
 }
 
@@ -735,8 +759,8 @@ async function staleCSRFAndHeldDrafts(opaque) {
   const reopened = opaque ? b : browser(false, b.storage);
   const held = await reopened.api.heldDrafts();
   assert.equal(held.length, 1);
-  assert.equal(held[0].body, "name=Old&removed=bad+value&csrf=expired");
-  assert.equal(held[0].headers["X-CSRF-Token"], "expired");
+  assert.equal(held[0].body, "name=Old&removed=bad+value&csrf=");
+  assert.equal(new Headers(held[0].headers).has("X-CSRF-Token"), false);
   assert.equal(held[0].heldStatus, 403);
   await reopened.api.flush();
   assert.equal(b.calls.length, 2, "held drafts do not retry");
@@ -1155,11 +1179,12 @@ async function closedWaitingOwnerLeavesSanitizedDraftInOrder() {
   await started.promise;
   await closed.sendRequest(closed.configureRequest(form, { name: "Waiting" }, {},
     { "X-Togavsu-Public-Step": "test-step" }));
-  assert.deepEqual(next.queue().map(({ body }) => body), ["name=Old", stored]);
+  assert.deepEqual(next.queue().map(({ body }) => body), ["name=Old", storedBody(stored)]);
   // Stop the closed tab's queue work and release the browser's owner handle.
   closed.navigator.onLine = false;
   storage.closeOwners();
   await next.api.enqueue("/save", "name=New");
+  supplyFreshCSRF(next);
   finish.resolve();
   await replay;
   await next.api.flush();
@@ -1192,7 +1217,7 @@ async function liveRejectionIsHeldWithoutRetry() {
   assert.deepEqual(b.liveCalls, ["name=Invalid&csrf=csrf", "name=Valid&csrf=csrf"]);
   assert.deepEqual(b.calls, []);
   const held = await browser(false, b.storage).api.heldDrafts();
-  assert.deepEqual(Array.from(held, ({ body, heldStatus }) => [body, heldStatus]), [["name=Invalid&csrf=csrf", 422]]);
+  assert.deepEqual(Array.from(held, ({ body, heldStatus }) => [body, heldStatus]), [["name=Invalid&csrf=", 422]]);
 }
 
 async function invalidReplayDoesNotBlockNextDraft() {
@@ -1263,7 +1288,7 @@ async function liveBodyIsStoredUntilConfirmed() {
     });
     await started.promise;
     assert.deepEqual(b.queue().map(({ body, prepared }) => [body, prepared]), [
-      ["masked=edited-online&csrf=csrf", 2],
+      ["masked=edited-online&csrf=", 2],
     ]);
     assert.equal(JSON.stringify(b.records()).includes("context-in-memory"), false);
     if (status === 503) {
@@ -1279,9 +1304,11 @@ async function liveBodyIsStoredUntilConfirmed() {
   await other.api.flush();
   assert.deepEqual(other.calls, [], "the waiting tab honors the failed live save's retry delay");
   assert.deepEqual(b.queue().map(({ body }) => body), [
-    "masked=edited-online&csrf=csrf", "name=Later+edit&csrf=csrf",
+    "masked=edited-online&csrf=", "name=Later+edit&csrf=",
   ], "a failed live save keeps its place ahead of later edits");
   other.fetch(async () => saved);
+  supplyFreshCSRF(other);
+  supplyFreshCSRF(b);
   await b.advance(1000);
   await other.api.flush();
   assert.deepEqual(b.calls, ["masked=edited-online&csrf=csrf"]);
@@ -1308,7 +1335,7 @@ async function liveSendPersistsDraftWhenStorageRecoversDuringPreparation() {
     pending = b.queue().map(({ body, prepared }) => [body, prepared]);
     return saved;
   });
-  assert.deepEqual(pending, [[body, 2]]);
+  assert.deepEqual(pending, [[storedBody(body), 2]]);
   assert.deepEqual(b.queue(), []);
 }
 
@@ -1477,11 +1504,12 @@ async function unreadableDraftsStillGetSharedPositions() {
   storage.read = () => { throw new Error("storage values unreadable"); };
   first.navigator.onLine = false;
   await first.sendRequest(first.configureRequest(form, { name: "Older" }));
-  assert.deepEqual(second.queue().map(({ body }) => body), [baseline, older]);
+  assert.deepEqual(second.queue().map(({ body }) => body), [baseline, storedBody(older)]);
   assert.deepEqual(first.events.map(({ type }) => type), ["togavsu:autosaveQueued"],
     "the edit has a shared position during the read failure");
   delete storage.read;
   storage.now = () => 1000;
+  supplyFreshCSRF(second);
   await second.sendRequest(second.configureRequest(form, { name: "Newer" }));
   await second.api.flush();
   assert.deepEqual(second.calls, [baseline, older, newer], "another tab replays the reserved edit first");
@@ -1721,7 +1749,7 @@ async function checksUseFreshCredentialsAndHoldPermanentRejections(live, status)
   await first;
   assert.equal(new Headers(checks[0].headers).get("X-Togavsu-Context-Token"), "refreshed-token");
   assert.equal(JSON.stringify(b.records()).includes("-token"), false, "credentials stay out of the held draft");
-  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[body, status]]);
+  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[storedBody(body), status]]);
   assert.deepEqual(b.events.map(({ detail }) => detail.xhr.status), [status]);
   await b.api.enqueue("/save", "name=Second", {}, "response:screen");
   await b.api.flush();
@@ -1888,7 +1916,7 @@ async function ordinaryInterruptedPostSurvivesReload(live) {
     await reloaded.api.flush();
     assert.deepEqual(reloaded.calls.filter((body) => body !== undefined), ["name=Independent"]);
     assert.deepEqual(Array.from(await reloaded.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]),
-      [[live ? "name=Old&csrf=csrf" : "name=Old", 504]]);
+      [[live ? "name=Old&csrf=" : "name=Old", 504]]);
     assert.deepEqual(reloaded.queue().map(({ body }) => body), ["name=New"]);
   } finally { finish.resolve(saved); }
   await posting;
@@ -1956,6 +1984,27 @@ async function ordinaryGatewayErrorHoldsLaterEdits(status) {
   assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[old, status]]);
 }
 
+// Ordinary autosave must not mistake an HTTP 200 validation page for a save.
+async function ordinaryUnacknowledgedSuccessIsHeld() {
+  const b = browser(false);
+  const body = "response_id=a&name=Unsaved";
+  await b.api.enqueue("/save", body, {}, "", [], "");
+  b.fetch(async () => ({status:200}));
+  await b.api.flush();
+  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({body,heldStatus}) => [body,heldStatus]), [[body,504]]);
+  await b.advance(60000);
+  assert.deepEqual(b.calls,[body]);
+}
+
+async function opaqueOnlineSaveDoesNotReportStorageFailure() {
+  const b = browser(true);
+  const form = {"hx-post":"/save","data-autosave":"1"};
+  await b.sendRequest(b.configureRequest(form,{name:"Online"}));
+  assert.deepEqual(b.liveCalls,["name=Online&csrf=csrf"]);
+  assert.equal(b.events.some(({type,detail}) => type === "htmx:responseError" && detail.xhr.status === 507),false);
+  assert.equal((await b.api.heldDrafts()).length,0);
+}
+
 async function ordinaryOfflineAutosaveUsesOnlyPost() {
   const b = browser(false);
   b.prepare(() => assert.fail("a POST-only route cannot prepare a draft"));
@@ -2013,7 +2062,7 @@ async function queuedHTMXStopsAtRedirect(status) {
   await b.api.flush();
   assert.deepEqual(b.liveCalls, []);
   assert.deepEqual(received, [["https://forms.example.test/save", "name=Queued&csrf=csrf", "in-memory"]]);
-  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body }) => body), ["name=Queued&csrf=csrf"]);
+  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body }) => body), ["name=Queued&csrf="]);
   assert.doesNotMatch(JSON.stringify(b.records()), /in-memory/);
 }
 
@@ -2063,7 +2112,7 @@ async function ordinaryHungSaveHoldsLaterEdits(live) {
   assert.equal(signal?.aborted, live ? undefined : true);
   await b.api.flush();
   assert.deepEqual(b.queue().map((draft) => draft.body), ["name=Second"]);
-  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[body, 504]]);
+  assert.deepEqual(Array.from(await b.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[storedBody(body), 504]]);
   assert.deepEqual(b.events.map(({ detail }) => detail.xhr?.status).filter(Boolean), [504]);
   assert.match(b.bodyNotice().textContent, /save could not be confirmed/i);
   assert.equal(stored.get("/save"), "Before");
@@ -2175,7 +2224,7 @@ async function checksBareSave(live, outcome, redirected = false) {
     return;
   }
 
-  assert.deepEqual(b.queue().map(({ body }) => body), [body]);
+  assert.deepEqual(b.queue().map(({ body }) => body), [storedBody(body)]);
   const firstCheckEnd = b.now();
   const delay = outcome === "retry after" ? 3000 : 1000;
   assert.equal(b.queue()[0].retryAt, firstCheckEnd + delay);
@@ -2183,7 +2232,7 @@ async function checksBareSave(live, outcome, redirected = false) {
   await b.api.enqueue("/save?view=other", "name=Other", {}, "response-b");
   await b.api.flush();
   assert.deepEqual(requests.map(({ body }) => body), [body, "name=Other"]);
-  assert.deepEqual(b.queue().map(({ body }) => body), [body, "name=New"]);
+  assert.deepEqual(b.queue().map(({ body }) => body), [storedBody(body), "name=New"]);
   await b.advance(delay - 1);
   assert.equal(checks.length, 1);
   if (outcome === "hung") updatedModule = true;
@@ -2262,7 +2311,7 @@ async function retriesWithoutNewEdits(live, retryAfter = null) {
   }
   const initial = live ? [] : [body];
   assert.deepEqual(b.calls, initial);
-  assert.deepEqual(b.queue().map((item) => item.body), [body]);
+  assert.deepEqual(b.queue().map((item) => item.body), [storedBody(body)]);
   // Another tab and an online event both honor the head's scheduled retry.
   const other = browser(false, b.storage);
   await other.api.flush();
@@ -2512,7 +2561,7 @@ async function unsuccessfulAcknowledgmentKeepsDraft(live, response) {
     await b.api.enqueue("/save", old);
     await b.api.flush();
   }
-  assert.deepEqual(b.queue().map(({ body }) => body), [old]);
+  assert.deepEqual(b.queue().map(({ body }) => body), [storedBody(old)]);
   assert.equal((await b.api.heldDrafts()).length, 0);
   await b.api.enqueue("/save", "name=New");
   b.fetch(async (url, options) => options.method === "GET" ? notSaved : saved);
@@ -2531,6 +2580,7 @@ async function replayKeepsCredentialPolicy() {
       {}, {}, { withCredentials }));
   }
   const next = browser(false, storage);
+  next.credentials((url) => url === form["hx-post"] ? {"X-CSRF-Token":"fresh-csrf"} : {});
   const credentials = [];
   next.fetch(async (url, options) => {
     assert.equal(url, form["hx-post"]);
@@ -2618,7 +2668,7 @@ async function maskedDraftStaysInMemory() {
   tab.fetch(async () => ({ status: 422 }));
   await tab.advance(1000);
   assert.deepEqual(tab.calls, [send]);
-  assert.deepEqual(Array.from(await tab.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[send, 422]]);
+  assert.deepEqual(Array.from(await tab.api.heldDrafts(), ({ body, heldStatus }) => [body, heldStatus]), [[storedBody(send), 422]]);
   assert.equal((await other.api.heldDrafts()).length, 0);
   assert.ok(writes.length > 0, "the queue reserved a shared position");
   assert.ok(writes.every((value) => !value.includes(answer)), "no storage write contains the masked answer");
@@ -2845,6 +2895,8 @@ async function main() {
   ]);
   const failures = review.filter((result) => result.status === "rejected");
   if (failures.length) throw new AggregateError(failures.map((result) => result.reason));
+  await ordinaryUnacknowledgedSuccessIsHeld();
+  await opaqueOnlineSaveDoesNotReportStorageFailure();
   await checks(false);
   await checks(true);
   await overlappingTabs(sharedStorage());
