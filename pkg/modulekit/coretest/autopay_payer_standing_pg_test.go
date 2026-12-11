@@ -168,3 +168,83 @@ func TestAutopayLawPayPayerOffMatterCollectedIsSetAside(t *testing.T) {
 		t.Fatalf("invoice %s was scheduled on the autopay of a payer no longer a client: %+v", second, sched)
 	}
 }
+
+// payerFailureMails checks the failure of invoice's scheduled charge, run after the payer
+// was moved to witness: the payer got no email naming the invoice, its amount, its date or
+// a portal link after the first payerSkip, and the responsible attorney got the failure
+// email after the first staffSkip, saying the payer got none.
+func payerFailureMails(t *testing.T, c *coretest.Core, invoice, scheduledFor string, payerSkip, staffSkip int) {
+	t.Helper()
+	c.DeliverMail()
+	inv := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoices/"+invoice, nil)
+	number, _ := inv.JSON["number"].(string)
+	if number == "" {
+		t.Fatalf("invoice number: %s", inv.Body)
+	}
+	unfold := strings.NewReplacer("=\r\n", "", "=\n", "", "\r\n", " ", "\n", " ")
+	for _, m := range c.Mail.To(c.Client.Email)[payerSkip:] {
+		body := unfold.Replace(m.Data)
+		for _, leak := range []string{number, scheduledFor, "autopay", "Autopay", "portal", "$"} {
+			if strings.Contains(body, leak) {
+				t.Fatalf("a payer no longer a client got an email with %q: %s", leak, body)
+			}
+		}
+	}
+	for _, m := range c.Mail.To(c.Attorney.Email)[staffSkip:] {
+		body := unfold.Replace(m.Data)
+		if strings.Contains(body, "Autopay for invoice "+number+" didn") {
+			if !strings.Contains(body, "no longer a client on this matter, so Togavsu sent them no email") {
+				t.Fatalf("staff failure email doesn't say the payer got none: %s", body)
+			}
+			return
+		}
+	}
+	t.Fatal("no staff failure email")
+}
+
+// TestAutopayLawPayPayerOffMatterFailureEmailsStaffOnly: a LawPay charge scheduled while the
+// payer was a client fails after they were moved to witness on the unwalled matter. They
+// lost portal access, so they get no email with the invoice's number, amount, date or
+// portal link; the responsible attorney is told.
+func TestAutopayLawPayPayerOffMatterFailureEmailsStaffOnly(t *testing.T) {
+	c := coretest.New(t)
+	lawPayAutopay(t, c)
+	invoice, _ := sendModuleInvoice(t, c, 10)
+	sched := c.LawPay.Scheduled()
+	if len(sched) != 1 || sched[0].Status != "ACTIVE" {
+		t.Fatalf("invoice scheduled: %+v", sched)
+	}
+	takeClientOffMatter(t, c)
+	c.DeliverMail()
+	payer, staff := len(c.Mail.To(c.Client.Email)), len(c.Mail.To(c.Attorney.Email))
+	if !c.LawPay.RunScheduled(sched[0].ID, false) {
+		t.Fatal("charge not run")
+	}
+	c.PollAutopay()
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id = $1 AND status = 'failed'`, invoice) != 1 {
+		t.Fatal("charge not recorded as failed")
+	}
+	payerFailureMails(t, c, invoice, sched[0].Start, payer, staff)
+}
+
+// TestAutopayModulePayerOffMatterFailureEmailsStaffOnly: the same with a payment module's
+// scheduled charge failing after the payer was moved to witness.
+func TestAutopayModulePayerOffMatterFailureEmailsStaffOnly(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	moduleAutopay(t, c, pp, "synthetic-payer-off-fail")
+	invoice, _ := sendModuleInvoice(t, c, 10)
+	held := pp.ScheduledInvoices()
+	if len(held) != 1 || held[0].InvoiceID != invoice {
+		t.Fatalf("scheduled: %+v", held)
+	}
+	takeClientOffMatter(t, c)
+	c.DeliverMail()
+	payer, staff := len(c.Mail.To(c.Client.Email)), len(c.Mail.To(c.Attorney.Email))
+	if r, _ := pp.RunScheduledInvoice(held[0].ID, false, "Synthetic card declined"); r.Code != http.StatusNoContent {
+		t.Fatalf("failed event: %d %s", r.Code, r.Body)
+	}
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id = $1 AND status = 'failed'`, invoice) != 1 {
+		t.Fatal("charge not recorded as failed")
+	}
+	payerFailureMails(t, c, invoice, held[0].ScheduledFor, payer, staff)
+}
