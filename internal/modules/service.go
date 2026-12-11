@@ -87,13 +87,14 @@ type Deps struct {
 
 // Service is the module runtime (PRD 9).
 type Service struct {
-	d       Deps
-	schemas *Schemas
-	mu      sync.Mutex // serializes lifecycle changes
-	cacheMu sync.RWMutex
-	cache   map[string]*Installed
-	aiOnce  sync.Once
-	aiErr   error
+	d            Deps
+	schemas      *Schemas
+	mu           sync.Mutex // serializes lifecycle changes
+	cacheMu      sync.RWMutex
+	cache        map[string]*Installed
+	installedIDs map[string]bool // loaded on the first public request, then kept by lifecycle changes
+	aiOnce       sync.Once
+	aiErr        error
 	// AIBaseURLs overrides provider endpoints, as doctender.Router.BaseURLs does.
 	AIBaseURLs map[string]string
 
@@ -1044,7 +1045,7 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 // bringUp publishes the module's guide and widgets and starts its container. These are
 // live registrations: no core restart (PRD 9.3).
 func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m Manifest) error {
-	s.forget(r.ID)
+	s.setInstalledID(r.ID, true)
 	var errs []string
 	if err := s.SyncPublicPages(ctx, r.ID, m.PublicPages); err != nil {
 		errs = append(errs, "public_pages: "+err.Error())
@@ -1112,7 +1113,7 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 
 // bringDown removes the module from the screens and stops its container.
 func (s *Service) bringDown(ctx context.Context, module string, remove bool) []string {
-	s.forget(module)
+	s.setInstalledID(module, !remove)
 	var errs []string
 	if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM core.module_public_pages WHERE module_id = $1`, module); err != nil {
 		errs = append(errs, "public_pages: "+err.Error())
@@ -1766,20 +1767,68 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 
 // --- installed cache ---
 
+func (s *Service) hasInstalledID(ctx context.Context, id string) (bool, error) {
+	s.cacheMu.RLock()
+	ids := s.installedIDs
+	installed := ids[id]
+	s.cacheMu.RUnlock()
+	if ids != nil {
+		return installed, nil
+	}
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	if s.installedIDs == nil {
+		rows, err := s.q(ctx).QueryContext(ctx, `SELECT id FROM core.modules WHERE status IN ('installed', 'disabled')`)
+		if err != nil {
+			return false, err
+		}
+		defer rows.Close()
+		ids := make(map[string]bool)
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return false, err
+			}
+			ids[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			return false, err
+		}
+		s.installedIDs = ids
+	}
+	return s.installedIDs[id], nil
+}
+
+func (s *Service) setInstalledID(id string, installed bool) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	delete(s.cache, id)
+	if installed && s.installedIDs != nil {
+		s.installedIDs[id] = true
+	} else if !installed {
+		delete(s.installedIDs, id)
+	}
+}
+
 func (s *Service) forget(id string) {
 	s.cacheMu.Lock()
 	delete(s.cache, id)
 	s.cacheMu.Unlock()
 }
 
+var errInstalledManifest = errors.New("load installed module manifest")
+
+func (s *Service) cachedInstalled(id string) *Installed {
+	s.cacheMu.RLock()
+	defer s.cacheMu.RUnlock()
+	return s.cache[id]
+}
+
 // Installed returns an installed module's manifest and approvals. It reads through a
 // small cache that lifecycle changes clear, so screens and the API follow installs,
 // updates and removals without a restart.
 func (s *Service) Installed(ctx context.Context, id string) (*Installed, error) {
-	s.cacheMu.RLock()
-	in, ok := s.cache[id]
-	s.cacheMu.RUnlock()
-	if ok {
+	if in := s.cachedInstalled(id); in != nil {
 		return in, nil
 	}
 	r, err := s.row(ctx, id)
@@ -1791,13 +1840,13 @@ func (s *Service) Installed(ctx context.Context, id string) (*Installed, error) 
 	}
 	pkg, err := s.loadPackage(ctx, r.PackageID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errInstalledManifest, err)
 	}
 	scopes, err := s.approvedScopes(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	in = &Installed{ID: r.ID, Version: r.Version, Status: r.Status, Enabled: r.Enabled, Manifest: pkg.Manifest, Approved: map[string]bool{}, TokenID: r.TokenID}
+	in := &Installed{ID: r.ID, Version: r.Version, Status: r.Status, Enabled: r.Enabled, Manifest: pkg.Manifest, Approved: map[string]bool{}, TokenID: r.TokenID}
 	for _, sc := range scopes {
 		in.Approved[sc] = true
 	}

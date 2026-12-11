@@ -56,8 +56,15 @@ func TestMatterLookupOnCore(t *testing.T) {
 
 	reader := newClient(t, f.srv.URL)
 	reader.bearer = str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "matters", "scopes": []string{"matters:read"}}).json, "secret")
-	if r = reader.must(http.StatusOK, "GET", "/api/v1/matters/lookup?q=oldfield&pickable=true", nil); !strings.Contains(r.body, old) || strings.Contains(r.body, walled) {
-		t.Fatalf("token lookup: %s", r.body)
+	// This token was created by the administrator and carries matters:read.
+	// Admin access passes matter walls; use exact IDs to avoid the cap hiding either hit.
+	for _, id := range []string{old, walled} {
+		if r = reader.must(http.StatusOK, "GET", "/api/v1/matters/lookup?q="+url.QueryEscape(id)+"&pickable=true", nil); !strings.Contains(r.body, id) {
+			t.Fatalf("admin token lookup: %s", r.body)
+		}
+	}
+	if r = f.admin.must(http.StatusOK, "GET", "/api/v1/matters/lookup?q=sealed", nil); !strings.Contains(r.body, walled) {
+		t.Fatalf("admin session lookup: %s", r.body)
 	}
 	other := newClient(t, f.srv.URL)
 	other.bearer = str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "contacts", "scopes": []string{"contacts:read"}}).json, "secret")

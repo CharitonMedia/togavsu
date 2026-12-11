@@ -547,11 +547,11 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 	return flags, events, nil
 }
 
-// The below-zero email cannot be turned off, but a recipient outside the matter's wall
-// gets this notice with no matter number, name, amount, balance or flag link.
+// The below-zero email cannot be turned off, but a recipient the matter's wall keeps out
+// (never an admin: domain.PassesWalls) gets this notice with no matter number, name, amount, balance or flag link.
 const (
 	walledFlagSubject = "Trust below zero on a walled matter"
-	walledFlagBody    = "A trust entry took a balance below zero on a matter you're walled off from. The entry was not blocked.\n\nAn attorney or admin inside the matter's wall has to clear the flag with a note.\n"
+	walledFlagBody    = "A trust entry took a balance below zero on a matter you're walled off from. The entry was not blocked.\n\nAn admin, or an attorney on the matter's wall, has to clear the flag with a note.\n"
 )
 
 func absCents(c domain.Cents) domain.Cents {

@@ -54,14 +54,18 @@ func TestWalledContactHiddenFromConflictCheck(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		foundRecord := false
+		foundRecord, foundHidden := false, false
 		for _, hit := range run.Hits {
 			if hit.MatchedID == hidden.ID {
-				t.Fatalf("%v received the walled contact %s", caller.Roles, hit.Name)
+				foundHidden = true
 			}
 			if hit.MatchedRecordType == "conflict_record" {
 				foundRecord = true
 			}
+		}
+		// No wall keeps out a signed-in admin; staff off the wall never see the contact.
+		if wantHidden := caller.HasRole(domain.RoleAdmin); foundHidden != wantHidden {
+			t.Fatalf("%v walled contact in hits: %v, want %v", caller.Roles, foundHidden, wantHidden)
 		}
 		if !foundRecord {
 			t.Fatal("expected the firm conflict record to score")
@@ -371,7 +375,7 @@ func TestActivityFeedHidesWalledContact(t *testing.T) {
 	if err := svc.SetWall(ctx, admin, matter.ID, []domain.ID{attorney.UserID}); err != nil {
 		t.Fatal(err)
 	}
-	for _, caller := range []domain.Principal{staff, admin} {
+	for _, caller := range []domain.Principal{staff} {
 		feed, err := svc.ActivityFeed(ctx, caller, "")
 		if err != nil {
 			t.Fatal(err)
@@ -387,9 +391,12 @@ func TestActivityFeedHidesWalledContact(t *testing.T) {
 			t.Fatal(page)
 		}
 	}
-	attorneyFeed, err := svc.ActivityFeed(ctx, attorney, "")
-	if err != nil || !feedHas(attorneyFeed, "Hidden Party") || !feedHas(attorneyFeed, "+15555550199") {
-		t.Fatal(err, attorneyFeed)
+	// The attorney on the wall, and the admin off it, see the walled contact.
+	for _, caller := range []domain.Principal{attorney, admin} {
+		feed, err := svc.ActivityFeed(ctx, caller, "")
+		if err != nil || !feedHas(feed, "Hidden Party") || !feedHas(feed, "+15555550199") {
+			t.Fatal(caller.Roles, err, feed)
+		}
 	}
 }
 
@@ -518,9 +525,6 @@ func TestHiddenContactCannotBeAddedToAVisibleMatter(t *testing.T) {
 	if _, err := svc.AddParty(ctx, staff, open.ID, PartyInput{ContactID: hidden.ID, Role: "witness"}); !isCode(err, domain.CodeNotFound) {
 		t.Fatal(err)
 	}
-	if _, err := svc.AddParty(ctx, admin, open.ID, PartyInput{ContactID: hidden.ID, Role: "witness"}); !isCode(err, domain.CodeNotFound) {
-		t.Fatal(err)
-	}
 	if _, err := svc.CreateNote(ctx, staff, NoteInput{MatterID: open.ID, ContactID: hidden.ID, Title: "Leak", Body: "no"}); !isCode(err, domain.CodeNotFound) {
 		t.Fatal(err)
 	}
@@ -531,6 +535,10 @@ func TestHiddenContactCannotBeAddedToAVisibleMatter(t *testing.T) {
 		if party.ContactID == hidden.ID {
 			t.Fatal("hidden contact was linked")
 		}
+	}
+	// No wall keeps out a signed-in admin, so the admin may link the contact.
+	if _, err := svc.AddParty(ctx, admin, open.ID, PartyInput{ContactID: hidden.ID, Role: "witness"}); err != nil {
+		t.Fatalf("admin off the wall could not link the contact: %v", err)
 	}
 }
 

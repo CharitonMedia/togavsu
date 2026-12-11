@@ -445,6 +445,32 @@ function key(el, k) { let stopped = false; el.dispatchEvent({ type: "keydown", k
   slow.olde.answer([{ matter_id: "m-stale", label: "2017-0001 · Stale", client: "" }]);
   await flush(); await flush();
   if (valsH() !== "|m-h1|m-two" || selH.value !== "m-h1" || changesH !== 0 || statusH.textContent !== "1 matter found.") fail("a reply for older text was used: " + valsH() + " " + statusH.textContent);
+  // Enter used to commit an IME candidate is not a picker shortcut.
+  boxH.focus();
+  for (const event of [{isComposing:true},{keyCode:229}]) {
+    let prevented=false;
+    boxH.dispatchEvent({type:"keydown",key:"Enter",...event,preventDefault(){prevented=true;},stopPropagation(){}});
+    if (prevented || changesH !== 0 || selH.value !== "m-h1" || doc.activeElement !== boxH) fail("IME Enter changed a running timer or stole composition focus");
+  }
+  // A composition starting after a normal Enter cancels its pending selection.
+  boxH.value="ime";
+  boxH.dispatchEvent({type:"input"});
+  key(boxH,"Enter");
+  boxH.dispatchEvent({type:"compositionstart"});
+  slow.ime.answer([{matter_id:"m-ime",label:"IME result",client:""}]);
+  await flush(); await flush();
+  boxH.dispatchEvent({type:"keydown",key:"Enter",preventDefault(){},stopPropagation(){}});
+  if (changesH!==0 || selH.value!=="m-h1") fail("composition did not cancel a pending selection");
+  boxH.dispatchEvent({type:"compositionend"});
+  timers[timers.length-1]();
+  slow.ime.answer([{matter_id:"m-ime",label:"IME result",client:""}]);
+  await flush(); await flush();
+  key(boxH,"Enter");
+  if (changesH!==1 || selH.value!=="m-ime") fail("ordinary Enter after composition did not pick the current result");
+  selH.selectedIndex=selH.options.findIndex(o=>o.value==="m-ime");
+  // Restore the fixture's original choice for the remaining checks.
+  boxH.value="";boxH.dispatchEvent({type:"input"});
+  selH.selectedIndex=selH.options.findIndex(o=>o.value==="m-h1");
   // A search that a newer one replaces keeps the indicator for the newer one; clearing
   // the box hides it and brings the starting list back with the pick.
   boxH.value = "slow";

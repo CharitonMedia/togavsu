@@ -1165,7 +1165,7 @@ SCHEMAS = _register(
             "description": (
                 "Drafts unbilled time and expenses for one matter, a list of matters, or a date range. "
                 "A flat-fee matter bills the fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. "
-                "A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall, admins included."
+                "A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall except an admin."
             ),
             "oneOf": [
                 _obj({"matter_id": _uuid()}, ["matter_id"], "Draft the named matter."),

@@ -174,6 +174,8 @@ func statusOf(err error) int {
 		return http.StatusConflict
 	case "ai_unavailable":
 		return http.StatusBadGateway
+	case "module_unavailable":
+		return http.StatusServiceUnavailable
 	case "contract_unlinked":
 		return http.StatusConflict
 	case "payload_too_large", "too_large":
@@ -1290,13 +1292,28 @@ func (h *Handler) staffFrameContextToken(w http.ResponseWriter, r *http.Request,
 // In the Compose stack caddy routes /m/{id}/ straight to the module container; this is
 // the same route for a core that serves it itself.
 func (h *Handler) frame(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("module_id")
-	in, err := h.Svc.Installed(r.Context(), id)
-	if err != nil || !in.Enabled || h.Svc.d.Runtime == nil {
-		writeErr(w, domain.NotFound("module"))
+	if answerOpaqueOriginCORS(w, r) {
 		return
 	}
-	h.Svc.proxy(id, "/m/"+id, "").ServeHTTP(w, r)
+	id := r.PathValue("module_id")
+	installed, err := h.Svc.hasInstalledID(r.Context(), id)
+	if err == nil && installed && h.Svc.d.Runtime != nil {
+		var in *Installed
+		in, err = h.Svc.Installed(r.Context(), id)
+		if err == nil && in.Enabled {
+			h.Svc.proxy(id, "/m/"+id, "").ServeHTTP(w, r)
+			return
+		}
+	}
+	applyOpaqueOriginCORS(w.Header(), r)
+	writeErr(w, proxyModuleLookupError(err))
+}
+
+func proxyModuleLookupError(err error) error {
+	if err == nil || (isNotFound(err) && !errors.Is(err, errInstalledManifest)) {
+		return domain.NotFound("module")
+	}
+	return &domain.APIError{Code: "module_unavailable", Message: "The module is temporarily unavailable. Try again."}
 }
 
 // --- include= ---

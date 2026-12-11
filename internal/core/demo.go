@@ -293,5 +293,5 @@ func sendDemoMail(ctx context.Context, msg billing.Message) error {
 	if err != nil {
 		return err
 	}
-	return smtpsend.Send(ctx, bootstrap.DemoSMTP(), false, nil, from, msg.To, raw)
+	return smtpsend.Send(ctx, bootstrap.DemoSMTP(), domain.MailSecuritySTARTTLS, false, nil, from, msg.To, raw)
 }

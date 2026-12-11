@@ -24,9 +24,8 @@
   // and its note back with value in the box, for when search stops working: the list
   // stops at the cap, and only the id box takes a matter past it.
   // ownList finds the id box's list inside its picker, or else inside its form. Two
-  // pickers on one page can share a list id (the Log time page and the Quick create
-  // popout both draw log-matter-choices), so a lookup by id across the whole page could
-  // take the other picker's list.
+  // pickers inserted from fragments can share a list id, so a lookup by id across
+  // the whole page could take the other picker's list.
   function ownList(wrap, input) {
     var id = input.getAttribute("list");
     var roots = [wrap, input.form || null];
@@ -172,9 +171,10 @@
     // waiting is the number of the lookup still on its way, 0 when none is; Enter waits
     // for it so the first match comes from what is in the box now.
     var timer = null, asked = 0, waiting = 0, pickWhenDone = false, stopped = false;
+    var composing = false;
     function run() {
       timer = null;
-      if (stopped) { return; }
+      if (stopped || composing) { return; }
       var text = box.value.trim();
       asked++;
       if (!text) {
@@ -250,7 +250,7 @@
     // The search box is not a form field: its change event must not reach forms that send
     // on change (timer cards), or they would send and redraw before a match is picked.
     box.addEventListener("change", function (e) { e.stopPropagation(); });
-    box.addEventListener("input", function () {
+    function searchChanged() {
       clearTimeout(timer);
       // The text changed, so the lookup on its way, an Enter waiting for it and the matches
       // on show are all for the text before: none of them may pick a matter now. The old
@@ -268,9 +268,21 @@
         busy(false);
         status.textContent = "";
       }
-      timer = setTimeout(run, WAIT_MS);
+      timer = composing ? null : setTimeout(run, WAIT_MS);
+    }
+    box.addEventListener("input", searchChanged);
+    box.addEventListener("compositionstart", function () {
+      composing = true;
+      searchChanged();
+    });
+    box.addEventListener("compositionend", function () {
+      composing = false;
+      searchChanged();
     });
     box.addEventListener("keydown", function (e) {
+      // IME candidate selection is not a matter selection. Some browsers use
+      // keyCode 229 for the final composition key even when isComposing is false.
+      if (composing || e.isComposing || e.keyCode === 229) { return; }
       if (e.key === "Enter") {
         // Enter picks the first match; it never sends the form from the search box.
         e.preventDefault();

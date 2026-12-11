@@ -3,7 +3,6 @@ package billing
 import (
 	"context"
 	"fmt"
-	"strings"
 )
 
 // PlainReport is a report other parts of the core print with the invoice PDF writer, so
@@ -49,7 +48,7 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	firm := s.setting(ctx, "firm.name")
+	firm := untab(s.setting(ctx, "firm.name"))
 	logo := s.firmLogo(ctx)
 	doc := &pdfDoc{}
 	page := doc.page()
@@ -66,7 +65,14 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 		y = L.Top - h - L.Gap - L.FirmSize
 	}
 	if firm != "" {
-		page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, firm)
+		var below bool
+		for _, part := range capLines(fitLines(firm, fontBold, L.FirmSize, width), L.FirmLines, fontBold, L.FirmSize, width) {
+			if below {
+				y -= L.FirmSize + 2
+			}
+			below = true
+			page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, part)
+		}
 		y -= L.Line + L.Gap
 	}
 	for _, part := range wrapText(r.Title, fontBold, L.HeadingSize+4, width) {
@@ -77,7 +83,11 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 	newPage := func() {
 		page = doc.page()
 		y = L.Top - L.SmallSize
-		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, strings.TrimSpace(firm+" · "+r.Title+" (continued)"))
+		suffix := r.Title + " (continued)"
+		if firm != "" {
+			suffix = " · " + suffix
+		}
+		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, runningHeader(firm, suffix, L.SmallSize, width))
 		y -= L.Section
 	}
 	room := func(need float64) {
@@ -88,9 +98,18 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 	labelX := L.Margin + width*0.38
 	for _, f := range r.Facts {
 		lines := wrapText(f.Value, fontRegular, L.BodySize, L.Right-labelX)
-		room(float64(len(lines)) * L.Line)
-		page.text(L.Margin, y, fontBold, L.BodySize, inkColor, f.Label)
+		// A value that fits on a fresh page moves there whole; a longer one, such as a very
+		// long account name, carries on line by line so no line runs into the footer.
+		h := float64(len(lines)) * L.Line
+		if h > L.Top-L.BodyBottom-L.Section*3 {
+			h = L.Line
+		}
+		room(h)
+		label := f.Label
 		for _, part := range lines {
+			room(L.Line)
+			page.text(L.Margin, y, fontBold, L.BodySize, inkColor, label)
+			label = ""
 			page.text(labelX, y, fontRegular, L.BodySize, inkColor, part)
 			y -= L.Line
 		}
@@ -166,6 +185,13 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 				header()
 			}
 			for n := range lines {
+				// A row taller than a page keeps going on the next one, under the
+				// section heading and column header again.
+				if y-L.Line < L.BodyBottom {
+					newPage()
+					heading(sec.Heading + " (continued)")
+					header()
+				}
 				for i := range sec.Columns {
 					if n < len(wrapped[i]) {
 						cell(i, y, f, wrapped[i][n])
@@ -195,5 +221,5 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 		p.text(L.Margin, L.FooterY, fontRegular, L.SmallSize, mutedColor, r.Footer)
 		p.textRight(L.Right, L.FooterY, fontRegular, L.SmallSize, mutedColor, fmt.Sprintf("Page %d of %d", i+1, len(doc.pages)))
 	}
-	return doc.bytes(logo), nil
+	return doc.bytes(logo)
 }

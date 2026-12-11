@@ -132,7 +132,7 @@ func TestLookupMattersFindsPastCapWithPickerChecks(t *testing.T) {
 	if got, err = f.svc.LookupMatters(ctx, f.staff, "trust", false); err != nil || len(got.Hits) != 0 {
 		t.Fatalf("the walled matter reached staff off the wall: %+v %v", got, err)
 	}
-	// Its id finds it for those on the wall and no one else.
+	// Its id finds it for those on the wall and administrators, but not other staff.
 	if got, err = f.svc.LookupMatters(ctx, f.staff, string(f.walled.ID), false); err != nil || len(got.Hits) != 0 {
 		t.Fatalf("the walled matter's id reached staff off the wall: %+v %v", got, err)
 	}
@@ -142,8 +142,8 @@ func TestLookupMattersFindsPastCapWithPickerChecks(t *testing.T) {
 	if got, err = f.svc.LookupMatters(ctx, f.attorney, "trust", true); err != nil || !hitIDs(got)[f.walled.ID] {
 		t.Fatalf("the attorney on the wall can't find the walled matter: %+v %v", got, err)
 	}
-	// An admin off the wall doesn't get it either.
-	if got, err = f.svc.LookupMatters(ctx, f.admin, "hartwell trust", false); err != nil || len(got.Hits) != 0 {
+	// Administrators bypass matter walls, as established by PR 218.
+	if got, err = f.svc.LookupMatters(ctx, f.admin, "hartwell trust", false); err != nil || !hitIDs(got)[f.walled.ID] {
 		t.Fatalf("admin off the wall: %+v %v", got, err)
 	}
 	if got, err = f.svc.LookupMatters(ctx, f.staff, "no such matter", false); err != nil || got.Hits == nil || len(got.Hits) != 0 || got.More {
