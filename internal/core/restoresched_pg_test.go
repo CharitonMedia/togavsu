@@ -1,10 +1,12 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/supervisor"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
@@ -1446,5 +1449,98 @@ func TestRestoreKeyAnswerKeptWhenTheFileFails(t *testing.T) {
 	// A new process reads the answer from the file.
 	if got, _ := retry(&restoreKeys{file: keys.file}); got != http.StatusAccepted || again.Load() != 0 {
 		t.Fatalf("retry after a restart: %d, ran again %d times", got, again.Load())
+	}
+}
+
+// An upload the supervisor doesn't hold must open with this installation's
+// passphrase before anyone is warned: a damaged or foreign file is refused, and a
+// good one is set.
+func TestRestoreCountdownChecksAnUploadFirst(t *testing.T) {
+	f := newCountdownFixture(t)
+	admin := f.admin
+	upload := func(body []byte) string {
+		t.Helper()
+		req, _ := http.NewRequest("POST", f.srv.URL+"/api/v1/backup-uploads?backup_id=20261001T080000Z-0123456789abcdef.tgbk", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("X-CSRF-Token", admin.csrf)
+		res, err := admin.http.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		if res.StatusCode != http.StatusCreated {
+			t.Fatalf("upload %d %v", res.StatusCode, out)
+		}
+		return out["upload_token"].(string)
+	}
+	var good bytes.Buffer
+	if err := supervisor.Encrypt(&good, strings.NewReader("a backup"), f.passOK); err != nil {
+		t.Fatal(err)
+	}
+	damaged := append([]byte(nil), good.Bytes()...)
+	damaged[len(damaged)-10] ^= 0xff
+	var other bytes.Buffer
+	if err := supervisor.Encrypt(&other, strings.NewReader("a backup"), "another installation's passphrase"); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string][]byte{"not an archive": []byte("ARCHIVE"), "damaged": damaged, "another installation's": other.Bytes()} {
+		token := upload(body)
+		r := admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": f.passOK, "warning_minutes": 5})
+		if r.code != http.StatusBadRequest || r.json["field"] != "upload_token" {
+			t.Fatalf("%s upload: %d %s", name, r.code, r.body)
+		}
+	}
+	if f.count() != 0 {
+		t.Fatal("an upload that can't be restored was scheduled")
+	}
+	admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"upload_token": upload(good.Bytes()), "passphrase": f.passOK, "warning_minutes": 5})
+	if f.count() != 1 {
+		t.Fatalf("a good upload armed %d countdowns", f.count())
+	}
+}
+
+// A countdown is never set while its Idempotency-Key answer can't be written down,
+// so a restart can't leave a retry to set a second one.
+func TestRestoreCountdownNotSetWhenItsAnswerCantBeKept(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	p := domain.Principal{UserID: domain.ID(f.me)}
+	body := []byte(`{"backup_id":"x"}`)
+	block := b.keys.file + ".tmp"
+	_, _, err := b.keys.do(context.Background(), b, p, "createRestore", "k-keep", body, func(req string) (int, any, error) {
+		if err := os.MkdirAll(filepath.Join(block, "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.keys.keep(req, http.StatusAccepted, map[string]any{"status": "scheduled"}, b.now()); err == nil {
+			t.Fatal("the answer was kept though the file takes no writes")
+		}
+		return 0, nil, errors.New("not kept")
+	}, func(string) (int, any, bool, error) { return 0, nil, false, nil })
+	if err == nil {
+		t.Fatal("the write went ahead")
+	}
+	if err := os.RemoveAll(block); err != nil {
+		t.Fatal(err)
+	}
+	// A new process asks about the pending key, hears nothing was taken, and runs it.
+	ran := false
+	status, _, err := (&restoreKeys{file: b.keys.file}).do(context.Background(), b, p, "createRestore", "k-keep", body, func(req string) (int, any, error) {
+		ran = true
+		return http.StatusAccepted, map[string]any{"status": "scheduled"}, nil
+	}, func(string) (int, any, bool, error) { return 0, nil, false, nil })
+	if err != nil || status != http.StatusAccepted || !ran {
+		t.Fatalf("retry after a restart: %d %v ran %v", status, err, ran)
+	}
+	// Through the API, a countdown's answer is on file before the countdown shows.
+	set := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Kept"}
+	first := f.admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "kept-1")
+	if first.code != http.StatusAccepted {
+		t.Fatalf("schedule: %d %s", first.code, first.body)
+	}
+	b.keys = &restoreKeys{file: b.keys.file}
+	if again := f.admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "kept-1"); again.code != http.StatusAccepted || again.body != first.body || f.count() != 1 {
+		t.Fatalf("replay after a restart: %d %s, first %s, countdowns %d", again.code, again.body, first.body, f.count())
 	}
 }

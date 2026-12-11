@@ -278,6 +278,17 @@ func (s *restoreSched) reserve(p *pendingRestore) error {
 // arm shows p to every signed-in user and starts its countdown, timed from now so a
 // slow audit write never shortens the warning.
 func (s *restoreSched) arm(p *pendingRestore) error {
+	now := s.b.now()
+	p.createdAt, p.startsAt = now, now.Add(time.Duration(p.warning)*time.Minute)
+	return s.armFrom(p, now)
+}
+
+// armAt shows p and starts its countdown at the times p already holds.
+func (s *restoreSched) armAt(p *pendingRestore) error {
+	return s.armFrom(p, s.b.now())
+}
+
+func (s *restoreSched) armFrom(p *pendingRestore, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.reserved != p {
@@ -287,8 +298,6 @@ func (s *restoreSched) arm(p *pendingRestore) error {
 	if s.closed {
 		return errShuttingDown
 	}
-	now := s.b.now()
-	p.createdAt, p.startsAt = now, now.Add(time.Duration(p.warning)*time.Minute)
 	s.waiting, s.off = p, nil
 	s.stop = s.after(p.startsAt.Sub(now), func() { s.fire(p) })
 	return nil

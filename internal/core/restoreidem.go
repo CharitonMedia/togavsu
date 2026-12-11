@@ -407,6 +407,33 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 	}
 }
 
+// keep writes down a keyed write's answer while the write is still under way, for a
+// write that must not take effect unless its answer will outlast a restart. The run
+// is found by the request id do gave it; a write with no key has nothing to keep. An
+// error means the answer isn't written down, so the write must not go ahead.
+func (k *restoreKeys) keep(req string, status int, out any, at time.Time) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, e := range k.seen {
+		if e.req != req || e.ok {
+			continue
+		}
+		select {
+		case <-e.done:
+			continue
+		default:
+		}
+		was := *e
+		e.ok, e.status, e.body, e.at = true, status, out, at
+		if err := k.save(); err != nil {
+			e.ok, e.status, e.body, e.at = was.ok, was.status, was.body, was.at
+			return err
+		}
+		return nil
+	}
+	return nil
+}
+
 // keyedBody is r's whole body, read once and put back for the handler.
 func keyedBody(r *http.Request) ([]byte, error) {
 	if r.Body == nil || r.Body == http.NoBody {

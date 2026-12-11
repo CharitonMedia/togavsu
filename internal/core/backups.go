@@ -24,6 +24,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
+	"github.com/CharitonMedia/togavsu/internal/supervisor"
 )
 
 // PassphraseFile is where the supervisor reads the backup passphrase
@@ -1010,6 +1011,7 @@ type restoreRequest struct {
 	src     restoreSource
 	warning int
 	reason  string
+	held    bool // an upload the supervisor already holds as a stored backup
 }
 
 // restoreRequest reads and checks a restore request. Every check runs here, before
@@ -1084,11 +1086,11 @@ func (b *backups) restoreRequest(r *http.Request) (restoreRequest, error) {
 		out.src = restoreSource{upload: in.UploadToken}
 		// The warning names the backup the restore will run as, by the same rule the
 		// start uses: a stored backup with the same bytes first, then the upload's name.
-		id, _, err := b.uploadIdentity(r.Context(), in.UploadToken)
+		id, held, err := b.uploadIdentity(r.Context(), in.UploadToken)
 		if err != nil {
 			return restoreRequest{}, err
 		}
-		out.src.madeOf = id
+		out.src.madeOf, out.held = id, held
 	}
 	if demo.Enabled {
 		return restoreRequest{}, domain.Forbidden(demo.Unavailable)
@@ -1097,6 +1099,29 @@ func (b *backups) restoreRequest(r *http.Request) (restoreRequest, error) {
 		return restoreRequest{}, errNoSupervisor
 	}
 	return out, nil
+}
+
+// checkUpload decrypts an uploaded archive with this installation's passphrase and
+// throws the result away, so every chunk is checked the way the supervisor will
+// check it when the restore starts. Nothing is written.
+func (b *backups) checkUpload(ctx context.Context, token string) error {
+	pass, err := b.app.Settings.Get(ctx, "backups.passphrase")
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(filepath.Join(b.uploads, token+".tgbk"))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	err = supervisor.Decrypt(io.Discard, ctxReader{ctx, f}, pass)
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	if errors.Is(err, supervisor.ErrArchive) || errors.Is(err, supervisor.ErrDecrypt) {
+		return domain.Invalid("upload_token", "this file is damaged or isn't a backup of this installation; upload the backup file again")
+	}
+	return err
 }
 
 // uploadIdentity is the backup an upload restores as: the backup the supervisor
@@ -1195,6 +1220,13 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string)
 				return 0, nil, err
 			}
 		}
+		// An upload must open with this installation's passphrase from end to end, so
+		// a damaged or wrong file is refused before anyone is warned.
+		if req.src.upload != "" && !req.held {
+			if err := b.checkUpload(r.Context(), req.src.upload); err != nil {
+				return 0, nil, err
+			}
+		}
 		// The slot is held, not shown or armed, until the audit row commits: a
 		// restore the audit log can't record never waits and never starts.
 		if err := b.sched.reserve(pend); err != nil {
@@ -1211,11 +1243,24 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string)
 				return 0, nil, err
 			}
 		}
-		if err := b.sched.arm(pend); err != nil {
+		// The countdown is timed from now, so a slow audit write never shortens the
+		// warning. Its answer is written down before anyone sees it: a countdown whose
+		// Idempotency-Key answer could be lost to a restart is never set, so a retry
+		// can't set a second one.
+		now := b.now()
+		pend.createdAt, pend.startsAt = now, now.Add(time.Duration(req.warning)*time.Minute)
+		out := pend.json()
+		if err := b.keys.keep(reqID, http.StatusAccepted, out, now); err != nil {
+			log.Printf("backups: restore countdown not set: its Idempotency-Key answer could not be kept: %v", err)
+			b.sched.release(pend)
 			b.dropFormUpload(pend)
 			return 0, nil, err
 		}
-		return http.StatusAccepted, pend.json(), nil
+		if err := b.sched.armAt(pend); err != nil {
+			b.dropFormUpload(pend)
+			return 0, nil, err
+		}
+		return http.StatusAccepted, out, nil
 	}
 	if err := b.sched.claim(); err != nil {
 		return 0, nil, err
