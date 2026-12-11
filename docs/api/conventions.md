@@ -207,7 +207,9 @@ Storage keys never appear in the API. Every download checks the SHA-256; a misma
 
 `completeFileUpload` stores the bytes and marks the upload `staged`. It creates no file, no version, and no Doc Tender job. When the upload declared a SHA-256 and the bytes hash to something else, the call returns 409 `conflict` and the upload resets to byte 0; send the bytes again. It emits no event.
 
-`publishFile`, `addFileVersion`, `restoreFileVersion`, `convertFile`, `runEditor`, and `bulkFile` publish versions, each in one transaction. Importers use `bulkFile`. After the commit, each new version emits one `file.version_created`. A failed or rolled-back publish leaves the upload staged and emits nothing.
+`publishFile`, `addFileVersion`, `restoreFileVersion`, `convertFile`, `runEditor`, `createPleading`, and `bulkFile` publish versions, each in one transaction. Importers use `bulkFile`. After the commit, each new version emits one `file.version_created`. A failed or rolled-back publish leaves the upload staged and emits nothing.
+
+`createPleading` (`POST /api/v1/matters/{matter_id}/pleadings`, `editor:run`) does what New pleading on a matter does: it takes `type` (motion, notice, answer, or petition) and `title`, and returns the new DOCX file with 201.
 
 `updateFileMetadata` changes `attorney_only`, `shared_with_client`, category, and matter on an existing file without adding a version.
 
