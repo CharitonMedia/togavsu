@@ -215,16 +215,28 @@ func (a *backupsAdmin) Backups(r *http.Request, p domain.Principal) (*dashboard.
 
 // carryovers reads the work saved after each restore (GET /api/v1/carryovers, then
 // each list's items) for the Work saved after a restore panel. A failure other than a
-// refusal comes back as the line the panel shows.
+// refusal comes back as the line the panel shows. A list that can't be opened doesn't
+// keep the others off the panel: the line says how many couldn't be opened, and why.
 func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, string, error) {
 	var list apiList[struct {
-		ID string `json:"id"`
+		ID         string `json:"id"`
+		Unreadable bool   `json:"unreadable"`
+		Problem    string `json:"problem"`
 	}]
 	if msg, err := shown(a.call(r, http.MethodGet, "/api/v1/carryovers", "", nil, &list)); err != nil || msg != "" {
 		return nil, msg, err
 	}
 	var out []dashboard.CarryoverSet
+	locked, failed := 0, 0
 	for _, c := range list.Data {
+		if c.Unreadable {
+			if c.Problem == carryUnreadableMsg {
+				locked++
+			} else {
+				failed++
+			}
+			continue
+		}
 		var d struct {
 			ID        string    `json:"id"`
 			BackupID  string    `json:"backup_id"`
@@ -253,8 +265,20 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 				Needs        []string `json:"needs"`
 			} `json:"items"`
 		}
-		if msg, err := shown(a.call(r, http.MethodGet, "/api/v1/carryovers/"+url.PathEscape(c.ID), "", nil, &d)); err != nil || msg != "" {
-			return nil, msg, err
+		callErr := a.call(r, http.MethodGet, "/api/v1/carryovers/"+url.PathEscape(c.ID), "", nil, &d)
+		if msg, err := shown(callErr); err != nil {
+			return nil, "", err
+		} else if msg != "" {
+			var api *domain.APIError
+			errors.As(callErr, &api)
+			switch api.Code {
+			case domain.CodeNotFound: // deleted since the list was read
+			case "carryover_unreadable":
+				locked++
+			default:
+				failed++
+			}
+			continue
 		}
 		set := dashboard.CarryoverSet{ID: d.ID, RestoredAt: d.CreatedAt, BackupID: d.BackupID, SafetyID: d.SafetyID, Walled: d.Walled}
 		if len(d.BackupID) >= 16 {
@@ -275,7 +299,28 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 		}
 		out = append(out, dashboard.NewCarryoverSet(set, items))
 	}
-	return out, "", nil
+	return out, carryUnopenedLine(locked, failed), nil
+}
+
+// carryUnopenedLine is the panel's line for the lists it couldn't open: locked under
+// another backup passphrase, or failed another way. None is "".
+func carryUnopenedLine(locked, failed int) string {
+	lists := func(n int) string {
+		if n == 1 {
+			return "1 list"
+		}
+		return strconv.Itoa(n) + " lists"
+	}
+	var parts []string
+	if locked == 1 {
+		parts = append(parts, "Togavsu can't open 1 list of work saved after a restore with the current Backup passphrase setting; it opens again if that setting goes back to the passphrase in use when the list was saved.")
+	} else if locked > 1 {
+		parts = append(parts, "Togavsu can't open "+lists(locked)+" of work saved after a restore with the current Backup passphrase setting; they open again if that setting goes back to the passphrase in use when they were saved.")
+	}
+	if failed > 0 {
+		parts = append(parts, "Togavsu couldn't open "+lists(failed)+" of work saved after a restore just now; try again in a moment, and if it keeps failing check the supervisor's log on the server.")
+	}
+	return strings.Join(parts, " ")
 }
 
 // carryAct runs one form on the Work saved after a restore panel: carry-bring-back,

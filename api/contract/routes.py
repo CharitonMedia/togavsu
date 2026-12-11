@@ -5594,7 +5594,8 @@ def _carryovers(api: Contract) -> None:
     paths["/api/v1/carryovers/{carryover_id}"]["delete"]["description"] = (
         "Removes the list. Only this call removes one. The records stay in the safety backup until local "
         "retention removes that backup. operation_in_progress while a bring-back runs. forbidden while the list holds "
-        "work on a matter walled from the caller that is neither brought back nor left out."
+        "work on a matter walled from the caller that is neither brought back nor left out. A list Togavsu can't open "
+        "(unreadable on listCarryover) stays until it opens again, because its walls can't be checked."
     )
     paths["/api/v1/carryovers/{carryover_id}"]["delete"]["x-togavsu-error-codes"] = ["operation_in_progress"]
     api.add(

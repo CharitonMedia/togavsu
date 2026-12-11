@@ -212,6 +212,11 @@ func (o *Operations) snapshotPass() (string, error) {
 	if o.Store != nil {
 		o.Store.Passphrase = pass
 	}
+	if o.Carryover != nil {
+		// A changed passphrase seals the carry-over sets again while the store
+		// still holds the one before.
+		o.Carryover.Store.NotePassphrase(pass)
+	}
 	return pass, nil
 }
 

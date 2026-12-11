@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -40,6 +41,9 @@ type fakeCarry struct {
 	leftOut  map[string]bool
 	jobState string
 	extra    []any // more items for the detail
+	// locked are more lists, older than carrySetA, that the supervisor can't open with
+	// the backup passphrase it reads now: listed, with each detail 409 carryover_unreadable.
+	locked []string
 }
 
 func (f *fakeCarry) detail() map[string]any {
@@ -57,6 +61,7 @@ func (f *fakeCarry) detail() map[string]any {
 		"counts": map[string]int{"pending": 2, "applied": 0, "waiting": 1, "conflict": 1, "left_out": 0, "refused": 0}, "history": 3,
 		"job": map[string]any{"id": carryJobA, "carryover_id": carrySetA, "status": f.jobState, "items": []string{carryTime},
 			"started": "2026-11-12T10:00:00Z", "finished": "0001-01-01T00:00:00Z", "applied": 0},
+		"wall_versions": map[string]string{f.open: "wallver-open", f.walled: "wallver-walled"},
 		"items": append([]any{
 			map[string]any{"key": carryTime, "table": "core.billing_records", "kind": "time_entry", "record_id": "t-1", "matter_id": f.open,
 				"op": "added", "status": status(carryTime, "pending"), "history_count": 2},
@@ -98,10 +103,25 @@ func (f *fakeCarry) routes(mux *http.ServeMux) {
 			delete(d, "items")
 			list = append(list, d)
 		}
+		f.mu.Lock()
+		for _, id := range f.locked {
+			list = append(list, map[string]any{"id": id, "restore_id": "restore-" + strings.TrimPrefix(id, "carry-"),
+				"backup_id": "20261001T090000Z-0123456789abcdef", "safety_backup_id": "20261001T090100Z-00000000000000aa",
+				"created_at": "2026-10-01T09:02:00Z", "counts": map[string]int{"pending": 5}, "history": 2})
+		}
+		f.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"carryovers": list})
 	})
 	mux.HandleFunc("GET /v1/carryovers/{id}", func(w http.ResponseWriter, r *http.Request) {
 		note(r, nil)
+		f.mu.Lock()
+		locked := slices.Contains(f.locked, r.PathValue("id"))
+		f.mu.Unlock()
+		if locked {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "carryover_unreadable",
+				"message": "this carry-over list can't be opened with the current backup passphrase"})
+			return
+		}
 		if known(w, r) {
 			writeJSON(w, http.StatusOK, f.detail())
 		}
@@ -358,6 +378,17 @@ func TestCarryoversAPI(t *testing.T) {
 	if exp, _ := bodies[len(bodies)-1]["expect"].(map[string]any); exp[carryMoved] != carry.walled {
 		t.Fatalf("expect did not reach the supervisor: %v", bodies[len(bodies)-1])
 	}
+	// The wall versions the walls were checked against go back with it, and never
+	// leave the core.
+	if ew, _ := bodies[len(bodies)-1]["expect_walls"].(map[string]any); len(ew) != 2 || ew[carry.open] != "wallver-open" || ew[carry.walled] != "wallver-walled" {
+		t.Fatalf("expect_walls did not reach the supervisor: %v", bodies[len(bodies)-1])
+	}
+	if d := admin.must(http.StatusOK, "GET", "/api/v1/carryovers/"+carrySetA, nil); strings.Contains(d.body, "wall_versions") || strings.Contains(d.body, "wallver-") {
+		t.Fatalf("the detail shows wall versions: %s", d.body)
+	}
+	if l := admin.must(http.StatusOK, "GET", "/api/v1/carryovers", nil); strings.Contains(l.body, "wall_versions") {
+		t.Fatalf("the list shows wall versions: %s", l.body)
+	}
 	carry.mu.Lock()
 	carry.extra = carry.extra[:len(carry.extra)-1]
 	carry.mu.Unlock()
@@ -604,5 +635,41 @@ func TestCarryoverWalls(t *testing.T) {
 	)
 	if r := admin.do("POST", base+"/bring-back", map[string]any{"items": []string{carryTime}}); r.code != http.StatusForbidden {
 		t.Fatalf("matter whose saved wall left the admin out: %d %s", r.code, r.body)
+	}
+}
+
+// TestCarryoverUnreadableList covers a list the supervisor can't open with the current
+// backup passphrase: the API list and the Backups tab still show the readable list,
+// and say plainly why the other can't be opened instead of failing.
+func TestCarryoverUnreadableList(t *testing.T) {
+	_, _, carry, admin, _, _ := carryApp(t)
+	const locked = "carry-20261001T090200Z-00000000000000dd"
+	carry.mu.Lock()
+	carry.locked = []string{locked}
+	carry.mu.Unlock()
+
+	list := items(t, admin.must(http.StatusOK, "GET", "/api/v1/carryovers", nil))
+	if len(list) != 2 || list[0]["id"] != carrySetA || list[0]["unreadable"] != nil {
+		t.Fatalf("readable list: %v", list)
+	}
+	if list[1]["id"] != locked || list[1]["unreadable"] != true || list[1]["problem"] != carryUnreadableMsg {
+		t.Fatalf("unreadable list: %v", list[1])
+	}
+	if c, ok := list[1]["counts"].(map[string]any); !ok || c["pending"] != float64(0) || list[1]["history"] != float64(0) || list[1]["job"] != nil {
+		t.Fatalf("unreadable list shows counts it can't check against the walls: %v", list[1])
+	}
+	if r := admin.do("GET", "/api/v1/carryovers/"+locked, nil); r.code != http.StatusConflict || r.json["code"] != "carryover_unreadable" {
+		t.Fatalf("detail: %d %s", r.code, r.body)
+	}
+
+	page := admin.must(http.StatusOK, "GET", "/admin?tab=backups", nil).body
+	for _, want := range []string{`id="carryover-` + carrySetA + `"`, "Smith estate: 1 time entry",
+		"Togavsu can&#39;t open 1 list of work saved after a restore with the current Backup passphrase setting"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("Backups tab has no %q", want)
+		}
+	}
+	if strings.Contains(page, `id="carryover-`+locked+`"`) || strings.Contains(page, "Nothing waiting") {
+		t.Fatal("the tab shows the unreadable list as a list, or as nothing waiting")
 	}
 }

@@ -28,13 +28,19 @@ import (
 //     the bring-back jobs. Ids, statuses and times only, no client data.
 //
 // Every write is atomic (temp file, fsync, rename, directory fsync). Nothing here
-// removes a set except Delete, which only an admin request calls.
+// removes a set except Delete, which only an admin request calls. A change of the
+// backup passphrase seals the sets again (carryover_store_passphrase.go).
 type CarryStore struct {
 	// Dir is the carry-over directory, CarryDir(Store.Dir).
 	Dir string
 	// Passphrase returns the backup passphrase that seals each set.
 	Passphrase func() (string, error)
 	mu         sync.Mutex
+	// rot is held for writing while sets are sealed again after a passphrase change,
+	// and for reading while a set is sealed or opened. known is the passphrase the sets
+	// are sealed with, in memory only.
+	rot   sync.RWMutex
+	known string
 }
 
 // CarryDir is the carry-over directory under a backup directory.
@@ -100,6 +106,7 @@ func (s *CarryStore) pass() (string, error) {
 	if p == "" {
 		return "", ErrPassphraseRequired
 	}
+	s.NotePassphrase(p)
 	return p, nil
 }
 
@@ -135,8 +142,10 @@ func (s *CarryStore) Save(set CarrySet) error {
 	if err != nil {
 		return err
 	}
+	s.rot.RLock()
+	defer s.rot.RUnlock()
 	var sealed bytes.Buffer
-	if err := Encrypt(&sealed, bytes.NewReader(plain), pass); err != nil {
+	if err := Encrypt(&sealed, bytes.NewReader(plain), s.sealKey(pass)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -151,7 +160,8 @@ func (s *CarryStore) Save(set CarrySet) error {
 	return writeFileAtomic(meta, mustJSON(carryMetaOf(set)), 0o600)
 }
 
-// Load returns a set's rows and state.
+// Load returns a set's rows and state. A set that doesn't open with the backup
+// passphrase is ErrCarryUnreadable.
 func (s *CarryStore) Load(id string) (CarrySet, CarryState, error) {
 	rows, err := s.path(id, ".tgco")
 	if err != nil {
@@ -161,6 +171,8 @@ func (s *CarryStore) Load(id string) (CarrySet, CarryState, error) {
 	if err != nil {
 		return CarrySet{}, CarryState{}, err
 	}
+	s.rot.RLock()
+	defer s.rot.RUnlock()
 	s.mu.Lock()
 	raw, err := os.ReadFile(rows)
 	if err == nil {
@@ -171,7 +183,17 @@ func (s *CarryStore) Load(id string) (CarrySet, CarryState, error) {
 			return CarrySet{}, CarryState{}, err
 		}
 		var plain bytes.Buffer
-		if err := Decrypt(&plain, bytes.NewReader(raw), pass); err != nil {
+		err := Decrypt(&plain, bytes.NewReader(raw), s.sealKey(pass))
+		if errors.Is(err, ErrDecrypt) && s.sealKey(pass) != pass {
+			// Sealing again after a change failed partway; this set may be sealed
+			// with the current passphrase already.
+			plain.Reset()
+			err = Decrypt(&plain, bytes.NewReader(raw), pass)
+		}
+		if errors.Is(err, ErrDecrypt) {
+			return CarrySet{}, CarryState{}, ErrCarryUnreadable
+		}
+		if err != nil {
 			return CarrySet{}, CarryState{}, err
 		}
 		var set CarrySet
@@ -330,11 +352,14 @@ func (s *CarryStore) Job(id, jobID string) (CarryJob, error) {
 	return CarryJob{}, ErrNotFound
 }
 
-// List returns every set's header and state, newest first. It reads no rows.
+// List returns every set's header and state, newest first. It reads no rows. It reads
+// the backup passphrase when one is set, so a change seals the sets again before the
+// core asks for any set's detail; with none set the list still answers.
 func (s *CarryStore) List() ([]CarryEntry, error) {
 	if s == nil || s.Dir == "" {
 		return nil, nil
 	}
+	_, _ = s.pass()
 	ents, err := os.ReadDir(s.Dir)
 	if os.IsNotExist(err) {
 		return nil, nil

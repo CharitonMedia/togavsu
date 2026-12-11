@@ -946,7 +946,59 @@ func carryNewItem(t *CarryTable, key, keyVals []string, op string, saved, restor
 	if it.Kind == "wall" && strings.HasSuffix(t.Name, "practice_records") {
 		it.WallUser = carryBodyField(val, "user_id", "UserID")
 	}
+	if path, ok := carryStoreHistory[t.Name][it.Kind]; ok {
+		it.History = true
+		if of := carryBodyPath(val, path...); of != "" {
+			it.RecordID = of
+		}
+	}
 	return it
+}
+
+// carryStoreHistory are the document kinds of the practice and billing stores that hold
+// history about another record, by table and kind: the path in the row's JSON document
+// to the id of the record each row describes. They are the store's own copies of the
+// core.audit_log and core.events rows its writes append (practice's history page reads
+// the audit copies, its timeline the event copies), so like those tables they are not
+// listed and they come back with that record. Their RecordID is that record's id, in the
+// form the record's own item has. Other kinds stay listed: a close record and a
+// conflict run are work of their own, and billing keeps no audit kind of its own.
+var carryStoreHistory = map[string]map[string][]string{
+	"core.practice_records": {
+		"audit": {"Entry", "EntityID"},
+		"event": {"RecordID"},
+	},
+	"core.billing_records": {
+		"event": {"RecordID"},
+	},
+}
+
+// carryBodyPath reads a string at path in the row's JSON document column (the columns
+// carryBodyField reads), following nested objects: {"Entry":{"EntityID":"r1"}} holds
+// r1 at Entry, EntityID.
+func carryBodyPath(val func(string) string, path ...string) string {
+	for _, c := range []string{"body", "data", "doc", "document", "payload"} {
+		v := val(c)
+		if !strings.HasPrefix(strings.TrimSpace(v), "{") {
+			continue
+		}
+		raw := json.RawMessage(v)
+		for _, n := range path {
+			var doc map[string]json.RawMessage
+			if json.Unmarshal(raw, &doc) != nil {
+				return ""
+			}
+			if raw = doc[n]; raw == nil {
+				return ""
+			}
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return ""
+		}
+		return s
+	}
+	return ""
 }
 
 // carryRowMatter is the matter a row names itself: its matter_id column, its own id when

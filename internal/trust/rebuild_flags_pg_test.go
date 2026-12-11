@@ -73,6 +73,9 @@ func TestPGRebuildFlagsCarriedOverBelowZero(t *testing.T) {
 	e.events.reset()
 	e.rebuild()
 
+	if n := e.count("trust_balance_checks"); n != 0 {
+		t.Fatalf("%d checks left after the flags were raised", n)
+	}
 	flags := e.openFlags()
 	if len(flags) != 3 || flags[0].Scope != ScopeMatter || flags[1].Scope != ScopeClient || flags[2].Scope != ScopeAccount {
 		t.Fatalf("flags %+v", flags)
@@ -144,8 +147,8 @@ func TestPGRebuildFlagsCarriedOverBelowZero(t *testing.T) {
 	if len(open) != 3 || open[0].Scope != ScopeMatter || open[0].TrustEntryID != again || open[0].BalanceCents != -6000 || open[1].ID != flags[1].ID || open[2].ID != flags[2].ID {
 		t.Fatalf("flags after a resolved matter flag %+v", open)
 	}
-	if e.count("trust_flags") != 4 {
-		t.Fatalf("%d flags", e.count("trust_flags"))
+	if e.count("trust_flags") != 4 || e.count("trust_balance_checks") != 0 {
+		t.Fatalf("%d flags, %d checks", e.count("trust_flags"), e.count("trust_balance_checks"))
 	}
 }
 
@@ -182,6 +185,9 @@ func TestPGRebuildAtOrAboveZeroRaisesNothing(t *testing.T) {
 	if n := [3]int{e.count("trust_flags"), e.count("notifications"), e.count("mail_outbox")}; n != [3]int{} || len(e.events.names()) != 0 {
 		t.Fatalf("flags, notifications, mail %v, events %v", n, e.events.names())
 	}
+	if n := e.count("trust_balance_checks"); n != 0 {
+		t.Fatalf("%d checks left", n)
+	}
 	bal, err := e.svc.balances(e.ctx, e.account, e.clientID, e.matter.ID)
 	if err != nil || bal.MatterCents != 0 || bal.ClientCents != 3000 {
 		t.Fatalf("balances %+v %v", bal, err)
@@ -190,12 +196,71 @@ func TestPGRebuildAtOrAboveZeroRaisesNothing(t *testing.T) {
 
 // TestPGRebuildRaiseFailureStillRebuilds: when raising fails (here the matter is not in
 // the practice store), the failure is logged and the rebuild still succeeds, so the core
-// still starts, and the cache matches the ledger.
+// still starts, and the cache matches the ledger. The owner's check stays waiting.
 func TestPGRebuildRaiseFailureStillRebuilds(t *testing.T) {
 	e := newEnv(t)
 	e.carriedOver(mustID(t), TypeWithdrawal, -700)
 	e.rebuild()
 	if n := e.count("trust_flags"); n != 0 {
 		t.Fatalf("%d flags", n)
+	}
+	if n := e.count("trust_balance_checks"); n != 1 {
+		t.Fatalf("%d checks", n)
+	}
+}
+
+// TestPGRebuildRetriesAFailedCheck: a lowered owner whose flag could not be raised keeps
+// its check, and a rebuild that finds the cache already equal to the ledger still runs
+// it. Once the matter is in the practice store, the next start raises the flags and
+// clears the check; a further start raises nothing more.
+func TestPGRebuildRetriesAFailedCheck(t *testing.T) {
+	e := newEnv(t)
+	missing := mustID(t)
+	carried := e.carriedOver(missing, TypeWithdrawal, -700)
+	e.rebuild()
+	if n := [2]int{e.count("trust_flags"), e.count("trust_balance_checks")}; n != [2]int{0, 1} {
+		t.Fatalf("flags, checks after the failed raise %v", n)
+	}
+	var account, client, matter string
+	if err := e.db.QueryRowContext(e.ctx, `SELECT trust_account_id, client_id, matter_id FROM trust_balance_checks`).Scan(&account, &client, &matter); err != nil {
+		t.Fatal(err)
+	}
+	if domain.ID(account) != e.account || domain.ID(client) != e.clientID || domain.ID(matter) != missing {
+		t.Fatalf("check for %s %s %s", account, client, matter)
+	}
+
+	// Still missing: the check stays.
+	e.rebuild()
+	if n := [2]int{e.count("trust_flags"), e.count("trust_balance_checks")}; n != [2]int{0, 1} {
+		t.Fatalf("flags, checks after a second failed raise %v", n)
+	}
+
+	// The cause is fixed; the ledger and the cache are unchanged.
+	now := time.Now().UTC()
+	if _, err := e.practice.InsertMatter(e.ctx, domain.Matter{Meta: domain.Meta{ID: missing, CreatedAt: now, UpdatedAt: now, CreatedBy: domain.SystemUserID},
+		Number: "2026-0009", Name: "Brought Back", Status: "open", BillingType: "hourly", ResponsibleAttorneyID: e.attorney.UserID},
+		func([]string) (string, error) { return "2026-0009", nil }); err != nil {
+		t.Fatal(err)
+	}
+	e.events.reset()
+	e.rebuild()
+	if n := e.count("trust_balance_checks"); n != 0 {
+		t.Fatalf("%d checks after the retry", n)
+	}
+	flags := e.openFlags()
+	if len(flags) != 3 || flags[0].Scope != ScopeMatter || flags[0].MatterID != missing || flags[0].TrustEntryID != carried || flags[0].BalanceCents != -700 {
+		t.Fatalf("flags after the retry %+v", flags)
+	}
+	if names := strings.Join(e.events.names(), ","); names != "trust.flag_raised,trust.flag_raised,trust.flag_raised" {
+		t.Fatalf("events %s", names)
+	}
+	if mail, err := e.svc.Outbox(e.ctx, flags[0].ID); err != nil || len(mail) == 0 {
+		t.Fatalf("mail %+v %v", mail, err)
+	}
+
+	before := [3]int{e.count("trust_flags"), e.count("notifications"), e.count("mail_outbox")}
+	e.rebuild()
+	if after := [3]int{e.count("trust_flags"), e.count("notifications"), e.count("mail_outbox")}; after != before || e.count("trust_balance_checks") != 0 {
+		t.Fatalf("a later rebuild raised more: %v then %v", before, after)
 	}
 }

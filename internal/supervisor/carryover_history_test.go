@@ -1,0 +1,101 @@
+package supervisor
+
+import (
+	"slices"
+	"testing"
+)
+
+// carryPracticeAudit is the practice store's copy of an audit entry about record of, on
+// matter m1, as a core.practice_records row in carryPR's columns.
+func carryPracticeAudit(id, of string) string {
+	return "audit\t" + id + `	{"Entry":{"ID":"` + id + `","Entity":"time","EntityID":"` + of + `","Field":"Minutes"},"MatterID":"m1","ContactID":"","AttorneyOnly":false}` + "\t\\N"
+}
+
+func TestCarryDiffStoreHistoryGoesWithItsRecord(t *testing.T) {
+	pr := []string{"kind", "id", "body", "matter_id"}
+	saved := CarryData{
+		"core.practice_records": carryTable("core.practice_records", []string{"kind", "id"}, pr,
+			`time	r1	{"MatterID":"m1","Minutes":6}	m1`,
+			carryPracticeAudit("a1", "r1"),
+			`event	e1	{"ID":"e1","RecordType":"time","RecordID":"r1","MatterID":"m1"}	\N`,
+			`close	c1	{"ID":"c1","MatterID":"m1"}	\N`),
+		"core.billing_records": carryTable("core.billing_records", []string{"kind", "id"}, pr,
+			`event	e2	{"ID":"e2","RecordType":"invoice","RecordID":"i1","MatterID":"m1"}	m1`,
+			`invoice	i1	{"ID":"i1","MatterID":"m1"}	m1`),
+	}
+	got := map[string]CarryItem{}
+	var listed []string
+	for _, it := range CarryDiff(saved, CarryData{}) {
+		got[it.Key] = it
+		if !it.History {
+			listed = append(listed, it.Key)
+		}
+	}
+	key := func(table, kind, id string) string { return CarryKey(table, []string{kind, id}) }
+	audit := got[key("core.practice_records", "audit", "a1")]
+	if !audit.History || audit.Mirror || audit.RecordID != "r1" || audit.MatterID != "m1" || audit.Kind != "audit" {
+		t.Fatalf("audit copy = %+v", audit)
+	}
+	if ev := got[key("core.practice_records", "event", "e1")]; !ev.History || ev.RecordID != "r1" || ev.MatterID != "m1" {
+		t.Fatalf("practice event copy = %+v", ev)
+	}
+	if ev := got[key("core.billing_records", "event", "e2")]; !ev.History || ev.RecordID != "i1" || ev.MatterID != "m1" {
+		t.Fatalf("billing event copy = %+v", ev)
+	}
+	want := []string{
+		key("core.billing_records", "invoice", "i1"),
+		key("core.practice_records", "close", "c1"),
+		key("core.practice_records", "time", "r1"),
+	}
+	slices.Sort(listed)
+	slices.Sort(want)
+	if !slices.Equal(listed, want) {
+		t.Fatalf("listed %v, want %v", listed, want)
+	}
+	if rec := got[key("core.practice_records", "time", "r1")]; rec.RecordID != audit.RecordID {
+		t.Fatalf("record %q and its history %q differ", rec.RecordID, audit.RecordID)
+	}
+}
+
+func TestCarryBringBackRecordWritesItsStoreHistory(t *testing.T) {
+	var auditKey string
+	c, db, _, _ := testCarryoverWith(t, func(set *CarrySet, _ *fakeCarryDB) {
+		saved := CarryData{"core.practice_records": carryTable("core.practice_records", []string{"kind", "id"}, carryPR,
+			carryPracticeAudit("a1", "r1"))}
+		items := CarryDiff(saved, CarryData{})
+		if len(items) != 1 {
+			t.Fatalf("items = %+v", items)
+		}
+		auditKey = items[0].Key
+		set.Items = append(set.Items, items...)
+	})
+	ctx := t.Context()
+	d, err := c.Detail(ctx, carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := carryStatuses(d)
+	if _, ok := st[auditKey]; ok {
+		t.Fatal("the audit copy is listed on its own")
+	}
+	if st["pending"].HistoryCount != 3 {
+		t.Fatalf("history count = %d", st["pending"].HistoryCount)
+	}
+	job, err := c.BringBack(ctx, carryTestSet, []string{"pending"}, nil, false, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Job(carryTestSet, job.ID)
+	if err != nil || got.Status != "completed" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if !slices.Contains(got.Items, auditKey) || !slices.Contains(got.Items, "h1") || !slices.Contains(got.Items, "h2") {
+		t.Fatalf("job items %v", got.Items)
+	}
+	if _, ok := db.rows[auditKey]; !ok {
+		t.Fatal("the audit copy was not written")
+	}
+}

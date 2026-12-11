@@ -3780,6 +3780,8 @@ SCHEMAS = _register(
                 "job": _ref("CarryoverJob"),
                 "items": _arr(_ref("CarryoverItem"), "The records, from getCarryover and leaveOutCarryover only."),
                 "walled_work": {"type": "boolean", "description": "True when the list holds work on matters walled from the caller. That work is left out of items, counts, history and job, and only an admin on those walls can bring it back or leave it out."},
+                "unreadable": {"type": "boolean", "description": "From listCarryover only: true when Togavsu couldn't open this list, for example after the Backup passphrase setting changed while the supervisor was stopped. Its counts and history read zero and it has no job; the other lists are shown as usual."},
+                "problem": {"type": "string", "description": "Why an unreadable list couldn't be opened, in one sentence."},
             },
             ["id", "restore_id", "backup_id", "safety_backup_id", "created_at", "counts", "history"],
             "Work saved after a restored backup. A restore collects every record that differs from the backup before Togavsu starts again. Nothing removes the list but deleteCarryover.",

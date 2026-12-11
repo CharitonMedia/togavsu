@@ -79,6 +79,8 @@ func PublicCode(err error) (code string, status int) {
 		return "demo_unavailable", 403
 	case errors.Is(err, ErrBadRequest):
 		return "bad_request", 400
+	case errors.Is(err, ErrCarryUnreadable):
+		return "carryover_unreadable", 409
 	case errors.Is(err, ErrDecrypt):
 		return "decrypt_failed", 400
 	case errors.Is(err, ErrChecksum), errors.Is(err, ErrUnsafePath), errors.Is(err, ErrArchive):

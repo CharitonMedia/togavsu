@@ -262,13 +262,15 @@ func (s *Service) VerifyBalances(ctx context.Context) error {
 //
 // Rows written straight into the ledger (records brought back from a backup) skip the
 // posting path, so the rebuild raises the below-zero flags, notifications and email a
-// post would have, for each owner whose cached balance it lowered (flagRebuilt). A
-// rebuild that lowers nothing raises nothing.
+// post would have, for each owner whose cached balance it lowered. A rebuild that lowers
+// nothing raises nothing. Each lowered owner gets a trust_balance_checks row in the
+// transaction that writes its lowered cache row, and flagRebuilt works through every
+// such row, so a check lost to a crash or a failure after that commit runs on the next
+// start.
 func (s *Service) RebuildBalances(ctx context.Context) error {
 	var pushed []domain.TrustBalance
-	var changed []rebuiltOwner
 	_, err := s.tx(ctx, func(ctx context.Context) error {
-		pushed, changed = nil, nil
+		pushed = nil
 		if err := s.lock(ctx); err != nil {
 			return err
 		}
@@ -301,7 +303,9 @@ func (s *Service) RebuildBalances(ctx context.Context) error {
 			// Only a balance the rebuild lowered can need a flag, as only a debit raises one
 			// when posting.
 			if !had || o.v < int64(old.BalanceCents) {
-				changed = append(changed, o)
+				if err := s.owesCheck(ctx, o); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -309,7 +313,7 @@ func (s *Service) RebuildBalances(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.flagRebuilt(ctx, changed)
+	s.flagRebuilt(ctx)
 	return s.syncBalances(ctx, pushed)
 }
 
@@ -319,19 +323,49 @@ type rebuiltOwner struct {
 	v       int64
 }
 
-// flagRebuilt raises, for each owner the rebuild lowered, the flags raise gives a post:
-// the matter, client and account totals below zero, with the notifications and email.
-// A scope that already has an open flag for that owner gets no second one. The flag
-// points to the owner's newest ledger entry. Each owner runs in its own transaction, so
-// a failure leaves the rebuilt cache and the other owners' flags in place; it is logged,
-// not returned, so the core still starts.
-func (s *Service) flagRebuilt(ctx context.Context, changed []rebuiltOwner) {
+// owesCheck records that the owner's lowered balance still needs its below-zero check. An
+// owner already waiting from an earlier start keeps its one row.
+func (s *Service) owesCheck(ctx context.Context, o rebuiltOwner) error {
+	id, err := s.newID()
+	if err != nil {
+		return err
+	}
+	_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO trust_balance_checks (id, created_at, trust_account_id, client_id, matter_id) VALUES ($1,$2,$3,$4,$5)
+		ON CONFLICT (trust_account_id, client_id, matter_id) DO NOTHING`,
+		string(id), micro(s.now()), string(o.a), string(o.c), string(o.m))
+	return err
+}
+
+// flagRebuilt runs every waiting trust_balance_checks row, this rebuild's and any an
+// earlier start left. For each owner it raises the flags raise gives a post: the matter,
+// client and account totals below zero, with the notifications and email. A scope that
+// already has an open flag for that owner gets no second one. The flag points to the
+// owner's newest ledger entry. Each owner runs in its own transaction, which also deletes
+// its row, so a failure leaves the rebuilt cache, the other owners' flags and this
+// owner's row in place for the next start; it is logged, not returned, so the core still
+// starts. It runs after the rebuild's transaction has committed, so the two never wait on
+// each other for the trust lock.
+func (s *Service) flagRebuilt(ctx context.Context) {
 	sys := domain.SystemPrincipal()
-	for _, o := range changed {
+	waiting, err := s.waitingChecks(ctx)
+	if err != nil {
+		log.Printf("trust: below-zero checks after a balance rebuild: %v", err)
+		return
+	}
+	for _, o := range waiting {
 		var events []Event
 		joined, err := s.tx(ctx, func(ctx context.Context) error {
 			events = nil
 			if err := s.lock(ctx); err != nil {
+				return err
+			}
+			// Deleting under the lock claims the check: a row another run finished first is
+			// gone, and a failure below rolls the delete back.
+			res, err := s.q(ctx).ExecContext(ctx, `DELETE FROM trust_balance_checks WHERE id = $1`, string(o.id))
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n == 0 {
 				return err
 			}
 			bal, err := s.balances(ctx, o.a, o.c, o.m)
@@ -362,6 +396,29 @@ func (s *Service) flagRebuilt(ctx context.Context, changed []rebuiltOwner) {
 		}
 		s.publish(ctx, joined, stampActors(sys, events))
 	}
+}
+
+// balanceCheck is one waiting trust_balance_checks row.
+type balanceCheck struct {
+	id, a, c, m domain.ID
+}
+
+// waitingChecks is every trust_balance_checks row, oldest first.
+func (s *Service) waitingChecks(ctx context.Context) ([]balanceCheck, error) {
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, trust_account_id, client_id, matter_id FROM trust_balance_checks ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []balanceCheck
+	for rows.Next() {
+		var c balanceCheck
+		if err := rows.Scan(&c.id, &c.a, &c.c, &c.m); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // openFlagScopes is the scopes with an unresolved flag for the owner: a matter flag on the

@@ -69647,7 +69647,7 @@
       "delete": {
         "operationId": "deleteCarryover",
         "summary": "Delete a carry-over list",
-        "description": "Removes the list. Only this call removes one. The records stay in the safety backup until local retention removes that backup. operation_in_progress while a bring-back runs. forbidden while the list holds work on a matter walled from the caller that is neither brought back nor left out.",
+        "description": "Removes the list. Only this call removes one. The records stay in the safety backup until local retention removes that backup. operation_in_progress while a bring-back runs. forbidden while the list holds work on a matter walled from the caller that is neither brought back nor left out. A list Togavsu can't open (unreadable on listCarryover) stays until it opens again, because its walls can't be checked.",
         "tags": [
           "Backups"
         ],
@@ -98216,6 +98216,14 @@
           "walled_work": {
             "type": "boolean",
             "description": "True when the list holds work on matters walled from the caller. That work is left out of items, counts, history and job, and only an admin on those walls can bring it back or leave it out."
+          },
+          "unreadable": {
+            "type": "boolean",
+            "description": "From listCarryover only: true when Togavsu couldn't open this list, for example after the Backup passphrase setting changed while the supervisor was stopped. Its counts and history read zero and it has no job; the other lists are shown as usual."
+          },
+          "problem": {
+            "type": "string",
+            "description": "Why an unreadable list couldn't be opened, in one sentence."
           }
         },
         "required": [

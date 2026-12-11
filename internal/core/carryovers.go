@@ -123,11 +123,48 @@ type supCarry struct {
 	Job       *supCarryJob   `json:"job,omitempty"`
 	// WalledWork is set by shownCarry when it left out items walled from the caller.
 	WalledWork bool `json:"walled_work,omitempty"`
+	// Unreadable is set by the core's list for a set whose detail couldn't be read;
+	// Problem says why in one sentence. Such a set shows no counts or job, because
+	// the walls can't be applied without its items.
+	Unreadable bool   `json:"unreadable,omitempty"`
+	Problem    string `json:"problem,omitempty"`
+}
+
+// carryUnreadableMsg is the line for a list the supervisor can't open with the backup
+// passphrase it reads now (409 carryover_unreadable): the Backup passphrase setting
+// changed while the supervisor wasn't running to seal the list again.
+const carryUnreadableMsg = "Togavsu can't open this list with the current Backup passphrase setting; it opens again if that setting goes back to the passphrase in use when the list was saved."
+
+// carryOpenFailedMsg is the line for a list whose detail failed another way.
+const carryOpenFailedMsg = "Togavsu couldn't open this list just now; try again in a moment, and if it keeps failing check the supervisor's log on the server."
+
+// carryUnopened is the list entry for a set whose detail couldn't be read, or false
+// when err should fail the whole list (the supervisor didn't answer at all) or the set
+// went away after the list was read.
+func carryUnopened(c supCarry, err error) (supCarry, bool, bool) {
+	var se *supError
+	if !errors.As(err, &se) {
+		return supCarry{}, false, false
+	}
+	if se.Status == http.StatusNotFound {
+		return supCarry{}, true, false
+	}
+	out := supCarry{ID: c.ID, RestoreID: c.RestoreID, BackupID: c.BackupID, SafetyID: c.SafetyID, Source: c.Source,
+		CreatedAt: c.CreatedAt, Unreadable: true, Problem: carryOpenFailedMsg}
+	if se.Code == "carryover_unreadable" {
+		out.Problem = carryUnreadableMsg
+	}
+	return out, true, true
 }
 
 type supCarryDetail struct {
 	supCarry
 	Items []supCarryItem `json:"items"`
+	// WallVersions comes from the supervisor: the version of each named matter's wall.
+	// carryAllowed sends it back with a bring-back, so the supervisor refuses work on a
+	// matter whose wall changed after the walls here were checked. shownCarry clears
+	// it, so it never leaves the core.
+	WallVersions map[string]string `json:"wall_versions,omitempty"`
 }
 
 // carrySet checks the {carryover_id} path value; anything else is not found.
@@ -178,10 +215,18 @@ func (b *backups) listCarryovers(w http.ResponseWriter, r *http.Request) {
 	for _, c := range got.Carryovers {
 		// The counts and the latest job come from the list as p may see it, so work on
 		// matters walled from p doesn't show in them.
+		// One set that can't be read doesn't keep the others from the list.
 		var d supCarryDetail
 		if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+c.ID, "", nil, &d); err != nil {
-			fail(w, err)
-			return
+			entry, ok, show := carryUnopened(c, err)
+			if !ok {
+				fail(w, err)
+				return
+			}
+			if show {
+				data = append(data, entry)
+			}
+			continue
 		}
 		data = append(data, b.shownCarry(r.Context(), p, d).supCarry)
 	}
@@ -292,9 +337,11 @@ func (b *backups) bringBackCarryover(w http.ResponseWriter, r *http.Request) {
 		value += " (anyway)"
 	}
 	var job supCarryJob
-	// expect holds the matter each record names now, as the walls were checked against;
-	// the supervisor refuses a record that moved since.
-	body := jsonBody(map[string]any{"items": in.Items, "skip": skip, "all": in.All, "force": in.Force, "by": string(p.UserID), "expect": expect})
+	// expect holds the matter each record names now, and expect_walls the version of
+	// each matter's wall, as the walls were checked against; the supervisor refuses a
+	// record that moved since, or one on a matter whose wall changed since.
+	body := jsonBody(map[string]any{"items": in.Items, "skip": skip, "all": in.All, "force": in.Force, "by": string(p.UserID),
+		"expect": expect.matters, "expect_walls": expect.walls})
 	// The job stops Togavsu and writes the records back, so the request is audited first.
 	if err := b.audited(r.Context(), p, "bring back carry-over "+id, func() error {
 		return b.call(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/bring-back", "application/json", body, &job)
@@ -427,6 +474,7 @@ func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarry
 		d.History = 0
 	}
 	d.Items = kept
+	d.WallVersions = nil
 	names := b.matterNames(ctx, p, d.Items)
 	for i := range d.Items {
 		it := &d.Items[i]
@@ -439,23 +487,33 @@ func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarry
 	return d
 }
 
+// carryExpect is what carryAllowed checked the walls against: by key, the matter_now
+// each item showed, and by matter, the wall version the detail named. A bring-back
+// sends both, and the supervisor refuses work on a record or wall that changed since.
+type carryExpect struct {
+	matters map[string]string
+	walls   map[string]string
+}
+
 // carryAllowed applies matter walls to a bring-back or leave-out request before it goes
 // to the supervisor. A named item on a matter walled from p is refused with every such
 // key listed; all leaves those items alone, returned as the skip list. It also returns
-// how to show the job the request starts to p. It writes the answer and returns false
-// when the request stops here.
-func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.Principal, id string, items []string, all bool, what string) ([]string, func(supCarryJob) supCarryJob, map[string]string, bool) {
+// how to show the job the request starts to p, and what the walls were checked
+// against. It writes the answer and returns false when the request stops here.
+func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.Principal, id string, items []string, all bool, what string) ([]string, func(supCarryJob) supCarryJob, carryExpect, bool) {
 	var d supCarryDetail
 	if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
 		fail(w, err)
-		return nil, nil, nil, false
+		return nil, nil, carryExpect{}, false
 	}
 	walled := b.carryWalled(r.Context(), p, d)
 	shown := func(j supCarryJob) supCarryJob { return carryJobShown(j, d, walled) }
-	expect := make(map[string]string, len(d.Items))
+	// A supervisor that names no wall versions gets none back; it then checks the walls
+	// against the versions it reads when the items are chosen.
+	expect := carryExpect{matters: make(map[string]string, len(d.Items)), walls: d.WallVersions}
 	for _, it := range d.Items {
 		if it.MatterNow != "" {
-			expect[it.Key] = it.MatterNow
+			expect.matters[it.Key] = it.MatterNow
 		}
 	}
 	if len(walled) == 0 {
@@ -470,7 +528,7 @@ func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.
 		}
 		if len(refused) > 0 {
 			carryWalledProblem(w, "Some of these items are on matters walled from you. Only an admin on those walls can "+what+" that work.", refused)
-			return nil, nil, nil, false
+			return nil, nil, carryExpect{}, false
 		}
 		return nil, shown, expect, true
 	}

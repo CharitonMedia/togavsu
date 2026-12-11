@@ -29,6 +29,8 @@ type fakeCarryDB struct {
 	// onRows runs inside the nth call to Rows (from 1), before it answers.
 	onRows    func(f *fakeCarryDB, n int)
 	rowsCalls int
+	// walls holds each matter's live wall rows, as WallVersions hashes them.
+	walls map[string][]string
 }
 
 func (f *fakeCarryDB) step(s string) {
@@ -107,6 +109,17 @@ func (f *fakeCarryDB) Lookup(_ context.Context, want []CarryLookup) (CarryLookup
 		}
 	}
 	return res, nil
+}
+
+// WallVersions hashes each matter's rows in walls.
+func (f *fakeCarryDB) WallVersions(_ context.Context, matters []string) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]string{}
+	for _, m := range matters {
+		out[m] = carryWallVersion(f.walls[m])
+	}
+	return out, nil
 }
 
 func (f *fakeCarryDB) Committed(_ context.Context, job string) (bool, error) {
@@ -759,5 +772,30 @@ func TestRecoveredRestoreCollectsOnlyWhileCoresAreStopped(t *testing.T) {
 				t.Fatalf("second recovery mailed again: %+v", again[len(notices):])
 			}
 		})
+	}
+}
+
+// A leave-out waits for the gate, so it can't mark items a bring-back is choosing or
+// writing at the same moment.
+func TestCarryLeaveOutWhileBusy(t *testing.T) {
+	c, _, _, _ := testCarryover(t)
+	release, ok := c.Gate.Try()
+	if !ok {
+		t.Fatal("gate busy")
+	}
+	_, err := c.LeaveOut(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u2")
+	release()
+	if !errors.Is(err, ErrBusy) {
+		t.Fatalf("leave-out ran while the gate was held: %v", err)
+	}
+	st, err := c.Store.State(carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, marked := st.Marks["pending"]; marked {
+		t.Fatalf("busy leave-out marked an item: %+v", st.Marks["pending"])
+	}
+	if _, err := c.LeaveOut(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u2"); err != nil {
+		t.Fatal(err)
 	}
 }

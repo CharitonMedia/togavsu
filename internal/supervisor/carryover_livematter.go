@@ -196,6 +196,47 @@ func carryLiveMatterNow(it CarryItem, ms []string) string {
 	return ""
 }
 
+// carryMattersNow is, by item key, the matter each item's record belongs to in the live
+// database now: the matter its live row names, or else, for a row that takes its matter
+// from its parents, the first matter they lead to that is neither MatterID nor MatterFrom.
+// An item with neither is "". rows are the live rows Rows read for items. evaluate lists
+// the result as matter_now; recheck works it out again once the cores have stopped, so a
+// parent staff moved in the moment before is caught.
+func carryMattersNow(ctx context.Context, db CarryDB, schema map[string]CarryLiveTable, items []CarryItem, rows map[string][]string) (map[string]string, error) {
+	out := make(map[string]string, len(items))
+	var starts []carryLiveStart
+	var startAt []int
+	for i, it := range items {
+		row, found := rows[it.Key]
+		if found {
+			// Rows answers in the item's column order, not the live table's.
+			cols, _ := carryRowOf(it)
+			out[it.Key] = carryRowMatter(it.Table, carryRowVal(cols, row), it.RecordID)
+		}
+		for _, s := range carryParentRows(it, row, found) {
+			starts = append(starts, s)
+			startAt = append(startAt, i)
+		}
+	}
+	if len(starts) == 0 {
+		return out, nil
+	}
+	ms, err := carryLiveMatters(ctx, db, schema, starts)
+	if err != nil {
+		return nil, err
+	}
+	for k, m := range ms {
+		it := items[startAt[k]]
+		if now := out[it.Key]; now != "" && now != it.MatterID {
+			continue
+		}
+		if now := carryLiveMatterNow(it, m); now != "" {
+			out[it.Key] = now
+		}
+	}
+	return out, nil
+}
+
 // carryLiveFKSQL lists every live foreign key as one JSON array, ordered by table and
 // constraint name, as pg_dump orders them. A partition's copy of its parent's key is left
 // out, as pg_dump leaves it out.

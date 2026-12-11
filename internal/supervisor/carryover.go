@@ -219,6 +219,10 @@ type CarryDB interface {
 	// foreign keys. evaluate follows a record's parents through it to the matter the
 	// record belongs to now (carryover_livematter.go).
 	Lookup(ctx context.Context, want []CarryLookup) (CarryLookupResult, error)
+	// WallVersions returns, for each named matter, the version of its wall: a hash of
+	// every live row that walls it (carryover_walls.go). A matter with no wall rows has
+	// a version too. Rows staff add, change or delete on a matter's wall change it.
+	WallVersions(ctx context.Context, matters []string) (map[string]string, error)
 	// Apply writes the items in one transaction: an added or changed item inserts its
 	// Saved row or replaces the live row with it (columns the item doesn't carry keep
 	// their live value or default), and a deleted item deletes the live row. A sequence
@@ -262,6 +266,7 @@ var carrySkip = map[string]bool{
 	"calendar_idempotency":        true,
 	"trust_idempotency":           true,
 	"trust_balance_cache":         true,
+	"trust_balance_checks":        true,
 	"billing_aging":               true,
 	"billing_unbilled":            true,
 	"billing_projection_versions": true,

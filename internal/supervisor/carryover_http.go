@@ -72,6 +72,9 @@ func (h *handlers) postCarryBringBack(w http.ResponseWriter, r *http.Request) {
 		By    string   `json:"by"`
 		// Expect is the matter_now, by key, of the list the caller checked walls on.
 		Expect map[string]string `json:"expect"`
+		// ExpectWalls is that list's wall_versions. Absent, the job checks the walls
+		// against the versions it reads when choosing.
+		ExpectWalls map[string]string `json:"expect_walls"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
@@ -92,7 +95,7 @@ func (h *handlers) postCarryBringBack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	job, err := c.BringBackChecked(r.Context(), id, body.Items, body.Skip, body.All, body.Force, body.By, body.Expect)
+	job, err := c.BringBackGuarded(r.Context(), id, body.Items, body.Skip, body.All, body.Force, body.By, body.Expect, body.ExpectWalls)
 	if err != nil {
 		writeCarryErr(w, err)
 		return
