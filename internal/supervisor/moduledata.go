@@ -81,6 +81,12 @@ type ModuleData interface {
 	// ModuleVersions returns the installed version of each named module that has a
 	// container, read from the container's togavsu.module.version label.
 	ModuleVersions(ctx context.Context, modules []string) (map[string]string, error)
+	// ModuleDeployments returns, for each named module that has a container, the
+	// fingerprint of the logins it was deployed with, read from the container's
+	// togavsu.module.deployment label. A module deployed before the label existed
+	// has none. Disabling and enabling a module gives it new logins, and with them
+	// a new fingerprint, while its version stays the same.
+	ModuleDeployments(ctx context.Context, modules []string) (map[string]string, error)
 	// HeldModules returns the modules a restore left stopped because their files
 	// and rows didn't match. A backup records them, so restoring it stops them again.
 	HeldModules(ctx context.Context) (map[string]bool, error)
@@ -128,6 +134,16 @@ func (d *DockerRuntime) TryChangeModules() (func(), bool) {
 }
 
 func (d *DockerRuntime) ModuleVersions(ctx context.Context, modules []string) (map[string]string, error) {
+	return d.moduleLabel(ctx, modules, "togavsu.module.version")
+}
+
+func (d *DockerRuntime) ModuleDeployments(ctx context.Context, modules []string) (map[string]string, error) {
+	return d.moduleLabel(ctx, modules, moduleDeploymentLabel)
+}
+
+// moduleLabel returns label's value on each named module's container, for the
+// modules whose container has it.
+func (d *DockerRuntime) moduleLabel(ctx context.Context, modules []string, label string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, module := range modules {
 		if err := safeModule(module); err != nil {
@@ -138,7 +154,7 @@ func (d *DockerRuntime) ModuleVersions(ctx context.Context, modules []string) (m
 			return nil, err
 		}
 		for _, c := range found {
-			if v := c.Labels["togavsu.module.version"]; v != "" {
+			if v := c.Labels[label]; v != "" {
 				out[module] = v
 				break
 			}
@@ -158,6 +174,11 @@ type ManifestModuleData struct {
 	// rows, but a write the module was making then may have its row without its
 	// file. Empty when the module answered quiet, or isn't running.
 	NotQuiet string `json:"not_quiet,omitempty"`
+	// Omitted names the entries of the module's folder the copy left out because a
+	// restore can't write them back (a named pipe, a device, a hard link to a file
+	// outside the copy). A copy with omissions is restored as it is, and is never
+	// used to clear the module's data when it is uninstalled.
+	Omitted []string `json:"omitted,omitempty"`
 }
 
 // RestoredModuleData is one module's data tar recovered from an archive. Unusable
@@ -170,6 +191,8 @@ type RestoredModuleData struct {
 	// NotQuiet is why the module hadn't finished its in-flight work when the
 	// backup copied it (ManifestModuleData.NotQuiet).
 	NotQuiet string
+	// Omitted are the entries the copy left out (ManifestModuleData.Omitted).
+	Omitted []string
 }
 
 func moduleDataName(module string) string { return "modules/" + module + "/data.tar" }
@@ -198,7 +221,7 @@ func checkManifestModuleData(work string, entries []ManifestModuleData) ([]Resto
 		if err != nil || got != e.SHA256 {
 			return nil, ErrChecksum
 		}
-		r := RestoredModuleData{Module: e.Module, Path: p, NotQuiet: e.NotQuiet}
+		r := RestoredModuleData{Module: e.Module, Path: p, NotQuiet: e.NotQuiet, Omitted: e.Omitted}
 		if err := checkModuleDataTar(p); err != nil {
 			r.Unusable = err.Error()
 		}
@@ -373,9 +396,11 @@ func newTarLinks() *tarLinks {
 	return &tarLinks{symlinks: map[string]bool{}, files: map[string]bool{}}
 }
 
-// check refuses an entry under an earlier symbolic link, a symbolic link whose
-// target is absolute or climbs out of togavsu-data, and a hard link to anything
-// but an earlier file in the tar.
+// check refuses an entry under an earlier symbolic link, a symbolic link with no
+// target, and a hard link to anything but an earlier file in the tar. A symbolic
+// link is kept as a link whatever it points at, absolute paths included: a restore
+// writes the link itself and never writes through one, so its target only matters
+// to the module, which made it.
 func (l *tarLinks) check(hdr *tar.Header) error {
 	name := path.Clean(hdr.Name)
 	for dir := path.Dir(name); dir != moduleDataRoot && dir != "." && dir != "/"; dir = path.Dir(dir) {
@@ -385,12 +410,8 @@ func (l *tarLinks) check(hdr *tar.Header) error {
 	}
 	switch hdr.Typeflag {
 	case tar.TypeSymlink:
-		target := hdr.Linkname
-		if target == "" || path.IsAbs(target) {
-			return fmt.Errorf("link target %q: %w", target, ErrUnsafePath)
-		}
-		if !insideModuleData(path.Join(path.Dir(name), target)) {
-			return fmt.Errorf("link target %q: %w", target, ErrUnsafePath)
+		if hdr.Linkname == "" {
+			return fmt.Errorf("link with no target: %w", ErrUnsafePath)
 		}
 	case tar.TypeLink:
 		target := path.Clean(hdr.Linkname)

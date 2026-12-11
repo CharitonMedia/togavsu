@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,9 +34,25 @@ type fakeQuiesce struct {
 	resumeErrs int
 	// resumeHold, when set, holds every resume call until it is closed.
 	resumeHold chan struct{}
+	// hang lists modules that take the pause and never answer: a quiesce call for one
+	// returns only when its context ends, and a resume fails.
+	hang map[string]bool
 }
 
-func (f *fakeQuiesce) Quiesce(_ context.Context, action, backup string, modules []string) ([]QuiesceResult, error) {
+func (f *fakeQuiesce) Quiesce(ctx context.Context, action, backup string, modules []string) ([]QuiesceResult, error) {
+	if action == quiesceAction && len(modules) == 1 && f.hang[modules[0]] {
+		f.mu.Lock()
+		call := action + ":" + modules[0]
+		f.calls = append(f.calls, call)
+		if f.rt != nil {
+			f.rt.mu.Lock()
+			f.rt.events = append(f.rt.events, call)
+			f.rt.mu.Unlock()
+		}
+		f.mu.Unlock()
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if action == resumeAction && f.resumeHold != nil {
 		<-f.resumeHold
 	}
@@ -60,6 +78,8 @@ func (f *fakeQuiesce) Quiesce(_ context.Context, action, backup string, modules 
 	var out []QuiesceResult
 	for _, m := range modules {
 		switch {
+		case action == resumeAction && f.hang[m]:
+			out = append(out, QuiesceResult{Module: m, State: "failed", Error: "module answered 503 Service Unavailable"})
 		case action == resumeAction:
 			out = append(out, QuiesceResult{Module: m, State: "resumed"})
 		case f.fail[m] != "":
@@ -95,15 +115,29 @@ func TestBackupQuiescesModulesBeforeThePauseAndResumesAfter(t *testing.T) {
 	if _, err := store.Create(context.Background(), reasonManual); err != nil {
 		t.Fatal(err)
 	}
-	want := "quiesce:docs,intake|freeze:docs,intake|dump|export:docs|export:intake|thaw|resume:docs,intake"
-	events := func() string {
+	events := func() []string {
 		rt.mu.Lock()
 		defer rt.mu.Unlock()
-		return strings.Join(rt.events, "|")
+		return append([]string(nil), rt.events...)
 	}
-	waitFor(t, "the resume", func() bool { return strings.HasSuffix(events(), "resume:docs,intake") })
-	if got := events(); got != want {
-		t.Fatalf("events %s, want %s", got, want)
+	// The module that answers first is let go while the other finishes, then asked
+	// again; both hold their writes from the pause to the copy and are resumed after.
+	waitFor(t, "the resume", func() bool { return slices.Contains(events(), "resume:docs,intake") })
+	got := events()
+	freeze := slices.Index(got, "freeze:docs,intake")
+	if freeze < 0 || strings.Join(got[freeze:], "|") != "freeze:docs,intake|dump|export:docs|export:intake|thaw|resume:docs,intake" {
+		t.Fatalf("events %v", got)
+	}
+	for _, m := range []string{"docs", "intake"} {
+		last := ""
+		for _, e := range got[:freeze] {
+			if strings.HasSuffix(e, ":"+m) {
+				last = e
+			}
+		}
+		if last != "quiesce:"+m {
+			t.Fatalf("%s wasn't holding its writes when the backup paused it: %v", m, got)
+		}
 	}
 }
 
@@ -329,7 +363,7 @@ func TestStartupResumeLeavesARunningBackupsModulesAlone(t *testing.T) {
 	store := testStore(t)
 	q := &fakeQuiesce{}
 	store.Quiesce = q
-	if _, asked := store.quiesceModules(context.Background(), "bk1", []string{"docs"}); !asked {
+	if _, asked := store.quiesceModules(context.Background(), "bk1", []string{"docs"}); len(asked) == 0 {
 		t.Fatal("the module wasn't asked to finish its work")
 	}
 	store.ResumeModules(context.Background())
@@ -532,7 +566,7 @@ func TestAModuleThatDoesntWakeIsMailedOnceAndAskedAgain(t *testing.T) {
 	store.Outbox = OpenOutbox(filepath.Join(t.TempDir(), MailOutboxFile))
 	store.quiesceGate.firstWait = time.Millisecond
 	store.Quiesce = CoreQuiesce{Upstream: func() string { return srv.URL }, Token: "synthetic-token"}
-	if _, asked := store.quiesceModules(context.Background(), "bk1", []string{"notes"}); !asked {
+	if _, asked := store.quiesceModules(context.Background(), "bk1", []string{"notes"}); len(asked) == 0 {
 		t.Fatal("the module wasn't asked")
 	}
 	store.resumeModules(context.Background(), "bk1", []string{"notes"})
@@ -618,10 +652,24 @@ func TestRestoreKeepsADatabaseOnlyModuleTheBackupDidntRunStopped(t *testing.T) {
 			rt.versions["ledger"] = "2.0.0"
 			rt.mu.Unlock()
 		},
+		// Disabled and enabled again after the backup: same version, new logins.
+		"other logins": func(rt *dataRuntime) {
+			rt.mu.Lock()
+			rt.deployments = map[string]string{"ledger": "logins-ledger-new"}
+			rt.mu.Unlock()
+		},
+		// Deployed before logins were recorded, so the backup can't say.
+		"logins not recorded": func(rt *dataRuntime) {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := func(rt *dataRuntime) {}
-			if name == "another version" {
+			switch name {
+			case "logins not recorded":
+				before = func(rt *dataRuntime) {
+					rt.databaseOnly = []string{"ledger"}
+					rt.deployments = map[string]string{"ledger": ""}
+				}
+			case "another version", "other logins":
 				before = func(rt *dataRuntime) { rt.databaseOnly = []string{"ledger"} }
 			}
 			ops, rt, id, _ := moduleDataOpsRT(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true, nil, nil, before)
@@ -635,6 +683,9 @@ func TestRestoreKeepsADatabaseOnlyModuleTheBackupDidntRunStopped(t *testing.T) {
 			}
 			if !contains(rec.ModulesStopped, "ledger") || !strings.Contains(strings.Join(rec.ModuleData, "\n"), "ledger: stopped:") {
 				t.Fatalf("record %+v", rec)
+			}
+			if strings.Contains(name, "logins") && !strings.Contains(strings.Join(rec.ModuleData, "\n"), "Disable it and enable it again") {
+				t.Fatalf("the line doesn't say how to reconnect it: %+v", rec.ModuleData)
 			}
 			notes, _ := ops.Outbox.List()
 			found := false
@@ -720,4 +771,214 @@ func containsEvent(rt *dataRuntime, want string) bool {
 		}
 	}
 	return false
+}
+
+// hangingOps is a backup setup where the module stuck takes the pause and never
+// answers, and the others answer at once.
+func hangingOps(t *testing.T) (*Operations, *Store, *fakeQuiesce, *dataRuntime) {
+	t.Helper()
+	store := testStore(t)
+	rt := &dataRuntime{vols: map[string][]byte{
+		"docs":   dataTar(t, map[string]string{"togavsu-data/a.txt": "a"}),
+		"intake": dataTar(t, map[string]string{"togavsu-data/b.txt": "b"}),
+		"stuck":  dataTar(t, map[string]string{"togavsu-data/c.txt": "c"}),
+	}}
+	store.ModuleData = rt
+	q := &fakeQuiesce{rt: rt, hang: map[string]bool{"stuck": true}}
+	store.Quiesce = q
+	store.Outbox = OpenOutbox(filepath.Join(t.TempDir(), MailOutboxFile))
+	ops := &Operations{Store: store, Gate: &Gate{ScheduledWait: 20 * time.Second}, Passphrase: func() (string, error) { return store.Passphrase, nil }}
+	return ops, store, q, rt
+}
+
+// waitingOn waits until a backup has asked stuck and let the others go back to work.
+func waitingOn(t *testing.T, q *fakeQuiesce) {
+	t.Helper()
+	waitFor(t, "the backup to wait on the module that never answers", func() bool {
+		calls := q.callList()
+		return slices.Contains(calls, "quiesce:stuck") && slices.Contains(calls, "resume:docs") && slices.Contains(calls, "resume:intake")
+	})
+}
+
+// countCalls counts the calls named call.
+func countCalls(q *fakeQuiesce, call string) int {
+	n := 0
+	for _, c := range q.callList() {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+// A module that takes the pause and never answers holds up no other module: while
+// the nightly backup waits on it the other modules write, and once the pause limit
+// runs out the nightly finishes for every module, that one copied as it was, marked
+// not quiet, with one notice to the admins. The next backup asks it again and waits
+// the same limit.
+func TestAModuleThatNeverAnswersIsCopiedAsItIsOnceTheLimitRunsOut(t *testing.T) {
+	ops, store, q, _ := hangingOps(t)
+	store.pauseLimit = 300 * time.Millisecond
+	type result struct {
+		meta BackupMeta
+		err  error
+	}
+	nightly := make(chan result, 1)
+	go func() {
+		meta, err := ops.CreateBackup(Scheduled(context.Background()), reasonNightly)
+		nightly <- result{meta, err}
+	}()
+	waitingOn(t, q)
+	var r result
+	select {
+	case r = <-nightly:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the nightly backup still waits on the module past the limit")
+	}
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	entries, _, _ := backupModuleData(t, store, r.meta.ID)
+	if entries["docs"].NotQuiet != "" || entries["intake"].NotQuiet != "" || !strings.Contains(entries["stuck"].NotQuiet, "didn't finish within 3 minutes") {
+		t.Fatalf("nightly entries %+v", entries)
+	}
+	notices, err := store.Outbox.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0].Subject, "stuck") || !strings.Contains(notices[0].Body, "not quiet") || strings.Contains(notices[0].Body, "red line") {
+		t.Fatalf("notices %+v", notices)
+	}
+	next, err := ops.CreateBackup(context.Background(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countCalls(q, "quiesce:stuck"); n != 2 {
+		t.Fatalf("the next backup asked the module %d times in all, want 2: %v", n, q.callList())
+	}
+	entries, _, _ = backupModuleData(t, store, next.ID)
+	if entries["docs"].NotQuiet != "" || entries["intake"].NotQuiet != "" || !strings.Contains(entries["stuck"].NotQuiet, "didn't finish within 3 minutes") {
+		t.Fatalf("next entries %+v", entries)
+	}
+}
+
+// Another backup started while one waits on a module that never answers calls the
+// wait off at once: the first finishes for every other module, with that one marked
+// not quiet, and the second asks the module again.
+func TestAnotherBackupCallsOffAWaitOnAModule(t *testing.T) {
+	ops, store, q, _ := hangingOps(t)
+	store.pauseLimit = 2 * time.Second
+	type result struct {
+		meta BackupMeta
+		err  error
+	}
+	nightly := make(chan result, 1)
+	go func() {
+		meta, err := ops.CreateBackup(Scheduled(context.Background()), reasonNightly)
+		nightly <- result{meta, err}
+	}()
+	waitingOn(t, q)
+	next, err := ops.CreateBackup(context.Background(), reasonManual)
+	if err != nil {
+		t.Fatalf("the next backup waited behind the module: %v", err)
+	}
+	r := <-nightly
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	entries, _, _ := backupModuleData(t, store, r.meta.ID)
+	if entries["docs"].NotQuiet != "" || entries["intake"].NotQuiet != "" || !strings.Contains(entries["stuck"].NotQuiet, "another backup started") {
+		t.Fatalf("nightly entries %+v", entries)
+	}
+	entries, _, _ = backupModuleData(t, store, next.ID)
+	if entries["docs"].NotQuiet != "" || !strings.Contains(entries["stuck"].NotQuiet, "didn't finish within 3 minutes") {
+		t.Fatalf("next entries %+v", entries)
+	}
+	if n := countCalls(q, "quiesce:stuck"); n != 2 {
+		t.Fatalf("the module was asked %d times, want 2: %v", n, q.callList())
+	}
+}
+
+// A restore started while a backup waits on a module that never answers calls the
+// wait off at once, and the restore goes ahead.
+func TestARestoreCallsOffABackupsWaitOnAModule(t *testing.T) {
+	ops, _, id, _ := moduleDataOpsWith(t, map[string][]byte{
+		"docs":  dataTar(t, map[string]string{"togavsu-data/a": "a"}),
+		"stuck": dataTar(t, map[string]string{"togavsu-data/b": "b"}),
+	}, true, nil, nil)
+	q := &fakeQuiesce{hang: map[string]bool{"stuck": true}}
+	ops.Store.Quiesce = q
+	ops.Store.Outbox = ops.Outbox
+	nightly := make(chan error, 1)
+	go func() {
+		_, err := ops.CreateBackup(Scheduled(context.Background()), reasonNightly)
+		nightly <- err
+	}()
+	waitFor(t, "the backup to wait on the module", func() bool {
+		calls := q.callList()
+		return slices.Contains(calls, "quiesce:stuck") && slices.Contains(calls, "resume:docs")
+	})
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if err := <-nightly; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// lockingData is dataRuntime with a real module lifecycle lock, so a module change
+// is refused while a backup shares it.
+type lockingData struct {
+	*dataRuntime
+	lk sync.RWMutex
+}
+
+func (l *lockingData) ShareModules() func() {
+	l.lk.RLock()
+	var once sync.Once
+	return func() { once.Do(l.lk.RUnlock) }
+}
+
+func (l *lockingData) TryChangeModules() (func(), bool) {
+	if !l.lk.TryLock() {
+		return nil, false
+	}
+	var once sync.Once
+	return func() { once.Do(l.lk.Unlock) }, true
+}
+
+// An admin stopping (disabling) a module while a backup waits on it calls the wait
+// off: the stop is refused as busy only until the backup, no longer waiting,
+// finishes, and the core's next try goes through.
+func TestDisablingAModuleCallsOffABackupsWaitOnIt(t *testing.T) {
+	ops, rt, _, _ := moduleDataOpsWith(t, map[string][]byte{
+		"docs":  dataTar(t, map[string]string{"togavsu-data/a": "a"}),
+		"stuck": dataTar(t, map[string]string{"togavsu-data/b": "b"}),
+	}, true, nil, nil)
+	locked := &lockingData{dataRuntime: rt}
+	ops.Runtime = locked
+	ops.Store.ModuleData = locked
+	q := &fakeQuiesce{hang: map[string]bool{"stuck": true}}
+	ops.Store.Quiesce = q
+	srv := httptest.NewServer(NewMux("local-token", ops, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	defer srv.Close()
+	nightly := make(chan error, 1)
+	go func() {
+		_, err := ops.CreateBackup(Scheduled(context.Background()), reasonNightly)
+		nightly <- err
+	}()
+	waitFor(t, "the backup to wait on the module", func() bool {
+		calls := q.callList()
+		return slices.Contains(calls, "quiesce:stuck") && slices.Contains(calls, "resume:docs")
+	})
+	// The core asks again while the supervisor answers busy (whenFree).
+	var status int
+	waitFor(t, "the stop to go through", func() bool {
+		status = leaseCall(t, srv.URL, http.MethodPost, "/v1/modules/stuck/stop", "")
+		return status == http.StatusOK
+	})
+	if err := <-nightly; err != nil {
+		t.Fatal(err)
+	}
 }

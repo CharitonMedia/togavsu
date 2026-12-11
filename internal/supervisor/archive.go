@@ -50,6 +50,12 @@ type Manifest struct {
 	// an archive from an older supervisor has neither.
 	ModuleVersions map[string]string `json:"module_versions,omitempty"`
 	ModulesListed  bool              `json:"modules_listed,omitempty"`
+	// ModuleDeployments is the fingerprint of the logins each listed module ran with
+	// when the backup was taken (DeployModule's togavsu.module.deployment label), so
+	// a restore can tell when the module running now has other logins than the
+	// restored records name. Missing for a module deployed before the label existed
+	// and in an archive from an older supervisor.
+	ModuleDeployments map[string]string `json:"module_deployments,omitempty"`
 	// ModulesHeld names the modules a restore had left stopped, with files and rows
 	// that didn't match, when the backup was taken.
 	ModulesHeld []string `json:"modules_held,omitempty"`

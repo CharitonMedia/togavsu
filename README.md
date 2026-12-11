@@ -38,7 +38,7 @@ Expect bugs and missing features. An update can break an install. Test it with i
 
 By default, Togavsu backs itself up every night at 1 a.m. in the firm's time zone. An admin can change the time on the admin page. Keep a copy of those backups, plus a written copy of the passphrase you set at first-run setup, somewhere other than the Togavsu computer. A restore won't run without that passphrase.
 
-An admin restores a backup and adds backup destinations on the admin page, under Backups and logs. Every backup includes each module's data folder along with the database. Before the copy, each module finishes the work it has started, so a record in the backup always has its file.
+An admin restores a backup and adds backup destinations on the admin page, under Backups and logs. Every backup includes each module's data folder along with the database. Before the copy, each module finishes the work it has started, so a record in the backup always has its file. A module that hasn't finished within 3 minutes is copied as it is, and the admins get an email.
 
 Each backup carries the field encryption key, sealed with that passphrase. The key locks saved secrets such as the mail server password, AI provider keys, and module secrets, so a backup restored onto new hardware opens them. Anyone holding a backup and its passphrase can read them too.
 

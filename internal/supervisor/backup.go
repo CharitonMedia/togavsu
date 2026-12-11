@@ -87,6 +87,10 @@ type Store struct {
 	// quiesceGate keeps the startup resume off the modules while a backup has
 	// them quiet.
 	quiesceGate quiesceGate
+	// pauseWaits are the pause asks a backup is waiting on (StopPauseWaits).
+	pauseWaits pauseWaits
+	// pauseLimit, when set by tests, replaces the pause limit (pauseLimit const).
+	pauseLimit time.Duration
 	// DumpSnapshot, when set, takes the dump's database snapshot while the modules
 	// are held still and returns the dump that reads from it. The modules run again
 	// once their volumes are copied, before the dump starts, so a paused module that
@@ -204,7 +208,7 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 	// Module installs, removals, starts and stops wait out the same span, so the
 	// volumes listed are the ones installed when the snapshot is taken.
 	var vols []ModuleVolume
-	var versions map[string]string
+	var versions, deployments map[string]string
 	var held []string
 	var notQuiet map[string]string
 	if s.ModuleData != nil {
@@ -234,6 +238,10 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 		if err != nil {
 			return BackupMeta{}, fmt.Errorf("module data: %w", err)
 		}
+		deployments, err = s.ModuleData.ModuleDeployments(ctx, listed)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
 		// A module a restore left stopped goes back stopped when this backup is
 		// restored, since its files and rows didn't match when it was taken.
 		heldNow, err := s.ModuleData.HeldModules(ctx)
@@ -246,14 +254,12 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 		sort.Strings(held)
 		// The safety backup a restore takes runs with the modules and the core
 		// stopped, so nothing is in flight to finish.
-		quiesced := reason != reasonSafety
-		if quiesced {
-			notQuiet, quiesced = s.quiesceModules(ctx, id, mods)
+		var asked []string
+		if reason != reasonSafety {
+			notQuiet, asked = s.quiesceModules(ctx, id, mods)
 		}
 		resume := func() {
-			if quiesced {
-				s.resumeModules(ctx, id, mods)
-			}
+			s.resumeModules(ctx, id, asked)
 		}
 		unfreeze, err := s.ModuleData.FreezeModules(ctx, mods)
 		if err != nil {
@@ -372,6 +378,7 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 	}
 	if s.ModuleData != nil {
 		man.ModuleVersions = versions
+		man.ModuleDeployments = deployments
 		man.ModulesListed = true
 		man.ModulesHeld = held
 	}
@@ -562,7 +569,7 @@ func (s *Store) storeModuleVolume(ctx context.Context, work string, v ModuleVolu
 	if len(res.skipped) > 0 {
 		slog.Warn("backup: module data entries left out; a restore can't write them", "module", v.Module, "entries", res.skipped)
 	}
-	return ManifestModuleData{Module: v.Module, Name: name, SHA256: hex.EncodeToString(h.Sum(nil)), Bytes: cw.n}, nil
+	return ManifestModuleData{Module: v.Module, Name: name, SHA256: hex.EncodeToString(h.Sum(nil)), Bytes: cw.n, Omitted: res.skipped}, nil
 }
 
 type countWriter struct {

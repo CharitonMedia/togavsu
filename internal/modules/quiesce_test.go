@@ -267,3 +267,32 @@ func TestQuiesceFollowsNoRedirect(t *testing.T) {
 		t.Fatal("the call followed the redirect")
 	}
 }
+
+// The core reads the module's answer, not only its status: a quiesce answered
+// not quiet failed, a resume answered still quiet failed unless the module names
+// another backup (which quieted it and resumes it), and an answer that isn't the
+// contract's JSON failed. An empty 2xx answer is done.
+func TestQuiesceReadsTheModulesAnswer(t *testing.T) {
+	for _, c := range []struct {
+		name, action, answer, state, err string
+	}{
+		{"quiet", modules.QuiesceActionQuiesce, `{"quiet":true,"backup":"bk1"}`, modules.QuiesceQuiet, ""},
+		{"empty", modules.QuiesceActionQuiesce, ``, modules.QuiesceQuiet, ""},
+		{"no quiet field", modules.QuiesceActionQuiesce, `{}`, modules.QuiesceQuiet, ""},
+		{"not quiet", modules.QuiesceActionQuiesce, `{"quiet":false}`, modules.QuiesceFailed, "isn't holding its writes"},
+		{"not json", modules.QuiesceActionQuiesce, `ok`, modules.QuiesceFailed, "isn't the JSON"},
+		{"resumed", modules.QuiesceActionResume, `{"quiet":false}`, modules.QuiesceResumed, ""},
+		{"still quiet", modules.QuiesceActionResume, `{"quiet":true,"backup":"bk1"}`, modules.QuiesceFailed, "still holds its writes"},
+		{"quiet for another backup", modules.QuiesceActionResume, `{"quiet":true,"backup":"bk2"}`, modules.QuiesceSkipped, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := &quiesceModule{t: t, secret: "secret-a", answer: c.answer}
+			srv := quiesceServer(t, m)
+			got := modules.SendQuiesce(context.Background(), http.DefaultClient, time.Now, c.action, "bk1",
+				[]modules.QuiesceTarget{{Module: "docs", URL: srv.URL + "/quiesce", Secret: m.secret}})
+			if len(got) != 1 || got[0].State != c.state || !strings.Contains(got[0].Error, c.err) || (c.err == "" && got[0].Error != "") {
+				t.Fatalf("results: %+v", got)
+			}
+		})
+	}
+}

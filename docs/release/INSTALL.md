@@ -132,7 +132,7 @@ The core then logs `module_egress=enabled` at startup and clears the admin notic
 
 ## Backups run every night and before every update
 
-A backup holds the database, every module's tables included, the file bytes from every storage backend that has backups turned on, and the data folder of each module that keeps files on disk. Local copies stay on the backup volume for 30 days by default.
+A backup holds the database, every module's tables included, the file bytes from every storage backend that has backups turned on, and the data folder of each module that keeps files on disk. Before the copy, each module is asked to finish the work it has started. A module that hasn't answered within 3 minutes is copied as it is, every admin gets one email naming it, and the next backup asks it again. Local copies stay on the backup volume for 30 days by default.
 
 On the 1st of each month, by default, the supervisor restores the newest backup into a temporary database and compares record counts. Each backup gets a checksum when it's written and again when it's copied. A failed backup or test restore is emailed to every admin, the same as a failed update.
 
@@ -171,7 +171,7 @@ Through the API:
 
 The supervisor checks the file and takes a safety backup of the current state. Then it restores the database, the file bytes, and each module's data folder, and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work.
 
-The restore's status lists each module's data folder under `module_data`. A module installed after the backup keeps its folder as it is and stays stopped, because the restored database doesn't have it; install it again to use it. A module whose installed version differs from the backup's gets its folder back and stays stopped until you install the backup's version. If a module's folder can't be put back, the rest of the restore still finishes, the status says which module, and every admin gets an email naming the safety backup that holds the folder from before the restore. Run the restore again once the module is fixed.
+The restore's status lists each module's data folder under `module_data`. A module installed after the backup keeps its folder as it is and stays stopped, because the restored database doesn't have it; install it again to use it. A module whose installed version differs from the backup's gets its folder back and stays stopped until you install the backup's version. A module that was disabled and enabled after the backup has new logins, so its line says to disable and enable it again to reconnect it. If a module's folder can't be put back, the rest of the restore still finishes, the status says which module, and every admin gets an email naming the safety backup that holds the folder from before the restore. Run the restore again once the module is fixed.
 
 Every module the restore stopped stays stopped after it, until you start it. The status lists them under `modules_stopped`, and every admin gets an email that names them, with each module's line. Read a module's line before you start it; a line with a reason says what to fix first. To start one, open Administrative > Modules, disable it, then enable it.
 

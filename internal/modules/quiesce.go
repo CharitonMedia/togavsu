@@ -118,6 +118,8 @@ func (s *Service) Quiesce(ctx context.Context, action, backup string, modules []
 
 // BackupPause is a module whose latest resume after a backup failed: it still holds
 // its writes. The supervisor keeps asking, and mails the admins after a few tries.
+// A pause the module didn't answer in time puts no line on its card; the supervisor
+// mails the admins about that copy instead.
 type BackupPause struct {
 	// Since is when its first failed resume came; Error is the latest one's reason.
 	Since time.Time
@@ -257,46 +259,83 @@ func sendQuiesce(ctx context.Context, base *http.Client, now func() time.Time, a
 		wg.Add(one)
 		go func(i int, t quiesceTarget) {
 			defer wg.Done()
-			if err := postQuiesce(ctx, &c, t, body, now()); err != nil {
+			state, err := postQuiesce(ctx, &c, t, action, backup, body, now())
+			if err != nil {
 				out[i].State, out[i].Error = QuiesceFailed, scrubSecret(err.Error(), t.secret)
 				return
 			}
-			out[i].State = done
+			if state == "" {
+				state = done
+			}
+			out[i].State = state
 		}(i, t)
 	}
 	wg.Wait()
 	return out
 }
 
-// postQuiesce sends one signed call. A 2xx answer means the module is quiet, or
-// writing again; anything else is a failure.
-func postQuiesce(ctx context.Context, c *http.Client, t quiesceTarget, body []byte, at time.Time) error {
+// quiesceAnswer is the body a module answers a quiesce or resume call with:
+// whether it holds its writes now, and the backup it holds them for.
+type quiesceAnswer struct {
+	Quiet  *bool  `json:"quiet"`
+	Backup string `json:"backup"`
+}
+
+// postQuiesce sends one signed call and checks the module's answer against what was
+// asked. A 2xx with no body, or a JSON body with no quiet field, is taken as done. A
+// quiesce answered {"quiet":false} failed: the module isn't holding its writes. A
+// resume answered {"quiet":true} failed, since the module still holds them, unless it
+// names a backup other than this one: that backup quieted it and will resume it, so
+// this call is skipped. Any other answer is a failure.
+func postQuiesce(ctx context.Context, c *http.Client, t quiesceTarget, action, backup string, body []byte, at time.Time) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.url, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	headers := SignCoreWebhookHeaders(t.secret, at, body)
 	if headers == nil {
-		return errors.New("the call could not be signed")
+		return "", errors.New("the call could not be signed")
 	}
 	for key, values := range headers {
 		req.Header[key] = values
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, limits().WebhookBodyBytes))
-		return nil
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, limits().ProxyBodyBytes))
+		if text := strings.TrimSpace(strings.ToValidUTF8(string(msg), "")); text != "" {
+			return "", fmt.Errorf("module answered %s: %s", resp.Status, text)
+		}
+		return "", fmt.Errorf("module answered %s", resp.Status)
 	}
-	msg, _ := io.ReadAll(io.LimitReader(resp.Body, limits().ProxyBodyBytes))
-	if text := strings.TrimSpace(strings.ToValidUTF8(string(msg), "")); text != "" {
-		return fmt.Errorf("module answered %s: %s", resp.Status, text)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limits().WebhookBodyBytes))
+	if err != nil {
+		return "", fmt.Errorf("reading the module's answer: %w", err)
 	}
-	return fmt.Errorf("module answered %s", resp.Status)
+	if len(bytes.TrimSpace(raw)) == zero {
+		return "", nil
+	}
+	var a quiesceAnswer
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return "", errors.New("the module's answer isn't the JSON the quiesce contract asks for")
+	}
+	if a.Quiet == nil {
+		return "", nil
+	}
+	switch {
+	case action == QuiesceActionQuiesce && !*a.Quiet:
+		return "", errors.New("the module answered that it isn't holding its writes")
+	case action == QuiesceActionResume && *a.Quiet:
+		if a.Backup != "" && backup != "" && a.Backup != backup {
+			return QuiesceSkipped, nil
+		}
+		return "", errors.New("the module answered that it still holds its writes")
+	}
+	return "", nil
 }
 
 // scrubSecret keeps the signing secret out of an error the supervisor logs.

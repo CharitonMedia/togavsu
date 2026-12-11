@@ -423,7 +423,8 @@ func TestModuleDeployCreatesPinnedContainerWithSecretFiles(t *testing.T) {
 	}
 	body, _ := json.Marshal(c.body)
 	for _, want := range []string{`"Image":"` + ref + `"`, `"User":"65532:65532"`, `"Aliases":["togavsu-mod-matter-clock"]`,
-		`"NetworkMode":"togavsu_modules"`, `"togavsu.role":"module"`, `"togavsu.module.version":"1.0.0"`, `"CapDrop":["ALL"]`, `"8080/tcp"`} {
+		`"NetworkMode":"togavsu_modules"`, `"togavsu.role":"module"`, `"togavsu.module.version":"1.0.0"`, `"CapDrop":["ALL"]`, `"8080/tcp"`,
+		`"togavsu.module.deployment":"` + deploymentFingerprint(map[string]string{"togavsu_api_token": "tok-synthetic-one", "togavsu_db_password": "synthetic-db-pass", "togavsu_db_role": "togavsu_mod_matter_clock"}) + `"`} {
 		if !strings.Contains(string(body), want) {
 			t.Fatalf("create body lacks %s: %s", want, body)
 		}

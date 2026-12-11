@@ -4,10 +4,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +20,8 @@ import (
 
 // ModuleDeployment is the core's PUT /v1/modules/{name} body (internal/modules.Deployment).
 // Secrets become files under ModuleSecretsDir in the module container; they are never
-// placed in the container environment, labels or the supervisor's disk.
+// placed in the container environment, labels or the supervisor's disk. A label holds
+// only their fingerprint (deploymentFingerprint).
 type ModuleDeployment struct {
 	Egress  string            `json:"egress"`
 	Module  string            `json:"module"`
@@ -138,6 +142,29 @@ func moduleSecretsTar(secrets map[string]string, dataDir string, now time.Time) 
 	return buf.Bytes(), nil
 }
 
+// moduleDeploymentLabel holds the fingerprint of the logins a module container was
+// deployed with (deploymentFingerprint).
+const moduleDeploymentLabel = "togavsu.module.deployment"
+
+// deploymentFingerprint is a SHA-256 over a module's secrets, keys sorted, so a
+// backup can record which logins each module ran with and a restore can tell when
+// the module running now has others (it was disabled and enabled again, which gives
+// it a new database password and core token). The secrets are random, so the
+// fingerprint gives nothing of them away.
+func deploymentFingerprint(secrets map[string]string) string {
+	keys := make([]string, 0, len(secrets))
+	for k := range secrets {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	h.Write([]byte("togavsu module deployment v1\n"))
+	for _, k := range keys {
+		fmt.Fprintf(h, "%d:%s%d:%s", len(k), k, len(secrets[k]), secrets[k])
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // DeployModule replaces the module's container with one created from the pinned image,
 // with its secrets written as files and the alias togavsu-mod-{id} on the stack network.
 // The container is left created; POST /v1/modules/{name}/start runs it.
@@ -165,6 +192,7 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 		"togavsu.role":           "module",
 		"togavsu.module":         dep.Module,
 		"togavsu.module.version": dep.Version,
+		moduleDeploymentLabel:    deploymentFingerprint(dep.Secrets),
 	}
 	host := map[string]any{
 		"NetworkMode":   d.ModuleNetwork,

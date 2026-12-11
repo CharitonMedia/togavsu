@@ -27,9 +27,11 @@ type QuiesceRequest struct {
 	Backup string `json:"backup"`
 }
 
-// QuiesceAnswer is the body a module answers a quiesce call with.
+// QuiesceAnswer is the body a module answers a quiesce call with: whether it holds its
+// writes, and while it does, the backup it holds them for.
 type QuiesceAnswer struct {
-	Quiet bool `json:"quiet"`
+	Quiet  bool   `json:"quiet"`
+	Backup string `json:"backup,omitempty"`
 }
 
 // Quiescer serves the quiesce contract for a module that keeps files in its data folder.
@@ -148,26 +150,28 @@ func (q *Quiescer) Resume() {
 // resumeFor resumes the module unless it is quiet for a backup other than the one
 // named, so a late resume from an earlier backup can't let writes run while a later
 // backup copies the module's files. An empty name resumes whatever the module is
-// quiet for. It reports whether the module is quiet after the call.
-func (q *Quiescer) resumeFor(backup string) bool {
+// quiet for. It reports whether the module is quiet after the call, and for which
+// backup.
+func (q *Quiescer) resumeFor(backup string) (bool, string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.quiet && backup != "" && q.backup != "" && backup != q.backup {
-		return true
+		return true, q.backup
 	}
 	if q.quiet {
 		q.quiet = false
 		q.backup = ""
 		q.broadcast()
 	}
-	return false
+	return false, ""
 }
 
 // Handler serves the quiesce path: it checks the core's signature (401 if bad), reads
 // the action (400 if unknown or the body is not JSON), and answers 200 with
-// {"quiet":true} once quiet or {"quiet":false} after a resume. A resume naming a
-// backup other than the one the module is quiet for leaves it quiet and answers
-// {"quiet":true}; a resume naming no backup always resumes. A quiesce call whose
+// {"quiet":true,"backup":...} once quiet or {"quiet":false} after a resume. A resume
+// naming a backup other than the one the module is quiet for leaves it quiet and
+// answers {"quiet":true} with the backup it is quiet for; a resume naming no backup
+// always resumes. A quiesce call whose
 // context ends first returns the module to normal and answers 503.
 func (q *Quiescer) Handler() http.Handler {
 	return http.HandlerFunc(q.serve)
@@ -201,21 +205,22 @@ func (q *Quiescer) serve(w http.ResponseWriter, r *http.Request) {
 	switch req.Action {
 	case QuiesceAction:
 		if err := q.quiesceFor(r.Context(), req.Backup); err != nil {
-			answer(w, http.StatusServiceUnavailable, false)
+			answer(w, http.StatusServiceUnavailable, false, "")
 			return
 		}
-		answer(w, http.StatusOK, true)
+		answer(w, http.StatusOK, true, req.Backup)
 	case ResumeAction:
-		answer(w, http.StatusOK, q.resumeFor(req.Backup))
+		quiet, backup := q.resumeFor(req.Backup)
+		answer(w, http.StatusOK, quiet, backup)
 	default:
 		http.Error(w, "unknown quiesce action", http.StatusBadRequest)
 	}
 }
 
-func answer(w http.ResponseWriter, status int, quiet bool) {
+func answer(w http.ResponseWriter, status int, quiet bool, backup string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(QuiesceAnswer{Quiet: quiet})
+	_ = json.NewEncoder(w).Encode(QuiesceAnswer{Quiet: quiet, Backup: backup})
 }
 
 // Hold wraps the module's handler. A request whose method is not GET, HEAD or OPTIONS

@@ -161,6 +161,10 @@ To reconnect it:
 
 If the line comes back after the next backup, the email to the admins names the reason the module gave. Send that to the module's author.
 
+A module that doesn't answer the first ask within 3 minutes gets no red line. The backup copies its files as they are, the admins get one email, and the next backup asks it again. That copy still restores, but uninstalling the module with its data deleted never relies on it, so take a new backup first. If the email keeps coming, disable and enable the module.
+
+After a restore, a module that was disabled and enabled since the backup was taken has new logins, and the restored records name its old ones. The restore email says so for each such module. Disable and enable it to reconnect it.
+
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
 A release install updates its core each night between 2 and 4 a.m. by default, in the firm's time zone from the Firm tab; a source build never updates itself. If the Firm tab has no time zone, the times are UTC. **Update window start** and **Update window end** move the window, and **Pause automatic updates** stops nightly updates. Togavsu reads these before each scheduled update, so a change needs no restart.

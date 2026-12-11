@@ -113,6 +113,9 @@ func (h *handlers) changeModules(w http.ResponseWriter, r *http.Request) (func()
 	if !ok {
 		return func() {}, true
 	}
+	// A backup waiting on a module to finish its work holds the lock; the change
+	// doesn't wait behind it (the core asks again while it is busy).
+	h.ops.Store.StopPauseWaits("an admin changed a module")
 	held, err := takeLocks(modulesAlone(c.TryChangeModules))
 	if err != nil {
 		writeErr(w, err)

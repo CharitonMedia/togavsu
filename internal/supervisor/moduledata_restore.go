@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // keptModuleData is a restore's hold on its modules and its checked module data,
@@ -25,12 +26,17 @@ type keptModuleData struct {
 	release func(ctx context.Context, outcome map[string]HoldOutcome, rest HoldOutcome) error
 	// unshare ends the restore's share of the module lifecycle lock.
 	unshare func()
-	// installed is each held module's version when the restore stopped it.
-	installed map[string]string
+	// installed is each held module's version when the restore stopped it, and
+	// installedDeployments the fingerprint of its logins then.
+	installed            map[string]string
+	installedDeployments map[string]string
 	// listed, versions: the backup's record of the modules installed when it was
 	// taken (Manifest.ModulesListed, ModuleVersions).
 	listed   bool
 	versions map[string]string
+	// deployments is the backup's record of each module's logins
+	// (Manifest.ModuleDeployments).
+	deployments map[string]string
 	// heldAtBackup are the modules a restore had left stopped when the backup was
 	// taken (Manifest.ModulesHeld).
 	heldAtBackup map[string]bool
@@ -42,6 +48,9 @@ type keptModuleData struct {
 	// databaseOnlyVersions is each database-only module's version when the restore
 	// stopped it.
 	databaseOnlyVersions map[string]string
+	// databaseOnlyDeployments is the fingerprint of each database-only module's
+	// logins when the restore stopped it.
+	databaseOnlyDeployments map[string]string
 }
 
 // outcomes is outcome with every database-only module started again, unless outcome
@@ -67,8 +76,12 @@ func (k keptModuleData) databaseOnlyAs(as HoldOutcome, outcome map[string]HoldOu
 }
 
 // databaseOnlyMismatch returns, for each database-only module the restored database
-// can't run as it is now, why: the backup didn't have it running, or had another
-// version running. An archive that doesn't list its modules can't say, so every
+// can't run as it is now, why: the backup didn't have it running, had another
+// version running, or had it running with other logins. Disabling and enabling a
+// module gives it a new database password and core token without changing its
+// version, and the restored records name the old ones, so a module whose logins the
+// backup didn't record, or recorded as others, stays stopped until an admin
+// reconnects it. An archive that doesn't list its modules can't say, so every
 // database-only module stays stopped after it.
 func (k keptModuleData) databaseOnlyMismatch() map[string]string {
 	out := map[string]string{}
@@ -81,9 +94,21 @@ func (k keptModuleData) databaseOnlyMismatch() map[string]string {
 			out[m] = m + ": stopped: it wasn't running when this backup was taken, so the restored database may not have it installed. Install or start it again to use it."
 		case have != "" && backed != have:
 			out[m] = m + ": stopped: the backup had version " + backed + " running and version " + have + " is installed. Install version " + backed + " to run it."
+		case k.deployments[m] == "" || k.deployments[m] != k.databaseOnlyDeployments[m]:
+			out[m] = m + ": stopped: " + loginsChanged(k.deployments[m])
 		}
 	}
 	return out
+}
+
+// loginsChanged says why a module's logins may not match the restored records,
+// given the backup's fingerprint of them, and how to reconnect it.
+func loginsChanged(backed string) string {
+	why := "this backup didn't record which logins it ran with, so the restored records may not match the logins it has now."
+	if backed != "" {
+		why = "it was set up again with new logins after this backup was taken, so the restored records name its old ones."
+	}
+	return why + " Disable it and enable it again under Administrative > Modules and marketplace to reconnect it."
 }
 
 // finish runs the release with outcome and rest, then ends the restore's share of
@@ -255,7 +280,17 @@ func (o *Operations) holdModules(ctx context.Context, id string) error {
 		unshare()
 		return fmt.Errorf("module data: %w", err)
 	}
+	installedDeployments, err := md.ModuleDeployments(ctx, modules)
+	if err != nil {
+		unshare()
+		return fmt.Errorf("module data: %w", err)
+	}
 	databaseOnlyVersions, err := md.ModuleVersions(ctx, databaseOnly)
+	if err != nil {
+		unshare()
+		return fmt.Errorf("module data: %w", err)
+	}
+	databaseOnlyDeployments, err := md.ModuleDeployments(ctx, databaseOnly)
 	if err != nil {
 		unshare()
 		return fmt.Errorf("module data: %w", err)
@@ -266,12 +301,14 @@ func (o *Operations) holdModules(ctx context.Context, id string) error {
 		return fmt.Errorf("module data: %w", err)
 	}
 	k := keptModuleData{
-		cleanup:              func() {},
-		databaseOnly:         databaseOnly,
-		databaseOnlyVersions: databaseOnlyVersions,
-		installed:            installed,
-		unshare:              unshare,
-		release:              release,
+		cleanup:                 func() {},
+		databaseOnly:            databaseOnly,
+		databaseOnlyVersions:    databaseOnlyVersions,
+		databaseOnlyDeployments: databaseOnlyDeployments,
+		installed:               installed,
+		installedDeployments:    installedDeployments,
+		unshare:                 unshare,
+		release:                 release,
 	}
 	o.jobsMu.Lock()
 	if o.moduleSpool == nil {
@@ -294,6 +331,7 @@ func (o *Operations) keepModuleData(id string, payload RestorePayload, safety st
 	k.safety = safety
 	k.listed = payload.Manifest.ModulesListed
 	k.versions = payload.Manifest.ModuleVersions
+	k.deployments = payload.Manifest.ModuleDeployments
 	k.heldAtBackup = map[string]bool{}
 	for _, m := range payload.Manifest.ModulesHeld {
 		k.heldAtBackup[m] = true
@@ -310,7 +348,7 @@ func (o *Operations) keepModuleData(id string, payload RestorePayload, safety st
 				cleanup()
 				return err
 			}
-			kept = append(kept, RestoredModuleData{Module: e.Module, Path: dest, Unusable: e.Unusable, NotQuiet: e.NotQuiet})
+			kept = append(kept, RestoredModuleData{Module: e.Module, Path: dest, Unusable: e.Unusable, NotQuiet: e.NotQuiet, Omitted: e.Omitted})
 		}
 		k.entries = kept
 		k.cleanup = cleanup
@@ -536,6 +574,17 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 		default:
 			line = e.Module + ": put back from the backup"
 		}
+		// The module installed now may run with other logins than the restored
+		// records name, so starting it as it is won't reconnect it.
+		if kept.listed && have != "" && (backed == "" || backed == have) {
+			if dep := kept.deployments[e.Module]; dep == "" || dep != kept.installedDeployments[e.Module] {
+				warned = true
+				if !strings.HasSuffix(line, ".") {
+					line += "."
+				}
+				line += " It may not connect as it is: " + loginsChanged(dep)
+			}
+		}
 		// The backup copied this module before it finished its in-flight work, so
 		// a record it had just saved may have no file yet.
 		if e.NotQuiet != "" {
@@ -545,6 +594,15 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 			}
 			line += " It hadn't finished its work when the backup was taken, so a file that goes with one of its last records may be missing: " + Scrub(e.NotQuiet)
 			slog.Warn("restore: module data was copied before the module finished its work", "restore", rec.ID, "module", e.Module, "reason", e.NotQuiet)
+		}
+		// The copy left out entries a restore can't write back, so they aren't there.
+		if len(e.Omitted) > 0 {
+			warned = true
+			if !strings.HasSuffix(line, ".") {
+				line += "."
+			}
+			line += fmt.Sprintf(" The backup left out %d %s a restore can't write back, so %s: %s", len(e.Omitted), plural(len(e.Omitted), "entry", "entries"), plural(len(e.Omitted), "it isn't there", "they aren't there"), Scrub(omittedList(e.Omitted)))
+			slog.Warn("restore: module data entries the backup left out aren't put back", "restore", rec.ID, "module", e.Module, "entries", e.Omitted)
 		}
 		lines = append(lines, line)
 	}
@@ -861,6 +919,15 @@ func (o *Operations) backupCoversModuleData(ctx context.Context, md ModuleData, 
 	if !listed {
 		return ErrNoModuleCopy
 	}
+	// A restore since the backup that put back another backup's files and rows for
+	// the module leaves this backup without what a delete would remove, whatever the
+	// module's restored record says about when its data last changed. A restore of
+	// this backup puts back what it holds.
+	if after, err := o.restoreSince(meta.CreatedAt, backup); err != nil {
+		return fmt.Errorf("%w: can't tell whether a restore replaced the module's files after backup %s: %v", ErrNoModuleCopy, backup, err)
+	} else if after != "" {
+		return fmt.Errorf("%w: restore %s replaced the module's files after backup %s was taken; take a new backup first", ErrNoModuleCopy, after, backup)
+	}
 	// The record alone isn't enough: the archive itself has to open, pass its
 	// checks and hold a copy of the module's files a restore can put back.
 	// The passphrase is read here, not taken from Store: a supervisor that hasn't run
@@ -870,6 +937,19 @@ func (o *Operations) backupCoversModuleData(ctx context.Context, md ModuleData, 
 		return fmt.Errorf("%w: backup %s can't be opened: %v", ErrNoModuleCopy, backup, err)
 	}
 	err = o.Store.Restore(ctx, backup, pass, func(_ context.Context, p RestorePayload) error {
+		// A copy taken while the module was still working, or one that left entries
+		// out, is not the module's whole data.
+		for _, e := range p.Manifest.ModuleData {
+			if e.Module != module {
+				continue
+			}
+			if e.NotQuiet != "" {
+				return fmt.Errorf("%w: backup %s copied module %s while it was still working (%s); take a new backup first", ErrNoModuleCopy, backup, module, e.NotQuiet)
+			}
+			if len(e.Omitted) > 0 {
+				return fmt.Errorf("%w: backup %s left out %d of module %s's entries: %s", ErrNoModuleCopy, backup, len(e.Omitted), module, omittedList(e.Omitted))
+			}
+		}
 		for _, e := range p.ModuleData {
 			if e.Module != module {
 				continue
@@ -885,4 +965,61 @@ func (o *Operations) backupCoversModuleData(ctx context.Context, md ModuleData, 
 		return fmt.Errorf("%w: backup %s can't be read back: %v", ErrNoModuleCopy, backup, err)
 	}
 	return err
+}
+
+// omittedList names up to ten entries a module copy left out, with how many more.
+func omittedList(names []string) string {
+	const show = 10
+	if len(names) <= show {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:show], ", ") + fmt.Sprintf(" and %d more", len(names)-show)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// restoreSince returns a restore that may have put other module files in place than
+// backup holds, at or after t, the time backup was taken: one that hasn't finished,
+// or, among the ones that finished after t with their swap committed, the latest,
+// unless it put back backup itself. Empty when there is none.
+func (o *Operations) restoreSince(t time.Time, backup string) (string, error) {
+	if o.Journal == nil {
+		return "", nil
+	}
+	all, err := o.Journal.read()
+	if err != nil {
+		return "", err
+	}
+	var ids []string
+	for id := range all {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	latest, latestFrom := "", ""
+	var latestAt time.Time
+	for _, id := range ids {
+		item := all[id]
+		if !o.restoreTouchedModules(id) {
+			continue
+		}
+		if !item.terminal() || item.Record.Finished.IsZero() {
+			return id, nil
+		}
+		at := item.Record.Finished
+		if at.Before(t) {
+			continue
+		}
+		if latest == "" || !at.Before(latestAt) {
+			latest, latestFrom, latestAt = id, item.Record.BackupID, at
+		}
+	}
+	if latest == "" || latestFrom == backup {
+		return "", nil
+	}
+	return latest, nil
 }

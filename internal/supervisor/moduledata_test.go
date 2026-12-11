@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -38,6 +39,9 @@ type dataRuntime struct {
 	held map[string]bool
 	// versions is each module's installed version.
 	versions map[string]string
+	// deployments is each module's login fingerprint; a module not named has
+	// "logins-" and its name, and "" has none.
+	deployments map[string]string
 	// shared counts holders of the lifecycle lock.
 	shared int
 	// failList is what listing the module volumes returns.
@@ -105,6 +109,25 @@ func (r *dataRuntime) ModuleVersions(_ context.Context, modules []string) (map[s
 		}
 		if v != "" {
 			out[m] = v
+		}
+	}
+	return out, nil
+}
+
+func (r *dataRuntime) ModuleDeployments(_ context.Context, modules []string) (map[string]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]string{}
+	for _, m := range modules {
+		if v, ok := r.versions[m]; ok && v == "" {
+			continue
+		}
+		d, ok := r.deployments[m]
+		if !ok {
+			d = "logins-" + m
+		}
+		if d != "" {
+			out[m] = d
 		}
 	}
 	return out, nil
@@ -520,8 +543,12 @@ func TestBackupLeavesOutEntriesARestoreCantWrite(t *testing.T) {
 	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": raw.Bytes()}, true)
 	rt.vols["docs"] = dataTar(t, map[string]string{"togavsu-data/note.txt": "changed"})
 	rec, err := ops.Restore(context.Background(), id)
-	if err != nil || rec.Status != "completed" || strings.Join(rec.ModuleData, "|") != "docs: put back from the backup" {
+	if err != nil || rec.Status != "completed" || strings.Join(rec.ModuleData, "|") != "docs: put back from the backup. The backup left out 1 entry a restore can't write back, so it isn't there: togavsu-data/pipe" {
 		t.Fatalf("restore %+v %v", rec, err)
+	}
+	entries, _, _ := backupModuleData(t, ops.Store, id)
+	if strings.Join(entries["docs"].Omitted, ",") != "togavsu-data/pipe" {
+		t.Fatalf("the backup didn't record what it left out: %+v", entries["docs"])
 	}
 	tr := tar.NewReader(bytes.NewReader(rt.vols["docs"]))
 	var names []string
@@ -925,20 +952,35 @@ func TestModuleDataTarLinks(t *testing.T) {
 		}
 		return checkModuleDataTar(f)
 	}
+	// A symlink is kept as a symlink wherever it points, absolute or out of the
+	// folder: the restore writes the link itself and never writes through it.
 	good := build(entry{tar.TypeSymlink, "link", "a.txt"}, entry{tar.TypeLink, "hard", moduleDataRoot + "/a.txt"},
-		entry{tar.TypeSymlink, "sub/up", "../a.txt"})
+		entry{tar.TypeSymlink, "sub/up", "../a.txt"}, entry{tar.TypeSymlink, "abs", "/var/lib/module/a.txt"},
+		entry{tar.TypeSymlink, "out", "../../etc/passwd"})
 	var out bytes.Buffer
 	if skipped, err := filterModuleDataTar(bytes.NewReader(good), &out); err != nil || len(skipped) != 0 {
-		t.Fatalf("links inside the folder: skipped %v, %v", skipped, err)
+		t.Fatalf("links: skipped %v, %v", skipped, err)
 	}
 	if err := check(out.Bytes()); err != nil {
-		t.Fatalf("links inside the folder refused at restore: %v", err)
+		t.Fatalf("links refused at restore: %v", err)
+	}
+	kept := map[string]string{}
+	tr := tar.NewReader(bytes.NewReader(out.Bytes()))
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			break
+		}
+		if hdr.Typeflag == tar.TypeSymlink {
+			kept[hdr.Name] = hdr.Linkname
+		}
+	}
+	if kept[moduleDataRoot+"/abs"] != "/var/lib/module/a.txt" || kept[moduleDataRoot+"/out"] != "../../etc/passwd" {
+		t.Fatalf("symlinks not kept as symlinks: %v", kept)
 	}
 	bad := map[string]entry{
-		"absolute link":          {tar.TypeSymlink, "abs", "/etc/passwd"},
-		"link out of the folder": {tar.TypeSymlink, "out", "../../etc/passwd"},
-		"hard link outside":      {tar.TypeLink, "hard", "etc/passwd"},
-		"hard link to nothing":   {tar.TypeLink, "hard", moduleDataRoot + "/missing"},
+		"hard link outside":    {tar.TypeLink, "hard", "etc/passwd"},
+		"hard link to nothing": {tar.TypeLink, "hard", moduleDataRoot + "/missing"},
 	}
 	for name, e := range bad {
 		t.Run(name, func(t *testing.T) {
@@ -1158,5 +1200,109 @@ func filesRollbackRemovesCreatedVolume(t *testing.T, listFails bool) {
 	}
 	if !found {
 		t.Fatalf("no notice names the removed volume: %+v", notes)
+	}
+}
+
+// symlinkVolume is a module folder holding an absolute symlink, a file and a named
+// pipe, the one entry kind a restore can't write back.
+func symlinkVolume(t *testing.T) []byte {
+	t.Helper()
+	var raw bytes.Buffer
+	tw := tar.NewWriter(&raw)
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: moduleDataRoot + "/", Mode: 0o700})
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: moduleDataRoot + "/a.txt", Mode: 0o600, Size: 1})
+	_, _ = tw.Write([]byte("a"))
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: moduleDataRoot + "/current", Linkname: "/var/lib/module/a.txt", Mode: 0o777})
+	_ = tw.Close()
+	return raw.Bytes()
+}
+
+// An absolute symlink inside a module's folder is backed up as a symlink and
+// counts toward a whole copy. A copy that left entries out, one taken while the
+// module was still working, and one older than a restore that replaced the module's
+// files are never used to clear the module's data on uninstall.
+func TestOnlyAWholeQuietCopyClearsAModulesData(t *testing.T) {
+	ctx := context.Background()
+	var piped bytes.Buffer
+	tw := tar.NewWriter(&piped)
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: moduleDataRoot + "/", Mode: 0o700})
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: moduleDataRoot + "/abs", Linkname: "/etc/hostname", Mode: 0o777})
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeFifo, Name: moduleDataRoot + "/pipe", Mode: 0o600})
+	_ = tw.Close()
+	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": symlinkVolume(t), "intake": piped.Bytes()}, true)
+	_, names, _ := backupModuleData(t, ops.Store, id)
+	if !slices.Contains(names["docs"], moduleDataRoot+"/current") || !slices.Contains(names["intake"], moduleDataRoot+"/abs") {
+		t.Fatalf("the backup didn't keep the symlinks: %v", names)
+	}
+	if err := ops.backupCoversModuleData(ctx, rt, "docs", id); err != nil {
+		t.Fatalf("a whole copy with an absolute symlink was refused: %v", err)
+	}
+	if err := ops.backupCoversModuleData(ctx, rt, "intake", id); !errors.Is(err, ErrNoModuleCopy) || !strings.Contains(err.Error(), "left out 1 of module intake's entries: togavsu-data/pipe") {
+		t.Fatalf("a copy that left an entry out counted: %v", err)
+	}
+
+	// A copy taken while the module was still working doesn't count.
+	ops.Store.Quiesce = &fakeQuiesce{fail: map[string]string{"docs": "module answered 503 Service Unavailable"}}
+	busy, err := ops.Store.Create(ctx, reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.backupCoversModuleData(ctx, rt, "docs", busy.ID); !errors.Is(err, ErrNoModuleCopy) || !strings.Contains(err.Error(), "while it was still working") {
+		t.Fatalf("a not-quiet copy counted: %v", err)
+	}
+	ops.Store.Quiesce = nil
+
+	// After a restore puts back another backup's module files, a backup from before
+	// it doesn't count; restoring that backup again, or a new backup, does.
+	ops.ApplyDump = func(ctx context.Context, _ io.Reader) error {
+		return recordSwapCommitted(ctx, "origdb", "freshdb", "replaceddb")
+	}
+	var tick sync.Mutex
+	clock := time.Now()
+	ops.Now = func() time.Time {
+		tick.Lock()
+		defer tick.Unlock()
+		clock = clock.Add(time.Minute)
+		return clock
+	}
+	ops.Store.Now = ops.Now
+	if rec, err := ops.Restore(ctx, busy.ID); err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if err := ops.backupCoversModuleData(ctx, rt, "docs", id); !errors.Is(err, ErrNoModuleCopy) || !strings.Contains(err.Error(), "take a new backup first") {
+		t.Fatalf("a backup older than the restore counted: %v", err)
+	}
+	if rec, err := ops.Restore(ctx, id); err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if err := ops.backupCoversModuleData(ctx, rt, "docs", id); err != nil {
+		t.Fatalf("the backup the latest restore put back was refused: %v", err)
+	}
+	if err := ops.backupCoversModuleData(ctx, rt, "docs", busy.ID); !errors.Is(err, ErrNoModuleCopy) {
+		t.Fatalf("a backup another restore replaced counted: %v", err)
+	}
+	fresh, err := ops.Store.Create(ctx, reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.backupCoversModuleData(ctx, rt, "docs", fresh.ID); err != nil {
+		t.Fatalf("a backup taken after the restore was refused: %v", err)
+	}
+}
+
+// A module set up again with new logins after the backup (disabled and enabled)
+// gets its files back, and its line says how to reconnect it, since the restored
+// records name its old logins.
+func TestRestoreSaysHowToReconnectAModuleWithNewLogins(t *testing.T) {
+	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
+	rt.mu.Lock()
+	rt.deployments = map[string]string{"docs": "logins-docs-new"}
+	rt.mu.Unlock()
+	rec, err := ops.Restore(context.Background(), id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if got := strings.Join(rec.ModuleData, "\n"); !strings.Contains(got, "docs: put back from the backup. It may not connect as it is: it was set up again with new logins") {
+		t.Fatalf("line %q", got)
 	}
 }

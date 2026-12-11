@@ -257,6 +257,7 @@ func (o *Operations) CreateBackup(ctx context.Context, reason string) (BackupMet
 	if o.shutting.Load() {
 		return BackupMeta{}, ErrShuttingDown
 	}
+	o.Store.StopPauseWaits("another backup started")
 	held, err := takeLocks(gateLock(ctx, o.Gate))
 	if err != nil {
 		return BackupMeta{}, err
@@ -279,6 +280,7 @@ func (o *Operations) Update(ctx context.Context, force bool) (UpdateResult, erro
 	if o.shutting.Load() {
 		return UpdateResult{}, ErrShuttingDown
 	}
+	o.Store.StopPauseWaits("an update started")
 	held, err := takeLocks(gateLock(ctx, o.Gate))
 	if err != nil {
 		return UpdateResult{}, err
@@ -320,6 +322,7 @@ func (o *Operations) DeleteBackup(ctx context.Context, id string) error {
 	if o.shutting.Load() {
 		return ErrShuttingDown
 	}
+	o.Store.StopPauseWaits("an admin deleted a backup")
 	// The module lifecycle lock is held shared, so a backup an uninstall's delete
 	// relies on stays while that uninstall's lease is held, as well as while it is pinned.
 	held, err := takeLocks(gateLock(ctx, o.Gate), modulesShared(o.moduleData()))
@@ -607,6 +610,7 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 	if o.shutting.Load() {
 		return RestoreRecord{}, nil, ErrShuttingDown
 	}
+	o.Store.StopPauseWaits("a restore started")
 	gate, err := takeLocks(gateLock(ctx, o.Gate))
 	if err != nil {
 		return RestoreRecord{}, nil, err

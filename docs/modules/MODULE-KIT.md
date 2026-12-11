@@ -434,9 +434,9 @@ Before it pauses the container, the core posts to that path with
 
 On `quiesce`, stop starting new writes to your schema or your data folder. New writes
 wait; they do not fail. Wait until every write already started has finished, then answer
-200 with `{"quiet":true}`. If the request ends first, because the core gave up or the
-connection dropped, go back to normal and answer 503. A `quiesce` while already quiet
-waits for writes in flight again and answers 200.
+200 with `{"quiet":true,"backup":"<backup id>"}`. If the request ends first, because the
+core gave up or the connection dropped, go back to normal and answer 503. A `quiesce`
+while already quiet waits for writes in flight again and answers 200.
 
 After the copy the core posts `{"action": "resume", "backup": "<backup id>"}`. Let writes
 run again and answer 200 with `{"quiet":false}`. A `resume` when not quiet also answers
@@ -447,8 +447,16 @@ always resumes. A supervisor that stops before it resumes a module asks again at
 start, naming the same backup, and keeps asking until the module answers. A
 bad signature gets 401; an unknown action or a body that is not JSON gets 400.
 
-Set no time limit on any of this. The core decides how long it waits and ends the
-request when it stops.
+The core reads the answer, not only the status. A `quiesce` answered `{"quiet":false}`
+counts as failed. A `resume` answered `{"quiet":true}` counts as failed too, unless it
+names a backup other than the one resumed: that backup quieted the module and resumes it.
+An answer that isn't this JSON counts as failed. An empty 2xx answer counts as done.
+
+Set no time limit on any of this. The supervisor waits up to 3 minutes for a module to
+answer `quiesce`, then ends the request and copies the module's folder as it is. That copy
+is marked not quiet, the admins get one email, and uninstalling with Delete data never
+relies on it. The next backup asks again. A restore, an update, another backup, or an admin
+changing a module ends the request at once.
 
 `modulekit.Quiescer` does all of it:
 
