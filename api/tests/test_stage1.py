@@ -325,7 +325,7 @@ class Stage1InventoryTest(unittest.TestCase):
             digest = hashlib.sha256(disk.encode("utf-8")).hexdigest()
             rel = str(path.relative_to(ROOT))
             self.assertEqual(self.inventory["baseline_artifacts"][rel], {
-                "api/openapi/v1/openapi.json": "e2aad30720be7394306142b786649c0414d620fc595c175d63a924989e3d8195",
+                "api/openapi/v1/openapi.json": "e129ce70855d56e09428acbf107a3c5cd62c9e794917a5c37118d037130fab3d",
                 "api/openapi/marketplace/openapi.json": "d5a6b6855048a88944827473bf431ec22c5ff98275d446a6af715f72e581eefb",
                 "api/openapi/v1/mcp-tools.json": "4581fcdcb373bf6d4e17dbd1676a618089604c77836d4840b8d85f5b85363fc6",
                 "docs/api/coverage.md": "a7a9f8a630722b302c13338135e0e36ffab008b1acfced995de4ac3aaad94bfa",
