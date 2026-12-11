@@ -24,10 +24,12 @@ update_method, cancel_plan, schedule_invoice and cancel_scheduled, and the admin
 push. The consumer is the core itself, so no module consumes this contract and there's no consumer-provider link:
 the module recorded on each plan, autopay and scheduled charge takes the link's place, and the admin's choice in
 `payments.processor` (Payment processor) decides only where new ones go. The sixth operation,
-start_autopay_payment, is optional. A module with the setup but without it gets everything the five operations
-give, new autopay included: the pay page shows the autopay box for it, and the autopay's first payment goes through
-the processor authorization grant as any module payment does, with no page opened by the core (see New plans and
-new autopay). A module that also provides it gets the client sent to its page for that payment.
+start_autopay_payment, is optional for plans and required for new autopay. A module with the setup but without it
+keeps everything the five operations give, plans and autopays already running included, but the pay page shows no
+autopay box for it: the core's pay page has no card or bank account fields for a module, and an ordinary module
+payment on it gives the client no way to pay either, so the page start_autopay_payment opens is the only place a
+client can pay a module for an autopay's first payment. Without it, the client would be told the module has a
+payment that was never made.
 
 ## Which module serves a plan or autopay
 
@@ -35,12 +37,10 @@ new autopay). A module that also provides it gets the client sent to its page fo
   `payments.processor` names, when that isn't `lawpay` and the module has its setup. When a client pays with the
   autopay box ticked, the core stores the processor initialization for the module `payments.processor` names
   for the pay page and queues that module's `processor_authorization` grant in `payment.processor_authorized`.
-  With a module that provides start_autopay_payment, the core then sends it start_autopay_payment and the browser
-  to its page. With a module of the five base operations, the core opens no page: the pay page says the module
-  has the payment, and the module takes it through the grant, as it takes any processor payment. Either way the
-  module records the charge with `createPayment` under the grant, with its id for the charge as
-  `reference_number`, and once that payment is completed the core records on the autopay the module that made
-  the charge, with that charge as its source.
+  The core then sends it start_autopay_payment and the browser to its page; the box shows only for a module that
+  provides that operation. The module records the charge with `createPayment` under the grant, with its id for
+  the charge as `reference_number`, and once that payment is completed the core records on the autopay the module
+  that made the charge, with that charge as its source.
   Each scheduled charge records the module schedule_invoice went to.
 - **Every call after that.** Each operation goes to the module recorded on the row it acts on, never to the one
   `payments.processor` names now: create_plan, update_method and cancel_plan to the plan's module;
@@ -181,9 +181,9 @@ the charge the call asked for. The shared `not_found` means the provider made no
 - **start_autopay_payment** `{ "initialization_id": "<core processor initialization id>", "payment_id": "...",
   "matter_id": "...", "contact_id": "...", "amount_cents": integer, "destination": "trust", "trust_account_id": "...",
   "return_url": "<core page address>" }` returns `{ "session_id": "...", "authorization_url": "<https address of the
-  provider's page>" }`. Optional. It opens the provider's page for the one payment an autopay starts from; a
-  provider without it takes that payment through its grant instead, and the rest of this item doesn't apply to it.
-  The core calls it
+  provider's page>" }`. Optional for plans; a provider without it gets no new autopay, because the pay page offers
+  the autopay box only for a provider that has it. It opens the provider's page for the one payment an autopay
+  starts from, the only place the client pays a module for it. The core calls it
   when a client, in their own portal session, pays a trust deposit on the pay page with the autopay box ticked:
   `POST /api/v1/payments/processor-initializations` has stored the processor initialization, with the box, the
   limit and the words the client agreed to, and queued its `processor_authorization` grant to this module in
@@ -300,8 +300,9 @@ autopay it adds `autopay_id` and `matter_id` to schedule_invoice, the error code
 `kind` with the autopay fields to both occurrence events. Because the payer enters the card for an autopay's first
 payment on the provider's page too, it adds the operation start_autopay_payment, which opens that page for the
 pay page's processor initialization and returns `session_id` and `authorization_url`. It is optional, so a
-provider built to the five operations keeps working, new autopay included: its first payment goes through the
-processor authorization grant, as the five operations describe. PRD 5.9 stores the processor only on payment_plans;
+provider built to the five operations keeps its plans and its running autopays, but the pay page offers it no new
+autopay: the core's pay page has no payment fields for a module, so without this page the client would have no way
+to make the first payment. PRD 5.9 stores the processor only on payment_plans;
 the core also records it on each invoice autopay and each scheduled autopay charge, so every later call and event
 for them stays with that module.
 

@@ -170,28 +170,28 @@ const payHostedFields = `(function () {
  function showFee(){var amount=fees[value('fee-type')];if(expectedField)expectedField.value=amount===undefined?'':String(amount);document.getElementById('fee-amount').textContent=amount?'$'+(amount/100).toFixed(2):'Set the consultation fee in Admin > Payments.';}
  function report(code,detail){out.textContent=detail;fetch('/api/v1/portal/pay/client-error',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value},body:JSON.stringify({matter_id:form.getAttribute('data-matter'),error_code:code})}).catch(function(){});}
  function showAutopay(init){if(init.autopay&&init.autopay.offered){autopayText=init.autopay.authorization_text;document.getElementById('autopay-terms').textContent=autopayText;document.getElementById('autopay-cap').value=(init.autopay.default_cap_cents/100).toFixed(2);document.getElementById('autopay').hidden=false;}}
- // PRD 5.8: with a processor module that offers autopay, the card is entered with the
- // module, so the page keeps the amount and the autopay box and hands the deposit to the
- // module. Any other module handles the payment on its own.
+ // PRD 5.8: with a processor module that offers autopay (it provides start_autopay_payment),
+ // the card is entered on the module's own page, so the page keeps the amount and the
+ // autopay box and hands the deposit to the module. Any other module handles the payment
+ // on its own, outside this page.
  function moduleForm(){['pay-with','pay-bank'].forEach(function(id){var set=el(id);if(set){set.hidden=true;set.disabled=true;}});['billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year','card-number','card-cvv'].forEach(function(id){var el=document.getElementById(id),label=el&&el.closest('label');if(el)el.required=false;if(label)label.hidden=true;});
   document.getElementById('pay-by').textContent='The firm\'s payment module takes your card or bank details. They never reach our servers.';
   document.getElementById('pay-amount').value=moduleInit.amount_cents?(moduleInit.amount_cents/100).toFixed(2):'';showAutopay(moduleInit);
   button.textContent='Continue to payment';ready=true;button.disabled=false;}
  async function moduleSubmit(){var body={processor_module_id:moduleInit.processor,contact_id:moduleInit.contact_id,matter_id:form.getAttribute('data-matter'),amount_cents:Math.round(Number(value('pay-amount'))*100),destination:'trust',trust_account_id:moduleInit.trust_account_id};
   if(form.getAttribute('data-replenishment'))body.replenishment_request_id=form.getAttribute('data-replenishment');
-  if(autopayText&&document.getElementById('autopay-on').checked){body.autopay=true;body.autopay_cap_cents=Math.round(Number(value('autopay-cap'))*100);body.autopay_authorization_text=autopayText;}
-  // payment.plans.v1: with the autopay box ticked and a module that provides
-  // start_autopay_payment, the card is entered only on the module's page, so the browser
-  // goes to authorization_url at once. Until the client gets there nothing can be charged,
-  // so a refusal leaves the form usable. A module with only the five base operations
-  // answers no address: it takes the payment through its grant, as any module payment.
-  if(body.autopay){var started=await post('/api/v1/payments/processor-initializations',body,window.crypto.randomUUID()),page=started.authorization_url;
-   ready=false;attemptLocked=true;
-   if(page===undefined){out.textContent='The payment module has your payment. It finishes the charge, and the payment and your autopay show in your portal once it goes through.';return;}
-   if(typeof page!=='string'||page.indexOf('https://')!==0){out.textContent='The payment module\'s page didn\'t open, so nothing was charged. Please contact the firm.';return;}
-   out.textContent='Opening the payment module\'s page.';window.location.href=page;return;}
-  attemptLocked=true;await post('/api/v1/payments/processor-initializations',body,window.crypto.randomUUID());ready=false;
-  out.textContent='The payment module has your payment. It finishes the charge, and the payment shows in your portal once it goes through.';}
+  // payment.plans.v1: the card or bank account is entered only on the module's page
+  // (start_autopay_payment), which opens for a deposit with the autopay box ticked, so the
+  // browser goes to authorization_url at once. This page has no card fields for a module, so
+  // with the box unticked it sends nothing and says so. Until the client gets to the module's
+  // page nothing can be charged, so a refusal leaves the form usable, and an answer with no
+  // https address is never taken as a payment.
+  if(!(autopayText&&document.getElementById('autopay-on').checked)){out.textContent='Nothing was charged. With the firm\'s payment module, this page takes a deposit only with autopay, on the module\'s own page. Tick the autopay box to go there, or contact the firm to pay another way.';return;}
+  body.autopay=true;body.autopay_cap_cents=Math.round(Number(value('autopay-cap'))*100);body.autopay_authorization_text=autopayText;
+  var started=await post('/api/v1/payments/processor-initializations',body,window.crypto.randomUUID()),page=started.authorization_url;
+  ready=false;attemptLocked=true;
+  if(typeof page!=='string'||page.indexOf('https://')!==0){out.textContent='The payment module\'s page didn\'t open, so nothing was charged. Please contact the firm.';return;}
+  out.textContent='Opening the payment module\'s page.';window.location.href=page;}
  function post(path,body,key){var headers={'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value};if(key)headers['Idempotency-Key']=key;return fetch(path,{method:'POST',headers:headers,body:JSON.stringify(body)}).then(async function(res){var data=await res.json();if(!res.ok){var error=new Error(data.error||data.message||'Payment failed');error.code=data.code;error.details=data.details;throw error;}return data;});}
  async function start(){
   if(!staff){var init=await post('/api/v1/portal/pay/init',{purpose:'trust_deposit',matter_id:form.getAttribute('data-matter'),replenishment_request_id:form.getAttribute('data-replenishment')});if(init.processor!=='lawpay'){if(init.autopay&&init.autopay.offered){moduleInit=init;moduleForm();return;}out.textContent='The selected payment processor module is handling this payment.';return;}session=init.session_token;document.getElementById('pay-amount').value=init.amount_cents?(init.amount_cents/100).toFixed(2):'';

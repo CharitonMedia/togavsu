@@ -74,11 +74,11 @@ func inAutopay(ctx context.Context) bool { return ctx.Value(autopayKey{}) != nil
 func (s *Service) autopayOn() bool { return s.autopayDB != nil }
 
 // autopayOffer reports whether the pay page shows the autopay box now: with built-in
-// LawPay, or with a processor module that has its payment.plans.v1 setup, the five base
-// operations (PRD 5.8). start_autopay_payment is optional: a module that also provides it
-// gets the client sent to its page for the first payment; one without it takes that
-// payment through its processor authorization grant, as any module payment, and the
-// autopay turns on from the charge it records under the grant.
+// LawPay, or with a processor module that has its payment.plans.v1 setup and also
+// provides start_autopay_payment (PRD 5.8). The pay page has no card or bank account
+// fields for a module, so the client can pay a module only on the page that operation
+// opens; a module with only the five base operations gets no box, and keeps its plans and
+// its running autopays.
 func (s *Service) autopayOffer(ctx context.Context) AutopayOffer {
 	return s.autopayOfferFor(ctx, s.setting(ctx, "payments.processor"))
 }
@@ -86,7 +86,7 @@ func (s *Service) autopayOffer(ctx context.Context) AutopayOffer {
 func (s *Service) autopayOfferFor(ctx context.Context, processor string) AutopayOffer {
 	out := AutopayOffer{DefaultCapCents: domain.Cents(s.settingInt(ctx, "payments.autopay_default_cap_cents")),
 		AuthorizationText: s.autopayText(ctx)}
-	out.Offered = s.autopayOn() && s.setting(ctx, "payments.autopay_enabled") == "true" && s.autopayProcessorReady(ctx, processor)
+	out.Offered = s.autopayOn() && s.setting(ctx, "payments.autopay_enabled") == "true" && s.autopayCheckoutReady(ctx, processor)
 	return out
 }
 
@@ -95,7 +95,7 @@ func (s *Service) autopayText(ctx context.Context) string {
 }
 
 // errAutopayModule refuses autopay with a processor module that lacks its
-// payment.plans.v1 setup.
+// payment.plans.v1 setup or start_autopay_payment.
 func errAutopayModule() error {
 	return &PaymentError{Message: "The firm's payment module doesn't support autopay, so no charge was made. Untick the autopay box and pay again.", Code: "autopay_unavailable", HTTPStatus: http.StatusConflict}
 }
@@ -127,7 +127,7 @@ func (s *Service) checkAutopayInput(ctx context.Context, p domain.Principal, in 
 	if !ClientOnly(p) || p.SessionID.IsZero() || !p.TokenID.IsZero() || p.ModuleID != "" {
 		return domain.Forbidden("Only the client can turn on autopay, from the pay page in their portal. No charge was made.")
 	}
-	if processor != BuiltinLawPay && !s.autopayProcessorReady(ctx, processor) {
+	if processor != BuiltinLawPay && !s.autopayCheckoutReady(ctx, processor) {
 		return errAutopayModule()
 	}
 	if !s.autopayOfferFor(ctx, processor).Offered {
