@@ -1,0 +1,177 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/bootstrap"
+	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
+)
+
+// outValue is the value of key= in a command's stdout, or "" when the line is missing.
+func outValue(out, key string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(line, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+func parsedVersions(t *testing.T, raw string) []int {
+	t.Helper()
+	vs, err := parseVersions(raw)
+	if err != nil {
+		t.Fatalf("versions %q: %v", raw, err)
+	}
+	return vs
+}
+
+// coreObjects lists schema core's tables, columns and functions, as kind:name.
+func coreObjects(t *testing.T, q *sql.DB) []string {
+	t.Helper()
+	rows, err := q.Query(`SELECT 'table:' || tablename FROM pg_tables WHERE schemaname = 'core'
+		UNION ALL SELECT 'column:' || table_name || '.' || column_name FROM information_schema.columns WHERE table_schema = 'core'
+		UNION ALL SELECT 'function:' || p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'core'
+		ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// blocker returns SQL that puts something in the way of creating object, and SQL that
+// clears it again.
+func blocker(object string) (block, clear string) {
+	kind, name, _ := strings.Cut(object, ":")
+	switch kind {
+	case "table":
+		return `CREATE TABLE core.` + name + ` (blocker int)`, `DROP TABLE core.` + name
+	case "column":
+		tbl, col, _ := strings.Cut(name, ".")
+		return `ALTER TABLE core.` + tbl + ` ADD COLUMN ` + col + ` int`, `ALTER TABLE core.` + tbl + ` DROP COLUMN ` + col
+	default:
+		return `CREATE FUNCTION core.` + name + `() RETURNS int LANGUAGE sql AS 'SELECT 1'`, `DROP FUNCTION core.` + name + `()`
+	}
+}
+
+// TestMigrateDownCommand (AC-016): core migrate prints the versions it committed, and
+// still names them when a later migration fails; core migrate-down undoes the newest
+// ones, prints reverted=, and leaves the ledgers sealed; it exits 3 with nothing changed
+// when a version has no down section, and 2 for a bad version list.
+func TestMigrateDownCommand(t *testing.T) {
+	ctx := context.Background()
+	super := testkit.NewDatabase(t, "md", "cmd/core/"+t.Name())
+	appDSN := testkit.AppRole(t, super)
+	syntheticEnv(t)
+	t.Setenv("TOGAVSU_DATABASE_URL", appDSN)
+	t.Setenv(bootstrap.AdminDatabaseURLName, testkit.AdminURL(t))
+	admin, err := db.OpenPostgres(super, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	appDB, err := db.OpenPostgres(appDSN, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer appDB.Close()
+	sealed := func(stage string) {
+		t.Helper()
+		if err := db.VerifySealed(ctx, appDB); err != nil {
+			t.Fatalf("%s: VerifySealed: %v", stage, err)
+		}
+	}
+	run := func(f func(*bytes.Buffer, *bytes.Buffer) int) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := f(&out, &errb)
+		return code, out.String(), errb.String()
+	}
+	migrateNow := func() (int, string, string) {
+		return run(func(o, e *bytes.Buffer) int { return migrate(ctx, o, e) })
+	}
+	down := func(args ...string) (int, string, string) {
+		return run(func(o, e *bytes.Buffer) int { return migrateDown(ctx, args, o, e) })
+	}
+
+	code, out, errs := migrateNow()
+	all := parsedVersions(t, outValue(out, "applied"))
+	if code != 0 || outValue(out, "migrated") != "true" || len(all) < 3 {
+		t.Fatalf("first migrate: exit %d stdout %q stderr %q", code, out, errs)
+	}
+	sealed("first migrate")
+	newest, second := all[len(all)-1], all[len(all)-2]
+
+	// Bad version lists exit 2 before touching the database.
+	for _, args := range [][]string{nil, {""}, {"x"}, {"0"}, {"5,-1"}, {"1", "2"}} {
+		if code, _, _ := down(args...); code != 2 {
+			t.Fatalf("migrate-down %q: exit %d", args, code)
+		}
+	}
+
+	// The first core migration has no down section: exit 3, and nothing is undone,
+	// including the newest one named with it.
+	before := coreObjects(t, admin)
+	if code, out, errs := down(strconv.Itoa(newest) + "," + strconv.Itoa(all[0])); code != 3 || outValue(out, "reverted") != "" || !strings.Contains(errs, "down section") {
+		t.Fatalf("migrate-down with a one-way version: exit %d stdout %q stderr %q", code, out, errs)
+	}
+	if after := coreObjects(t, admin); !slices.Equal(before, after) {
+		t.Fatalf("a refused migrate-down changed the schema: %v -> %v", before, after)
+	}
+	sealed("refused migrate-down")
+
+	// Undo the newest migration and note what it created, then the one before it.
+	if code, out, errs := down(strconv.Itoa(newest)); code != 0 || outValue(out, "reverted") != strconv.Itoa(newest) {
+		t.Fatalf("migrate-down %d: exit %d stdout %q stderr %q", newest, code, out, errs)
+	}
+	sealed("migrate-down newest")
+	var created []string
+	for _, tbl := range before {
+		if !slices.Contains(coreObjects(t, admin), tbl) {
+			created = append(created, tbl)
+		}
+	}
+	if code, out, errs := down(strconv.Itoa(second)); code != 0 || outValue(out, "reverted") != strconv.Itoa(second) {
+		t.Fatalf("migrate-down %d: exit %d stdout %q stderr %q", second, code, out, errs)
+	}
+	sealed("migrate-down second")
+
+	if len(created) == 0 {
+		t.Fatalf("migration %d created no table, column or function to put in the way", newest)
+	}
+	// Something in the way makes the newest migration fail after the one before it
+	// committed: migrate exits 1 and still names the one that went in.
+	block, clear := blocker(created[0])
+	if _, err := admin.ExecContext(ctx, block); err != nil {
+		t.Fatalf("%s: %v", block, err)
+	}
+	code, out, errs = migrateNow()
+	if code != 1 || outValue(out, "migrated") != "true" || outValue(out, "applied") != strconv.Itoa(second) {
+		t.Fatalf("migrate with %s in the way: exit %d stdout %q stderr %q", created[0], code, out, errs)
+	}
+	if _, err := admin.ExecContext(ctx, clear); err != nil {
+		t.Fatalf("%s: %v", clear, err)
+	}
+	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != strconv.Itoa(newest) {
+		t.Fatalf("migrate after clearing the way: exit %d stdout %q stderr %q", code, out, errs)
+	}
+	sealed("migrate again")
+	if code, out, _ := migrateNow(); code != 0 || outValue(out, "migrated") != "false" || outValue(out, "applied") != "" {
+		t.Fatalf("migrate with nothing pending: exit %d stdout %q", code, out)
+	}
+}

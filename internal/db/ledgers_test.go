@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
@@ -242,6 +243,67 @@ func TestApplySealedAfterDependentReferences(t *testing.T) {
 	}
 	if owner != LedgerOwner {
 		t.Fatalf("trust_ledger owner after ApplySealed: %q", owner)
+	}
+	assertAppCannotMutateLedgers(t, ctx, appDB, appRole)
+}
+
+// TestRevertSealedHandsLedgerBack: a migration whose SQL names trust_ledger is undone
+// through RevertSealed with the same handoff ApplySealed uses. The down section runs as
+// the application role, the table is sealed again to the ledger owner, VerifySealed
+// passes, and a migration with no down section is refused with nothing changed.
+func TestRevertSealedHandsLedgerBack(t *testing.T) {
+	ctx, admin, appDB, appRole := sealedApp(t)
+	spec := ApplySpec{Owner: "seal-revert", Schema: "core", Dialect: "postgres", Migrations: []Migration{
+		{Version: 1, Name: "revert_trust_probe", SQL: "-- +goose Up\nALTER TABLE trust_ledger ADD COLUMN revert_probe TEXT;\n\n-- +goose Down\nALTER TABLE trust_ledger DROP COLUMN revert_probe;\n"},
+		{Version: 2, Name: "revert_trust_oneway", SQL: "-- +goose Up\nALTER TABLE trust_ledger ADD COLUMN revert_oneway TEXT;\n"},
+	}}
+	applied, err := ApplySealedVersions(ctx, admin, appRole, spec)
+	if err != nil || len(applied) != 2 || applied[0] != 1 || applied[1] != 2 {
+		t.Fatalf("ApplySealedVersions: %v %v", applied, err)
+	}
+	if err := SealLedgers(ctx, admin, appRole); err != nil {
+		t.Fatal(err)
+	}
+	column := func(name string) bool {
+		var n int
+		if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = 'core' AND table_name = 'trust_ledger' AND column_name = $1`, name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	owner := func() string {
+		var o string
+		if err := admin.QueryRowContext(ctx, `SELECT tableowner FROM pg_tables WHERE schemaname = 'core' AND tablename = 'trust_ledger'`).Scan(&o); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+
+	// Failure path: version 2 has no down section, so undoing 1 and 2 changes nothing.
+	if err := RevertSealed(ctx, admin, appRole, spec, []int{1, 2}); !errors.Is(err, ErrNotReversible) {
+		t.Fatalf("RevertSealed with a one-way migration: %v", err)
+	}
+	if !column("revert_probe") || !column("revert_oneway") || owner() != LedgerOwner {
+		t.Fatalf("refused revert changed the ledger: probe=%v oneway=%v owner=%q", column("revert_probe"), column("revert_oneway"), owner())
+	}
+	if err := VerifySealed(ctx, appDB); err != nil {
+		t.Fatalf("VerifySealed after a refused revert: %v", err)
+	}
+
+	if err := RevertSealed(ctx, admin, appRole, spec, []int{1}); err != nil {
+		t.Fatalf("RevertSealed: %v", err)
+	}
+	if column("revert_probe") || !column("revert_oneway") {
+		t.Fatalf("after revert: probe=%v oneway=%v", column("revert_probe"), column("revert_oneway"))
+	}
+	if got := owner(); got != LedgerOwner {
+		t.Fatalf("trust_ledger owner after RevertSealed: %q", got)
+	}
+	if err := SealLedgers(ctx, admin, appRole); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifySealed(ctx, appDB); err != nil {
+		t.Fatalf("VerifySealed after RevertSealed: %v", err)
 	}
 	assertAppCannotMutateLedgers(t, ctx, appDB, appRole)
 }
