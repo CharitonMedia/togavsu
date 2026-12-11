@@ -52,6 +52,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "b3-trc-signoff", Min: 2300, Max: 2309},
 		{Task: "b3-integration", Min: 2310, Max: 2319},
 		{Task: "b3-file-records", Min: 2320, Max: 2329},
+		{Task: "smtp-security-upgrade", Min: 2350, Max: 2359},
 	}
 }
 
