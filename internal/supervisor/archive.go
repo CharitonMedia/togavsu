@@ -44,8 +44,8 @@ type Manifest struct {
 	// modules/{module}/data.tar. Empty for an archive from an installation whose
 	// modules keep no files of their own, or from an older supervisor.
 	ModuleData []ManifestModuleData `json:"module_data,omitempty"`
-	// ModuleVersions is the installed version of each module with a data volume
-	// when the backup was taken. ModulesListed says the supervisor that took the
+	// ModuleVersions is the installed version of each module with a data volume,
+	// and of each running module without one, when the backup was taken. ModulesListed says the supervisor that took the
 	// backup recorded them, so a module missing from the list was not installed;
 	// an archive from an older supervisor has neither.
 	ModuleVersions map[string]string `json:"module_versions,omitempty"`

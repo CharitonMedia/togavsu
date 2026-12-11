@@ -228,6 +228,12 @@ func filterModuleDataTar(r io.Reader, w io.Writer) (skipped []string, err error)
 	tw := tar.NewWriter(w)
 	links := newTarLinks()
 	kept := 0
+	var unfinished []string
+	defer func() {
+		if err == nil && len(unfinished) > 0 {
+			err = unfinishedSwapError{states: unfinished}
+		}
+	}()
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -239,6 +245,9 @@ func filterModuleDataTar(r io.Reader, w io.Writer) (skipped []string, err error)
 		name := path.Clean(hdr.Name)
 		if name != moduleDataRoot && !strings.HasPrefix(name, moduleDataRoot+"/") {
 			return skipped, fmt.Errorf("entry %q: %w", hdr.Name, ErrUnsafePath)
+		}
+		if st := unfinishedSwapState(name); st != "" && !contains(unfinished, st) {
+			unfinished = append(unfinished, st)
 		}
 		if !moduleTarEntryKept(hdr.Typeflag) || links.check(hdr) != nil {
 			skipped = append(skipped, hdr.Name)
@@ -257,6 +266,59 @@ func filterModuleDataTar(r io.Reader, w io.Writer) (skipped []string, err error)
 		return skipped, errors.New("the copy was empty")
 	}
 	return skipped, tw.Close()
+}
+
+// unfinishedSwapError is a volume copy that holds a restore's state folder with
+// files moved aside: a swap that failed, and whose putting back failed too, left the
+// module's files there. A restore drops state folders from what it writes, so an
+// archive of that copy would lose them; the backup settles the swap first or fails.
+type unfinishedSwapError struct {
+	states []string
+}
+
+func (e unfinishedSwapError) Error() string {
+	return "a restore that didn't finish left this module's files moved aside in " + strings.Join(e.states, ", ") + "; they have to be put back before the module's files can be backed up. Restarting the supervisor puts them back"
+}
+
+// unfinishedSwapState returns the state folder when name is inside one that holds
+// files moved aside (old) or the marker of a swap partway in (in).
+func unfinishedSwapState(name string) string {
+	rel, ok := strings.CutPrefix(name, moduleDataRoot+"/")
+	if !ok {
+		return ""
+	}
+	parts := strings.SplitN(rel, "/", 3)
+	if len(parts) < 2 || !validModuleState(parts[0]) {
+		return ""
+	}
+	if parts[1] == "old" || parts[1] == "in" {
+		return parts[0]
+	}
+	return ""
+}
+
+// moduleStateSettler is a runtime that can put back a swap a restore left half done.
+type moduleStateSettler interface {
+	// SettleModuleStates puts back the files of each named state folder. It
+	// refuses while the module runs.
+	SettleModuleStates(ctx context.Context, module string, states []string) error
+}
+
+// SettleModuleStates puts back the files a half-done swap left aside in each
+// named state folder, so a backup can copy the module's files. A module with a
+// running container is left as it is.
+func (d *DockerRuntime) SettleModuleStates(ctx context.Context, module string, states []string) error {
+	if err := safeModule(module); err != nil {
+		return err
+	}
+	running, err := d.runningModuleContainers(ctx, module)
+	if err != nil {
+		return err
+	}
+	if len(running) > 0 {
+		return fmt.Errorf("module %s is running", module)
+	}
+	return d.settleStates(ctx, module, states)
 }
 
 // checkModuleDataTar reads a module data tar to the end and refuses one that is

@@ -217,8 +217,20 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 			mods = append(mods, v.Module)
 		}
 		// Each module's version goes in the manifest, so a restore can keep a module
-		// stopped whose installed version isn't the one these files came from.
-		versions, err = s.ModuleData.ModuleVersions(ctx, mods)
+		// stopped whose installed version isn't the one these files came from. A
+		// running module with no data volume is listed too, so a restore starts it
+		// again only if this backup had it running at the version installed then.
+		listed := append([]string(nil), mods...)
+		running, err := s.ModuleData.RunningModules(ctx)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+		for _, m := range running {
+			if !contains(listed, m) {
+				listed = append(listed, m)
+			}
+		}
+		versions, err = s.ModuleData.ModuleVersions(ctx, listed)
 		if err != nil {
 			return BackupMeta{}, fmt.Errorf("module data: %w", err)
 		}
@@ -236,7 +248,7 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 		// stopped, so nothing is in flight to finish.
 		quiesced := reason != reasonSafety
 		if quiesced {
-			notQuiet = s.quiesceModules(ctx, id, mods)
+			notQuiet, quiesced = s.quiesceModules(ctx, id, mods)
 		}
 		resume := func() {
 			if quiesced {
@@ -477,53 +489,80 @@ func (s *Store) storeModuleData(ctx context.Context, work string, vols []ModuleV
 	sort.Slice(vols, func(i, j int) bool { return vols[i].Module < vols[j].Module })
 	var out []ManifestModuleData
 	for _, v := range vols {
-		if err := safeModule(v.Module); err != nil {
-			return nil, fmt.Errorf("module data %q: %w", v.Module, err)
+		e, err := s.storeModuleVolume(ctx, work, v)
+		var unfinished unfinishedSwapError
+		if errors.As(err, &unfinished) {
+			// A swap a restore left half done holds some of the module's files aside,
+			// and a restore drops that folder, so it is put back before the copy.
+			settler, ok := s.ModuleData.(moduleStateSettler)
+			if !ok {
+				return nil, fmt.Errorf("module %s data: %w", v.Module, err)
+			}
+			if serr := settler.SettleModuleStates(ctx, v.Module, unfinished.states); serr != nil {
+				return nil, fmt.Errorf("module %s data: %w (putting them back failed: %v)", v.Module, err, serr)
+			}
+			slog.Info("backup: put back module files a restore left moved aside", "module", v.Module, "states", unfinished.states)
+			e, err = s.storeModuleVolume(ctx, work, v)
 		}
-		name := moduleDataName(v.Module)
-		dest := filepath.Join(work, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
-			return nil, err
-		}
-		f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			return nil, err
 		}
-		h := sha256.New()
-		cw := &countWriter{w: io.MultiWriter(f, h)}
-		// The copy passes through the same check a restore applies, so every
-		// archive a backup publishes can put this module's files back. Entries a
-		// restore can't write, such as a named pipe, are left out.
-		pr, pw := io.Pipe()
-		type filtered struct {
-			skipped []string
-			err     error
-		}
-		done := make(chan filtered, 1)
-		go func() {
-			skipped, err := moduleTarFilter(pr, cw)
-			if err == nil {
-				_, err = io.Copy(io.Discard, pr)
-			}
-			pr.CloseWithError(err)
-			done <- filtered{skipped, err}
-		}()
-		exportErr := s.ModuleData.ExportModuleVolume(ctx, v, pw)
-		pw.CloseWithError(exportErr)
-		res := <-done
-		if err := errors.Join(exportErr, res.err); err != nil {
-			f.Close()
-			return nil, fmt.Errorf("module %s data: %w", v.Module, err)
-		}
-		if err := f.Close(); err != nil {
-			return nil, err
-		}
-		if len(res.skipped) > 0 {
-			slog.Warn("backup: module data entries left out; a restore can't write them", "module", v.Module, "entries", res.skipped)
-		}
-		out = append(out, ManifestModuleData{Module: v.Module, Name: name, SHA256: hex.EncodeToString(h.Sum(nil)), Bytes: cw.n})
+		out = append(out, e)
 	}
 	return out, nil
+}
+
+// storeModuleVolume copies one module data volume to modules/{module}/data.tar,
+// replacing an earlier try's copy.
+func (s *Store) storeModuleVolume(ctx context.Context, work string, v ModuleVolume) (ManifestModuleData, error) {
+	if err := safeModule(v.Module); err != nil {
+		return ManifestModuleData{}, fmt.Errorf("module data %q: %w", v.Module, err)
+	}
+	name := moduleDataName(v.Module)
+	dest := filepath.Join(work, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return ManifestModuleData{}, err
+	}
+	if err := os.Remove(dest); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return ManifestModuleData{}, err
+	}
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return ManifestModuleData{}, err
+	}
+	h := sha256.New()
+	cw := &countWriter{w: io.MultiWriter(f, h)}
+	// The copy passes through the same check a restore applies, so every
+	// archive a backup publishes can put this module's files back. Entries a
+	// restore can't write, such as a named pipe, are left out.
+	pr, pw := io.Pipe()
+	type filtered struct {
+		skipped []string
+		err     error
+	}
+	done := make(chan filtered, 1)
+	go func() {
+		skipped, err := moduleTarFilter(pr, cw)
+		if err == nil {
+			_, err = io.Copy(io.Discard, pr)
+		}
+		pr.CloseWithError(err)
+		done <- filtered{skipped, err}
+	}()
+	exportErr := s.ModuleData.ExportModuleVolume(ctx, v, pw)
+	pw.CloseWithError(exportErr)
+	res := <-done
+	if err := errors.Join(exportErr, res.err); err != nil {
+		f.Close()
+		return ManifestModuleData{}, fmt.Errorf("module %s data: %w", v.Module, err)
+	}
+	if err := f.Close(); err != nil {
+		return ManifestModuleData{}, err
+	}
+	if len(res.skipped) > 0 {
+		slog.Warn("backup: module data entries left out; a restore can't write them", "module", v.Module, "entries", res.skipped)
+	}
+	return ManifestModuleData{Module: v.Module, Name: name, SHA256: hex.EncodeToString(h.Sum(nil)), Bytes: cw.n}, nil
 }
 
 type countWriter struct {

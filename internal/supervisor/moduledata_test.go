@@ -46,6 +46,23 @@ type dataRuntime struct {
 	databaseOnly []string
 	// resumed is what the release was told to start again.
 	resumed map[string]bool
+	// settledTo is each module's volume once a half-done swap is put back;
+	// settleErr fails putting it back.
+	settledTo map[string][]byte
+	settleErr error
+}
+
+func (r *dataRuntime) SettleModuleStates(_ context.Context, module string, states []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, "settle:"+module+":"+strings.Join(states, ","))
+	if r.settleErr != nil {
+		return r.settleErr
+	}
+	if v, ok := r.settledTo[module]; ok {
+		r.vols[module] = v
+	}
+	return nil
 }
 
 func (r *dataRuntime) RunningModules(context.Context) ([]string, error) {
@@ -145,6 +162,9 @@ func (r *dataRuntime) HoldModules(_ context.Context, modules []string) (func(con
 				r.settled[m] = true
 			case HoldResume:
 				r.resumed[m] = true
+				if r.scriptRuntime != nil {
+					r.add("resume:" + m)
+				}
 			}
 		}
 		if rest != HoldLeave {
@@ -276,12 +296,22 @@ func moduleDataOpsHeld(t *testing.T, vols map[string][]byte, withData bool, held
 // backup is taken.
 func moduleDataOpsWith(t *testing.T, vols map[string][]byte, withData bool, held map[string]bool, setup func(*Store)) (*Operations, *dataRuntime, string, *[]string) {
 	t.Helper()
+	return moduleDataOpsRT(t, vols, withData, held, setup, nil)
+}
+
+// moduleDataOpsRT is moduleDataOpsWith with prep run on the runtime before the
+// backup is taken.
+func moduleDataOpsRT(t *testing.T, vols map[string][]byte, withData bool, held map[string]bool, setup func(*Store), prep func(*dataRuntime)) (*Operations, *dataRuntime, string, *[]string) {
+	t.Helper()
 	store := testStore(t)
 	if setup != nil {
 		setup(store)
 	}
 	order := &[]string{}
 	rt := &dataRuntime{scriptRuntime: &scriptRuntime{order: order, cores: []ContainerInfo{{ID: "core-1", Name: "core", Image: "img"}}}, vols: vols, held: held}
+	if prep != nil {
+		prep(rt)
+	}
 	if withData {
 		store.ModuleData = rt
 	}

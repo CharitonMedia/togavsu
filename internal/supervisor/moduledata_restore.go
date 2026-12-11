@@ -35,23 +35,53 @@ type keptModuleData struct {
 	// taken (Manifest.ModulesHeld).
 	heldAtBackup map[string]bool
 	// databaseOnly are the running modules with no data volume. The restore stops
-	// them too, since they write to the database, and starts them again once it is
-	// done with the modules.
+	// them too, since they write to the database, and starts them again only once the
+	// restore has finished, file import included, and only when the restored
+	// database had each running at the version installed now.
 	databaseOnly []string
+	// databaseOnlyVersions is each database-only module's version when the restore
+	// stopped it.
+	databaseOnlyVersions map[string]string
 }
 
 // outcomes is outcome with every database-only module started again, unless outcome
 // names it.
 func (k keptModuleData) outcomes(outcome map[string]HoldOutcome) map[string]HoldOutcome {
+	return k.databaseOnlyAs(HoldResume, outcome)
+}
+
+// databaseOnlyAs is outcome with every database-only module given as, unless
+// outcome names it.
+func (k keptModuleData) databaseOnlyAs(as HoldOutcome, outcome map[string]HoldOutcome) map[string]HoldOutcome {
 	if len(k.databaseOnly) == 0 {
 		return outcome
 	}
 	out := map[string]HoldOutcome{}
 	for _, m := range k.databaseOnly {
-		out[m] = HoldResume
+		out[m] = as
 	}
 	for m, o := range outcome {
 		out[m] = o
+	}
+	return out
+}
+
+// databaseOnlyMismatch returns, for each database-only module the restored database
+// can't run as it is now, why: the backup didn't have it running, or had another
+// version running. An archive that doesn't list its modules can't say, so every
+// database-only module stays stopped after it.
+func (k keptModuleData) databaseOnlyMismatch() map[string]string {
+	out := map[string]string{}
+	for _, m := range k.databaseOnly {
+		have, backed := k.databaseOnlyVersions[m], k.versions[m]
+		switch {
+		case !k.listed:
+			out[m] = m + ": stopped: this backup doesn't say which modules were running when it was taken, so start it once you've checked it works with the restored records."
+		case backed == "":
+			out[m] = m + ": stopped: it wasn't running when this backup was taken, so the restored database may not have it installed. Install or start it again to use it."
+		case have != "" && backed != have:
+			out[m] = m + ": stopped: the backup had version " + backed + " running and version " + have + " is installed. Install version " + backed + " to run it."
+		}
 	}
 	return out
 }
@@ -81,7 +111,29 @@ type modulesAfterFiles struct {
 // so none runs against the restored rows before someone has looked at it; the
 // restore's notice names them. Holding until now keeps installs, starts and stops
 // out while a file write could still roll the database back.
+//
+// A database-only module the restore stopped starts again here, once the restore is
+// done, if the restored database had it running at the version installed now;
+// otherwise it stays stopped and its line says why.
 func (o *Operations) releaseModulesAfterFiles(rec RestoreRecord) RestoreRecord {
+	return o.releaseModulesAfter(rec, databaseOnlyChecked)
+}
+
+// How a restore's hold ends for its database-only modules.
+type databaseOnlyEnd int
+
+const (
+	// databaseOnlyChecked starts each one the restored database had running at the
+	// version installed now.
+	databaseOnlyChecked databaseOnlyEnd = iota
+	// databaseOnlyRolledBack starts them all: a rollback put back the database they
+	// were running on.
+	databaseOnlyRolledBack
+	// databaseOnlyKept leaves them all stopped.
+	databaseOnlyKept
+)
+
+func (o *Operations) releaseModulesAfter(rec RestoreRecord, end databaseOnlyEnd) RestoreRecord {
 	o.jobsMu.Lock()
 	p, ok := o.moduleWaiting[rec.ID]
 	delete(o.moduleWaiting, rec.ID)
@@ -89,14 +141,41 @@ func (o *Operations) releaseModulesAfterFiles(rec RestoreRecord) RestoreRecord {
 	if !ok {
 		return rec
 	}
-	err := p.k.finish(context.Background(), nil, HoldKeep)
-	if err == nil {
+	outcome := map[string]HoldOutcome{}
+	var lines []string
+	switch end {
+	case databaseOnlyChecked:
+		mismatch := p.k.databaseOnlyMismatch()
+		for _, m := range p.k.databaseOnly {
+			if why, bad := mismatch[m]; bad {
+				outcome[m] = HoldKeep
+				lines = append(lines, why)
+				slog.Warn("restore: database-only module stays stopped", "restore", rec.ID, "module", m, "reason", why)
+			}
+		}
+	case databaseOnlyKept:
+		for _, m := range p.k.databaseOnly {
+			outcome[m] = HoldKeep
+			lines = append(lines, m+": stopped: putting the previous database back didn't finish, so start it once the database is right.")
+		}
+	}
+	err := p.k.finish(context.Background(), outcome, HoldKeep)
+	if err == nil && len(lines) == 0 {
 		return rec
 	}
-	slog.Error("restore: modules not marked stopped", "restore", rec.ID, "err", err)
-	rec.ModuleData = append(append([]string(nil), rec.ModuleData...), "not marked stopped after the restore, though they stay stopped: "+Scrub(err.Error()))
-	rec.ModuleDataFailed = true
-	o.noteModuleData(rec, p.k.safety, true, false)
+	rec.ModuleData = append(append([]string(nil), rec.ModuleData...), lines...)
+	for m, o := range outcome {
+		if o == HoldKeep && !contains(rec.ModulesStopped, m) {
+			rec.ModulesStopped = append(rec.ModulesStopped, m)
+		}
+	}
+	sort.Strings(rec.ModulesStopped)
+	if err != nil {
+		slog.Error("restore: modules not marked stopped", "restore", rec.ID, "err", err)
+		rec.ModuleData = append(rec.ModuleData, "not marked stopped after the restore, though they stay stopped: "+Scrub(err.Error()))
+		rec.ModuleDataFailed = true
+	}
+	o.noteModuleData(rec, p.k.safety, err != nil || len(lines) > 0, false)
 	return rec
 }
 
@@ -154,11 +233,6 @@ func (o *Operations) holdModules(ctx context.Context, id string) error {
 	for _, v := range vols {
 		modules = append(modules, v.Module)
 	}
-	installed, err := md.ModuleVersions(ctx, modules)
-	if err != nil {
-		unshare()
-		return fmt.Errorf("module data: %w", err)
-	}
 	// A module with no data volume still writes to the database with its login, so
 	// it stops too, or it could write to the database the dump replaces.
 	running, err := md.RunningModules(ctx)
@@ -176,17 +250,28 @@ func (o *Operations) holdModules(ctx context.Context, id string) error {
 			databaseOnly = append(databaseOnly, m)
 		}
 	}
+	installed, err := md.ModuleVersions(ctx, modules)
+	if err != nil {
+		unshare()
+		return fmt.Errorf("module data: %w", err)
+	}
+	databaseOnlyVersions, err := md.ModuleVersions(ctx, databaseOnly)
+	if err != nil {
+		unshare()
+		return fmt.Errorf("module data: %w", err)
+	}
 	release, err := md.HoldModules(WithHoldOwner(ctx, id), append(append([]string(nil), modules...), databaseOnly...))
 	if err != nil {
 		unshare()
 		return fmt.Errorf("module data: %w", err)
 	}
 	k := keptModuleData{
-		cleanup:      func() {},
-		databaseOnly: databaseOnly,
-		installed:    installed,
-		unshare:      unshare,
-		release:      release,
+		cleanup:              func() {},
+		databaseOnly:         databaseOnly,
+		databaseOnlyVersions: databaseOnlyVersions,
+		installed:            installed,
+		unshare:              unshare,
+		release:              release,
 	}
 	o.jobsMu.Lock()
 	if o.moduleSpool == nil {
@@ -527,7 +612,10 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 		}
 	}
 	if kept.release != nil {
-		if err := kept.release(context.WithoutCancel(ctx), kept.outcomes(nil), HoldKeep); err != nil {
+		// The database-only modules stay held until the restore is done
+		// (releaseModulesAfterFiles): the core hasn't checked the restored database
+		// yet, and a rollback could still drop what they write.
+		if err := kept.release(context.WithoutCancel(ctx), kept.databaseOnlyAs(HoldLeave, nil), HoldKeep); err != nil {
 			failed = true
 			lines = append(lines, "not marked stopped after the restore, though they stay stopped: "+Scrub(err.Error()))
 			slog.Error("restore: modules not marked stopped", "restore", rec.ID, "err", err)

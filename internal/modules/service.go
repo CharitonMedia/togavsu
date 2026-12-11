@@ -93,8 +93,12 @@ type Service struct {
 	mu      sync.Mutex // serializes lifecycle changes
 	cacheMu sync.RWMutex
 	cache   map[string]*Installed
-	aiOnce  sync.Once
-	aiErr   error
+	// pausedMu guards paused: each module whose latest resume after a backup failed,
+	// for the admin tab's flag (Quiesce).
+	pausedMu sync.Mutex
+	paused   map[string]BackupPause
+	aiOnce   sync.Once
+	aiErr    error
 	// AIBaseURLs overrides provider endpoints, as doctender.Router.BaseURLs does.
 	AIBaseURLs map[string]string
 
@@ -453,6 +457,9 @@ type View struct {
 	// LastError is the last failed bring-up (help, widgets, sidebar or container), for
 	// the admin tab; the contract's Module has no field for it.
 	LastError string `json:"-"`
+	// BackupPaused is set while the module's latest resume after a backup failed, so
+	// it still holds its writes; the admin tab flags it.
+	BackupPaused *BackupPause `json:"-"`
 }
 
 func (s *Service) view(ctx context.Context, r modRow) (View, error) {
@@ -462,7 +469,7 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 	}
 	var settingSpecs []SettingSpec
 	v := View{Source: r.Source, ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, LastError: r.LastError,
-		Price: r.Price, PriceDisplay: r.Price.Display()}
+		Price: r.Price, PriceDisplay: r.Price.Display(), BackupPaused: s.backupPause(r.ID)}
 	if r.PackageID != "" {
 		pkg, err := s.loadPackage(ctx, r.PackageID)
 		if err != nil {

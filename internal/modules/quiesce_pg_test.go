@@ -135,3 +135,60 @@ func TestPGQuiesceSkipsModulesWithoutAPath(t *testing.T) {
 		t.Fatalf("resume all: %+v %v", got, err)
 	}
 }
+
+// A module whose resume after a backup fails shows as paused on its view until a
+// later resume reaches it; the time it was first seen paused stays put.
+func TestPGBackupPausedShowsUntilTheModuleResumes(t *testing.T) {
+	e := newEnv(t)
+	var failing atomic.Bool
+	e.rt.Serve("matter-clock", func(m testkit.Module) http.Handler {
+		clock := matterclock.New(matterclock.Config{Core: m.CoreURL, Token: m.Token, WebhookSecret: m.WebhookSecret, DB: m.DB, SkewSeconds: 300}).Handler()
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /quiesce", func(w http.ResponseWriter, r *http.Request) {
+			if failing.Load() {
+				http.Error(w, "still writing the index", http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		mux.Handle("/", clock)
+		return mux
+	})
+	e.installWithQuiesce()
+	paused := func() *modules.BackupPause {
+		t.Helper()
+		v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.BackupPaused
+	}
+	if p := paused(); p != nil {
+		t.Fatalf("paused before any backup: %+v", p)
+	}
+
+	failing.Store(true)
+	got, err := e.svc.Quiesce(e.ctx, modules.QuiesceActionResume, "bk-1", []string{"matter-clock"})
+	if err != nil || len(got) != 1 || got[0].State != modules.QuiesceFailed {
+		t.Fatalf("failed resume: %+v %v", got, err)
+	}
+	first := paused()
+	if first == nil || first.Since.IsZero() || first.Error == "" {
+		t.Fatalf("not flagged after a failed resume: %+v", first)
+	}
+	if _, err := e.svc.Quiesce(e.ctx, modules.QuiesceActionResume, "bk-1", []string{"matter-clock"}); err != nil {
+		t.Fatal(err)
+	}
+	if again := paused(); again == nil || !again.Since.Equal(first.Since) {
+		t.Fatalf("second failure moved the time: %+v then %+v", first, again)
+	}
+
+	failing.Store(false)
+	got, err = e.svc.Quiesce(e.ctx, modules.QuiesceActionResume, "bk-1", []string{"matter-clock"})
+	if err != nil || len(got) != 1 || got[0].State != modules.QuiesceResumed {
+		t.Fatalf("resume: %+v %v", got, err)
+	}
+	if p := paused(); p != nil {
+		t.Fatalf("still flagged after the module resumed: %+v", p)
+	}
+}

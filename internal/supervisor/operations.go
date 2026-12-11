@@ -2351,9 +2351,14 @@ func (o *Operations) rollBackFiles(rec RestoreRecord, safetyID string, ferr erro
 		return saved, errors.Join(ferr, err)
 	}
 	done, rerr := o.executeRestore(rb)
-	// The modules this restore stopped stay stopped whatever the rollback did; the
-	// rollback's notice names them.
-	o.releaseModulesAfterFiles(rec)
+	// The modules with data this restore stopped stay stopped whatever the rollback
+	// did; the rollback's notice names them. Its database-only modules start again
+	// once the previous database is back, which they were running on.
+	if rerr != nil || done.Status != "completed" {
+		o.releaseModulesAfter(rec, databaseOnlyKept)
+	} else {
+		o.releaseModulesAfter(rec, databaseOnlyRolledBack)
+	}
 	if rerr != nil || done.Status != "completed" {
 		notify("Restore needs attention: files not restored", "The database was restored and the core is running. The stored files were not restored, and putting the previous database back failed (restore "+opID+"). Cause: ")
 		return saved, errors.Join(ferr, rerr)

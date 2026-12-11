@@ -109,7 +109,52 @@ func (s *Service) Quiesce(ctx context.Context, action, backup string, modules []
 		seen[id] = true
 		targets = append(targets, s.quiesceTarget(ctx, id))
 	}
-	return sendQuiesce(ctx, s.d.HTTP, s.now, action, backup, targets), nil
+	out := sendQuiesce(ctx, s.d.HTTP, s.now, action, backup, targets)
+	if action == QuiesceActionResume {
+		s.notePauses(out)
+	}
+	return out, nil
+}
+
+// BackupPause is a module whose latest resume after a backup failed: it still holds
+// its writes. The supervisor keeps asking, and mails the admins after a few tries.
+type BackupPause struct {
+	// Since is when its first failed resume came; Error is the latest one's reason.
+	Since time.Time
+	Error string
+}
+
+// notePauses records each resume that failed, and clears each module that resumed or
+// that the core skipped (not running, so not holding its writes).
+func (s *Service) notePauses(results []QuiesceResult) {
+	s.pausedMu.Lock()
+	defer s.pausedMu.Unlock()
+	for _, r := range results {
+		if r.State != QuiesceFailed {
+			delete(s.paused, r.Module)
+			continue
+		}
+		if s.paused == nil {
+			s.paused = map[string]BackupPause{}
+		}
+		p, had := s.paused[r.Module]
+		if !had {
+			p.Since = s.now()
+		}
+		p.Error = r.Error
+		s.paused[r.Module] = p
+	}
+}
+
+// backupPause returns the module's pause, or nil while it writes.
+func (s *Service) backupPause(id string) *BackupPause {
+	s.pausedMu.Lock()
+	defer s.pausedMu.Unlock()
+	p, ok := s.paused[id]
+	if !ok {
+		return nil
+	}
+	return &p
 }
 
 // quiesceModules lists the installed modules whose manifests name a quiesce path. A

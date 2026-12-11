@@ -148,6 +148,19 @@ Under **Replaced domains**, a module can take over time and billing, trust, or c
 
 **Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or uses a loopback address such as localhost or 127.0.0.1, keys the marketplace publishes are trusted without being listed. In a Docker install, localhost is the core's own container, not the computer it runs on. The marketplace address is on this tab. So are the links between modules that call each other and the order of module banners on staff pages.
 
+## Reconnect a module {#admin-module-reconnect}
+<!-- where: Administrative > Modules and marketplace | keywords: module paused, paused after a backup, reconnect, can't save, restart module -->
+While a backup runs, Togavsu asks each module that keeps files to pause its saving, and asks it to start again when the backup ends. If a module doesn't answer that second ask, its card under **Installed modules** shows **Paused after a backup** in red, and the module can't save anything. Togavsu keeps asking it, every 30 seconds at most, and emails the admins after five tries.
+
+To reconnect it:
+
+1. Open **Administrative > Modules and marketplace**.
+2. Find the module under **Installed modules** and click **Disable**.
+3. Click **Enable**. The module starts fresh and can save again.
+4. Reload the page within a minute. The red line goes away once Togavsu reaches the module.
+
+If the line comes back after the next backup, the email to the admins names the reason the module gave. Send that to the module's author.
+
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
 A release install updates its core each night between 2 and 4 a.m. by default, in the firm's time zone from the Firm tab; a source build never updates itself. If the Firm tab has no time zone, the times are UTC. **Update window start** and **Update window end** move the window, and **Pause automatic updates** stops nightly updates. Togavsu reads these before each scheduled update, so a change needs no restart.

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -247,8 +249,14 @@ func TestResumeAfterABackupIsTriedUntilItGoesThrough(t *testing.T) {
 	}
 }
 
-func TestStartupResumesEveryModuleOnceTheCoreAnswers(t *testing.T) {
+// A quiesce record the supervisor can't read leaves it not knowing which modules a
+// backup left holding their writes, so the startup resume asks every module.
+func TestStartupResumesEveryModuleWhenTheRecordCantBeRead(t *testing.T) {
 	store := testStore(t)
+	store.quiesceGate.firstWait = time.Millisecond
+	if err := os.WriteFile(store.quiesceRecordPath(), []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	q := &fakeQuiesce{resumeErrs: 2}
 	store.Quiesce = q
 	store.ResumeModules(context.Background())
@@ -315,29 +323,234 @@ func TestAResumeTheCoreDoesntAnswerHoldsUpNoBackup(t *testing.T) {
 	waitFor(t, "both resumes", func() bool { return len(q.callList()) == 4 })
 }
 
-// The startup resume names no backup, so it waits while a backup has modules quiet
-// and goes out once that backup has resumed them.
-func TestStartupResumeWaitsOutABackupsQuiet(t *testing.T) {
+// The startup resume leaves a backup that started in this run to wake the modules
+// it quieted, so a module is never woken while that backup copies it.
+func TestStartupResumeLeavesARunningBackupsModulesAlone(t *testing.T) {
 	store := testStore(t)
 	q := &fakeQuiesce{}
 	store.Quiesce = q
-	store.quiesceModules(context.Background(), "bk1", []string{"docs"})
+	if _, asked := store.quiesceModules(context.Background(), "bk1", []string{"docs"}); !asked {
+		t.Fatal("the module wasn't asked to finish its work")
+	}
+	store.ResumeModules(context.Background())
+	if got := strings.Join(q.callList(), "|"); got != "quiesce:docs" {
+		t.Fatalf("the startup resume went out during the backup: %s", got)
+	}
+	store.resumeModules(context.Background(), "bk1", []string{"docs"})
+	waitFor(t, "the backup's resume", func() bool { return len(q.callList()) == 2 })
+	waitFor(t, "the record to clear", func() bool {
+		_, err := os.Stat(store.quiesceRecordPath())
+		return os.IsNotExist(err)
+	})
+}
+
+// The fallback startup resume names no backup, so it waits while a backup has
+// modules quiet and goes out once that backup has resumed them.
+func TestFallbackStartupResumeWaitsOutABackupsQuiet(t *testing.T) {
+	store := testStore(t)
+	store.quiesceGate.firstWait = 10 * time.Millisecond
+	q := &fakeQuiesce{}
+	store.Quiesce = q
+	store.quiesceGate.opened("bk1")
+	if err := os.WriteFile(store.quiesceRecordPath(), []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan struct{})
 	go func() {
 		store.ResumeModules(context.Background())
 		close(done)
 	}()
-	time.Sleep(1500 * time.Millisecond)
-	if got := strings.Join(q.callList(), "|"); got != "quiesce:docs" {
+	time.Sleep(300 * time.Millisecond)
+	if got := strings.Join(q.callList(), "|"); got != "" {
 		t.Fatalf("the startup resume went out during the backup: %s", got)
 	}
-	store.resumeModules(context.Background(), "bk1", []string{"docs"})
+	store.quiesceGate.closed("bk1")
 	select {
 	case <-done:
 	case <-time.After(20 * time.Second):
 		t.Fatal("the startup resume never went out")
 	}
-	waitFor(t, "both resumes", func() bool { return len(q.callList()) == 3 })
+	if got := strings.Join(q.callList(), "|"); got != "resume:" {
+		t.Fatalf("calls %s", got)
+	}
+}
+
+// moduleCore stands in for the core's quiesce route and the modules behind it. Each
+// module holds its writes for the backup that quieted it, as modulekit does: a resume
+// for another backup leaves it holding them. A module listed in failResumes answers
+// that many resumes as failed, inside a 200 answer.
+type moduleCore struct {
+	mu          sync.Mutex
+	quietFor    map[string]string
+	failResumes map[string]int
+	resumes     []string
+	quiesced    chan struct{}
+}
+
+func (c *moduleCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != CoreQuiescePath || r.Header.Get("Authorization") != "Bearer synthetic-token" {
+		http.Error(w, "no", http.StatusUnauthorized)
+		return
+	}
+	var req struct {
+		Action  string   `json:"action"`
+		Backup  string   `json:"backup"`
+		Modules []string `json:"modules"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad", http.StatusBadRequest)
+		return
+	}
+	c.mu.Lock()
+	var out []QuiesceResult
+	for _, m := range req.Modules {
+		switch req.Action {
+		case quiesceAction:
+			c.quietFor[m] = req.Backup
+			out = append(out, QuiesceResult{Module: m, State: quiesceQuiet})
+		case resumeAction:
+			c.resumes = append(c.resumes, m+"@"+req.Backup)
+			if c.failResumes[m] > 0 {
+				c.failResumes[m]--
+				out = append(out, QuiesceResult{Module: m, State: "failed", Error: "module answered 503"})
+				continue
+			}
+			if b, quiet := c.quietFor[m]; !quiet || req.Backup == "" || b == req.Backup {
+				delete(c.quietFor, m)
+			}
+			out = append(out, QuiesceResult{Module: m, State: "resumed"})
+		}
+	}
+	c.mu.Unlock()
+	if req.Action == quiesceAction && c.quiesced != nil {
+		select {
+		case c.quiesced <- struct{}{}:
+		default:
+		}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"modules": out})
+}
+
+func (c *moduleCore) quiet(m string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	b, ok := c.quietFor[m]
+	return b, ok
+}
+
+// TestQuiesceKilledHelper is the supervisor that TestARestartedSupervisorWakesAModuleABackupLeftQuiet
+// kills. It starts a backup that copies the notes module's data and stops in the dump,
+// after the module was asked to hold its writes and before it is woken.
+func TestQuiesceKilledHelper(t *testing.T) {
+	dir, url := os.Getenv("TOGAVSU_QUIESCE_KILL_DIR"), os.Getenv("TOGAVSU_QUIESCE_KILL_CORE")
+	if dir == "" || url == "" {
+		t.Skip("run by TestARestartedSupervisorWakesAModuleABackupLeftQuiet")
+	}
+	store := testStore(t)
+	store.Dir = dir
+	store.ModuleData = &dataRuntime{vols: map[string][]byte{"notes": dataTar(t, map[string]string{"togavsu-data/a.txt": "a"})}}
+	store.Quiesce = CoreQuiesce{Upstream: func() string { return url }, Token: "synthetic-token"}
+	store.Dump = func(ctx context.Context, w io.Writer) error {
+		if err := os.WriteFile(filepath.Join(dir, "in-dump"), nil, 0o600); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	_, _ = store.Create(context.Background(), reasonManual)
+}
+
+// A supervisor killed after a backup asked a module to hold its writes, and before it
+// woke the module, wakes it on its next start: the backup recorded the module before
+// it asked, and the restarted supervisor keeps asking, naming that backup, until the
+// module answers, even when the core's first answers say the module didn't wake.
+func TestARestartedSupervisorWakesAModuleABackupLeftQuiet(t *testing.T) {
+	core := &moduleCore{quietFor: map[string]string{}, failResumes: map[string]int{"notes": 2}, quiesced: make(chan struct{}, 1)}
+	srv := httptest.NewServer(core)
+	defer srv.Close()
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestQuiesceKilledHelper$", "-test.v")
+	cmd.Env = append(os.Environ(), "TOGAVSU_QUIESCE_KILL_DIR="+dir, "TOGAVSU_QUIESCE_KILL_CORE="+srv.URL)
+	var out strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the backup to reach its dump", func() bool {
+		_, err := os.Stat(filepath.Join(dir, "in-dump"))
+		return err == nil
+	})
+	backup, quiet := core.quiet("notes")
+	if !quiet || backup == "" {
+		t.Fatalf("the module wasn't asked to hold its writes; supervisor output:\n%s", out.String())
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if _, still := core.quiet("notes"); !still {
+		t.Fatal("the killed supervisor woke the module")
+	}
+
+	restarted := &Store{Dir: dir, Quiesce: CoreQuiesce{Upstream: func() string { return srv.URL }, Token: "synthetic-token"}}
+	restarted.quiesceGate.firstWait = time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		restarted.ResumeModules(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the restarted supervisor never finished waking the module")
+	}
+	if b, still := core.quiet("notes"); still {
+		t.Fatalf("the notes module still holds its writes for %s", b)
+	}
+	core.mu.Lock()
+	resumes := strings.Join(core.resumes, "|")
+	core.mu.Unlock()
+	want := strings.Repeat("notes@"+backup+"|", 2) + "notes@" + backup
+	if resumes != want {
+		t.Fatalf("resumes %s, want %s", resumes, want)
+	}
+	if _, err := os.Stat(restarted.quiesceRecordPath()); !os.IsNotExist(err) {
+		t.Fatalf("the quiesce record still names a module: %v", err)
+	}
+}
+
+// A module the core says didn't wake, inside an answer that went through, is asked
+// again, and once it has failed a few times the admins are told, once, while the
+// supervisor keeps asking.
+func TestAModuleThatDoesntWakeIsMailedOnceAndAskedAgain(t *testing.T) {
+	core := &moduleCore{quietFor: map[string]string{}, failResumes: map[string]int{"notes": resumeMailAfter + 2}}
+	srv := httptest.NewServer(core)
+	defer srv.Close()
+	store := testStore(t)
+	store.Outbox = OpenOutbox(filepath.Join(t.TempDir(), MailOutboxFile))
+	store.quiesceGate.firstWait = time.Millisecond
+	store.Quiesce = CoreQuiesce{Upstream: func() string { return srv.URL }, Token: "synthetic-token"}
+	if _, asked := store.quiesceModules(context.Background(), "bk1", []string{"notes"}); !asked {
+		t.Fatal("the module wasn't asked")
+	}
+	store.resumeModules(context.Background(), "bk1", []string{"notes"})
+	waitFor(t, "the module to wake", func() bool {
+		_, still := core.quiet("notes")
+		return !still
+	})
+	waitFor(t, "the record to clear", func() bool {
+		_, err := os.Stat(store.quiesceRecordPath())
+		return os.IsNotExist(err)
+	})
+	notices, err := store.Outbox.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0].Subject, "notes") || !strings.Contains(notices[0].Body, "bk1") {
+		t.Fatalf("notices %+v", notices)
+	}
 }
 
 // A restore says which module the backup copied before it finished its work, in
@@ -370,8 +583,9 @@ func TestRestoreNamesAModuleCopiedBeforeItWasQuiet(t *testing.T) {
 // stops it too while the dump loads, then starts it again; it isn't named among the
 // modules left stopped.
 func TestRestoreStopsADatabaseOnlyModuleAndStartsItAgain(t *testing.T) {
-	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true)
-	rt.databaseOnly = []string{"ledger"}
+	ops, rt, id, order := moduleDataOpsRT(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true, nil, nil, func(rt *dataRuntime) {
+		rt.databaseOnly = []string{"ledger"}
+	})
 	rec, err := ops.Restore(context.Background(), id)
 	if err != nil || rec.Status != "completed" {
 		t.Fatalf("restore %+v %v", rec, err)
@@ -379,12 +593,122 @@ func TestRestoreStopsADatabaseOnlyModuleAndStartsItAgain(t *testing.T) {
 	if !containsEvent(rt, "hold:docs,ledger") {
 		t.Fatalf("events %v", rt.events)
 	}
+	if got := strings.Join(*order, " "); !strings.Contains(got, "health resume:ledger") {
+		t.Fatalf("the database-only module started before the core was back: %s", got)
+	}
 	if !rt.resumed["ledger"] || rt.keptStopped["ledger"] || !rt.keptStopped["docs"] {
 		t.Fatalf("resumed %v kept %v", rt.resumed, rt.keptStopped)
 	}
 	if strings.Join(rec.ModulesStopped, ",") != "docs" || strings.Contains(strings.Join(rec.ModuleData, "\n"), "ledger") {
 		t.Fatalf("record %+v", rec)
 	}
+}
+
+// A database-only module starts again after a restore only when the backup had it
+// running at the version installed now; otherwise it stays stopped, and the restore's
+// line and notice say why.
+func TestRestoreKeepsADatabaseOnlyModuleTheBackupDidntRunStopped(t *testing.T) {
+	for name, after := range map[string]func(*dataRuntime){
+		"not running then": func(rt *dataRuntime) { rt.databaseOnly = []string{"ledger"} },
+		"another version": func(rt *dataRuntime) {
+			rt.mu.Lock()
+			if rt.versions == nil {
+				rt.versions = map[string]string{}
+			}
+			rt.versions["ledger"] = "2.0.0"
+			rt.mu.Unlock()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := func(rt *dataRuntime) {}
+			if name == "another version" {
+				before = func(rt *dataRuntime) { rt.databaseOnly = []string{"ledger"} }
+			}
+			ops, rt, id, _ := moduleDataOpsRT(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true, nil, nil, before)
+			after(rt)
+			rec, err := ops.Restore(context.Background(), id)
+			if err != nil || rec.Status != "completed" {
+				t.Fatalf("restore %+v %v", rec, err)
+			}
+			if rt.resumed["ledger"] || !rt.keptStopped["ledger"] {
+				t.Fatalf("resumed %v kept %v", rt.resumed, rt.keptStopped)
+			}
+			if !contains(rec.ModulesStopped, "ledger") || !strings.Contains(strings.Join(rec.ModuleData, "\n"), "ledger: stopped:") {
+				t.Fatalf("record %+v", rec)
+			}
+			notes, _ := ops.Outbox.List()
+			found := false
+			for _, n := range notes {
+				found = found || strings.Contains(n.Body, "ledger: stopped:")
+			}
+			if !found {
+				t.Fatalf("no notice names ledger: %+v", notes)
+			}
+		})
+	}
+}
+
+// A database-only module a restore stopped starts again after the restore's file
+// import fails and the rollback has put the previous database back, not before.
+func TestRestoreStartsADatabaseOnlyModuleAfterItsRollback(t *testing.T) {
+	ops, _, id, order := moduleDataOpsRT(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"})}, true, nil, func(store *Store) {
+		store.FileBytes = func(_ context.Context, w io.Writer) error {
+			_, err := w.Write(fileExport(t, syntheticObjects, nil))
+			return err
+		}
+	}, func(rt *dataRuntime) {
+		rt.databaseOnly = []string{"ledger"}
+	})
+	ops.RestoreFiles = func(context.Context, string) error { return errors.New("backend write failed") }
+	rec, err := ops.Restore(context.Background(), id)
+	if err == nil || rec.Error != "files_rolled_back" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	got := strings.Join(*order, " ")
+	first := strings.Index(got, "resume:ledger")
+	if first < 0 || first < strings.LastIndex(got, "dump") {
+		t.Fatalf("the database-only module started before the rollback put the database back: %s", got)
+	}
+}
+
+// A restore whose swap failed, and whose putting back failed too, leaves some of the
+// module's files moved aside in its state folder. A restore drops that folder, so a
+// backup puts them back before it copies the volume, and fails if it can't.
+func TestBackupPutsBackFilesAFailedSwapLeftAside(t *testing.T) {
+	st := ".togavsu-restore-" + strings.Repeat("ab", moduleStateBytes)
+	half := dataTar(t, map[string]string{
+		"togavsu-data/new.txt":              "from the stage",
+		"togavsu-data/" + st + "/sig":       "sig",
+		"togavsu-data/" + st + "/old/a.txt": "the module's file",
+	})
+	settled := dataTar(t, map[string]string{"togavsu-data/a.txt": "the module's file"})
+	t.Run("put back", func(t *testing.T) {
+		store := testStore(t)
+		rt := &dataRuntime{vols: map[string][]byte{"docs": half}, settledTo: map[string][]byte{"docs": settled}}
+		store.ModuleData = rt
+		meta, err := store.Create(context.Background(), reasonManual)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !containsEvent(rt, "settle:docs:"+st) {
+			t.Fatalf("events %v", rt.events)
+		}
+		_, names, _ := backupModuleData(t, store, meta.ID)
+		if got := strings.Join(names["docs"], ","); strings.Contains(got, st) || !strings.Contains(got, "togavsu-data/a.txt") {
+			t.Fatalf("the backup copied %s", got)
+		}
+	})
+	t.Run("can't put back", func(t *testing.T) {
+		store := testStore(t)
+		store.ModuleData = &dataRuntime{vols: map[string][]byte{"docs": half}, settleErr: errors.New("module docs is running")}
+		_, err := store.Create(context.Background(), reasonManual)
+		if err == nil || !strings.Contains(err.Error(), "moved aside") {
+			t.Fatalf("backup err %v", err)
+		}
+		if list, _ := store.List(); len(list) != 0 {
+			t.Fatalf("a backup was published: %+v", list)
+		}
+	})
 }
 
 func containsEvent(rt *dataRuntime, want string) bool {
