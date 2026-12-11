@@ -24,6 +24,9 @@ type fakeCarryDB struct {
 	rowsErr  error
 	readErr  error
 	applied  [][]CarryItem
+	// onRows runs inside the nth call to Rows (from 1), before it answers.
+	onRows    func(f *fakeCarryDB, n int)
+	rowsCalls int
 }
 
 func (f *fakeCarryDB) step(s string) {
@@ -57,6 +60,10 @@ func (f *fakeCarryDB) Rows(_ context.Context, items []CarryItem) (map[string][]s
 	defer f.mu.Unlock()
 	if f.rowsErr != nil {
 		return nil, f.rowsErr
+	}
+	f.rowsCalls++
+	if f.onRows != nil {
+		f.onRows(f, f.rowsCalls)
 	}
 	out := map[string][]string{}
 	for _, it := range items {
@@ -160,7 +167,16 @@ func carryFixture() (CarrySet, *fakeCarryDB) {
 
 func testCarryover(t *testing.T) (*Carryover, *fakeCarryDB, *scriptRuntime, *[]string) {
 	t.Helper()
+	return testCarryoverWith(t, nil)
+}
+
+// testCarryoverWith is testCarryover with edit run on the fixture before it is saved.
+func testCarryoverWith(t *testing.T, edit func(*CarrySet, *fakeCarryDB)) (*Carryover, *fakeCarryDB, *scriptRuntime, *[]string) {
+	t.Helper()
 	set, db := carryFixture()
+	if edit != nil {
+		edit(&set, db)
+	}
 	var order []string
 	db.order = &order
 	rt := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "core-1"}}}
@@ -247,22 +263,22 @@ func TestCarryBringBackRefusesAndForces(t *testing.T) {
 	c, _, _, _ := testCarryover(t)
 	ctx := t.Context()
 	for _, key := range []string{"notable", "sealed", "done", "changed"} {
-		_, err := c.BringBack(ctx, carryTestSet, []string{key}, false, false, "u1")
+		_, err := c.BringBack(ctx, carryTestSet, []string{key}, nil, false, false, "u1")
 		var refusal *CarryRefusal
 		if !errors.As(err, &refusal) || len(refusal.Items) != 1 || refusal.Items[0] != key {
 			t.Fatalf("%s: %v", key, err)
 		}
 	}
-	if _, err := c.BringBack(ctx, carryTestSet, []string{"h1"}, false, false, "u1"); !errors.Is(err, ErrBadRequest) {
+	if _, err := c.BringBack(ctx, carryTestSet, []string{"h1"}, nil, false, false, "u1"); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("history key: %v", err)
 	}
-	if _, err := c.BringBack(ctx, carryTestSet, []string{"nope"}, false, false, "u1"); !errors.Is(err, ErrBadRequest) {
+	if _, err := c.BringBack(ctx, carryTestSet, []string{"nope"}, nil, false, false, "u1"); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("unknown key: %v", err)
 	}
-	if _, err := c.BringBack(ctx, "carry-20261211T010203Z-00000000000000ff", nil, true, false, "u1"); !errors.Is(err, ErrNotFound) {
+	if _, err := c.BringBack(ctx, "carry-20261211T010203Z-00000000000000ff", nil, nil, true, false, "u1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing set: %v", err)
 	}
-	job, err := c.BringBack(ctx, carryTestSet, []string{"changed"}, false, true, "u1")
+	job, err := c.BringBack(ctx, carryTestSet, []string{"changed"}, nil, false, true, "u1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +301,7 @@ func TestCarryBringBackRefusesAndForces(t *testing.T) {
 func TestCarryBringBackAllJob(t *testing.T) {
 	c, db, rt, order := testCarryover(t)
 	ctx := t.Context()
-	job, err := c.BringBack(ctx, carryTestSet, nil, true, false, "u1")
+	job, err := c.BringBack(ctx, carryTestSet, nil, nil, true, false, "u1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +340,7 @@ func TestCarryBringBackAllJob(t *testing.T) {
 	if st.Marks["skip"].State != CarryLeftOut {
 		t.Fatalf("left-out item brought back: %+v", st.Marks["skip"])
 	}
-	if _, err := c.BringBack(ctx, carryTestSet, nil, true, false, "u1"); err == nil {
+	if _, err := c.BringBack(ctx, carryTestSet, nil, nil, true, false, "u1"); err == nil {
 		t.Fatal("a second bring-back of all found more to write")
 	}
 }
@@ -332,7 +348,7 @@ func TestCarryBringBackAllJob(t *testing.T) {
 func TestCarryBringBackApplyFailureRestartsCores(t *testing.T) {
 	c, db, rt, order := testCarryover(t)
 	db.applyErr = errors.New("psql: insert failed on core.practice_records")
-	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, false, false, "u1")
+	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +384,7 @@ func TestCarryBringBackBusyGate(t *testing.T) {
 		t.Fatal("gate")
 	}
 	defer release()
-	if _, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, false, false, "u1"); !errors.Is(err, ErrBusy) {
+	if _, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1"); !errors.Is(err, ErrBusy) {
 		t.Fatalf("%v", err)
 	}
 	if len(*order) != 0 {
@@ -379,7 +395,7 @@ func TestCarryBringBackBusyGate(t *testing.T) {
 func TestCarryLeaveOutAndUndo(t *testing.T) {
 	c, _, _, _ := testCarryover(t)
 	ctx := t.Context()
-	d, err := c.LeaveOut(ctx, carryTestSet, []string{"pending", "changed"}, false, false, "u2")
+	d, err := c.LeaveOut(ctx, carryTestSet, []string{"pending", "changed"}, nil, false, false, "u2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,19 +403,19 @@ func TestCarryLeaveOutAndUndo(t *testing.T) {
 	if got["pending"].Status != CarryLeftOut || got["changed"].Status != CarryLeftOut || got["pending"].Mark.By != "u2" {
 		t.Fatalf("%+v", got)
 	}
-	_, err = c.LeaveOut(ctx, carryTestSet, []string{"done"}, false, false, "u2")
+	_, err = c.LeaveOut(ctx, carryTestSet, []string{"done"}, nil, false, false, "u2")
 	var refusal *CarryRefusal
 	if !errors.As(err, &refusal) {
 		t.Fatalf("left out an applied item: %v", err)
 	}
 	// A left-out item can still be named and brought back.
-	if _, err := c.BringBack(ctx, carryTestSet, []string{"pending"}, false, false, "u1"); err != nil {
+	if _, err := c.BringBack(ctx, carryTestSet, []string{"pending"}, nil, false, false, "u1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Wait(ctx); err != nil {
 		t.Fatal(err)
 	}
-	d, err = c.LeaveOut(ctx, carryTestSet, nil, true, true, "u2")
+	d, err = c.LeaveOut(ctx, carryTestSet, nil, nil, true, true, "u2")
 	if err != nil {
 		t.Fatal(err)
 	}

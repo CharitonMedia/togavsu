@@ -66,6 +66,7 @@ func (h *handlers) postCarryBringBack(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Items []string `json:"items"`
+		Skip  []string `json:"skip"`
 		All   bool     `json:"all"`
 		Force bool     `json:"force"`
 		By    string   `json:"by"`
@@ -89,7 +90,7 @@ func (h *handlers) postCarryBringBack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	job, err := c.BringBack(r.Context(), id, body.Items, body.All, body.Force, body.By)
+	job, err := c.BringBack(r.Context(), id, body.Items, body.Skip, body.All, body.Force, body.By)
 	if err != nil {
 		writeCarryErr(w, err)
 		return
@@ -119,6 +120,7 @@ func (h *handlers) postCarryLeaveOut(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Items []string `json:"items"`
+		Skip  []string `json:"skip"`
 		All   bool     `json:"all"`
 		Undo  bool     `json:"undo"`
 		By    string   `json:"by"`
@@ -127,7 +129,7 @@ func (h *handlers) postCarryLeaveOut(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	d, err := c.LeaveOut(r.Context(), r.PathValue("id"), body.Items, body.All, body.Undo, body.By)
+	d, err := c.LeaveOut(r.Context(), r.PathValue("id"), body.Items, body.Skip, body.All, body.Undo, body.By)
 	if err != nil {
 		writeCarryErr(w, err)
 		return

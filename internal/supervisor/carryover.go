@@ -106,6 +106,13 @@ type CarryItem struct {
 	// come back with the record they describe (their entity_id or record_id), or with a
 	// bring-back of the whole set.
 	History bool `json:"history,omitempty"`
+	// Mirror marks a row of a table the core keeps as a copy of a practice or billing
+	// record (core.matters, core.invoices, ...). A mirror row is History too: it is not
+	// listed, and it comes back with the record it copies (see CarryMirrorOf).
+	Mirror bool `json:"mirror,omitempty"`
+	// WallUser is the user a matter wall row lets in, for a practice_records "wall" row,
+	// so the core can apply the wall the saved work had before it brings that work back.
+	WallUser string `json:"wall_user,omitempty"`
 	// KeyColumns are the table's primary key columns (empty: the whole row is the key).
 	KeyColumns []string `json:"key_columns,omitempty"`
 	// SavedColumns and Saved are the row as staff left it (from the safety backup). Nil
@@ -255,8 +262,36 @@ func CarrySkipped(table string) bool {
 	return schema == "core" && carrySkip[name]
 }
 
-// CarryHistory reports whether a table is a history table (audit_log, events): its rows
-// come back with the records they describe rather than being listed as work.
+// CarryHistory reports whether a table's rows come back with the records they describe
+// rather than being listed as work: the history tables (audit_log, events) and the
+// mirror tables.
 func CarryHistory(table string) bool {
-	return table == "core.audit_log" || table == "core.events"
+	_, mirror := carryMirrors[table]
+	return table == "core.audit_log" || table == "core.events" || mirror
+}
+
+// carryMirrors are the core tables that copy practice and billing records, by table: the
+// column that holds the id of the record each row copies. The practice store writes
+// core.matters, contacts, notes, practice_areas, counties and referral_sources under
+// the record's id; the billing store writes invoices, payments and expenses the same way,
+// and invoice_lines under the invoice's id. Listed apart, each record would show twice,
+// and bringing back one without the other would leave the copy behind (an added matter
+// with no core.matters row has nothing for its trust entries to point at).
+var carryMirrors = map[string]string{
+	"core.matters":          "id",
+	"core.contacts":         "id",
+	"core.notes":            "id",
+	"core.practice_areas":   "id",
+	"core.counties":         "id",
+	"core.referral_sources": "id",
+	"core.invoices":         "id",
+	"core.payments":         "id",
+	"core.expenses":         "id",
+	"core.invoice_lines":    "invoice_id",
+}
+
+// CarryMirror reports whether a table copies practice or billing records.
+func CarryMirror(table string) bool {
+	_, ok := carryMirrors[table]
+	return ok
 }

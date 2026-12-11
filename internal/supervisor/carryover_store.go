@@ -52,8 +52,8 @@ type CarryMeta struct {
 	CreatedAt time.Time `json:"created_at"`
 	// Ops counts the items that are listed as work (history rows aside) by Op.
 	Ops map[string]int `json:"ops"`
-	// History counts audit_log and events rows; HistoryKeys are their item keys, so
-	// the list can leave their marks out of its counts.
+	// History counts audit_log and events rows; HistoryKeys are their item keys and the
+	// keys of mirror rows, so the list can leave their marks out of its counts.
 	History     int      `json:"history"`
 	HistoryKeys []string `json:"history_keys,omitempty"`
 }
@@ -109,7 +109,9 @@ func carryMetaOf(set CarrySet) CarryMeta {
 		Source: set.Source, CreatedAt: set.CreatedAt, Ops: map[string]int{}}
 	for _, it := range set.Items {
 		if it.History {
-			m.History++
+			if !it.Mirror {
+				m.History++
+			}
 			m.HistoryKeys = append(m.HistoryKeys, it.Key)
 			continue
 		}

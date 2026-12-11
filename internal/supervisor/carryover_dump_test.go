@@ -231,3 +231,27 @@ func TestCarryUnescape(t *testing.T) {
 		}
 	}
 }
+
+func TestCarryDiffReadsStoreDocuments(t *testing.T) {
+	// The practice and billing stores write their documents with Go's field names.
+	saved := CarryData{
+		"core.practice_records": carryTable("core.practice_records", []string{"kind", "id"}, []string{"kind", "id", "body"},
+			`time	t1	{"MatterID":"m7","Minutes":6}`,
+			`wall	w1	{"ID":"w1","MatterID":"m7","UserID":"u3"}`),
+		"core.matters": carryTable("core.matters", []string{"id"}, []string{"id", "name"}, "m7\tSmith"),
+	}
+	items := CarryDiff(saved, CarryData{})
+	got := map[string]CarryItem{}
+	for _, it := range items {
+		got[it.RecordID+"@"+it.Table] = it
+	}
+	if it := got["t1@core.practice_records"]; it.MatterID != "m7" || it.WallUser != "" {
+		t.Fatalf("time = %+v", it)
+	}
+	if it := got["w1@core.practice_records"]; it.MatterID != "m7" || it.WallUser != "u3" {
+		t.Fatalf("wall = %+v", it)
+	}
+	if it := got["m7@core.matters"]; !it.History || !it.Mirror {
+		t.Fatalf("mirror = %+v", it)
+	}
+}

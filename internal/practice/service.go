@@ -209,6 +209,17 @@ func (s *Service) viewWall(ctx context.Context, p domain.Principal, matterID dom
 	return view, nil
 }
 
+// WallOn reports whether matter id has a wall now and whether that wall lets p in. A
+// matter that isn't there has no wall. The carry-over list uses it to apply walls to
+// work saved before a restore, so it reads the walls the same way every check does.
+func (s *Service) WallOn(ctx context.Context, p domain.Principal, id domain.ID) (walled, allows bool) {
+	v, err := s.viewWall(ctx, p, id)
+	if err != nil {
+		return true, false
+	}
+	return v.Walled, v.Allows
+}
+
 func (s *Service) clientMatter(ctx context.Context, p domain.Principal, matterID domain.ID) bool {
 	user, err := s.db.User(ctx, p.UserID)
 	if err != nil || user.ContactID.IsZero() {

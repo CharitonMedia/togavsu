@@ -84,13 +84,16 @@ type supCarryMark struct {
 }
 
 type supCarryItem struct {
-	Key          string        `json:"key"`
-	Table        string        `json:"table"`
-	Kind         string        `json:"kind,omitempty"`
-	RecordID     string        `json:"record_id"`
-	MatterID     string        `json:"matter_id,omitempty"`
-	MatterName   string        `json:"matter_name,omitempty"`
-	MatterNumber string        `json:"matter_number,omitempty"`
+	Key          string `json:"key"`
+	Table        string `json:"table"`
+	Kind         string `json:"kind,omitempty"`
+	RecordID     string `json:"record_id"`
+	MatterID     string `json:"matter_id,omitempty"`
+	MatterName   string `json:"matter_name,omitempty"`
+	MatterNumber string `json:"matter_number,omitempty"`
+	// WallUser comes from the supervisor on a matter wall row. carryWalled reads it;
+	// shownCarry clears it, so it never leaves the core.
+	WallUser     string        `json:"wall_user,omitempty"`
 	Label        string        `json:"label"`
 	Op           string        `json:"op"`
 	Fields       []string      `json:"fields,omitempty"`
@@ -257,12 +260,16 @@ func (b *backups) bringBackCarryover(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, "validation_failed", msg)
 		return
 	}
+	skip, ok := b.carryAllowed(w, r, p, id, in.Items, in.All, "bring back")
+	if !ok {
+		return
+	}
 	value := carryAudit(in.Items, in.All)
 	if in.Force {
 		value += " (anyway)"
 	}
 	var job supCarryJob
-	body := jsonBody(map[string]any{"items": in.Items, "all": in.All, "force": in.Force, "by": string(p.UserID)})
+	body := jsonBody(map[string]any{"items": in.Items, "skip": skip, "all": in.All, "force": in.Force, "by": string(p.UserID)})
 	// The job stops Togavsu and writes the records back, so the request is audited first.
 	if err := b.audited(r.Context(), p, "bring back carry-over "+id, func() error {
 		return b.call(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/bring-back", "application/json", body, &job)
@@ -298,12 +305,16 @@ func (b *backups) leaveOutCarryover(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, "validation_failed", msg)
 		return
 	}
+	skip, ok := b.carryAllowed(w, r, p, id, in.Items, in.All, "leave out")
+	if !ok {
+		return
+	}
 	field, what := "left_out", "leave out"
 	if in.Undo {
 		field, what = "kept", "undo leave out"
 	}
 	var d supCarryDetail
-	body := jsonBody(map[string]any{"items": in.Items, "all": in.All, "undo": in.Undo, "by": string(p.UserID)})
+	body := jsonBody(map[string]any{"items": in.Items, "skip": skip, "all": in.All, "undo": in.Undo, "by": string(p.UserID)})
 	if err := b.audited(r.Context(), p, what+" carry-over "+id, func() error {
 		return b.call(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/leave-out", "application/json", body, &d)
 	}, func(ctx context.Context) error {
@@ -322,6 +333,22 @@ func (b *backups) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 	}
 	id, ok := carrySet(w, r)
 	if !ok {
+		return
+	}
+	var d supCarryDetail
+	if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
+		fail(w, err)
+		return
+	}
+	walled := b.carryWalled(r.Context(), p, d)
+	var open []string
+	for _, it := range d.Items {
+		if walled[it.Key] && it.Status != "applied" && it.Status != "left_out" {
+			open = append(open, it.Key)
+		}
+	}
+	if len(open) > 0 {
+		carryWalledProblem(w, "Some of this work is on matters walled from you. An admin on those walls brings it back or leaves it out before the list can be deleted.", open)
 		return
 	}
 	if err := b.audited(r.Context(), p, "delete carry-over "+id, func() error {
@@ -346,12 +373,114 @@ func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarry
 	names := b.matterNames(ctx, p, d.Items)
 	for i := range d.Items {
 		it := &d.Items[i]
+		it.WallUser = ""
 		it.Label = CarryLabel(it.Table, it.Kind)
 		if m, ok := names[domain.ID(it.MatterID)]; ok {
 			it.MatterName, it.MatterNumber = m.Name, m.Number
 		}
 	}
 	return d
+}
+
+// carryAllowed applies matter walls to a bring-back or leave-out request before it goes
+// to the supervisor. A named item on a matter walled from p is refused with every such
+// key listed; all leaves those items alone, returned as the skip list. It writes the
+// answer and returns false when the request stops here.
+func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.Principal, id string, items []string, all bool, what string) ([]string, bool) {
+	var d supCarryDetail
+	if err := b.call(r.Context(), http.MethodGet, "/v1/carryovers/"+id, "", nil, &d); err != nil {
+		fail(w, err)
+		return nil, false
+	}
+	walled := b.carryWalled(r.Context(), p, d)
+	if len(walled) == 0 {
+		return nil, true
+	}
+	if !all {
+		var refused []string
+		for _, k := range items {
+			if walled[k] {
+				refused = append(refused, k)
+			}
+		}
+		if len(refused) > 0 {
+			carryWalledProblem(w, "Some of these items are on matters walled from you. Only an admin on those walls can "+what+" that work.", refused)
+			return nil, false
+		}
+		return nil, true
+	}
+	skip := make([]string, 0, len(walled))
+	for _, it := range d.Items {
+		if walled[it.Key] {
+			skip = append(skip, it.Key)
+		}
+	}
+	return skip, true
+}
+
+func carryWalledProblem(w http.ResponseWriter, msg string, items []string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(map[string]any{"code": "forbidden", "message": msg, "status": http.StatusForbidden, "items": items})
+}
+
+// carryWalled returns the keys of d's items on matters walled from p: p has to be let in
+// both by the matter's wall now and by the wall the saved work had (the rows now, less
+// the wall rows the saved work deleted, plus those it added). The wall rows of a matter
+// are on that matter, so only someone both walls let in can bring a wall row back. Items with no matter are never
+// walled. Work on a walled matter that no admin is on waits in the list; nothing here
+// removes it.
+func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarryDetail) map[string]bool {
+	type wall struct {
+		walled, in, off bool
+	}
+	walls := map[string]*wall{}
+	at := func(m string) *wall {
+		if walls[m] == nil {
+			walls[m] = &wall{}
+		}
+		return walls[m]
+	}
+	for _, it := range d.Items {
+		if it.MatterID == "" {
+			continue
+		}
+		wl := at(it.MatterID)
+		if it.Kind != "wall" || !strings.HasSuffix(it.Table, "practice_records") {
+			continue
+		}
+		mine := it.WallUser != "" && it.WallUser == string(p.UserID)
+		if it.Op == "deleted" {
+			wl.off = wl.off || mine
+			continue
+		}
+		wl.walled = true
+		wl.in = wl.in || mine
+	}
+	out := map[string]bool{}
+	hidden := map[string]bool{}
+	for m, wl := range walls {
+		now, allows := false, false
+		if b.app.Practice != nil {
+			now, allows = b.app.Practice.WallOn(ctx, p, domain.ID(m))
+		}
+		if !now && !wl.walled {
+			continue
+		}
+		// p has to be let in both by the wall now and by the wall the saved work had:
+		// the rows now, less any the saved work took away, plus any it added.
+		inNow := !now || allows
+		inSaved := (allows && !wl.off) || wl.in
+		if !inNow || !inSaved {
+			hidden[m] = true
+		}
+	}
+	for _, it := range d.Items {
+		if hidden[it.MatterID] {
+			out[it.Key] = true
+		}
+	}
+	return out
 }
 
 // matterNames reads the matters the items name in one pass over the matter list, with

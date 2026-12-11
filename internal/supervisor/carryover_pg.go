@@ -857,6 +857,17 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) err
 		}
 	}
 	s.add(stmt + ";\n")
+	// The billing store fills its report projections (billing_unbilled, billing_aging) and
+	// its search columns when it writes a record, and at start for every row whose indexed
+	// is 0. A row written here went round the store, so it is marked for that refill.
+	if col, ok := r.column("indexed"); ok && r.Name == "billing_records" && col.Identity == "" && len(r.Key) > 0 {
+		var on []string
+		for _, k := range r.Key {
+			q := ledgerseal.QuoteIdent(k)
+			on = append(on, "carry_t."+q+" = carry_w."+q)
+		}
+		s.add(fmt.Sprintf("UPDATE %s AS carry_t SET indexed = 0 FROM pg_temp.%s AS carry_w WHERE %s;\n", r.quoted(), tmp, strings.Join(on, " AND ")))
+	}
 	return nil
 }
 

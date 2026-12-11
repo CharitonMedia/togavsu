@@ -517,6 +517,7 @@ func carryNewItem(t *CarryTable, key, keyVals []string, op string, saved, restor
 		Table:      t.Name,
 		Op:         op,
 		History:    CarryHistory(t.Name),
+		Mirror:     CarryMirror(t.Name),
 		KeyColumns: append([]string(nil), key...),
 		Fields:     fields,
 	}
@@ -560,22 +561,36 @@ func carryNewItem(t *CarryTable, key, keyVals []string, op string, saved, restor
 	case it.Kind == "matter" || strings.HasSuffix(t.Name, ".matters"):
 		it.MatterID = it.RecordID
 	default:
-		for _, c := range []string{"body", "data", "doc", "document", "payload"} {
-			if v := val(c); strings.HasPrefix(strings.TrimSpace(v), "{") {
-				var doc struct {
-					MatterID json.RawMessage `json:"matter_id"`
-				}
-				if json.Unmarshal([]byte(v), &doc) == nil {
-					var id string
-					if json.Unmarshal(doc.MatterID, &id) == nil {
-						it.MatterID = id
-					}
-				}
-				break
-			}
-		}
+		it.MatterID = carryBodyField(val, "matter_id", "MatterID")
+	}
+	if it.Kind == "wall" && strings.HasSuffix(t.Name, "practice_records") {
+		it.WallUser = carryBodyField(val, "user_id", "UserID")
 	}
 	return it
+}
+
+// carryBodyField reads a string field of the row's JSON document column (body, data,
+// doc, document or payload) under any of names. The practice and billing stores write
+// their documents with Go's field names (MatterID); other tables use snake case.
+func carryBodyField(val func(string) string, names ...string) string {
+	for _, c := range []string{"body", "data", "doc", "document", "payload"} {
+		v := val(c)
+		if !strings.HasPrefix(strings.TrimSpace(v), "{") {
+			continue
+		}
+		var doc map[string]json.RawMessage
+		if json.Unmarshal([]byte(v), &doc) != nil {
+			return ""
+		}
+		for _, n := range names {
+			var s string
+			if raw, ok := doc[n]; ok && json.Unmarshal(raw, &s) == nil && s != "" {
+				return s
+			}
+		}
+		return ""
+	}
+	return ""
 }
 
 func sortCarryItems(items []CarryItem) {

@@ -404,3 +404,36 @@ INSERT INTO carry_test_ident.t (name) VALUES ('one'), ('two');`)
 		t.Fatalf("next id %q, want 8", next)
 	}
 }
+
+func TestCarryApplyReindexesBilling(t *testing.T) {
+	c, exec := carryTestDB(t)
+	exec(`DROP SCHEMA IF EXISTS carry_test_billing CASCADE;
+CREATE SCHEMA carry_test_billing;
+CREATE TABLE carry_test_billing.billing_records (kind text, id text, body text NOT NULL, indexed integer NOT NULL DEFAULT 0, PRIMARY KEY (kind, id));
+INSERT INTO carry_test_billing.billing_records VALUES ('invoice', 'i1', 'old', 1), ('invoice', 'i2', 'other', 1);`)
+	t.Cleanup(func() { exec("DROP SCHEMA IF EXISTS carry_test_billing CASCADE;") })
+	tb := "carry_test_billing.billing_records"
+	cols := []string{"kind", "id", "body", "indexed"}
+	items := []CarryItem{
+		{Key: "add", Table: tb, Op: CarryAdded, KeyColumns: []string{"kind", "id"}, SavedColumns: cols, Saved: []string{"time_entry", "t1", "new", "1"}},
+		{Key: "chg", Table: tb, Op: CarryChanged, KeyColumns: []string{"kind", "id"}, SavedColumns: cols, Saved: []string{"invoice", "i1", "paid", "1"},
+			RestoredColumns: cols, Restored: []string{"invoice", "i1", "old", "1"}, Fields: []string{"body"}},
+	}
+	if err := c.Apply(context.Background(), items); err != nil {
+		t.Fatal(err)
+	}
+	got := carryQuery(t, c, "SELECT kind || ':' || id || ':' || body || ':' || indexed FROM carry_test_billing.billing_records ORDER BY kind, id")
+	// The rows written wait for the billing store to index them; the other row is untouched.
+	if s := strings.Join(got, ","); s != "invoice:i1:paid:0,invoice:i2:other:1,time_entry:t1:new:0" {
+		t.Fatalf("rows %s", s)
+	}
+	rows, err := c.Rows(context.Background(), items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if !carryWritten(it, rows) {
+			t.Fatalf("%s does not read as written once indexed is 0: %q", it.Key, rows[it.Key])
+		}
+	}
+}

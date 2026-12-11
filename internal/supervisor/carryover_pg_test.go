@@ -96,6 +96,28 @@ func TestCarryTopo(t *testing.T) {
 	}
 }
 
+func TestCarryApplyMarksBillingRowsForReindex(t *testing.T) {
+	rels := map[string]carryRel{
+		"core.billing_records": {Schema: "core", Name: "billing_records", Kind: "r", Key: []string{"kind", "id"},
+			Columns: []carryCol{{Name: "kind"}, {Name: "id"}, {Name: "body"}, {Name: "indexed"}}},
+		"core.practice_records": {Schema: "core", Name: "practice_records", Kind: "r", Key: []string{"kind", "id"},
+			Columns: []carryCol{{Name: "kind"}, {Name: "id"}, {Name: "body"}}},
+	}
+	items := []CarryItem{
+		{Key: "b", Table: "core.billing_records", Op: CarryAdded, SavedColumns: []string{"kind", "id", "body", "indexed"}, Saved: []string{"time_entry", "t1", "{}", "1"}},
+		{Key: "p", Table: "core.practice_records", Op: CarryAdded, SavedColumns: []string{"kind", "id", "body"}, Saved: []string{"time", "t2", "{}"}},
+	}
+	plan, err := buildCarryApply(rels, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := plan.script.b.String()
+	want := `UPDATE "core"."billing_records" AS carry_t SET indexed = 0 FROM pg_temp.carry_0 AS carry_w WHERE carry_t."kind" = carry_w."kind" AND carry_t."id" = carry_w."id";`
+	if !strings.Contains(script, want) || strings.Count(script, "SET indexed = 0") != 1 {
+		t.Fatalf("script:\n%s", script)
+	}
+}
+
 func TestCarryApplyScript(t *testing.T) {
 	rels := carryTestRels()
 	items := []CarryItem{

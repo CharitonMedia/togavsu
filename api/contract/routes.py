@@ -5593,7 +5593,8 @@ def _carryovers(api: Contract) -> None:
     )
     paths["/api/v1/carryovers/{carryover_id}"]["delete"]["description"] = (
         "Removes the list. Only this call removes one. The records stay in the safety backup until local "
-        "retention removes that backup. operation_in_progress while a bring-back runs."
+        "retention removes that backup. operation_in_progress while a bring-back runs. forbidden while the list holds "
+        "work on a matter walled from the caller that is neither brought back nor left out."
     )
     paths["/api/v1/carryovers/{carryover_id}"]["delete"]["x-togavsu-error-codes"] = ["operation_in_progress"]
     api.add(
@@ -5606,7 +5607,8 @@ def _carryovers(api: Contract) -> None:
             "moment while the records go in and starts again. History rows about each record come with it. An item "
             "that is applied, waiting, refused, or in conflict without force is carryover_not_ready, and nothing "
             "starts. operation_in_progress while another backup job runs; recovery_required while a restore is still "
-            "open. Poll getCarryoverJob for the result."
+            "open. Matter walls apply: a named item on a matter walled from the caller is forbidden, with items listing "
+            "every such key, and all leaves that work alone. Poll getCarryoverJob for the result."
         ),
         tag="Backups",
         features=["carryovers", "restores"],
@@ -5637,7 +5639,8 @@ def _carryovers(api: Contract) -> None:
         summary="Leave out or keep work saved after a backup",
         description=(
             "Marks the named items, or every item not brought back, as left out, or with undo takes that mark away. "
-            "Nothing is deleted; a left-out item can still be brought back. Returns the list with its items."
+            "Nothing is deleted; a left-out item can still be brought back. Matter walls apply as on bringBackCarryover. "
+            "Returns the list with its items."
         ),
         tag="Backups",
         features=["carryovers"],

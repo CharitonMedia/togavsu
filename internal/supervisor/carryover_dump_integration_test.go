@@ -159,7 +159,7 @@ INSERT INTO core.sessions VALUES ('s-after');`)
 		work["t2"].Status != CarryPending || work["t1"].Status != CarryPending {
 		t.Fatalf("listed %+v", detail.Items)
 	}
-	job, err := carry.BringBack(ctx, set.ID, []string{work["t2"].Key}, false, false, "u1")
+	job, err := carry.BringBack(ctx, set.ID, []string{work["t2"].Key}, nil, false, false, "u1")
 	if err != nil {
 		t.Fatal(err)
 	}
