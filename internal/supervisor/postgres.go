@@ -63,7 +63,7 @@ func SnapshotDumpCommand(psqlBin, dumpBin, databaseURL string) func(context.Cont
 		if databaseURL == "" {
 			return nil, nil, fmt.Errorf("DATABASE_URL: %w", ErrBadRequest)
 		}
-		cmd := exec.Command(psqlBin, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "--dbname", databaseURL)
+		cmd := exec.Command(psqlBin, "-X", "-w", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "--dbname", databaseURL)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
 			return nil, nil, err
@@ -77,16 +77,16 @@ func SnapshotDumpCommand(psqlBin, dumpBin, databaseURL string) func(context.Cont
 		if err := cmd.Start(); err != nil {
 			return nil, nil, fmt.Errorf("psql: %w", err)
 		}
+		// read ends once psql closes its output; Wait comes after it, since
+		// Wait closes the pipe the reader is still draining.
+		read := make(chan struct{})
 		var once sync.Once
 		release := func() {
 			once.Do(func() {
 				_ = stdin.Close()
+				<-read
 				_ = cmd.Wait()
 			})
-		}
-		if _, err := io.WriteString(stdin, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSELECT pg_export_snapshot();\n"); err != nil {
-			release()
-			return nil, nil, fmt.Errorf("psql: %w", err)
 		}
 		type line struct {
 			text string
@@ -94,6 +94,7 @@ func SnapshotDumpCommand(psqlBin, dumpBin, databaseURL string) func(context.Cont
 		}
 		got := make(chan line, 1)
 		go func() {
+			defer close(read)
 			r := bufio.NewReader(stdout)
 			for {
 				text, err := r.ReadString('\n')
@@ -108,6 +109,11 @@ func SnapshotDumpCommand(psqlBin, dumpBin, databaseURL string) func(context.Cont
 				}
 			}
 		}()
+		if _, err := io.WriteString(stdin, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSELECT pg_export_snapshot();\n"); err != nil {
+			_ = cmd.Process.Kill()
+			release()
+			return nil, nil, fmt.Errorf("psql: %w", err)
+		}
 		select {
 		case l := <-got:
 			if l.err != nil {
