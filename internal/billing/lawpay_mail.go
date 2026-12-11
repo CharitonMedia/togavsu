@@ -18,6 +18,25 @@ func (s *Service) sendMissedChargeEmail(ctx context.Context, contact, matter dom
 	}
 }
 
+// sendWalledMissedChargeEmail is sendMissedChargeEmail within the matter's wall. On a
+// walled matter only an admin or responsible attorney on the wall gets the client, matter,
+// amount and transaction; everyone else, the extra addresses included, gets
+// walledMissedText. A charge with no matter has no wall.
+func (s *Service) sendWalledMissedChargeEmail(ctx context.Context, contact, matter domain.ID, amount domain.Cents, account, transaction string) {
+	var inside func(domain.ID) bool
+	if !matter.IsZero() {
+		walled := true
+		if v, err := s.d.Walls.View(ctx, domain.Principal{}, matter); err == nil {
+			walled = v.Walled
+		}
+		// inside("") is the extra addresses, which are no one's on the wall.
+		inside = func(user domain.ID) bool { return !walled || !user.IsZero() && s.autopayWallOK(ctx, user, matter) }
+	}
+	if err := s.missedChargeEmailTo(ctx, contact, matter, "", amount, account, transaction, inside); err != nil {
+		log.Printf("LawPay missed-charge email for transaction %s failed: %v", transaction, err)
+	}
+}
+
 // walledMissedText is the missed-charge email for a recipient outside a walled matter's
 // wall: no matter, client, amount or transaction.
 const walledMissedText = "LawPay approved a charge at %s that Togavsu could not record. The matter is walled, so this email doesn't name it. Ask someone on the matter's wall to compare the LawPay console with Togavsu before anything is recorded by hand."
