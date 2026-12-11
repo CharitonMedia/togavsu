@@ -3,6 +3,8 @@ package domain
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strings"
 )
 
 // Action is the operation a service asks the policy to allow.
@@ -99,6 +101,20 @@ type WallView struct {
 	ClientMatter bool
 }
 
+// PassesWalls reports a principal no matter wall keeps out: a signed-in user who holds
+// the admin role. Patrick ruled on Dec 11, 2026: "An admin can't admin if they are walled
+// out." Walls still hold for every other role, and a module's service principal (no user)
+// stays outside every wall.
+func PassesWalls(p Principal) bool {
+	return !p.UserID.IsZero() && p.HasRole(RoleAdmin)
+}
+
+// Blocks reports whether this wall keeps p out: the matter is walled, p is not on the
+// wall, and p is not an admin.
+func (v WallView) Blocks(p Principal) bool {
+	return v.Walled && !v.Allows && !PassesWalls(p)
+}
+
 // WallReader loads wall membership. Identity implements it.
 type WallReader interface {
 	View(ctx context.Context, p Principal, matterID ID) (WallView, error)
@@ -137,6 +153,45 @@ func (p Policy) Authorize(ctx context.Context, pr Principal, ref ResourceRef) (D
 	return Decide(pr, in), nil
 }
 
+// storedID matches an id anywhere in a stored request or answer, a link's path included.
+var storedID = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
+
+// ReplayBlocked reports whether a stored answer, an Idempotency-Key replay or a kept
+// page, must not be shown to pr again. Every id the stored request or answer names is
+// read as a matter through the wall reader and Decide, the rule every matter read
+// applies. When Decide refuses pr one of them for its wall, the whole answer is kept
+// back, so someone walled out after the first request never gets that answer again.
+// An admin passes every wall (PassesWalls), so an admin's replay is shown. An id that
+// names no matter has no wall and passes; only the wall is judged here, since the
+// first request already passed every other check.
+func (p Policy) ReplayBlocked(ctx context.Context, pr Principal, stored ...[]byte) (bool, error) {
+	if pr.Source == SourceSystem || PassesWalls(pr) {
+		return false, nil
+	}
+	seen := map[ID]bool{}
+	for _, raw := range stored {
+		for _, match := range storedID.FindAll(raw, -1) {
+			id := ID(strings.ToLower(string(match)))
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			if p.Walls == nil {
+				return false, ErrWallReader
+			}
+			view, err := p.Walls.View(ctx, pr, id)
+			if err != nil {
+				return false, err
+			}
+			in := AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: id, Walled: view.Walled, WallAllows: view.Allows, ClientMatter: view.ClientMatter}
+			if d := Decide(pr, in); !d.Allow && d.Reason == ReasonMatterWall {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // Decide applies the role and wall rules. Walls are already resolved.
 func Decide(p Principal, in AccessInput) Decision {
 	if p.Source == SourceSystem {
@@ -150,7 +205,7 @@ func Decide(p Principal, in AccessInput) Decision {
 	if p.UserID.IsZero() && !(p.Source == SourceService && p.ModuleID != "") {
 		return Decision{Allow: false, Reason: ReasonUnauthenticated}
 	}
-	if in.MatterID != "" && in.Walled && !in.WallAllows {
+	if in.MatterID != "" && in.Walled && !in.WallAllows && !PassesWalls(p) {
 		return Decision{Allow: false, Reason: ReasonMatterWall}
 	}
 	if !roleAllows(p, in) {

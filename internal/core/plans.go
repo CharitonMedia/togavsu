@@ -92,8 +92,14 @@ func (a *App) openPlans() {
 func (a *App) planNotify(ctx context.Context, users []domain.ID, kind, title, link string, matter domain.ID) error {
 	at := domain.UnixMicroUTC(time.Now())
 	for _, user := range users {
-		v, err := a.Practice.Policy.Walls.View(ctx, domain.Principal{UserID: user}, matter)
-		if err != nil || (v.Walled && !v.Allows) {
+		who := domain.Principal{UserID: user}
+		var raw string
+		if err := a.Pool.QueryRowContext(ctx, `SELECT roles FROM users WHERE id = $1`, string(user)).Scan(&raw); err != nil {
+			continue
+		}
+		who.Roles, _ = domain.ParseRoles(raw)
+		v, err := a.Practice.Policy.Walls.View(ctx, who, matter)
+		if err != nil || v.Blocks(who) {
 			continue
 		}
 		id, err := domain.NewID()

@@ -14,6 +14,8 @@ import (
 // idem runs fn once per (actor, operation, Idempotency-Key) inside the caller's
 // transaction. A replay with the same body returns the stored result and writes and emits
 // nothing. The same key with a different body is a conflict. An empty key always runs fn.
+// A replay first checks the stored answer's matter walls again, the way a matter read
+// would, so someone walled out since gets not_found and an admin passes.
 //
 // The claim is serialized before the lookup: a transaction-scoped advisory lock on the
 // (actor, operation, key) triple makes a second request with the same key wait until the
@@ -46,6 +48,15 @@ func idem[T any](ctx context.Context, s *Service, who domain.Principal, op, key 
 	case err == nil:
 		if stored != hash {
 			return zero, false, domain.Conflict("idempotency key was already used with a different body")
+		}
+		// Someone walled out of a matter after the first request doesn't get its answer
+		// again; an admin passes (domain.Policy.ReplayBlocked).
+		blocked, err := s.policy.ReplayBlocked(ctx, who, raw, []byte(response))
+		if err != nil {
+			return zero, false, err
+		}
+		if blocked {
+			return zero, false, domain.NotFound("matter")
 		}
 		var v T
 		if err := json.Unmarshal([]byte(response), &v); err != nil {

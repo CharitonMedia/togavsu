@@ -20,7 +20,12 @@ func TestDecide(t *testing.T) {
 	}{
 		{"anon", Principal{}, AccessInput{Resource: ResMatter, Action: ActionRead}, Decision{Reason: ReasonUnauthenticated}},
 		{"admin settings", principal(RoleAdmin), AccessInput{Resource: ResSettings, Action: ActionWrite}, Decision{Allow: true}},
-		{"admin off wall", principal(RoleAdmin), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
+		// Patrick, Dec 11 2026: "An admin can't admin if they are walled out."
+		{"admin off wall", principal(RoleAdmin), AccessInput{Resource: ResMatter, Action: ActionWrite, MatterID: matter, Walled: true}, Decision{Allow: true}},
+		{"admin and staff off wall", principal(RoleStaff, RoleAdmin), AccessInput{Resource: ResFile, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Allow: true}},
+		{"attorney off wall", principal(RoleAttorney), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
+		{"client off wall", principal(RoleClient), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true, ClientMatter: true, SharedWithClient: true}, Decision{Reason: ReasonMatterWall}},
+		{"accountant off wall", principal(RoleAccountant), AccessInput{Resource: ResInvoice, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
 		{"admin on wall", principal(RoleAdmin), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true, WallAllows: true}, Decision{Allow: true}},
 		{"staff walled", principal(RoleStaff), AccessInput{Resource: ResFile, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
 		{"attorney withdraw", principal(RoleAttorney), AccessInput{Resource: ResTrust, Action: ActionTrustWithdraw, MatterID: matter}, Decision{Allow: true}},
@@ -138,5 +143,59 @@ func TestEventAttributionKeepsDelegatedPerson(t *testing.T) {
 		if p.EventActor() != tc.actor || p.EventActorKind() != tc.kind {
 			t.Fatalf("actor attribution: %+v: %s %s", tc, p.EventActor(), p.EventActorKind())
 		}
+	}
+}
+
+// wallsByMatter walls the matters it lists; a user on a matter's list passes it.
+type wallsByMatter map[ID][]ID
+
+func (w wallsByMatter) View(_ context.Context, p Principal, matter ID) (WallView, error) {
+	users, walled := w[matter]
+	view := WallView{Walled: walled}
+	for _, u := range users {
+		if u == p.UserID {
+			view.Allows = true
+		}
+	}
+	return view, nil
+}
+
+// A stored answer (an Idempotency-Key replay) goes through the wall again before it is
+// shown: someone walled out since the first request is kept from it, an admin passes,
+// and an id that names no walled matter passes.
+func TestReplayBlocked(t *testing.T) {
+	walled := ID("018f1a00-7b3c-7d4e-8a11-333333333333")
+	open := ID("018f1a00-7b3c-7d4e-8a11-444444444444")
+	p := Policy{Walls: wallsByMatter{walled: {"user-on"}}}
+	answer := []byte(`{"id":"018f1a00-7b3c-7d4e-8a11-555555555555","matter_id":"` + string(open) + `","link":"/matters/018F1A00-7B3C-7D4E-8A11-333333333333"}`)
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		p    Principal
+		want bool
+	}{
+		{"staff walled out", principal(RoleStaff), true},
+		{"attorney walled out", principal(RoleAttorney), true},
+		{"admin off the wall", principal(RoleAdmin), false},
+		{"staff on the wall", Principal{UserID: "user-on", Roles: []Role{RoleStaff}, Source: SourceUI}, false},
+		{"system", Principal{Source: SourceSystem}, false},
+	}
+	for _, tc := range cases {
+		got, err := p.ReplayBlocked(ctx, tc.p, nil, answer)
+		if err != nil || got != tc.want {
+			t.Fatalf("%s: got %v, %v; want %v", tc.name, got, err, tc.want)
+		}
+	}
+	if got, err := p.ReplayBlocked(ctx, principal(RoleStaff), []byte(`{"matter_id":"`+string(open)+`"}`)); err != nil || got {
+		t.Fatalf("open matter: %v %v", got, err)
+	}
+	if got, err := p.ReplayBlocked(ctx, principal(RoleStaff), []byte("/api/v1/matters/"+string(walled)+"/notes"), nil); err != nil || !got {
+		t.Fatalf("walled matter in the path: %v %v", got, err)
+	}
+	if _, err := (Policy{}).ReplayBlocked(ctx, principal(RoleStaff), answer); !errors.Is(err, ErrWallReader) {
+		t.Fatalf("no reader: %v", err)
+	}
+	if got, err := (Policy{}).ReplayBlocked(ctx, principal(RoleAdmin), answer); err != nil || got {
+		t.Fatalf("admin needs no reader: %v %v", got, err)
 	}
 }

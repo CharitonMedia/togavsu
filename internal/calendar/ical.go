@@ -204,8 +204,9 @@ func (s *Service) Download(ctx context.Context, secret string) ([]byte, error) {
 		}
 		name = u.Name + " calendar"
 		see = func(matter domain.ID) bool { return s.visible(ctx, owner, matter) }
-		// Walls bind admins too: a feed an admin made for another user carries only
-		// matters the admin can also see, because the admin holds its secret URL.
+		// A feed someone made for another user carries only matters its maker can also
+		// see, because the maker holds its secret URL. An admin passes every wall, so
+		// for an admin maker this trims nothing a wall would.
 		if by := f.CreatedBy; !by.IsZero() && by != f.OwnerUserID {
 			var creator domain.Principal
 			ok := false

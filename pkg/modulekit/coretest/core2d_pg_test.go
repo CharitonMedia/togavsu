@@ -125,7 +125,7 @@ func TestCoreUpdate2DReadsWallsMailSettingsAndPhone(t *testing.T) {
 		}
 	}
 	directory := mustBot(http.StatusOK, "GET", "/api/v1/user-directory?matter_id="+c.Walled, nil, modulekit.ContextHeader, c.ContextFor(coretest.Attorney, id, c.Walled))
-	if !strings.Contains(directory.Body, c.Attorney.Email) || strings.Contains(directory.Body, c.Staff.ID) || strings.Contains(directory.Body, c.Admin.ID) {
+	if !strings.Contains(directory.Body, c.Attorney.Email) || strings.Contains(directory.Body, c.Staff.ID) || !strings.Contains(directory.Body, c.Admin.ID) {
 		t.Fatalf("directory wall filter: %s", directory.Body)
 	}
 	if strings.Contains(c.Client.Must(http.StatusOK, "GET", "/api/v1/user-directory", nil).Body, "work_email") {

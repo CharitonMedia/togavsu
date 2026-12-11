@@ -242,13 +242,13 @@ func TestCategoryPromptCarriesTheRules(t *testing.T) {
 }
 
 // The training file holds each categorized document an admin can open, its text and
-// its category, and marks the ones a person chose. A walled matter's files stay out
-// for an admin outside the wall; staff can't download it.
+// its category, and marks the ones a person chose. No wall keeps out a signed-in admin,
+// so a walled matter's files are in it too; staff can't download it.
 func TestCategoryTrainingFile(t *testing.T) {
 	e := newEnv(t)
 	a := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
 	b := e.upload(e.staff, e.open, "letter.txt", "text/plain", []byte("LETTER to opposing counsel about the hearing.\n"))
-	e.upload(e.staff, e.walled, "sealed.txt", "text/plain", []byte("MOTION TO SEAL\n"))
+	sealed := e.upload(e.staff, e.walled, "sealed.txt", "text/plain", []byte("MOTION TO SEAL\n"))
 	e.drain()
 	key := "contracts_agreements"
 	if _, err := e.files.UpdateMetadata(e.ctx, e.attorney, b.ID, files.Metadata{CategoryID: &key}); err != nil {
@@ -270,8 +270,11 @@ func TestCategoryTrainingFile(t *testing.T) {
 		}
 		rows[r.FileID] = r
 	}
-	if n != 2 || len(rows) != 2 {
+	if n != 3 || len(rows) != 3 {
 		t.Fatalf("%d rows: %+v", n, rows)
+	}
+	if _, ok := rows[sealed.ID]; !ok {
+		t.Fatalf("the walled matter's file is missing for the admin: %+v", rows)
 	}
 	if r := rows[a.ID]; r.Category != "court_filing" || r.Corrected || !strings.Contains(r.Text, "Counsel for Jordan Example") {
 		t.Fatalf("motion row %+v", r)

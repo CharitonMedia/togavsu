@@ -314,7 +314,7 @@ func TestConcurrentPatchIsRefusedNotLost(t *testing.T) {
 
 // An admin off a matter's wall who makes a feed for an attorney on the wall holds its secret
 // URL, so that feed leaves the walled matter out; the attorney's own feed still has it.
-func TestAdminMadeFeedKeepsAdminOffWalledMatters(t *testing.T) {
+func TestAdminMadeFeedCarriesWalledMatters(t *testing.T) {
 	f := newFixture(t)
 	ada := f.attorney.UserID
 	open := f.matter("Open case")
@@ -331,8 +331,19 @@ func TestAdminMadeFeedKeepsAdminOffWalledMatters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ics := string(b); !strings.Contains(ics, "Open hearing") || strings.Contains(ics, "Sealed") {
+	// No wall keeps out a signed-in admin, so an admin-made feed carries the walled matter.
+	if ics := string(b); !strings.Contains(ics, "Open hearing") || !strings.Contains(ics, "Sealed hearing") {
 		t.Fatalf("admin-made feed for the attorney:\n%s", ics)
+	}
+	// A staff user off the wall who makes the attorney's feed still gets no walled matter.
+	_, staffLink, err := f.svc.CreateFeed(f.ctx, f.staff, ada)
+	if err == nil {
+		if b, err = f.svc.Download(f.ctx, secretOf(t, staffLink)); err != nil {
+			t.Fatal(err)
+		}
+		if ics := string(b); strings.Contains(ics, "Sealed") {
+			t.Fatalf("staff-made feed for the attorney:\n%s", ics)
+		}
 	}
 	_, ownLink, err := f.svc.CreateFeed(f.ctx, f.attorney, ada)
 	if err != nil {

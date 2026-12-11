@@ -399,6 +399,17 @@ func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request, p domain.Pr
 			writeErr(w, domain.Conflict("Idempotency-Key was used with a different request"))
 			return
 		}
+		// Someone walled out of a matter after the first request doesn't get its answer
+		// again; an admin passes (domain.Policy.ReplayBlocked).
+		blocked, err := h.Svc.d.Policy.ReplayBlocked(r.Context(), p, []byte(r.URL.Path), body, rec.Body)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if blocked {
+			writeErr(w, domain.NotFound("matter"))
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Idempotent-Replayed", "true")
 		w.WriteHeader(rec.Status)

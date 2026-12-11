@@ -347,17 +347,17 @@ func TestPGRolesAndWalls(t *testing.T) {
 	if _, err := e.svc.Entries(e.ctx, domain.Principal{}, EntryFilter{}); code(err) != domain.CodeUnauthenticated {
 		t.Fatalf("anonymous: %v", err)
 	}
-	// A wall hides the matter's trust rows from everyone not on it, the admin included.
+	// A wall hides the matter's trust rows from everyone not on it but a signed-in admin.
 	if err := e.practice.ReplaceWalls(e.ctx, e.matter.ID, []domain.MatterWall{{Meta: domain.Meta{ID: mustID(t)}, MatterID: e.matter.ID, UserID: e.attorney.UserID}}); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := e.svc.Entries(e.ctx, e.admin, EntryFilter{}); len(p.Items) != 0 {
+	if p, _ := e.svc.Entries(e.ctx, e.staff, EntryFilter{}); len(p.Items) != 0 {
 		t.Fatalf("walled rows listed: %+v", p.Items)
 	}
-	if _, err := e.svc.Entry(e.ctx, e.admin, dep.Entry.ID); code(err) != domain.CodeNotFound {
+	if _, err := e.svc.Entry(e.ctx, e.staff, dep.Entry.ID); code(err) != domain.CodeNotFound {
 		t.Fatalf("walled get: %v", err)
 	}
-	if _, err := e.svc.Post(e.ctx, e.admin, e.in(TypeDeposit, 10), ""); code(err) != domain.CodeNotFound {
+	if _, err := e.svc.Post(e.ctx, e.staff, e.in(TypeDeposit, 10), ""); code(err) != domain.CodeNotFound {
 		t.Fatalf("walled post: %v", err)
 	}
 	if rows, _ := e.svc.Balances(e.ctx, e.accountant, EntryFilter{}); len(rows) != 0 {
@@ -365,6 +365,13 @@ func TestPGRolesAndWalls(t *testing.T) {
 	}
 	if p, err := e.svc.Entries(e.ctx, e.attorney, EntryFilter{}); err != nil || len(p.Items) != 1 {
 		t.Fatalf("wall member: %v %v", p, err)
+	}
+	// The admin, off the wall, still lists and reads the walled rows.
+	if p, err := e.svc.Entries(e.ctx, e.admin, EntryFilter{}); err != nil || len(p.Items) != 1 {
+		t.Fatalf("admin off the wall: %v %v", p, err)
+	}
+	if _, err := e.svc.Entry(e.ctx, e.admin, dep.Entry.ID); err != nil {
+		t.Fatalf("admin off the wall get: %v", err)
 	}
 }
 

@@ -269,6 +269,18 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 			writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
 			return
 		}
+		// Someone walled out of a matter after the first request doesn't get its answer
+		// again; an admin passes (domain.Policy.ReplayBlocked).
+		walls := domain.Policy{Walls: h.Svc.d.Walls}
+		blocked, err := walls.ReplayBlocked(r.Context(), p, []byte(r.URL.Path), raw, rec.Body)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if blocked {
+			writeErr(w, domain.NotFound("matter"))
+			return
+		}
 		w.Header().Set("Idempotent-Replay", "true")
 		if rec.Status == http.StatusNoContent {
 			w.WriteHeader(rec.Status)
