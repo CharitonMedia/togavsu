@@ -110,6 +110,14 @@ func TestCORE14ClientAccess(t *testing.T) {
 	if r := portal.do("GET", "/practice/matters", nil); r.code != http.StatusSeeOther || !strings.Contains(r.loc, "/portal/security") {
 		t.Fatalf("non-portal page while must_change: %d loc=%q body=%s", r.code, r.loc, r.body)
 	}
+	// The security page carries the restore notice, and its read stays open while the
+	// password must change; every other API call stays closed.
+	if r := portal.do("GET", "/api/v1/restore-notice", nil); r.code == http.StatusForbidden {
+		t.Fatalf("restore notice while must_change: %d %s", r.code, r.body)
+	}
+	if r := portal.do("GET", "/portal/security", nil); r.code != http.StatusOK || !strings.Contains(r.body, `id="restore-notice"`) || !strings.Contains(r.body, "/ui/static/restore-notice.js") {
+		t.Fatalf("security page without the restore notice: %d %s", r.code, r.body)
+	}
 	portal.must(http.StatusNoContent, "POST", "/api/v1/me/password", map[string]any{
 		"current_password": pw, "new_password": "synthetic-changed-password",
 	})

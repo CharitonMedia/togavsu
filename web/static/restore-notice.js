@@ -20,6 +20,7 @@
   var base = 0, baseAt = 0; // seconds_left and when it arrived
   var overlay = null, overlayMode = "", blockedLine = null, blocking = false, lastFocus = null;
   var outage = false;       // the box is up because Togavsu stopped answering, with no restore known
+  var replaced = false;     // a save's answer took this page's place; this shell stops
 
   function pad(n) { return (n < 10 ? "0" : "") + n; }
   function countdown(s) {
@@ -401,13 +402,14 @@
       // redirect comes back as an address (core savenav.go), since a fetch can't
       // follow one to another site, like a payment provider's card page.
       var moved = (r.headers && r.headers.get && r.headers.get("Togavsu-Location")) || "";
-      if (moved && toSignIn(moved) && !/\/logout(?:[?#]|$)/.test(action)) { showSignIn(); return null; }
+      if (moved && toSignIn(moved) && !/\/(?:logout|portal\/sign-out)(?:[?#]|$)/.test(action)) { showSignIn(); return null; }
       if (moved) { window.location.assign(moved); return null; }
       if (r.redirected) { window.location.assign(r.url); return null; }
       var disposition = (r.headers && r.headers.get && r.headers.get("Content-Disposition")) || "";
       if (/^\s*attachment/i.test(disposition)) return r.blob().then(function (b) { saveFile(b, disposition); });
       var type = (r.headers && r.headers.get && r.headers.get("Content-Type")) || "";
       return r.text().then(function (t) {
+        stopPage();
         document.open();
         if (/html/i.test(type)) {
           document.write(t);
@@ -481,7 +483,18 @@
   }, true);
 
   // Polls: every 30 s, every 10 s while a restore waits, every 5 s while the box is up.
+  // A save's answer that takes this page's place keeps none of its timers. The
+  // shell that comes with the answer starts its own, and an old idle timer must not
+  // sign the user out from under it. Window timers share one run of ids, so clearing
+  // every id up to a fresh one clears them all.
+  function stopPage() {
+    replaced = true;
+    var top = setTimeout(function () {}, 0);
+    for (var i = top; i > 0; i--) { clearTimeout(i); clearInterval(i); }
+    pollTimer = tickTimer = null;
+  }
   function schedule(ms) {
+    if (replaced) return;
     if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = setTimeout(check, ms);
   }

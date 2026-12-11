@@ -129,6 +129,11 @@ type restoreSched struct {
 	off      *calledOff
 	closed   bool
 	inflight sync.WaitGroup
+	// quit ends a countdown's start still asking the supervisor once shutdown's grace
+	// runs out; a start cut off mid-answer stays unsure and its key asks again.
+	quitOnce sync.Once
+	quit     context.Context
+	abort    context.CancelFunc
 
 	cacheMu sync.Mutex
 	cacheAt time.Time
@@ -406,7 +411,7 @@ func (s *restoreSched) fire(p *pendingRestore) {
 	s.mu.Unlock()
 	defer s.inflight.Done()
 
-	ctx, cancel := context.WithTimeout(context.Background(), restoreStartTimeout())
+	ctx, cancel := context.WithTimeout(s.quitCtx(), restoreStartTimeout())
 	defer cancel()
 	// The admin who set the countdown may have been deactivated, lost the admin
 	// role, or had their token revoked since. Check again before restoring.
@@ -439,13 +444,22 @@ func (s *restoreSched) fire(p *pendingRestore) {
 	}
 }
 
-// close drops a waiting restore and waits for a start already asking the supervisor,
-// as the HTTP server drains an immediate restore's request.
+// quitCtx is the context every countdown start runs under.
+func (s *restoreSched) quitCtx() context.Context {
+	s.quitOnce.Do(func() { s.quit, s.abort = context.WithCancel(context.Background()) })
+	return s.quit
+}
+
+// close drops a waiting restore and ends a start still asking the supervisor, then
+// waits for it to stop. The core gives that start shutdown's grace first, through
+// wait, so close never holds the process past the shutdown deadline.
 func (s *restoreSched) close() {
 	if s == nil {
 		return
 	}
 	s.disarm()
+	s.quitCtx()
+	s.abort()
 	s.inflight.Wait()
 }
 
@@ -480,6 +494,9 @@ func (s *restoreSched) wait(ctx context.Context) {
 	case <-done:
 	case <-ctx.Done():
 		log.Printf("backups: shutting down before a countdown's restore start had its answer")
+		s.quitCtx()
+		s.abort()
+		<-done
 	}
 }
 

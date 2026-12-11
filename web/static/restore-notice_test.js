@@ -619,6 +619,19 @@ test("signing out still goes to the sign-in page", async () => {
   assert.strictEqual(p.overlay(), null);
 });
 
+test("a client signing out of the portal still goes to the sign-in page", async () => {
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 204, headers: { "togavsu-location": "/login" } }
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post", action: "/portal/sign-out" });
+  f.action = "https://firm.example/portal/sign-out";
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.deepStrictEqual(p.assigned, ["/login"]);
+  assert.strictEqual(p.overlay(), null);
+});
+
 test("a save Togavsu's maintenance page answers keeps the page and what was typed", async () => {
   const p = load({ respond: (now, url, init) => (isPost(init)
     ? { status: 503, body: "html", headers: { "content-type": "text/html", "togavsu-unavailable": "1" }, text: "<h1>Togavsu isn't answering right now</h1>" }
@@ -668,6 +681,24 @@ test("a save Togavsu answers with a page shows that page", async () => {
   await p.flush();
   assert.deepStrictEqual(p.doc.written, ["open", "<p>Fix the date</p>", "close"]);
   assert.strictEqual(p.overlay(), null);
+});
+
+test("a save's answer that takes the page's place stops the old page's timers", async () => {
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 200, headers: { "content-type": "text/html; charset=utf-8" }, text: "<p>Plan saved</p>" }
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  // Another script's idle timer, like the shell's sign-out after inactivity.
+  let signedOut = false;
+  p.t.timers.push({ id: ++p.t.seq, fn: () => { signedOut = true; }, at: p.t.now + 60000, every: 0 });
+  const f = form(p, { method: "post" });
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.deepStrictEqual(p.doc.written, ["open", "<p>Plan saved</p>", "close"]);
+  const polls = p.requests.length;
+  await p.advance(300000);
+  assert.strictEqual(signedOut, false, "the old idle timer did not fire");
+  assert.strictEqual(p.requests.length, polls, "the old shell stopped asking for the notice");
 });
 
 test("a handler that stops the checked submit stops the save too", async () => {

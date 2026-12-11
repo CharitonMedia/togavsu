@@ -30,7 +30,7 @@ func (a *App) portalSecurityPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) portalSecurityView(r *http.Request, p domain.Principal, errMsg string) view {
-	v := view{Title: "Security", CSRF: csrfOf(r), Error: errMsg, Form: map[string]string{}}
+	v := view{Title: "Security", CSRF: csrfOf(r), Error: errMsg, Form: map[string]string{}, Notice: true}
 	if a.Identity != nil && !p.UserID.IsZero() {
 		if on, err := a.Identity.TOTPConfirmed(r.Context(), p.UserID); err == nil && on {
 			v.Form["totp_on"] = "1"
