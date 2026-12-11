@@ -8,7 +8,8 @@
 # ($RUNNER_TEMP), which the runner empties itself between jobs, so this script
 # deletes no files. Never fails the job; each failed operation prints a warning.
 set -u
-before=$(df -Pk "${RUNNER_TEMP:-/tmp}" | awk 'NR==2{print $4}')
+free_kb() { df -Pk "${RUNNER_TEMP:-/tmp}" 2>/dev/null | awk 'NR==2 && $4 ~ /^[0-9]+$/ {print $4}'; }
+before=$(free_kb)
 
 run() {
   local label=$1; shift
@@ -25,6 +26,10 @@ run "Removing unused volumes" docker volume prune -af \
 run "Removing unused networks" docker network prune -f || true
 run "Removing dangling images" docker image prune -f || true
 
-after=$(df -Pk "${RUNNER_TEMP:-/tmp}" | awk 'NR==2{print $4}')
-echo "Job cleanup freed $(( (after - before) / 1024 )) MB on this runner."
+after=$(free_kb)
+if [ -n "$before" ] && [ -n "$after" ]; then
+  echo "Job cleanup freed $(( (after - before) / 1024 )) MB on this runner."
+else
+  echo "::warning title=Job cleanup::Could not read free disk space, so the amount freed is not shown."
+fi
 exit 0
