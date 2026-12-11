@@ -9,7 +9,9 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -53,8 +55,18 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var calls []seen
+	var stall atomic.Bool
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
 	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/openapi.json" {
+			if stall.Load() {
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, moduleToolsSpec)
 			return
@@ -174,6 +186,29 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	if count() != before {
 		t.Fatal("a token without modules:read reached the module")
+	}
+
+	// A module that stalls on its openapi.json is left out after modules.tool_list_seconds;
+	// the rest of the list still comes back, and the module is read again next time.
+	if _, err := x.app.Settings.Set(ctx, "modules.tool_list_seconds", "1", x.adminP()); err != nil {
+		t.Fatal(err)
+	}
+	stall.Store(true)
+	x.app.modTools.mu.Lock()
+	x.app.modTools.byModule = nil
+	x.app.modTools.mu.Unlock()
+	start := time.Now()
+	list = x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+	if strings.Contains(list.body, "matter-clock__") || !strings.Contains(list.body, `"listMatter"`) {
+		t.Fatalf("stalled module: %s", list.body)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("tools/list waited %v on a stalled module", took)
+	}
+	stall.Store(false)
+	list = x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
+	if !strings.Contains(list.body, "matter-clock__listNotes") {
+		t.Fatal("the module's tools didn't come back once it answered")
 	}
 
 	// A disabled module's tools are gone.

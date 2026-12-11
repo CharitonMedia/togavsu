@@ -13,8 +13,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // moduleTool is one operation an enabled module lists in its /api/openapi.json for a
@@ -91,11 +93,39 @@ func (a *App) moduleTools(ctx context.Context) []moduleTool {
 	if err != nil {
 		return nil
 	}
+	wait := a.moduleToolWait(ctx)
+	lists := make([][]moduleTool, len(enabled))
+	var wg sync.WaitGroup
+	for i, in := range enabled {
+		wg.Go(func() {
+			c, cancel := context.WithTimeout(ctx, wait)
+			defer cancel()
+			lists[i] = a.toolsOf(c, in)
+		})
+	}
+	wg.Wait()
 	var out []moduleTool
-	for _, in := range enabled {
-		out = append(out, a.toolsOf(ctx, in)...)
+	for _, l := range lists {
+		out = append(out, l...)
 	}
 	return out
+}
+
+// moduleToolWait is modules.tool_list_seconds: how long tools/list waits for one
+// module's openapi.json. A module that doesn't answer in time is left out of that list
+// and read again on the next one, so one stalled module can't hide every other tool.
+func (a *App) moduleToolWait(ctx context.Context) time.Duration {
+	v, _ := a.Settings.Get(ctx, "modules.tool_list_seconds")
+	d, err := time.ParseDuration(v + "s")
+	if err == nil { // the registry keeps it at 1 or more
+		return d
+	}
+	for _, def := range settings.Definitions() {
+		if def.Key == "modules.tool_list_seconds" {
+			d, _ = time.ParseDuration(def.Default + "s")
+		}
+	}
+	return d
 }
 
 func (a *App) toolsOf(ctx context.Context, in *modules.Installed) []moduleTool {
@@ -113,7 +143,7 @@ func (a *App) toolsOf(ctx context.Context, in *modules.Installed) []moduleTool {
 	req.Header.Set("Accept", "application/json")
 	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
 	a.serveModule(rec, req)
-	if rec.over || rec.Code != http.StatusOK {
+	if rec.over || rec.Code != http.StatusOK || ctx.Err() != nil {
 		return nil // not cached: a module that is starting is read again on the next list
 	}
 	name := in.Manifest.Name

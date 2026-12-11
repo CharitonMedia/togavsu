@@ -421,6 +421,15 @@ SETTINGS: list[dict] = [
         minimum=1,
     ),
     _s(
+        "modules.tool_list_seconds",
+        "integer",
+        "modules",
+        10,
+        "Longest a bot's tool list waits for one module to say what it can do. A module that takes longer is left out of that list and asked again the next time.",
+        minimum=1,
+        maximum=600,
+    ),
+    _s(
         "modules.staff_banner_order",
         "json",
         "modules",

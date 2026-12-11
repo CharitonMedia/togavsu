@@ -94140,6 +94140,7 @@
           "modules.public_page_rate_per_minute",
           "modules.public_page_max_bytes",
           "modules.contract_call_max_bytes",
+          "modules.tool_list_seconds",
           "modules.staff_banner_order",
           "lawpay.hosted_fields_url",
           "lawpay.consult_fee_enabled",
@@ -108070,6 +108071,17 @@
       "locked": false,
       "minimum": 1,
       "help": "Largest request or reply, in bytes, that can pass between two modules. Larger ones are refused."
+    },
+    {
+      "key": "modules.tool_list_seconds",
+      "type": "integer",
+      "tab": "modules",
+      "default": 10,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 600,
+      "help": "Longest a bot's tool list waits for one module to say what it can do. A module that takes longer is left out of that list and asked again the next time."
     },
     {
       "key": "modules.staff_banner_order",

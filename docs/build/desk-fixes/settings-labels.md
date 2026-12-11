@@ -224,6 +224,7 @@ These names extend the same catalog requirement without changing keys or default
 | `modules.public_page_rate_per_minute` | Public page requests per minute |
 | `modules.public_page_max_bytes` | Public page request size limit |
 | `modules.contract_call_max_bytes` | Request size between modules |
+| `modules.tool_list_seconds` | Bot tool list wait |
 | `modules.staff_banner_order` | Staff banner order |
 
 ## Payments tab additions
