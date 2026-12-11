@@ -1,7 +1,11 @@
 import copy
 import unittest
 
-from check_merge_review import check
+import functools
+import check_merge_review
+from check_merge_review import trusted_checkout
+
+check = functools.partial(check_merge_review.check, verify_checkout=lambda main: None)
 
 MAIN, HEAD = "a" * 40, "b" * 40
 
@@ -38,6 +42,12 @@ class FakeRemote:
 
 
 class MergeReviewTests(unittest.TestCase):
+    def test_refuses_to_run_outside_a_clean_checkout_of_main(self):
+        with self.assertRaises(ValueError):
+            trusted_checkout("0" * 40)
+        with self.assertRaises(ValueError):
+            check_merge_review.check(FakeRemote(), 7)
+
     def test_passes_when_the_review_still_covers_the_pr(self):
         self.assertEqual(check(FakeRemote(), 7), ("unassigned", HEAD))
         self.assertEqual(check(FakeRemote(labels=["togavsu-task:control"], task="control"), 7), ("control", HEAD))
