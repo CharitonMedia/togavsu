@@ -1321,6 +1321,12 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	// The stored bytes of the files it writes are checked, and put back from a backup
 	// when missing, while the core still runs (carryover_bytes.go).
 	checkErr = c.carryBytesReady(ctx, job.SetID, items)
+	if checkErr == nil {
+		// A write of module records needs the database setting for its prepared
+		// transactions and a way to sign in as each module; both are checked before any
+		// core stops.
+		checkErr = c.DB.WriteReady(ctx, items, forced)
+	}
 	var cores []ContainerInfo
 	if checkErr == nil && c.Runtime != nil {
 		list, err := c.Runtime.ListAllCores(ctx)
@@ -1371,21 +1377,25 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		checkErr = c.cutLogins(ctx, &job, put)
 	}
 	if stopErr == nil && checkErr == nil {
-		checkErr = c.recheck(ctx, items, forced, guard)
+		// The module logins are off now: a read of a module's records signs in as the
+		// module for that read alone (carryHooks).
+		checkErr = c.recheck(c.hooked(ctx, &job, put), items, forced, guard)
 	}
 	if stopErr == nil && checkErr == nil {
-		applyErr = c.DB.Apply(ctx, job.ID, items, forced)
+		applyErr = c.DB.Apply(c.hooked(ctx, &job, put), job.ID, carryUnwritten(job, items), forced)
 		// A module mid-transaction on a table the write needs fails the lock at once;
 		// the write is tried again after a short pause, then the job fails with nothing
-		// written and the cores start again.
-		for try := 1; errors.Is(applyErr, ErrCarryLockBusy) && try < carryLockTries; try++ {
+		// more written and the cores start again. A write in steps tries again only the
+		// items no committed step wrote.
+		for try := 1; errors.Is(applyErr, ErrCarryLockBusy) && job.Write == nil && try < carryLockTries; try++ {
 			c.sleep(carryLockPause)
-			applyErr = c.DB.Apply(ctx, job.ID, items, forced)
+			applyErr = c.DB.Apply(c.hooked(ctx, &job, put), job.ID, carryUnwritten(job, items), forced)
 		}
-		if applyErr != nil && !errors.Is(applyErr, ErrCarryLockBusy) {
-			// The write is one transaction that records the job last, so an error the
-			// connection gave after the commit is settled by reading that record.
-			done, cerr := c.committed(ctx, job.ID)
+		if applyErr != nil && (!errors.Is(applyErr, ErrCarryLockBusy) || job.Write != nil) {
+			// The write records the job, or each step, last, so an error the connection
+			// gave after a commit is settled by reading that record; a step cut off after
+			// its sessions prepared is committed or rolled back as it was saved.
+			done, cerr := c.outcome(ctx, &job)
 			switch {
 			case cerr != nil:
 				unconfirmed = true
@@ -1396,6 +1406,8 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		if applyErr == nil {
 			job.Applied = len(items)
 			wrote = true
+		} else if !unconfirmed {
+			job.Applied = len(job.Written)
 		}
 	}
 	// The logins go back on before the cores start, so the modules the cores call can
@@ -1407,6 +1419,9 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	case stopErr != nil:
 		job.Status = "failed"
 		job.Error = "Togavsu couldn't stop the core, so nothing was written. Cause: " + Scrub(stopErr.Error())
+	case errors.Is(checkErr, ErrCarryRestartNeeded):
+		job.Status = "failed"
+		job.Error = ErrCarryRestartNeeded.Error()
 	case checkErr != nil:
 		job.Status = "failed"
 		job.Error = "Nothing was written. " + Scrub(checkErr.Error())
@@ -1416,6 +1431,9 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		job.Error = "Togavsu lost touch with the database while writing and couldn't yet check whether the records went in. It keeps checking until the database answers, and checks again before the next change to this list. Cause: " + Scrub(applyErr.Error())
 		// The scheduled retry settles the outcome once the commit record can be read.
 		c.restarts.Store(true)
+	case applyErr != nil && len(job.Written) > 0:
+		job.Status = "failed"
+		job.Error = carryPartialMsg(job) + " Cause: " + Scrub(applyErr.Error())
 	case applyErr != nil:
 		job.Status = "failed"
 		job.Error = "Nothing was written. Cause: " + Scrub(applyErr.Error())
@@ -1434,15 +1452,20 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		// The list stays on the job; the supervisor keeps trying, as it does for Restart.
 		job.Error = strings.TrimSpace(job.Error + " " + carryLoginsMsg + Scrub(loginErr.Error()))
 	}
-	if wrote {
-		// The job and its marks go in one write. When that fails, the job is kept
+	if wrote || (len(job.Written) > 0 && !unconfirmed) {
+		// The job and its marks go in one write (a job that stopped partway marks the
+		// items of the steps that committed). When that fails, the job is kept
 		// unconfirmed so the commit record settles it before the list changes again;
 		// if even that can't be saved, the job still reads as running and the next
 		// supervisor start settles it from the same record.
-		if markErr = c.Store.FinishJob(job.SetID, job, true); markErr != nil {
+		if markErr = c.Store.FinishJob(job.SetID, job, wrote); markErr != nil {
 			c.log().Warn("carry-over: job state not saved", "carryover", job.SetID, "job", job.ID, "error", Scrub(markErr.Error()))
 			job.Status, job.Unconfirmed, job.Applied = "running", true, 0
-			job.Error = strings.TrimSpace("The records were written, but Togavsu couldn't record that on the Backups tab yet. It keeps trying, and records it before the next change to this list. Cause: " + Scrub(markErr.Error()) + " " + job.Error)
+			what := "The records were written"
+			if !wrote {
+				what = "Some of the records were written"
+			}
+			job.Error = strings.TrimSpace(what + ", but Togavsu couldn't record that on the Backups tab yet. It keeps trying, and records it before the next change to this list. Cause: " + Scrub(markErr.Error()) + " " + job.Error)
 			c.restarts.Store(true)
 			_ = put()
 		}
@@ -1476,6 +1499,125 @@ func (c *Carryover) committed(ctx context.Context, job string) (bool, error) {
 		}
 	}
 	return false, err
+}
+
+// hooked is ctx with the hooks a write in steps records its steps through: the logins
+// the job turned off, the number of its next step, and a save that keeps the step on job
+// and writes the job's state with put. A committed step moves its items to Written.
+func (c *Carryover) hooked(ctx context.Context, job *CarryJob, put func() error) context.Context {
+	return carryWithHooks(ctx, carryHooks{
+		locked: append([]string(nil), job.LockedRoles...),
+		next:   job.Waves + 1,
+		save: func(w *CarryWrite) error {
+			switch {
+			case w == nil:
+				job.Write = nil
+			case w.Phase == carryPhaseCommitted:
+				job.Written = append(job.Written, w.Items...)
+				job.Waves = w.Wave
+				job.Write = nil
+			default:
+				cp := *w
+				cp.Gids = append([]string(nil), w.Gids...)
+				cp.Items = append([]string(nil), w.Items...)
+				job.Write = &cp
+				job.Staged = true
+			}
+			return put()
+		},
+	})
+}
+
+// carryUnwritten are the items not yet written by a step of job.
+func carryUnwritten(job CarryJob, items []CarryItem) []CarryItem {
+	if len(job.Written) == 0 {
+		return items
+	}
+	done := map[string]bool{}
+	for _, k := range job.Written {
+		done[k] = true
+	}
+	var out []CarryItem
+	for _, it := range items {
+		if !done[it.Key] {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// outcome reads how far job's write got, and reports whether every item is written. A
+// job in one session is settled by its commit record (committed). A job in steps first
+// settles the step it was on (settleStep): what that step prepared is committed when it
+// was saved as committing, else rolled back, and the step counts as written when its
+// record is there. An error leaves the job unconfirmed.
+func (c *Carryover) outcome(ctx context.Context, job *CarryJob) (bool, error) {
+	if !job.Staged && job.Write == nil {
+		return c.committed(ctx, job.ID)
+	}
+	if err := c.settleStep(ctx, job); err != nil {
+		return false, err
+	}
+	return carryAllWritten(*job), nil
+}
+
+// carryAllWritten reports whether every item of job is in Written.
+func carryAllWritten(job CarryJob) bool {
+	done := map[string]bool{}
+	for _, k := range job.Written {
+		done[k] = true
+	}
+	for _, k := range job.Items {
+		if !done[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// settleStep settles the step a job in steps was on: the transactions it prepared are
+// committed when the step was saved as committing and rolled back otherwise, once no
+// session of the job is left; then the step's record says whether it committed. A job
+// with no step on record still has any transaction it prepared rolled back, since none
+// was ever cleared to commit. It tries as committed does, and an error leaves the step on
+// the job for the next try.
+func (c *Carryover) settleStep(ctx context.Context, job *CarryJob) error {
+	var commit []string
+	if job.Write != nil && job.Write.Phase == CarryPhaseCommitting {
+		commit = job.Write.Gids
+	}
+	var err error
+	for try := range carryCommitReads {
+		if try > 0 {
+			c.sleep(carryLockPause)
+		}
+		if err = c.DB.EndPrepared(ctx, job.ID, commit); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if job.Write == nil {
+		return nil
+	}
+	done, err := c.committed(ctx, carryWaveRecord(job.ID, job.Write.Wave))
+	if err != nil {
+		return err
+	}
+	if done {
+		job.Written = append(job.Written, job.Write.Items...)
+		job.Waves = job.Write.Wave
+	}
+	job.Write = nil
+	return nil
+}
+
+// carryPartialMsg is the error of a job in steps that wrote some of its items and then
+// stopped.
+func carryPartialMsg(job CarryJob) string {
+	n, m := len(job.Written), len(job.Items)
+	return fmt.Sprintf("Togavsu brought back %d of the %d records, in steps, and then stopped. The other %d weren't written and are still on the list. Bring them back again.", n, m, m-n)
 }
 
 func (c *Carryover) sleep(d time.Duration) {
@@ -1526,7 +1668,7 @@ func (c *Carryover) settle(ctx context.Context, id string) error {
 // and the scheduled retry goes on with them (tendJob). When the record can't be read
 // yet it returns ErrBusy, and the job stays unconfirmed for the next try.
 func (c *Carryover) settleJob(ctx context.Context, job CarryJob, loginErr error) error {
-	done, err := c.committed(ctx, job.ID)
+	done, err := c.outcome(ctx, &job)
 	if err != nil {
 		c.restarts.Store(true)
 		return ErrBusy
@@ -1538,6 +1680,11 @@ func (c *Carryover) settleJob(ctx context.Context, job CarryJob, loginErr error)
 		job.Status, job.Applied, job.Error = "completed", len(job.Items), ""
 		subject = "Saved work was brought back"
 		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose result wasn't recorded: " + plural(len(job.Items), "record was", "records were") + " written."
+	} else if len(job.Written) > 0 {
+		job.Status, job.Applied = "failed", len(job.Written)
+		job.Error = carryPartialMsg(job) + " Togavsu lost touch with the database during the write."
+		subject = "Bringing back saved work stopped partway"
+		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose result wasn't recorded. " + job.Error
 	} else {
 		job.Status = "failed"
 		job.Error = "Nothing was written. Togavsu lost touch with the database during the write, and the write didn't finish. Bring the records back again."
@@ -1946,15 +2093,23 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 	loginErr := c.restoreLogins(ctx, &job, c.jobSaver(&job))
 	startErr := c.startCores(ctx, job.Stopped)
 	// The write is one transaction that records the job in its last statement, so the
-	// job either committed every item or none.
+	// job either committed every item or none. A job in steps committed the items of
+	// the steps it finished; the step it was on is committed when it was saved as
+	// committing, and rolled back otherwise (outcome).
 	written := 0
-	done, err := c.committed(ctx, job.ID)
+	done, err := c.outcome(ctx, &job)
 	if err == nil && done {
 		written = len(job.Items)
 	}
 	job.Finished = c.now().UTC()
 	var subject, body string
 	switch {
+	case err == nil && !done && len(job.Written) > 0:
+		job.Status = "interrupted"
+		job.Applied = len(job.Written)
+		job.Error = "The supervisor restarted during this bring-back. " + carryPartialMsg(job)
+		subject = "Bringing back saved work was interrupted"
+		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". " + carryPartialMsg(job)
 	case err != nil:
 		// The commit record can't be read yet: the job stays open, unconfirmed, and
 		// the next change to its list or the next start reads the record again.

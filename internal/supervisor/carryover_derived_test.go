@@ -10,8 +10,22 @@ import (
 // the delete guard failed the whole job. The guard leaves out a derived projection's row
 // when its foreign key cleans it up, and still counts every other row.
 func TestCarryRefCheckLetsDerivedRowsCascade(t *testing.T) {
-	rels := map[string]carryRel{"core.billing_records": {Schema: "core", Name: "billing_records", Kind: "r",
-		Columns: []carryCol{{Name: "kind"}, {Name: "id"}, {Name: "body"}}, Key: []string{"kind", "id"}}}
+	ref := func(del string) []carryFK {
+		return []carryFK{{Schema: "core", Name: "billing_records", Columns: []string{"kind", "id"}, RefColumns: []string{"kind", "id"}, Del: del}}
+	}
+	rels := map[string]carryRel{
+		"core.billing_records": {Schema: "core", Name: "billing_records", Kind: "r",
+			Columns: []carryCol{{Name: "kind"}, {Name: "id"}, {Name: "body"}}, Key: []string{"kind", "id"}},
+		// A derived table whose key cleans its rows up is left out of the check.
+		"core.billing_unbilled": {Schema: "core", Name: "billing_unbilled", Kind: "r",
+			Columns: []carryCol{{Name: "kind"}, {Name: "id"}}, FKs: ref("c")},
+		// A derived table whose key would stop the delete still counts.
+		"core.billing_aging": {Schema: "core", Name: "billing_aging", Kind: "r",
+			Columns: []carryCol{{Name: "kind"}, {Name: "id"}}, FKs: ref("r")},
+		// So does any other table, whatever its key does.
+		"core.invoice_lines": {Schema: "core", Name: "invoice_lines", Kind: "r",
+			Columns: []carryCol{{Name: "kind"}, {Name: "id"}}, FKs: ref("c")},
+	}
 	items := []CarryItem{{Key: "te-del", Table: "core.billing_records", Op: CarryDeleted, KeyColumns: []string{"kind", "id"},
 		RestoredColumns: []string{"kind", "id", "body"}, Restored: []string{"time_entry", "t1", "{}"}}}
 	plan, err := buildCarryApply(rels, items, nil, "")
@@ -19,11 +33,13 @@ func TestCarryRefCheckLetsDerivedRowsCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := plan.script.b.String()
-	want := `WHERE con.contype = 'f' AND con.confrelid = '"core"."billing_records"'::regclass
-      AND NOT (con.confdeltype IN ('c', 'n') AND n.nspname || '.' || c.relname = ANY (ARRAY['core.billing_aging', 'core.billing_projection_versions', 'core.billing_unbilled', 'core.file_search_text', 'core.trust_balance_cache']::text[]))
-  LOOP`
-	if !strings.Contains(script, want) {
-		t.Fatalf("script lacks the derived-table filter:\n%s", script)
+	if strings.Contains(script, `FROM ONLY "core"."billing_unbilled" AS carry_c`) {
+		t.Fatalf("script checks the derived table its key cleans up:\n%s", script)
+	}
+	for _, child := range []string{"billing_aging", "invoice_lines"} {
+		if !strings.Contains(script, `FROM ONLY "core"."`+child+`" AS carry_c`) {
+			t.Fatalf("script lacks the check of %s:\n%s", child, script)
+		}
 	}
 	// The guard still runs before the delete, for every other foreign key.
 	if i, j := strings.Index(script, carryPointedMessage), strings.Index(script, `DELETE FROM ONLY "core"."billing_records"`); i < 0 || j < 0 || i > j {

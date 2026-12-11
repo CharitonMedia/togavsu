@@ -261,6 +261,28 @@ type CarryJob struct {
 	// when that fails the supervisor keeps trying at startup and on its schedule, as it
 	// does for Restart.
 	LockedRoles []string `json:"locked_roles,omitempty"`
+	// Staged is set on a job written in steps: it writes a module's records, each in a
+	// session signed in as the module, and each step commits with a record of its job
+	// (carryover_waves.go). Saved before the first step starts.
+	Staged bool `json:"staged,omitempty"`
+	// Write is the step in progress: its number, its phase, the names of the
+	// transactions its sessions prepare and the items it writes. It is saved before any
+	// session starts and again once all have prepared, before any commits, so recovery
+	// knows whether to commit or roll back what a cut off step prepared.
+	Write *CarryWrite `json:"write,omitempty"`
+	// Written are the items of the steps committed so far, and Waves how many steps
+	// committed. A job that stops partway keeps them: those items are applied, the rest
+	// are not.
+	Written []string `json:"written,omitempty"`
+	Waves   int      `json:"waves,omitempty"`
+}
+
+// CarryWrite is a step of a job written in steps (CarryJob.Write).
+type CarryWrite struct {
+	Wave  int      `json:"wave"`
+	Phase string   `json:"phase"` // preparing, committing
+	Gids  []string `json:"gids"`
+	Items []string `json:"items"`
 }
 
 // CarryLiveTable is a live table's columns and primary key.
@@ -315,8 +337,24 @@ type CarryDB interface {
 	// keeps still points at. Any error rolls the whole transaction back; a refused item
 	// is named, and an error Postgres raises names the table it failed on.
 	Apply(ctx context.Context, job string, items []CarryItem, forced map[string]carryLive) error
-	// Committed reports whether the Apply for job committed.
+	// A job that writes a module's records is written in steps, each in one session per
+	// owner (a module's signed in as the module) committed together: Apply then records
+	// each step through the hooks the job lends it in ctx (carryWithHooks), and a step
+	// that fails leaves the steps before it written.
+	//
+	// Committed reports whether the Apply for job, or the step whose record job names
+	// (carryWaveRecord), committed. It returns ErrCarryWriteOpen while a session of that
+	// write is still open or a transaction it prepared is still prepared.
 	Committed(ctx context.Context, job string) (bool, error)
+	// WriteReady checks, before the job stops anything, that its write can run: for a
+	// job that writes a module's records, that the database can hold the prepared
+	// transactions of its sessions (ErrCarryRestartNeeded when it can't) and that
+	// Togavsu can sign in as each module.
+	WriteReady(ctx context.Context, items []CarryItem, forced map[string]carryLive) error
+	// EndPrepared commits the prepared transactions of job's write that commit names and
+	// rolls back every other, once no session of the write is left (ErrCarryWriteOpen
+	// until then).
+	EndPrepared(ctx context.Context, job string, commit []string) error
 	// LoginRoles lists the logins a bring-back turns off while the cores are stopped,
 	// sorted: every role that can log in now, is not a superuser and owns a schema in
 	// the core database (each module's role owns its schema), never the core's role (the
@@ -353,6 +391,7 @@ var carrySkip = map[string]bool{
 	"schema_migrations":           true,
 	"togavsu_restore_op":          true,
 	"togavsu_carry_commit":        true,
+	"module_two_phase":            true,
 	"sessions":                    true,
 	"edit_locks":                  true,
 	"core_setup_code":             true,

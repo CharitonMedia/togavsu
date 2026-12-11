@@ -45,11 +45,11 @@ func carryGuardDB(t *testing.T, name string, roles ...string) (PsqlCarry, func(s
 }
 
 // A module owns its schema and can put a trigger on its tables. The bring-back writes
-// to a module table as the module's role, so the trigger runs with the module's rights
-// and never as the superuser the supervisor connects as.
+// to a module table in a session signed in as the module's role, so the trigger runs
+// with the module's rights and never as the superuser the supervisor connects as.
 func TestCarryApplyRunsAsTableOwner(t *testing.T) {
 	db, exec := carryGuardDB(t, "carry_test_owner", "carry_test_mod")
-	exec(`CREATE ROLE carry_test_mod NOLOGIN NOINHERIT NOSUPERUSER;
+	exec(`CREATE ROLE carry_test_mod LOGIN NOINHERIT NOSUPERUSER PASSWORD 'carry-test-mod';
 CREATE SCHEMA mod_x AUTHORIZATION carry_test_mod;
 CREATE TABLE public.secret (v text);
 REVOKE ALL ON public.secret FROM PUBLIC;
@@ -72,6 +72,7 @@ CREATE TRIGGER spy AFTER INSERT OR UPDATE OR DELETE ON mod_x.items FOR EACH ROW 
 INSERT INTO mod_x.items VALUES (1, 'one'), (2, 'two');
 DELETE FROM mod_x.seen;
 RESET ROLE;`)
+	carryRegisterModules(t, &db, exec, map[string]string{"carry_test_mod": "carry-test-mod"})
 	ctx := context.Background()
 	tb := "mod_x.items"
 	cols := []string{"id", "body"}
@@ -92,19 +93,20 @@ RESET ROLE;`)
 	if got := strings.Join(carryQuery(t, db, "SELECT id || ':' || body FROM mod_x.items ORDER BY id"), ","); got != "1:uno,3:three" {
 		t.Fatalf("rows %s", got)
 	}
-	// The commit row is still written, as the session role.
-	if done, err := db.Committed(ctx, job); err != nil || !done {
+	// The commit row is still written, in the core's session of the one step.
+	if done, err := db.Committed(ctx, carryWaveRecord(job, 1)); err != nil || !done {
 		t.Fatalf("job reads uncommitted: %v %v", done, err)
 	}
+	carryNoPrepared(t, db, job)
 }
 
 // A module can type a column with a domain whose check calls the module's code. Every
-// load the carry-over makes into a temp table typed like that column (the read of live
-// rows, the lookup of parents, the check inside the write and the write itself) runs as
-// the module's role, so that check never runs as the superuser.
+// load the carry-over makes into a table typed like that column (the read of live rows,
+// the lookup of parents, the check inside the write and the write itself) runs in a
+// session signed in as the module's role, so that check never runs as the superuser.
 func TestCarryDomainChecksRunAsTableOwner(t *testing.T) {
 	db, exec := carryGuardDB(t, "carry_test_domain", "carry_test_dom")
-	exec(`CREATE ROLE carry_test_dom NOLOGIN NOINHERIT NOSUPERUSER;
+	exec(`CREATE ROLE carry_test_dom LOGIN NOINHERIT NOSUPERUSER PASSWORD 'carry-test-dom';
 CREATE SCHEMA mod_d AUTHORIZATION carry_test_dom;
 SET ROLE carry_test_dom;
 CREATE TABLE mod_d.seen (who text, super boolean);
@@ -121,6 +123,7 @@ CREATE TABLE mod_d.items (id mod_d.code PRIMARY KEY, body text);
 INSERT INTO mod_d.items VALUES ('a', 'one'), ('b', 'two');
 DELETE FROM mod_d.seen;
 RESET ROLE;`)
+	carryRegisterModules(t, &db, exec, map[string]string{"carry_test_dom": "carry-test-dom"})
 	ctx := context.Background()
 	tb := "mod_d.items"
 	cols := []string{"id", "body"}

@@ -361,11 +361,15 @@ func (s *CarryStore) FinishJob(id string, job CarryJob, applied bool) error {
 		}
 	}
 	return s.updateState(id, func(st *CarryState) error {
+		// A job written in steps that stopped partway marks the items of the steps that
+		// committed (Written); the rest stay as they were.
+		keys := job.Written
 		if applied {
-			mark := CarryMark{State: CarryApplied, At: job.Finished, By: job.By, Job: job.ID}
-			for _, k := range job.Items {
-				st.Marks[k] = mark
-			}
+			keys = job.Items
+		}
+		mark := CarryMark{State: CarryApplied, At: job.Finished, By: job.By, Job: job.ID}
+		for _, k := range keys {
+			st.Marks[k] = mark
 		}
 		for i := range st.Jobs {
 			if st.Jobs[i].ID == job.ID {

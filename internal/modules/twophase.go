@@ -1,0 +1,432 @@
+package modules
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// Two-phase commit for work that spans a module session and a core session.
+//
+// A module migration runs in a session signed in as the module, and its row in
+// core.schema_migrations is written in a session signed in as the core. Both
+// transactions are prepared (PREPARE TRANSACTION), then the decision to commit is
+// written durably as a row in core.module_two_phase, and only then are both committed
+// (COMMIT PREPARED). A merge's relink works the same way, except that its decision row
+// is written inside the merge's core transaction, so the core's commit is the decision.
+//
+// Each prepared transaction's name (gid) is togavsu-2pc.<kind>.<nonce>.<side>.<tag>.<module>:
+// kind is mig or relink, nonce ties the parts of one change together and names its
+// decision row, side is core or module, tag is the migration version or the core table
+// of a relink. When the core starts, ResolvePrepared finishes whatever a stop left
+// prepared: a change with a decision row is committed, every other one is rolled back.
+
+const (
+	gidPrefix  = "togavsu-2pc"
+	kindMig    = "mig"
+	kindRelink = "relink"
+	sideCore   = "core"
+	sideModule = "module"
+)
+
+// TwoPhaseRestartMessage is what an admin reads when Postgres runs with
+// max_prepared_transactions at 0.
+const TwoPhaseRestartMessage = "The database needs a restart to finish a setting Togavsu uses to keep modules apart. Restart Togavsu, then install the module again."
+
+// TwoPhaseNoticeKind is the admin notification kind that carries TwoPhaseRestartMessage.
+const TwoPhaseNoticeKind = "module_isolation_restart"
+
+// ErrTwoPhaseOff is a database whose max_prepared_transactions is 0, so module installs
+// and migrations can't commit their module and core parts together.
+var ErrTwoPhaseOff = errors.New(TwoPhaseRestartMessage)
+
+// ErrWaitsOnCore is module code that waited on a lock the core's own transaction for the
+// same change holds. That wait would never end, so the module's statement is stopped.
+var ErrWaitsOnCore = errors.New("modules: the module's code waited on the change Togavsu was making, so it was stopped")
+
+// gidParts are the fields of a prepared transaction's name.
+type gidParts struct {
+	Kind, Nonce, Side, Tag, Module string
+}
+
+func (g gidParts) String() string {
+	return strings.Join([]string{gidPrefix, g.Kind, g.Nonce, g.Side, g.Tag, g.Module}, ".")
+}
+
+// gidFields is how many dot-separated fields a gid has.
+var gidFields = len(strings.Split(gidParts{}.String(), "."))
+
+// parseGID reads a gid that gidParts.String wrote; ok is false for any other name.
+func parseGID(gid string) (gidParts, bool) {
+	f := strings.SplitN(gid, ".", gidFields)
+	if len(f) != gidFields || f[zero] != gidPrefix {
+		return gidParts{}, false
+	}
+	g := gidParts{Kind: f[one], Nonce: f[two], Side: f[two+one], Tag: f[two+two], Module: f[gidFields-one]}
+	if g.Nonce == "" || g.Module == "" || (g.Kind != kindMig && g.Kind != kindRelink) || (g.Side != sideCore && g.Side != sideModule) {
+		return gidParts{}, false
+	}
+	return g, true
+}
+
+// newNonce names one change across its prepared transactions.
+func newNonce() (string, error) {
+	b := make([]byte, limits().NonceBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// twoPhaseKey is the advisory lock that keeps ResolvePrepared from deciding a module's
+// change while a decision for it is being written. Writers take it shared, ResolvePrepared
+// takes it alone.
+func twoPhaseKey(module string) int64 {
+	sum := sha256.Sum256([]byte("togavsu-module-2pc:" + module))
+	return int64(binary.BigEndian.Uint64(sum[:]))
+}
+
+// TwoPhaseReady reports ErrTwoPhaseOff when Postgres runs with max_prepared_transactions
+// at 0. The setting takes effect only when Postgres restarts.
+func (s *Schemas) TwoPhaseReady(ctx context.Context) error {
+	var raw string
+	if s.setting != nil {
+		got, err := s.setting(ctx)
+		if err != nil {
+			return err
+		}
+		raw = got
+	} else if err := s.DB.QueryRowContext(ctx, `SHOW max_prepared_transactions`).Scan(&raw); err != nil {
+		return err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("modules: max_prepared_transactions reads %q: %w", raw, err)
+	}
+	if n <= zero {
+		return ErrTwoPhaseOff
+	}
+	return nil
+}
+
+// decide writes the decision to commit the change named nonce, after checking that
+// every gid in gids is prepared. ok is false, with nothing written, when one isn't (a
+// ResolvePrepared in another process rolled it back).
+func (s *Schemas) decide(ctx context.Context, module, kind, nonce string, gids []string) (bool, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, twoPhaseKey(module)); err != nil {
+		return false, err
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_prepared_xacts WHERE database = current_database() AND gid = ANY($1)`, gids).Scan(&n); err != nil {
+		return false, err
+	}
+	if n != len(gids) {
+		return false, nil
+	}
+	if err := recordDecision(ctx, tx, module, kind, nonce, s.now()); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// recordDecision inserts the decision row in q's transaction.
+func recordDecision(ctx context.Context, q interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, module, kind, nonce string, at time.Time) error {
+	_, err := q.ExecContext(ctx, `INSERT INTO core.module_two_phase (nonce, module_id, kind, decided_at) VALUES ($1, $2, $3, $4)`,
+		nonce, module, kind, at.UnixMicro())
+	return err
+}
+
+// decided reports whether nonce has a decision row.
+func (s *Schemas) decided(ctx context.Context, nonce string) (bool, error) {
+	var ok bool
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core.module_two_phase WHERE nonce = $1)`, nonce).Scan(&ok)
+	return ok, err
+}
+
+// forgetDecision removes nonce's decision row once every part is committed.
+func (s *Schemas) forgetDecision(ctx context.Context, nonce string) {
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM core.module_two_phase WHERE nonce = $1`, nonce); err != nil {
+		log.Printf("modules: remove the decision row of %s: %v", nonce, err)
+	}
+}
+
+// undefinedObject is Postgres's 42704, which COMMIT PREPARED and ROLLBACK PREPARED
+// answer for a gid that is no longer prepared.
+func undefinedObject(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "42704"
+}
+
+// finishPrepared commits or rolls back the prepared transaction gid that owner prepared,
+// on a core session. Only the role that prepared a transaction may finish it, so the
+// session takes owner's role for that one statement. COMMIT PREPARED and ROLLBACK
+// PREPARED run no module code: a module's deferred triggers ran before PREPARE. A gid
+// that is no longer prepared (another finish got there first) counts as done.
+func (s *Schemas) finishPrepared(ctx context.Context, gid, owner string, commit bool) error {
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	return finishOn(ctx, conn, gid, owner, commit)
+}
+
+// finishOn is finishPrepared on conn, which it closes.
+func finishOn(ctx context.Context, conn *sql.Conn, gid, owner string, commit bool) error {
+	var me string
+	if err := conn.QueryRowContext(ctx, `SELECT current_user`).Scan(&me); err != nil {
+		discard(conn)
+		return err
+	}
+	if owner != me {
+		if _, err := conn.ExecContext(ctx, `SET ROLE `+quoteIdent(owner)); err != nil {
+			discard(conn)
+			return err
+		}
+	}
+	verb := `ROLLBACK PREPARED `
+	if commit {
+		verb = `COMMIT PREPARED `
+	}
+	_, err := conn.ExecContext(ctx, verb+quoteLit(gid))
+	if owner != me {
+		if _, rerr := conn.ExecContext(ctx, `RESET ROLE`); rerr != nil {
+			discard(conn)
+			if err == nil || undefinedObject(err) {
+				return rerr
+			}
+			return err
+		}
+	}
+	_ = conn.Close()
+	if undefinedObject(err) {
+		return nil
+	}
+	return err
+}
+
+// prepared is one row of pg_prepared_xacts with a parsed gid.
+type prepared struct {
+	GID, Owner string
+	Parts      gidParts
+}
+
+// listPrepared lists this database's prepared transactions that gidParts names, for
+// module only when module isn't "".
+func listPrepared(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, module string) ([]prepared, error) {
+	rows, err := q.QueryContext(ctx, `SELECT gid, owner FROM pg_prepared_xacts WHERE database = current_database() AND gid LIKE $1 ORDER BY gid`, gidPrefix+".%")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []prepared
+	for rows.Next() {
+		var p prepared
+		if err := rows.Scan(&p.GID, &p.Owner); err != nil {
+			return nil, err
+		}
+		parts, ok := parseGID(p.GID)
+		if !ok || (module != "" && parts.Module != module) {
+			continue
+		}
+		p.Parts = parts
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// Resolved counts what ResolvePrepared finished.
+type Resolved struct {
+	Committed, RolledBack int
+}
+
+// ResolvePrepared finishes the changes a stop left prepared in this database, module by
+// module: every part of a change with a decision row is committed, every part of a change
+// without one is rolled back, and decision rows with no part left are removed. It holds
+// each module's advisory lock alone while it decides, so a decision being written in
+// another session is either seen or comes after. The core runs it when it starts.
+func (s *Schemas) ResolvePrepared(ctx context.Context) (Resolved, error) {
+	var out Resolved
+	all, err := listPrepared(ctx, s.DB, "")
+	if err != nil {
+		return out, err
+	}
+	mods := map[string]bool{}
+	for _, p := range all {
+		mods[p.Parts.Module] = true
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT module_id FROM core.module_two_phase`)
+	if err != nil {
+		return out, err
+	}
+	for rows.Next() {
+		var m string
+		if err := rows.Scan(&m); err != nil {
+			rows.Close()
+			return out, err
+		}
+		mods[m] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	names := make([]string, zero, len(mods))
+	for m := range mods {
+		names = append(names, m)
+	}
+	sort.Strings(names)
+	var errs []error
+	for _, m := range names {
+		got, err := s.resolveModule(ctx, m)
+		out.Committed += got.Committed
+		out.RolledBack += got.RolledBack
+		if err != nil {
+			errs = append(errs, fmt.Errorf("module %s: %w", m, err))
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+func (s *Schemas) resolveModule(ctx context.Context, module string) (Resolved, error) {
+	var out Resolved
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer conn.Close()
+	key := twoPhaseKey(module)
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
+		return out, err
+	}
+	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, key) }()
+	parts, err := listPrepared(ctx, conn, module)
+	if err != nil {
+		return out, err
+	}
+	decided := map[string]bool{}
+	rows, err := conn.QueryContext(ctx, `SELECT nonce FROM core.module_two_phase WHERE module_id = $1`, module)
+	if err != nil {
+		return out, err
+	}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return out, err
+		}
+		decided[n] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	left := map[string]bool{}
+	var errs []error
+	for _, p := range parts {
+		commit := decided[p.Parts.Nonce]
+		if err := s.finishPrepared(ctx, p.GID, p.Owner, commit); err != nil {
+			left[p.Parts.Nonce] = true
+			errs = append(errs, fmt.Errorf("%s: %w", p.GID, err))
+			continue
+		}
+		if commit {
+			out.Committed++
+		} else {
+			out.RolledBack++
+		}
+	}
+	for n := range decided {
+		if !left[n] {
+			if _, err := conn.ExecContext(ctx, `DELETE FROM core.module_two_phase WHERE nonce = $1`, n); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+// waitsOnSQL reports whether backend $1 waits, directly or through other waiting
+// sessions, on backend $2.
+const waitsOnSQL = `WITH RECURSIVE b(pid) AS (
+  SELECT unnest(pg_blocking_pids($1))
+  UNION
+  SELECT unnest(pg_blocking_pids(b.pid)) FROM b WHERE b.pid <> 0
+) SELECT EXISTS (SELECT 1 FROM b WHERE pid = $2)`
+
+// watched runs run, a statement on the module session modPID, while it checks whether that
+// session waits on corePID, the core session whose transaction belongs to the same change.
+// That wait would never end, because the core session waits for run. When it happens the
+// module's statement is cancelled and watched reports ErrWaitsOnCore.
+func (s *Schemas) watched(ctx context.Context, corePID, modPID int, run func() error) error {
+	done := make(chan struct{})
+	var stopped atomic.Bool
+	var wg sync.WaitGroup
+	wg.Add(one)
+	go func() {
+		defer wg.Done()
+		every, err := time.ParseDuration(strconv.Itoa(int(limits().WaitCheckMillis)) + "ms")
+		if err != nil {
+			log.Printf("modules: wait_check_millis: %v", err)
+			return
+		}
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			var waits bool
+			if err := s.DB.QueryRowContext(ctx, waitsOnSQL, modPID, corePID).Scan(&waits); err != nil || !waits {
+				continue
+			}
+			stopped.Store(true)
+			if _, err := s.DB.ExecContext(ctx, `SELECT pg_cancel_backend($1)`, modPID); err != nil {
+				log.Printf("modules: stop a module statement that waits on the core: %v", err)
+			}
+			return
+		}
+	}()
+	err := run()
+	close(done)
+	wg.Wait()
+	if err != nil && stopped.Load() {
+		return fmt.Errorf("%w: %v", ErrWaitsOnCore, err)
+	}
+	return err
+}
+
+// backendPID is the server process of conn's session (or tx's).
+func backendPID(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (int, error) {
+	var pid int
+	err := q.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid)
+	return pid, err
+}

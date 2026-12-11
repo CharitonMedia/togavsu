@@ -85,6 +85,7 @@ module_permissions
 module_public_pages
 module_secrets
 module_settings
+module_two_phase
 modules
 note_tags
 notes

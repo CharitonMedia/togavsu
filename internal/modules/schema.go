@@ -9,10 +9,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -20,9 +23,18 @@ import (
 
 // Schemas owns module schemas, their database logins and their migrations (PRD 9.9).
 // DB is a pool with no search_path restriction; core tables are named core.<table>.
+// Module SQL never runs on DB: it runs in sessions signed in as the module's login
+// (sessions.go), opened with the password Provision set or, after a restart, the one
+// Password returns from the core's sealed copy.
 type Schemas struct {
-	DB  *sql.DB
-	Now func() time.Time
+	DB       *sql.DB
+	Now      func() time.Time
+	Password PasswordSource
+
+	ss sessions
+	// setting, when set, stands in for SHOW max_prepared_transactions (tests only, since
+	// the setting changes only when Postgres restarts).
+	setting func(context.Context) (string, error)
 }
 
 var (
@@ -48,31 +60,44 @@ func (s *Schemas) RoleName(ctx context.Context, module string) (string, error) {
 }
 
 func (s *Schemas) roleForSchema(ctx context.Context, schema string) (string, error) {
-	var name string
-	if err := s.DB.QueryRowContext(ctx, `SELECT current_database()`).Scan(&name); err != nil {
-		return "", err
+	s.ss.mu.Lock()
+	tag := s.ss.tag
+	s.ss.mu.Unlock()
+	if tag == "" {
+		var name string
+		if err := s.DB.QueryRowContext(ctx, `SELECT current_database()`).Scan(&name); err != nil {
+			return "", err
+		}
+		sum := sha256.Sum256([]byte(name))
+		tag = hex.EncodeToString(sum[:limits().RoleTagBytes])
+		s.ss.mu.Lock()
+		s.ss.tag = tag
+		s.ss.mu.Unlock()
 	}
-	sum := sha256.Sum256([]byte(name))
-	return schema + "_" + hex.EncodeToString(sum[:limits().RoleTagBytes]), nil
+	return schema + "_" + tag, nil
 }
 
-// AsModule runs fn in a read-only transaction as the module's own role. A module owns
-// its schema and can replace a table with a view or add functions and triggers through
-// its login at any time; whatever it put there runs with the module's privileges when the
-// core reads it (include=, views, holders), never with the core's.
+// AsModule runs fn in a read-only transaction in a session signed in as the module's
+// login. A module owns its schema and can replace a table with a view or add functions
+// and triggers through its login at any time; whatever it put there runs as the module
+// when the core reads it (include=, views, holders). The session never belongs to the
+// core's role, so RESET ROLE in module code only returns to the module's login. A
+// module whose login is off answers ErrLoginOff.
 func (s *Schemas) AsModule(ctx context.Context, schema string, fn func(tx *sql.Tx) error) error {
 	role, err := s.roleForSchema(ctx, schema)
 	if err != nil {
 		return err
 	}
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	conn, err := s.moduleConn(ctx, schema, role)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SET LOCAL ROLE `+quoteIdent(role)); err != nil {
-		return err
-	}
 	if err := fn(tx); err != nil {
 		return err
 	}
@@ -128,11 +153,18 @@ func (s *Schemas) Provision(ctx context.Context, module string) (role, password 
 		// Column-level REFERENCES on id only: enough for a foreign key, no read.
 		stmts = append(stmts, `GRANT REFERENCES (id) ON core.`+quoteIdent(t)+` TO `+quoteIdent(role))
 	}
-	for _, st := range stmts {
+	for i, st := range stmts {
 		if _, err := s.DB.ExecContext(ctx, st); err != nil {
+			if i > zero {
+				// The login already has the new password.
+				s.remember(role, password)
+			}
 			return "", "", fmt.Errorf("modules: provision %s: %w", module, err)
 		}
 	}
+	// Module sessions open with the new password from here; a pool opened with the old
+	// one is closed.
+	s.remember(role, password)
 	return role, password, nil
 }
 
@@ -210,9 +242,12 @@ func upSection(sqlText string) string {
 }
 
 // Migrate applies every migration not yet recorded, in order, each in its own
-// transaction, as the module's role with search_path set to its schema. A failure rolls
-// that migration back and stops; earlier migrations of the same run stay applied, which
-// expand-then-contract keeps compatible with the running version (PRD 9.9).
+// transaction, in a session signed in as the module's login with search_path set to its
+// schema; the core.schema_migrations row is written in a core session and both commit
+// together (twophase.go). A failure rolls that migration back and stops; earlier
+// migrations of the same run stay applied, which expand-then-contract keeps compatible
+// with the running version (PRD 9.9). A module whose login is off (disabled) has it
+// turned on for the run and off again after, since only a signed-in session can migrate.
 func (s *Schemas) Migrate(ctx context.Context, module, role string, ms []db.Migration) (int, error) {
 	if err := s.CheckHistory(ctx, module, ms); err != nil {
 		return 0, err
@@ -221,11 +256,34 @@ func (s *Schemas) Migrate(ctx context.Context, module, role string, ms []db.Migr
 	if err != nil {
 		return 0, err
 	}
-	ran := zero
+	var todo []db.Migration
 	for _, m := range ms {
-		if _, ok := applied[m.Version]; ok {
-			continue
+		if _, ok := applied[m.Version]; !ok {
+			todo = append(todo, m)
 		}
+	}
+	if len(todo) == zero {
+		return zero, nil
+	}
+	if err := s.TwoPhaseReady(ctx); err != nil {
+		return zero, err
+	}
+	var canLogin bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT rolcanlogin FROM pg_roles WHERE rolname = $1`, role).Scan(&canLogin); err != nil {
+		return zero, fmt.Errorf("modules: read the login of %s: %w", module, err)
+	}
+	if !canLogin {
+		if err := s.Unlock(ctx, module); err != nil {
+			return zero, err
+		}
+		defer func() {
+			if err := s.Lock(context.WithoutCancel(ctx), module); err != nil {
+				log.Printf("modules: turn the login of %s off again after its migrations: %v", module, err)
+			}
+		}()
+	}
+	ran := zero
+	for _, m := range todo {
 		if err := s.applyOne(ctx, module, role, m); err != nil {
 			return ran, err
 		}
@@ -234,44 +292,142 @@ func (s *Schemas) Migrate(ctx context.Context, module, role string, ms []db.Migr
 	return ran, nil
 }
 
+// migrationLock is the advisory lock that runs one module's migrations one at a time.
+func migrationLock(module string) int64 {
+	sum := sha256.Sum256([]byte("togavsu-module-migrations:" + module))
+	return int64(binary.BigEndian.Uint64(sum[:]))
+}
+
+// applyOne runs m in a module session and records it in a core session, under the
+// module's migration lock (held by the core transaction), and commits both with
+// two-phase commit: the module part and the core part are prepared, the decision is
+// written to core.module_two_phase, then both are committed. Any failure before the
+// decision rolls back whatever was prepared, so a failed migration leaves no prepared
+// transaction and no schema_migrations row. A failure after the decision leaves the
+// rest for ResolvePrepared, which commits it when the core next starts.
 func (s *Schemas) applyOne(ctx context.Context, module, role string, m db.Migration) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
+	if err := s.TwoPhaseReady(ctx); err != nil {
+		return err
+	}
+	clean := context.WithoutCancel(ctx)
+	core, err := s.DB.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	sum := sha256.Sum256([]byte("togavsu-module-migrations:" + module))
-	lockKey := int64(binary.BigEndian.Uint64(sum[:]))
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockKey); err != nil {
+	coreOpen := false
+	defer func() {
+		if coreOpen {
+			endTx(core)
+		} else {
+			_ = core.Close()
+		}
+	}()
+	if _, err := core.ExecContext(ctx, `BEGIN`); err != nil {
+		discard(core)
+		return err
+	}
+	coreOpen = true
+	if _, err := core.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLock(module)); err != nil {
 		return err
 	}
 	var done bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core.schema_migrations WHERE owner = $1 AND version = $2)`, Owner(module), m.Version).Scan(&done); err != nil {
+	if err := core.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core.schema_migrations WHERE owner = $1 AND version = $2)`, Owner(module), m.Version).Scan(&done); err != nil {
 		return err
 	}
 	if done {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `SET LOCAL ROLE `+quoteIdent(role)); err != nil {
+	corePID, err := backendPID(ctx, core)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `SET LOCAL search_path TO `+quoteIdent(SchemaFor(module))); err != nil {
+	schema := SchemaFor(module)
+	mod, err := s.moduleConn(ctx, schema, role)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, upSection(m.SQL)); err != nil {
+	modOpen := false
+	defer func() {
+		if modOpen {
+			endTx(mod)
+		} else {
+			_ = mod.Close()
+		}
+	}()
+	if _, err := mod.ExecContext(ctx, `BEGIN`); err != nil {
+		discard(mod)
+		return err
+	}
+	modOpen = true
+	if _, err := mod.ExecContext(ctx, `SET LOCAL search_path TO `+quoteIdent(schema)); err != nil {
+		return err
+	}
+	modPID, err := backendPID(ctx, mod)
+	if err != nil {
+		return err
+	}
+	if err := s.watched(ctx, corePID, modPID, func() error {
+		_, err := mod.ExecContext(ctx, upSection(m.SQL))
+		return err
+	}); err != nil {
 		return fmt.Errorf("%w: %s: %v", ErrMigrationFailed, m.Name, err)
 	}
-	if _, err := tx.ExecContext(ctx, `RESET ROLE`); err != nil {
+	nonce, err := newNonce()
+	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `SET LOCAL search_path TO core`); err != nil {
+	tag := strconv.Itoa(m.Version)
+	modGID := gidParts{Kind: kindMig, Nonce: nonce, Side: sideModule, Tag: tag, Module: module}.String()
+	coreGID := gidParts{Kind: kindMig, Nonce: nonce, Side: sideCore, Tag: tag, Module: module}.String()
+	var coreUser string
+	if err := core.QueryRowContext(ctx, `SELECT current_user`).Scan(&coreUser); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO core.schema_migrations (owner, version, checksum, applied_at) VALUES ($1, $2, $3, $4)`,
+	type part struct{ gid, owner string }
+	var tried []part
+	undo := func(err error) error {
+		for _, p := range tried {
+			if ferr := s.finishPrepared(clean, p.gid, p.owner, false); ferr != nil {
+				log.Printf("modules: roll back %s after a failed migration: %v", p.gid, ferr)
+			}
+		}
+		return err
+	}
+	tried = append(tried, part{modGID, role})
+	if _, err := mod.ExecContext(ctx, `PREPARE TRANSACTION `+quoteLit(modGID)); err != nil {
+		return undo(fmt.Errorf("%w: %s: %v", ErrMigrationFailed, m.Name, err))
+	}
+	modOpen = false
+	if _, err := core.ExecContext(ctx, `INSERT INTO core.schema_migrations (owner, version, checksum, applied_at) VALUES ($1, $2, $3, $4)`,
 		Owner(module), m.Version, m.Checksum, s.now().UnixMicro()); err != nil {
-		return err
+		return undo(err)
 	}
-	return tx.Commit()
+	tried = append(tried, part{coreGID, coreUser})
+	if _, err := core.ExecContext(ctx, `PREPARE TRANSACTION `+quoteLit(coreGID)); err != nil {
+		return undo(err)
+	}
+	coreOpen = false
+	ok, err := s.decide(ctx, module, kindMig, nonce, []string{modGID, coreGID})
+	if err != nil {
+		// The decision's commit may have landed even though its answer didn't.
+		var derr error
+		if ok, derr = s.decided(clean, nonce); derr != nil {
+			return fmt.Errorf("modules: migration %s of %s is prepared but its outcome couldn't be recorded (%v, then %v); Togavsu finishes it when it next starts", m.Name, module, err, derr)
+		}
+		if !ok {
+			return undo(err)
+		}
+	}
+	if !ok {
+		return undo(fmt.Errorf("%w: %s: another Togavsu process rolled it back", ErrMigrationFailed, m.Name))
+	}
+	for _, p := range tried {
+		if err := s.finishPrepared(clean, p.gid, p.owner, true); err != nil {
+			return fmt.Errorf("modules: migration %s of %s is saved but couldn't be finished (%v); Togavsu finishes it when it next starts", m.Name, module, err)
+		}
+	}
+	s.forgetDecision(clean, nonce)
+	return nil
 }
 
 func (s *Schemas) now() time.Time {
@@ -291,6 +447,7 @@ func (s *Schemas) Lock(ctx context.Context, module string) error {
 	if _, err := s.DB.ExecContext(ctx, `ALTER ROLE `+quoteIdent(role)+` NOLOGIN`); err != nil {
 		return err
 	}
+	s.forget(role)
 	_, err = s.DB.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1`, role)
 	return err
 }
@@ -342,6 +499,7 @@ func (s *Schemas) Drop(ctx context.Context, module string) error {
 			}
 		}
 	}
+	s.forget(role)
 	return tx.Commit()
 }
 
@@ -413,7 +571,14 @@ func (s *Schemas) Holders(ctx context.Context, coreTable string, id domain.ID) (
 	for _, l := range links {
 		var hit bool
 		q := `SELECT EXISTS (SELECT 1 FROM ` + quoteIdent(l.Schema) + `.` + quoteIdent(l.Table) + ` WHERE ` + quoteIdent(l.Column) + ` = $1)`
-		if err := s.AsModule(ctx, l.Schema, func(tx *sql.Tx) error { return tx.QueryRowContext(ctx, q, string(id)).Scan(&hit) }); err != nil {
+		err := s.AsModule(ctx, l.Schema, func(tx *sql.Tx) error { return tx.QueryRowContext(ctx, q, string(id)).Scan(&hit) })
+		switch {
+		case errors.Is(err, ErrLoginOff):
+			// A module whose login is off (disabled, or uninstalled with its data kept)
+			// can't be read as itself, and its rows may still point at the record, so
+			// it counts as holding it.
+			hit = true
+		case err != nil:
 			return nil, err
 		}
 		if hit {
@@ -449,54 +614,170 @@ type Relinked struct {
 	Rows   int
 }
 
-// Relink moves module rows from one core record to another in the caller's transaction,
-// as a core merge does (PRD 9.9), and reports the rows it moved per module, in module
-// order. An extension row keyed by the record can't be moved onto a record that already
-// has one; the merge is refused naming the module.
+// relinkPart is one module's prepared share of a relink.
+type relinkPart struct {
+	gid, role, nonce string
+}
+
+// Relink moves module rows from one core record to another as a core merge does (PRD
+// 9.9), and reports the rows it moved per module, in module order. tx is the merge's
+// transaction, which audit.WithTx opened. Each module's rows are changed in a session
+// signed in as the module's login, so a trigger it added runs as the module and RESET
+// ROLE there never reaches the core's role. That session's transaction is prepared, its
+// decision row is written in tx, and once tx has committed or rolled back the module's
+// part follows it (audit.OnFinish); a stop in between is settled by ResolvePrepared.
+// Before any module code runs, tx locks the merged record's row, which the merge goes on
+// to write, so module code can't hold a lock the merge needs; module code that waits on
+// tx instead is stopped and the merge refused (ErrWaitsOnCore). An extension row keyed by
+// the record can't be moved onto a record that already has one; the merge is refused
+// naming the module. A module whose login is off refuses the merge too, since its rows
+// can't be changed as the module.
 func (s *Schemas) Relink(ctx context.Context, tx *sql.Tx, coreTable string, from, to domain.ID) ([]Relinked, error) {
 	links, err := s.links(ctx, tx, coreTable)
+	if err != nil || len(links) == zero {
+		return nil, err
+	}
+	if err := s.TwoPhaseReady(ctx); err != nil {
+		return nil, err
+	}
+	var parts []relinkPart
+	if !audit.OnFinish(ctx, tx, func(ctx context.Context) { s.finishRelink(ctx, parts) }) {
+		return nil, errors.New("modules: a relink runs only inside the merge's audit.WithTx transaction")
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM core.`+quoteIdent(coreTable)+` WHERE id = $1 FOR UPDATE`, string(from)); err != nil {
+		return nil, err
+	}
+	corePID, err := backendPID(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
 	var out []Relinked
-	for _, l := range links {
-		// The module's rows are changed as the module's role, so a trigger it added runs
-		// with its privileges; RESET ROLE returns the transaction to the core after.
-		role, err := s.roleForSchema(ctx, l.Schema)
+	for start := zero; start < len(links); {
+		end := start + one
+		for end < len(links) && links[end].Schema == links[start].Schema {
+			end++
+		}
+		schema := links[start].Schema
+		mod := s.moduleForSchema(ctx, schema)
+		got, part, err := s.relinkModule(ctx, tx, corePID, mod, coreTable, links[start:end], from, to)
+		if part.gid != "" {
+			parts = append(parts, part)
+		}
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.ExecContext(ctx, `SET LOCAL ROLE `+quoteIdent(role)); err != nil {
-			return nil, err
+		out = append(out, Relinked{Module: mod, Rows: got})
+		start = end
+	}
+	return out, nil
+}
+
+// relinkModule moves one module's rows in a session signed in as the module and prepares
+// that transaction, writing its decision row in tx. part names the prepared transaction
+// once PREPARE was tried, so a failure still rolls it back.
+func (s *Schemas) relinkModule(ctx context.Context, tx *sql.Tx, corePID int, mod, coreTable string, links []coreLink, from, to domain.ID) (rows int, part relinkPart, err error) {
+	schema := links[zero].Schema
+	role, err := s.roleForSchema(ctx, schema)
+	if err != nil {
+		return zero, part, err
+	}
+	// Shared, so ResolvePrepared waits for this merge before it decides the module.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, twoPhaseKey(mod)); err != nil {
+		return zero, part, err
+	}
+	conn, err := s.moduleConn(ctx, schema, role)
+	if errors.Is(err, ErrLoginOff) {
+		return zero, part, domain.Conflict("module " + mod + " is turned off, so its rows linked to this record can't be moved; turn it on before merging")
+	}
+	if err != nil {
+		return zero, part, err
+	}
+	open := false
+	defer func() {
+		if open {
+			endTx(conn)
+		} else {
+			_ = conn.Close()
 		}
+	}()
+	if _, err := conn.ExecContext(ctx, `BEGIN`); err != nil {
+		discard(conn)
+		return zero, part, err
+	}
+	open = true
+	modPID, err := backendPID(ctx, conn)
+	if err != nil {
+		return zero, part, err
+	}
+	for _, l := range links {
 		target := quoteIdent(l.Schema) + `.` + quoteIdent(l.Table)
 		if l.PrimaryKey {
 			var both bool
 			q := `SELECT EXISTS (SELECT 1 FROM ` + target + ` WHERE ` + quoteIdent(l.Column) + ` = $1) AND EXISTS (SELECT 1 FROM ` + target + ` WHERE ` + quoteIdent(l.Column) + ` = $2)`
-			if err := tx.QueryRowContext(ctx, q, string(from), string(to)).Scan(&both); err != nil {
-				return nil, err
+			if err := s.watched(ctx, corePID, modPID, func() error {
+				return conn.QueryRowContext(ctx, q, string(from), string(to)).Scan(&both)
+			}); err != nil {
+				return zero, part, relinkRefusal(mod, err)
 			}
 			if both {
-				return nil, domain.Conflict("module " + s.moduleForSchema(ctx, l.Schema) + " has an extension row on both records; resolve it in the module before merging")
+				return zero, part, domain.Conflict("module " + mod + " has an extension row on both records; resolve it in the module before merging")
 			}
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE `+target+` SET `+quoteIdent(l.Column)+` = $1 WHERE `+quoteIdent(l.Column)+` = $2`, string(to), string(from))
+		var n int64
+		if err := s.watched(ctx, corePID, modPID, func() error {
+			res, err := conn.ExecContext(ctx, `UPDATE `+target+` SET `+quoteIdent(l.Column)+` = $1 WHERE `+quoteIdent(l.Column)+` = $2`, string(to), string(from))
+			if err != nil {
+				return err
+			}
+			n, err = res.RowsAffected()
+			return err
+		}); err != nil {
+			return zero, part, relinkRefusal(mod, err)
+		}
+		rows += int(n)
+	}
+	nonce, err := newNonce()
+	if err != nil {
+		return zero, part, err
+	}
+	part = relinkPart{gid: gidParts{Kind: kindRelink, Nonce: nonce, Side: sideModule, Tag: coreTable, Module: mod}.String(), role: role, nonce: nonce}
+	if err := s.watched(ctx, corePID, modPID, func() error {
+		_, err := conn.ExecContext(ctx, `PREPARE TRANSACTION `+quoteLit(part.gid))
+		return err
+	}); err != nil {
+		return zero, part, relinkRefusal(mod, err)
+	}
+	open = false
+	if err := recordDecision(ctx, tx, mod, kindRelink, nonce, s.now()); err != nil {
+		return zero, part, err
+	}
+	return rows, part, nil
+}
+
+// relinkRefusal names the module whose code stopped a relink.
+func relinkRefusal(mod string, err error) error {
+	if errors.Is(err, ErrWaitsOnCore) {
+		return domain.Conflict("module " + mod + " waited on this merge while its rows were moved, so the merge was stopped; nothing was changed")
+	}
+	return fmt.Errorf("modules: move the rows of module %s: %w", mod, err)
+}
+
+// finishRelink commits or rolls back each module's prepared share of a relink as the
+// merge's transaction ended: its decision row is there only when that transaction
+// committed. A part it can't settle now is left for ResolvePrepared.
+func (s *Schemas) finishRelink(ctx context.Context, parts []relinkPart) {
+	for _, p := range parts {
+		commit, err := s.decided(ctx, p.nonce)
 		if err != nil {
-			return nil, err
+			log.Printf("modules: read the outcome of %s: %v; Togavsu settles it when it next starts", p.gid, err)
+			continue
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return nil, err
+		if err := s.finishPrepared(ctx, p.gid, p.role, commit); err != nil {
+			log.Printf("modules: finish %s: %v; Togavsu settles it when it next starts", p.gid, err)
+			continue
 		}
-		mod := s.moduleForSchema(ctx, l.Schema)
-		if len(out) > 0 && out[len(out)-1].Module == mod {
-			out[len(out)-1].Rows += int(n)
-		} else {
-			out = append(out, Relinked{Module: mod, Rows: int(n)})
-		}
-		if _, err := tx.ExecContext(ctx, `RESET ROLE`); err != nil {
-			return nil, err
+		if commit {
+			s.forgetDecision(ctx, p.nonce)
 		}
 	}
-	return out, nil
 }

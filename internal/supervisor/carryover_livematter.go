@@ -332,7 +332,8 @@ func carryParseFKs(out string) (map[string][]CarryForeignKey, error) {
 // schema, then one read-only transaction) with lookups. A value is compared as the
 // column's type; one that type can't read matches nothing. A table or column that isn't
 // live gives no rows. The foreign keys alone are read from the catalog in the admin's
-// session; a read with lookups runs in a session logged in as the core's role.
+// session; a read with lookups runs in a session logged in as the core's role, and the
+// lookups on a module's tables in a session signed in as that module.
 func (p PsqlCarry) Lookup(ctx context.Context, want []CarryLookup) (CarryLookupResult, error) {
 	res := CarryLookupResult{Found: make([]CarryLookupRows, len(want))}
 	if len(want) == 0 {
@@ -343,26 +344,65 @@ func (p PsqlCarry) Lookup(ctx context.Context, want []CarryLookup) (CarryLookupR
 		res.ForeignKeys, err = carryParseFKs(out)
 		return res, err
 	}
-	rels, err := p.rels(ctx)
+	rels, me, err := p.schema(ctx)
 	if err != nil {
 		return res, err
 	}
-	script, marker, read, err := buildCarryLookup(rels, want, p.App)
+	var tables []carryRel
+	for _, w := range want {
+		if r, ok := rels[w.Table]; ok {
+			tables = append(tables, r)
+		}
+	}
+	o, err := p.owners(ctx, me, tables)
 	if err != nil {
 		return res, err
 	}
 	// The values are cast into columns typed like the table's, which can run a module's
-	// domain checks and casts, so this read logs in as the core's role (runApp).
-	stdout, stderr, err := p.runApp(ctx, script)
+	// domain checks and casts, so a module's table is read in a session signed in as the
+	// module, and every other in one logged in as the core's role (runAs). The core's
+	// read also reads the foreign keys.
+	owners := []string{""}
+	for _, r := range tables {
+		if who := o.reader(r); who != "" && !slices.Contains(owners, who) {
+			owners = append(owners, who)
+		}
+	}
+	for _, who := range owners {
+		role := carryRole{ledger: p.App}
+		if who != "" {
+			role = carryRole{module: true}
+		}
+		only := func(r carryRel) bool { return o.reader(r) == who }
+		if err := p.lookupOf(ctx, o, who, rels, want, role, only, &res); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+// lookupOf runs the lookups on the tables only picks in who's session, and adds what it
+// finds to res; the core's session ("") also reads the foreign keys.
+func (p PsqlCarry) lookupOf(ctx context.Context, o carryOwners, who string, rels map[string]carryRel, want []CarryLookup, role carryRole, only func(carryRel) bool, res *CarryLookupResult) error {
+	script, marker, read, err := buildCarryLookupAs(rels, want, role, only)
 	if err != nil {
-		return res, fmt.Errorf("carry-over lookup: psql: %w: %s", err, carryPsqlError(stderr))
+		return err
+	}
+	if who != "" && len(read) == 0 {
+		return nil
+	}
+	stdout, stderr, err := p.runAs(ctx, o, who, script)
+	if err != nil {
+		return fmt.Errorf("carry-over lookup: psql: %w: %s", err, carryPsqlError(stderr))
 	}
 	blocks, err := carrySplit(stdout, marker, len(read)+1)
 	if err != nil {
-		return res, err
+		return err
 	}
-	if res.ForeignKeys, err = carryParseFKs(strings.Join(blocks[len(read)], "\n")); err != nil {
-		return res, err
+	if who == "" {
+		if res.ForeignKeys, err = carryParseFKs(strings.Join(blocks[len(read)], "\n")); err != nil {
+			return err
+		}
 	}
 	for bi, wi := range read {
 		r := rels[want[wi].Table]
@@ -371,11 +411,11 @@ func (p PsqlCarry) Lookup(ctx context.Context, want []CarryLookup) (CarryLookupR
 		for _, line := range blocks[bi] {
 			f, err := carryFields(line, len(cols)+1)
 			if err != nil {
-				return res, fmt.Errorf("%s: %w", r.full(), err)
+				return fmt.Errorf("%s: %w", r.full(), err)
 			}
 			i, err := strconv.Atoi(f[0])
 			if err != nil || i < 0 || i >= len(want[wi].Values) {
-				return res, fmt.Errorf("%s: bad value index %q", r.full(), f[0])
+				return fmt.Errorf("%s: bad value index %q", r.full(), f[0])
 			}
 			if _, dup := found.Rows[want[wi].Values[i]]; !dup {
 				found.Rows[want[wi].Values[i]] = f[1:]
@@ -383,7 +423,7 @@ func (p PsqlCarry) Lookup(ctx context.Context, want []CarryLookup) (CarryLookupR
 		}
 		res.Found[wi] = found
 	}
-	return res, nil
+	return nil
 }
 
 // buildCarryLookup builds the lookup script. Per lookup on a live table and column, the
@@ -393,6 +433,12 @@ func (p PsqlCarry) Lookup(ctx context.Context, want []CarryLookup) (CarryLookupR
 // keys come last. read lists the lookups the script reads, by index in want; the
 // foreign keys are block len(read).
 func buildCarryLookup(rels map[string]carryRel, want []CarryLookup, app string) (script, marker string, read []int, err error) {
+	return buildCarryLookupAs(rels, want, carryRole{ledger: app}, nil)
+}
+
+// buildCarryLookupAs is buildCarryLookup for a session whose statements run as role
+// says, reading only the lookups on tables only picks (nil: every table).
+func buildCarryLookupAs(rels map[string]carryRel, want []CarryLookup, role carryRole, only func(carryRel) bool) (script, marker string, read []int, err error) {
 	if marker, err = carryMarker(); err != nil {
 		return "", "", nil, err
 	}
@@ -401,7 +447,7 @@ func buildCarryLookup(rels map[string]carryRel, want []CarryLookup, app string) 
 	s.WriteString("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")
 	for wi, w := range want {
 		r, ok := rels[w.Table]
-		if !ok || len(w.Values) == 0 {
+		if !ok || len(w.Values) == 0 || (only != nil && !only(r)) {
 			continue
 		}
 		if _, ok := r.column(w.Column); !ok {
@@ -423,15 +469,15 @@ func buildCarryLookup(rels map[string]carryRel, want []CarryLookup, app string) 
 		s.WriteString("\\.\n")
 		col := ledgerseal.QuoteIdent(w.Column)
 		// The cast and its check can run a module's domain checks: they and the join run
-		// as the table's owner (carryAs).
-		s.WriteString(carryAsSQL(r, app, raw))
+		// as the table's owner (carryAs), or in a session signed in as the module.
+		s.WriteString(role.as(r, raw))
 		fmt.Fprintf(&s, "CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT 0::integer AS carry_idx, carry_t.%s AS carry_v FROM %s AS carry_t WITH NO DATA;\n", typed, col, r.quoted())
 		fmt.Fprintf(&s, "SELECT format_type(a.atttypid, a.atttypmod) AS carry_type FROM pg_attribute a WHERE a.attrelid = 'pg_temp.%s'::regclass AND a.attname = 'carry_v' \\gset\n", typed)
 		fmt.Fprintf(&s, "INSERT INTO pg_temp.%s SELECT r.carry_idx, CAST(r.carry_v AS :carry_type) FROM pg_temp.%s AS r WHERE pg_input_is_valid(r.carry_v, :'carry_type');\n", typed, raw)
 		fmt.Fprintf(&s, "\\echo %s %d\n", marker, bi)
 		fmt.Fprintf(&s, "COPY (SELECT DISTINCT ON (carry_d.carry_idx) carry_d.carry_idx, %s FROM %s AS carry_t JOIN pg_temp.%s AS carry_d ON carry_t.%s = carry_d.carry_v ORDER BY carry_d.carry_idx) TO STDOUT;\n",
 			carryColumnList(r.columnNames(), "carry_t"), r.only(), typed, col)
-		s.WriteString("RESET ROLE;\n")
+		s.WriteString(role.reset())
 	}
 	fmt.Fprintf(&s, "\\echo %s %d\n", marker, len(read))
 	s.WriteString(carryLiveFKSQL)

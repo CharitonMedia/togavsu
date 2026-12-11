@@ -42,6 +42,9 @@ type limitFacts struct {
 	FileMode            int64 `json:"file_mode"`
 	AESKeyBytes         int   `json:"aes_key_bytes"`
 	IdemKeyChars        int   `json:"idempotency_key_max_chars"`
+	// WaitCheckMillis is how often the core looks for a module statement that waits on
+	// the core's transaction for the same change (Schemas.watched).
+	WaitCheckMillis int64 `json:"wait_check_millis"`
 }
 
 var limits = sync.OnceValue(func() limitFacts {

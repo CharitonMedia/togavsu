@@ -16,7 +16,8 @@ func carryTestRels() map[string]carryRel {
 		{Schema: "app", Name: "child", Kind: "r",
 			Columns: []carryCol{{Name: "id"}, {Name: "parent_id"}, {Name: "body"}},
 			Key:     []string{"id"},
-			Refs:    []carryRelName{{Schema: "app", Name: "parent"}}},
+			Refs:    []carryRelName{{Schema: "app", Name: "parent"}},
+			FKs:     []carryFK{{Schema: "app", Name: "parent", Columns: []string{"parent_id"}, RefColumns: []string{"id"}, Del: "a"}}},
 		{Schema: "app", Name: "nokey", Kind: "r",
 			Columns: []carryCol{{Name: "a"}, {Name: "b"}}},
 		{Schema: `we"ird`, Name: `ta"ble`, Kind: "p",
@@ -179,20 +180,10 @@ func TestCarryApplyScript(t *testing.T) {
 		`DELETE FROM ONLY "app"."child" AS carry_t USING pg_temp.carry_3 AS carry_d WHERE carry_t."id" = carry_d."id";`,
 		"COPY pg_temp.carry_4 (\"id\") FROM STDIN;\n2\n\\.\n",
 		"RESET ROLE;\n",
-		// No row the job keeps may point at a row it deletes. The parent's owner reads the
-		// keys being deleted into a temp table for the child's owner, who reads the child.
+		// No row the job keeps may point at a row it deletes: each foreign key that points
+		// at the table is looked through, in the session that owns the child table.
+		`IF EXISTS (SELECT 1 FROM ONLY "app"."child" AS carry_c JOIN (SELECT carry_t."id" AS carry_p0 FROM ONLY "app"."parent" AS carry_t JOIN pg_temp.carry_4 AS carry_d ON carry_t."id" = carry_d."id") AS carry_k ON carry_c."parent_id" = carry_k.carry_p0) THEN RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'carry-over row still referenced by a newer row';`,
 		`WHERE c.oid = '"app"."parent"'::regclass;`,
-		`WHERE con.contype = 'f' AND con.confrelid = '"app"."parent"'::regclass`,
-		`carry_k := 'carry_4' || '_ref_' || carry_n;`,
-		`EXECUTE format('SET LOCAL ROLE %I', carry_po);`,
-		`carry_k, carry_f.parent_cols, 'ONLY "app"."parent"', 'carry_4', 'carry_t."id" = carry_d."id"');`,
-		`EXECUTE format('GRANT SELECT ON pg_temp.%I TO %I', carry_k, coalesce(carry_co, session_user));`,
-		`EXECUTE 'RESET ROLE';`,
-		`EXECUTE format('SET LOCAL ROLE %I', carry_co);`,
-		`EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s AS carry_c JOIN pg_temp.%I AS carry_k ON %s%s)',`,
-		`' AND NOT EXISTS (SELECT 1 FROM pg_temp.carry_4 AS carry_e WHERE carry_c."id" = carry_e."id")'`,
-		`EXECUTE 'RESET ROLE';`,
-		`MESSAGE = 'carry-over row still referenced by a newer row'`,
 		`EXECUTE format('SET LOCAL ROLE %I', carry_o);`,
 		`DELETE FROM ONLY "app"."parent" AS carry_t USING pg_temp.carry_4 AS carry_d WHERE carry_t."id" = carry_d."id";`,
 		"RESET ROLE;\n",

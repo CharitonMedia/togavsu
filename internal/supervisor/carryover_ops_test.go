@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -55,6 +56,134 @@ type fakeCarryDB struct {
 	restoreErr   error
 	restoreFails int
 	restores     int
+	// readyErr is what WriteReady answers.
+	readyErr error
+	// steps, when set, makes Apply write in steps, as a job with module records does:
+	// each entry lists the keys of one step, in order (keys not handed to Apply are left
+	// out). failStep (from 1) fails that step before its sessions prepare, with
+	// stepErr. cutStep (from 1) stops that step once every session prepared and the
+	// step was saved as committing, as a supervisor cut off there does: its
+	// transactions stay in prepared, and Apply returns stepErr.
+	steps    [][]string
+	failStep int
+	cutStep  int
+	stepErr  error
+	// prepared holds, by name, the prepared transactions left, each with the record
+	// it commits and the items it writes.
+	prepared map[string]fakePrepared
+	// ends counts EndPrepared calls; endOpen makes that many answer ErrCarryWriteOpen.
+	ends    int
+	endOpen int
+}
+
+// fakePrepared is a prepared transaction of the fake: the record and items it commits.
+type fakePrepared struct {
+	record string
+	items  []CarryItem
+}
+
+func (f *fakeCarryDB) WriteReady(context.Context, []CarryItem, map[string]carryLive) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.step("write-ready")
+	return f.readyErr
+}
+
+// EndPrepared commits the prepared transactions commit names and rolls back the rest.
+func (f *fakeCarryDB) EndPrepared(_ context.Context, job string, commit []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ends++
+	if f.endOpen > 0 {
+		f.endOpen--
+		return ErrCarryWriteOpen
+	}
+	for gid, pr := range f.prepared {
+		if !strings.HasPrefix(gid, carryWriteName(job)+"-") {
+			continue
+		}
+		if slices.Contains(commit, gid) {
+			f.commitLocked(pr.record, pr.items)
+		}
+		delete(f.prepared, gid)
+	}
+	return nil
+}
+
+// commitLocked writes items as committed under record. The caller holds mu.
+func (f *fakeCarryDB) commitLocked(record string, items []CarryItem) {
+	if f.commits == nil {
+		f.commits = map[string]bool{}
+	}
+	f.commits[record] = true
+	f.applied = append(f.applied, items)
+	for _, it := range items {
+		if it.Op == CarryDeleted {
+			delete(f.rows, it.Key)
+			continue
+		}
+		cols, _ := carryRowOf(it)
+		at := carryIndex(it.SavedColumns)
+		row := make([]string, len(cols))
+		for i, c := range cols {
+			if j, ok := at[c]; ok {
+				row[i] = it.Saved[j]
+			} else {
+				row[i] = CarryNull
+			}
+		}
+		f.rows[it.Key] = row
+	}
+}
+
+// applySteps is Apply for a fake write in steps (steps). The caller holds mu.
+func (f *fakeCarryDB) applySteps(ctx context.Context, job string, items []CarryItem) error {
+	h := carryHooksOf(ctx)
+	byKey := map[string]CarryItem{}
+	for _, it := range items {
+		byKey[it.Key] = it
+	}
+	n := h.next
+	for i, keys := range f.steps {
+		var step []CarryItem
+		var names []string
+		for _, k := range keys {
+			if it, ok := byKey[k]; ok {
+				step = append(step, it)
+				names = append(names, k)
+			}
+		}
+		if len(step) == 0 {
+			continue
+		}
+		gid := carryWaveGid(job, n, 0)
+		w := &CarryWrite{Wave: n, Phase: CarryPhasePreparing, Gids: []string{gid}, Items: names}
+		if err := h.save(w); err != nil {
+			return err
+		}
+		if f.failStep == i+1 {
+			if err := h.save(nil); err != nil {
+				return err
+			}
+			return f.stepErr
+		}
+		w.Phase = CarryPhaseCommitting
+		if err := h.save(w); err != nil {
+			return err
+		}
+		if f.cutStep == i+1 {
+			if f.prepared == nil {
+				f.prepared = map[string]fakePrepared{}
+			}
+			f.prepared[gid] = fakePrepared{record: carryWaveRecord(job, n), items: step}
+			return f.stepErr
+		}
+		f.commitLocked(carryWaveRecord(job, n), step)
+		w.Phase = carryPhaseCommitted
+		_ = h.save(w)
+		n++
+	}
+	return nil
 }
 
 func (f *fakeCarryDB) LoginRoles(context.Context) ([]string, error) {
@@ -199,10 +328,16 @@ func (f *fakeCarryDB) Committed(_ context.Context, job string) (bool, error) {
 		f.openReads--
 		return false, ErrCarryWriteOpen
 	}
+	// A prepared transaction of the write leaves its outcome open.
+	for gid := range f.prepared {
+		if strings.HasPrefix(gid, carryWriteName(job)+"-") {
+			return false, ErrCarryWriteOpen
+		}
+	}
 	return f.commits[job], nil
 }
 
-func (f *fakeCarryDB) Apply(_ context.Context, job string, items []CarryItem, forced map[string]carryLive) (err error) {
+func (f *fakeCarryDB) Apply(ctx context.Context, job string, items []CarryItem, forced map[string]carryLive) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.step("apply")
@@ -214,6 +349,9 @@ func (f *fakeCarryDB) Apply(_ context.Context, job string, items []CarryItem, fo
 	}
 	if f.applyErr != nil {
 		return f.applyErr
+	}
+	if f.steps != nil {
+		return f.applySteps(ctx, job, items)
 	}
 	f.applied = append(f.applied, items)
 	if f.commits == nil {

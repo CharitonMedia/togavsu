@@ -162,36 +162,63 @@ func carryWallRows(tables []carryWallTable, blocks [][]string) (map[string][]str
 	return out, nil
 }
 
-// WallVersions returns the wall version of each matter, read in one snapshot: two psql
-// sessions (the schema, as the admin, then the rows, as the core's role). Every wall
-// row is read and sorted by matter here, so no matter id goes into the SQL.
+// WallVersions returns the wall version of each matter: the schema is read as the admin,
+// then the rows of the core's wall tables in one snapshot as the core's role, and those
+// of a module's in a session signed in as the module. Every wall row is read and sorted
+// by matter here, so no matter id goes into the SQL.
 func (p PsqlCarry) WallVersions(ctx context.Context, matters []string) (map[string]string, error) {
 	out := make(map[string]string, len(matters))
 	if len(matters) == 0 {
 		return out, nil
 	}
-	rels, err := p.rels(ctx)
+	rels, me, err := p.schema(ctx)
 	if err != nil {
 		return nil, err
 	}
 	rows := map[string][]string{}
 	if tables := carryWallTables(rels); len(tables) > 0 {
-		script, marker, err := buildCarryWalls(tables)
+		var all []carryRel
+		for _, t := range tables {
+			all = append(all, t.rel)
+		}
+		o, err := p.owners(ctx, me, all)
 		if err != nil {
 			return nil, err
 		}
 		// The read casts live values to text, and a module can define a cast for a type
-		// it owns, so it logs in as the core's role (runApp), never as the admin.
-		stdout, stderr, err := p.runApp(ctx, script)
-		if err != nil {
-			return nil, fmt.Errorf("carry-over walls: psql: %w: %s", err, carryPsqlError(stderr))
+		// it owns, so a module's wall table is read in a session signed in as the module,
+		// and every other in one logged in as the core's role (runAs), never as the admin.
+		byOwner := map[string][]carryWallTable{}
+		var owners []string
+		for _, t := range tables {
+			who := o.reader(t.rel)
+			if _, ok := byOwner[who]; !ok {
+				owners = append(owners, who)
+			}
+			byOwner[who] = append(byOwner[who], t)
 		}
-		blocks, err := carrySplit(stdout, marker, len(tables))
-		if err != nil {
-			return nil, err
-		}
-		if rows, err = carryWallRows(tables, blocks); err != nil {
-			return nil, err
+		sort.Strings(owners)
+		for _, who := range owners {
+			part := byOwner[who]
+			script, marker, err := buildCarryWalls(part)
+			if err != nil {
+				return nil, err
+			}
+			stdout, stderr, err := p.runAs(ctx, o, who, script)
+			if err != nil {
+				return nil, fmt.Errorf("carry-over walls: psql: %w: %s", err, carryPsqlError(stderr))
+			}
+			blocks, err := carrySplit(stdout, marker, len(part))
+			if err != nil {
+				return nil, err
+			}
+			got, err := carryWallRows(part, blocks)
+			if err != nil {
+				return nil, err
+			}
+			for m, r := range got {
+				rows[m] = append(rows[m], r...)
+			}
 		}
 	}
 	for _, m := range matters {

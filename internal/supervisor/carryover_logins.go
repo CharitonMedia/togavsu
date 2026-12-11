@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -139,11 +140,16 @@ func buildCarryCut(roles []string) string {
 	return s.String()
 }
 
-// buildCarryEnd signals every session roles hold on this database to end, and lists
-// each one it found with whether PostgreSQL took the signal: "<pid> t" or "<pid> f".
-func buildCarryEnd(roles []string) string {
+// buildCarryEnd signals every session roles hold on this database to end, except the
+// sessions keep names, and lists each one it found with whether PostgreSQL took the
+// signal: "<pid> t" or "<pid> f".
+func buildCarryEnd(roles []string, keep ...int) string {
+	spare := ""
+	for _, pid := range keep {
+		spare += " AND a.pid <> " + strconv.Itoa(pid)
+	}
 	return carrySession + "SELECT a.pid::text || ' ' || pg_catalog.pg_terminate_backend(a.pid)::text FROM pg_catalog.pg_stat_activity a\n" +
-		"WHERE a.datname = current_database() AND a.pid <> pg_catalog.pg_backend_pid() AND a.usename IN (" + carryRoleList(roles) + ");\n"
+		"WHERE a.datname = current_database() AND a.pid <> pg_catalog.pg_backend_pid() AND a.usename IN (" + carryRoleList(roles) + ")" + spare + ";\n"
 }
 
 // CutLogins turns off the login of each role, then ends their sessions on this
@@ -152,15 +158,25 @@ func buildCarryEnd(roles []string) string {
 // carryCutRefusals reads in a row fails the cut. The caller turns the logins back on
 // either way (RestoreLogins).
 func (p PsqlCarry) CutLogins(ctx context.Context, roles []string) error {
+	return p.cutLogins(ctx, roles, 0)
+}
+
+// cutLogins is CutLogins sparing the session keep (0 for none): a write signed in as a
+// module, whose login the cut turns off again around it, so only that session is left.
+func (p PsqlCarry) cutLogins(ctx context.Context, roles []string, keep int) error {
 	if len(roles) == 0 {
 		return nil
 	}
 	if _, stderr, err := p.run(ctx, buildCarryCut(roles)); err != nil {
 		return fmt.Errorf("carry-over logins off: psql: %w: %s", err, carryPsqlError(stderr))
 	}
+	var spare []int
+	if keep > 0 {
+		spare = append(spare, keep)
+	}
 	refused := map[string]int{}
 	for {
-		out, stderr, err := p.run(ctx, buildCarryEnd(roles))
+		out, stderr, err := p.run(ctx, buildCarryEnd(roles, spare...))
 		if err != nil {
 			return fmt.Errorf("carry-over sessions: psql: %w: %s", err, carryPsqlError(stderr))
 		}

@@ -20,6 +20,10 @@ services:
   postgres:
     networks: [default, modules]
     image: postgres:17
+    # Module work that changes both the core and a module schema commits with two-phase
+    # commit, so prepared transactions are on. Both settings are written here so they
+    # stay paired: every connection can hold one prepared transaction.
+    command: ["postgres", "-c", "max_connections=100", "-c", "max_prepared_transactions=100"]
     environment:
       POSTGRES_USER: togavsu
       POSTGRES_DB: togavsu

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
@@ -442,30 +443,37 @@ func TestPGHardDeleteBlockedAndRelink(t *testing.T) {
 	if h, _ := e.svc.Schemas().Holders(e.ctx, "matters", e.walled.ID); len(h) != 0 {
 		t.Fatalf("unlinked matter has holders: %v", h)
 	}
-	tx, err := e.app.Pool.BeginTx(e.ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	moved, err := e.svc.Schemas().Relink(e.ctx, tx, "matters", e.open.ID, e.walled.ID)
-	if err != nil {
+	// Relink commits the module's part with two-phase commit when the merge transaction
+	// (audit.WithTx) finishes.
+	var moved []modules.Relinked
+	if err := audit.WithTx(e.ctx, e.app.Pool, func(ctx context.Context) error {
+		var rerr error
+		moved, rerr = e.svc.Schemas().Relink(ctx, audit.Tx(ctx, e.app.Pool), "matters", e.open.ID, e.walled.ID)
+		return rerr
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if len(moved) != 1 || moved[0].Module != "matter-clock" || moved[0].Rows != 1 {
 		t.Fatalf("relink counts: %+v", moved)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
 	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.walled.ID)) != 1 {
 		t.Fatal("relink didn't move the row")
+	}
+	if e.count(`SELECT COUNT(*) FROM pg_prepared_xacts`) != 0 || e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 0 {
+		t.Fatal("relink left a prepared transaction or a decision row")
 	}
 	if err := matterclock.SetTarget(e.ctx, mdb, string(e.open.ID), 9, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	tx, _ = e.app.Pool.BeginTx(e.ctx, nil)
-	defer func() { _ = tx.Rollback() }()
-	if _, err := e.svc.Schemas().Relink(e.ctx, tx, "matters", e.open.ID, e.walled.ID); err == nil || !strings.Contains(err.Error(), "matter-clock") {
+	err = audit.WithTx(e.ctx, e.app.Pool, func(ctx context.Context) error {
+		_, rerr := e.svc.Schemas().Relink(ctx, audit.Tx(ctx, e.app.Pool), "matters", e.open.ID, e.walled.ID)
+		return rerr
+	})
+	if err == nil || !strings.Contains(err.Error(), "matter-clock") {
 		t.Fatalf("relink onto an existing extension row: %v", err)
+	}
+	if e.count(`SELECT COUNT(*) FROM pg_prepared_xacts`) != 0 {
+		t.Fatal("a refused relink left a prepared transaction")
 	}
 }
 

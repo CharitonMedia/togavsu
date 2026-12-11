@@ -31,7 +31,7 @@ On an update, the running version keeps its approved scopes until the new versio
 
 ### Data
 
-Optional `data` names extension tables keyed by the core record id (`extends`), published views (`views`), and custom fields owned by the module (`custom_fields`). A module that stores nothing leaves `data` out. Install runs the package's `migrations/NNNN_name.sql` files in the module's own schema; a failed migration rolls back and cancels the install. Install doesn't register manifest custom fields.
+Optional `data` names extension tables keyed by the core record id (`extends`), published views (`views`), and custom fields owned by the module (`custom_fields`). A module that stores nothing leaves `data` out. Install runs the package's `migrations/NNNN_name.sql` files in the module's own schema; a failed migration rolls back and cancels the install. Install doesn't register manifest custom fields. Migrations run in a database session signed in as the module's login, not as the core with `SET ROLE`, and each one commits together with the core's record of it through two-phase commit, so a migration either applies and is recorded or leaves nothing behind. When the database runs with `max_prepared_transactions` at 0, install and update are refused with "The database needs a restart to finish a setting Togavsu uses to keep modules apart. Restart Togavsu, then install the module again."
 
 An extension table with no published view can be joined through `include` by its owning module, or by a viewer who can already read the core record. Another module can't include it.
 
