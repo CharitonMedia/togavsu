@@ -403,15 +403,31 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 	if rows := auditFields(t, admin, "backup", heldID); !strings.Contains(rows, `"new_value":"bytes 10-19/4096"`) {
 		t.Fatalf("range from an older supervisor was not audited: %s", rows)
 	}
+	// A large archive from an older supervisor is read once into a kept copy.
+	// Later ranges come from the copy, and the range that reaches the end
+	// removes it.
+	kept := app.backups.legacyCopyPath(heldID)
 	for _, encoding := range []string{"old-large-length", "old-large-stream"} {
 		mode.Store(encoding)
 		read.Store(0)
-		if isErr, out := rangeCall("bytes=0-9"); !isErr || out["code"] != "supervisor_range_unsupported" ||
-			!strings.Contains(fmt.Sprint(out["message"]), "Update the supervisor") || out["body_base64"] != nil {
+		archives.Store(0)
+		isErr, out := rangeCall("bytes=0-9")
+		if isErr || out["content_range"] != fmt.Sprintf("bytes 0-9/%d", len(held)) ||
+			out["body_base64"] != base64.StdEncoding.EncodeToString(held[:10]) {
 			t.Fatalf("large range from an older supervisor (%s): %v", encoding, out)
 		}
-		if n := read.Load(); n != 0 {
-			t.Fatalf("large refused range (%s) read %d archive bytes", encoding, n)
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("no kept copy (%s): %v", encoding, err)
+		}
+		isErr, out = rangeCall(fmt.Sprintf("bytes=%d-", mcpBinaryLimit))
+		if isErr || out["body_base64"] != base64.StdEncoding.EncodeToString(held[mcpBinaryLimit:]) {
+			t.Fatalf("last range from the kept copy (%s): %v", encoding, out)
+		}
+		if n, requests := read.Load(), archives.Load(); n != int64(len(held)) || requests != 1 {
+			t.Fatalf("two ranges (%s) read %d bytes over %d responses", encoding, n, requests)
+		}
+		if _, err := os.Stat(kept); !os.IsNotExist(err) {
+			t.Fatalf("kept copy stayed after the last range (%s): %v", encoding, err)
 		}
 	}
 	mode.Store("old-short")
@@ -662,5 +678,56 @@ func TestBackupUploadLockAndResume(t *testing.T) {
 	}
 	if data, err := os.ReadFile(base + uploadedArchiveSuffix); err != nil || string(data) != "abcdef" {
 		t.Fatalf("published archive: %q, %v", data, err)
+	}
+}
+
+// TestBackupUploadFinishesWithOneConnection runs uploads on a pool of one
+// connection. A request that holds its transaction while it waits for a
+// second connection would hang here.
+func TestBackupUploadFinishesWithOneConnection(t *testing.T) {
+	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
+	supSrv := httptest.NewServer(sup.handler(t))
+	defer supSrv.Close()
+	app, _, admin, bot := backupBot(t, supSrv.URL)
+	app.Pool.SetMaxOpenConns(len("x"))
+	t.Cleanup(func() { app.Pool.SetMaxOpenConns(0) })
+
+	// A first chunk sweeps old uploads, and a failed rename keeps its audit rows.
+	first := sendBackupPart(bot, "", "bytes 0-2/6", "abc")
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first part: %d %s", first.Code, first.Body)
+	}
+	token := str(t, first.JSON, "upload_token")
+	base := filepath.Join(app.backups.uploads, token)
+	if err := os.Mkdir(base+uploadedArchiveSuffix, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if r := sendBackupPart(bot, token, "bytes 3-5/6", "def"); r.Code != http.StatusInternalServerError {
+		t.Fatalf("failed rename: %d %s", r.Code, r.Body)
+	}
+	meta, err := readChunkMeta(base + ".part.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := auditFields(t, admin, "backup_upload", meta.AuditID); !strings.Contains(rows, `"field":"requested"`) || !strings.Contains(rows, `"field":"failed"`) {
+		t.Fatalf("failed rename audit: %s", rows)
+	}
+	if err := os.Remove(base + uploadedArchiveSuffix); err != nil {
+		t.Fatal(err)
+	}
+	if r := sendBackupPart(bot, token, "bytes 3-5/6", "def"); r.Code != http.StatusOK || r.JSON["complete"] != true {
+		t.Fatalf("last part: %d %s", r.Code, r.Body)
+	}
+
+	// A keyed chunk and a whole upload finish too.
+	keyed := bot.kit().Raw("POST", "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000cc", []byte("ghi"),
+		"Content-Type", "application/octet-stream", "Content-Range", "bytes 0-2/3", "Idempotency-Key", "one-connection")
+	if keyed.Code != http.StatusCreated || keyed.JSON["complete"] != true {
+		t.Fatalf("keyed upload: %d %s", keyed.Code, keyed.Body)
+	}
+	whole := bot.kit().Raw("POST", "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000cc", []byte("jkl"),
+		"Content-Type", "application/octet-stream")
+	if whole.Code != http.StatusCreated || whole.JSON["complete"] != true {
+		t.Fatalf("whole upload: %d %s", whole.Code, whole.Body)
 	}
 }

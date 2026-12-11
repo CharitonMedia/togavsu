@@ -5437,7 +5437,8 @@ def _admin(api: Contract) -> None:
             "as 206 with Content-Range, so an agent can read a large archive over /mcp in parts. Only one range is "
             "taken. A read that starts at byte 0, or reads the whole archive, checks its checksum first. Join the "
             "parts and compare their SHA-256 with checksum from getBackup. Each read, whole or ranged, is in the "
-            "audit log. An older supervisor can serve a range only when the whole archive fits within 16 MiB."
+            "audit log. An older supervisor sends the whole archive for a range, so the core keeps one copy and "
+            "answers ranges from it until the last range is sent."
         ),
         tag="Backups",
         features=["backups"],

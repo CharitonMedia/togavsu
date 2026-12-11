@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/CharitonMedia/togavsu/api"
 )
 
 func TestMCPBinaryCapRetainsOnlyRange(t *testing.T) {
@@ -53,5 +55,33 @@ func TestMCPBinaryCapRetainsOnlyRange(t *testing.T) {
 	if err != nil || !bytes.Equal(raw, rec.data) || rpc.Result.StructuredContent.Total != 14 ||
 		len(rpc.Result.Content) != 1 || rpc.Result.Content[0].Text != rpc.Result.StructuredContent.Body {
 		t.Fatalf("binary response fields: %v, %s", err, out.Body)
+	}
+}
+
+// TestMCPWebhookRepliesKeepTextAndJSON checks the contract's tools: a webhook's
+// text or JSON reply comes back as it was, other bytes as base64, and a file
+// download as base64 whatever its stored label.
+func TestMCPWebhookRepliesKeepTextAndJSON(t *testing.T) {
+	tools, err := loadTools(api.MCPTools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]tool{}
+	for _, tl := range tools {
+		byName[tl.Name] = tl
+	}
+	hook, file := byName["postInboundWebhook"], byName["downloadFileVersion"]
+	for media, want := range map[string]bool{
+		"text/plain; charset=utf-8": false, "text/csv": false, "application/json": false,
+		"application/problem+json": false, "application/octet-stream": true, "image/png": true,
+	} {
+		if got := hook.binaryResult(media); got != want {
+			t.Errorf("webhook reply %s: base64 %v, want %v", media, got, want)
+		}
+	}
+	for _, media := range []string{"text/plain", "application/json", "application/pdf"} {
+		if !file.binaryResult(media) {
+			t.Errorf("file download labeled %s was not base64", media)
+		}
 	}
 }

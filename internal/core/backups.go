@@ -495,6 +495,9 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		hdr = http.Header{"Range": {rawRange}}
+		if b.serveKeptCopy(w, r, p, id, requested) {
+			return
+		}
 	}
 	res, err := b.send(r.Context(), http.MethodGet, "/v1/backups/"+id+"/archive", "", nil, hdr)
 	var se *supError
@@ -509,11 +512,8 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 	defer res.Body.Close()
 
 	var body io.Reader = res.Body
-	size, length, status := res.ContentLength, res.ContentLength, res.StatusCode
+	length, status := res.ContentLength, res.StatusCode
 	got := "true"
-	var first int64
-	var legacy bool
-	var legacySHA string
 	switch {
 	case rawRange == "" && status == http.StatusOK:
 	case rawRange != "" && status == http.StatusPartialContent:
@@ -526,28 +526,19 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 		}
 		length = actual.length()
 	case rawRange != "" && status == http.StatusOK:
-		// Older supervisors ignore Range. Only use the whole-archive response
-		// when its total size fits in one MCP download.
-		if size < 0 {
-			var meta supBackup
-			if err := b.call(r.Context(), http.MethodGet, "/v1/backups/"+id, "", nil, &meta); err != nil {
-				fail(w, err)
-				return
-			}
-			size, legacySHA = meta.Bytes, meta.SHA256
-		}
-		if size > mcpBinaryLimit {
-			problem(w, http.StatusBadGateway, "supervisor_range_unsupported", "This supervisor cannot send backups in parts. Update the supervisor to download this backup in parts.")
+		// An older supervisor ignores Range and sends the whole archive. Keep
+		// one copy and answer this range and later ones from it.
+		path, err := b.keepLegacyCopy(r.Context(), id, body)
+		if errors.Is(err, errLegacyCopyShort) {
+			problem(w, http.StatusBadGateway, "response_incomplete", "the supervisor sent less of the archive than its record says")
 			return
 		}
-		part, ok := requested.within(size)
-		if !ok {
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
-			problem(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", fmt.Sprintf("the archive has %d bytes", size))
+		if err != nil {
+			fail(w, err)
 			return
 		}
-		first, length, status = part.first, part.length(), http.StatusPartialContent
-		got, legacy = part.contentRange(size), true
+		b.serveCopyRange(w, r, p, id, path, requested)
+		return
 	default:
 		problem(w, http.StatusBadGateway, "supervisor_error", fmt.Sprintf("the supervisor answered the download with HTTP %d", status))
 		return
@@ -566,36 +557,6 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Range", got)
 	}
 	w.WriteHeader(status)
-	if legacy {
-		// Read this response once, including the suffix, to detect a short
-		// archive even when the requested range stops before the break.
-		digest := sha256.New()
-		if legacySHA != "" {
-			body = io.TeeReader(body, digest)
-		}
-		if _, err := io.CopyN(io.Discard, body, first); err != nil {
-			panic(http.ErrAbortHandler)
-		}
-		if _, err := io.CopyN(w, body, length-1); err != nil {
-			panic(http.ErrAbortHandler)
-		}
-		// Leave one byte unsent until the suffix arrives, so a REST client
-		// also receives a short body if the old supervisor stops early.
-		var last [1]byte
-		if _, err := io.ReadFull(body, last[:]); err != nil {
-			panic(http.ErrAbortHandler)
-		}
-		if _, err := io.CopyN(io.Discard, body, size-first-length); err != nil {
-			panic(http.ErrAbortHandler)
-		}
-		if legacySHA != "" && hex.EncodeToString(digest.Sum(nil)) != legacySHA {
-			panic(http.ErrAbortHandler)
-		}
-		if _, err := w.Write(last[:]); err != nil {
-			panic(http.ErrAbortHandler)
-		}
-		return
-	}
 	n, err := io.Copy(w, body)
 	if err != nil || length >= 0 && n != length {
 		panic(http.ErrAbortHandler)

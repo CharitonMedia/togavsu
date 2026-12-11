@@ -33,6 +33,14 @@ func (a *App) idempotentTx(ctx context.Context, p domain.Principal, op, key stri
 	if len(key) > domain.IdempotencyKeyMaxChars {
 		return idemResult{}, false, domain.Invalid("Idempotency-Key", "an Idempotency-Key is at most 200 characters")
 	}
+	// Settings read through the pool, so read this one before the
+	// transaction holds a connection. A full pool cannot then hang a request.
+	var hours int
+	if key != "" {
+		if hours, err = a.intSetting(ctx, "api.idempotency_retention_hours"); err != nil {
+			return idemResult{}, false, err
+		}
+	}
 	err = audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
 		if key == "" {
 			res, err = fn(ctx)
@@ -44,10 +52,6 @@ func (a *App) idempotentTx(ctx context.Context, p domain.Principal, op, key stri
 		actor := idempotencyActor(p)
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
 			"togavsu.core_idempotency/"+actor+"/"+op+"/"+key); err != nil {
-			return err
-		}
-		hours, err := a.intSetting(ctx, "api.idempotency_retention_hours")
-		if err != nil {
 			return err
 		}
 		keep, err := time.ParseDuration(strconv.Itoa(hours) + "h")

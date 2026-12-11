@@ -559,10 +559,13 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/core/backup_upload.go"):
 		// Private files and the byte counts and zero offset in Content-Range.
 		switch fn {
-		case "upload", "uploadWhole", "writeChunk", "saveUploadFile":
+		case "upload", "receiveWhole", "writeChunk", "saveUploadFile":
 			return true
 		}
 		return false
+	case strings.HasSuffix(slash, "internal/core/backup_legacy_copy.go"):
+		// The private copy folder and the decimal Content-Length.
+		return fn == "keepLegacyCopy" || fn == "serveCopyRange"
 	case strings.HasSuffix(slash, "internal/core/byte_range.go"):
 		// Header capture groups and zero-based byte offsets.
 		return fn == "parseByteRange" || fn == "within" || fn == "parseContentRange"

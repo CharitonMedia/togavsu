@@ -116,7 +116,7 @@ To download, read the size from `getBackup` (`bytes`), then call `downloadBackup
 }
 ```
 
-Join the parts in order and compare their SHA-256 with `checksum` from `getBackup`. A range that starts at byte 0 also has the supervisor check the archive first. Each range writes a `downloaded` row in the audit log. An older supervisor sends the whole archive. If it fits within 16 MiB, the core reads it once for that request and returns the requested bytes. For a larger archive, the core refuses the range before reading the body. The error is `supervisor_range_unsupported`. Update the supervisor to download that archive in parts.
+Join the parts in order and compare their SHA-256 with `checksum` from `getBackup`. A range that starts at byte 0 also has the supervisor check the archive first. Each range writes a `downloaded` row in the audit log. An older supervisor ignores `Range` and sends the whole archive. The core then saves one copy, checks its size and SHA-256 against `getBackup`, and answers that range and the later ones from the copy. It deletes the copy after it sends a range that reaches the end of the archive. A copy left unused is deleted after the hours in **Unfinished upload cleanup**. If the older supervisor sends less than the whole archive, the call fails with `response_incomplete`.
 
 To upload, call `createBackupUpload` once per part, 2 MiB parts or smaller. Each part has `Content-Range` in `headers` and its bytes in `body_base64`. Send `backup_id` in `query` with the first part, which starts at 0. Its answer holds `upload_token`. Send each later part with `upload_token` in `query`, starting at `next_offset`:
 

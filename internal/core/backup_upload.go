@@ -145,18 +145,21 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 		uploadChunk
 		Ranged, Invalid bool
 	}{chunk, ranged, bodyErr != nil})
+	// Cleanup takes its own connections, so it runs before this request
+	// holds one for its transaction.
+	if chunk.Token == "" && ranged && bodyErr == nil {
+		b.sweepChunks(ctx)
+	}
 	if err := ctx.Err(); err != nil {
 		return
 	}
 	// Let the write finish if the caller disconnects. Canceling the SQL
 	// transaction during a file write would release its advisory lock early.
 	var finished string
-	res, _, err := b.app.idempotentTx(context.WithoutCancel(ctx), p, "createBackupUpload", key, fingerprint, func(ctx context.Context) (idemResult, error) {
+	pending := &uploadNotes{}
+	res, _, err := b.app.idempotentTx(context.WithoutCancel(withUploadNotes(ctx, pending)), p, "createBackupUpload", key, fingerprint, func(ctx context.Context) (idemResult, error) {
 		if bodyErr != nil {
 			return idemResult{}, bodyErr
-		}
-		if chunk.Token == "" && ranged {
-			b.sweepChunks(audit.Detach(ctx))
 		}
 		reply, status, err := b.writeUploadChunk(ctx, p, chunk, in)
 		if err == nil && reply.Complete {
@@ -165,6 +168,7 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 		return idemResult{Status: status, Body: reply}, err
 	})
 	if err != nil {
+		b.saveUploadNotes(context.WithoutCancel(ctx), p, pending)
 		writeErr(w, err)
 		return
 	}
@@ -190,9 +194,18 @@ func (b *backups) uploadWhole(w http.ResponseWriter, r *http.Request, p domain.P
 		return
 	}
 	base := filepath.Join(b.uploads, token)
-	var size int64
+	// The token is new and secret, so no other request can write this part.
+	// Reading the body holds no database connection. Cleanup skips the part
+	// while its bytes keep arriving, because it checks the part's age too.
+	meta, err := b.receiveWhole(w, r, base, backupID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	size := meta.Total
 	var sum string
-	err = audit.WithTx(context.WithoutCancel(ctx), b.app.Pool, func(ctx context.Context) error {
+	pending := &uploadNotes{}
+	err = audit.WithTx(context.WithoutCancel(withUploadNotes(ctx, pending)), b.app.Pool, func(ctx context.Context) error {
 		locked, err := b.tryUploadLock(ctx, token)
 		if err != nil {
 			return err
@@ -200,46 +213,77 @@ func (b *backups) uploadWhole(w http.ResponseWriter, r *http.Request, p domain.P
 		if !locked {
 			return domain.Conflict("the upload is busy; send it again")
 		}
-		id, err := domain.NewID()
-		if err != nil {
-			return err
-		}
-		meta := chunkMeta{BackupID: backupID, AuditID: string(id)}
-		state, part := base+".part.json", base+".part"
-		if err := saveChunkMeta(state, meta); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		digest := sha256.New()
-		size, err = io.Copy(io.MultiWriter(f, digest), http.MaxBytesReader(w, r.Body, maxBackupUpload))
-		if err != nil || size == 0 {
-			_ = f.Close()
-			_ = os.Remove(part)
-			_ = os.Remove(state)
-			if err != nil {
-				return domain.Invalid("body", "the archive upload did not finish")
-			}
-			return domain.Invalid("body", "the archive is empty")
-		}
-		if err := errors.Join(f.Sync(), f.Close()); err != nil {
-			return err
-		}
-		meta.Total, meta.Offset, meta.Checksum = size, size, hex.EncodeToString(digest.Sum(nil))
-		if err := saveChunkMeta(state, meta); err != nil {
-			return err
-		}
 		sum, err = b.publishUpload(ctx, p, base, meta)
 		return err
 	})
 	if err != nil {
+		b.saveUploadNotes(context.WithoutCancel(ctx), p, pending)
 		writeErr(w, err)
 		return
 	}
 	_ = os.Remove(base + ".part.json")
 	writeJSON(w, http.StatusCreated, backupUploadReply{Token: token, Checksum: &sum, Bytes: size, NextOffset: size, Complete: true})
+}
+
+// receiveWhole saves a whole upload's bytes and its finished sidecar.
+func (b *backups) receiveWhole(w http.ResponseWriter, r *http.Request, base, backupID string) (chunkMeta, error) {
+	id, err := domain.NewID()
+	if err != nil {
+		return chunkMeta{}, err
+	}
+	meta := chunkMeta{BackupID: backupID, AuditID: string(id)}
+	state, part := base+".part.json", base+".part"
+	if err := saveChunkMeta(state, meta); err != nil {
+		return meta, err
+	}
+	f, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return meta, err
+	}
+	digest := sha256.New()
+	size, err := io.Copy(io.MultiWriter(f, digest), http.MaxBytesReader(w, r.Body, maxBackupUpload))
+	if err != nil || size == 0 {
+		_ = f.Close()
+		_ = os.Remove(part)
+		_ = os.Remove(state)
+		if err != nil {
+			return meta, domain.Invalid("body", "the archive upload did not finish")
+		}
+		return meta, domain.Invalid("body", "the archive is empty")
+	}
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		return meta, err
+	}
+	meta.Total, meta.Offset, meta.Checksum = size, size, hex.EncodeToString(digest.Sum(nil))
+	return meta, saveChunkMeta(state, meta)
+}
+
+// uploadNotes holds audit rows that must outlast a rolled-back upload
+// transaction. They are written after it ends, so a request never waits for
+// a second database connection while it holds one.
+type uploadNotes struct{ rows []uploadNote }
+
+type uploadNote struct{ id, field, value string }
+
+type uploadNotesKey struct{}
+
+func withUploadNotes(ctx context.Context, n *uploadNotes) context.Context {
+	return context.WithValue(ctx, uploadNotesKey{}, n)
+}
+
+func (b *backups) noteUpload(ctx context.Context, p domain.Principal, id, field, value string) error {
+	if n, ok := ctx.Value(uploadNotesKey{}).(*uploadNotes); ok {
+		n.rows = append(n.rows, uploadNote{id, field, value})
+		return nil
+	}
+	return b.record(audit.Detach(ctx), p, "backup_upload", id, field, value)
+}
+
+func (b *backups) saveUploadNotes(ctx context.Context, p domain.Principal, n *uploadNotes) {
+	for _, row := range n.rows {
+		_ = b.record(audit.Detach(ctx), p, "backup_upload", row.id, row.field, row.value)
+	}
+	n.rows = nil
 }
 
 func newUploadToken() (string, error) {
@@ -466,10 +510,9 @@ func (b *backups) publishUpload(ctx context.Context, p domain.Principal, base st
 				return "", err
 			}
 		}
-		// The intent and a failed rename are durable even if idempotentTx
-		// rolls back. The success row commits with the replayable answer.
-		intent := audit.Detach(ctx)
-		if err := b.record(intent, p, "backup_upload", meta.AuditID, "requested", meta.Checksum); err != nil {
+		// The intent and a failed rename are saved after the transaction
+		// if it rolls back. The success row commits with the replayable answer.
+		if err := b.noteUpload(ctx, p, meta.AuditID, "requested", meta.Checksum); err != nil {
 			return "", err
 		}
 		if err := os.Rename(part, archive); err != nil {
@@ -478,7 +521,7 @@ func (b *backups) publishUpload(ctx context.Context, p domain.Principal, base st
 			if errors.As(err, &link) {
 				cause = link.Err // Keep the upload token out of the audit log.
 			}
-			auditErr := b.record(intent, p, "backup_upload", meta.AuditID, "failed", "rename archive: "+cause.Error())
+			auditErr := b.noteUpload(ctx, p, meta.AuditID, "failed", "rename archive: "+cause.Error())
 			return "", errors.Join(err, auditErr)
 		}
 	case errors.Is(err, os.ErrNotExist) && meta.Checksum != "":

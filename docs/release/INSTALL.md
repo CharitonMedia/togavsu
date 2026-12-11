@@ -150,6 +150,8 @@ Each backup carries the field encryption key, sealed with the backup passphrase.
 
 Each of these has a screen under Administrative, and an agent or script can do the same through the API. Make a token under Administrative > Agents and API with the scope listed. Send it in an `Authorization: Bearer <token>` header, to `https://<your address>` plus the path shown. The update and backup calls also work over `/mcp`, downloading and uploading a backup file included. Over `/mcp` the file moves in parts: download with a `Range` header and upload with `Content-Range` (see [docs/api/mcp.md](../api/mcp.md#raw-files)).
 
+An older supervisor sends the whole backup for every part. When that happens, the core saves one copy of the backup and sends each part from that copy, so the server needs free disk space as big as the backup. The core deletes the copy after it sends the last part. Big backups download faster after you update the supervisor with the steps under Module network limits on existing installs.
+
 | Job | Call | Scope |
 |---|---|---|
 | Start an update now | `POST /api/v1/updates` | `updates:admin` |

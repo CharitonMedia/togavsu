@@ -56,15 +56,15 @@ func (t tool) requiredScopes(r *http.Request) []string {
 // binaryResult reports whether the contract sends a successful answer with
 // this media type as base64. A download is bytes whatever media type its file
 // was stored with, a file labeled application/json too. Only an operation whose
-// contract allows any media type (an inbound webhook's reply) sends a JSON
-// answer as JSON. The caller sends every error as JSON.
+// contract allows any media type (an inbound webhook's reply) sends a JSON or
+// text answer as it came. The caller sends every error as JSON.
 func (t tool) binaryResult(contentType string) bool {
 	media, _, _ := strings.Cut(contentType, ";")
 	media = strings.ToLower(strings.TrimSpace(media))
 	switch t.Transfer.Result.Encoding {
 	case "base64":
 		if strings.Contains(t.Transfer.Result.MediaType, "*") {
-			return media != "application/json" && media != "application/problem+json"
+			return media != "application/json" && media != "application/problem+json" && !strings.HasPrefix(media, "text/")
 		}
 		return true
 	case "per_media_type":
