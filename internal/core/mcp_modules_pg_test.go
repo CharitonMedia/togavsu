@@ -365,7 +365,7 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 12, "method": "tools/call",
 		"params": map[string]any{"name": "matter-clock__listNotes", "arguments": json.RawMessage(`{"tool_revision":"` + toolRevision(x.app, "matter-clock__listNotes") + `","query":{"folder":"inbox","match":{"color":"red & blue","size":9007199254740993}}}`)}})
-	if c, want := last(), (url.Values{"folder": {"inbox"}, "match": {`{"color":"red & blue","size":9007199254740993}`}}).Encode(); c.query != want {
+	if c, want := last(), strings.ReplaceAll((url.Values{"folder": {"inbox"}, "match": {`{"color":"red & blue","size":9007199254740993}`}}).Encode(), "+", "%20"); c.query != want {
 		t.Fatalf("match reached the module as %q, want %q", c.query, want)
 	}
 	// A required JSON content value may be null, which goes as JSON null; leaving
@@ -1540,11 +1540,18 @@ func TestModuleToolHeadersStatusAndRetries(t *testing.T) {
 	if isErr, out := moduleToolOut(t, save(map[string]any{"if-match": `"v3"`})); isErr || out["if_match"] != `"v3"` {
 		t.Fatalf("saveNote with If-Match: %v %v", isErr, out)
 	}
+	if isErr, out := moduleToolOut(t, save(map[string]any{"If-Match": `  "v4"  `})); isErr || out["if_match"] != `"v4"` {
+		t.Fatalf("saveNote with a padded If-Match: %v %v", isErr, out)
+	}
 	for _, bad := range []struct {
 		headers map[string]any
 		want    string
 	}{
 		{nil, "missing header If-Match"},
+		// A blank value is trimmed to nothing, as HTTP trims it for the module, so
+		// it counts as no header and the write's precondition is missing.
+		{map[string]any{"If-Match": ""}, "missing header If-Match"},
+		{map[string]any{"If-Match": "  "}, "missing header If-Match"},
 		{map[string]any{"If-Match": `"v3"`, "Authorization": "Bearer x"}, "header Authorization is not allowed"},
 		{map[string]any{"If-Match": `"v3"`, "X-Togavsu-Context-Token": "x"}, "is not allowed"},
 		{map[string]any{"If-Match": "a\r\nX-Evil: 1"}, "control character"},
@@ -1783,17 +1790,20 @@ func TestModuleToolRevisionFollowsFormEncoding(t *testing.T) {
 }
 
 // A form field the module's document reads as one value (style form, explode false)
-// goes as one comma-joined value; other array fields go as one name=value per item.
-// An item that holds a comma is refused before the module hears anything.
+// goes as one comma-joined value; other array fields go as one name=value per item,
+// and other object fields as one property=value per property. An item that holds a
+// comma, or a property that would send the same name as another field, is refused
+// before the module hears anything.
 func TestModuleToolSendsFormFieldEncoding(t *testing.T) {
 	x := newExt(t)
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
 	const spec = `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{
 	  "/api/tags":{"post":{"operationId":"tagNotes",
 	    "requestBody":{"content":{"application/x-www-form-urlencoded":{
-	      "encoding":{"tags":{"style":"form","explode":false},"ids":{"explode":true}},
+	      "encoding":{"tags":{"style":"form","explode":false},"ids":{"explode":true},"pair":{"explode":false},"where":{"style":"form","explode":true}},
 	      "schema":{"type":"object","properties":{"tags":{"type":"array","items":{"type":"string"}},
-	        "ids":{"type":"array","items":{"type":"string"}},"note":{"type":"string"}}}}}}}}}}`
+	        "ids":{"type":"array","items":{"type":"string"}},"note":{"type":"string"},
+	        "where":{"type":"object"},"pair":{"type":"object"},"filter":{"type":"object"}}}}}}}}}}`
 	var (
 		mu     sync.Mutex
 		bodies []string
@@ -1833,12 +1843,70 @@ func TestModuleToolSendsFormFieldEncoding(t *testing.T) {
 	if !slices.Equal(form["tags"], []string{"red,blue"}) || !slices.Equal(form["ids"], []string{"n1", "n2"}) || !slices.Equal(form["note"], []string{"a,b"}) {
 		t.Fatalf("form body %q", got[0])
 	}
+	// An object field with the default encoding, or style form and explode true
+	// written out, goes as one field per property; with explode off it goes as
+	// one comma-joined value of its properties and values.
+	if isErr, out := moduleToolOut(t, call(map[string]any{
+		"where":  map[string]any{"status": "open", "owner": "pat"},
+		"filter": map[string]any{"color": "red"},
+		"pair":   map[string]any{"b": "2", "a": "1"}})); isErr || out["ok"] != true {
+		t.Fatalf("tagNotes with objects: %v %v", isErr, out)
+	}
+	mu.Lock()
+	objects := bodies[len(bodies)-len("x")]
+	mu.Unlock()
+	if objects != "color=red&owner=pat&pair=a%2C1%2Cb%2C2&status=open" {
+		t.Fatalf("object form fields reached the module as %q", objects)
+	}
 	if r := call(map[string]any{"tags": []any{"red,blue", "green"}}); !strings.Contains(r.body, "body field tags can't hold") {
 		t.Fatalf("a joined item holding a comma: %s", r.body)
 	}
+	if r := call(map[string]any{"note": "x", "where": map[string]any{"note": "y"}}); !strings.Contains(r.body, `body fields note and where would both send \"note\"`) {
+		t.Fatalf("an object property beside a field of its name: %s", r.body)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(bodies) != len("x") {
+	if len(bodies) != len("xy") {
 		t.Fatalf("a refused call reached the module: %v", bodies)
+	}
+}
+
+// A JSON body the module's document declares only as another JSON type, such as
+// application/merge-patch+json, is listed and goes to the module as that type.
+func TestModuleToolSendsDeclaredJSONType(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	const spec = `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{
+	  "/api/notes/{id}":{"patch":{"operationId":"patchNote","parameters":[{"name":"id","in":"path","required":true}],
+	    "requestBody":{"required":true,"content":{"application/merge-patch+json":{"schema":{"type":"object","properties":{"text":{"type":["string","null"]}}}}}}}}}}`
+	var (
+		mu    sync.Mutex
+		types []string
+		sent  []string
+	)
+	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/openapi.json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, spec)
+		default:
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			types, sent = append(types, r.Header.Get("Content-Type")), append(sent, string(b))
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}
+	}))
+	x.installSample()
+
+	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__patchNote", map[string]any{
+		"path": map[string]any{"id": "n1"}, "body": map[string]any{"text": nil}})); isErr || out["ok"] != true {
+		t.Fatalf("patchNote: %v %v", isErr, out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(types, []string{"application/merge-patch+json"}) || !slices.Equal(sent, []string{`{"text":null}`}) {
+		t.Fatalf("patchNote reached the module as %v %v", types, sent)
 	}
 }

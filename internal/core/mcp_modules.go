@@ -49,9 +49,14 @@ type moduleTool struct {
 	// value that is one string, number or boolean.
 	PathParams []toolParam
 	Body       string // "json", "form" or "" for none
+	// BodyMedia is the Content-Type a JSON body goes as when the module's document
+	// declares no application/json for it, only another JSON type such as
+	// application/merge-patch+json; "" means application/json.
+	BodyMedia string
 	// FormJoined are the form body's fields that the module's document reads as one
 	// comma-joined value (encoding style form, explode false), sorted. Every other
-	// field takes OpenAPI's default: each array item as its own name=value.
+	// field takes OpenAPI's default, style form with explode true: each array item
+	// as its own name=value, and each object property as its own property=value.
 	FormJoined []string
 	// BodyRequired is true when the module's document marks the request body required.
 	BodyRequired bool
@@ -412,12 +417,39 @@ func (p openapiParam) jsonContent() (media string, schema map[string]any, ok boo
 	}
 	for declared, c := range p.Content {
 		essence, _, err := mime.ParseMediaType(declared)
-		if ok || err != nil || (essence != "application/json" && !strings.HasSuffix(essence, "+json")) {
+		if ok || err != nil || !isJSONMedia(essence) {
 			return "", nil, false
 		}
 		media, schema, ok = essence, c.Schema, true
 	}
 	return media, schema, ok
+}
+
+// jsonMedia is the JSON media type a JSON body goes as unless the module's document
+// declares only another JSON type.
+const jsonMedia = "application/json"
+
+// isJSONMedia reports whether essence, a media type without its parameters, is JSON:
+// application/json, or a type ending in +json such as application/merge-patch+json.
+func isJSONMedia(essence string) bool {
+	return essence == jsonMedia || strings.HasSuffix(essence, "+json")
+}
+
+// jsonBodyType picks the JSON media type a request body is sent as. declared is the
+// key of b.Content it came from, and media that type without its parameters, in
+// lower case. application/json wins when the document declares it; otherwise the
+// first JSON type in sorted order does. isJSON is false when b declares no JSON type.
+func jsonBodyType(b *openapiBodySpec) (declared, media string, isJSON bool) {
+	for _, key := range slices.Sorted(maps.Keys(b.Content)) {
+		essence, _, err := mime.ParseMediaType(key)
+		if err != nil || !isJSONMedia(essence) {
+			continue
+		}
+		if !isJSON || (essence == jsonMedia && media != jsonMedia) {
+			declared, media, isJSON = key, essence, true
+		}
+	}
+	return declared, media, isJSON
 }
 
 // openapiComponents is the part of a module's document that $refs point into.
@@ -512,6 +544,51 @@ func joinFormField(name string, v any) (string, error) {
 	return strings.Join(parts, formSep), nil
 }
 
+// formBody is a form body's fields as the module's document says it reads them. A
+// field read as one value (encoding style form, explode false) goes joined, as
+// joinFormField says. Every other field takes OpenAPI's default, style form with
+// explode true: each item of an array as its own name=value, and each property of an
+// object as its own property=value, in sorted order. Two fields that would send the
+// same name, such as an object's "note" property beside a "note" field, are
+// refused, because the module would read them as one value. One array's repeated
+// items still go.
+func (t moduleTool) formBody(fields map[string]any) (url.Values, error) {
+	form := url.Values{}
+	sentBy := map[string]string{}
+	for _, k := range slices.Sorted(maps.Keys(fields)) {
+		v := fields[k]
+		part := url.Values{}
+		list, isList := v.([]any)
+		obj, isObject := v.(map[string]any)
+		switch {
+		case slices.Contains(t.FormJoined, k):
+			joined, err := joinFormField(k, v)
+			if err != nil {
+				return nil, err
+			}
+			part.Set(k, joined)
+		case isList:
+			for _, item := range list {
+				part.Add(k, argString(item))
+			}
+		case isObject:
+			for _, prop := range slices.Sorted(maps.Keys(obj)) {
+				part.Add(prop, argString(obj[prop]))
+			}
+		default:
+			part.Set(k, argString(v))
+		}
+		for name, vals := range part {
+			if other, taken := sentBy[name]; taken {
+				return nil, errors.New("body fields " + other + " and " + k + " would both send " + strconv.Quote(name) + ", so the module couldn't tell them apart")
+			}
+			sentBy[name] = k
+			form[name] = vals
+		}
+	}
+	return form, nil
+}
+
 // formSep is what a form field read as one value (style form, explode false) puts
 // between its items.
 const formSep = ","
@@ -593,7 +670,8 @@ func unescapePointer(segment string) string {
 }
 
 // contractRevision is the SHA-256 of what a call to t depends on: its method, its
-// route, how it takes a body, how each path and query value and form field is sent,
+// route, how it takes a body and, for a JSON body sent as another JSON type than
+// application/json, that type, how each path and query value and form field is sent,
 // whether it needs an idempotency key, and its inputSchema, which holds the path and
 // query values' schemas. A new summary alone keeps it. A path or query parameter's style and
 // explode count with OpenAPI's defaults filled in, so leaving one out and writing
@@ -631,12 +709,13 @@ func (t moduleTool) contractRevision() string {
 	}
 	b, _ := json.Marshal(struct {
 		Method, Path, Body string
+		BodyMedia          string `json:",omitempty"`
 		PathStyles         map[string]string
 		Query              map[string]string
 		Form               map[string]string `json:",omitempty"`
 		Idempotency        string
 		Input              any
-	}{t.Method, t.Path, t.Body, pathStyles, query, form, idempotency, t.listEntry()["inputSchema"]})
+	}{t.Method, t.Path, t.Body, t.BodyMedia, pathStyles, query, form, idempotency, t.listEntry()["inputSchema"]})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -784,8 +863,11 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 			}
 			if reqBody != nil {
 				t.BodyRequired = reqBody.Required
-				if c, has := reqBody.Content["application/json"]; has {
-					t.Body, t.BodySchema = "json", doc.Components.toolSchema(c.Schema, defs, cache)
+				if declared, media, isJSON := jsonBodyType(reqBody); isJSON {
+					t.Body, t.BodySchema = "json", doc.Components.toolSchema(reqBody.Content[declared].Schema, defs, cache)
+					if media != jsonMedia {
+						t.BodyMedia = media
+					}
 				} else if c, has := reqBody.Content["application/x-www-form-urlencoded"]; has {
 					joined, sendable := formJoined(c.Encoding)
 					if !sendable {
@@ -1168,23 +1250,30 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is too long"})
 		return
 	}
-	// Only the conditional headers the operation declares are sent, each once.
+	// Only the conditional headers the operation declares are sent, each once. A
+	// value is trimmed first, as HTTP trims it for the module, so a blank or
+	// whitespace-only value counts as no header: it is not sent, and a required one
+	// is missing.
 	sendHeaders := http.Header{}
+	givenHeaders := map[string]bool{}
 	for key, value := range args.Headers {
 		name := http.CanonicalHeaderKey(key)
 		if !slices.ContainsFunc(t.Headers, func(h toolParam) bool { return h.Name == name }) {
 			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "header " + key + " is not allowed for this operation"})
 			return
 		}
-		if _, dup := sendHeaders[name]; dup {
+		if givenHeaders[name] {
 			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "header " + name + " is given more than once"})
 			return
 		}
+		givenHeaders[name] = true
 		if strings.ContainsFunc(value, unicode.IsControl) {
 			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "header " + name + " can't hold a line break or other control character"})
 			return
 		}
-		sendHeaders.Set(name, value)
+		if value = strings.TrimSpace(value); value != "" {
+			sendHeaders.Set(name, value)
+		}
 	}
 	for _, h := range t.Headers {
 		if h.Required && sendHeaders.Get(h.Name) == "" {
@@ -1233,31 +1322,20 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	if t.Body != "" && hasBody {
 		switch t.Body {
 		case "json":
-			body, ctype = args.Body, "application/json"
+			body, ctype = args.Body, jsonMedia
+			if t.BodyMedia != "" {
+				ctype = t.BodyMedia
+			}
 		case "form":
 			var fields map[string]any
 			if decodeNumbers(args.Body, &fields) != nil {
 				rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "body must be an object of form fields"})
 				return
 			}
-			form := url.Values{}
-			for k, v := range fields {
-				if slices.Contains(t.FormJoined, k) {
-					joined, err := joinFormField(k, v)
-					if err != nil {
-						rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: err.Error()})
-						return
-					}
-					form.Set(k, joined)
-					continue
-				}
-				if list, ok := v.([]any); ok {
-					for _, item := range list {
-						form.Add(k, argString(item))
-					}
-					continue
-				}
-				form.Set(k, argString(v))
+			form, err := t.formBody(fields)
+			if err != nil {
+				rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: err.Error()})
+				return
 			}
 			body, ctype = []byte(form.Encode()), "application/x-www-form-urlencoded"
 		}
@@ -1308,7 +1386,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 
 	target := "/m/" + t.Module + path
 	if len(q) > 0 {
-		target += "?" + q.Encode()
+		target += "?" + encodeQuery(q)
 	}
 	// The operation was read from one container deployment; it is sent only to that
 	// one. An update that started since is refused here. One that starts before the
@@ -1607,14 +1685,32 @@ func (c openapiComponents) compositeSchema(schema map[string]any, seen map[strin
 	return false
 }
 
+// querySep is the separator a query style puts between the values it joins in one
+// query value, as OpenAPI 3.1 has it: a space for spaceDelimited, a pipe for
+// pipeDelimited, and a comma for form. Both joining and the check that refuses an
+// item holding the separator use it, so the two never disagree.
+func querySep(style string) string {
+	switch style {
+	case "spaceDelimited":
+		return " "
+	case "pipeDelimited":
+		return "|"
+	}
+	return formSep
+}
+
 // addQuery puts one query argument on q the way the module's document says it reads
-// it (OpenAPI style and explode). Form style, the default, sends each item of an
-// array as its own key=value and each field of an object as field=value; with
-// explode off they go in one value, joined by the style's separator. deepObject
-// sends name[field]. A joined value whose item holds the separator is refused:
-// the module couldn't tell that item from two, so the call would mean something else.
-// A parameter declared with JSON content goes as one value: the compact JSON of what
-// the call sent, numbers as written.
+// it (OpenAPI 3.1 style and explode). With explode on, form (the default),
+// spaceDelimited and pipeDelimited all send each item of an array as its own
+// name=value and each field of an object as field=value, since a separator is never
+// used. With explode off an array's items, or an object's fields and values in turn,
+// go in one value, joined by the style's separator: a comma for form, a space for
+// spaceDelimited and a pipe for pipeDelimited. deepObject sends an object's fields as
+// name[field]=value and takes no array. A joined value whose item holds the
+// separator is refused: the module couldn't tell that item from two, so the call
+// would mean something else. An object's fields go in sorted order. A parameter
+// declared with JSON content goes as one value: the compact JSON of what the call
+// sent, numbers as written.
 func addQuery(q url.Values, p toolParam, v any) error {
 	if p.Content != "" {
 		var b bytes.Buffer
@@ -1627,13 +1723,7 @@ func addQuery(q url.Values, p toolParam, v any) error {
 		return nil
 	}
 	style, explode := p.serialization()
-	sep := ","
-	switch style {
-	case "spaceDelimited":
-		sep = " "
-	case "pipeDelimited":
-		sep = "|"
-	}
+	sep := querySep(style)
 	join := func(parts []string) (string, error) {
 		for _, part := range parts {
 			if strings.Contains(part, sep) {
@@ -1644,6 +1734,9 @@ func addQuery(q url.Values, p toolParam, v any) error {
 	}
 	switch x := v.(type) {
 	case []any:
+		if style == "deepObject" {
+			return errors.New("query argument " + p.Name + " can't be an array, because the module reads it as an object (style deepObject)")
+		}
 		if explode {
 			for _, item := range x {
 				q.Add(p.Name, argString(item))
@@ -1660,11 +1753,7 @@ func addQuery(q url.Values, p toolParam, v any) error {
 		}
 		q.Add(p.Name, joined)
 	case map[string]any:
-		var keys []string
-		for k := range x {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
+		keys := slices.Sorted(maps.Keys(x))
 		switch {
 		case style == "deepObject":
 			for _, k := range keys {
@@ -1675,7 +1764,6 @@ func addQuery(q url.Values, p toolParam, v any) error {
 				q.Add(k, argString(x[k]))
 			}
 		default:
-			sep = ","
 			var parts []string
 			for _, k := range keys {
 				parts = append(parts, k, argString(x[k]))
@@ -1690,6 +1778,14 @@ func addQuery(q url.Values, p toolParam, v any) error {
 		q.Add(p.Name, argString(v))
 	}
 	return nil
+}
+
+// encodeQuery is q as the query string a module call sends: keys sorted, as
+// url.Values.Encode does, with every space as %20 rather than +. A literal + in a
+// value is already %2B, so each + Encode writes stands for a space, and %20 is what
+// OpenAPI's spaceDelimited style and any query parser read as one.
+func encodeQuery(q url.Values) string {
+	return strings.ReplaceAll(q.Encode(), "+", "%20")
 }
 
 // decodeNumbers reads JSON into v keeping each number as written (json.Number), so
