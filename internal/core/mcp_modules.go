@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -254,10 +256,18 @@ func (a *App) toolsOf(ctx context.Context, in *modules.Installed) moduleToolEntr
 	return read.entry
 }
 
+// noViewer gives a request the core makes to a module on a bot's behalf no sign-in
+// of its own. It would otherwise share the /mcp request's, and the frame proxy would
+// mint the viewer's frame CSRF token or a viewer context token for the module from it.
+// A tool call carries only the context token the core issued for it.
+func noViewer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, callerKey{}, &callerMemo{done: true, err: domain.Unauthenticated("a module tool request carries no sign-in")})
+}
+
 // readToolsOf reads a module's document and caches its tools.
 func (a *App) readToolsOf(ctx context.Context, in *modules.Installed, deploys uint64) moduleToolEntry {
 	c := &a.modTools
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/m/"+in.ID+"/api/openapi.json", nil)
+	req, err := http.NewRequestWithContext(noViewer(ctx), http.MethodGet, "/m/"+in.ID+"/api/openapi.json", nil)
 	if err != nil {
 		return moduleToolEntry{}
 	}
@@ -692,23 +702,25 @@ func (t moduleTool) listEntry() map[string]any {
 }
 
 // findModuleTool finds a module tool by name, reading only that module's document.
-func (a *App) findModuleTool(ctx context.Context, name string) (moduleTool, bool) {
+// deploys is the count of the container deployment the tool was read from.
+func (a *App) findModuleTool(ctx context.Context, name string) (t moduleTool, deploys uint64, ok bool) {
 	module, _, ok := strings.Cut(name, moduleToolSep)
 	if !ok || a.ext == nil || a.ext.Modules == nil {
-		return moduleTool{}, false
+		return moduleTool{}, 0, false
 	}
 	in, err := a.ext.Modules.Installed(ctx, module)
 	if err != nil || !in.Enabled {
-		return moduleTool{}, false
+		return moduleTool{}, 0, false
 	}
 	c, cancel := context.WithTimeout(ctx, a.moduleToolWait(ctx))
 	defer cancel()
-	for _, t := range a.toolsOf(c, in).tools {
+	entry := a.toolsOf(c, in)
+	for _, t := range entry.tools {
 		if t.Name == name {
-			return t, true
+			return t, entry.deploys, true
 		}
 	}
-	return moduleTool{}, false
+	return moduleTool{}, 0, false
 }
 
 type moduleArgs struct {
@@ -729,7 +741,7 @@ func safePathArg(v string) bool {
 // callModuleTool runs a module tool for the /mcp caller: a context token issued
 // through the core's own route with the caller's credentials, then the module's route
 // under /m/{module} with that token.
-func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq, t moduleTool, rawArgs json.RawMessage) {
+func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq, t moduleTool, deploys uint64, rawArgs json.RawMessage) {
 	var args moduleArgs
 	if len(rawArgs) > 0 && decodeNumbers(rawArgs, &args) != nil {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
@@ -809,11 +821,22 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		tokenBody["matter_id"] = args.MatterID
 	}
 	raw, _ := json.Marshal(tokenBody)
-	issue, err := http.NewRequestWithContext(context.WithValue(r.Context(), callerKey{}, &callerMemo{}), http.MethodPost,
+	memo := &callerMemo{}
+	issue, err := http.NewRequestWithContext(context.WithValue(r.Context(), callerKey{}, memo), http.MethodPost,
 		"/api/v1/modules/"+url.PathEscape(t.Module)+"/context-tokens", bytes.NewReader(raw))
 	if err != nil {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
 		return
+	}
+	// The /mcp request's sign-in is already checked and counted toward
+	// api_rate_per_minute; the route's own scope, role and wall checks still run.
+	if c, ok := verifiedCaller(r); ok {
+		memo.done, memo.c = true, c
+		if r.Header.Get("Authorization") != "" {
+			if err := a.bearerRoute(issue, c); err != nil {
+				memo.c, memo.err = identity.Caller{}, err
+			}
+		}
 	}
 	for _, h := range []string{"Authorization", "Cookie", "X-CSRF-Token"} {
 		if v := r.Header.Get(h); v != "" {
@@ -839,7 +862,18 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
-	callCtx, proxyErr := modules.WithProxyError(r.Context())
+	// The operation was read from one container deployment; it is sent only to that
+	// one. An update that started since is refused here, and one that starts now
+	// waits until the module has this request.
+	release, held := a.ext.Modules.HoldDeploy(t.Module, deploys)
+	if !held {
+		rpcReply(w, req.ID, toolResult(http.StatusConflict, "application/json",
+			[]byte(`{"code":"module_updated","status":409,"message":"The module was updated after its tools were read, so this call wasn't sent. List the tools again and call again."}`)), nil)
+		return
+	}
+	defer release()
+	callCtx, proxyErr := modules.WithProxyError(noViewer(r.Context()))
+	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { release() }})
 	if wait, limited := a.moduleCallWait(callCtx); limited {
 		var cancel context.CancelFunc
 		callCtx, cancel = context.WithTimeout(callCtx, wait)

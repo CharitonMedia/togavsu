@@ -94,8 +94,11 @@ type Service struct {
 	cache   map[string]*Installed
 	// deploys counts each module's container deployments in this process; see Deploys.
 	deploys map[string]uint64
-	aiOnce  sync.Once
-	aiErr   error
+	// gates hold a redeploy until bot calls already bound to a deployment are sent.
+	gateMu sync.Mutex
+	gates  map[string]*deployGate
+	aiOnce sync.Once
+	aiErr  error
 	// AIBaseURLs overrides provider endpoints, as doctender.Router.BaseURLs does.
 	AIBaseURLs map[string]string
 
@@ -1079,11 +1082,13 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 		}
 	}
 	if s.d.Runtime != nil {
+		s.beginDeploy(ctx, r.ID)
 		dep, err := s.deployment(ctx, r, m)
 		if err == nil {
 			err = s.d.Runtime.Deploy(ctx, dep)
 		}
 		s.deployed(r.ID)
+		s.endDeploy(r.ID)
 		if err != nil {
 			errs = append(errs, "container: "+err.Error())
 		}
@@ -1116,6 +1121,8 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 // bringDown removes the module from the screens and stops its container.
 func (s *Service) bringDown(ctx context.Context, module string, remove bool) []string {
 	s.forget(module)
+	s.beginDeploy(ctx, module)
+	defer s.endDeploy(module) // runs after deployed, so a held call sees the new count
 	defer s.deployed(module)
 	var errs []string
 	if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM core.module_public_pages WHERE module_id = $1`, module); err != nil {

@@ -188,7 +188,7 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 		}
 		rpcReply(w, req.ID, map[string]any{"tools": tools}, nil)
 	case "tools/call":
-		a.callTool(w, r, req)
+		a.callTool(w, r, req, caller)
 	default:
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32601, Message: "method not found"})
 	}
@@ -218,7 +218,16 @@ func (a *App) mcpCaller(r *http.Request) (domain.Principal, error) {
 			}
 			return domain.Principal{Source: domain.SourceModule, ModuleID: moduleID, PublicWorkflowID: workflow}, nil
 		}
-		c, err := a.Identity.Authenticate(r.Context(), identity.Presented{Bearer: bearer})
+		// The sign-in gates in front of /mcp may already have checked this token and
+		// counted it toward api_rate_per_minute; it is checked again only if not.
+		c, ok := verifiedCaller(r)
+		if _, cookie := r.Cookie(sessionCookie); cookie == nil {
+			ok = false // the gates' sign-in is the session's; this branch reads the token alone
+		}
+		var err error
+		if !ok {
+			c, err = a.Identity.Authenticate(r.Context(), identity.Presented{Bearer: bearer})
+		}
 		p := c.Principal
 		if p.Scopes == nil {
 			p.Scopes = c.Scopes // the token's grants, so tools/list knows what it may run
@@ -276,7 +285,7 @@ func (a *App) listTools() []map[string]any {
 	return out
 }
 
-func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
+func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, caller domain.Principal) {
 	var params struct {
 		Name      string `json:"name"`
 		Arguments struct {
@@ -300,13 +309,15 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 			break
 		}
 	}
-	if !found {
-		if mt, ok := a.findModuleTool(r.Context(), params.Name); ok {
+	// A caller who can't run module tools gets the same answer for any module tool
+	// name, and its call reads no module's document.
+	if !found && seesModuleTools(caller) {
+		if mt, deploys, ok := a.findModuleTool(r.Context(), params.Name); ok {
 			var raw struct {
 				Arguments json.RawMessage `json:"arguments"`
 			}
 			_ = json.Unmarshal(req.Params, &raw)
-			a.callModuleTool(w, r, req, mt, raw.Arguments)
+			a.callModuleTool(w, r, req, mt, deploys, raw.Arguments)
 			return
 		}
 	}

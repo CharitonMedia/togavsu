@@ -68,11 +68,26 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var calls []seen
-	var stall, stallBody, stallCall, stallCallBody, dropCall, hugeCall atomic.Bool
+	var stall, stallBody, stallCall, stallCallBody, dropCall, hugeCall, skipVerify atomic.Bool
+	// signIn holds any viewer sign-in a request to the module carried besides the
+	// context token the core issued for a call.
+	var signIn atomic.Value
+	signIn.Store("")
+	noteSignIn := func(r *http.Request, discovery bool) {
+		for _, h := range []string{modules.FrameSessionCSRFHeader, "Cookie", "Authorization", "X-Csrf-Token"} {
+			if v := r.Header.Get(h); v != "" {
+				signIn.Store(r.URL.Path + " carried " + h)
+			}
+		}
+		if discovery && r.Header.Get(modules.ContextHeader) != "" {
+			signIn.Store(r.URL.Path + " carried a viewer context token")
+		}
+	}
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/openapi.json" {
+			noteSignIn(r, true)
 			if stall.Load() || stallBody.Load() {
 				if stallBody.Load() {
 					// Headers and part of the body, then nothing: the proxy aborts
@@ -125,6 +140,15 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 			case <-r.Context().Done():
 			case <-release:
 			}
+			return
+		}
+		noteSignIn(r, false)
+		if skipVerify.Load() {
+			// The rate test below counts the bot's requests alone; the module's
+			// checks with its token would count against that token's own limit.
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"viewer":"unchecked"}`)
 			return
 		}
 		// The module checks the context token with the core, as a real module does.
@@ -420,10 +444,13 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	}
 	narrow := newClient(t, x.srv.URL)
 	narrow.bearer = str(t, x.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "matters only", "scopes": []string{"matters:read"}}).json, "secret")
+	// A caller who can't run module tools can't tell an installed module's tool
+	// from a made-up name.
 	before = count()
-	isErr, out = moduleToolOut(t, mcpCall(narrow, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox"}}))
-	if msg, _ := out["message"].(string); !isErr || !strings.Contains(msg, "modules:read") {
-		t.Fatalf("bearer without modules:read: %v %v", isErr, out)
+	known := mcpCall(narrow, "matter-clock__listNotes", map[string]any{"query": map[string]any{"folder": "inbox"}})
+	unknown := mcpCall(narrow, "matter-clock__noSuchTool", map[string]any{"query": map[string]any{"folder": "inbox"}})
+	if !strings.Contains(known.body, `"unknown tool"`) || known.body != unknown.body {
+		t.Fatalf("bearer without modules:read: %s / %s", known.body, unknown.body)
 	}
 	if count() != before {
 		t.Fatal("a token without modules:read reached the module")
@@ -444,6 +471,39 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	if strings.Contains(listOf(moduleBot), "matter-clock__") {
 		t.Fatal("a module's own token sees module tools")
 	}
+	if r := mcpCall(moduleBot, "matter-clock__listNotes", inbox); !strings.Contains(r.body, `"unknown tool"`) {
+		t.Fatalf("a module's own token called a module tool: %s", r.body)
+	}
+
+	// Neither the read of a module's document nor a call carries the signed-in
+	// viewer's session, its frame CSRF token or a bearer token to the module.
+	x.app.modTools.mu.Lock()
+	x.app.modTools.byModule = nil
+	x.app.modTools.mu.Unlock()
+	x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+	if isErr, out := moduleToolOut(t, mcpCall(x.staff, "matter-clock__listNotes", inbox)); isErr {
+		t.Fatalf("staff call: %v", out)
+	}
+	if isErr, out := moduleToolOut(t, mcpCall(reader, "matter-clock__listNotes", inbox)); isErr {
+		t.Fatalf("token call: %v", out)
+	}
+	if got := signIn.Load().(string); got != "" {
+		t.Fatalf("a module request %s", got)
+	}
+
+	// A module call counts once against api_rate_per_minute, like any other request.
+	skipVerify.Store(true)
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/security.api_rate_per_minute", map[string]any{"value": 2})
+	thrifty := newClient(t, x.srv.URL)
+	thrifty.bearer = str(t, x.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "rate bot", "scopes": []string{"modules:read"}}).json, "secret")
+	if isErr, out := moduleToolOut(t, mcpCall(thrifty, "matter-clock__listNotes", inbox)); isErr {
+		t.Fatalf("first module call under a limit of two a minute: %v", out)
+	}
+	if isErr, out := moduleToolOut(t, mcpCall(thrifty, "matter-clock__listNotes", inbox)); isErr {
+		t.Fatalf("second module call under a limit of two a minute: %v", out)
+	}
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/security.api_rate_per_minute", map[string]any{"value": 600})
+	skipVerify.Store(false)
 
 	// A module that stalls on its openapi.json is left out after modules.tool_list_seconds;
 	// the rest of the list still comes back, and the module is read again next time.
