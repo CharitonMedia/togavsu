@@ -121,23 +121,33 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, line)
 	}
 	y -= L.Line + 2
-	var contact []string
+	// The address takes the contact lines the other details leave, so a long address never
+	// pushes out the phone, email or website; each of those keeps one line.
+	var address, others []string
 	for _, key := range []string{"firm.address", "firm.phone", "firm.email", "firm.website"} {
 		v := s.setting(ctx, key)
 		if key == "firm.phone" {
 			v = usPhone(v)
 		}
+		var lines []string
 		for _, line := range strings.Split(v, "\n") {
 			if line = strings.TrimSpace(line); line != "" {
-				contact = append(contact, line)
+				lines = append(lines, line)
 			}
 		}
+		if len(lines) == 0 {
+			continue
+		}
+		if key == "firm.address" {
+			for _, line := range lines {
+				address = append(address, fitLines(line, fontRegular, L.SmallSize+0.5, firmWidth)...)
+			}
+			continue
+		}
+		others = append(others, elide(strings.Join(lines, " "), fontRegular, L.SmallSize+0.5, firmWidth))
 	}
-	var contactParts []string
-	for _, line := range contact {
-		contactParts = append(contactParts, fitLines(line, fontRegular, L.SmallSize+0.5, firmWidth)...)
-	}
-	for _, part := range capLines(contactParts, L.ContactLines, fontRegular, L.SmallSize+0.5, firmWidth) {
+	contact := append(capLines(address, L.ContactLines-len(others), fontRegular, L.SmallSize+0.5, firmWidth), others...)
+	for _, part := range contact {
 		page.text(L.Margin, y, fontRegular, L.SmallSize+0.5, mutedColor, part)
 		y -= L.SmallLine
 	}
@@ -392,14 +402,13 @@ const (
 	fontBold
 )
 
-// pdfFonts holds the advance widths, in 1/1000 em, of Helvetica and Helvetica-Bold for ASCII
-// space to tilde, from the standard Adobe font metrics, plus the width used for the middle dot
-// and for other Latin-1 characters (the digit width). Font metrics, not firm settings.
+// pdfFonts holds the advance widths, in 1/1000 em, of Helvetica and Helvetica-Bold for every
+// Latin-1 character from space to ÿ, as WinAnsiEncoding draws them, from the standard Adobe
+// font metrics. The C1 control codes print nothing and measure 0. Font metrics, not firm
+// settings.
 type pdfFonts struct {
-	Regular   []int `json:"regular"`
-	Bold      []int `json:"bold"`
-	Other     int   `json:"other"`
-	MiddleDot int   `json:"middle_dot"`
+	Regular []int `json:"regular"`
+	Bold    []int `json:"bold"`
 }
 
 //go:embed pdf_fonts.json
@@ -409,7 +418,7 @@ var loadFonts = sync.OnceValue(func() pdfFonts {
 	var f pdfFonts
 	dec := json.NewDecoder(bytes.NewReader(pdfFontsJSON))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&f); err != nil || len(f.Regular) != len(f.Bold) || len(f.Regular) <= int('~'-' ') {
+	if err := dec.Decode(&f); err != nil || len(f.Regular) != len(f.Bold) || len(f.Regular) <= int('ÿ'-' ') {
 		panic(fmt.Sprintf("billing: pdf font metrics: %v", err))
 	}
 	return f
@@ -442,6 +451,12 @@ func elide(s string, f pdfFont, size, width float64) string {
 	if textWidth(s, f, size) <= width {
 		return s
 	}
+	return cutMark(s, f, size, width)
+}
+
+// cutMark is as much of s as fits width with "..." after it, whole characters only. It always
+// ends in "...", so a reader can see that text was left out.
+func cutMark(s string, f pdfFont, size, width float64) string {
 	const dots = "..."
 	room := width - textWidth(dots, f, size)
 	var cut int
@@ -460,17 +475,20 @@ func elide(s string, f pdfFont, size, width float64) string {
 
 // capLines keeps the first most of lines. When lines run longer, the last one kept ends in
 // "..." so the reader can see the text goes on. A header drawn from it keeps a fixed
-// height, however long the firm's settings are.
+// height, however long the firm's settings are. lines itself is left as it was.
 func capLines(lines []string, most int, f pdfFont, size, width float64) []string {
-	if len(lines) <= most {
-		return lines
+	var kept []string
+	for _, line := range lines {
+		if len(kept) >= most {
+			break
+		}
+		kept = append(kept, line)
 	}
-	kept := lines[:most]
-	if len(kept) == 0 {
+	if len(kept) == len(lines) || len(kept) == 0 {
 		return kept
 	}
 	last := len(kept) - 1
-	kept[last] = elide(kept[last]+" "+lines[most], f, size, width)
+	kept[last] = cutMark(kept[last], f, size, width)
 	return kept
 }
 
@@ -515,14 +533,8 @@ func textWidth(s string, f pdfFont, size float64) float64 {
 			continue
 		}
 		for _, r := range run.Text {
-			switch {
-			case r >= ' ' && r <= '~':
+			if r >= ' ' && r <= 'ÿ' && !unicode.IsControl(r) {
 				units += widths[r-' ']
-			case r == '·':
-				units += fonts.MiddleDot
-			case unicode.IsControl(r):
-			default:
-				units += fonts.Other
 			}
 		}
 	}

@@ -2,6 +2,7 @@ package billing
 
 import (
 	"bytes"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -281,7 +282,10 @@ func TestInvoicePDFOversizedFirmName(t *testing.T) {
 	inv := f.sent(m.ID)
 	firm := strings.TrimSpace(strings.Repeat("Hargrove Whitfield Abernathy and Pemberton ", 120))
 	address := strings.TrimSpace(strings.Repeat("1200 Long Street Suite 4\n", 60))
-	restore := overrideSettings(f.svc, settingOverride{"firm.name": firm, "firm.address": address})
+	restore := overrideSettings(f.svc, settingOverride{
+		"firm.name": firm, "firm.address": address,
+		"firm.email": "billing@example.test", "firm.website": "https://example.test",
+	})
 	defer restore()
 	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
 	if err != nil {
@@ -290,14 +294,19 @@ func TestInvoicePDFOversizedFirmName(t *testing.T) {
 	checkXref(t, pdf)
 	checkOversizedFirm(t, pdf, firm, " · Invoice "+inv.Number+" (continued)")
 	L, _ := loadLayout()
-	var contact int
+	// The address gives up lines so the email and website still print, and its last line
+	// shows the cut.
+	var printed []string
 	for _, p := range pdfPlacedText(t, pdf) {
 		if strings.HasPrefix(p.text, "1200 Long Street") {
-			contact++
+			printed = append(printed, p.text)
 		}
 	}
-	if contact == 0 || contact > L.ContactLines {
-		t.Fatalf("address took %d lines; the layout allows %d", contact, L.ContactLines)
+	if want := L.ContactLines - 2; len(printed) != want || !strings.HasSuffix(printed[len(printed)-1], "...") {
+		t.Fatalf("address took %d lines %q; want %d, the last ending in ...", len(printed), printed, want)
+	}
+	if got := pdfStrings(pdf); !inOrder(got, "billing@example.test", "https://example.test") {
+		t.Fatal("email or website pushed out by the address")
 	}
 	if got := pdfStrings(pdf); !inOrder(got, "Total") {
 		t.Fatal("totals missing")
@@ -332,5 +341,43 @@ func TestReportPDFOversizedFirmName(t *testing.T) {
 	checkOversizedFirm(t, pdf, firm, " · Long firm (continued)")
 	if got := pdfStrings(pdf); !inOrder(got, "Charges", "Total") {
 		t.Fatal("report body missing")
+	}
+}
+
+// Latin-1 text measures with the Helvetica widths WinAnsiEncoding draws, so a header full
+// of accented capitals wraps before it reaches the invoice block.
+func TestTextWidthUsesWinAnsiWidths(t *testing.T) {
+	for _, c := range []struct {
+		s     string
+		f     pdfFont
+		units float64
+	}{
+		{strings.Repeat("Á", 40), fontBold, 40 * 722},
+		{"Á", fontRegular, 667},
+		{"é", fontRegular, 556},
+		{"©", fontRegular, 737},
+		{"×", fontBold, 584},
+		{"·", fontRegular, 278},
+		{"¦", fontBold, 280},
+	} {
+		if got, want := textWidth(c.s, c.f, 15), c.units*15/1000; math.Abs(got-want) > 1e-9 {
+			t.Errorf("%q measures %.2fpt, Helvetica draws it %.2fpt", c.s, got, want)
+		}
+	}
+}
+
+// capLines marks every cut with "...", even when the last line kept and the next would fit
+// side by side, and leaves the lines it was given unchanged.
+func TestCapLinesMarksEveryCut(t *testing.T) {
+	lines := []string{"12 Main St.", "Suite 4", "Kirksville", "MO 63501"}
+	got := capLines(lines, 2, fontRegular, 9, 300)
+	if len(got) != 2 || got[0] != "12 Main St." || got[1] != "Suite 4..." {
+		t.Fatalf("capLines gave %q", got)
+	}
+	if lines[1] != "Suite 4" {
+		t.Fatalf("capLines changed its input: %q", lines)
+	}
+	if got := capLines(lines, 4, fontRegular, 9, 300); len(got) != 4 || got[3] != "MO 63501" {
+		t.Fatalf("lines that fit changed: %q", got)
 	}
 }
