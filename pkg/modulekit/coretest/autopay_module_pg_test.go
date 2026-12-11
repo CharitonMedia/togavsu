@@ -889,3 +889,43 @@ func TestAutopayModuleDepositOncePerTransaction(t *testing.T) {
 		t.Fatalf("deposits for the second shared transaction: %d", n)
 	}
 }
+
+// TestAutopayModuleAbandonCommitsWithItsHold: a schedule_invoice call that got no answer is
+// abandoned when its autopay is replaced, and the schedule_unknown charge that holds its
+// invoice is saved in the same transaction. When saving the hold fails, the call stays
+// waiting, so the next sync abandons it and saves the hold, and the invoice is never
+// scheduled again while the module may hold the first charge.
+func TestAutopayModuleAbandonCommitsWithItsHold(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	first := moduleAutopay(t, c, pp, "synthetic-module-charge-6")
+	pp.SetUnavailable("schedule_invoice", true)
+	invoice, _ := sendModuleInvoice(t, c, 10)
+	calls := scheduleCalls(pp, "schedule_invoice")
+	if len(calls) == 0 || len(pp.ScheduledInvoices()) != 0 {
+		t.Fatalf("waiting schedule call: %+v", calls)
+	}
+	old := calls[0].RequestID
+	pp.SetUnavailable("schedule_invoice", false)
+
+	allow := c.RefuseInserts("invoice_autopay_charges", "NEW.attention = 'schedule_unknown'")
+	second := moduleAutopay(t, c, pp, "synthetic-module-charge-7")
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE request_id = $1 AND status = 'waiting'`, old) != 1 {
+		t.Fatal("the call was abandoned without the hold on its invoice")
+	}
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id = $1`, invoice) != 0 || len(pp.ScheduledInvoices()) != 0 {
+		t.Fatalf("the invoice was scheduled while the first call's outcome was unknown: %+v", pp.ScheduledInvoices())
+	}
+
+	allow()
+	c.PollAutopay()
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE request_id = $1 AND status = 'abandoned'`, old) != 1 {
+		t.Fatal("the next sync didn't abandon the call")
+	}
+	if unknown := chargeOf(t, c, first, "unknown:"+old); unknown["attention_code"] != "schedule_unknown" || unknown["invoice_id"] != invoice {
+		t.Fatalf("the hold after the next sync: %v", unknown)
+	}
+	c.PollAutopay()
+	if len(pp.ScheduledInvoices()) != 0 || autopayCharge(t, c, second, invoice) != nil {
+		t.Fatalf("the invoice was scheduled again while the first call's outcome was unknown: %+v", pp.ScheduledInvoices())
+	}
+}

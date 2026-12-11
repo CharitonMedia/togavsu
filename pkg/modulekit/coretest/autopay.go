@@ -188,3 +188,27 @@ func (l *LawPay) schedule(w http.ResponseWriter, r *http.Request, chargeID strin
 	}
 	_ = json.NewEncoder(w).Encode(s.wire())
 }
+
+// RefuseInserts makes the core's database refuse every insert into the core table whose
+// new row matches when (an SQL condition on NEW), as a failed write at that step would.
+// The func it returns lets those inserts through again, as the test's cleanup does.
+func (c *Core) RefuseInserts(table, when string) func() {
+	c.T.Helper()
+	ctx := context.Background()
+	trigger := "synthetic_refuse_" + table
+	for _, q := range []string{
+		`CREATE OR REPLACE FUNCTION core.synthetic_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic refused insert'; END $$`,
+		`CREATE TRIGGER ` + trigger + ` BEFORE INSERT ON core.` + table + ` FOR EACH ROW WHEN (` + when + `) EXECUTE FUNCTION core.synthetic_refuse()`,
+	} {
+		if _, err := c.app.Pool.ExecContext(ctx, q); err != nil {
+			c.T.Fatal(err)
+		}
+	}
+	allow := func() {
+		if _, err := c.app.Pool.ExecContext(ctx, `DROP TRIGGER IF EXISTS `+trigger+` ON core.`+table); err != nil {
+			c.T.Error(err)
+		}
+	}
+	c.T.Cleanup(allow)
+	return allow
+}

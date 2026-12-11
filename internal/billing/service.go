@@ -494,6 +494,9 @@ func (s *Service) commit(ctx context.Context, p domain.Principal, fn func(t *txn
 			if err := fn(t); err != nil {
 				return err
 			}
+			if err := s.queueAutopaySync(t); err != nil {
+				return err
+			}
 			for _, e := range t.events {
 				if err := s.d.Store.Put(ctx, kindEvent, string(e.ID), e); err != nil {
 					return err

@@ -1205,3 +1205,122 @@ func TestAutopayBankAccountOnThePortalPayPage(t *testing.T) {
 		t.Fatalf("invoice charge from the bank account: %s %s", scheduled, status)
 	}
 }
+
+// refuseInserts makes the database refuse every insert into the core table whose new row
+// matches when (an SQL condition on NEW), as a failed write at that step would. The func it
+// returns lets those inserts through again, as the test's cleanup does.
+func (r *autopayRig) refuseInserts(t *testing.T, table, when string) func() {
+	t.Helper()
+	trigger := "synthetic_refuse_" + table
+	for _, q := range []string{
+		`CREATE OR REPLACE FUNCTION core.synthetic_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic refused insert'; END $$`,
+		`CREATE TRIGGER ` + trigger + ` BEFORE INSERT ON core.` + table + ` FOR EACH ROW WHEN (` + when + `) EXECUTE FUNCTION core.synthetic_refuse()`,
+	} {
+		if _, err := r.f.app.Pool.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allow := func() {
+		if _, err := r.f.app.Pool.Exec(`DROP TRIGGER IF EXISTS ` + trigger + ` ON core.` + table); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(allow)
+	return allow
+}
+
+// TestAutopayFinishesItsWorkAfterACrash: core stops right after a billing write commits,
+// before it asks LawPay anything. The write saved the autopay work with the invoice change,
+// so the next timed read cancels the charge of an invoice paid by hand and schedules the
+// invoice that was sent.
+func TestAutopayFinishesItsWorkAfterACrash(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, _ := r.invoice(t, r.matter, 25, 300_00)
+	_, sid, _, _ := r.charge(t, inv)
+
+	billing.StopAutopaySyncForTest(true)
+	t.Cleanup(func() { billing.StopAutopaySyncForTest(false) })
+	r.f.admin.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{"contact_id": r.contact, "matter_id": r.matter, "amount_cents": 75000,
+		"destination": "operating", "method": "check", "invoice_id": inv})
+	next, due := r.invoice(t, r.matter, 10, 300_00)
+	if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringActive || r.g.RecurringCalls["ScheduleFromCharge"] != 1 {
+		t.Fatalf("LawPay was asked before the crash: %s %v", rec.Status, r.g.RecurringCalls)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync WHERE invoice_id IN ($1, $2) AND sent`, inv, next) != 2 {
+		t.Fatal("the writes didn't save their autopay work")
+	}
+
+	billing.StopAutopaySyncForTest(false)
+	r.poll(t)
+	if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("the paid invoice's charge after the read: %s", rec.Status)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled'`, inv) != 0 {
+		t.Fatal("the paid invoice is still scheduled")
+	}
+	_, nsid, status, amount := r.charge(t, next)
+	if rec, _ := r.g.GetScheduled(context.Background(), nsid); status != "scheduled" || amount != 30000 || rec.Schedule.Start != due || rec.Status != adapters.RecurringActive {
+		t.Fatalf("the sent invoice after the read: %s %d %+v", status, amount, rec)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync`) != 0 {
+		t.Fatal("finished work was left to do again")
+	}
+	r.poll(t)
+	if r.g.RecurringCalls["ScheduleFromCharge"] != 2 {
+		t.Fatalf("a second read scheduled again: %v", r.g.RecurringCalls)
+	}
+}
+
+// TestAutopayReplacesAChargeAfterAFailedSchedule: a write-off moves the invoice's charge.
+// LawPay cancels the old charge, then saving the new schedule call fails. The invoice's
+// work stays saved, so the next timed read schedules the new balance.
+func TestAutopayReplacesAChargeAfterAFailedSchedule(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	_, first, _, _ := r.charge(t, inv)
+
+	allow := r.refuseInserts(t, "invoice_autopay_module_calls", "NEW.operation = 'schedule_invoice'")
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/write-off", map[string]any{"amount_cents": 25000, "reason": "Synthetic courtesy credit"})
+	if rec, _ := r.g.GetScheduled(context.Background(), first); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("old charge %s", rec.Status)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled'`, inv) != 0 {
+		t.Fatal("a new charge was recorded while its call couldn't be saved")
+	}
+
+	allow()
+	r.poll(t)
+	_, second, status, amount := r.charge(t, inv)
+	rec, _ := r.g.GetScheduled(context.Background(), second)
+	if second == first || status != "scheduled" || amount != 50000 || rec.AmountCents != 50000 || rec.Schedule.Start != due {
+		t.Fatalf("after the read: %s %s %d %+v", second, status, amount, rec)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync`) != 0 {
+		t.Fatal("finished work was left to do again")
+	}
+}
+
+// TestAutopayScheduleUnknownCommitsWithItsHold: a LawPay schedule call still unclear on its
+// date is answered outcome_unknown in the same transaction that saves the schedule_unknown
+// hold. When saving the hold fails, the call stays waiting, and the next read answers it
+// and holds the invoice.
+func TestAutopayScheduleUnknownCommitsWithItsHold(t *testing.T) {
+	r := newAutopayRig(t)
+	r.g.Script("lost", "network")
+	inv, _ := r.invoice(t, r.matter, 25, 300_00)
+	if _, err := r.f.app.Pool.Exec(`UPDATE core.invoice_autopay_module_calls SET scheduled_for = '2020-01-01' WHERE invoice_id=$1 AND status='waiting'`, inv); err != nil {
+		t.Fatal(err)
+	}
+	allow := r.refuseInserts(t, "invoice_autopay_charges", "NEW.attention = 'schedule_unknown'")
+	_ = r.f.app.Billing.PollAutopay(context.Background())
+	if r.lawPayCalls(inv, "waiting") != 1 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id=$1 AND outcome='outcome_unknown'`, inv) != 0 {
+		t.Fatal("the call was answered without the hold on its invoice")
+	}
+
+	allow()
+	r.poll(t)
+	if r.lawPayCalls(inv, "waiting") != 0 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_module_calls WHERE invoice_id=$1 AND outcome='outcome_unknown'`, inv) != 1 ||
+		r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND attention='schedule_unknown' AND status='cancelled'`, inv) != 1 {
+		t.Fatal("the next read didn't answer the call and hold the invoice")
+	}
+}

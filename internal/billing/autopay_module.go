@@ -39,7 +39,7 @@ const (
 	// hold as scheduled for the autopay; it was set aside (setAsideCharge).
 	attentionSetAside = "set_aside"
 	// attentionScheduleUnknown: a schedule call's outcome is unknown, so the processor may
-	// hold a charge Togavsu never recorded (holdUnknownSchedule). The invoice gets no new
+	// hold a charge Togavsu never recorded (holdUnknownIn). The invoice gets no new
 	// schedule until staff mark it checked.
 	attentionScheduleUnknown = "schedule_unknown"
 )
@@ -64,52 +64,85 @@ func cancelCallState(c AutopayCharge) string { return c.Status + "/" + c.Schedul
 // schedule_invoice whose autopay is no longer active with the same source, and a
 // cancel_scheduled whose charge is no longer scheduled with the same id. It reports
 // whether a schedule_invoice was abandoned. The module may still have scheduled that charge,
-// so each abandoned schedule_invoice leaves a schedule_unknown charge (holdUnknownSchedule)
-// and the invoice gets no new schedule, with this module or any other processor, until
-// staff check it with the module. A LawPay schedule call is never
-// abandoned: LawPay pushes nothing about a charge Togavsu didn't record, so asking again
+// so each abandoned schedule_invoice leaves a schedule_unknown charge (holdUnknownIn),
+// saved in the same transaction, and the invoice gets no new schedule, with this module
+// or any other processor, until staff check it with the module. A LawPay schedule call is
+// never abandoned: LawPay pushes nothing about a charge Togavsu didn't record, so asking again
 // with the same idempotency key is the only way to learn whether it holds one
 // (finishLawPaySchedule).
 func (s *Service) retireAutopayCalls(ctx context.Context, invoice domain.ID) (bool, error) {
 	ctx = audit.Detach(ctx)
-	rows, err := s.apConn(ctx).QueryContext(ctx, `UPDATE invoice_autopay_module_calls c SET status = 'abandoned', updated_at = $2
+	// Most syncs find nothing to retire, so they take no billing write.
+	var stale bool
+	if err := s.apConn(ctx).QueryRowContext(ctx, `SELECT EXISTS (`+staleScheduleCalls+`) OR EXISTS (`+staleCancelCalls+`)`, invoice, BuiltinLawPay).Scan(&stale); err != nil || !stale {
+		return false, err
+	}
+	// Each abandoned schedule_invoice and its schedule_unknown hold commit together, so a
+	// crash between them never leaves the call abandoned with nothing holding the invoice.
+	var held []heldSchedule
+	abandoned := false
+	err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		held, abandoned = nil, false
+		rows, err := s.apConn(t.ctx).QueryContext(t.ctx, `UPDATE invoice_autopay_module_calls c SET status = 'abandoned', updated_at = $2
 FROM invoice_autopay a WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'schedule_invoice' AND a.id = c.autopay_id
  AND c.module_id <> $3 AND a.status || '/' || a.source_charge_id <> c.call_state
  RETURNING c.request_id, c.module_id, c.operation, c.autopay_id, c.invoice_id, c.charge_id, c.amount_cents, COALESCE(to_char(c.scheduled_for, 'YYYY-MM-DD'), ''), c.call_state`,
-		invoice, s.now(), BuiltinLawPay)
+			invoice, s.now(), BuiltinLawPay)
+		if err != nil {
+			return err
+		}
+		var gone []autopayCall
+		for rows.Next() {
+			var c autopayCall
+			var amount int64
+			if err := rows.Scan(&c.RequestID, &c.Module, &c.Operation, &c.AutopayID, &c.InvoiceID, &c.ChargeID, &amount, &c.ScheduledFor, &c.State); err != nil {
+				rows.Close()
+				return err
+			}
+			c.AmountCents = domain.Cents(amount)
+			gone = append(gone, c)
+		}
+		if err := firstErr(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		abandoned = len(gone) > 0
+		for _, c := range gone {
+			h, err := s.holdUnknownIn(t, c)
+			if err != nil {
+				return err
+			}
+			if h != nil {
+				held = append(held, *h)
+			}
+		}
+		_, err = s.apConn(t.ctx).ExecContext(t.ctx, `UPDATE invoice_autopay_module_calls c SET status = 'abandoned', updated_at = $2
+FROM invoice_autopay_charges ch WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'cancel_scheduled' AND ch.id = c.charge_id
+ AND ch.status || '/' || ch.scheduled_id <> c.call_state`, invoice, s.now())
+		return err
+	})
 	if err != nil {
 		return false, err
 	}
-	var gone []autopayCall
-	for rows.Next() {
-		var c autopayCall
-		var amount int64
-		if err := rows.Scan(&c.RequestID, &c.Module, &c.Operation, &c.AutopayID, &c.InvoiceID, &c.ChargeID, &amount, &c.ScheduledFor, &c.State); err != nil {
-			rows.Close()
-			return false, err
-		}
-		c.AmountCents = domain.Cents(amount)
-		gone = append(gone, c)
+	for _, h := range held {
+		s.unknownScheduleEmail(ctx, h)
 	}
-	if err := firstErr(rows.Err(), rows.Close()); err != nil {
-		return false, err
-	}
-	n := int64(len(gone))
-	for _, c := range gone {
-		if err := s.holdUnknownSchedule(ctx, c); err != nil {
-			return false, err
-		}
-	}
-	if _, err := s.apConn(ctx).ExecContext(ctx, `UPDATE invoice_autopay_module_calls c SET status = 'abandoned', updated_at = $2
-FROM invoice_autopay_charges ch WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'cancel_scheduled' AND ch.id = c.charge_id
- AND ch.status || '/' || ch.scheduled_id <> c.call_state`, invoice, s.now()); err != nil {
-		return false, err
-	}
-	if n > int64(planZero) {
+	if abandoned {
 		logPlan("autopay: invoice %s: a schedule_invoice call that got no answer was for an autopay that is no longer active; it won't be sent again, and the invoice waits for staff to check it", invoice)
 	}
-	return n > int64(planZero), nil
+	return abandoned, nil
 }
+
+// The invoice's ($1) waiting calls that retireAutopayCalls abandons: a module's
+// schedule_invoice whose autopay is no longer active with the same source (a LawPay one,
+// $2, is never abandoned), and a cancel_scheduled whose charge is no longer scheduled with
+// the same id.
+const (
+	staleScheduleCalls = `SELECT 1 FROM invoice_autopay_module_calls c JOIN invoice_autopay a ON a.id = c.autopay_id
+ WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'schedule_invoice' AND c.module_id <> $2
+ AND a.status || '/' || a.source_charge_id <> c.call_state`
+	staleCancelCalls = `SELECT 1 FROM invoice_autopay_module_calls c JOIN invoice_autopay_charges ch ON ch.id = c.charge_id
+ WHERE c.invoice_id = $1 AND c.status = 'waiting' AND c.operation = 'cancel_scheduled' AND ch.status || '/' || ch.scheduled_id <> c.call_state`
+)
 
 // autopaySourceMu keeps a processor payment's create and status calls from turning on its
 // autopay twice.
@@ -954,55 +987,63 @@ func (s *Service) strayCheck(ctx context.Context, module string, in ModuleOccurr
 	return nil
 }
 
-// holdUnknownSchedule records that a schedule call's outcome is unknown: a cancelled charge
+// heldSchedule is a schedule_unknown charge saved by holdUnknownIn, with its invoice, for
+// the email sent once it commits.
+type heldSchedule struct {
+	charge AutopayCharge
+	inv    Invoice
+}
+
+// holdUnknownIn records, in t, that a schedule call's outcome is unknown: a cancelled charge
 // row with attention schedule_unknown and the scheduled id "unknown:" and the call's
-// request_id, saved once. syncInvoice gives the invoice no new schedule while it stands, so
-// a charge the processor may hold is never doubled by another one. The responsible
-// attorney, within the wall, is asked to check the processor.
-func (s *Service) holdUnknownSchedule(ctx context.Context, call autopayCall) error {
-	ctx = audit.Detach(ctx)
-	inv, err := s.invoice(ctx, call.InvoiceID)
+// request_id, saved once. It goes in the same transaction that answers or abandons the
+// call, so the call never ends without its hold. syncInvoice gives the invoice no new
+// schedule while it stands, so a charge the processor may hold is never doubled by
+// another one. It returns the hold it saved, or nil if one was already there.
+func (s *Service) holdUnknownIn(t *txn, call autopayCall) (*heldSchedule, error) {
+	inv, err := s.invoice(t.ctx, call.InvoiceID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	id, err := s.d.NewID()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	now := s.now()
 	c := AutopayCharge{ID: id, AutopayID: call.AutopayID, InvoiceID: inv.ID, MatterID: inv.MatterID, ScheduledID: "unknown:" + call.RequestID,
 		Processor: processorOf(call.Module), AmountCents: call.AmountCents, ScheduledFor: call.ScheduledFor, Status: AutopayChargeCancelled,
 		AttentionCode: attentionScheduleUnknown, CreatedAt: now, UpdatedAt: now}
 	if c.ScheduledFor == "" {
-		c.ScheduledFor = s.today(ctx)
+		c.ScheduledFor = s.today(t.ctx)
 	}
-	saved := false
-	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
-		have, err := s.queryCharges(t.ctx, `WHERE processor = $1 AND scheduled_id = $2`, c.Processor, c.ScheduledID)
-		if err != nil || len(have) > 0 {
-			return err
-		}
-		if err := s.insertCharge(t.ctx, c); err != nil {
-			return err
-		}
-		saved = true
-		return t.created(AutopayChargeRecord, c.ID, chargeAudit(c), "Autopay "+string(c.AutopayID)+": the schedule asked for invoice "+inv.Number+" may be held by the processor")
-	})
-	if err != nil || !saved {
-		return err
+	have, err := s.queryCharges(t.ctx, `WHERE processor = $1 AND scheduled_id = $2`, c.Processor, c.ScheduledID)
+	if err != nil || len(have) > 0 {
+		return nil, err
 	}
+	if err := s.insertCharge(t.ctx, c); err != nil {
+		return nil, err
+	}
+	if err := t.created(AutopayChargeRecord, c.ID, chargeAudit(c), "Autopay "+string(c.AutopayID)+": the schedule asked for invoice "+inv.Number+" may be held by the processor"); err != nil {
+		return nil, err
+	}
+	return &heldSchedule{charge: c, inv: inv}, nil
+}
+
+// unknownScheduleEmail asks the responsible attorney, within the wall, to check a module
+// for a schedule_unknown hold. LawPay's is emailed by finishLawPaySchedule.
+func (s *Service) unknownScheduleEmail(ctx context.Context, h heldSchedule) {
+	c, inv := h.charge, h.inv
 	if c.Processor == BuiltinLawPay {
-		return nil
+		return
 	}
 	m, err := s.d.Practice.Matter(ctx, inv.MatterID)
 	if err != nil || !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
-		return nil
+		return
 	}
 	name := s.autopayProcessorName(ctx, c.Processor)
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), "Check "+name+" for the autopay of invoice "+inv.Number, fmt.Sprintf(
 		"Togavsu asked %s to schedule the autopay charge of %s for invoice %s on %s %s, set for %s, and got no answer before the autopay changed. %s may hold that charge or may have run it. Togavsu records it if %s reports it, and gives the invoice no new autopay charge until you check. Check the charge with %s, then mark it as checked in Togavsu under Money > Payments > Invoice autopay.",
 		name, dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, name, name, name))
-	return nil
 }
 
 // unheldCharge is a charge row, cancelled, for a scheduled charge the core never held.

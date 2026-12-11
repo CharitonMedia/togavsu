@@ -69,6 +69,7 @@ invoice_autopay
 invoice_autopay_charges
 invoice_autopay_module_calls
 invoice_autopay_module_events
+invoice_autopay_sync
 invoice_lines
 invoices
 mail_outbox
