@@ -352,6 +352,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | editor-runs | `GET` | `/api/v1/editor/commands` | `listEditorCommands` | required:listEditorCommands | admin, attorney, staff | editor:run |
 | editor-runs | `POST` | `/api/v1/files/{file_id}/editor-runs` | `runEditor` | required:runEditor | admin, attorney, staff | editor:run |
 | conversions | `POST` | `/api/v1/files/{file_id}/conversions` | `convertFile` | required:convertFile | admin, attorney, staff | editor:run |
+| editor-runs | `POST` | `/api/v1/matters/{matter_id}/pleadings` | `createPleading` | required:createPleading | admin, attorney, staff | editor:run |
 | court-profiles | `GET` | `/api/v1/court-profiles` | `listCourtProfile` | required:listCourtProfile | admin, attorney, staff | files:read |
 | court-profiles | `POST` | `/api/v1/court-profiles` | `createCourtProfile` | required:createCourtProfile | admin, attorney, staff | files:write |
 | court-profiles | `GET` | `/api/v1/court-profiles/{court_profile_id}` | `getCourtProfile` | required:getCourtProfile | admin, attorney, staff | files:read |
@@ -548,4 +549,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 542.
+Operations: 543.
