@@ -4494,13 +4494,20 @@ def _shell(api: Contract) -> None:
             "never builds one. kind invoice gives the address the core's invoice email carries, "
             "https://{firm host}/portal/client-portal/invoices?invoice_id={id}; it needs the client portal module "
             "turned on. kind plan gives /portal/plans/{id} and kind payment_method gives /portal/plans/{id}/method "
-            "on the same host. For an invoice the caller must be able to read it, so walls apply. A plan or "
+            "on the same host. kind signature takes a signature request id (signature_request_id in "
+            "signature.request.v1) and gives /portal/signatures/{id}, a core page that needs the portal sign-in, "
+            "checks that the signed-in client is a signer on that request and only then opens the signing "
+            "module's sign tab, which opens DocuSeal for that signer; a client who isn't a signer, or a request "
+            "that is finished, declined, voided or expired, gets a plain page that says so. For an invoice or a "
+            "signature request the caller must be able to read it, so walls apply; a signature request is read "
+            "through lawpay-docuseal's signature_requests view and the file each row is keyed to, and one the "
+            "caller can't read is not_found. A plan or "
             "payment_method link is checked against a plan record only once the payment plan work registers its "
             "check; until then any well-formed id gets an address. A bad id or kind returns the code validation. "
             "Every address needs "
             "the client to sign in; none signs anyone in. 409 when the firm's host isn't set or, for an invoice, "
-            "the client portal module is off. invoices:read covers all three kinds because the address carries "
-            "no record data."
+            "the client portal module is off, or, for a signature request, lawpay-docuseal is off. invoices:read "
+            "covers every kind because the address carries no record data."
         ),
         tag="Modules",
         features=["client-portal", "modules"],
@@ -4511,7 +4518,7 @@ def _shell(api: Contract) -> None:
             "additionalProperties": False,
             "required": ["kind", "id", "url"],
             "properties": {
-                "kind": {"type": "string", "enum": ["invoice", "plan", "payment_method"]},
+                "kind": {"type": "string", "enum": ["invoice", "plan", "payment_method", "signature"]},
                 "id": {"$ref": "#/components/schemas/Uuid"},
                 "url": {"type": "string", "format": "uri", "description": "Absolute https address on the firm's host."},
             },
@@ -4519,8 +4526,8 @@ def _shell(api: Contract) -> None:
         writes=False,
         error_codes=["forbidden", "scope_denied", "not_found", "validation", "conflict"],
         extra_parameters=[
-            {"name": "kind", "in": "query", "required": True, "schema": {"type": "string", "enum": ["invoice", "plan", "payment_method"]}, "description": "The record the address is for."},
-            {"name": "id", "in": "query", "required": True, "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "The invoice or payment plan id."},
+            {"name": "kind", "in": "query", "required": True, "schema": {"type": "string", "enum": ["invoice", "plan", "payment_method", "signature"]}, "description": "The record the address is for."},
+            {"name": "id", "in": "query", "required": True, "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "The invoice, payment plan or signature request id."},
         ],
         extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
     )
