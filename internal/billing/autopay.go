@@ -781,7 +781,7 @@ func (s *Service) finishLawPaySchedule(ctx context.Context, call autopayCall) (b
 			return false, err
 		}
 		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" asked LawPay to schedule "+dollars(call.AmountCents)+" for invoice "+inv.Number+
-			" on "+call.ScheduledFor+" but got no clear answer before that date. LawPay may run that charge without Togavsu recording it. Check the scheduled charges in LawPay.", "", "")
+			" on "+call.ScheduledFor+" but got no clear answer before that date. LawPay may run that charge without Togavsu recording it. Check the scheduled charges in LawPay.")
 		s.scheduleUnknownEmail(ctx, ap, inv, call)
 		return false, nil
 	}
@@ -804,13 +804,13 @@ func (s *Service) finishLawPaySchedule(ctx context.Context, call autopayCall) (b
 	lp, refused := lawPayRefused(err)
 	if !refused {
 		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+" couldn't confirm whether LawPay scheduled invoice "+inv.Number+
-			"; Togavsu asks again with the same idempotency key on the next read: "+err.Error(), "", "")
+			"; Togavsu asks again with the same idempotency key on the next read: "+err.Error())
 		return false, err
 	}
 	if err := s.answerCall(ctx, call.RequestID, "refused:"+lp.Code); err != nil {
 		return false, err
 	}
-	s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": LawPay didn't schedule invoice "+inv.Number+": "+lp.Message, "", "")
+	s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": LawPay didn't schedule invoice "+inv.Number+": "+lp.Message)
 	if !holds {
 		return true, nil
 	}
@@ -899,7 +899,7 @@ func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, rea
 		return s.failedCancelUnconfirmed(ctx, c, call.RequestID, refused, lp, err)
 	}
 	if !refused && c.ScheduledFor > s.today(ctx) {
-		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" couldn't be confirmed cancelled; Togavsu asks LawPay again on the next read: "+err.Error(), "", "")
+		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" couldn't be confirmed cancelled; Togavsu asks LawPay again on the next read: "+err.Error())
 		return err
 	}
 	outcome := outcomeUnknown
@@ -918,7 +918,7 @@ func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, rea
 	}
 	c.AttentionCode = attentionCancelUnknown
 	msg := s.chargeAttention(ctx, c)
-	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+": "+msg+" LawPay said: "+err.Error(), "", "")
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+": "+msg+" LawPay said: "+err.Error())
 	s.cancelUnknownEmail(ctx, c)
 	return &PaymentError{Message: msg, Code: "autopay_cancel_failed", HTTPStatus: http.StatusBadGateway}
 }
@@ -936,7 +936,7 @@ func (s *Service) failedCancelUnconfirmed(ctx context.Context, c AutopayCharge, 
 	if aerr := s.answerCall(ctx, request, outcome); aerr != nil {
 		return aerr
 	}
-	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" failed, LawPay may still retry it, and LawPay didn't confirm a cancel of those retries: "+err.Error(), "", "")
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+" failed, LawPay may still retry it, and LawPay didn't confirm a cancel of those retries: "+err.Error())
 	return s.retriesUnconfirmed(ctx, "LawPay", c)
 }
 
@@ -1280,7 +1280,7 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		return s.flagReusedPayment(ctx, c, ap, in, rc)
 	}
 	if err != nil {
-		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-POST", "Autopay charge "+string(c.ID)+" was paid by "+s.autopayProcessorName(ctx, c.Processor)+" transaction "+in.TransactionID+" but could not be recorded: "+err.Error(), "", "")
+		s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-POST", "Autopay charge "+string(c.ID)+" was paid by "+s.autopayProcessorName(ctx, c.Processor)+" transaction "+in.TransactionID+" but could not be recorded: "+err.Error())
 		if in.Mark == nil {
 			s.autopayMissedEmail(ctx, ap, in.AmountCents, in.TransactionID)
 		}
@@ -1311,7 +1311,7 @@ func (s *Service) payerLostAttention(ctx context.Context, ap InvoiceAutopay, c A
 	ctx = context.WithoutCancel(ctx)
 	name := s.autopayProcessorName(ctx, c.Processor)
 	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-ASIDE", name+" collected autopay charge "+string(c.ID)+" with transaction "+pay.ReferenceNumber+
-		", but the autopay's payer is no longer a client on this matter. Togavsu recorded it as a trust deposit in the payer's name, applied it to no invoice, and set it aside for staff to check.", "", "")
+		", but the autopay's payer is no longer a client on this matter. Togavsu recorded it as a trust deposit in the payer's name, applied it to no invoice, and set it aside for staff to check.")
 	text := name + " collected " + dollars(pay.AmountCents) + " for an autopay charge after the person who turned on autopay stopped being a client on this matter. " +
 		"Togavsu recorded the money once as a trust deposit on the matter in their name, but didn't apply it to the invoice. " +
 		"Check the charge with the payment processor and decide whether the firm keeps the money or refunds it." +
@@ -1332,7 +1332,7 @@ func (s *Service) changedChargeAttention(ctx context.Context, ap InvoiceAutopay,
 		number = inv.Number
 	}
 	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-ASIDE", name+" collected autopay charge "+string(c.ID)+" for invoice "+number+" with transaction "+pay.ReferenceNumber+
-		", a charge scheduled for an autopay that was turned off or replaced. Togavsu recorded it as a trust deposit on the matter, applied it to no invoice, and set it aside for staff to check.", "", "")
+		", a charge scheduled for an autopay that was turned off or replaced. Togavsu recorded it as a trust deposit on the matter, applied it to no invoice, and set it aside for staff to check.")
 	text := name + " collected " + dollars(pay.AmountCents) + " for invoice " + number + " from the card or bank account of an autopay that was turned off or replaced before " + name +
 		"'s answer to the schedule came. It isn't a payment under the autopay now in place. Togavsu recorded the money once as a trust deposit on the matter, but didn't apply it to the invoice. " +
 		"The charge is marked paid, so autopay won't charge this invoice again. Check the charge with " + name + ", apply the deposit to the invoice by hand if it belongs there or refund it, then mark the charge as checked on the autopay page." +
@@ -1385,7 +1385,7 @@ func (s *Service) flagUnknownAmount(ctx context.Context, c AutopayCharge, o adap
 	}
 	name := s.autopayProcessorName(ctx, c.Processor)
 	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-POST", "Autopay charge "+string(c.ID)+" for invoice "+number+" was reported paid by "+name+" transaction "+o.TransactionID+
-		" with "+reported+", so Togavsu can't tell how much was collected. Nothing was posted; the charge was flagged for staff and is read again.", "", "")
+		" with "+reported+", so Togavsu can't tell how much was collected. Nothing was posted; the charge was flagged for staff and is read again.")
 	text := name + " reported the autopay charge for invoice " + number + " paid, but with " + reported + ", so Togavsu can't tell how much it collected. " +
 		"Togavsu didn't mark the charge paid, posted no trust deposit and applied nothing to invoice " + number + ". " +
 		"Togavsu reads the charge again, and records it once " + name + " reports the amount it collected. " +
@@ -1429,7 +1429,7 @@ func (s *Service) flagReusedPayment(ctx context.Context, c AutopayCharge, ap Inv
 	}
 	name := s.autopayProcessorName(ctx, c.Processor)
 	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-ASIDE", name+" reported charge "+c.ScheduledID+" for invoice "+number+" paid with transaction "+in.TransactionID+
-		", which Togavsu already holds as a payment that "+rc.Why+". It isn't this charge's trust deposit, so the charge wasn't marked paid and was flagged for staff to check.", "", "")
+		", which Togavsu already holds as a payment that "+rc.Why+". It isn't this charge's trust deposit, so the charge wasn't marked paid and was flagged for staff to check.")
 	text := name + " reported the autopay charge for invoice " + number + " paid, with a transaction Togavsu already holds as a " + name + " payment. That payment " + rc.Why +
 		", so it isn't this charge's trust deposit. Togavsu didn't mark the charge paid, recorded nothing more for it and applied nothing to invoice " + number +
 		". The invoice gets no new autopay charge until this is checked. Reconcile that payment with " + name + "."
@@ -1485,7 +1485,7 @@ func (s *Service) finishApplication(ctx context.Context, id domain.ID) error {
 		// isn't a refusal: apply_pending stays set, and the next tick sizes it again.
 		return nil
 	}
-	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-APPLY", "Autopay charge "+string(c.ID)+" was deposited to trust but not applied to its invoice: "+err.Error(), "", "")
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-APPLY", "Autopay charge "+string(c.ID)+" was deposited to trust but not applied to its invoice: "+err.Error())
 	var de *domain.APIError
 	if errors.As(err, &de) && (de.Code == domain.CodeConflict || de.Code == domain.CodeValidation) {
 		return s.clearApplyPending(ctx, nil, c.ID)

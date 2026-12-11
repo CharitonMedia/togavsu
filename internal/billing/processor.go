@@ -653,7 +653,7 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 		// The other matter may be walled from whoever reads the log, so it isn't named.
 		s.logPaymentError(context.WithoutCancel(ctx), grant.MatterID, "PAY-AUTOPAY-ASIDE", s.autopayProcessorName(ctx, grant.ProcessorModuleID)+" reported charge "+row.ReferenceNumber+
 			" for processor initialization "+string(grant.ID)+", but Togavsu already recorded that transaction as an autopay trust deposit that "+gc.Why+
-			". Nothing more was recorded. Check the charge with the payment module.", "", "")
+			". Nothing more was recorded. Check the charge with the payment module.")
 		return Payment{}, domain.Conflict("this processor transaction is already recorded as an autopay trust deposit that " + gc.Why)
 	}
 	if err != nil {
@@ -839,7 +839,7 @@ func (s *Service) checkoutAsideAttention(ctx context.Context, grant ProcessorIni
 		kept = "an operating payment"
 	}
 	s.logPaymentError(ctx, grant.MatterID, "PAY-AUTOPAY-ASIDE", name+" reported charge "+pay.ReferenceNumber+" completed for the "+kind+" of processor initialization "+string(grant.ID)+
-		", but the client who started it can no longer pay on this matter. Togavsu recorded it as "+kept+", applied it to nothing"+off+", and set it aside for staff to check.", "", "")
+		", but the client who started it can no longer pay on this matter. Togavsu recorded it as "+kept+", applied it to nothing"+off+", and set it aside for staff to check.")
 	text := "The client started " + started + " on " + name + "'s page, then lost access to this matter before " + name + " reported the charge: their account was turned off, " +
 		"they were taken off the matter, or they were walled out of it. " + name + " charged " + dollars(pay.AmountCents) + ", so Togavsu recorded it once as " + kept +
 		" on the matter in their name, but didn't apply it to any invoice"

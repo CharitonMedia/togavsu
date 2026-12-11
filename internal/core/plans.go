@@ -391,7 +391,7 @@ func (a *App) authorizePlanJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.AuthorizeInput
 	id := planID(r)
 	a.planCharge(w, r, "authorizePaymentPlan/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r), r.UserAgent())
+		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r))
 	})
 }
 
@@ -399,7 +399,7 @@ func (a *App) planMethodJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.AuthorizeInput
 	id := planID(r)
 	a.planCharge(w, r, "updatePaymentPlanMethod/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.UpdatePlanMethod(ctx, p, id, in, r.UserAgent())
+		return a.Billing.UpdatePlanMethod(ctx, p, id, in)
 	})
 }
 
@@ -407,6 +407,6 @@ func (a *App) takeInstallmentJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.TakeInstallmentInput
 	id := planID(r)
 	a.planCharge(w, r, "takePaymentPlanInstallment/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.TakeInstallment(ctx, p, id, in, r.UserAgent())
+		return a.Billing.TakeInstallment(ctx, p, id, in)
 	})
 }

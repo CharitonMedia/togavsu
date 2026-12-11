@@ -159,7 +159,7 @@ func (s *Service) ReportIntakeWriteFailure(ctx context.Context, p domain.Princip
 	}
 	if !row.MatterID.IsZero() {
 		log.Printf("LawPay module operating write failed: transaction=%s amount=%d", row.TransactionID, row.AmountCents)
-		s.logPaymentError(ctx, row.MatterID, "PAY-DB-POST", fmt.Sprintf("Module operating write failed: transaction=%s amount=%d: %s", row.TransactionID, row.AmountCents, clip(message, domain.PaymentErrorMessageMaxChars)), "", "")
+		s.logPaymentError(ctx, row.MatterID, "PAY-DB-POST", fmt.Sprintf("Module operating write failed: transaction=%s amount=%d: %s", row.TransactionID, row.AmountCents, clip(message, domain.PaymentErrorMessageMaxChars)))
 		s.sendMissedChargeEmail(ctx, row.ContactID, row.MatterID, row.AmountCents, DestOperating, row.TransactionID)
 		return intakeFailureError(row.TransactionID)
 	}
@@ -168,7 +168,7 @@ func (s *Service) ReportIntakeWriteFailure(ctx context.Context, p domain.Princip
 
 func (s *Service) intakeWriteFailure(ctx context.Context, contact domain.ID, reference string, amount domain.Cents, transaction, message string) error {
 	log.Printf("LawPay operating intake write failed: transaction=%s amount=%d: %s", transaction, amount, message)
-	s.logPaymentError(ctx, "", "PAY-DB-POST", fmt.Sprintf("Operating intake=%s contact=%s transaction=%s amount=%d: %s", reference, contact, transaction, amount, message), "", "")
+	s.logPaymentError(ctx, "", "PAY-DB-POST", fmt.Sprintf("Operating intake=%s contact=%s transaction=%s amount=%d: %s", reference, contact, transaction, amount, message))
 	if err := s.missedChargeEmailReference(ctx, contact, "", reference, amount, DestOperating, transaction); err != nil {
 		log.Printf("LawPay missed-charge email for transaction %s failed: %v", transaction, err)
 	}
