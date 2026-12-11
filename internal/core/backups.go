@@ -562,7 +562,7 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", fmt.Sprintf("the archive has %d bytes", meta.Bytes))
 			return
 		}
-		copied, err := b.keepLegacyCopy(r.Context(), id, meta, body)
+		copied, err := b.keepLegacyCopy(r.Context(), id, meta, body, requested.fromStart())
 		if errors.Is(err, errLegacyCopyShort) {
 			problem(w, http.StatusBadGateway, "response_incomplete", "the supervisor sent less of the archive than its record says")
 			return
@@ -1004,6 +1004,12 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		base := filepath.Join(b.uploads, in.UploadToken)
+		// A committed upload whose rename was cut short takes its finished
+		// name first. One still under its interim name is not finished.
+		if err := b.settleUpload(r.Context(), base); err != nil {
+			fail(w, err)
+			return
+		}
 		path := base + uploadedArchiveSuffix
 		st, statErr := os.Stat(path)
 		if errors.Is(statErr, os.ErrNotExist) {

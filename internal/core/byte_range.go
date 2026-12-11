@@ -40,6 +40,9 @@ func (r byteRange) within(size int64) (byteRange, bool) {
 
 func (r byteRange) length() int64 { return r.last - r.first + 1 }
 
+// fromStart reports whether the range starts at the archive's first byte.
+func (r byteRange) fromStart() bool { return r.first == int64(len("")) }
+
 func (r byteRange) contentRange(size int64) string {
 	return fmt.Sprintf("bytes %d-%d/%d", r.first, r.last, size)
 }

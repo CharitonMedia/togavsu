@@ -28,8 +28,9 @@ import (
 var legacyCopyLocks sync.Map
 
 // checkedCopy is a kept copy whose SHA-256 matched the supervisor's record. A
-// copy is hashed again before it is used whenever its size or time changed, or
-// the core restarted, so a copy damaged on disk is never served.
+// copy is hashed again before it is used whenever its size or time changed, the
+// core restarted, or the range starts at byte 0, so a copy damaged on disk is
+// never served from its start.
 type checkedCopy struct {
 	size int64
 	mod  time.Time
@@ -39,8 +40,10 @@ type checkedCopy struct {
 var legacyCopyChecked sync.Map
 
 // copyMatches reports whether the copy at path holds the backup meta describes:
-// the same size and, when the supervisor gives one, the same SHA-256.
-func copyMatches(f *os.File, path string, meta supBackup) bool {
+// the same size and, when the supervisor gives one, the same SHA-256. With
+// rehash, the open copy is hashed even when it was checked before, as a range
+// that starts at byte 0 promises.
+func copyMatches(f *os.File, path string, meta supBackup, rehash bool) bool {
 	st, err := f.Stat()
 	if err != nil || st.Size() != meta.Bytes {
 		return false
@@ -48,7 +51,7 @@ func copyMatches(f *os.File, path string, meta supBackup) bool {
 	if meta.SHA256 == "" {
 		return true
 	}
-	if v, ok := legacyCopyChecked.Load(path); ok {
+	if v, ok := legacyCopyChecked.Load(path); ok && !rehash {
 		c := v.(checkedCopy)
 		if c.size == st.Size() && c.mod.Equal(st.ModTime()) && c.sum == meta.SHA256 {
 			return true
@@ -100,7 +103,7 @@ func (b *backups) serveKeptCopy(w http.ResponseWriter, r *http.Request, p domain
 		fail(w, err)
 		return true
 	}
-	if !copyMatches(f, path, meta) {
+	if !copyMatches(f, path, meta, requested.fromStart()) {
 		dropKeptCopy(path)
 		return false
 	}
@@ -110,14 +113,14 @@ func (b *backups) serveKeptCopy(w http.ResponseWriter, r *http.Request, p domain
 
 // keepLegacyCopy saves the whole archive an older supervisor sent, checking
 // its size and SHA-256 against the supervisor's record of the backup.
-func (b *backups) keepLegacyCopy(ctx context.Context, id string, meta supBackup, body io.Reader) (*os.File, error) {
+func (b *backups) keepLegacyCopy(ctx context.Context, id string, meta supBackup, body io.Reader, rehash bool) (*os.File, error) {
 	path := b.legacyCopyPath(id)
 	lock, _ := legacyCopyLocks.LoadOrStore(path, &sync.Mutex{})
 	mu := lock.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
 	if f, err := os.Open(path); err == nil {
-		if copyMatches(f, path, meta) {
+		if copyMatches(f, path, meta, rehash) {
 			return f, nil // Another request finished the copy while this one waited.
 		}
 		_ = f.Close()

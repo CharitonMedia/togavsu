@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -120,6 +121,57 @@ func TestSweepKeepsFreshPartFiles(t *testing.T) {
 			if fresh && err != nil || !fresh && !os.IsNotExist(err) {
 				t.Fatalf("fresh=%v, stat %s: %v", fresh, filepath.Base(path), err)
 			}
+		}
+	}
+}
+
+// A whole upload holds its part's file lock while the body arrives. If the
+// bytes pause past the cutoff, the sweep leaves the part alone until the
+// writer lets go, and then removes it.
+func TestSweepLeavesALockedPartAlone(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	cutoff := old.Add(time.Hour)
+	base := filepath.Join(dir, "upload")
+	state, part := base+".part.json", base+".part"
+	if err := saveChunkMeta(state, chunkMeta{Total: 6, Offset: 3}); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := syscall.Flock(int(writer.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.WriteString("abc"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{state, part} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep := func() {
+		t.Helper()
+		if _, err := (&backups{}).sweepIdleUpload(context.Background(), state, cutoff); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep()
+	for _, path := range []string{state, part} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("the sweep removed %s while its writer held it: %v", filepath.Base(path), err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sweep()
+	for _, path := range []string{state, part} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("the sweep kept %s after its writer let go: %v", filepath.Base(path), err)
 		}
 	}
 }

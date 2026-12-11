@@ -480,6 +480,41 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", mcpBinaryLimit)); isErr {
 		t.Fatalf("last range after a damaged copy: %v", out)
 	}
+	// A range that starts at byte 0 hashes the copy again, so damage that kept
+	// the copy's size and time is not served from its start either.
+	if isErr, out := rangeCall("bytes=0-9"); isErr {
+		t.Fatalf("range that keeps a copy: %v", out)
+	}
+	before, err := os.Stat(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged, err = os.OpenFile(kept, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := damaged.WriteAt([]byte{held[20] ^ 0xff}, 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := damaged.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(kept, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.Stat(kept); err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("damaged copy changed size or time: %v", err)
+	}
+	isErr, out = rangeCall("bytes=0-29")
+	if isErr || out["body_base64"] != base64.StdEncoding.EncodeToString(held[:30]) {
+		t.Fatalf("range from byte 0 after same-size damage: %v", out)
+	}
+	if requests := archives.Load(); requests != 4 {
+		t.Fatalf("a damaged copy was served from byte 0: the archive was read %d times", requests)
+	}
+	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", mcpBinaryLimit)); isErr {
+		t.Fatalf("last range after a damaged copy: %v", out)
+	}
 	// A range past the end is refused before any copy is saved.
 	mode.Store("old-large-stream")
 	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", len(held))); !isErr || out["code"] != "range_not_satisfiable" {
@@ -593,7 +628,7 @@ func TestBackupUploadRestorableOnlyOnceAudited(t *testing.T) {
 
 	// A real filesystem error during rename must leave the complete part
 	// available for retry and create a failed outcome with the cause.
-	if err := os.Mkdir(base+uploadedArchiveSuffix, 0o700); err != nil {
+	if err := os.Mkdir(base+publishingArchiveSuffix, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if r := last(); r.Code != http.StatusInternalServerError {
@@ -612,7 +647,7 @@ func TestBackupUploadRestorableOnlyOnceAudited(t *testing.T) {
 		t.Fatalf("part after the failed rename: %q, offset %d, %v", part, meta.Offset, err)
 	}
 	restore(http.StatusUnprocessableEntity)
-	if err := os.Remove(base + uploadedArchiveSuffix); err != nil {
+	if err := os.Remove(base + publishingArchiveSuffix); err != nil {
 		t.Fatal(err)
 	}
 
@@ -630,8 +665,13 @@ func TestBackupUploadRestorableOnlyOnceAudited(t *testing.T) {
 	if rows := auditFields(t, admin, "backup_upload", meta.AuditID); strings.Count(rows, `"field":"requested"`) < len("ab") {
 		t.Fatalf("intent after a rolled-back publish: %s", rows)
 	}
-	if data, err := os.ReadFile(base + uploadedArchiveSuffix); err != nil || string(data) != "abcdef" {
+	if data, err := os.ReadFile(base + publishingArchiveSuffix); err != nil || string(data) != "abcdef" {
 		t.Fatalf("archive waiting for the outcome row: %q, %v", data, err)
+	}
+	// Only a committed upload carries the finished name an admin renames for
+	// an older core.
+	if _, err := os.Stat(base + uploadedArchiveSuffix); !os.IsNotExist(err) {
+		t.Fatalf("pending archive has the finished name: %v", err)
 	}
 	restore(http.StatusUnprocessableEntity)
 	if _, err := os.Stat(base + ".tgbk"); !os.IsNotExist(err) {
@@ -646,7 +686,147 @@ func TestBackupUploadRestorableOnlyOnceAudited(t *testing.T) {
 	if rows := auditFields(t, admin, "backup_upload", meta.AuditID); strings.Count(rows, `"field":"uploaded"`) != 1 || !strings.Contains(rows, `"field":"requested"`) {
 		t.Fatalf("successful upload audit: %s", rows)
 	}
+	if _, err := os.Stat(base + publishingArchiveSuffix); !os.IsNotExist(err) {
+		t.Fatalf("committed archive kept its interim name: %v", err)
+	}
+	if data, err := os.ReadFile(base + uploadedArchiveSuffix); err != nil || string(data) != "abcdef" {
+		t.Fatalf("committed archive: %q, %v", data, err)
+	}
 	restore(http.StatusCreated)
+	sup.mu.Lock()
+	defer sup.mu.Unlock()
+	if sup.uploadBody != "abcdef" {
+		t.Fatalf("restore got %q", sup.uploadBody)
+	}
+}
+
+// TestBackupUploadFinishedNameOnlyAfterCommit: an upload takes the finished
+// name, the one an admin renames for an older core, only once its uploaded row
+// has committed. A commit that fails after the publish leaves the archive under
+// its interim name, which restore refuses and cleanup removes once idle. A
+// committed upload whose rename was cut short is finished by cleanup or by
+// restore.
+func TestBackupUploadFinishedNameOnlyAfterCommit(t *testing.T) {
+	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
+	supSrv := httptest.NewServer(sup.handler(t))
+	defer supSrv.Close()
+	app, dsn, _, bot := backupBot(t, supSrv.URL)
+	super, err := db.OpenPostgres(dsn, "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer super.Close()
+	ctx := context.Background()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := super.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exists := func(path string) bool {
+		t.Helper()
+		_, err := os.Stat(path)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+	start := func() (string, string) {
+		t.Helper()
+		first := sendBackupPart(bot, "", "bytes 0-2/6", "abc")
+		if first.Code != http.StatusCreated {
+			t.Fatalf("first part: %d %s", first.Code, first.Body)
+		}
+		token := str(t, first.JSON, "upload_token")
+		return token, filepath.Join(app.backups.uploads, token)
+	}
+	failCommits := func(send func() testkit.Resp) testkit.Resp {
+		t.Helper()
+		exec(`CREATE FUNCTION test_fail_uploaded() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN IF NEW.entity = 'backup_upload' AND NEW.field = 'uploaded' THEN
+				RAISE EXCEPTION 'synthetic late failure'; END IF; RETURN NEW; END $$`)
+		exec(`CREATE CONSTRAINT TRIGGER test_fail_uploaded AFTER INSERT ON audit_log DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_fail_uploaded()`)
+		defer exec(`DROP FUNCTION test_fail_uploaded()`)
+		defer exec(`DROP TRIGGER test_fail_uploaded ON audit_log`)
+		return send()
+	}
+
+	// Chunked: the commit fails after the archive was moved.
+	token, base := start()
+	if r := failCommits(func() testkit.Resp { return sendBackupPart(bot, token, "bytes 3-5/6", "def") }); r.Code == http.StatusOK {
+		t.Fatalf("last part whose commit failed: %d %s", r.Code, r.Body)
+	}
+	if exists(base + uploadedArchiveSuffix) {
+		t.Fatal("an upload whose commit failed has the finished name")
+	}
+	if data, err := os.ReadFile(base + publishingArchiveSuffix); err != nil || string(data) != "abcdef" {
+		t.Fatalf("archive under its interim name: %q, %v", data, err)
+	}
+	bot.must(http.StatusUnprocessableEntity, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
+	// Cleanup before the cutoff keeps the upload, so it can be sent again.
+	app.backups.sweepHourly(ctx)
+	if !exists(base+publishingArchiveSuffix) || exists(base+uploadedArchiveSuffix) {
+		t.Fatal("cleanup changed an upload with no committed outcome before its time")
+	}
+	// The retry publishes from the interim name and finishes the rename.
+	if r := sendBackupPart(bot, token, "bytes 3-5/6", "def"); r.Code != http.StatusOK || r.JSON["checksum"] != sha([]byte("abcdef")) {
+		t.Fatalf("last part retry: %d %s", r.Code, r.Body)
+	}
+	if exists(base+publishingArchiveSuffix) || exists(base+".part.json") || !exists(base+uploadedArchiveSuffix) {
+		t.Fatal("a committed upload kept its interim name or its sidecar")
+	}
+
+	// Whole: the commit fails, and idle cleanup removes the interim archive.
+	whole := func() testkit.Resp {
+		return bot.kit().Raw("POST", "/api/v1/backup-uploads?backup_id=20261101T000000Z-00000000000000cc", []byte("jkl"),
+			"Content-Type", "application/octet-stream")
+	}
+	before, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*"+publishingArchiveSuffix))
+	if r := failCommits(whole); r.Code < http.StatusInternalServerError {
+		t.Fatalf("whole upload whose commit failed: %d %s", r.Code, r.Body)
+	}
+	if names, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*"+uploadedArchiveSuffix)); len(names) != len("x") {
+		t.Fatalf("finished archives after a failed whole upload: %v", names)
+	}
+	pending, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*"+publishingArchiveSuffix))
+	if len(pending) != len(before)+len("x") {
+		t.Fatalf("interim archives after a failed whole upload: %v", pending)
+	}
+	app.backups.sweepIdleChunks(ctx, time.Now().Add(time.Hour))
+	if names, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*"+publishingArchiveSuffix)); len(names) != len("") {
+		t.Fatalf("idle cleanup kept interim archives with no committed outcome: %v", names)
+	}
+	if !exists(base + uploadedArchiveSuffix) {
+		t.Fatal("idle cleanup removed a committed upload")
+	}
+
+	// A committed upload whose core stopped before the rename: its sidecar
+	// and interim name are still there.
+	token, base = start()
+	meta, err := readChunkMeta(base + ".part.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := sendBackupPart(bot, token, "bytes 3-5/6", "def"); r.Code != http.StatusOK {
+		t.Fatalf("last part: %d %s", r.Code, r.Body)
+	}
+	interrupt := func() {
+		t.Helper()
+		if err := os.Rename(base+uploadedArchiveSuffix, base+publishingArchiveSuffix); err != nil {
+			t.Fatal(err)
+		}
+		meta.Offset, meta.Checksum, meta.Pending = meta.Total, sha([]byte("abcdef")), nil
+		if err := saveChunkMeta(base+".part.json", meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	interrupt()
+	app.backups.sweepHourly(ctx)
+	if exists(base+publishingArchiveSuffix) || exists(base+".part.json") || !exists(base+uploadedArchiveSuffix) {
+		t.Fatal("cleanup did not finish the rename of a committed upload")
+	}
+	interrupt()
+	bot.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
 	sup.mu.Lock()
 	defer sup.mu.Unlock()
 	if sup.uploadBody != "abcdef" {
@@ -759,8 +939,10 @@ func TestBackupUploadLockAndResume(t *testing.T) {
 	}
 	// Simulate the first writer exiting after the last offset was saved, before
 	// publishing or replying. The other core can finish from the saved bytes.
-	if _, err := os.Stat(base + uploadedArchiveSuffix); !os.IsNotExist(err) {
-		t.Fatalf("archive was published before finishing: %v", err)
+	for _, name := range []string{base + uploadedArchiveSuffix, base + publishingArchiveSuffix} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Fatalf("archive was published before finishing: %v", err)
+		}
 	}
 	if r := sendBackupPart(other, token, "bytes 3-5/6", "xyz"); r.Code != http.StatusConflict {
 		t.Fatalf("different final chunk on restart: %d %s", r.Code, r.Body)
@@ -791,7 +973,7 @@ func TestBackupUploadFinishesWithOneConnection(t *testing.T) {
 	}
 	token := str(t, first.JSON, "upload_token")
 	base := filepath.Join(app.backups.uploads, token)
-	if err := os.Mkdir(base+uploadedArchiveSuffix, 0o700); err != nil {
+	if err := os.Mkdir(base+publishingArchiveSuffix, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if r := sendBackupPart(bot, token, "bytes 3-5/6", "def"); r.Code != http.StatusInternalServerError {
@@ -804,7 +986,7 @@ func TestBackupUploadFinishesWithOneConnection(t *testing.T) {
 	if rows := auditFields(t, admin, "backup_upload", meta.AuditID); !strings.Contains(rows, `"field":"requested"`) || !strings.Contains(rows, `"field":"failed"`) {
 		t.Fatalf("failed rename audit: %s", rows)
 	}
-	if err := os.Remove(base + uploadedArchiveSuffix); err != nil {
+	if err := os.Remove(base + publishingArchiveSuffix); err != nil {
 		t.Fatal(err)
 	}
 	if r := sendBackupPart(bot, token, "bytes 3-5/6", "def"); r.Code != http.StatusOK || r.JSON["complete"] != true {

@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -23,7 +24,15 @@ import (
 )
 
 // Keep uploads with a pending outcome away from the path used by older cores.
-const uploadedArchiveSuffix = ".uploaded.tgbk"
+// Only an upload whose uploaded audit row has committed carries
+// uploadedArchiveSuffix. Publishing renames the part to publishingArchiveSuffix
+// inside the transaction, and the file takes its finished name only after the
+// commit, so a commit that fails leaves no file an admin could rename for an
+// older core.
+const (
+	uploadedArchiveSuffix   = ".uploaded.tgbk"
+	publishingArchiveSuffix = ".publishing.tgbk"
+)
 
 var uploadToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var contentRange = regexp.MustCompile(`^bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19})$`)
@@ -228,9 +237,10 @@ func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if finished != "" {
-		// With the outcome committed, the marker is no longer needed. If a
-		// core stops here, restore can still check the audit row directly.
-		_ = os.Remove(filepath.Join(b.uploads, finished+".part.json"))
+		// With the outcome committed, the archive takes its finished name and
+		// the marker is no longer needed. If a core stops here, restore and
+		// cleanup check the audit row and finish the rename.
+		_ = settlePublished(filepath.Join(b.uploads, finished))
 	}
 	writeJSON(w, res.Status, res.Body)
 }
@@ -251,7 +261,8 @@ func (b *backups) uploadWhole(w http.ResponseWriter, r *http.Request, p domain.P
 	base := filepath.Join(b.uploads, token)
 	// The token is new and secret, so no other request can write this part.
 	// Reading the body holds no database connection. Cleanup skips the part
-	// while its bytes keep arriving, because it checks the part's age too.
+	// while this request holds its file lock, even if the bytes pause past
+	// the cleanup time.
 	meta, err := b.receiveWhole(w, r, base, backupID)
 	if err != nil {
 		writeErr(w, err)
@@ -285,7 +296,7 @@ func (b *backups) uploadWhole(w http.ResponseWriter, r *http.Request, p domain.P
 		writeErr(w, err)
 		return
 	}
-	_ = os.Remove(base + ".part.json")
+	_ = settlePublished(base)
 	writeJSON(w, http.StatusCreated, backupUploadReply{Token: token, Checksum: &sum, Bytes: size, NextOffset: size, Complete: true})
 }
 
@@ -304,10 +315,17 @@ func (b *backups) receiveWhole(w http.ResponseWriter, r *http.Request, base, bac
 	if err != nil {
 		return meta, err
 	}
+	// The file lock tells cleanup the part is still being written. It is held
+	// until the finished sidecar is saved, and closing the file releases it.
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = os.Remove(part)
+		_ = os.Remove(state)
+		return meta, err
+	}
 	digest := sha256.New()
 	size, err := io.Copy(io.MultiWriter(f, digest), http.MaxBytesReader(w, r.Body, maxBackupUpload))
 	if err != nil || size == 0 {
-		_ = f.Close()
 		_ = os.Remove(part)
 		_ = os.Remove(state)
 		if err != nil {
@@ -315,11 +333,37 @@ func (b *backups) receiveWhole(w http.ResponseWriter, r *http.Request, base, bac
 		}
 		return meta, domain.Invalid("body", "the archive is empty")
 	}
-	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+	if err := f.Sync(); err != nil {
 		return meta, err
 	}
 	meta.Total, meta.Offset, meta.Checksum = size, size, hex.EncodeToString(digest.Sum(nil))
-	return meta, saveChunkMeta(state, meta)
+	if err := saveChunkMeta(state, meta); err != nil {
+		return meta, err
+	}
+	return meta, f.Close()
+}
+
+// lockIdlePart takes the file lock on an idle upload's part without waiting.
+// It reports busy when a request still holds the lock while it writes the
+// part. A part that is not there needs no lock.
+func lockIdlePart(part string) (release func(), busy bool, err error) {
+	f, err := os.Open(part)
+	if errors.Is(err, os.ErrNotExist) {
+		return func() {}, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		_ = f.Close()
+		return nil, true, nil
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, false, err
+	}
+	return func() { _ = f.Close() }, false, nil
 }
 
 type plannedAuditKey struct{}
@@ -740,8 +784,11 @@ func syncUploadDir(path string) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
+// publishUpload moves a complete part to its interim name and records the
+// uploaded row in the caller's transaction. The caller gives the archive its
+// finished name with settlePublished once that transaction has committed.
 func (b *backups) publishUpload(ctx context.Context, p domain.Principal, base string, meta chunkMeta) (string, error) {
-	part, archive := base+".part", base+uploadedArchiveSuffix
+	part, archive := base+".part", base+publishingArchiveSuffix
 	done, err := b.uploadAudited(ctx, meta.AuditID)
 	if err != nil {
 		return "", err
@@ -801,6 +848,44 @@ func (b *backups) publishUpload(ctx context.Context, p domain.Principal, base st
 		return "", err
 	}
 	return meta.Checksum, nil
+}
+
+// settlePublished gives a published upload, whose uploaded row has committed,
+// its finished name, then removes its sidecar. An archive that is already
+// renamed, or gone after a restore, needs no rename. The sidecar stays if the
+// rename fails, so a reader can still check the audit row and try again.
+func settlePublished(base string) error {
+	err := os.Rename(base+publishingArchiveSuffix, base+uploadedArchiveSuffix)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := syncUploadDir(filepath.Dir(base)); err != nil {
+		return err
+	}
+	_ = os.Remove(base + ".part.json")
+	return nil
+}
+
+// settleUpload finishes a publish whose core stopped after the commit and
+// before the rename. An archive under its interim name takes its finished
+// name only when the upload's uploaded row has committed. Without a sidecar
+// or a committed row, it stays unfinished, and cleanup removes it once idle.
+func (b *backups) settleUpload(ctx context.Context, base string) error {
+	if _, err := os.Stat(base + publishingArchiveSuffix); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	meta, err := readChunkMeta(base + ".part.json")
+	if err != nil || meta.AuditID == "" {
+		return nil
+	}
+	done, err := b.uploadAudited(ctx, meta.AuditID)
+	if err != nil || !done {
+		return err
+	}
+	return settlePublished(base)
 }
 
 func (b *backups) uploadAudited(ctx context.Context, id string) (bool, error) {
@@ -872,14 +957,29 @@ func (b *backups) sweepIdleChunks(ctx context.Context, cutoff time.Time) {
 // parts on disk first, it writes them, keeps the files and reports true; the
 // files go in a later transaction, once those rows have committed.
 func (b *backups) sweepIdleUpload(ctx context.Context, state string, cutoff time.Time) (bool, error) {
+	base := strings.TrimSuffix(state, ".part.json")
+	// A committed upload whose rename was cut short gets its finished name,
+	// whatever its age.
+	if err := b.settleUpload(ctx, base); err != nil {
+		return false, err
+	}
 	info, err := os.Stat(state)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil || info.ModTime().After(cutoff) {
 		return false, err
 	}
-	base := strings.TrimSuffix(state, ".part.json")
 	if info, err := os.Stat(base + ".part"); err == nil && info.ModTime().After(cutoff) {
 		return false, nil
 	}
+	// A request that still writes the part holds its file lock, even when its
+	// bytes pause past the cutoff.
+	release, busy, err := lockIdlePart(base + ".part")
+	if err != nil || busy {
+		return false, err
+	}
+	defer release()
 	meta, err := readChunkMeta(state)
 	if err != nil {
 		return false, err
@@ -896,11 +996,15 @@ func (b *backups) sweepIdleUpload(ctx context.Context, state string, cutoff time
 			return false, err
 		}
 		if done {
-			return false, os.Remove(state)
+			return false, settlePublished(base)
 		}
 		// Keep the restore gate if cleanup cannot remove a pending archive.
-		if err := os.Remove(base + uploadedArchiveSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, err
+		// The finished name is checked too, for a pending archive an earlier
+		// build of this core left there.
+		for _, name := range []string{base + publishingArchiveSuffix, base + uploadedArchiveSuffix} {
+			if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return false, err
+			}
 		}
 		if err := syncUploadDir(filepath.Dir(base)); err != nil {
 			return false, err

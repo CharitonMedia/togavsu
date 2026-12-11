@@ -466,6 +466,7 @@ func (a *backupsAdmin) dropUpload(token string) {
 	}
 	base := filepath.Join(a.app.backups.uploads, token)
 	_ = os.Remove(base + uploadedArchiveSuffix)
+	_ = os.Remove(base + publishingArchiveSuffix)
 	_ = os.Remove(base + ".id")
 	_ = os.Remove(base + ".part.json")
 }

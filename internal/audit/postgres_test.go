@@ -150,3 +150,41 @@ func TestPerTestDatabaseKeepsAdminURL(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+// TestRowsLooksUpOnlyTheGivenIDs: a lookup by ids returns only those rows of
+// the record, and an empty list returns none.
+func TestRowsLooksUpOnlyTheGivenIDs(t *testing.T) {
+	ctx := context.Background()
+	sqlDB := openCoreDB(t)
+	if err := InstallPrivileges(ctx, sqlDB); err != nil {
+		t.Fatal(err)
+	}
+	store := NewPostgres(sqlDB)
+	svc, err := New(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+	record := func(entity domain.ID, value string) domain.ID {
+		t.Helper()
+		row, err := svc.Record(ctx, who, Change{Entity: "backup_upload", EntityID: entity, Field: "received", New: value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.ID
+	}
+	mine, other := domain.ID("rows-by-id-upload"), domain.ID("rows-by-id-other")
+	first, _, third := record(mine, "a"), record(mine, "b"), record(mine, "c")
+	elsewhere := record(other, "d")
+	got, err := store.Rows(ctx, RowQuery{Entity: "backup_upload", EntityID: mine, Field: "received", IDs: []domain.ID{third, first, elsewhere, "missing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID == got[1].ID || (got[0].ID != first && got[0].ID != third) || (got[1].ID != first && got[1].ID != third) {
+		t.Fatalf("rows by id: %+v", got)
+	}
+	none, err := store.Rows(ctx, RowQuery{Entity: "backup_upload", EntityID: mine, IDs: []domain.ID{}})
+	if err != nil || len(none) != 0 {
+		t.Fatalf("rows for no ids: %+v, %v", none, err)
+	}
+}

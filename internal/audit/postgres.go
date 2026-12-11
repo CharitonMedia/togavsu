@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -157,13 +159,15 @@ func (p *Postgres) Rows(ctx context.Context, query RowQuery) ([]domain.AuditEntr
 	args := []any{query.Entity, string(query.EntityID), query.Field, since}
 	if query.IDs != nil {
 		// The ids are looked up by the primary key, not read from every row
-		// the record has.
-		ids := make([]string, len(query.IDs))
+		// the record has. Each id is its own parameter, since core queries
+		// use no arrays. The NULL keeps the list valid when it has no ids,
+		// and it matches no row.
+		marks := make([]string, len(query.IDs))
 		for i, id := range query.IDs {
-			ids[i] = string(id)
+			args = append(args, string(id))
+			marks[i] = "$" + strconv.Itoa(len(args))
 		}
-		q += ` AND id = ANY($5::text[])`
-		args = append(args, ids)
+		q += ` AND id IN (` + strings.Join(append(marks, "NULL"), ", ") + `)`
 	}
 	q += ` ORDER BY created_at, id`
 	var items []domain.AuditEntry
