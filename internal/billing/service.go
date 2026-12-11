@@ -59,6 +59,9 @@ type TrustPosting struct {
 	// CheckNumber is the check's number when Method is check. Trust requires it on a
 	// refund or withdrawal paid by check (PRD batch 3 section 7.3).
 	CheckNumber string
+	// SetAside marks a processor payment's deposit kept for a client who lost access to the
+	// matter (txn.aside): trust takes it for a contact still on the matter in any role.
+	SetAside bool
 }
 
 // TrustPosted is the trust service's answer: the entry id and its TrustPostResult body.
@@ -461,6 +464,10 @@ type txn struct {
 	rollback []func(context.Context)
 	// overBalance is set when applyToInvoice refused an amount larger than the balance due.
 	overBalance bool
+	// aside is the processor payment this transaction completes set aside, because the
+	// client who started it lost access to the matter (setAsideCheckoutIn): complete keeps
+	// its money where the processor sent it and applies it to nothing.
+	aside domain.ID
 }
 
 // write serializes billing writes, runs fn in one store transaction, appends the audit rows

@@ -268,12 +268,19 @@ func (s *Service) insertPayment(t *txn, row *Payment) error {
 }
 
 // complete applies a payment that just became completed: it reduces the invoice balance or
-// posts the trust deposit. An operating payment may not exceed the balance due.
+// posts the trust deposit. An operating payment may not exceed the balance due. A payment
+// completed set aside (txn.aside) posts its trust deposit in the payer's name and applies
+// to nothing: no invoice and no replenishment request.
 func (s *Service) complete(t *txn, row *Payment) error {
+	aside := !t.aside.IsZero() && t.aside == row.ID
+	if aside {
+		row.InvoiceID, row.ReplenishmentRequestID = "", ""
+	}
 	if row.Destination == DestTrust {
 		posted, err := s.d.Trust.Post(t.ctx, t.p, TrustPosting{
 			EntryType: "deposit", MatterID: row.MatterID, ClientID: row.ContactID, AccountID: row.TrustAccountID,
 			AmountCents: row.AmountCents, Method: row.Method, Description: "Payment " + row.ReferenceNumber, PaymentID: row.ID,
+			SetAside: aside,
 		})
 		if err != nil {
 			return err
@@ -433,7 +440,8 @@ func (s *Service) updatePaymentStatusIn(t *txn, p domain.Principal, id domain.ID
 		row.Status = status
 		row.UpdatedAt = s.now()
 		if status == PayCompleted {
-			if !row.InvoiceID.IsZero() {
+			// A payment completed set aside is applied to no invoice (complete).
+			if !row.InvoiceID.IsZero() && t.aside != id {
 				inv, err := s.invoice(t.ctx, row.InvoiceID)
 				if err != nil {
 					return err
