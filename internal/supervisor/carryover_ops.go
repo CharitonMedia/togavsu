@@ -1,0 +1,953 @@
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Carryover collects the work staff saved after a restored backup and brings it back
+// when the admin asks. See carryover.go for the whole design.
+type Carryover struct {
+	Store   *CarryStore
+	Backups *Store
+	DB      CarryDB
+	Runtime Runtime
+	Outbox  *Outbox
+	// Gate is the supervisor's operation gate. A bring-back holds it from the moment
+	// the core stops until the core is healthy again.
+	Gate *Gate
+	Now  func() time.Time
+	// Parse and Diff default to ParseDump and CarryDiff. Tests replace them.
+	Parse func(r io.Reader, keep func(table string) bool) (CarryData, error)
+	Diff  func(saved, restored CarryData) []CarryItem
+	Log   *slog.Logger
+
+	active   sync.WaitGroup
+	shutting atomic.Bool
+}
+
+// CarryCounts counts a set's items (history rows aside) by status.
+type CarryCounts struct {
+	Pending  int `json:"pending"`
+	Applied  int `json:"applied"`
+	Waiting  int `json:"waiting"`
+	Conflict int `json:"conflict"`
+	LeftOut  int `json:"left_out"`
+	Refused  int `json:"refused"`
+}
+
+// CarrySummary is one set as the list shows it.
+type CarrySummary struct {
+	ID        string      `json:"id"`
+	RestoreID string      `json:"restore_id"`
+	BackupID  string      `json:"backup_id"`
+	SafetyID  string      `json:"safety_backup_id"`
+	Source    string      `json:"source,omitempty"`
+	CreatedAt time.Time   `json:"created_at"`
+	Counts    CarryCounts `json:"counts"`
+	History   int         `json:"history"`
+	// Job is the set's latest bring-back.
+	Job *CarryJob `json:"job,omitempty"`
+}
+
+// CarryItemView is one item as the detail shows it. It carries no row values.
+type CarryItemView struct {
+	Key          string     `json:"key"`
+	Table        string     `json:"table"`
+	Kind         string     `json:"kind,omitempty"`
+	RecordID     string     `json:"record_id"`
+	MatterID     string     `json:"matter_id,omitempty"`
+	Op           string     `json:"op"`
+	Fields       []string   `json:"fields,omitempty"`
+	Status       string     `json:"status"`
+	Reason       string     `json:"reason,omitempty"`
+	HistoryCount int        `json:"history_count"`
+	Mark         *CarryMark `json:"mark,omitempty"`
+}
+
+// CarryDetail is one set with its items.
+type CarryDetail struct {
+	CarrySummary
+	Items []CarryItemView `json:"items"`
+}
+
+// CarryRefusal is a request for items that can't be brought back or left out as asked.
+// The API answers it with 422.
+type CarryRefusal struct {
+	Message string
+	Items   []string
+}
+
+func (e *CarryRefusal) Error() string { return e.Message }
+
+// CarrySetID is the carry-over set id of a restore.
+func CarrySetID(restoreID string) string {
+	return "carry-" + strings.TrimPrefix(restoreID, "restore-")
+}
+
+// CarryDatabaseURL is the admin URL pointed at the core database: a role that can write
+// every table, on the database the core uses.
+func CarryDatabaseURL(adminURL, databaseURL string) (string, error) {
+	if adminURL == "" {
+		return "", fmt.Errorf("ADMIN_DATABASE_URL: %w", ErrBadRequest)
+	}
+	name, err := databaseName(databaseURL)
+	if err != nil {
+		return "", err
+	}
+	return withDatabase(adminURL, name)
+}
+
+func (c *Carryover) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+func (c *Carryover) parse() func(io.Reader, func(string) bool) (CarryData, error) {
+	if c.Parse != nil {
+		return c.Parse
+	}
+	return ParseDump
+}
+
+func (c *Carryover) diff() func(saved, restored CarryData) []CarryItem {
+	if c.Diff != nil {
+		return c.Diff
+	}
+	return CarryDiff
+}
+
+func (c *Carryover) log() *slog.Logger {
+	if c.Log != nil {
+		return c.Log
+	}
+	return slog.Default()
+}
+
+func (c *Carryover) notify(subject, body string) {
+	if c.Outbox != nil {
+		_ = c.Outbox.Notify(context.Background(), subject, body)
+	}
+}
+
+// BeginShutdown refuses new bring-backs.
+func (c *Carryover) BeginShutdown() {
+	if c != nil {
+		c.shutting.Store(true)
+	}
+}
+
+// Wait blocks until running bring-backs finish.
+func (c *Carryover) Wait(ctx context.Context) error {
+	if c == nil {
+		return nil
+	}
+	done := make(chan struct{})
+	go func() {
+		c.active.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Collect compares the safety backup taken just before a restore (the database as
+// staff left it) with the live database the restore loaded, and saves every row that
+// differs as the restore's set. The caller holds the gate and the core is stopped. A
+// set with no items is not saved.
+func (c *Carryover) Collect(ctx context.Context, rec RestoreRecord, safetyID string) (CarrySet, error) {
+	set := CarrySet{ID: CarrySetID(rec.ID), RestoreID: rec.ID, BackupID: rec.BackupID, SafetyID: safetyID,
+		Source: rec.Source, CreatedAt: c.now().UTC()}
+	if !ValidCarryID(set.ID) {
+		return set, fmt.Errorf("restore id %q: %w", rec.ID, ErrBadRequest)
+	}
+	if c.Store == nil || c.Backups == nil || c.DB == nil {
+		return set, errors.New("carry-over is not configured")
+	}
+	pass, err := c.Store.pass()
+	if err != nil {
+		return set, err
+	}
+	keep := func(table string) bool { return !CarrySkipped(table) }
+	var saved CarryData
+	err = c.Backups.Restore(ctx, safetyID, pass, func(ctx context.Context, p RestorePayload) error {
+		if p.Dump == nil {
+			return fmt.Errorf("safety backup %s has no database dump", safetyID)
+		}
+		var perr error
+		saved, perr = c.parse()(p.Dump, keep)
+		return perr
+	})
+	if err != nil {
+		return set, fmt.Errorf("read safety backup %s: %w", safetyID, err)
+	}
+	var names []string
+	for name := range saved {
+		if CarrySkipped(name) {
+			delete(saved, name)
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	live, err := c.DB.Read(ctx, names)
+	if err != nil {
+		return set, err
+	}
+	set.Items = c.diff()(saved, live)
+	if len(set.Items) == 0 {
+		return set, nil
+	}
+	if err := c.Store.Save(set); err != nil {
+		return set, err
+	}
+	return set, nil
+}
+
+// collectForRestore runs Collect for a committed restore and tells the admin what it
+// found. A failure never fails the restore: the work stays in the safety backup.
+func (c *Carryover) collectForRestore(ctx context.Context, rec RestoreRecord, safetyID string) {
+	set, err := c.Collect(ctx, rec, safetyID)
+	if err != nil {
+		c.log().Warn("carry-over: work saved after the backup was not listed", "restore", rec.ID, "safety_backup", safetyID, "error", Scrub(err.Error()))
+		c.notify("Restore finished: work saved after the backup wasn't listed",
+			"Restore finished, but Togavsu couldn't list the work saved after the backup. That work is in safety backup "+safetyID+". Cause: "+Scrub(err.Error()))
+		return
+	}
+	if len(set.Items) == 0 {
+		return
+	}
+	m := carryMetaOf(set)
+	var parts []string
+	if n := m.Ops[CarryAdded]; n > 0 {
+		parts = append(parts, plural(n, "new record", "new records"))
+	}
+	if n := m.Ops[CarryChanged]; n > 0 {
+		parts = append(parts, plural(n, "changed record", "changed records"))
+	}
+	if n := m.Ops[CarryDeleted]; n > 0 {
+		parts = append(parts, plural(n, "deleted record", "deleted records"))
+	}
+	body := "Togavsu restored backup " + rec.BackupID + ". Staff saved work after that backup, and the restore took it out of the live database: " + strings.Join(parts, ", ") + "."
+	if m.History > 0 {
+		body += " " + plural(m.History, "history entry comes", "history entries come") + " back with them."
+	}
+	body += " Nothing is lost. Open the Backups tab to bring that work back one record at a time or all at once. It is also in safety backup " + safetyID + "."
+	c.notify("Work saved after the backup is waiting on the Backups tab", body)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// carryEval is one item with its status.
+type carryEval struct {
+	item CarryItem
+	// base is the status the item's data gives it, marks aside.
+	base   string
+	status string
+	reason string
+	mark   *CarryMark
+}
+
+// carryHistoryOf is the record id a history row describes: core.audit_log's entity_id
+// or core.events' record_id, read from the row staff saved.
+func carryHistoryOf(it CarryItem) string {
+	col := "entity_id"
+	if it.Table == "core.events" {
+		col = "record_id"
+	}
+	for i, c := range it.SavedColumns {
+		if c == col && i < len(it.Saved) && it.Saved[i] != CarryNull {
+			return it.Saved[i]
+		}
+	}
+	return ""
+}
+
+// carryMissing lists the saved columns that hold a value and that the live table lacks,
+// and for a deleted item the key columns it lacks.
+func carryMissing(it CarryItem, live CarryLiveTable) []string {
+	have := map[string]bool{}
+	for _, c := range live.Columns {
+		have[c] = true
+	}
+	var missing []string
+	for i, c := range it.SavedColumns {
+		if have[c] {
+			continue
+		}
+		if i < len(it.Saved) && it.Saved[i] != CarryNull {
+			missing = append(missing, c)
+		}
+	}
+	if it.Op == CarryDeleted {
+		for _, c := range it.KeyColumns {
+			if !have[c] {
+				missing = append(missing, c)
+			}
+		}
+	}
+	return missing
+}
+
+// carryMatches reports whether a row read in cols order holds want's values on every
+// column both have, and they share at least one.
+func carryMatches(cols, row, wantCols, want []string, live map[string]bool) bool {
+	at := carryIndex(cols)
+	shared := 0
+	for i, c := range wantCols {
+		j, ok := at[c]
+		if !ok || (live != nil && !live[c]) {
+			continue
+		}
+		if i >= len(want) || j >= len(row) || row[j] != want[i] {
+			return false
+		}
+		shared++
+	}
+	return shared > 0
+}
+
+// evaluate works out every item's status against the live database: Schema once, then
+// Rows for the items that could still be brought back.
+func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) ([]carryEval, error) {
+	schema, err := c.DB.Schema(ctx)
+	if err != nil {
+		return nil, err
+	}
+	evals := make([]carryEval, len(set.Items))
+	var probe []CarryItem
+	var probeAt []int
+	for i, it := range set.Items {
+		e := carryEval{item: it, base: CarryPending}
+		if m, ok := st.Marks[it.Key]; ok {
+			mark := m
+			e.mark = &mark
+		}
+		live, ok := schema[it.Table]
+		switch {
+		case !ok:
+			e.base = CarryWaiting
+			e.reason = "This version has no " + it.Table + " table yet. The record waits for an update that adds it."
+		case live.AppendOnly && it.Op != CarryAdded:
+			e.base = CarryRefused
+			e.reason = it.Table + " only takes new rows, so a change or delete there can't be written back."
+		default:
+			if missing := carryMissing(it, live); len(missing) > 0 {
+				e.base = CarryWaiting
+				e.reason = "This version of " + it.Table + " has no " + carryColumnWords(missing) + " yet. The record waits for an update that adds it."
+			} else if e.mark == nil || e.mark.State != CarryApplied {
+				probe = append(probe, it)
+				probeAt = append(probeAt, i)
+			}
+		}
+		evals[i] = e
+	}
+	if len(probe) > 0 {
+		rows, err := c.DB.Rows(ctx, probe)
+		if err != nil {
+			return nil, err
+		}
+		for j, it := range probe {
+			e := &evals[probeAt[j]]
+			row, found := rows[it.Key]
+			live := map[string]bool{}
+			for _, col := range schema[it.Table].Columns {
+				live[col] = true
+			}
+			cols, _ := carryRowOf(it)
+			switch it.Op {
+			case CarryAdded:
+				if found {
+					e.base = CarryConflict
+					e.reason = "A record with this id was saved after the restore. Bringing this one back would replace it."
+				}
+			default:
+				switch {
+				case !found:
+					e.base = CarryConflict
+					e.reason = "This record was deleted after the restore."
+				case !carryMatches(cols, row, it.RestoredColumns, it.Restored, live):
+					e.base = CarryConflict
+					e.reason = "This record was changed after the restore. Bringing it back would replace that change."
+				}
+			}
+		}
+	}
+	for i := range evals {
+		e := &evals[i]
+		e.status = e.base
+		if e.mark != nil {
+			switch e.mark.State {
+			case CarryApplied:
+				e.status, e.reason = CarryApplied, ""
+			case CarryLeftOut:
+				e.status = CarryLeftOut
+			}
+		}
+	}
+	return evals, nil
+}
+
+func carryColumnWords(cols []string) string {
+	if len(cols) == 1 {
+		return "column " + cols[0]
+	}
+	return "columns " + strings.Join(cols[:len(cols)-1], ", ") + " and " + cols[len(cols)-1]
+}
+
+func carryCount(counts *CarryCounts, status string) {
+	switch status {
+	case CarryPending:
+		counts.Pending++
+	case CarryApplied:
+		counts.Applied++
+	case CarryWaiting:
+		counts.Waiting++
+	case CarryConflict:
+		counts.Conflict++
+	case CarryLeftOut:
+		counts.LeftOut++
+	case CarryRefused:
+		counts.Refused++
+	}
+}
+
+func carryLatestJob(st CarryState) *CarryJob {
+	if len(st.Jobs) == 0 {
+		return nil
+	}
+	j := st.Jobs[len(st.Jobs)-1]
+	return &j
+}
+
+func carrySummaryOf(m CarryMeta) CarrySummary {
+	return CarrySummary{ID: m.ID, RestoreID: m.RestoreID, BackupID: m.BackupID, SafetyID: m.SafetyID,
+		Source: m.Source, CreatedAt: m.CreatedAt, History: m.History}
+}
+
+// List returns every set, newest first. It reads only headers and states, so its counts
+// split out only applied and left out; every other item counts as pending. Detail
+// works out waiting, conflict and refused.
+func (c *Carryover) List(ctx context.Context) ([]CarrySummary, error) {
+	entries, err := c.Store.List()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CarrySummary, 0, len(entries))
+	for _, e := range entries {
+		s := carrySummaryOf(e.Meta)
+		total := 0
+		for _, n := range e.Meta.Ops {
+			total += n
+		}
+		history := map[string]bool{}
+		for _, k := range e.Meta.HistoryKeys {
+			history[k] = true
+		}
+		for k, m := range e.State.Marks {
+			if history[k] {
+				continue
+			}
+			carryCount(&s.Counts, m.State)
+		}
+		s.Counts.Pending = max(total-s.Counts.Applied-s.Counts.LeftOut, 0)
+		s.Job = carryLatestJob(e.State)
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// Detail returns a set with each item's status.
+func (c *Carryover) Detail(ctx context.Context, id string) (CarryDetail, error) {
+	set, st, err := c.Store.Load(id)
+	if err != nil {
+		return CarryDetail{}, err
+	}
+	evals, err := c.evaluate(ctx, set, st)
+	if err != nil {
+		return CarryDetail{}, err
+	}
+	return carryDetailOf(set, st, evals), nil
+}
+
+func carryDetailOf(set CarrySet, st CarryState, evals []carryEval) CarryDetail {
+	d := CarryDetail{CarrySummary: carrySummaryOf(carryMetaOf(set)), Items: []CarryItemView{}}
+	hist := map[string]int{}
+	for _, e := range evals {
+		if e.item.History {
+			if id := carryHistoryOf(e.item); id != "" {
+				hist[id]++
+			}
+		}
+	}
+	for _, e := range evals {
+		if e.item.History {
+			continue
+		}
+		it := e.item
+		carryCount(&d.Counts, e.status)
+		d.Items = append(d.Items, CarryItemView{Key: it.Key, Table: it.Table, Kind: it.Kind, RecordID: it.RecordID,
+			MatterID: it.MatterID, Op: it.Op, Fields: it.Fields, Status: e.status, Reason: e.reason,
+			HistoryCount: hist[it.RecordID], Mark: e.mark})
+	}
+	d.Job = carryLatestJob(st)
+	return d
+}
+
+// runningJob reports whether a job of the set is still running and holds any of keys
+// (any key at all when keys is nil).
+func carryRunning(st CarryState, keys map[string]bool) bool {
+	for _, j := range st.Jobs {
+		if j.Status != "running" {
+			continue
+		}
+		if keys == nil {
+			return true
+		}
+		for _, k := range j.Items {
+			if keys[k] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// BringBack starts a job that writes the chosen items back. keys names items from the
+// detail; all takes every item that is ready (pending, or in conflict with force) and
+// was not left out. Waiting, refused and applied items are refused when named and
+// skipped by all; a conflict needs force. History rows of the chosen records come with
+// them (all: every history row still to write). The job runs on after this returns.
+func (c *Carryover) BringBack(ctx context.Context, id string, keys []string, all, force bool, by string) (CarryJob, error) {
+	if c.shutting.Load() {
+		return CarryJob{}, ErrShuttingDown
+	}
+	if !all && len(keys) == 0 {
+		return CarryJob{}, fmt.Errorf("name the items to bring back, or ask for all: %w", ErrBadRequest)
+	}
+	// The gate is taken before the statuses are read, so a job that finishes in the
+	// meantime can't leave this one working from stale marks.
+	release, ok := c.Gate.Try()
+	if !ok {
+		return CarryJob{}, ErrBusy
+	}
+	job, err := c.bringBack(ctx, id, keys, all, force, by, release)
+	if err != nil {
+		release()
+	}
+	return job, err
+}
+
+func (c *Carryover) bringBack(ctx context.Context, id string, keys []string, all, force bool, by string, release func()) (CarryJob, error) {
+	set, st, err := c.Store.Load(id)
+	if err != nil {
+		return CarryJob{}, err
+	}
+	evals, err := c.evaluate(ctx, set, st)
+	if err != nil {
+		return CarryJob{}, err
+	}
+	byKey := map[string]*carryEval{}
+	for i := range evals {
+		byKey[evals[i].item.Key] = &evals[i]
+	}
+	ready := func(e *carryEval) bool {
+		return e.status != CarryApplied && (e.base == CarryPending || (force && e.base == CarryConflict))
+	}
+	var chosen []*carryEval
+	seen := map[string]bool{}
+	if all {
+		for i := range evals {
+			e := &evals[i]
+			if !e.item.History && e.status != CarryLeftOut && ready(e) {
+				chosen = append(chosen, e)
+				seen[e.item.Key] = true
+			}
+		}
+	} else {
+		var refused []string
+		for _, k := range keys {
+			e, ok := byKey[k]
+			if !ok || e.item.History {
+				return CarryJob{}, fmt.Errorf("item %q is not in this carry-over: %w", k, ErrBadRequest)
+			}
+			if seen[k] {
+				continue
+			}
+			if !ready(e) {
+				refused = append(refused, k)
+				continue
+			}
+			chosen = append(chosen, e)
+			seen[k] = true
+		}
+		if len(refused) > 0 {
+			return CarryJob{}, &CarryRefusal{Message: "Some of these items can't be brought back now: they were brought back already, they wait for an update, their table only takes new rows, or someone changed them after the restore (bring those back with force).", Items: refused}
+		}
+	}
+	if len(chosen) == 0 {
+		return CarryJob{}, &CarryRefusal{Message: "Nothing in this carry-over is ready to bring back."}
+	}
+	records := map[string]bool{}
+	for _, e := range chosen {
+		records[e.item.RecordID] = true
+	}
+	for i := range evals {
+		e := &evals[i]
+		if !e.item.History || e.status != CarryPending || seen[e.item.Key] {
+			continue
+		}
+		if all || records[carryHistoryOf(e.item)] {
+			chosen = append(chosen, e)
+			seen[e.item.Key] = true
+		}
+	}
+	if carryRunning(st, seen) {
+		return CarryJob{}, ErrBusy
+	}
+	jobID, err := newBackupID(c.now())
+	if err != nil {
+		return CarryJob{}, err
+	}
+	job := CarryJob{ID: "job-" + jobID, SetID: id, Status: "running", Force: force, By: by, Started: c.now().UTC()}
+	items := make([]CarryItem, len(chosen))
+	for i, e := range chosen {
+		items[i] = e.item
+		job.Items = append(job.Items, e.item.Key)
+	}
+	if err := c.Store.PutJob(id, job); err != nil {
+		return CarryJob{}, err
+	}
+	c.active.Add(1)
+	go c.run(job, items, release)
+	return job, nil
+}
+
+// run stops every running core, writes the items in one transaction, and starts the
+// cores again so they load the rows they keep in memory. It holds the gate throughout.
+func (c *Carryover) run(job CarryJob, items []CarryItem, release func()) {
+	defer c.active.Done()
+	defer release()
+	ctx := context.Background()
+	put := func() {
+		if err := c.Store.PutJob(job.SetID, job); err != nil {
+			c.log().Warn("carry-over: job state not saved", "carryover", job.SetID, "job", job.ID, "error", Scrub(err.Error()))
+		}
+	}
+	var stopErr, applyErr, markErr error
+	var cores []ContainerInfo
+	if c.Runtime != nil {
+		list, err := c.Runtime.ListAllCores(ctx)
+		if err != nil {
+			stopErr = err
+		}
+		for _, core := range list {
+			stop, reject := writerQuiescence(core)
+			if reject && stopErr == nil {
+				stopErr = fmt.Errorf("core %s is %q", core.ID, core.State)
+			}
+			if stop {
+				cores = append(cores, core)
+				job.Stopped = append(job.Stopped, core.ID)
+			}
+		}
+	}
+	if stopErr != nil {
+		job.Stopped = nil
+	} else {
+		// The ids are saved before any stop, so a supervisor that restarts mid-job
+		// starts them again.
+		put()
+		for _, core := range cores {
+			if err := c.Runtime.Stop(ctx, core.ID); err != nil {
+				stopErr = fmt.Errorf("stop %s: %w", core.ID, err)
+				break
+			}
+			info, err := c.Runtime.Inspect(ctx, core.ID)
+			if err != nil {
+				stopErr = fmt.Errorf("inspect %s: %w", core.ID, err)
+				break
+			}
+			if info.Running || info.State == "running" {
+				stopErr = fmt.Errorf("core %s is still running", core.ID)
+				break
+			}
+		}
+	}
+	if stopErr == nil {
+		applyErr = c.DB.Apply(ctx, items)
+		if applyErr == nil {
+			job.Applied = len(items)
+			markErr = c.Store.Mark(job.SetID, job.Items, CarryMark{State: CarryApplied, At: c.now().UTC(), By: job.By, Job: job.ID})
+		}
+	}
+	startErr := c.startCores(ctx, job.Stopped)
+	job.Finished = c.now().UTC()
+	switch {
+	case stopErr != nil:
+		job.Status = "failed"
+		job.Error = "Togavsu couldn't stop the core, so nothing was written. Cause: " + Scrub(stopErr.Error())
+	case applyErr != nil:
+		job.Status = "failed"
+		job.Error = "Nothing was written. Cause: " + Scrub(applyErr.Error())
+	default:
+		job.Status = "completed"
+		if markErr != nil {
+			job.Error = "The records were written, but Togavsu couldn't record that on the Backups tab. Cause: " + Scrub(markErr.Error())
+		}
+	}
+	if startErr != nil {
+		if job.Error != "" {
+			job.Error += " "
+		}
+		job.Error += "The core didn't come back healthy. Cause: " + Scrub(startErr.Error())
+	}
+	put()
+	switch {
+	case job.Status == "failed":
+		c.notify("Bringing back saved work failed", "Togavsu tried to bring back "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
+	case startErr != nil || markErr != nil:
+		c.notify("Saved work is back, but needs attention", "Togavsu brought back "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
+	}
+}
+
+// startCores starts each stopped core and waits for it to be healthy, as a restore
+// does when it brings its writers back.
+func (c *Carryover) startCores(ctx context.Context, ids []string) error {
+	if c.Runtime == nil {
+		return nil
+	}
+	var errs []error
+	for _, id := range ids {
+		info, err := c.Runtime.Inspect(ctx, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("inspect %s: %w", id, err))
+			continue
+		}
+		if !info.Running && info.State != "running" && info.State != "" {
+			if err := c.Runtime.Start(ctx, id); err != nil {
+				errs = append(errs, fmt.Errorf("start %s: %w", id, err))
+				continue
+			}
+		}
+		if err := c.Runtime.WaitHealthy(ctx, id, time.Minute); err != nil {
+			errs = append(errs, fmt.Errorf("health %s: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// carryWritten reports whether the live row shows the item was written: an added or
+// changed item's row reads as staff saved it, a deleted item's row is gone.
+func carryWritten(it CarryItem, rows map[string][]string) bool {
+	row, found := rows[it.Key]
+	if it.Op == CarryDeleted {
+		return !found
+	}
+	if !found {
+		return false
+	}
+	cols, _ := carryRowOf(it)
+	return carryMatches(cols, row, it.SavedColumns, it.Saved, nil)
+}
+
+// Recover finishes bring-backs a supervisor restart cut off. It starts the cores the
+// job stopped, then reads the live rows: Apply is one transaction, so either every item
+// reads as written (the job completed) or none does (it was interrupted and wrote
+// nothing). It tells the admin either way.
+func (c *Carryover) Recover(ctx context.Context) error {
+	if c == nil || c.Store == nil {
+		return nil
+	}
+	release, ok := c.Gate.Acquire(ctx)
+	if !ok {
+		return ErrBusy
+	}
+	defer release()
+	entries, err := c.Store.List()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		for _, job := range e.State.Jobs {
+			if job.Status != "running" {
+				continue
+			}
+			if err := c.recoverJob(ctx, job); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
+	startErr := c.startCores(ctx, job.Stopped)
+	written, missing := 0, 0
+	set, _, err := c.Store.Load(job.SetID)
+	var items []CarryItem
+	if err == nil {
+		want := map[string]bool{}
+		for _, k := range job.Items {
+			want[k] = true
+		}
+		for _, it := range set.Items {
+			if want[it.Key] {
+				items = append(items, it)
+			}
+		}
+		var rows map[string][]string
+		rows, err = c.DB.Rows(ctx, items)
+		if err == nil {
+			for _, it := range items {
+				if carryWritten(it, rows) {
+					written++
+				} else {
+					missing++
+				}
+			}
+		}
+	}
+	job.Finished = c.now().UTC()
+	var subject, body string
+	switch {
+	case err != nil:
+		job.Status = "interrupted"
+		job.Error = "The supervisor restarted during this bring-back, and Togavsu couldn't check what was written. Cause: " + Scrub(err.Error())
+		subject = "Bringing back saved work was interrupted"
+		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". Togavsu couldn't check what was written, so look at that carry-over on the Backups tab. Cause: " + Scrub(err.Error())
+	case missing == 0 && written > 0:
+		if merr := c.Store.Mark(job.SetID, job.Items, CarryMark{State: CarryApplied, At: c.now().UTC(), By: job.By, Job: job.ID}); merr != nil {
+			err = merr
+		}
+		job.Status = "completed"
+		job.Applied = written
+		subject = "Saved work was brought back"
+		body = "The supervisor restarted during a bring-back from carry-over " + job.SetID + ". Its transaction had finished: " + plural(written, "record was", "records were") + " written."
+	default:
+		job.Status = "interrupted"
+		job.Error = "The supervisor restarted during this bring-back. Nothing was written; bring the records back again."
+		subject = "Bringing back saved work was interrupted"
+		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". Nothing was written. Open the Backups tab to bring those records back again."
+		if written > 0 {
+			job.Error = "The supervisor restarted during this bring-back. Some records read as written and some don't; check them before you bring any back again."
+			body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". " + plural(written, "record reads", "records read") + " as written and " + plural(missing, "doesn't", "don't") + ". Check that carry-over on the Backups tab before you bring any back again."
+		}
+	}
+	if startErr != nil {
+		job.Error = strings.TrimSpace(job.Error + " The core didn't come back healthy. Cause: " + Scrub(startErr.Error()))
+		body += " The core didn't come back healthy. Cause: " + Scrub(startErr.Error())
+	}
+	perr := c.Store.PutJob(job.SetID, job)
+	c.notify(subject, body)
+	return errors.Join(startErr, perr)
+}
+
+// LeaveOut marks items left out, or with undo takes that mark away. An item brought
+// back already is never marked. all takes every item not brought back.
+func (c *Carryover) LeaveOut(ctx context.Context, id string, keys []string, all, undo bool, by string) (CarryDetail, error) {
+	if !all && len(keys) == 0 {
+		return CarryDetail{}, fmt.Errorf("name the items, or ask for all: %w", ErrBadRequest)
+	}
+	set, st, err := c.Store.Load(id)
+	if err != nil {
+		return CarryDetail{}, err
+	}
+	byKey := map[string]CarryItem{}
+	for _, it := range set.Items {
+		byKey[it.Key] = it
+	}
+	var pick []string
+	if all {
+		for _, it := range set.Items {
+			if it.History || st.Marks[it.Key].State == CarryApplied {
+				continue
+			}
+			pick = append(pick, it.Key)
+		}
+	} else {
+		var refused []string
+		for _, k := range keys {
+			it, ok := byKey[k]
+			if !ok || it.History {
+				return CarryDetail{}, fmt.Errorf("item %q is not in this carry-over: %w", k, ErrBadRequest)
+			}
+			if st.Marks[k].State == CarryApplied {
+				refused = append(refused, k)
+				continue
+			}
+			pick = append(pick, k)
+		}
+		if len(refused) > 0 {
+			return CarryDetail{}, &CarryRefusal{Message: "These items were brought back already, so they can't be left out.", Items: refused}
+		}
+	}
+	want := map[string]bool{}
+	for _, k := range pick {
+		want[k] = true
+	}
+	if carryRunning(st, want) {
+		return CarryDetail{}, ErrBusy
+	}
+	if undo {
+		err = c.Store.Unmark(id, pick, CarryLeftOut)
+	} else {
+		err = c.Store.Mark(id, pick, CarryMark{State: CarryLeftOut, At: c.now().UTC(), By: by})
+	}
+	if err != nil {
+		return CarryDetail{}, err
+	}
+	if st, err = c.Store.State(id); err != nil {
+		return CarryDetail{}, err
+	}
+	evals, err := c.evaluate(ctx, set, st)
+	if err != nil {
+		return CarryDetail{}, err
+	}
+	return carryDetailOf(set, st, evals), nil
+}
+
+// Job returns one bring-back job.
+func (c *Carryover) Job(id, jobID string) (CarryJob, error) {
+	return c.Store.Job(id, jobID)
+}
+
+// Delete removes a set at the admin's request. A set with a bring-back running stays.
+func (c *Carryover) Delete(ctx context.Context, id string) error {
+	if _, err := c.Store.Meta(id); err != nil {
+		return err
+	}
+	st, err := c.Store.State(id)
+	if err != nil {
+		return err
+	}
+	if carryRunning(st, nil) {
+		return ErrBusy
+	}
+	release, ok := c.Gate.Try()
+	if !ok {
+		return ErrBusy
+	}
+	defer release()
+	return c.Store.Delete(id)
+}
