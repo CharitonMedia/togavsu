@@ -112,6 +112,11 @@ func TestCoreUpdate2DFileEventVisibility(t *testing.T) {
 			if who.only {
 				hiddenCount = 0
 			}
+			// A module's own token without trust:read and books:read can't open the trust
+			// account page, so the feed leaves out the setup's trust account events too.
+			if who.name == "service" {
+				hiddenCount += x.count(`SELECT COUNT(*) FROM core.events WHERE action LIKE 'trust\_account.%'`)
+			}
 			// Only the uploader sees file_upload.created for their own uploads.
 			if who.name != "attorney" {
 				hiddenCount += ownUploads

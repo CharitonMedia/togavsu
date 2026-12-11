@@ -61,11 +61,16 @@ func (s *Service) Timeline(ctx context.Context, p domain.Principal, matter domai
 		if clientView && !row.ClientVisible {
 			continue
 		}
-		// Money entries follow the live payment read, as in the Activities feed.
-		if !s.paymentEventAllows(ctx, p, row) {
+		if !s.fileEventAllows(ctx, p, row) {
 			continue
 		}
-		if !s.fileEventAllows(ctx, p, row) {
+		// A money or books entry shows in full only to a reader who could open its record's
+		// page. Others see that it happened, with no amount or id; a client sees nothing.
+		if guarded, readable := s.recordAccess(ctx, p, row); guarded && !readable {
+			if clientView {
+				continue
+			}
+			out = append(out, withheld(s.timelineRow(ctx, row)))
 			continue
 		}
 		out = append(out, s.timelineRow(ctx, row))
@@ -191,59 +196,36 @@ func (s *Service) timelineRow(ctx context.Context, row domain.Event) TimelineEnt
 	}
 }
 
-// SetPaymentReadable connects feed visibility to billing's current payment policy.
-func (s *Service) SetPaymentReadable(check func(context.Context, domain.Principal, domain.Event) bool) {
-	s.paymentReadable = check
+// SetRecordReadable connects the timeline, the Activities feed and the events API to the
+// core's record pages. For each event, check reports whether it names a money or books
+// record (guarded) and whether p could open that record's own page (readable).
+func (s *Service) SetRecordReadable(check func(context.Context, domain.Principal, domain.Event) (guarded, readable bool)) {
+	s.recordReadable = check
 }
 
-// paymentEventAllows hides a money event unless p could read its record directly. A
-// payment, refund, processor start, payment plan or plan installment needs billing's live
-// read (with no billing wired, those stay hidden). From a bearer, each money record also
-// needs its route's read scope: invoices:read, expenses:read, payments:read or trust:read.
-// A module's own token with no delegated viewer reads invoices, expenses, payments and
-// trust entries only as the books reader, so it also needs books:read (CORE-02), as
-// getPayment and getTrustEntry require.
+// recordAccess reports whether row names a money or books record, and whether p could
+// open that record's own page. With no core wired, payment events stay unreadable.
+func (s *Service) recordAccess(ctx context.Context, p domain.Principal, row domain.Event) (guarded, readable bool) {
+	if s.recordReadable == nil {
+		return row.PaymentEvent(), !row.PaymentEvent()
+	}
+	return s.recordReadable(ctx, p, row)
+}
+
+// paymentEventAllows hides a money or books event unless p could open its record's page.
 func (s *Service) paymentEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
-	scope, books := moneyRecordScope(row)
-	if scope != "" && !bearerHolds(p, scope) {
-		return false
-	}
-	if books && p.ModuleID != "" && p.UserID.IsZero() && !bearerHolds(p, "books:read") {
-		return false
-	}
-	return !row.PaymentEvent() || s.paymentReadable != nil && s.paymentReadable(ctx, p, row)
+	_, readable := s.recordAccess(ctx, p, row)
+	return readable
 }
 
-// moneyRecordScope is the read scope a bearer needs for a money event's record, and
-// whether a module's own token reads that record only as the books reader.
-func moneyRecordScope(row domain.Event) (scope string, books bool) {
-	switch {
-	case row.TrustEvent():
-		return "trust:read", true
-	case row.RecordType == "invoice":
-		return "invoices:read", true
-	case row.RecordType == "expense":
-		return "expenses:read", true
-	case row.RecordType == "payment_plan" || row.RecordType == "payment_plan_occurrence":
-		return "payments:read", false
-	case row.PaymentEvent():
-		return "payments:read", true
-	}
-	return "", false
-}
+// withheldSummary is what a timeline shows for a money or books entry its reader can't
+// open: that something happened, with no amount, name or record id.
+const withheldSummary = "Billing activity"
 
-// bearerHolds is false for a principal with bearer grants that lack scope. Sessions
-// carry no grants here; their routes check roles instead.
-func bearerHolds(p domain.Principal, scope string) bool {
-	if len(p.Scopes) == 0 {
-		return true
-	}
-	for _, s := range p.Scopes {
-		if s == scope {
-			return true
-		}
-	}
-	return false
+// withheld strips a timeline entry down to its time and actor.
+func withheld(row TimelineEntry) TimelineEntry {
+	row.Action, row.Summary, row.RecordType, row.RecordID = "", withheldSummary, "", ""
+	return row
 }
 
 // feedAllows hides unreadable payments, walled matters, contacts and attorney-only files.

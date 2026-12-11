@@ -483,3 +483,14 @@ func nullID(id domain.ID) any {
 	}
 	return string(id)
 }
+
+// RefundPaymentID returns the payment a refund belongs to, with no caller check. The
+// core's timeline uses it to apply the refund page's own read (ListPaymentRefunds) to an
+// event that names only the refund.
+func (s *Service) RefundPaymentID(ctx context.Context, id domain.ID) (domain.ID, error) {
+	row, err := s.refund(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return row.PaymentID, nil
+}
