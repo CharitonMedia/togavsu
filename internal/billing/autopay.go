@@ -1488,19 +1488,28 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 	}
 	subject := "Autopay for invoice " + inv.Number + " didn't go through"
 	processor := s.autopayProcessorName(ctx, c.Processor)
+	// A retry that goes through pays the invoice only when the firm applies autopay
+	// deposits to invoices; otherwise it waits in trust for staff, and the portal still
+	// shows the invoice open, so the client is told to ask the firm before paying again.
+	clientRetry := "if it goes through, the invoice shows as paid in your client portal and you have nothing more to do. To avoid paying twice, check your client portal before you pay another way, or contact the firm."
+	firmRetry := "a retry that goes through still pays the invoice."
+	if s.setting(ctx, "payments.autopay_apply_to_invoice") != "true" {
+		clientRetry = "if it goes through, the firm holds the payment and applies it to the invoice, so your client portal can show the invoice open for a while after it went through. To avoid paying twice, contact the firm before you pay another way."
+		firmRetry = "a retry that goes through is recorded as a trust deposit on the matter and doesn't pay the invoice until you apply it."
+	}
 	if !s.autopayWallOK(ctx, ap.ClientUserID, m.ID) {
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), "An autopay charge needs attention", fmt.Sprintf(autopayWalledText, firm))
 	} else {
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
-			"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open. %s may try the same charge again by itself over the next few days; if it goes through, the invoice shows as paid in your client portal and you have nothing more to do. To avoid paying twice, check your client portal before you pay another way, or contact the firm.%s",
-			dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, processor, s.portalLine(ctx, inv.ID)))
+			"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open. %s may try the same charge again by itself over the next few days; %s%s",
+			dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, processor, clientRetry, s.portalLine(ctx, inv.ID)))
 	}
 	if !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
-		"The autopay charge of %s for invoice %s on %s %s, set for %s, didn't go through. %s got an email. The invoice is still open. Togavsu won't ask for the charge again, but %s may retry it by itself, and a retry that goes through still pays the invoice.",
-		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, client, processor))
+		"The autopay charge of %s for invoice %s on %s %s, set for %s, didn't go through. %s got an email. The invoice is still open. Togavsu won't ask for the charge again, but %s may retry it by itself, and %s",
+		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, client, processor, firmRetry))
 }
 
 // scheduleUnknownEmail asks the responsible attorney, within the wall, to check LawPay for

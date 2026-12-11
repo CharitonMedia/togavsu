@@ -131,6 +131,17 @@ func (r *autopayRig) events(action string) int {
 	return r.f.count(`SELECT count(*) FROM core.billing_records WHERE kind='event' AND body LIKE '%' || $1 || '%'`, `"`+action+`"`)
 }
 
+// unfold joins quoted-printable soft line breaks and line ends in each message body, so a
+// phrase can be matched across them.
+func unfold(msgs []smtpMsg) []smtpMsg {
+	out := make([]smtpMsg, len(msgs))
+	for i, m := range msgs {
+		m.Data = strings.NewReplacer("=\r\n", "", "=\n", "", "\r\n", " ", "\n", " ").Replace(m.Data)
+		out[i] = m
+	}
+	return out
+}
+
 func mailWith(msgs []smtpMsg, text string) bool {
 	for _, m := range msgs {
 		if strings.Contains(m.Data, text) {
@@ -307,6 +318,14 @@ func TestAutopayFailedChargeStaysFailed(t *testing.T) {
 		if !mailWith(r.f.smtp.to(to), "Autopay for invoice "+number+" didn") {
 			t.Fatalf("no failure email to %s", to)
 		}
+	}
+	// With autopay deposits not applied to invoices (the default), a retry that goes
+	// through doesn't pay the invoice, so neither email may say it does.
+	if mailWith(unfold(r.f.smtp.to(apClientEmail)), "nothing more to do") || !mailWith(unfold(r.f.smtp.to(apClientEmail)), "contact the firm before you pay another way") {
+		t.Fatalf("client failure email promises a retry pays the invoice: %q", unfold(r.f.smtp.to(apClientEmail)))
+	}
+	if mailWith(unfold(r.f.smtp.to(attyEmail)), "still pays the invoice") || !mailWith(unfold(r.f.smtp.to(attyEmail)), "doesn't pay the invoice until you apply it") {
+		t.Fatalf("attorney failure email promises a retry pays the invoice: %q", unfold(r.f.smtp.to(attyEmail)))
 	}
 	mails := len(r.f.smtp.messages())
 	r.poll(t)
@@ -868,6 +887,14 @@ func TestAutopayLawPayScheduleRefused(t *testing.T) {
 		if !mailWith(r.f.smtp.to(to), "Autopay for invoice "+number+" didn") {
 			t.Fatalf("no failure email to %s", to)
 		}
+	}
+	// With autopay deposits not applied to invoices (the default), a retry that goes
+	// through doesn't pay the invoice, so neither email may say it does.
+	if mailWith(unfold(r.f.smtp.to(apClientEmail)), "nothing more to do") || !mailWith(unfold(r.f.smtp.to(apClientEmail)), "contact the firm before you pay another way") {
+		t.Fatalf("client failure email promises a retry pays the invoice: %q", unfold(r.f.smtp.to(apClientEmail)))
+	}
+	if mailWith(unfold(r.f.smtp.to(attyEmail)), "still pays the invoice") || !mailWith(unfold(r.f.smtp.to(attyEmail)), "doesn't pay the invoice until you apply it") {
+		t.Fatalf("attorney failure email promises a retry pays the invoice: %q", unfold(r.f.smtp.to(attyEmail)))
 	}
 	mails := len(r.f.smtp.messages())
 	r.poll(t)
