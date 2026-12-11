@@ -1,6 +1,7 @@
 package core
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -1476,17 +1477,37 @@ func TestRestoreCountdownChecksAnUploadFirst(t *testing.T) {
 		}
 		return out["upload_token"].(string)
 	}
-	var good bytes.Buffer
-	if err := supervisor.Encrypt(&good, strings.NewReader("a backup"), f.passOK); err != nil {
-		t.Fatal(err)
+	archive := func(id, pass string) []byte {
+		t.Helper()
+		var plain, out bytes.Buffer
+		tw := tar.NewWriter(&plain)
+		man, _ := json.Marshal(supervisor.Manifest{Format: "togavsu-backup-v1", ID: id})
+		for name, body := range map[string][]byte{"manifest.json": man, "db/dump.sql": []byte("-- dump")} {
+			if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := supervisor.Encrypt(&out, &plain, pass); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
 	}
-	damaged := append([]byte(nil), good.Bytes()...)
+	good := archive("20261001T080000Z-0123456789abcdef", f.passOK)
+	damaged := append([]byte(nil), good...)
 	damaged[len(damaged)-10] ^= 0xff
-	var other bytes.Buffer
-	if err := supervisor.Encrypt(&other, strings.NewReader("a backup"), "another installation's passphrase"); err != nil {
-		t.Fatal(err)
+	cases := map[string][]byte{
+		"not an archive":         []byte("ARCHIVE"),
+		"damaged":                damaged,
+		"another installation's": archive("20261001T080000Z-0123456789abcdef", "another installation's passphrase"),
+		"misnamed":               archive("20250101T080000Z-0123456789abcdef", f.passOK),
 	}
-	for name, body := range map[string][]byte{"not an archive": []byte("ARCHIVE"), "damaged": damaged, "another installation's": other.Bytes()} {
+	for name, body := range cases {
 		token := upload(body)
 		r := admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": f.passOK, "warning_minutes": 5})
 		if r.code != http.StatusBadRequest || r.json["field"] != "upload_token" {
@@ -1496,7 +1517,7 @@ func TestRestoreCountdownChecksAnUploadFirst(t *testing.T) {
 	if f.count() != 0 {
 		t.Fatal("an upload that can't be restored was scheduled")
 	}
-	admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"upload_token": upload(good.Bytes()), "passphrase": f.passOK, "warning_minutes": 5})
+	admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"upload_token": upload(good), "passphrase": f.passOK, "warning_minutes": 5})
 	if f.count() != 1 {
 		t.Fatalf("a good upload armed %d countdowns", f.count())
 	}

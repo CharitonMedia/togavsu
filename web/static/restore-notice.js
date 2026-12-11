@@ -424,7 +424,11 @@
       // saved. Caddy's maintenance answer can also come when the core dropped the
       // connection after saving, so that one may have saved.
       if (maintenance(r)) return r.headers.get("Togavsu-Unavailable") === "held" ? notSaved(r) : lostAnswer();
-      if (r.status === 401) { showSignIn(); return null; }
+      // A sign-in that ended answers 401 with an error, not a page. A form's own 401
+      // page, like a portal password change with the wrong current password, is its
+      // answer and shows as a native submit would.
+      var answerType = (r.headers && r.headers.get && r.headers.get("Content-Type")) || "";
+      if (r.status === 401 && !/html/i.test(answerType)) { showSignIn(); return null; }
       // Togavsu has the save. Show its answer as the native submit would have. A
       // redirect comes back as an address (core savenav.go), since a fetch can't
       // follow one to another site, like a payment provider's card page.

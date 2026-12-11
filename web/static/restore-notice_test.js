@@ -703,6 +703,25 @@ test("a save whose answer drops while it is read keeps the page", async () => {
   }
 });
 
+test("a form's own 401 page shows; a 401 error asks to sign in", async () => {
+  const page = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 401, headers: { "content-type": "text/html; charset=utf-8" }, text: "<p>Your current password is wrong</p>" }
+    : { status: 200, body: { state: "none" } }) });
+  await page.flush();
+  page.doc.dispatch("submit", { target: form(page, { method: "post", action: "/portal/security" }) });
+  await page.flush();
+  assert.deepStrictEqual(page.doc.written, ["open", "<p>Your current password is wrong</p>", "close"]);
+  assert.strictEqual(page.overlay(), null, "no sign-in box over the form's answer");
+  const ended = load({ respond: (now, url, init) => (isPost(init)
+    ? { status: 401, headers: { "content-type": "application/problem+json" }, text: "{}" }
+    : { status: 200, body: { state: "none" } }) });
+  await ended.flush();
+  ended.doc.dispatch("submit", { target: form(ended, { method: "post" }) });
+  await ended.flush();
+  assert.deepStrictEqual(ended.doc.written, []);
+  assert.strictEqual(ended.overlay().getElementsByTagName("h2")[0].textContent, "Sign in to save");
+});
+
 test("a save Togavsu answers with a page shows that page", async () => {
   const p = load({ respond: (now, url, init) => (isPost(init)
     ? { status: 422, headers: { "content-type": "text/html; charset=utf-8" }, text: "<p>Fix the date</p>" }
