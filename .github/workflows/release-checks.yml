@@ -6,9 +6,10 @@ on:
     branches: [batch2, main]
 permissions:
   contents: read
+# Same-repo pushes and pull requests run on the LawLab runners; pull requests from forks stay on GitHub's runners.
 jobs:
   release-checks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     defaults:
       run:
         shell: bash
