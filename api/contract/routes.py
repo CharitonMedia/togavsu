@@ -2405,7 +2405,11 @@ def _billing(api: Contract) -> None:
             "With autopay true (a client trust deposit with the autopay box ticked, on a module with its payment.plans.v1 setup), "
             "Togavsu then calls the module's start_autopay_payment and answers with authorization_url, the module's page where "
             "the client enters the card or bank account; the browser goes there at once. Togavsu never stores, logs or audits that "
-            "address. An Idempotency-Key replay returns the same initialization and payment with a fresh page from the module (409 once the payment is made or the initialization is denied). When the module refuses or gives no answer, the "
+            "address. An Idempotency-Key replay returns the same initialization and payment with a fresh page from the module (409 once the payment is made or the initialization is denied). "
+            "The key is bound in the transaction that stores the initialization, so first submissions sent at the same time with one key make one "
+            "initialization, one grant and one module page; the others get 409 while that page is still opening, and a later replay returns the first. "
+            "A replay checks the caller again as a new submission would: a client walled out of the matter, or no longer a party on it, gets the same "
+            "not_found and no page. When the module refuses or gives no answer, the "
             "answer is 502 module_refused or module_unavailable, nothing is charged, and the initialization is denied so its grant "
             "can't record a payment."
         ),

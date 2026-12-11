@@ -139,18 +139,45 @@ func (s *Service) startAutopayCheckout(ctx context.Context, p domain.Principal, 
 	return row, nil
 }
 
+// reauthorizeCheckout checks the caller of a replay against initialization row as the
+// first submission was checked (InitiateProcessorPayment and checkAutopayInput): only the
+// client, in their own portal session, with the bound matter still shared with them and
+// inside any wall around it, linked to the bound contact, and that contact still a party.
+// A client taken off the matter or walled out since gets the same answer a new submission
+// would, and no page opens.
+func (s *Service) reauthorizeCheckout(ctx context.Context, p domain.Principal, row ProcessorInit) error {
+	if !ClientOnly(p) || p.SessionID.IsZero() || !p.TokenID.IsZero() || p.ModuleID != "" {
+		return domain.Forbidden("Only the client can turn on autopay, from the pay page in their portal. No charge was made.")
+	}
+	return s.clientPaymentAccess(ctx, p, row.MatterID, row.ContactID)
+}
+
+// errCheckoutInFlight answers a replay that comes while the first submission with its
+// Idempotency-Key is still waiting for the module to open its page.
+func errCheckoutInFlight() error {
+	return domain.Conflict("The first submission with this Idempotency-Key is still opening the payment page. Nothing was charged. Try again in a moment.")
+}
+
 // ReopenAutopayCheckout opens the module's page again for initialization id, for an
 // Idempotency-Key replay of the submission that made it: the key stays bound to that one
 // initialization and its one payment, and only the page's address, which is never stored,
-// is fresh. The module ends the session it opened before. Once the payment is recorded, or
-// the initialization was denied, there is no page to open and the answer says so.
+// is fresh. The module ends the session it opened before. The caller is checked again
+// first, walls included. Once the payment is recorded, or the initialization was denied,
+// there is no page to open and the answer says so; while the first submission's call to
+// the module still waits, the answer is a conflict and no second call goes out.
 func (s *Service) ReopenAutopayCheckout(ctx context.Context, p domain.Principal, id domain.ID) (ProcessorInit, error) {
 	var row ProcessorInit
 	if err := s.d.Store.Get(ctx, kindProcessorInit, string(id), &row); err != nil || row.Checkout == nil || row.AuthorizedBy != p.UserID {
 		return ProcessorInit{}, domain.NotFound("processor_initialization")
 	}
+	if err := s.reauthorizeCheckout(ctx, p, row); err != nil {
+		return ProcessorInit{}, err
+	}
 	if _, err := s.payment(ctx, row.PaymentID); err == nil {
 		return ProcessorInit{}, domain.Conflict("This payment was already made. Check your client portal before you pay again.")
+	}
+	if !row.Revoked && row.Status == "authorized" && row.Checkout.Status == checkoutWaiting && s.now().Before(row.ExpiresAt) {
+		return ProcessorInit{}, errCheckoutInFlight()
 	}
 	if row.Revoked || row.Status != "authorized" || row.Checkout.Status != checkoutAnswered || !s.now().Before(row.ExpiresAt) {
 		return ProcessorInit{}, domain.Conflict("This payment page is closed, and nothing was charged on it. Start the payment again.")
