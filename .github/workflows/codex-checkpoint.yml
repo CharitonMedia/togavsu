@@ -59,7 +59,8 @@ jobs:
           sys.path.insert(0,"scripts")
           from build_controller import PROTECTED
           context=json.loads(pathlib.Path("review-context.json").read_text())
-          prefixes=(".github/workflows/","docs/build/prompts/","deploy/controller/",".cursor/",".git/")
+          prefixes=(".github/workflows/","docs/build/prompts/","docs/build/runner-guard/","deploy/controller/",".cursor/",".git/",
+                    "scripts/check_merge_review.py")
           # NUL-separated, unquoted paths; no rename pairing, so both sides of a rename are listed.
           out=subprocess.run(["git","-C","candidate","diff","-z","--name-only","--no-renames",
                               os.environ["BASE_SHA"]+"..."+os.environ["HEAD_SHA"]],check=True,capture_output=True).stdout

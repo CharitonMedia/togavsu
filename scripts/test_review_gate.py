@@ -161,6 +161,11 @@ class ReviewContextTests(unittest.TestCase):
         self.assertNotEqual(self.gate("core-1", "togavsu-core-prd.md"), 0)
         self.assertEqual(self.gate("control", "docs/build/AGENTS.md"), 0)
 
+    def test_runner_guard_and_merge_check_need_the_control_task(self):
+        self.assertNotEqual(self.gate("unassigned", "docs/build/runner-guard/job-started.sh"), 0)
+        self.assertNotEqual(self.gate("unassigned", "scripts/check_merge_review.py"), 0)
+        self.assertEqual(self.gate("control", "docs/build/runner-guard/job-started.sh"), 0)
+
     def test_renaming_a_protected_file_away_needs_the_control_task(self):
         self.assertNotEqual(self.gate("unassigned", "notes/agents.md", renamed_from="docs/build/AGENTS.md"), 0)
         self.assertEqual(self.gate("control", "notes/agents.md", renamed_from="docs/build/AGENTS.md"), 0)
