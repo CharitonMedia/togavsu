@@ -26,7 +26,12 @@ type updateIntent struct {
 	// RollbackPending holds a database rollback that waits until the new core is
 	// confirmed gone, so the undo never runs while that core may still use the new
 	// schema. Recover runs it with these versions, reason and image.
-	RollbackPending bool      `json:"rollback_pending,omitempty"`
+	RollbackPending bool `json:"rollback_pending,omitempty"`
+	// RollbackStarted means a held rollback has begun to change the database (its
+	// undo container is named, or its backup restore is next). A supervisor that
+	// stops after that point emails the admin instead of running it again, since a
+	// second run could restore the backup over writes the first one kept.
+	RollbackStarted bool      `json:"rollback_started,omitempty"`
 	RollbackApplied []int     `json:"rollback_applied,omitempty"`
 	RollbackReason  string    `json:"rollback_reason,omitempty"`
 	RollbackImage   string    `json:"rollback_image,omitempty"`

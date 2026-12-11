@@ -485,6 +485,11 @@ func (u *Updater) rollback(ctx context.Context, opID, backupID, image, reason st
 		u.notify(ctx, "Update stopped: database changes not undone", cause+" It couldn't undo the update's database changes ("+Scrub(revertErr.Error())+") and has no pre-update backup, so those changes are still in the database. The current version is still running. To go back, restore the last backup from before the update in Backups. Togavsu is down while it loads, and changes made since that backup are lost.")
 		return rollbackOutcome{Mode: "preserved_writes"}
 	}
+	_ = u.note(opID, func(rec *updateIntent) {
+		if rec.RollbackPending {
+			rec.RollbackStarted = true
+		}
+	})
 	if err := u.Restore(ctx, backupID); err != nil {
 		u.notify(ctx, "Update rollback failed", cause+" It couldn't undo the update's database changes in place ("+Scrub(revertErr.Error())+"), and restoring pre-update backup "+backupID+" failed too. Cause: "+Scrub(err.Error())+". Restore that backup from Backups before staff go back to work.")
 		return rollbackOutcome{Mode: "failed", Err: err}
@@ -505,6 +510,9 @@ func (u *Updater) revert(ctx context.Context, opID, image string, applied []int)
 		prev = rec.Status
 		rec.RevertName = name
 		rec.Status = "running"
+		if rec.RollbackPending {
+			rec.RollbackStarted = true
+		}
 	}); err != nil {
 		return err
 	}
@@ -1034,7 +1042,9 @@ func (u *Updater) Recover(ctx context.Context) error {
 			continue
 		}
 		if item.RollbackPending {
-			if err := u.finishPendingRollback(ctx, item.ID); err != nil {
+			// reconcileUpdate has already emailed about an undo it found cut short.
+			told := item.RevertName != "" && !item.RevertSettled
+			if err := u.finishPendingRollback(ctx, item.ID, told); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -1045,14 +1055,29 @@ func (u *Updater) Recover(ctx context.Context) error {
 // finishPendingRollback runs the database rollback that abort held back because
 // the new core wasn't confirmed gone. reconcileUpdate has just removed it: a
 // failed update with the previous core serving gets its database put back; an
-// update that turned out to be serving the new core keeps the new schema.
-func (u *Updater) finishPendingRollback(ctx context.Context, opID string) error {
+// update that turned out to be serving the new core keeps the new schema. A
+// rollback that had already started when the supervisor stopped is not run
+// again: the admin is emailed instead, unless told says that was done.
+func (u *Updater) finishPendingRollback(ctx context.Context, opID string, told bool) error {
 	rec, ok, err := u.Journal.Latest(opID)
 	if err != nil || !ok || !rec.RollbackPending {
 		return err
 	}
 	out := rollbackOutcome{Mode: "none"}
-	if rec.Status == "failed" {
+	switch {
+	case rec.RollbackStarted:
+		if !told {
+			u.notify(ctx, "Update needs attention: undoing it was interrupted", "Togavsu stopped while it was putting the database back after a failed update to "+rec.RollbackImage+". It may have finished; an earlier email would say so. Togavsu doesn't run it again, because that could undo work saved since. The current version is running. If staff see errors, restore backup "+rec.BackupID+", taken just before the update, in Backups.")
+		}
+		u.record("update", map[string]string{
+			"status":   "rolled_back",
+			"reason":   rec.RollbackReason,
+			"image":    rec.RollbackImage,
+			"backup":   rec.BackupID,
+			"restored": "false",
+			"rollback": "interrupted",
+		})
+	case rec.Status == "failed":
 		out = u.rollback(context.WithoutCancel(ctx), opID, rec.BackupID, rec.RollbackImage, rec.RollbackReason, rec.RollbackApplied)
 		u.record("update", map[string]string{
 			"status":   "rolled_back",
@@ -1065,6 +1090,7 @@ func (u *Updater) finishPendingRollback(ctx context.Context, opID string) error 
 	}
 	if err := u.note(opID, func(rec *updateIntent) {
 		rec.RollbackPending = false
+		rec.RollbackStarted = false
 		rec.RollbackApplied = nil
 	}); err != nil {
 		return err
