@@ -125,3 +125,101 @@ func TestSendSMTPImplicitTLSVerifiesCertificate(t *testing.T) {
 		t.Fatalf("the server saw %q after a failed handshake", cmd)
 	}
 }
+
+// A stalled implicit-TLS handshake must become a durable per-message retry,
+// not block the next message. Use a short limit on the same path MailTick uses.
+func TestOutboxStalledImplicitTLSRecordsRetryAndContinues(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	accepted := make(chan struct{})
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		close(accepted)
+		buf := make([]byte, 4096)
+		for {
+			if _, err = c.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	e := newEnv(t)
+	e.m.now = func() time.Time { return e.now }
+	clearMail(t, e)
+	if err = e.m.commit(func(st *State) error {
+		e.m.queueMail(st, "first@example.test", "first", "body")
+		e.m.queueMail(st, "second@example.test", "second", "body")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := smtpConfig(t, ln, domain.MailSecurityImplicitTLS)
+	delivered := false
+	e.m.SetMailSender(func(ctx context.Context, msg Message) error {
+		if msg.Subject == "first" {
+			return sendSMTP(ctx, cfg, msg)
+		}
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("subsequent send has no deadline")
+		}
+		delivered = true
+		return nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err = e.m.mailTick(ctx, 200*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected stalled handshake deadline: %v", err)
+	}
+	select {
+	case <-accepted:
+	default:
+		t.Fatal("no real SMTP connection")
+	}
+	select {
+	case <-closed:
+	case <-ctx.Done():
+		t.Fatal("stalled connection not closed")
+	}
+	if !delivered {
+		t.Fatal("later message did not proceed")
+	}
+	pending := snapshot(e).Outbox
+	if len(pending) != 1 || pending[0].Subject != "first" || pending[0].Attempts != 1 || pending[0].LastError == "" || !pending[0].NextAttempt.Equal(e.now.Add(time.Minute)) {
+		t.Fatalf("retry not recorded: %+v", pending)
+	}
+	reopened, err := Open(e.dir, cfg.AuthorSession(), func() time.Time { return e.now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reopened.st.Outbox) != 1 || reopened.st.Outbox[0].Attempts != 1 {
+		t.Fatal("retry did not persist")
+	}
+}
+
+func TestMailTickBoundsEachSend(t *testing.T) {
+	e := newEnv(t)
+	clearMail(t, e)
+	if err := e.m.commit(func(st *State) error { e.m.queueMail(st, "first@example.test", "first", "body"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	e.m.SetMailSender(func(ctx context.Context, _ Message) error {
+		called = true
+		d, ok := ctx.Deadline()
+		if !ok || time.Until(d) > 60*time.Second || time.Until(d) < 55*time.Second {
+			t.Errorf("missing 60 second per-send deadline")
+		}
+		return nil
+	})
+	if err := e.m.MailTick(context.Background()); err != nil || !called {
+		t.Fatalf("mail tick: %v", err)
+	}
+}

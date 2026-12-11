@@ -6,8 +6,18 @@
 //	core migrate      apply the migrations as the core role and seal the append-only tables
 //	                  (TOGAVSU_ADMIN_DATABASE_URL is a superuser and is required; see
 //	                  core.MigrateSealed), verify the seal,
-//	                  print migrated=true|false, and exit; Compose's migrate one-shot and the
-//	                  supervisor's update migrator run it
+//	                  print migrated=true|false, applied=<versions>,
+//	                  renumbered=true when a moved migration took its new number in the
+//	                  ledger, and migrate-report=done in one write, and exit; Compose's
+//	                  migrate one-shot and the supervisor's update migrator run it. Each
+//	                  migration runs in its own transaction; after a failure, applied=
+//	                  names the ones that committed before it.
+//	core migrate-down <v1,v2,...>
+//	                  undo those core migrations with their down sections in one
+//	                  transaction (core.RevertSealed); exit 3, having changed nothing, when
+//	                  one has no down section. It prints reverted=<versions> as soon as the
+//	                  undo commits and reverted=none when it surely changed nothing. The
+//	                  supervisor runs it to undo an update.
 //	core setup-link   print the first-run URL with its current code; refuse a finished install
 //	core setup-code   replace the first-run code and print it; refuse a finished install
 //	core healthcheck  exit 0 when this container's /api/v1/health answers 200 (image HEALTHCHECK)
@@ -23,11 +33,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/bootstrap"
 	"github.com/CharitonMedia/togavsu/internal/core"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -52,6 +65,10 @@ func main() {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			os.Exit(migrate(ctx, os.Stdout, os.Stderr))
+		case "migrate-down":
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			os.Exit(migrateDown(ctx, os.Args[2:], os.Stdout, os.Stderr))
 		default:
 			if code, ok := demoCommand(os.Args[1], os.Args[2:]); ok {
 				os.Exit(code)
@@ -65,21 +82,104 @@ func main() {
 	os.Exit(serve(ctx, os.Stdout, os.Stderr))
 }
 
-// migrate prints migrated=true when any migration was applied, including one applied
-// before a later migration failed, so the supervisor knows whether a rollback applies.
+// migrate prints migrated=true and the applied versions when any migration committed,
+// so the supervisor knows what to undo if a later migration or the new core fails.
+// Each runs in its own transaction, so a failed run still names the ones before it.
 func migrate(ctx context.Context, stdout, stderr io.Writer) int {
 	cfg, err := bootstrap.Load()
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 2
 	}
-	ran, err := core.MigrateSealed(ctx, cfg.DatabaseURL, bootstrap.AdminDatabaseURL())
-	fmt.Fprintf(stdout, "migrated=%t\n", ran)
+	applied, renumbered, err := core.MigrateSealedReport(ctx, cfg.DatabaseURL, bootstrap.AdminDatabaseURL())
+	if errors.Is(err, db.ErrCommitUnknown) {
+		// Which migrations committed isn't known, so no migrated= line: the
+		// supervisor reads that as an unknown outcome and changes nothing.
+		fmt.Fprintln(stderr, "core: migrate:", err.Error())
+		return 1
+	}
+	// One write, ending in migrate-report=done: the supervisor reads a report
+	// without that line as cut off, so an unknown outcome.
+	_, _ = io.WriteString(stdout, migrateReport(applied, renumbered))
 	if err != nil {
 		fmt.Fprintln(stderr, "core: migrate:", err.Error())
 		return 1
 	}
 	return 0
+}
+
+// migrateReport is what core migrate prints once its database work is over.
+// renumbered=true says a moved migration took its new number in the ledger, which
+// undoing the applied versions doesn't put back, so the database changed even with
+// none applied.
+func migrateReport(applied []int, renumbered bool) string {
+	report := fmt.Sprintf("migrated=%t\n", len(applied) > 0 || renumbered)
+	if len(applied) > 0 {
+		report += "applied=" + joinVersions(applied) + "\n"
+	}
+	if renumbered {
+		report += "renumbered=true\n"
+	}
+	return report + "migrate-report=done\n"
+}
+
+// migrateDown undoes the core migrations listed in args[0] (comma-separated). It exits
+// 0 when they were undone, 3 when one has no down section (nothing changed), 2 for a
+// bad command line or configuration and 1 for any other failure.
+func migrateDown(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 {
+		fmt.Fprintln(stderr, "core: migrate-down takes one comma-separated list of versions")
+		return 2
+	}
+	versions, err := parseVersions(args[0])
+	if err != nil {
+		fmt.Fprintln(stderr, "core: migrate-down:", err.Error())
+		return 2
+	}
+	cfg, err := bootstrap.Load()
+	if err != nil {
+		fmt.Fprintln(stderr, err.Error())
+		return 2
+	}
+	// reverted=<versions> goes out the moment the undo commits, and reverted=none
+	// when it surely changed nothing. The supervisor reads a run with neither line
+	// (killed, or a COMMIT that errored) as an unknown outcome.
+	committed := false
+	err = core.RevertSealed(ctx, cfg.DatabaseURL, bootstrap.AdminDatabaseURL(), versions, func() {
+		committed = true
+		fmt.Fprintf(stdout, "reverted=%s\n", joinVersions(versions))
+	})
+	if err == nil {
+		return 0
+	}
+	fmt.Fprintln(stderr, "core: migrate-down:", err.Error())
+	if !committed && !errors.Is(err, db.ErrCommitUnknown) {
+		fmt.Fprintln(stdout, "reverted=none")
+	}
+	if errors.Is(err, db.ErrNotReversible) {
+		return 3
+	}
+	return 1
+}
+
+func joinVersions(versions []int) string {
+	parts := make([]string, len(versions))
+	for i, v := range versions {
+		parts[i] = strconv.Itoa(v)
+	}
+	return strings.Join(parts, ",")
+}
+
+func parseVersions(raw string) ([]int, error) {
+	var out []int
+	for _, part := range strings.Split(raw, ",") {
+		v, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || v < 1 {
+			return nil, fmt.Errorf("version %q", part)
+		}
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 func healthcheck(url string, stderr io.Writer) int {

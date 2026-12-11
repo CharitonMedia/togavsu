@@ -33,6 +33,9 @@ var (
 	ErrVersion = errors.New("db: migration version")
 	// ErrTransaction means a migration asked to run outside a transaction.
 	ErrTransaction = errors.New("db: NO TRANSACTION is not allowed")
+	// ErrNotReversible means a migration has no down section, so Revert can't undo it
+	// in place. Revert checks every version before it changes anything.
+	ErrNotReversible = errors.New("db: migration has no down section")
 )
 
 // Migration is one numbered SQL file.
@@ -49,6 +52,16 @@ type ApplySpec struct {
 	Schema     string
 	Dialect    string
 	Migrations []Migration
+	// OneTransaction runs every pending migration inside one transaction, each in a
+	// savepoint, and commits only when all of them succeed. A failure anywhere rolls
+	// every one of them back, so the database is as it was before the run. Postgres
+	// only: DDL there is transactional.
+	OneTransaction bool
+	// Renumbered, when set, is called once the run has moved a migration this
+	// install ran under an old number to its new one in schema_migrations. That
+	// rewrite commits before the run and no down section puts it back, so a caller
+	// that may need to undo the run learns it can't do so in place.
+	Renumbered func()
 }
 
 var migrationName = regexp.MustCompile(`^(\d+)_([a-z0-9_]+)\.sql$`)
@@ -160,7 +173,111 @@ func ApplyCount(ctx context.Context, db *sql.DB, spec ApplySpec) (int, error) {
 // ApplyCountConn is ApplyCount on one session the caller has already checked out, as
 // ApplySealed does after SET ROLE. The session's search_path is restored afterwards.
 func ApplyCountConn(ctx context.Context, conn *sql.Conn, spec ApplySpec) (int, error) {
-	return migrateOnHeldConn(ctx, conn, spec)
+	versions, err := ApplyVersionsConn(ctx, conn, spec)
+	return len(versions), err
+}
+
+// ApplyVersionsConn is ApplyCountConn that returns the versions applied, in order. With
+// OneTransaction a failed run returns none, because none of them stayed.
+func ApplyVersionsConn(ctx context.Context, conn *sql.Conn, spec ApplySpec) ([]int, error) {
+	return migrateOnHeldConn(ctx, conn, spec, func(ctx context.Context, provider *goose.Provider) ([]int, error) {
+		results, err := provider.Up(ctx)
+		var partial *goose.PartialError
+		if errors.As(err, &partial) {
+			results = partial.Applied
+		}
+		var applied []int
+		for _, r := range results {
+			if r != nil && r.Error == nil && r.Source != nil {
+				applied = append(applied, int(r.Source.Version))
+			}
+		}
+		return applied, err
+	})
+}
+
+// ErrCommitUnknown is a one-transaction run whose COMMIT returned an error: the
+// changes may or may not have gone in.
+var ErrCommitUnknown = errors.New("db: commit outcome unknown")
+
+// RevertConn undoes versions with their down sections, newest first, in one
+// transaction, and removes their schema_migrations rows. Before anything runs it checks
+// that each version is one of spec.Migrations and has a down section; otherwise it
+// returns ErrNotReversible and changes nothing. A failure while undoing rolls the whole
+// revert back.
+func RevertConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, versions []int) error {
+	if len(versions) == 0 {
+		return nil
+	}
+	byVersion := map[int]Migration{}
+	for _, m := range spec.Migrations {
+		byVersion[m.Version] = m
+	}
+	order := append([]int(nil), versions...)
+	sort.Sort(sort.Reverse(sort.IntSlice(order)))
+	for i, v := range order {
+		m, ok := byVersion[v]
+		if !ok {
+			return fmt.Errorf("%w: version %d is not in this release", ErrNotReversible, v)
+		}
+		if !HasDown(m.SQL) {
+			return fmt.Errorf("%w: version %d", ErrNotReversible, v)
+		}
+		if i > 0 && order[i-1] == v {
+			return fmt.Errorf("%w: %d listed twice", ErrVersion, v)
+		}
+	}
+	spec.OneTransaction = true
+	_, err := migrateOnHeldConn(ctx, conn, spec, func(ctx context.Context, provider *goose.Provider) ([]int, error) {
+		var done []int
+		for _, v := range order {
+			if _, err := provider.ApplyVersion(ctx, int64(v), false); err != nil {
+				return done, fmt.Errorf("revert %d: %w", v, err)
+			}
+			done = append(done, v)
+		}
+		return done, nil
+	})
+	return err
+}
+
+// HasDown reports whether sqlText has a goose Down section that does something. A
+// missing section, an empty one, and the "SELECT 1;" placeholder that ensureGoose adds
+// all count as no down section.
+func HasDown(sqlText string) bool {
+	lines := strings.Split(sqlText, "\n")
+	start := -1
+	for i, line := range lines {
+		if gooseAnnotation(line, "Down") {
+			start = i + 1
+			break
+		}
+	}
+	if start < 0 {
+		return false
+	}
+	var body strings.Builder
+	for _, line := range lines[start:] {
+		trimmed := strings.TrimSpace(strings.TrimRight(line, "\r"))
+		if trimmed == "" || strings.HasPrefix(trimmed, "--") {
+			continue
+		}
+		body.WriteString(trimmed)
+		body.WriteByte(' ')
+	}
+	text := strings.TrimSpace(body.String())
+	text = strings.TrimSpace(strings.TrimRight(text, "; "))
+	return text != "" && !strings.EqualFold(text, "SELECT 1")
+}
+
+// gooseAnnotation reports whether line is the goose annotation "-- +goose <word>".
+func gooseAnnotation(line, word string) bool {
+	line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+	if !strings.HasPrefix(line, "--") {
+		return false
+	}
+	fields := strings.Fields(strings.TrimPrefix(line, "--"))
+	return len(fields) == 2 && fields[0] == "+goose" && strings.EqualFold(fields[1], word)
 }
 
 // migrationAfterSearchPath, when set, runs after search_path changes and before goose.
@@ -169,32 +286,45 @@ var migrationAfterSearchPath func(context.Context, *sql.Conn) error
 
 // migrateOnHeldConn validates spec, then runs it on one checked-out connection and
 // restores search_path before the caller puts it back, including when preparation fails.
-func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec) (int, error) {
+// With spec.OneTransaction, run happens inside one transaction that commits only when
+// run returns no error; otherwise it rolls back and the returned versions are nil.
+func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run func(context.Context, *goose.Provider) ([]int, error)) ([]int, error) {
 	if spec.Owner == "" {
-		return 0, fmt.Errorf("%w: owner is required", ErrVersion)
+		return nil, fmt.Errorf("%w: owner is required", ErrVersion)
 	}
 	if spec.Schema != "" && !identName.MatchString(spec.Schema) {
-		return 0, fmt.Errorf("%w: schema %q", ErrVersion, spec.Schema)
+		return nil, fmt.Errorf("%w: schema %q", ErrVersion, spec.Schema)
 	}
 	if len(spec.Migrations) == 0 {
-		return 0, nil
+		return nil, nil
 	}
 	seen := map[int]bool{}
 	for _, m := range spec.Migrations {
 		if m.Version < 1 || seen[m.Version] {
-			return 0, fmt.Errorf("%w: %d", ErrVersion, m.Version)
+			return nil, fmt.Errorf("%w: %d", ErrVersion, m.Version)
 		}
 		seen[m.Version] = true
 		if gooseNoTransaction(m.SQL) {
-			return 0, fmt.Errorf("%w: version %d", ErrTransaction, m.Version)
+			return nil, fmt.Errorf("%w: version %d", ErrTransaction, m.Version)
 		}
 	}
 	files, sums, err := gooseFS(spec.Migrations)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	store := &ledgerStore{owner: spec.Owner, dialect: spec.Dialect, checksums: sums}
 
+	if spec.Dialect == "postgres" {
+		// One run at a time per schema: the ledger read before and after a run then
+		// shows only this run's commits, never another process's.
+		key := "togavsu.migrate:" + spec.Schema
+		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, key); err != nil {
+			return nil, fmt.Errorf("lock migrations: %w", err)
+		}
+		defer func() {
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key)
+		}()
+	}
 	changed := false
 	defer func() {
 		if changed {
@@ -203,32 +333,37 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec) (int
 	}()
 	if spec.Schema != "" {
 		if _, err := conn.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+spec.Schema); err != nil {
-			return 0, err
+			return nil, err
 		}
 		if _, err := conn.ExecContext(ctx, "SET search_path TO "+spec.Schema); err != nil {
-			return 0, err
+			return nil, err
 		}
 		changed = true
 		if migrationAfterSearchPath != nil {
 			if err := migrationAfterSearchPath(ctx, conn); err != nil {
-				return 0, err
+				return nil, err
 			}
 		}
 	}
-	applied := 0
+	var versions []int
 	err = conn.Raw(func(raw any) error {
 		dc, ok := raw.(driver.Conn)
 		if !ok {
 			return fmt.Errorf("db: driver connection is %T", raw)
 		}
-		private := sql.OpenDB(&heldConnector{conn: dc})
+		state := &heldState{}
+		private := sql.OpenDB(&heldConnector{conn: dc, state: state})
 		private.SetMaxOpenConns(1)
 		private.SetMaxIdleConns(1)
 		defer private.Close()
 		if err := ensureLedger(ctx, private, store); err != nil {
 			return err
 		}
-		if err := store.carryMoved(ctx, private); err != nil {
+		moved, err := store.carryMoved(ctx, private)
+		if moved && spec.Renumbered != nil {
+			spec.Renumbered()
+		}
+		if err != nil {
 			return err
 		}
 		provider, err := goose.NewProvider("", private, files,
@@ -239,19 +374,66 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec) (int
 		if err != nil {
 			return err
 		}
-		results, err := provider.Up(ctx)
-		var partial *goose.PartialError
-		if errors.As(err, &partial) {
-			results = partial.Applied
-		}
-		for _, r := range results {
-			if r != nil && r.Error == nil {
-				applied++
+		if !spec.OneTransaction {
+			before, err := ledgerVersions(ctx, private, store, spec.Schema)
+			if err != nil {
+				return err
 			}
+			var runErr error
+			versions, runErr = run(ctx, provider)
+			if runErr == nil {
+				return nil
+			}
+			// Each migration commits on its own, and a COMMIT whose reply was lost
+			// may have gone in. The ledger, not goose's results, says which did.
+			after, err := ledgerVersions(ctx, private, store, spec.Schema)
+			if err != nil {
+				return fmt.Errorf("%w: %w (ledger unreadable: %v)", ErrCommitUnknown, runErr, err)
+			}
+			versions = versions[:0]
+			for _, m := range spec.Migrations {
+				if after[m.Version] && !before[m.Version] {
+					versions = append(versions, m.Version)
+				}
+			}
+			sort.Ints(versions)
+			return runErr
 		}
-		return err
+		if err := state.begin(ctx, dc); err != nil {
+			return err
+		}
+		done, runErr := run(ctx, provider)
+		if runErr != nil {
+			return errors.Join(runErr, state.end(dc, false))
+		}
+		if err := state.end(dc, true); err != nil {
+			// The COMMIT may have reached the server before the error.
+			return fmt.Errorf("%w: %w", ErrCommitUnknown, err)
+		}
+		versions = done
+		return nil
 	})
-	return applied, err
+	return versions, err
+}
+
+// ledgerVersions reads which of the owner's versions schema_migrations holds. Goose's
+// session lock resets search_path when a run ends, so a schema's ledger is found by
+// setting it again first.
+func ledgerVersions(ctx context.Context, db *sql.DB, store *ledgerStore, schema string) (map[int]bool, error) {
+	if schema != "" {
+		if _, err := db.ExecContext(ctx, "SET search_path TO "+schema); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := store.ListMigrations(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int]bool, len(rows))
+	for _, r := range rows {
+		out[int(r.Version)] = true
+	}
+	return out, nil
 }
 
 func ensureLedger(ctx context.Context, db *sql.DB, store *ledgerStore) error {
@@ -275,11 +457,71 @@ func ensureLedger(ctx context.Context, db *sql.DB, store *ledgerStore) error {
 
 // heldConnector serves one already checked-out driver connection to a private pool.
 type heldConnector struct {
-	conn driver.Conn
+	conn  driver.Conn
+	state *heldState
 }
 
 func (c *heldConnector) Connect(context.Context) (driver.Conn, error) {
-	return &heldConn{raw: c.conn}, nil
+	return &heldConn{raw: c.conn, state: c.state}, nil
+}
+
+// heldState is the one outer transaction of a OneTransaction run. While it is open,
+// each transaction goose begins is a savepoint inside it.
+type heldState struct {
+	open bool
+	next int
+}
+
+func execRaw(ctx context.Context, conn driver.Conn, query string) error {
+	e, ok := conn.(driver.ExecerContext)
+	if !ok {
+		return fmt.Errorf("db: driver connection %T cannot run %q", conn, query)
+	}
+	_, err := e.ExecContext(ctx, query, nil)
+	return err
+}
+
+func (s *heldState) begin(ctx context.Context, conn driver.Conn) error {
+	if s == nil {
+		return errors.New("db: one-transaction run has no state")
+	}
+	if err := execRaw(ctx, conn, "BEGIN"); err != nil {
+		return err
+	}
+	s.open = true
+	return nil
+}
+
+// end commits or rolls back the outer transaction. It runs on a context that isn't
+// canceled, so a canceled run still rolls back before the session is reused.
+func (s *heldState) end(conn driver.Conn, commit bool) error {
+	if s == nil || !s.open {
+		return nil
+	}
+	s.open = false
+	query := "ROLLBACK"
+	if commit {
+		query = "COMMIT"
+	}
+	err := execRaw(context.Background(), conn, query)
+	if err != nil && commit {
+		_ = execRaw(context.Background(), conn, "ROLLBACK")
+	}
+	return err
+}
+
+// savepointTx is one goose transaction inside the outer transaction.
+type savepointTx struct {
+	conn driver.Conn
+	name string
+}
+
+func (t savepointTx) Commit() error {
+	return execRaw(context.Background(), t.conn, "RELEASE SAVEPOINT "+t.name)
+}
+
+func (t savepointTx) Rollback() error {
+	return execRaw(context.Background(), t.conn, "ROLLBACK TO SAVEPOINT "+t.name)
 }
 
 func (c *heldConnector) Driver() driver.Driver { return heldDriver{} }
@@ -293,12 +535,16 @@ func (heldDriver) Open(string) (driver.Conn, error) {
 // heldConn delegates to the checked-out session and refuses to close it.
 // Close is a no-op so the private pool cannot return the session to the caller early.
 type heldConn struct {
-	raw driver.Conn
+	raw   driver.Conn
+	state *heldState
 }
 
 func (h *heldConn) Prepare(query string) (driver.Stmt, error) { return h.raw.Prepare(query) }
-func (h *heldConn) Begin() (driver.Tx, error)                 { return h.raw.Begin() }
 func (h *heldConn) Close() error                              { return nil }
+
+func (h *heldConn) Begin() (driver.Tx, error) {
+	return h.BeginTx(context.Background(), driver.TxOptions{})
+}
 
 func (h *heldConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
 	if p, ok := h.raw.(driver.ConnPrepareContext); ok {
@@ -308,6 +554,14 @@ func (h *heldConn) PrepareContext(ctx context.Context, query string) (driver.Stm
 }
 
 func (h *heldConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if h.state != nil && h.state.open {
+		h.state.next++
+		name := "togavsu_step_" + strconv.Itoa(h.state.next)
+		if err := execRaw(ctx, h.raw, "SAVEPOINT "+name); err != nil {
+			return nil, err
+		}
+		return savepointTx{conn: h.raw, name: name}, nil
+	}
 	if b, ok := h.raw.(driver.ConnBeginTx); ok {
 		return b.BeginTx(ctx, opts)
 	}

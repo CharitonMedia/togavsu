@@ -34,24 +34,25 @@ func TestWallLiftsAndRewalls(t *testing.T) {
 			t.Fatalf("Wall changed roles: got %v, want %v", got, roles)
 		}
 	}
-	refuseAdmin := func() {
+	// No wall keeps the admin out; only an admin changes a wall.
+	refuse := func(user *coretest.User) {
 		t.Helper()
-		c.Admin.Must(http.StatusNotFound, "PUT", path+"/wall", map[string]any{"user_ids": []string{}})
+		user.Must(http.StatusForbidden, "PUT", path+"/wall", map[string]any{"user_ids": []string{}})
 	}
-	refuseAdmin()
-	check(404, 200, 404, c.Attorney, c.Attorney)
+	refuse(c.Staff)
+	check(200, 200, 404, c.Attorney, c.Attorney)
 	c.Wall(c.Walled)
 	check(200, 200, 200, c.Admin)
 	c.Wall(c.Walled, c.Staff)
-	refuseAdmin()
-	check(404, 404, 200, c.Staff, c.Staff)
+	refuse(c.Attorney)
+	check(200, 404, 200, c.Staff, c.Staff)
 	c.Wall(c.Walled, c.Attorney)
-	refuseAdmin()
-	check(404, 200, 404, c.Attorney, c.Attorney)
+	refuse(c.Staff)
+	check(200, 200, 404, c.Attorney, c.Attorney)
 
 	// Rewall directly from New's attorney wall to staff, then lift a staff wall.
 	c.Wall(c.Walled, c.Staff)
-	check(404, 404, 200, c.Staff, c.Staff)
+	check(200, 404, 200, c.Staff, c.Staff)
 	c.Wall(c.Walled)
 	check(200, 200, 200, c.Admin)
 
@@ -64,10 +65,14 @@ func TestWallLiftsAndRewalls(t *testing.T) {
 			status = http.StatusNotFound // This matter has no party linked to the client.
 		}
 		user.Must(status, "GET", path, nil)
-		c.Admin.Must(http.StatusNotFound, "GET", path, nil)
+		c.Admin.Must(http.StatusOK, "GET", path, nil)
 		c.Wall(c.Walled, c.Attorney)
-		check(404, 200, 404, c.Attorney, c.Attorney)
+		check(200, 200, 404, c.Attorney, c.Attorney)
 	}
+	// The admin changes a wall they are not on.
+	c.Admin.Must(http.StatusOK, "PUT", path+"/wall", map[string]any{"user_ids": []string{c.Attorney.ID, c.Staff.ID}})
+	check(200, 200, 200, c.Attorney, c.Attorney, c.Staff)
+	c.Wall(c.Walled, c.Attorney)
 	c.Wall(c.Walled, c.Admin)
 	check(200, 404, 404, c.Admin, c.Admin)
 	c.Wall(c.Walled)

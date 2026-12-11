@@ -51,7 +51,8 @@ func (s *Service) activeUser(ctx context.Context, id domain.ID) (domain.User, bo
 }
 
 // flagRecipients is every active admin and the matter's active responsible attorney,
-// each marked with whether the matter's wall lets them read it. PRD 8.4 and 8.17: the
+// each marked with whether the matter's wall lets them read it (it always lets an
+// admin in). PRD 8.4 and 8.17: the
 // below-zero email to the admins and the responsible attorney always goes out, so a
 // walled-out recipient is kept, but raise sends them a notice without the matter's
 // identifiers or balances and no in-app notification (PRD 3: walls apply on every

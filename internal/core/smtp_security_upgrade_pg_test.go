@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
+	"slices"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/db"
@@ -13,16 +15,17 @@ import (
 )
 
 // smtpSecurityMigration is the migration that keeps STARTTLS on port 465 for upgrades.
-const smtpSecurityMigration = 2102
+const smtpSecurityMigration = 2350
 
-// smtpSecurityUpgradeDB migrates a new database up to, not including,
+// smtpSecurityUpgradeDB installs the complete pre-change release, excluding
 // smtpSecurityMigration. It returns a plain pool for migrations, a pool on the core
 // schema, and the full migration list to finish the upgrade with.
-func smtpSecurityUpgradeDB(t *testing.T) (plain, pool *sql.DB, ms []db.Migration) {
+func smtpSecurityUpgradeDB(t *testing.T) (plain, pool *sql.DB, ms []db.Migration, dsn string) {
 	t.Helper()
-	dsn := testDSN(t)
+	adminDSN := testDSN(t)
+	dsn = testkit.AppRole(t, adminDSN)
 	var err error
-	plain, err = db.OpenPostgres(dsn, "")
+	plain, err = db.OpenPostgres(adminDSN, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +36,7 @@ func smtpSecurityUpgradeDB(t *testing.T) (plain, pool *sql.DB, ms []db.Migration
 	}
 	var before []db.Migration
 	for _, m := range ms {
-		if m.Version < smtpSecurityMigration {
+		if m.Version != smtpSecurityMigration {
 			before = append(before, m)
 		}
 	}
@@ -41,22 +44,29 @@ func smtpSecurityUpgradeDB(t *testing.T) (plain, pool *sql.DB, ms []db.Migration
 		t.Fatalf("no migration %d to upgrade to", smtpSecurityMigration)
 	}
 	ctx := context.Background()
-	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: before}); err != nil {
-		t.Fatal(err)
+	if !slices.ContainsFunc(before, func(m db.Migration) bool { return m.Version == 2320 }) {
+		t.Fatal("baseline must include current main through migration 2320")
 	}
 	pool, err = db.OpenPostgres(dsn, "core")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
-	return plain, pool, ms
+	var app string
+	if err := pool.QueryRowContext(ctx, "SELECT current_user").Scan(&app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ApplySealed(ctx, plain, app, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: before}); err != nil {
+		t.Fatal(err)
+	}
+	return plain, pool, ms, dsn
 }
 
-// TestPGMigration2102KeepsSTARTTLSOn465: before mail.smtp_security, every send used
+// TestPGMigration2350KeepsSTARTTLSOn465: before mail.smtp_security, every send used
 // STARTTLS, on port 465 too. An install upgraded with port 465 saved keeps STARTTLS
 // instead of switching to implicit TLS under auto. Other ports, an install with no
 // port, a value already saved and a fresh install keep what they had.
-func TestPGMigration2102KeepsSTARTTLSOn465(t *testing.T) {
+func TestPGMigration2350KeepsSTARTTLSOn465(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name     string
@@ -74,7 +84,7 @@ func TestPGMigration2102KeepsSTARTTLSOn465(t *testing.T) {
 		{name: "port 465 with a saved value", port: "465", saved: domain.MailSecurityImplicitTLS, want: domain.MailSecurityImplicitTLS, implicit: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			plain, pool, ms := smtpSecurityUpgradeDB(t)
+			_, pool, _, dsn := smtpSecurityUpgradeDB(t)
 			// The install was seeded before the setting existed, so it has no row for it.
 			if err := db.ApplyReference(ctx, pool, "postgres"); err != nil {
 				t.Fatal(err)
@@ -90,11 +100,15 @@ func TestPGMigration2102KeepsSTARTTLSOn465(t *testing.T) {
 			if tc.saved != "" {
 				exec(`INSERT INTO settings (id, created_at, updated_at, created_by, key, value) VALUES ('saved', 1, 2, 'admin', 'mail.smtp_security', $1)`, tc.saved)
 			}
-			if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
+			applied, err := MigrateSealedVersions(ctx, dsn, testkit.AdminURL(t))
+			if err != nil {
 				t.Fatal(err)
 			}
+			if !slices.Equal(applied, []int{smtpSecurityMigration}) {
+				t.Fatalf("upgrade applied %v, expected only %d", applied, smtpSecurityMigration)
+			}
 			var got string
-			err := pool.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'mail.smtp_security'`).Scan(&got)
+			err = pool.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'mail.smtp_security'`).Scan(&got)
 			if errors.Is(err, sql.ErrNoRows) {
 				got = ""
 			} else if err != nil {
@@ -130,10 +144,10 @@ func TestPGMigration2102KeepsSTARTTLSOn465(t *testing.T) {
 	}
 
 	// A fresh install runs every migration on an empty settings table, then the
-	// reference seed saves auto. Migration 2102 adds nothing there.
+	// reference seed saves auto. Migration 2350 adds nothing there.
 	t.Run("fresh install", func(t *testing.T) {
-		plain, pool, ms := smtpSecurityUpgradeDB(t)
-		if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
+		_, pool, _, dsn := smtpSecurityUpgradeDB(t)
+		if _, err := MigrateSealedVersions(ctx, dsn, testkit.AdminURL(t)); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.ApplyReference(ctx, pool, "postgres"); err != nil {

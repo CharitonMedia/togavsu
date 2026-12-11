@@ -509,9 +509,10 @@ func fixedSite(path, fn string) bool {
 		}
 	case strings.HasSuffix(slash, "internal/db/migrate.go"):
 		// Positive migration versions, placeholder numbers, the single held connection,
-		// and the first-match count passed to strings.Replace.
+		// the first-match count passed to strings.Replace, slice positions and the two
+		// words of a goose annotation.
 		switch fn {
-		case "LoadFS", "Apply", "ApplyCount", "Rebind", "migrateOnHeldConn", "gooseNoTransaction":
+		case "LoadFS", "Apply", "ApplyCount", "Rebind", "migrateOnHeldConn", "gooseNoTransaction", "RevertConn", "HasDown", "gooseAnnotation":
 			return true
 		}
 	case strings.HasSuffix(slash, "internal/db/goose_store.go"):
@@ -532,9 +533,10 @@ func fixedSite(path, fn string) bool {
 		// Those exist before the registry can be read. A different function in this file is still reported.
 		return fn == "RunFrom" || fn == "runConfig" || fn == "LoadFrom" || fn == "LoadInstalledFrom"
 	case strings.HasSuffix(slash, "cmd/core/main.go"):
-		// Process status 0, 1 and 2, the argument index of "check" and "migrate", the HTTP read-header
-		// guard against slow clients and the shutdown drain. None is a firm setting.
-		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "healthcheck" || fn == "setupCode" || fn == "setupLink"
+		// Process status 0, 1, 2 and 3, the argument index of "check" and "migrate", the lowest
+		// migration version, the HTTP read-header guard against slow clients and the
+		// shutdown drain. None is a firm setting.
+		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "migrateDown" || fn == "parseVersions" || fn == "healthcheck" || fn == "setupCode" || fn == "setupLink"
 	case strings.HasSuffix(slash, "cmd/core/test_install.go"):
 		// Demo build only. Exit statuses and argument-count checks are command protocol.
 		return fn == "testInstallCommand" || fn == "demoModuleCommand"
@@ -692,7 +694,24 @@ func fixedSite(path, fn string) bool {
 		}
 	case strings.HasSuffix(slash, "internal/billing/pdf.go"):
 		// Logo decoding: zero-size image checks and the opaque alpha value of 8-bit color.
-		return fn == "parseLogo" || fn == "flateImage"
+		// Text drawing: the one-run check that keeps an all-Latin-1 string a single Tj.
+		return fn == "parseLogo" || fn == "flateImage" || fn == "text"
+	case strings.HasSuffix(slash, "internal/pdffont/pdffont.go"):
+		// PDF font objects: run indexes, code numbering from 1, descriptor flags and stem
+		// widths, object offsets, subset-tag letters, and the 100-entry bfchar blocks the
+		// CMap format allows. Fixed by the PDF format, not firm limits.
+		switch fn {
+		case "Split", "Use", "Objects", "tag", "toUnicode":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/pdffont/ttf.go"):
+		// TrueType tables: byte offsets, field widths, table tags, cmap formats, glyph
+		// flags and checksum constants of the sfnt format. Not firm limits.
+		switch fn {
+		case "parse", "readCmap", "cmap4", "cmap12", "readLoca", "readAdvances", "scale", "Width",
+			"components", "Subset", "writeSfnt", "checksum", "u16", "u32":
+			return true
+		}
 	case strings.HasSuffix(slash, "internal/billing/money.go"):
 		// Exact multiplication: a zero factor and the int64 overflow check.
 		return fn == "product"

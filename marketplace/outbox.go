@@ -40,6 +40,11 @@ func (m *Market) SetMailSender(send func(context.Context, Message) error) {
 
 // MailTick attempts each queued message once without holding the state lock while sending.
 func (m *Market) MailTick(ctx context.Context) error {
+	// Match the core's default SMTP send limit, per message rather than per tick.
+	return m.mailTick(ctx, 60*time.Second)
+}
+
+func (m *Market) mailTick(ctx context.Context, limit time.Duration) error {
 	m.mailMu.Lock()
 	defer m.mailMu.Unlock()
 	var pending []Message
@@ -63,7 +68,9 @@ func (m *Market) MailTick(ctx context.Context) error {
 		if msg.To == "" {
 			msg.To = cfg.OperatorEmail
 		}
-		delivery := send(ctx, msg)
+		sendCtx, cancel := context.WithTimeout(ctx, limit)
+		delivery := send(sendCtx, msg)
+		cancel()
 		err := m.commit(func(st *State) error {
 			for i := range st.Outbox {
 				if st.Outbox[i].ID == msg.ID {
