@@ -474,11 +474,8 @@
       var type = (r.headers && r.headers.get && r.headers.get("Content-Type")) || "";
       return r.text().then(function (t) {
         stopPage();
-        // A native submit shows its answer as a new entry at the address that answered,
-        // so Back returns to the form and the address names the answer's page.
-        try {
-          if (window.history && window.history.pushState && r.url) window.history.pushState(null, "", r.url);
-        } catch (e) { /* the address can't be set; the answer still shows */ }
+        // Togavsu keeps a page answer for its own load (Togavsu-Location above), so
+        // what reaches here is an error page or one too big to keep, shown in place.
         document.open();
         if (/html/i.test(type)) {
           document.write(t);

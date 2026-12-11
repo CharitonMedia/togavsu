@@ -397,9 +397,23 @@ func TestRestoreOutageInBrowser(t *testing.T) {
 			cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
 		}
 	}
+	var adminCookies []map[string]string
+	for _, ck := range e.admin.http.Jar.Cookies(target) {
+		if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+			adminCookies = append(adminCookies, map[string]string{"name": ck.Name, "value": ck.Value})
+		}
+	}
+	dir := t.TempDir()
+	// Columns Togavsu doesn't know, so the import asks how to read them.
+	csv := filepath.Join(dir, "nov.csv")
+	if err := os.WriteFile(csv, []byte("Transaction Date,Posting Date,Payee,Debit,Credit,Check #,Ref No.\n"+
+		"2026-11-02,2026-11-03,Avery Sample retainer,,\"1,500.00\",,TX1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	const phone, phone2 = "+1 (314) 555-0199", "+1 (314) 555-0177"
-	raw, _ := json.Marshal(map[string]any{"base": proxy.URL, "cookies": cookies, "phone": phone, "phone2": phone2})
-	planFile := filepath.Join(t.TempDir(), "plan.json")
+	raw, _ := json.Marshal(map[string]any{"base": proxy.URL, "cookies": cookies, "phone": phone, "phone2": phone2,
+		"admin_cookies": adminCookies, "account": e.account, "csv": csv})
+	planFile := filepath.Join(dir, "plan.json")
 	if err := os.WriteFile(planFile, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}

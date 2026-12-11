@@ -752,16 +752,18 @@ test("a save Togavsu answers with a page shows that page", async () => {
   assert.strictEqual(p.overlay(), null);
 });
 
-test("a save answered with a page from another address shows it there, as a new entry", async () => {
+test("a save answered with a page Togavsu keeps goes there as its own page load", async () => {
+  const kept = "/trust/bank/acct-1/import?togavsu_answer=0123456789abcdef0123456789abcdef";
   const p = load({ respond: (now, url, init) => (isPost(init)
-    ? { status: 200, url: "https://firm.example/trust/bank/acct-1/import", headers: { "content-type": "text/html; charset=utf-8" }, text: "<p>Map the columns</p>" }
+    ? { status: 204, headers: { "togavsu-location": kept } }
     : { status: 200, body: { state: "none" } }) });
   await p.flush();
   const f = form(p, { method: "post", action: "https://firm.example/trust/bank/acct-1/import" });
   p.doc.dispatch("submit", { target: f });
   await p.flush();
-  assert.deepStrictEqual(p.doc.written, ["open", "<p>Map the columns</p>", "close"]);
-  assert.deepStrictEqual(p.pushed, ["https://firm.example/trust/bank/acct-1/import"], "the answer gets its own history entry at its address");
+  assert.deepStrictEqual(p.assigned, [kept], "a real load, so Back returns to the form and reload shows the answer");
+  assert.deepStrictEqual(p.doc.written, []);
+  assert.deepStrictEqual(p.pushed, []);
 });
 
 test("a save's answer that takes the page's place stops the old page's timers", async () => {

@@ -4,7 +4,11 @@
 //
 //   node restore-outage.mjs plan.json
 //
-// plan.json comes from TestRestoreOutageInBrowser: {base, cookies, phone, phone2}. base
+// A third case uploads a bank statement whose answer is the column mapping page: it
+// must open as its own page, so Back returns to the upload and a reload keeps it.
+//
+// plan.json comes from TestRestoreOutageInBrowser: {base, cookies, phone, phone2,
+// admin_cookies, account, csv}. base
 // is a proxy whose /__qc/mode?to=up|down|save switches it between passing requests on,
 // answering every request as Caddy does while the core is down, and answering only
 // saves that way. Exit 1 on any failed step.
@@ -88,6 +92,33 @@ try {
   ]);
   check((await page.$eval("#pf-phone", (el) => el.value)) === plan.phone2, "pressing Save again saves the second phone");
   await ctx.close();
+
+  // 3. A save answered with a page of its own, here the column mapping step.
+  const actx = await browser.createBrowserContext();
+  const ap = await actx.newPage();
+  ap.on("pageerror", (e) => pageErrors.push(e.message));
+  await ap.setViewport({ width: 1366, height: 900 });
+  await ap.setCookie(...plan.admin_cookies.map((c) => ({ name: c.name, value: c.value, domain: base.hostname, path: "/", httpOnly: true })));
+  const bank = plan.base + "/trust/bank";
+  const upload = "form[action='/trust/bank/" + plan.account + "/import']";
+  await ap.goto(bank, { waitUntil: "networkidle0", timeout: 30000 });
+  const file = await ap.$(upload + " input[type=file]");
+  await file.uploadFile(plan.csv);
+  await Promise.all([
+    ap.waitForNavigation({ waitUntil: "networkidle0", timeout: 30000 }),
+    ap.click(upload + " button[type=submit]"),
+  ]);
+  const mapping = () => ap.evaluate(() => document.body.innerText.includes("Pick which column holds each value"));
+  const answered = ap.url();
+  check(answered.startsWith(plan.base + "/trust/bank/" + plan.account + "/import?") && answered.includes("togavsu_answer="), "the mapping step opens at its own address (" + answered + ")");
+  check(await mapping(), "the mapping step shows");
+  await ap.reload({ waitUntil: "networkidle0", timeout: 30000 });
+  check(ap.url() === answered && (await mapping()), "a reload shows the mapping step again");
+  await ap.goBack({ waitUntil: "networkidle0", timeout: 30000 });
+  check(ap.url() === bank && (await ap.$(upload)) !== null, "Back returns to the upload form (" + ap.url() + ")");
+  await ap.goForward({ waitUntil: "networkidle0", timeout: 30000 });
+  check(ap.url() === answered && (await mapping()), "Forward shows the mapping step again");
+  await actx.close();
 } catch (e) {
   check(false, "step failed: " + e.message);
 } finally {
