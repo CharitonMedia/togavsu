@@ -42,6 +42,13 @@ const (
 	// hold a charge Togavsu never recorded (holdUnknownIn). The invoice gets no new
 	// schedule until staff mark it checked.
 	attentionScheduleUnknown = "schedule_unknown"
+	// attentionMismatch: the module reported an occurrence for a charge the core holds, but
+	// with an amount or due date other than the stored schedule's, so it didn't count as
+	// that scheduled payment; it was set aside (setAsideCharge).
+	attentionMismatch = "occurrence_mismatch"
+	// attentionConflict: the module reported a transaction already deposited on another
+	// matter, so nothing was recorded for it again; it was set aside (setAsideCharge).
+	attentionConflict = "transaction_conflict"
 )
 
 // The payment.plans.v1 operations autopay uses.
@@ -234,6 +241,12 @@ func (s *Service) chargeAttention(ctx context.Context, c AutopayCharge) string {
 	}
 	if c.AttentionCode == attentionSetAside {
 		return "The payment module reported this charge paid or failed, but Togavsu doesn't hold it as scheduled for this autopay. Togavsu recorded any money it charged as a trust deposit on the matter, once, and didn't apply it to the invoice. Check it with the payment module, then mark it as checked."
+	}
+	if c.AttentionCode == attentionMismatch {
+		return "The payment module reported this charge with an amount or date that doesn't match the schedule Togavsu holds, so Togavsu didn't count it as the scheduled payment. Togavsu recorded any money it charged as a trust deposit on the matter, once, and didn't apply it to the invoice. The invoice gets no new autopay charge until this is checked. Check it with the payment module and apply the deposit to the invoice if it belongs there, then mark it as checked."
+	}
+	if c.AttentionCode == attentionConflict {
+		return "The payment module reported this charge paid with a transaction that Togavsu already recorded as a trust deposit on another matter, so Togavsu recorded nothing for it here. The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked."
 	}
 	if c.Status != AutopayChargeScheduled {
 		return ""
@@ -747,13 +760,17 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 			}
 			return domain.NotFound("invoice_autopay_charge")
 		}
-		return s.setAsideCharge(ctx, module, event, eventID, *adopt, true, call, in)
+		return s.setAsideCharge(ctx, module, event, eventID, *adopt, true, call, in, aside{code: attentionSetAside})
 	}
 	if string(c.AutopayID) != optString(in.AutopayID) || string(c.InvoiceID) != optString(in.InvoiceID) {
 		return domain.Invalid("data", "autopay_id and invoice_id don't match the scheduled charge")
 	}
 	if !chargeCounts(*c, event, transaction) {
-		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in)
+		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionSetAside})
+	}
+	if why := occurrenceMismatch(*c, in); why != "" {
+		// Not the payment the client authorized: its money is recorded, set aside.
+		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionMismatch, mismatch: why})
 	}
 	mark := func(t *txn) error { return s.markAutopayEvent(t, module, eventID, event, c.ID, false) }
 	if event == EventModulePlanFailed {
@@ -770,14 +787,38 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 		trust, method := s.autopayDepositTo(ctx, ap)
 		err = s.recordChargePaid(ctx, *c, paidCharge{TransactionID: transaction, AmountCents: domain.Cents(in.AmountCents), TrustID: trust, Source: module, Method: method, Mark: mark})
 	}
+	var dc *depositConflict
+	if errors.As(err, &dc) {
+		// The transaction is already deposited on another matter; nothing was recorded.
+		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionConflict, other: dc.Matter})
+	}
 	if errors.Is(err, errChargeNotOwn) {
 		// The charge changed after it was read; nothing was recorded.
 		if c, err = s.chargeRow(ctx, c.ID, false); err != nil || c == nil {
 			return firstErr(err, domain.NotFound("invoice_autopay_charge"))
 		}
-		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in)
+		return s.setAsideCharge(ctx, module, event, eventID, *c, false, "", in, aside{code: attentionSetAside})
 	}
 	return err
+}
+
+// occurrenceMismatch says, in words, how an occurrence the module reports for a charge the
+// core holds as scheduled (or failed, for the processor's own retry) differs from the
+// stored schedule: its amount or its due date. It is empty when both match, or when the
+// charge is paid, since a repeat of its own transaction records nothing either way.
+func occurrenceMismatch(c AutopayCharge, in ModuleOccurrence) string {
+	if c.Status != AutopayChargeScheduled && c.Status != AutopayChargeFailed {
+		return ""
+	}
+	due := in.DueOn
+	if d, err := time.Parse(time.DateOnly, strings.TrimSpace(in.DueOn)); err == nil {
+		due = d.Format(time.DateOnly)
+	}
+	if domain.Cents(in.AmountCents) == c.AmountCents && due == c.ScheduledFor {
+		return ""
+	}
+	return "Togavsu holds this charge as " + dollars(c.AmountCents) + " due " + c.ScheduledFor + "; the payment module reported " +
+		dollars(domain.Cents(in.AmountCents)) + " due " + in.DueOn + "."
 }
 
 func firstErr(err, otherwise error) error {
@@ -845,15 +886,27 @@ func (s *Service) autopaySourceTrust(ctx context.Context, ap InvoiceAutopay) (do
 	return src.TrustAccountID, src.Method
 }
 
+// aside is why an occurrence event is set aside: code is the charge's attention flag.
+type aside struct {
+	// code is attentionSetAside (the core doesn't hold the charge as scheduled for the
+	// autopay), attentionMismatch or attentionConflict.
+	code string
+	// mismatch is the expected and reported amount and due date, for attentionMismatch.
+	mismatch string
+	// other is the matter the transaction is already deposited on, for attentionConflict.
+	other domain.ID
+}
+
 // setAsideCharge records an occurrence event that doesn't count toward an autopay charge
 // (see RecordModuleAutopayOccurrence). The charge keeps its status, transaction and
 // payment, and nothing is applied to the invoice. Money the module charged is recorded
 // once (by transaction id, as every module charge is) as a completed trust deposit on the
-// autopay's matter. The charge is flagged set_aside for staff, the event row says so, and
-// staff are emailed once the transaction commits. adopt saves c first: a charge the core
-// never held, from an abandoned schedule_invoice call (call) or one the module reported
-// for the autopay on its own.
-func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID string, c AutopayCharge, adopt bool, call string, in ModuleOccurrence) error {
+// autopay's matter; a transaction already deposited on another matter records nothing and
+// the event is set aside again as a conflict. The charge is flagged with why.code for
+// staff, the event row says set aside, and staff are emailed once the transaction commits.
+// adopt saves c first: a charge the core never held, from an abandoned schedule_invoice
+// call (call) or one the module reported for the autopay on its own.
+func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID string, c AutopayCharge, adopt bool, call string, in ModuleOccurrence, why aside) error {
 	ap, err := s.autopayRow(ctx, c.AutopayID, false)
 	if err != nil {
 		return err
@@ -885,19 +938,31 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 		if row == nil {
 			return domain.NotFound("invoice_autopay_charge")
 		}
-		if paid {
+		if paid && why.code != attentionConflict {
 			if _, err = s.autopayDeposit(t, ap, paidCharge{TransactionID: transaction, AmountCents: domain.Cents(in.AmountCents), TrustID: trust, Source: module, Method: method}); err != nil {
 				return err
 			}
 		}
 		before := *row
-		row.AttentionCode, row.UpdatedAt = attentionSetAside, s.now()
+		row.AttentionCode, row.UpdatedAt = why.code, s.now()
 		if err := s.updateCharge(t.ctx, *row); err != nil {
 			return err
 		}
-		return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row),
-			"The payment module reported a charge "+what+" that Togavsu doesn't hold as scheduled for autopay "+string(ap.ID)+"; it was set aside")
+		note := "The payment module reported a charge " + what + " that Togavsu doesn't hold as scheduled for autopay " + string(ap.ID) + "; it was set aside"
+		switch why.code {
+		case attentionMismatch:
+			note = "The payment module reported charge " + c.ScheduledID + " " + what + " with values that don't match its schedule; it was set aside. " + why.mismatch
+		case attentionConflict:
+			note = "The payment module reported charge " + c.ScheduledID + " paid with transaction " + transaction + ", already deposited on matter " + string(why.other) + "; nothing was recorded and it was set aside"
+		}
+		return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), note)
 	})
+	var dc *depositConflict
+	if errors.As(err, &dc) && why.code != attentionConflict {
+		// The transaction is already deposited on another matter: nothing was recorded, and
+		// the event is set aside as a conflict instead.
+		return s.setAsideCharge(ctx, module, event, eventID, c, adopt, call, in, aside{code: attentionConflict, other: dc.Matter})
+	}
 	if errors.Is(err, errEventRepeat) {
 		return nil
 	}
@@ -910,17 +975,52 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 	}
 	name := s.autopayProcessorName(ctx, module)
 	ctx = context.WithoutCancel(ctx)
-	s.logPaymentError(ctx, ap.MatterID, "PAY-AUTOPAY-ASIDE", name+" reported charge "+c.ScheduledID+" for invoice "+inv.Number+" "+what+" (transaction "+tx+
-		"), but Togavsu doesn't hold it as scheduled for autopay "+string(ap.ID)+". It was set aside for staff to check.", "", "")
-	text := name + " reported an autopay charge " + what + " for invoice " + inv.Number + " that Togavsu doesn't hold as scheduled for this autopay. Most likely it ran a charge that was cancelled, or one it set up for an autopay that was turned off or replaced. "
-	if paid {
-		text += "Togavsu recorded the " + dollars(domain.Cents(in.AmountCents)) + " it charged as a trust deposit on the matter, once, but didn't apply it to the invoice. "
-	} else {
-		text += "Nothing was charged and nothing changed. "
+	title := "Check an autopay charge with the payment module"
+	var logText, text string
+	switch why.code {
+	case attentionMismatch:
+		logText = name + " reported charge " + c.ScheduledID + " for invoice " + inv.Number + " " + what + " (transaction " + tx + ") with an amount or date that doesn't match its schedule. " +
+			why.mismatch + " It was set aside for staff to check."
+		text = name + " reported the autopay charge for invoice " + inv.Number + " " + what + ", but not as it was scheduled. " + why.mismatch + " Togavsu didn't count it as the scheduled payment the client authorized. "
+		if paid {
+			text += "Togavsu recorded the " + dollars(domain.Cents(in.AmountCents)) + " it charged as a trust deposit on the matter, once, but didn't apply it to the invoice. "
+		} else {
+			text += "Nothing was charged and nothing changed. "
+		}
+		text += "The invoice gets no new autopay charge until this is checked. Check the charge with the payment module and apply the deposit to the invoice if it belongs there, then mark it as checked on the autopay page."
+	case attentionConflict:
+		other := s.otherMatterName(ctx, why.other)
+		logText = name + " reported charge " + c.ScheduledID + " for invoice " + inv.Number + " paid with transaction " + tx + ", which Togavsu already recorded as a trust deposit on " + other +
+			". Nothing was recorded for it here, and it was set aside for staff to check."
+		text = name + " reported the autopay charge for invoice " + inv.Number + " paid with a transaction that Togavsu already recorded as a trust deposit on " + other +
+			". A transaction is deposited once, so Togavsu recorded nothing for it on this matter and didn't apply anything to the invoice. The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked on the autopay page."
+	default:
+		logText = name + " reported charge " + c.ScheduledID + " for invoice " + inv.Number + " " + what + " (transaction " + tx +
+			"), but Togavsu doesn't hold it as scheduled for autopay " + string(ap.ID) + ". It was set aside for staff to check."
+		text = name + " reported an autopay charge " + what + " for invoice " + inv.Number + " that Togavsu doesn't hold as scheduled for this autopay. Most likely it ran a charge that was cancelled, or one it set up for an autopay that was turned off or replaced. "
+		if paid {
+			text += "Togavsu recorded the " + dollars(domain.Cents(in.AmountCents)) + " it charged as a trust deposit on the matter, once, but didn't apply it to the invoice. "
+		} else {
+			text += "Nothing was charged and nothing changed. "
+		}
+		text += "Check the charge with the payment module, then mark it as checked on the autopay page."
 	}
-	text += "Check the charge with the payment module, then mark it as checked on the autopay page."
-	s.sendAutopayAttention(ctx, ap, "Check an autopay charge with the payment module", text+"\nScheduled charge id: "+c.ScheduledID+"\nTransaction id: "+tx)
+	s.logPaymentError(ctx, ap.MatterID, "PAY-AUTOPAY-ASIDE", logText, "", "")
+	s.sendAutopayAttention(ctx, ap, title, text+"\nScheduled charge id: "+c.ScheduledID+"\nTransaction id: "+tx)
 	return nil
+}
+
+// otherMatterName names a matter in a set-aside notice about another matter: its number and
+// name, or only that it is walled, since the notice goes to people on the first matter.
+func (s *Service) otherMatterName(ctx context.Context, matter domain.ID) string {
+	if v, err := s.d.Walls.View(ctx, domain.Principal{}, matter); err != nil || v.Walled {
+		return "another matter, which is walled, so this notice doesn't name it"
+	}
+	m, err := s.d.Practice.Matter(ctx, matter)
+	if err != nil {
+		return "another matter"
+	}
+	return "matter " + m.Number + ", " + m.Name
 }
 
 // autopayPaymentByReference is the module's payment on matter with that transaction id, if
@@ -1134,6 +1234,12 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 		}
 		if row.AttentionCode == attentionSetAside {
 			why += "; the charge it reported stays set aside"
+		}
+		if (row.AttentionCode == attentionMismatch || row.AttentionCode == attentionConflict) && row.Status == AutopayChargeScheduled {
+			// The module reported this schedule ran, so the core no longer holds it as live
+			// and the invoice may be scheduled again.
+			row.Status = AutopayChargeCancelled
+			why += "; the module reported this schedule ran, so it is marked cancelled and what it reported stays set aside"
 		}
 		if row.AttentionCode == attentionScheduleUnknown {
 			why = "Staff checked the processor for a schedule whose outcome was unknown; the invoice may be scheduled again"
