@@ -1313,6 +1313,9 @@ type adminView struct {
 	HelpPath         string
 	Modules          any
 	AICalls          any
+	// BackupsTab and UpdatesTab are the Backups and Updates tabs' panels (BackupsAdmin).
+	BackupsTab       *BackupsPanel
+	UpdatesTab       *UpdatesPanel
 	MigrationPreview []MigrationPreviewRow
 	MigrationNotice  string
 	// MigrationMatters feeds the Opening invoices matter picker. MigrationHasMatters is
@@ -1441,6 +1444,18 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	case settings.TabModules:
 		if h.Modules != nil {
 			if v.Modules, err = h.Modules.Panel(r, p); err != nil {
+				return "", "", nil, err
+			}
+		}
+	case settings.TabBackups:
+		if h.Backups != nil && !demo.Enabled {
+			if v.BackupsTab, err = h.Backups.Backups(r, p); err != nil {
+				return "", "", nil, err
+			}
+		}
+	case settings.TabUpdates:
+		if h.Backups != nil && !demo.Enabled {
+			if v.UpdatesTab, err = h.Backups.Updates(r, p); err != nil {
 				return "", "", nil, err
 			}
 		}
