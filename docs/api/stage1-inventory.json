@@ -79,10 +79,10 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "889e97291e37c223cd67c8cff266d944d3b98a352acccea4297f64da8e311391",
+    "api/openapi/v1/openapi.json": "446473ab28c4113866880b06bd7b91f232a28ae3650682b4d768edfdba326a95",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
-    "api/openapi/v1/mcp-tools.json": "86f1562fb7a12f40359cc7788c818ca79bad5dfea7e0d8c7a036711fad13fa69",
-    "docs/api/coverage.md": "ef8d8478eeed1cff270f24769b5e854e098e52d776800b1ec62d555b7783b91b"
+    "api/openapi/v1/mcp-tools.json": "9e5d940d234a4ace99de8f78aca9dc9ad20e46442d7650004466a051675e3265",
+    "docs/api/coverage.md": "b27987b4a034a4c466b568093cd7a2266aaff8b8cc60efe7a72823ea337d30bb"
   },
   "intentional_generated_deltas": [
     {
@@ -275,6 +275,13 @@
         "docs/api/coverage.md"
       ],
       "change": "CORE-41 and CORE-42. getPortalLink (GET /api/v1/portal/links, staff or a module, invoices:read, kind invoice, plan or payment_method) returns the client portal address the invoice email carries, after the caller's read of the record. x-togavsu-event-scopes adds invoices.sent and invoices.due_soon (invoices:read), calendar.event_created, calendar.event_updated and calendar.event_deleted (calendar:read) and the payments.* plan and autopay events (payments:read), and WebhookEvent gains invoice_id, plan_id, occurrence_id, autopay_id, payment_id and amount_cents."
+    },
+    {
+      "id": "portal-link-signature-kind",
+      "files": [
+        "api/openapi/v1/openapi.json"
+      ],
+      "change": "CORE-42 kind signature. getPortalLink takes kind signature with a signature request id and returns /portal/signatures/{id} on the firm's host, after the caller's read of that request through lawpay-docuseal's signature_requests view, so walls apply; 409 when lawpay-docuseal is off. The page needs the portal sign-in, checks that the client is a signer on the request and only then opens the module's sign tab."
     },
     {
       "id": "settings-and-manifest-match-core",

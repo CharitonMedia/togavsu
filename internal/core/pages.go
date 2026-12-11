@@ -297,10 +297,10 @@ func (a *App) loginStep(w http.ResponseWriter, r *http.Request, res identity.Log
 	case res.SessionToken != "":
 		signIn(w, r, res)
 		roles, _ := domain.ParseRoles(res.User.Roles)
-		http.Redirect(w, r, afterSignInPath(domain.Principal{
+		http.Redirect(w, r, signingReturn(w, r, afterSignInPath(domain.Principal{
 			UserID: res.User.ID, Roles: roles, Source: domain.SourceUI,
 			MustChangePassword: res.User.MustChangePassword,
-		}), http.StatusSeeOther)
+		})), http.StatusSeeOther)
 	case res.TOTPToken != "":
 		render(w, http.StatusOK, "totp", view{Title: "Two-factor code", Token: res.TOTPToken})
 	case res.EnrollmentToken != "":

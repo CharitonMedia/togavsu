@@ -103,6 +103,7 @@
     "createPayment",
     "createPaymentPlan",
     "createPaymentRefund",
+    "createPleading",
     "createPracticeArea",
     "createProblemReport",
     "createReferralSource",
@@ -2870,7 +2871,7 @@
       "literal_rows": [],
       "assertion_statements": [
         "self.assertGreaterEqual(len(publishers), 6)",
-        "self.assertEqual( found, { \"bulk\": \"bulkFile\", \"import\": \"bulkFile\", \"conversion\": \"convertFile\", \"upload\": \"publishFile\", \"new_version\": \"addFileVersion\", \"copy\": \"restoreFileVersion\", \"editor\": \"runEditor\", }, )",
+        "self.assertEqual( found, { \"bulk\": \"bulkFile\", \"import\": \"bulkFile\", \"conversion\": \"convertFile\", \"upload\": \"publishFile\", \"new_version\": \"addFileVersion\", \"copy\": \"restoreFileVersion\", \"editor\": \"runEditor\", \"pleading\": \"createPleading\", }, )",
         "self.assertIn(\"file.version_created\", operation[\"x-togavsu-events\"], operation[\"operationId\"])",
         "self.assertEqual(publication[\"emit_after\"], \"commit\", operation[\"operationId\"])",
         "self.assertEqual(publication[\"on_failure\"], \"no_event_no_grant\", operation[\"operationId\"])",
@@ -10112,7 +10113,7 @@
       "literal_rows": [],
       "assertion_statements": [
         "self.assertEqual(uncovered, [])",
-        "self.assertEqual( exempt, [ \"saveCalendarAccount\", \"deleteCalendarAccount\", \"saveCalendarLink\", \"deleteCalendarLink\", \"syncCalendarLink\", \"testCalendarLink\", \"putFileChunk\", \"completeFileUpload\", \"exchangeModuleDeviceGrant\", \"putModuleSecret\", \"deleteModuleSecret\", \"callModuleContract\", \"pushModuleContractEvent\", \"putModuleBannerOrder\", \"initPortalPay\", \"logPaymentClientError\", \"chargeOperatingFee\", \"reportOperatingIntakeWriteFailure\", \"receiveLawPayWebhook\", ], )",
+        "self.assertEqual( exempt, [ \"saveCalendarAccount\", \"deleteCalendarAccount\", \"saveCalendarLink\", \"deleteCalendarLink\", \"syncCalendarLink\", \"testCalendarLink\", \"putFileChunk\", \"completeFileUpload\", \"cancelScheduledRestore\", \"exchangeModuleDeviceGrant\", \"putModuleSecret\", \"deleteModuleSecret\", \"callModuleContract\", \"pushModuleContractEvent\", \"putModuleBannerOrder\", \"initPortalPay\", \"logPaymentClientError\", \"chargeOperatingFee\", \"reportOperatingIntakeWriteFailure\", \"receiveLawPayWebhook\", ], )",
         "self.assertEqual(_operation(self.spec, \"cancelTrustReplenishment\")[\"x-togavsu-events\"], [\"trust.replenishment_cancelled\"])",
         "self.assertEqual(_operation(self.spec, \"satisfyTrustReplenishment\")[\"x-togavsu-events\"], [\"trust.replenishment_satisfied\"])",
         "self.assertEqual(_operation(self.spec, \"bulkCustomFieldValue\")[\"x-togavsu-events\"], [\"custom_field.updated\"])",

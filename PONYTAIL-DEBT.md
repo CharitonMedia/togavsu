@@ -64,7 +64,7 @@ ponytail: since 2026-11-16 new assignments run Cursor's CLI in the lane job with
 3. `internal/practice/contact_hub.go` `MatterChoices` — the contact page and the new contact form suggest at most `api.max_page_size` (200 by default) open matters the user can write, newest opened first, and only to a user who may write contacts. Ceiling: an older matter is not in the suggestions; `MatchMatter` still finds it on submit when its full number or name is typed. Upgrade path: a search-as-you-type matter lookup behind the picker. Trigger: a firm reports a matter it cannot find in the picker, or the contact page's p95 passes 300 ms with the cap in place.
 4. `internal/practice/matter_picker.go` `PickerMatters`: every matter picker (billing, trust, calendar, Doc Tender, LawPay, migration and the practice pages) lists at most `api.max_page_size` (200 by default) matters the user can read, open matters first and then newest opened, and the pickable list also leaves out closed, archived and no-go matters. Ceiling: once a firm passes the cap, an older matter is not in the list, and the form takes its typed matter id instead. Upgrade path: a search-as-you-type matter lookup behind the pickers. Trigger: a firm reports a matter it cannot find in a picker, or an install's open matters near the cap.
 
-Debt count: 72.
+Debt count: 73.
 
 ## Integration ceilings
 
