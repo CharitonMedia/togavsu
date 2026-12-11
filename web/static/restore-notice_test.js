@@ -555,6 +555,28 @@ test("a save that sends staff to the payment provider goes there, as a native su
   assert.strictEqual(p.overlay(), null, "no outage box");
 });
 
+test("pressing save again while the save is still on its way sends it once", async () => {
+  let answer;
+  const p = load({ respond: (now, url, init) => (isPost(init)
+    ? new Promise((res) => { answer = res; })
+    : { status: 200, body: { state: "none" } }) });
+  await p.flush();
+  const f = form(p, { method: "post", action: "/matters/1/notes" });
+  f.fields = [["note", "Called the client"]];
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.strictEqual(p.requests.filter((r) => isPost(r.init)).length, 1, "the first save is out");
+  for (let i = 0; i < 3; i++) assert.ok(p.doc.dispatch("submit", { target: f }).defaultPrevented, "press " + i + " held");
+  await p.flush();
+  assert.strictEqual(p.requests.filter((r) => isPost(r.init)).length, 1, "no second save while the first is out");
+  answer({ status: 200, redirected: true, url: "https://firm.example/matters/1?notice=Saved", headers: { "content-type": "text/html" }, text: "<p>ok</p>" });
+  await p.flush();
+  assert.deepStrictEqual(p.assigned, ["https://firm.example/matters/1?notice=Saved"]);
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.strictEqual(p.requests.filter((r) => isPost(r.init)).length, 2, "a later press saves again");
+});
+
 test("a save Togavsu's maintenance page answers keeps the page and what was typed", async () => {
   const p = load({ respond: (now, url, init) => (isPost(init)
     ? { status: 503, body: "html", headers: { "content-type": "text/html" }, text: "<h1>Togavsu isn't answering right now</h1>" }

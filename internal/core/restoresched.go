@@ -75,6 +75,10 @@ type pendingRestore struct {
 	startsAt  time.Time
 	warning   int
 	reason    string
+	// reqID is the request id the restore's Idempotency-Key keeps. The countdown
+	// sends it when it starts the restore, so a retry after the core restarts finds
+	// that restore instead of setting another.
+	reqID string
 }
 
 func (p *pendingRestore) json() map[string]any {
@@ -340,7 +344,11 @@ func (s *restoreSched) fire(p *pendingRestore) {
 	err := s.b.stillAllowed(ctx, p.by)
 	var rec supRestore
 	if err == nil {
-		rec, err = s.b.startRestore(ctx, p.by, p.src)
+		start := ctx
+		if p.reqID != "" {
+			start = withRestoreRequest(ctx, p.reqID)
+		}
+		rec, err = s.b.startRestore(start, p.by, p.src)
 	}
 	s.mu.Lock()
 	s.starting = false

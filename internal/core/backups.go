@@ -1181,7 +1181,7 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string)
 	now := b.now()
 	owned, _ := r.Context().Value(formUploadKey{}).(bool)
 	pend := &pendingRestore{src: req.src, formOwned: owned && req.src.upload != "", by: p, createdAt: now,
-		startsAt: now.Add(time.Duration(req.warning) * time.Minute), warning: req.warning, reason: req.reason}
+		startsAt: now.Add(time.Duration(req.warning) * time.Minute), warning: req.warning, reason: req.reason, reqID: reqID}
 	if req.warning > 0 {
 		// A stored backup must be there now, so users are never warned about a restore
 		// that can't run. The supervisor checks it again when the countdown ends.
@@ -1248,8 +1248,9 @@ func (b *backups) startRestore(ctx context.Context, p domain.Principal, src rest
 	}
 	if err != nil && admitUnsure(err) {
 		// The answer was lost or the supervisor was busy, maybe with this same
-		// request: ask what this request id did before calling it failed.
-		got, ok, lerr := b.restoreByRequest(context.WithoutCancel(ctx), req)
+		// request: ask what this request id did before calling it failed. The ask
+		// keeps the caller's deadline; one that runs out leaves the key to ask again.
+		got, ok, lerr := b.restoreByRequest(ctx, req)
 		switch {
 		case lerr == nil && ok:
 			rec, err = got, nil

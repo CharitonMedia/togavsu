@@ -1069,6 +1069,43 @@ func TestRestoreAnswerLostIsAskedNotRepeated(t *testing.T) {
 	}
 }
 
+// The countdown starts its restore under the request id its Idempotency-Key keeps, so
+// when the answer to that start is lost the core finds the restore instead of losing it.
+func TestRestoreCountdownStartsUnderItsKeysRequestID(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	set := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Bad import"}
+	if r := f.admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "cd-1"); r.code != http.StatusAccepted {
+		t.Fatalf("schedule: %d %s", r.code, r.body)
+	}
+	raw, err := os.ReadFile(b.keys.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved []savedKey
+	if err := json.Unmarshal(raw, &saved); err != nil || len(saved) != 1 || saved[0].Req == "" {
+		t.Fatalf("kept keys: %v %s", err, raw)
+	}
+	f.sup.mu.Lock()
+	f.sup.lose = true
+	f.sup.mu.Unlock()
+	f.last(t).fire()
+	f.sup.mu.Lock()
+	sent := append([]string(nil), f.sup.reqIDs...)
+	f.sup.lose = false
+	f.sup.mu.Unlock()
+	if len(sent) != 1 || sent[0] != saved[0].Req {
+		t.Fatalf("the countdown sent request ids %v, the key keeps %q", sent, saved[0].Req)
+	}
+	if got := f.sup.asked(); len(got) != 1 {
+		t.Fatalf("restores started: %v", got)
+	}
+	// The restore the lost answer hid holds the slot while it runs.
+	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}); r.code != http.StatusConflict {
+		t.Fatalf("a countdown set while the found restore runs: %d %s", r.code, r.body)
+	}
+}
+
 // Shutdown drops a waiting restore before the HTTP server drains, so a countdown that
 // runs out while a request finishes starts nothing.
 func TestShutdownDisarmsTheCountdownFirst(t *testing.T) {

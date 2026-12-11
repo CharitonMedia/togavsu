@@ -984,12 +984,15 @@ func TestRestoreRequestIDStartsOneRestore(t *testing.T) {
 	started := make(chan struct{}, 4)
 	releaseApply := make(chan struct{})
 	var applies atomic.Int32
-	ledger := OpenLedger(filepath.Join(t.TempDir(), "ledger.jsonl"))
+	dir := t.TempDir()
+	journal := OpenJournal(filepath.Join(dir, "restore-journal.jsonl"))
+	ledger := OpenLedger(filepath.Join(dir, "ledger.jsonl"))
 	newOps := func() *Operations {
 		return &Operations{
 			Store:      store,
 			Gate:       &Gate{},
 			Now:        store.Now,
+			Journal:    journal,
 			Ledger:     ledger,
 			Passphrase: func() (string, error) { return store.Passphrase, nil },
 			ApplyDump: func(ctx context.Context, r io.Reader) error {
@@ -1053,6 +1056,15 @@ func TestRestoreRequestIDStartsOneRestore(t *testing.T) {
 	code, restarted, raw := post(srv.URL, "req-a")
 	if code != http.StatusAccepted || restarted.ID != first.ID {
 		t.Fatalf("a repeat after a restart: %d %s", code, raw)
+	}
+	// The ledger missed its lines; the journal committed the id with the restore.
+	srv.Close()
+	ledger = OpenLedger(filepath.Join(dir, "ledger-empty.jsonl"))
+	srv = httptest.NewServer(NewMux("local-token", newOps(), nil))
+	defer srv.Close()
+	code, journaled, raw := post(srv.URL, "req-a")
+	if code != http.StatusAccepted || journaled.ID != first.ID {
+		t.Fatalf("a repeat the ledger lost: %d %s", code, raw)
 	}
 	if n := applies.Load(); n != 1 {
 		t.Fatalf("one request ran %d restores", n)

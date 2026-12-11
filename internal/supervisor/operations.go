@@ -527,6 +527,17 @@ func (o *Operations) RestoreByRequest(request string) (RestoreRecord, bool, erro
 		}
 	}
 	o.jobsMu.Unlock()
+	// The journal commits the id with the accepted record; the ledger may have
+	// missed its line, so the journal is asked first.
+	if o.Journal != nil {
+		got, ok, err := o.Journal.ByRequest(request)
+		if err != nil {
+			return RestoreRecord{}, false, err
+		}
+		if ok {
+			return got.Record, true, nil
+		}
+	}
 	if o.Ledger == nil {
 		return RestoreRecord{}, false, nil
 	}

@@ -1018,7 +1018,9 @@ const planHostedFields = `(function () {
   try{var extra={name:value('billing-name'),email:value('billing-email'),address1:value('billing-address'),postal_code:value('billing-postal'),exp_month:value('exp-month'),exp_year:value('exp-year')};
    if(m==='bank'){extra={account_holder_type:business()?'business':'individual',account_type:value('bank-account-type')};if(business()){extra.name=value('bank-business-name');}else{extra.given_name=value('bank-given-name');extra.surname=value('bank-surname');}}
    var token=await fields.getPaymentToken(extra);
-   form.elements.token_id.value=token.id;form.submit();
+   form.elements.token_id.value=token.id;
+   // requestSubmit, so the restore check sees the post; with the token set, this listener lets it go.
+   if(form.requestSubmit){form.requestSubmit();}else{form.submit();}
   }catch(err){sent=false;show();out.textContent=err.message;}
  });
 })();`

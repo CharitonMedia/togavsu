@@ -343,9 +343,17 @@
   function send(f, by) {
     var action = (by && by.hasAttribute && by.hasAttribute("formaction") ? by.formAction : f.action) || window.location.href;
     var req;
+    // The form stays guarded until Togavsu's answer is handled, so a second press
+    // during a slow save sends nothing more.
+    checking.push(f);
+    function done() {
+      var i = checking.indexOf(f);
+      if (i >= 0) checking.splice(i, 1);
+    }
     try {
       req = fetch(action, { method: "POST", body: formBody(f, by), credentials: "same-origin", headers: { Accept: "text/html", "Togavsu-Save": "1" } });
     } catch (e) {
+      done();
       notSaved();
       return;
     }
@@ -372,7 +380,7 @@
         var pre = document.getElementById("restore-answer");
         if (pre) pre.textContent = t;
       });
-    }, function () { return notSaved(); });
+    }, function () { return notSaved(); }).then(done, done);
   }
   // The window's submit listener runs after every other one, so a handler that stops
   // the submit still can.

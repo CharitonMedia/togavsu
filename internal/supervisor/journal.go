@@ -228,6 +228,21 @@ func (j *Journal) Latest(id string) (journalRecord, bool, error) {
 	return rec, ok, nil
 }
 
+// ByRequest returns the restore a caller's request id admitted. The id is
+// committed with the accepted record, before the caller hears of the restore.
+func (j *Journal) ByRequest(request string) (journalRecord, bool, error) {
+	all, err := j.read()
+	if err != nil {
+		return journalRecord{}, false, err
+	}
+	for _, rec := range all {
+		if request != "" && rec.Record.Request == request {
+			return rec, true, nil
+		}
+	}
+	return journalRecord{}, false, nil
+}
+
 func (j *Journal) Incomplete() ([]journalRecord, error) {
 	all, err := j.read()
 	if err != nil {
