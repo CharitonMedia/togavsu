@@ -72,6 +72,7 @@ invoice_autopay_grant_payments
 invoice_autopay_module_calls
 invoice_autopay_module_events
 invoice_autopay_sync
+invoice_autopay_transaction_payments
 invoice_lines
 invoices
 mail_outbox

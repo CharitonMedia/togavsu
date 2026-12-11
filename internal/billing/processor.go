@@ -621,6 +621,9 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 			if err := s.claimGrantPayment(t, grant.ID, dep.ID); err != nil {
 				return err
 			}
+			if err := s.claimGrantTransaction(t, row, dep.ID); err != nil {
+				return err
+			}
 			out, reused = *dep, true
 			return nil
 		}
@@ -634,6 +637,11 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 			t.aside = out.ID
 		}
 		if err := s.claimGrantPayment(t, grant.ID, out.ID); err != nil {
+			return err
+		}
+		// One processor transaction is one payment across every grant: another grant's
+		// payment that holds it is found here, under its key, and nothing more is posted.
+		if err := s.claimGrantTransaction(t, row, out.ID); err != nil {
 			return err
 		}
 		if err := s.insertPayment(t, &out); err != nil {
@@ -716,10 +724,75 @@ func (s *Service) claimGrantPayment(t *txn, id, payment domain.ID) error {
 		return err
 	}
 	if pg.ConstraintName == "invoice_autopay_grant_payments_payment" {
-		return domain.Conflict("this processor transaction is already recorded as the payment of another authorization")
+		return domain.Conflict(errTransactionOtherGrant)
 	}
 	return domain.Conflict(errGrantOtherPayment)
 }
+
+// transactionTaken: the processor's transaction is already the payment Payment
+// (invoice_autopay_transaction_payments), so no other payment is recorded for it.
+type transactionTaken struct {
+	Payment domain.ID
+}
+
+func (e *transactionTaken) Error() string {
+	return "billing: the processor transaction is already recorded as payment " + string(e.Payment)
+}
+
+// claimTransactionPayment binds processor's transaction to payment in t, in the
+// transaction that posts or reuses the payment. Every path that records money for a
+// processor transaction claims it here: a payment under a processor grant, an autopay
+// deposit and a module plan's payment. The table's primary key holds one payment per
+// transaction across grants, matters and core processes; a second claim waits for the
+// first to commit and then reads its payment. Claiming the payment the transaction already
+// holds (a reuse, or a repeat) changes nothing. A claim for any other payment answers
+// *transactionTaken, and the caller records nothing and rolls back.
+func (s *Service) claimTransactionPayment(t *txn, processor, transaction string, payment domain.ID) error {
+	if !s.autopayOn() || processor == "" || transaction == "" {
+		return nil
+	}
+	var held string
+	err := s.apConn(t.ctx).QueryRowContext(t.ctx, `INSERT INTO invoice_autopay_transaction_payments (processor, transaction_id, payment_id, created_at) VALUES ($1,$2,$3,$4)
+ ON CONFLICT (processor, transaction_id) DO UPDATE SET payment_id = invoice_autopay_transaction_payments.payment_id RETURNING payment_id`,
+		processor, transaction, string(payment), s.now()).Scan(&held)
+	if err != nil {
+		return err
+	}
+	if domain.ID(held) != payment {
+		return &transactionTaken{Payment: domain.ID(held)}
+	}
+	return nil
+}
+
+// claimGrantTransaction claims row's processor transaction for payment under a grant
+// (claimTransactionPayment), answering a transaction another payment holds as a conflict.
+func (s *Service) claimGrantTransaction(t *txn, row Payment, payment domain.ID) error {
+	err := s.claimTransactionPayment(t, row.Source, row.ReferenceNumber, payment)
+	var taken *transactionTaken
+	if errors.As(err, &taken) {
+		return s.grantTransactionTaken(t, taken)
+	}
+	return err
+}
+
+// grantTransactionTaken answers a grant's report of a transaction another payment already
+// holds (claimTransactionPayment) as a conflict, never a server error. It names neither the
+// payment nor its matter, which may be walled from the module.
+func (s *Service) grantTransactionTaken(t *txn, taken *transactionTaken) error {
+	var bound bool
+	if err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM invoice_autopay_grant_payments WHERE payment_id = $1)`,
+		string(taken.Payment)).Scan(&bound); err != nil {
+		return err
+	}
+	if bound {
+		return domain.Conflict(errTransactionOtherGrant)
+	}
+	return domain.Conflict("this processor transaction is already recorded as another payment")
+}
+
+// errTransactionOtherGrant answers a grant's report of a transaction that is already the
+// payment of another grant.
+const errTransactionOtherGrant = "this processor transaction is already recorded as the payment of another authorization"
 
 // pgUniqueViolation is Postgres's unique_violation error code.
 const pgUniqueViolation = "23505"
