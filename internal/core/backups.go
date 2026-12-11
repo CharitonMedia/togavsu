@@ -59,6 +59,7 @@ type backups struct {
 	now      func() time.Time
 	sched    *restoreSched
 	keys     *restoreKeys // Idempotency-Key answers for the restore writes
+	owed     restoreAuditOwed
 }
 
 func newBackups(app *App, cfg Config, dataDir string, now func() time.Time) *backups {
@@ -1357,6 +1358,11 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 		if err := b.sched.reserve(pend); err != nil {
 			return 0, nil, err
 		}
+		// Nobody is warned about a restore that couldn't start for want of its copy.
+		if err := b.restoreAuditReady(); err != nil {
+			b.sched.release(pend)
+			return 0, nil, err
+		}
 		if err := b.recordRestore(r.Context(), p, req.src.entity(), "scheduled", req.src.desc()); err != nil {
 			b.sched.release(pend)
 			return 0, nil, err
@@ -1419,7 +1425,7 @@ func (b *backups) startRestore(ctx context.Context, p domain.Principal, src rest
 	if err := b.syncPassphrase(ctx); err != nil {
 		return supRestore{}, err
 	}
-	if err := b.recordRestore(ctx, p, src.entity(), "started", src.desc()); err != nil {
+	if err := b.recordRestoreStart(ctx, p, src.entity(), src.desc()); err != nil {
 		return supRestore{}, err
 	}
 	req := restoreRequestOf(ctx)

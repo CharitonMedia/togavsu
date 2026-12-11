@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -82,5 +83,51 @@ func TestRestoreAuditWithNoFileDoesNothing(t *testing.T) {
 	b := &backups{app: &App{Audit: newAuditService(t, audit.NewMemory(), time.Now())}, uploads: t.TempDir()}
 	if n, err := b.recoverRestoreAudit(context.Background()); err != nil || n != 0 {
 		t.Fatalf("put back %d, %v", n, err)
+	}
+}
+
+// A copy that can't be kept is owed, and no restore is set or starts until it is:
+// the restore would drop the only copy of that history with the database.
+func TestNoRestoreStartsWhileItsHistoryCopyIsOwed(t *testing.T) {
+	ctx := context.Background()
+	store := audit.NewMemory()
+	dir := t.TempDir()
+	blocked := filepath.Join(dir, "backup-uploads")
+	// A file where the folder should be: nothing can be written under it.
+	if err := os.WriteFile(blocked, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := &backups{app: &App{Audit: newAuditService(t, store, time.Now())}, uploads: blocked}
+	admin := domain.Principal{UserID: domain.ID("01900000-0000-7000-8000-0000000000a1"), Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+
+	// The call-off is recorded; its copy is owed.
+	if err := b.recordRestore(ctx, admin, "backup-1", "cancelled", "backup backup-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.restoreAuditReady(); !errors.Is(err, errRestoreAuditCopy) {
+		t.Fatalf("set with a copy owed: %v", err)
+	}
+	if err := b.recordRestoreStart(ctx, admin, "backup-2", "backup backup-2"); !errors.Is(err, errRestoreAuditCopy) {
+		t.Fatalf("started with a copy owed: %v", err)
+	}
+	if rows, _ := store.Rows(ctx, audit.RowQuery{Entity: "restore"}); len(rows) != 1 {
+		t.Fatalf("a start that couldn't keep its copy was recorded: %d rows", len(rows))
+	}
+
+	// Once the folder can be written, the owed copy is kept first, then the start.
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.recordRestoreStart(ctx, admin, "backup-2", "backup backup-2"); err != nil {
+		t.Fatal(err)
+	}
+	after := audit.NewMemory()
+	b.app.Audit = newAuditService(t, after, time.Now())
+	if n, err := b.recoverRestoreAudit(ctx); err != nil || n != 2 {
+		t.Fatalf("kept copies put back: %d, %v; want the call-off and the start", n, err)
+	}
+	rows, _ := after.Rows(ctx, audit.RowQuery{Entity: "restore"})
+	if len(rows) != 2 || rows[0].Field != "cancelled" || rows[1].Field != "started" {
+		t.Fatalf("kept rows: %+v", rows)
 	}
 }

@@ -135,6 +135,19 @@ func TestTrustBankImportBrowserForm(t *testing.T) {
 		t.Fatal("second script import was not kept")
 	}
 
+	// Walled out of a matter staff could read when the page was kept: the page goes,
+	// unshown, even though the bank account itself is not a matter's.
+	walled, _ := f.matter("Synthetic bank import wall", "", nil)
+	sb, sct = body(form.Fields, form.Fields.Get("csrf"), "feb.csv", []byte(bankImportCSV))
+	shut := serve("POST", action, sb, sct, session).Header().Get(saveLocation)
+	if shut == "" {
+		t.Fatal("third script import was not kept")
+	}
+	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{f.adminID}})
+	if g := serve("GET", shut, nil, "", session); g.Code != http.StatusSeeOther || strings.Contains(g.Body.String(), "Pick which column") {
+		t.Fatalf("walled out after the save: %d %s", g.Code, g.Body.String())
+	}
+
 	// Over the limit: a plain error back on the Bank statements list.
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/files.max_upload_bytes", map[string]any{"value": 1024})
 	before := staged()

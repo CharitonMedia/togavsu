@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 )
 
@@ -63,16 +64,22 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 	}
 	// Who each session is; a session that ends is taken out.
 	who := map[string]string{"sess-1": "user-1|s1|staff|false", "sess-2": "user-2|s2|admin|false"}
-	owner := func(r *http.Request) (string, bool) {
+	// What each user can read now; a wall change takes a matter out.
+	reads := map[string]map[domain.ID]bool{"sess-1": {"matter-1": true, "matter-2": true}, "sess-2": {}}
+	owner := func(r *http.Request) (answerViewer, bool) {
 		if r.Method != http.MethodGet || r.Body != http.NoBody && r.ContentLength != 0 {
 			t.Errorf("owner asked as %s with a body", r.Method)
 		}
 		c, err := r.Cookie(identity.SessionCookie("").Name)
 		if err != nil {
-			return "", false
+			return answerViewer{}, false
 		}
 		w, ok := who[c.Value]
-		return w, ok
+		got := map[domain.ID]bool{}
+		for id := range reads[c.Value] {
+			got[id] = true
+		}
+		return answerViewer{who: w, readable: got}, ok
 	}
 	h := saveNavigationWith(answers, owner, http.HandlerFunc(page))
 	session := &http.Cookie{Name: identity.SessionCookie("").Name, Value: "sess-1"}
@@ -149,6 +156,34 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 		t.Fatalf("reload with no way back: %d %v", g.Code, g.Header())
 	}
 
+	// Kept for the address it was made at, and shown at no other.
+	loc = save(session, "https://firm.example"+form)
+	elsewhere := strings.Replace(loc, "/trust/bank/acct-1/import", "/trust/bank/acct-2/import", 1)
+	if g := get(elsewhere, session); g.Code != http.StatusSeeOther || strings.Contains(g.Body.String(), "Map") {
+		t.Fatalf("another address: %d %q", g.Code, g.Body.String())
+	}
+	if g := get(loc, session); !shown(g) {
+		t.Fatalf("its own address after another was tried: %d %q", g.Code, g.Body.String())
+	}
+
+	// Shut out of a matter it could read when the page was made: never shown, and
+	// gone. Let into one more is no reason to hide it.
+	loc = save(session, "https://firm.example"+form)
+	delete(reads["sess-1"], "matter-2")
+	if g := get(loc, session); !backTo(g, form) {
+		t.Fatalf("walled out after the save: %d %q", g.Code, g.Body.String())
+	}
+	reads["sess-1"]["matter-2"] = true
+	if g := get(loc, session); !backTo(g, form) {
+		t.Fatalf("let back in, the page is still gone: %d %q", g.Code, g.Body.String())
+	}
+	loc = save(session, "https://firm.example"+form)
+	reads["sess-1"]["matter-3"] = true
+	if g := get(loc, session); !shown(g) {
+		t.Fatalf("let into another matter: %d %q", g.Code, g.Body.String())
+	}
+	delete(reads["sess-1"], "matter-3")
+
 	// Not loaded in time: gone.
 	loc = save(session, "")
 	now = now.Add(saveAnswerTTL + time.Second)
@@ -189,7 +224,7 @@ func TestSaveNavigationPassesOtherAnswers(t *testing.T) {
 		"too big":      {http.StatusOK, map[string]string{"Content-Type": "text/html"}, big},
 	}
 	for name, c := range cases {
-		h := saveNavigationWith(newSaveAnswers(), func(*http.Request) (string, bool) { return "user-1|s1|staff|false", true }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := saveNavigationWith(newSaveAnswers(), func(*http.Request) (answerViewer, bool) { return answerViewer{who: "user-1|s1|staff|false"}, true }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			for k, v := range c.hdr {
 				w.Header().Set(k, v)
 			}
@@ -228,10 +263,10 @@ func TestSaveAnswersStayWithinTheirTotal(t *testing.T) {
 	if a.bytes > saveAnswerBytes {
 		t.Fatalf("kept %d bytes", a.bytes)
 	}
-	if ans, _ := a.take(toks[0], sess); ans != nil {
+	if ans, _ := a.take(toks[0], "", sess); ans != nil {
 		t.Fatal("the oldest is still kept")
 	}
-	if ans, _ := a.take(toks[len(toks)-1], sess); ans == nil {
+	if ans, _ := a.take(toks[len(toks)-1], "", sess); ans == nil {
 		t.Fatal("the newest is gone")
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 )
 
@@ -41,7 +42,11 @@ import (
 // saveAnswerMax pass through as before, and the page shows them in place.
 //
 // Even that one load needs the same session, still signed in, for the same user
-// with the same roles: owner checks it.
+// with the same roles, at the address the save was made to: owner checks it. It also
+// needs every matter that session could read when the page was made to be readable
+// still, by the same domain.Decide every matter read applies. A wall that shuts the
+// user out of any of them, after the page was made, keeps the page from them. This is
+// the one place a kept page is shown, so every page a save keeps is checked here.
 const (
 	saveHeader      = "Togavsu-Save"
 	saveLocation    = "Togavsu-Location"
@@ -52,19 +57,40 @@ const (
 	saveAnswerBytes = 64 << 20        // all kept answers together
 )
 
-// answerOwner names who a request is signed in as: the user, the session and its
-// roles. ok is false when the request is not signed in or its session has ended.
-type answerOwner func(r *http.Request) (who string, ok bool)
+// answerViewer is who a request is signed in as, the user, the session and its roles,
+// and every matter it can read now.
+type answerViewer struct {
+	who      string
+	readable map[domain.ID]bool
+}
+
+// stillReads reports whether v can read every matter in made, what a page's maker
+// could read when the page was made.
+func (v answerViewer) stillReads(made map[domain.ID]bool) bool {
+	for id := range made {
+		if !v.readable[id] {
+			return false
+		}
+	}
+	return true
+}
+
+// answerOwner names who a request is signed in as and what it can read. ok is false
+// when the request is not signed in, its session has ended, or what it can read
+// can't be told.
+type answerOwner func(r *http.Request) (v answerViewer, ok bool)
 
 // savedAnswer is one held page and the signed-in session it was made for.
 type savedAnswer struct {
-	session [32]byte
-	status  int
-	header  http.Header
-	body    []byte
-	expires time.Time
-	back    string // the form's page, for a reload once it has been shown
-	shown   bool
+	session  [32]byte
+	path     string             // the address the save was made to, the only one it shows at
+	readable map[domain.ID]bool // the matters its maker could read when it was made
+	status   int
+	header   http.Header
+	body     []byte
+	expires  time.Time
+	back     string // the form's page, for a reload once it has been shown
+	shown    bool
 }
 
 // saveAnswers keeps held pages in memory. A restart forgets them; the address
@@ -119,11 +145,11 @@ func (a *saveAnswers) put(ans *savedAnswer) (string, error) {
 
 // take hands over a kept page once. After that the token only leads back to the
 // form's page, for the same session, for saveAnswerBack.
-func (a *saveAnswers) take(tok string, session [32]byte) (ans *savedAnswer, back string) {
+func (a *saveAnswers) take(tok, path string, session [32]byte) (ans *savedAnswer, back string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	k, ok := a.byTok[tok]
-	if !ok || !k.expires.After(a.now()) || subtle.ConstantTimeCompare(k.session[:], session[:]) != 1 {
+	if !ok || k.path != path || !k.expires.After(a.now()) || subtle.ConstantTimeCompare(k.session[:], session[:]) != 1 {
 		return nil, ""
 	}
 	if k.shown {
@@ -153,31 +179,36 @@ func saveNavigation(owner answerOwner, next http.Handler) http.Handler {
 	return saveNavigationWith(newSaveAnswers(), owner, next)
 }
 
-// ownerKey hashes who is signed in, so a kept page holds no session token.
-func ownerKey(owner answerOwner, r *http.Request) ([32]byte, bool) {
+// ownerKey hashes who is signed in, so a kept page holds no session token, and gives
+// what they can read now.
+func ownerKey(owner answerOwner, r *http.Request) ([32]byte, answerViewer, bool) {
 	if owner == nil {
-		return [32]byte{}, false
+		return [32]byte{}, answerViewer{}, false
 	}
 	if _, ok := sessionOf(r); !ok {
-		return [32]byte{}, false
+		return [32]byte{}, answerViewer{}, false
 	}
 	// Asked as a page load: a save's own request is a write and carries its form.
 	get := r.Clone(r.Context())
 	get.Method, get.Body, get.ContentLength = http.MethodGet, http.NoBody, 0
 	get.Header = r.Header.Clone()
 	get.Header.Del("Content-Type")
-	who, ok := owner(get)
-	if !ok || who == "" {
-		return [32]byte{}, false
+	v, ok := owner(get)
+	if !ok || v.who == "" {
+		return [32]byte{}, answerViewer{}, false
 	}
-	return sha256.Sum256([]byte(who)), true
+	return sha256.Sum256([]byte(v.who)), v, true
 }
 
 func saveNavigationWith(answers *saveAnswers, owner answerOwner, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Query().Has(saveAnswerParam) {
-			if sess, ok := ownerKey(owner, r); ok {
-				ans, back := answers.take(r.URL.Query().Get(saveAnswerParam), sess)
+			if sess, viewer, ok := ownerKey(owner, r); ok {
+				ans, back := answers.take(r.URL.Query().Get(saveAnswerParam), r.URL.Path, sess)
+				if ans != nil && !viewer.stillReads(ans.readable) {
+					// Shut out of a matter the page may show: it goes, unshown.
+					ans, back = nil, ans.back
+				}
 				if back != "" {
 					w.Header().Set("Cache-Control", "no-store")
 					http.Redirect(w, r, back, http.StatusSeeOther)
@@ -309,12 +340,12 @@ func (s *saveWriter) finish() {
 	}
 	// Who is signed in once the save is done: a save that ends the session, or
 	// starts another, shows its answer in place.
-	sess, ok := ownerKey(s.owner, s.req)
+	sess, viewer, ok := ownerKey(s.owner, s.req)
 	if !ok {
 		s.release()
 		return
 	}
-	tok, err := s.answers.put(&savedAnswer{session: sess, status: s.status, header: s.header, body: append([]byte(nil), s.buf.Bytes()...), back: sameSiteBack(s.req)})
+	tok, err := s.answers.put(&savedAnswer{session: sess, path: s.req.URL.Path, readable: viewer.readable, status: s.status, header: s.header, body: append([]byte(nil), s.buf.Bytes()...), back: sameSiteBack(s.req)})
 	if err != nil {
 		s.release()
 		return
@@ -355,19 +386,23 @@ func (s *saveWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 // answerOwner authenticates r as a page load and names its signed-in session:
 // the user, the session, its roles and whether it must change its password.
 // Any other caller, such as a bearer token or a module, is not one.
-func (a *App) answerOwner(r *http.Request) (string, bool) {
+func (a *App) answerOwner(r *http.Request) (answerViewer, bool) {
 	if r.Header.Get("Authorization") != "" {
-		return "", false
+		return answerViewer{}, false
 	}
 	c, err := a.authenticate(r)
 	p := c.Principal
 	if err != nil || p.UserID == "" || p.SessionID == "" || p.TokenID != "" || p.ModuleID != "" {
-		return "", false
+		return answerViewer{}, false
+	}
+	readable, err := a.Practice.ReadableMatters(r.Context(), p)
+	if err != nil {
+		return answerViewer{}, false
 	}
 	roles := make([]string, 0, len(p.Roles))
 	for _, role := range p.Roles {
 		roles = append(roles, string(role))
 	}
 	sort.Strings(roles)
-	return fmt.Sprintf("%s|%s|%s|%t", p.UserID, p.SessionID, strings.Join(roles, ","), p.MustChangePassword), true
+	return answerViewer{who: fmt.Sprintf("%s|%s|%s|%t", p.UserID, p.SessionID, strings.Join(roles, ","), p.MustChangePassword), readable: readable}, true
 }
