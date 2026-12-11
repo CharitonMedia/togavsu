@@ -28,15 +28,20 @@ class RestoreWarningContractTest(unittest.TestCase):
             self.assertIn(code, create["responses"])
         self.assertEqual(
             create["responses"]["202"]["content"]["application/json"]["schema"]["$ref"],
-            "#/components/schemas/Restore",
+            "#/components/schemas/ScheduledRestore",
         )
         self.assertIn("warning_minutes 0 starts it at once and answers 201", create["description"])
         self.assertEqual(create["x-togavsu-mcp"]["parity"], "required")
 
-    def test_a_scheduled_restore_has_no_id(self):
-        restore = self.schemas["Restore"]
-        self.assertIn("scheduled", restore["properties"]["status"]["enum"])
-        self.assertNotIn("id", restore["required"])
+    def test_a_scheduled_restore_has_its_own_schema(self):
+        # A started restore always has its supervisor id; a waiting one has none.
+        started = self.schemas["Restore"]
+        self.assertIn("id", started["required"])
+        self.assertNotIn("scheduled", started["properties"]["status"]["enum"])
+        restore = self.schemas["ScheduledRestore"]
+        for field in ("starts_at", "warning_minutes", "reason", "status"):
+            self.assertIn(field, restore["required"])
+        self.assertNotIn("id", restore["properties"])
         body = {
             "status": "scheduled",
             "starts_at": "2026-12-10T22:10:00Z",
@@ -49,6 +54,9 @@ class RestoreWarningContractTest(unittest.TestCase):
             "seconds_left": 600,
         }
         Draft202012Validator(restore).validate(body)
+        for missing in ("starts_at", "warning_minutes"):
+            with self.assertRaises(Exception):
+                Draft202012Validator(restore).validate({k: v for k, v in body.items() if k != missing})
 
     def test_waiting_restore_routes(self):
         read = self._op("get", "/api/v1/restores/scheduled")
@@ -64,7 +72,7 @@ class RestoreWarningContractTest(unittest.TestCase):
         self.assertFalse(read["x-togavsu-writes"])
         self.assertTrue(cancel["x-togavsu-writes"])
         self.assertIn("204", cancel["responses"])
-        self.assertEqual(read["responses"]["200"]["content"]["application/json"]["schema"]["$ref"], "#/components/schemas/Restore")
+        self.assertEqual(read["responses"]["200"]["content"]["application/json"]["schema"]["$ref"], "#/components/schemas/ScheduledRestore")
 
     def test_restore_notice_is_open_to_every_signed_in_role(self):
         notice = self._op("get", "/api/v1/restore-notice")

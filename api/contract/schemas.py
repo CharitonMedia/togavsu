@@ -242,13 +242,13 @@ def _arr(items: dict, description: str = "") -> dict:
 _BACKUP_ID = {"type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Backup id: UTC time and 16 hex characters."}
 
 
-def _meta(extra: dict, required: list[str], description: str = "", mutable: bool = True, id_required: bool = True) -> dict:
+def _meta(extra: dict, required: list[str], description: str = "", mutable: bool = True) -> dict:
     properties = {
         "id": _uuid(),
         "created_at": _dt(),
         "created_by": _uuid("User who created the row, or the nil id when the system created it."),
     }
-    base_required = ["id", "created_at", "created_by"] if id_required else ["created_at", "created_by"]
+    base_required = ["id", "created_at", "created_by"]
     if mutable:
         properties["updated_at"] = _dt()
         base_required.append("updated_at")
@@ -3670,21 +3670,31 @@ SCHEMAS = _register(
         ),
         "Restore": _meta(
             {
-                "id": {"type": "string", "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Supervisor restore id. A scheduled restore has none until it starts."},
+                "id": {"type": "string", "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Supervisor restore id."},
                 "backup_id": _null(_BACKUP_ID),
                 "error": {"type": "string", "description": "Why a failed restore stopped. invalid_backup includes a damaged or partial file set, refused before the database swap. files_rolled_back means the file bytes could not be written, so the safety backup taken before the swap was restored as a separate restore of that backup and the previous data is live. files_not_restored means the database was restored, the file bytes were not, and the rollback didn't complete."},
-                "status": _enum(["scheduled", "running", "completed", "failed"]),
+                "status": _enum(["running", "completed", "failed"]),
                 "interrupts_users": {"type": "boolean", "const": True},
-                "starts_at": _dt("When a scheduled restore starts."),
-                "warning_minutes": {"type": "integer", "minimum": 0, "maximum": 240, "description": "Minutes every signed-in user got to save their work before the restore starts."},
-                "reason": {"type": "string", "maxLength": 300, "description": "Shown to every signed-in user with the countdown. Empty when the admin gave none."},
-                "seconds_left": {"type": "integer", "minimum": 0, "description": "Seconds until a scheduled restore starts, counted by the server."},
                 "reenter": {"type": "array", "items": {"type": "string"}, "description": "Secrets the admin must enter again, present only when the backup came from another computer and doesn't carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments, or client identifiers sealed with that missing key. Absent when nothing was lost."},
             },
             ["status", "interrupts_users"],
-            "A restore. A scheduled restore carries starts_at, warning_minutes, and reason, and no id. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place.",
+            "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place.",
             mutable=False,
-            id_required=False,
+        ),
+        "ScheduledRestore": _obj(
+            {
+                "status": {"type": "string", "const": "scheduled"},
+                "backup_id": _null(dict(_BACKUP_ID, description="The stored backup, or null for an uploaded archive.")),
+                "interrupts_users": {"type": "boolean", "const": True},
+                "starts_at": _dt("When the restore starts."),
+                "warning_minutes": {"type": "integer", "minimum": 1, "maximum": 240, "description": "Minutes every signed-in user gets to save their work before the restore starts."},
+                "reason": {"type": "string", "maxLength": 300, "description": "Shown to every signed-in user with the countdown. Empty when the admin gave none."},
+                "seconds_left": {"type": "integer", "minimum": 0, "description": "Seconds until the restore starts, counted by the server. getScheduledRestore sets it."},
+                "created_at": _dt(),
+                "created_by": _uuid("The admin who set the restore."),
+            },
+            ["status", "backup_id", "interrupts_users", "starts_at", "warning_minutes", "reason", "created_at", "created_by"],
+            "A restore waiting on its countdown. It has no id until it starts. Every signed-in user sees the countdown and the reason.",
         ),
         "RestoreNotice": _obj(
             {

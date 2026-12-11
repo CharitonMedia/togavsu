@@ -9,9 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -439,6 +437,9 @@ func (a *backupsAdmin) restore(r *http.Request) (_ string, err error) {
 	var rec struct {
 		Status string `json:"status"`
 	}
+	// The form's upload token is private to it, so a restore that waits and then never
+	// starts removes the archive itself.
+	r = r.WithContext(context.WithValue(r.Context(), formUploadKey{}, true))
 	if err := a.call(r, http.MethodPost, "/api/v1/restores", "application/json", bytes.NewReader(body), &rec); err != nil {
 		return "", err
 	}
@@ -464,8 +465,7 @@ func (a *backupsAdmin) dropUpload(token string) {
 	if !uploadToken.MatchString(token) || a.app.backups == nil {
 		return
 	}
-	_ = os.Remove(filepath.Join(a.app.backups.uploads, token+".tgbk"))
-	_ = os.Remove(filepath.Join(a.app.backups.uploads, token+".id"))
+	a.app.backups.removeUpload(token)
 }
 
 // upload sends an archive the admin chose to POST /api/v1/backup-uploads, named by its

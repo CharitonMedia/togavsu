@@ -72,7 +72,44 @@ func newBackups(app *App, cfg Config, dataDir string, now func() time.Time) *bac
 	b := &backups{app: app, url: strings.TrimRight(url, "/"), secret: cfg.SupervisorSecret, passFile: pass,
 		uploads: filepath.Join(dataDir, "backup-uploads"), client: &http.Client{}, now: now}
 	b.sched = newRestoreSched(b)
+	b.sweepFormUploads()
 	return b
+}
+
+// formUploadKey marks the dashboard form's own POST /api/v1/restores: its upload
+// token stays private to the form, so nothing else can reuse or remove the archive.
+type formUploadKey struct{}
+
+// formUploadMark is the file beside an archive the dashboard form uploaded for a
+// waiting restore. A waiting restore lives in this process only, so a core that
+// starts removes every marked archive.
+const formUploadMark = ".form"
+
+func (b *backups) sweepFormUploads() {
+	marks, _ := filepath.Glob(filepath.Join(b.uploads, "*"+formUploadMark))
+	for _, m := range marks {
+		token := strings.TrimSuffix(filepath.Base(m), formUploadMark)
+		if !uploadToken.MatchString(token) {
+			continue
+		}
+		b.removeUpload(token)
+	}
+}
+
+// removeUpload removes an uploaded archive and the files beside it.
+func (b *backups) removeUpload(token string) {
+	for _, ext := range []string{".tgbk", ".id", formUploadMark} {
+		_ = os.Remove(filepath.Join(b.uploads, token+ext))
+	}
+}
+
+// dropFormUpload removes the archive the dashboard form uploaded for p, once p will
+// never start. An API upload token stays, so its caller can use it again.
+func (b *backups) dropFormUpload(p *pendingRestore) {
+	if p == nil || !p.formOwned || p.src.upload == "" {
+		return
+	}
+	b.removeUpload(p.src.upload)
 }
 
 func (b *backups) mount(m *http.ServeMux) {
@@ -1082,17 +1119,39 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := b.now()
-	pend := &pendingRestore{src: req.src, by: p, createdAt: now, startsAt: now.Add(time.Duration(req.warning) * time.Minute),
-		warning: req.warning, reason: req.reason}
+	owned, _ := r.Context().Value(formUploadKey{}).(bool)
+	pend := &pendingRestore{src: req.src, formOwned: owned && req.src.upload != "", by: p, createdAt: now,
+		startsAt: now.Add(time.Duration(req.warning) * time.Minute), warning: req.warning, reason: req.reason}
 	if req.warning > 0 {
-		if err := b.sched.schedule(pend); err != nil {
+		// A stored backup must be there now, so users are never warned about a restore
+		// that can't run. The supervisor checks it again when the countdown ends.
+		if req.src.backup != "" {
+			if err := b.heldBackup(r.Context(), req.src.backup); err != nil {
+				fail(w, err)
+				return
+			}
+		}
+		// The slot is held, not shown or armed, until the audit row commits: a
+		// restore the audit log can't record never waits and never starts.
+		if err := b.sched.reserve(pend); err != nil {
 			writeErr(w, err)
 			return
 		}
 		if err := b.record(r.Context(), p, "restore", req.src.entity(), "scheduled", req.src.desc()); err != nil {
-			// A restore the audit log cannot record does not wait to start.
-			b.sched.unschedule(pend)
+			b.sched.release(pend)
 			fail(w, err)
+			return
+		}
+		if pend.formOwned {
+			if err := os.WriteFile(filepath.Join(b.uploads, req.src.upload+formUploadMark), nil, 0o600); err != nil {
+				b.sched.release(pend)
+				fail(w, err)
+				return
+			}
+		}
+		if err := b.sched.arm(pend); err != nil {
+			b.dropFormUpload(pend)
+			writeErr(w, err)
 			return
 		}
 		writeJSON(w, http.StatusAccepted, pend.json())
@@ -1129,10 +1188,26 @@ func (b *backups) startRestore(ctx context.Context, p domain.Principal, src rest
 	}
 	rec, err := b.restoreUpload(ctx, src.upload)
 	if err == nil {
-		_ = os.Remove(filepath.Join(b.uploads, src.upload+".tgbk"))
-		_ = os.Remove(filepath.Join(b.uploads, src.upload+".id"))
+		b.removeUpload(src.upload)
 	}
 	return rec, err
+}
+
+// heldBackup checks that the supervisor holds stored backup id and isn't deleting it.
+func (b *backups) heldBackup(ctx context.Context, id string) error {
+	var meta supBackup
+	err := b.call(ctx, http.MethodGet, "/v1/backups/"+id, "", nil, &meta)
+	var se *supError
+	if errors.As(err, &se) && se.Status == http.StatusNotFound {
+		return &supError{Status: http.StatusUnprocessableEntity, Code: "validation_failed", Message: "backup_id names no backup this installation holds"}
+	}
+	if err != nil {
+		return err
+	}
+	if meta.Deleting {
+		return &supError{Status: http.StatusUnprocessableEntity, Code: "validation_failed", Message: "that backup is being deleted"}
+	}
+	return nil
 }
 
 // restoreUpload restores an uploaded archive. One the supervisor already

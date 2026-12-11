@@ -298,11 +298,59 @@ test("a failed poll after scheduled shows the overlay", async () => {
   assert.ok(!p.doc.dispatch("htmx:beforeRequest").defaultPrevented, "htmx requests go again");
 });
 
-test("a failed poll with nothing scheduled shows nothing", async () => {
+test("a poll that gets no answer with nothing scheduled shows nothing", async () => {
   const p = load({ respond: () => "network" });
   await p.advance(60000);
   assert.strictEqual(p.overlay(), null);
   assert.ok(p.box.hasAttribute("hidden"));
+});
+
+test("an immediate restore with no warning: the first 503 blocks saves at once", async () => {
+  let r = () => ({ status: 200, body: { state: "none" } });
+  const p = load({ respond: (now) => r(now) });
+  await p.flush();
+  assert.strictEqual(p.overlay(), null);
+  // Caddy answers for a stopped core with code unavailable.
+  r = () => ({ status: 503, body: { code: "unavailable" } });
+  await p.advance(30000);
+  assert.ok(p.overlay(), "the outage box opens on the first failed poll");
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu isn't answering right now");
+  const sub = p.doc.dispatch("submit");
+  assert.ok(sub.defaultPrevented, "a native form submit is stopped");
+  assert.ok(p.doc.dispatch("htmx:beforeRequest").defaultPrevented);
+  assert.ok(p.overlay().getElementsByTagName("p").some((x) => x.textContent === "This can't save until Togavsu answers. Try again when this box goes away." && !x.hasAttribute("hidden")));
+  // The core comes back holding requests for the restore: the box says so.
+  r = () => ({ status: 503, body: { code: "restore_in_progress" } });
+  await p.advance(5000);
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu is restoring a backup");
+  // It finishes: the back box, as after a warned restore.
+  r = () => ({ status: 200, body: { state: "finished", starts_at: null, seconds_left: null, reason: "", backup_made_at: null, outcome: "completed", at: "2026-12-10T15:44:00Z", restore_id: "r-9" } });
+  await p.advance(5000);
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu is back");
+});
+
+test("restore_in_progress with no warning opens the restoring box", async () => {
+  const p = load({ respond: () => ({ status: 503, body: { code: "restore_in_progress" } }) });
+  await p.flush();
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu is restoring a backup");
+  assert.ok(p.doc.dispatch("submit").defaultPrevented);
+});
+
+test("an outage with no restore: the box goes quietly when Togavsu answers", async () => {
+  let r = () => ({ status: 502, body: null });
+  const p = load({ respond: (now) => r(now) });
+  await p.flush();
+  assert.strictEqual(p.overlay().getElementsByTagName("h2")[0].textContent, "Togavsu isn't answering right now");
+  let n = p.requests.length;
+  await p.advance(5000);
+  assert.strictEqual(p.requests.length, n + 1, "polls every 5 s while the box is up");
+  r = () => ({ status: 200, body: { state: "none" } });
+  await p.advance(5000);
+  assert.strictEqual(p.overlay(), null, "no back box: nothing was restored");
+  assert.ok(!p.doc.dispatch("submit").defaultPrevented, "saves go again");
+  n = p.requests.length;
+  await p.advance(30000);
+  assert.strictEqual(p.requests.length, n + 1, "back to 30 s polls");
 });
 
 test("finished: closable, remembered per restore_id", async () => {

@@ -69143,7 +69143,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Restore"
+                  "$ref": "#/components/schemas/ScheduledRestore"
                 }
               }
             }
@@ -69330,7 +69330,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Restore"
+                  "$ref": "#/components/schemas/ScheduledRestore"
                 }
               }
             }
@@ -97381,7 +97381,7 @@
           "id": {
             "type": "string",
             "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
-            "description": "Supervisor restore id. A scheduled restore has none until it starts."
+            "description": "Supervisor restore id."
           },
           "created_at": {
             "type": "string",
@@ -97412,7 +97412,6 @@
           "status": {
             "type": "string",
             "enum": [
-              "scheduled",
               "running",
               "completed",
               "failed"
@@ -97421,27 +97420,6 @@
           "interrupts_users": {
             "type": "boolean",
             "const": true
-          },
-          "starts_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When a scheduled restore starts."
-          },
-          "warning_minutes": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 240,
-            "description": "Minutes every signed-in user got to save their work before the restore starts."
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 300,
-            "description": "Shown to every signed-in user with the countdown. Empty when the admin gave none."
-          },
-          "seconds_left": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Seconds until a scheduled restore starts, counted by the server."
           },
           "reenter": {
             "type": "array",
@@ -97452,12 +97430,81 @@
           }
         },
         "required": [
+          "id",
           "created_at",
           "created_by",
           "status",
           "interrupts_users"
         ],
-        "description": "A restore. A scheduled restore carries starts_at, warning_minutes, and reason, and no id. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place."
+        "description": "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place."
+      },
+      "ScheduledRestore": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "scheduled"
+          },
+          "backup_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+                "description": "The stored backup, or null for an uploaded archive."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "interrupts_users": {
+            "type": "boolean",
+            "const": true
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the restore starts."
+          },
+          "warning_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 240,
+            "description": "Minutes every signed-in user gets to save their work before the restore starts."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Shown to every signed-in user with the countdown. Empty when the admin gave none."
+          },
+          "seconds_left": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds until the restore starts, counted by the server. getScheduledRestore sets it."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The admin who set the restore."
+          }
+        },
+        "required": [
+          "status",
+          "backup_id",
+          "interrupts_users",
+          "starts_at",
+          "warning_minutes",
+          "reason",
+          "created_at",
+          "created_by"
+        ],
+        "description": "A restore waiting on its countdown. It has no id until it starts. Every signed-in user sees the countdown and the reason."
       },
       "RestoreNotice": {
         "type": "object",

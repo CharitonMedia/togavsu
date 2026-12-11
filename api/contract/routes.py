@@ -5494,7 +5494,7 @@ def _admin(api: Contract) -> None:
     api.spec["paths"]["/api/v1/restores"]["post"]["responses"]["202"] = {
         "description": "Scheduled. The restore starts at starts_at.",
         "headers": {"X-Request-Id": {"$ref": "#/components/headers/RequestId"}},
-        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Restore"}}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScheduledRestore"}}},
     }
     api.add(
         "get",
@@ -5506,7 +5506,7 @@ def _admin(api: Contract) -> None:
         features=["restores"],
         roles=ADMIN,
         scopes=["backups:admin"],
-        response="Restore",
+        response="ScheduledRestore",
         writes=False,
         extra_access={"matter_wall": False, "client": "deny"},
     )

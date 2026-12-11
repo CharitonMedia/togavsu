@@ -66,6 +66,7 @@ func backupMadeAt(id string) any {
 // pendingRestore is one restore set to start after its countdown.
 type pendingRestore struct {
 	src       restoreSource
+	formOwned bool // the dashboard's form uploaded src and nothing else can reuse it
 	by        domain.Principal
 	createdAt time.Time
 	startsAt  time.Time
@@ -107,6 +108,7 @@ type restoreSched struct {
 	after func(d time.Duration, f func()) (stop func() bool)
 
 	mu        sync.Mutex
+	reserved  *pendingRestore // holds the one slot while its audit row is written; not yet shown or armed
 	waiting   *pendingRestore
 	stop      func() bool
 	starting  bool      // a start, scheduled or immediate, is asking the supervisor
@@ -120,6 +122,12 @@ type restoreSched struct {
 	cacheMu sync.Mutex
 	cacheAt time.Time
 	latest  *supRestore
+
+	// The running restore's own record, read at most once a minute.
+	trackMu sync.Mutex
+	trackAt time.Time
+	trackID string
+	tracked *supRestore
 }
 
 func newRestoreSched(b *backups) *restoreSched {
@@ -141,14 +149,17 @@ func (s *restoreSched) busy() error {
 	switch {
 	case s.waiting != nil:
 		return restoreConflict(s.waiting.startsAt)
+	case s.reserved != nil:
+		return restoreConflict(s.reserved.startsAt)
 	case s.starting:
 		return restoreConflict(s.startedAt)
 	}
 	return nil
 }
 
-// schedule sets p to start at p.startsAt.
-func (s *restoreSched) schedule(p *pendingRestore) error {
+// reserve holds the one restore slot for p while its scheduling is audited. Nobody
+// sees p and no timer runs for it until arm; release gives the slot back.
+func (s *restoreSched) reserve(p *pendingRestore) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -157,9 +168,36 @@ func (s *restoreSched) schedule(p *pendingRestore) error {
 	if err := s.busy(); err != nil {
 		return err
 	}
-	s.waiting, s.off = p, nil
-	s.stop = s.after(p.startsAt.Sub(s.b.now()), func() { s.fire(p) })
+	s.reserved = p
 	return nil
+}
+
+// arm shows p to every signed-in user and starts its countdown, timed from now so a
+// slow audit write never shortens the warning.
+func (s *restoreSched) arm(p *pendingRestore) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reserved != p {
+		return errShuttingDown
+	}
+	s.reserved = nil
+	if s.closed {
+		return errShuttingDown
+	}
+	now := s.b.now()
+	p.createdAt, p.startsAt = now, now.Add(time.Duration(p.warning)*time.Minute)
+	s.waiting, s.off = p, nil
+	s.stop = s.after(p.startsAt.Sub(now), func() { s.fire(p) })
+	return nil
+}
+
+// release gives back a slot reserve held for p.
+func (s *restoreSched) release(p *pendingRestore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reserved == p {
+		s.reserved = nil
+	}
 }
 
 // claim reserves an immediate start; started ends the reservation.
@@ -199,20 +237,8 @@ func (s *restoreSched) cancel() (*pendingRestore, bool) {
 	}
 	s.waiting, s.stop = nil, nil
 	s.off = &calledOff{p: p, outcome: "cancelled", at: s.b.now()}
+	s.b.dropFormUpload(p)
 	return p, true
-}
-
-// unschedule takes p back without telling users it was called off.
-func (s *restoreSched) unschedule(p *pendingRestore) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.waiting != p {
-		return
-	}
-	if s.stop != nil {
-		s.stop()
-	}
-	s.waiting, s.stop = nil, nil
 }
 
 func (s *restoreSched) peek() *pendingRestore {
@@ -255,6 +281,7 @@ func (s *restoreSched) fire(p *pendingRestore) {
 	}
 	s.mu.Unlock()
 	if err != nil {
+		s.b.dropFormUpload(p)
 		log.Printf("backups: the restore of %s set for %s did not start: %v", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339), err)
 		actx, acancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer acancel()
@@ -277,6 +304,7 @@ func (s *restoreSched) close() {
 			s.stop()
 		}
 		s.waiting, s.stop = nil, nil
+		s.b.dropFormUpload(p)
 		log.Printf("backups: shutting down drops the restore of %s set for %s; it will not start", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339))
 	}
 	s.mu.Unlock()
@@ -307,6 +335,30 @@ func (s *restoreSched) newest(ctx context.Context) *supRestore {
 		s.latest = &rec
 	}
 	return s.latest
+}
+
+// track is the supervisor's record of restore id, read at most once a minute. A failed
+// read keeps the last answer for that id.
+func (s *restoreSched) track(ctx context.Context, id string) *supRestore {
+	s.trackMu.Lock()
+	defer s.trackMu.Unlock()
+	now := s.b.now()
+	if s.trackID == id {
+		if age := now.Sub(s.trackAt); !s.trackAt.IsZero() && age >= 0 && age < noticeCacheFor() {
+			return s.tracked
+		}
+	} else {
+		s.trackID, s.tracked = id, nil
+	}
+	s.trackAt = now
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var rec supRestore
+	if err := s.b.call(ctx, http.MethodGet, "/v1/restores/"+id, "", nil, &rec); err != nil {
+		return s.tracked
+	}
+	s.tracked = &rec
+	return s.tracked
 }
 
 // notice is what every signed-in user sees about a restore.
@@ -360,9 +412,10 @@ func (s *restoreSched) notice(ctx context.Context) map[string]any {
 	return out
 }
 
-// ended reports whether the supervisor's newest restore is id and has finished.
+// ended reports whether the supervisor's record of restore id says it finished. It
+// reads that restore by its id, so a newer restore can't hide how this one ended.
 func (s *restoreSched) ended(ctx context.Context, id string) bool {
-	rec := s.newest(ctx)
+	rec := s.track(ctx, id)
 	if rec == nil || rec.ID != id || (rec.Status != "completed" && rec.Status != "failed") {
 		return false
 	}

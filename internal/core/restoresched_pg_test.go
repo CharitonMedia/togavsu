@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +37,13 @@ func (f *countdownSupervisor) handler() http.Handler {
 	mux.HandleFunc("GET /v1/backups", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"backups": []any{map[string]any{"id": heldBackup, "sha256": heldSum, "bytes": 4}}})
 	})
+	mux.HandleFunc("GET /v1/backups/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") != heldBackup {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found", "message": "no backup"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": heldBackup, "sha256": heldSum, "bytes": 4})
+	})
 	mux.HandleFunc("POST /v1/restores", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -47,6 +56,22 @@ func (f *countdownSupervisor) handler() http.Handler {
 		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"id": "restore-20261112T090200Z-00000000000000bb", "backup_id": body["backup_id"],
 			"status": "accepted", "started": "2026-11-12T09:02:00Z"})
+	})
+	// One restore by its id: from the list when it's there, else still running.
+	mux.HandleFunc("GET /v1/restores/{id}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.listErr {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "boom", "message": "synthetic"})
+			return
+		}
+		for _, rec := range f.list {
+			if rec["id"] == r.PathValue("id") {
+				writeJSON(w, http.StatusOK, rec)
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "backup_id": heldBackup, "status": "running", "started": "2026-11-12T09:02:00Z"})
 	})
 	mux.HandleFunc("GET /v1/restores", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
@@ -203,6 +228,11 @@ func TestRestoreCountdownSchedulesWarnsAndStarts(t *testing.T) {
 	}
 	if r := admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": "../../etc", "passphrase": f.passOK}); r.code != http.StatusUnprocessableEntity {
 		t.Fatalf("bad backup id: %d %s", r.code, r.body)
+	}
+	// A well-formed id this installation doesn't hold is refused before anyone is warned.
+	if r := admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": "20261101T020000Z-fedcba9876543210", "passphrase": f.passOK}); r.code != http.StatusUnprocessableEntity ||
+		r.json["code"] != "validation_failed" {
+		t.Fatalf("missing backup: %d %s", r.code, r.body)
 	}
 	if r := admin.do("GET", "/api/v1/restores/scheduled", nil); r.code != http.StatusNotFound {
 		t.Fatalf("a refused request scheduled a restore: %d %s", r.code, r.body)
@@ -551,5 +581,147 @@ func TestRestoreCountdownRechecksTheAdminWhoSetIt(t *testing.T) {
 		if want := 2 * (i + 1); len(got) != want || got[len(got)-2] != "scheduled" || got[len(got)-1] != "did_not_start" {
 			t.Fatalf("%s: audit = %v", tc.name, got)
 		}
+	}
+}
+
+// A restore that ended while a newer one was recorded still reads as ended: the core
+// checks the restore it started by its own id, not the supervisor's newest.
+func TestRestoreRunningEndsByItsOwnID(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})
+	f.clk.advance(time.Minute)
+	f.last(t).fire()
+	const started = "restore-20261112T090200Z-00000000000000bb"
+	if n := f.notice(t, f.staff); n["state"] != "running" || n["restore_id"] != started {
+		t.Fatalf("running notice = %v", n)
+	}
+	ended := f.clk.now().UTC()
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{
+		{"id": "restore-20261112T091000Z-00000000000000cc", "backup_id": heldBackup, "status": "failed", "error": "invalid_backup",
+			"started": ended, "finished": ended},
+		{"id": started, "backup_id": heldBackup, "status": "failed", "error": "invalid_backup", "started": ended.Add(-time.Minute), "finished": ended.Add(-time.Minute)},
+	}
+	f.sup.mu.Unlock()
+	f.clk.advance(noticeCacheFor() + time.Second)
+	if n := f.notice(t, f.staff); n["state"] == "running" {
+		t.Fatalf("a restore that failed still reads as running behind a newer record: %v", n)
+	}
+}
+
+// The slot is held while the scheduling is audited: a second restore is refused, but
+// nobody is warned and no countdown runs until the audit row commits.
+func TestRestoreSlotHeldUntilArmed(t *testing.T) {
+	f := newCountdownFixture(t)
+	s := f.app.backups.sched
+	p := &pendingRestore{src: restoreSource{backup: heldBackup, madeOf: heldBackup}, createdAt: f.clk.now(), startsAt: f.clk.now(), warning: 2}
+	if err := s.reserve(p); err != nil {
+		t.Fatal(err)
+	}
+	if f.count() != 0 {
+		t.Fatal("reserving armed a countdown")
+	}
+	if n := f.notice(t, f.staff); n["state"] != "none" {
+		t.Fatalf("a reserved restore was shown: %v", n)
+	}
+	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0}); r.code != http.StatusConflict {
+		t.Fatalf("second restore while one is reserved: %d %s", r.code, r.body)
+	}
+	f.clk.advance(30 * time.Second)
+	if err := s.arm(p); err != nil {
+		t.Fatal(err)
+	}
+	if a := f.last(t); a.d != 2*time.Minute {
+		t.Fatalf("countdown armed for %s, want the full warning from arming", a.d)
+	}
+	if n := f.notice(t, f.staff); n["state"] != "scheduled" || n["seconds_left"] != float64(120) {
+		t.Fatalf("armed notice = %v", n)
+	}
+	q := &pendingRestore{src: restoreSource{backup: heldBackup}, warning: 1}
+	if err := s.reserve(q); err == nil {
+		t.Fatal("a second restore reserved the slot")
+	}
+	s.cancel()
+	if err := s.reserve(q); err != nil {
+		t.Fatal(err)
+	}
+	s.release(q)
+	if err := s.reserve(q); err != nil {
+		t.Fatalf("release kept the slot: %v", err)
+	}
+}
+
+// An archive the dashboard form uploaded for a waiting restore goes when that restore
+// is called off, doesn't start, or the core restarts. An API upload token stays.
+func TestFormUploadRemovedWhenRestoreWontStart(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	if err := os.MkdirAll(b.uploads, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	place := func(token string, form bool) {
+		t.Helper()
+		files := []string{".tgbk", ".id"}
+		if form {
+			files = append(files, formUploadMark)
+		}
+		for _, ext := range files {
+			if err := os.WriteFile(filepath.Join(b.uploads, token+ext), []byte(heldBackup), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	there := func(token string) bool {
+		_, err := os.Stat(filepath.Join(b.uploads, token+".tgbk"))
+		return err == nil
+	}
+	tok := func(c byte) string { return strings.Repeat(string(c), 64) }
+	formTok, apiTok, oldTok := tok('a'), tok('b'), tok('c')
+	place(formTok, true)
+	place(apiTok, false)
+
+	for _, own := range []struct {
+		token string
+		form  bool
+	}{{formTok, true}, {apiTok, false}} {
+		p := &pendingRestore{src: restoreSource{upload: own.token, madeOf: heldBackup}, formOwned: own.form, createdAt: f.clk.now(), warning: 1}
+		if err := b.sched.reserve(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.sched.arm(p); err != nil {
+			t.Fatal(err)
+		}
+		b.sched.cancel()
+	}
+	if there(formTok) {
+		t.Fatal("calling off left the form's upload")
+	}
+	if !there(apiTok) {
+		t.Fatal("calling off removed an API upload its caller may reuse")
+	}
+
+	// A start that fails removes the form's upload too.
+	f.sup.mu.Lock()
+	f.sup.refuse = true
+	f.sup.mu.Unlock()
+	place(formTok, true)
+	p := &pendingRestore{src: restoreSource{upload: formTok, madeOf: heldBackup}, formOwned: true, createdAt: f.clk.now(), warning: 1}
+	if err := b.sched.reserve(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.sched.arm(p); err != nil {
+		t.Fatal(err)
+	}
+	f.clk.advance(time.Minute)
+	f.last(t).fire()
+	if there(formTok) {
+		t.Fatal("a restore that didn't start left the form's upload")
+	}
+
+	// A core that starts removes form uploads a waiting restore left behind.
+	place(oldTok, true)
+	b.sweepFormUploads()
+	if there(oldTok) || !there(apiTok) {
+		t.Fatalf("sweep: form upload there %v, API upload there %v", there(oldTok), there(apiTok))
 	}
 }

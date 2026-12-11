@@ -562,13 +562,14 @@ func fixedSite(path, fn string) bool {
 		return false
 	case strings.HasSuffix(slash, "internal/core/restoresched.go"):
 		// How the restore notice reads around the countdown: called off for ten minutes,
-		// finished for a day, the supervisor read once a minute, the bound on a start that
-		// runs outside any request, a backup id's 16-character time prefix, the audit
-		// entity's 32-character token prefix and whole-second rounding. The countdown
-		// itself is backups.restore_warning_minutes.
+		// finished for a day, the supervisor read once a minute (its newest restore, and
+		// the running one by its id), the bound on a start that runs outside any request,
+		// a backup id's 16-character time prefix, the audit entity's 32-character token
+		// prefix, whole-second rounding and the warning's minutes as a duration. The
+		// countdown itself is backups.restore_warning_minutes.
 		switch fn {
 		case "restoreStartTimeout", "calledOffFor", "finishedFor", "noticeCacheFor", "entity", "backupMadeAt",
-			"secondsLeft", "fire", "newest":
+			"secondsLeft", "fire", "newest", "track", "arm":
 			return true
 		}
 		return false

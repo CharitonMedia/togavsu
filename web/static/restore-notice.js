@@ -19,6 +19,7 @@
   var clock = null;         // countdown span
   var base = 0, baseAt = 0; // seconds_left and when it arrived
   var overlay = null, overlayMode = "", blockedLine = null, blocking = false, lastFocus = null;
+  var outage = false;       // the box is up because Togavsu stopped answering, with no restore known
 
   function pad(n) { return (n < 10 ? "0" : "") + n; }
   function countdown(s) {
@@ -159,7 +160,7 @@
     overlay.appendChild(card);
     document.body.appendChild(overlay);
   }
-  function fillOverlay(heading, body) {
+  function fillOverlay(heading, body, blockedText) {
     var card = overlay.card;
     card.textContent = "";
     var h = el("h2", heading);
@@ -168,7 +169,7 @@
     p.id = "restore-overlay-body";
     card.appendChild(h);
     card.appendChild(p);
-    blockedLine = el("p", "This can't save while the restore runs. Press it again when Togavsu is back.", "restore-blocked");
+    blockedLine = el("p", blockedText || "This can't save while the restore runs. Press it again when Togavsu is back.", "restore-blocked");
     blockedLine.setAttribute("role", "alert");
     blockedLine.setAttribute("hidden", "");
     card.appendChild(blockedLine);
@@ -176,13 +177,30 @@
   }
   function showRunning() {
     blocking = true;
+    if (overlay && overlayMode === "running" && !outage) return;
+    if (!overlay) {
+      lastFocus = document.activeElement || null;
+      buildOverlay();
+    }
+    overlayMode = "running";
+    outage = false;
+    var card = fillOverlay("Togavsu is restoring a backup", "Keep this page open. Anything you typed stays on it. This box goes away when Togavsu is back.");
+    card.focus();
+    schedule(DOWN_EVERY);
+  }
+  // Togavsu stopped answering and no warning came first: an immediate restore, an
+  // update, or a restart. The box keeps a save from replacing this page with an error.
+  function showOutage() {
+    blocking = true;
     if (overlay && overlayMode === "running") return;
     if (!overlay) {
       lastFocus = document.activeElement || null;
       buildOverlay();
     }
     overlayMode = "running";
-    var card = fillOverlay("Togavsu is restoring a backup", "Keep this page open. Anything you typed stays on it. This box goes away when Togavsu is back.");
+    outage = true;
+    var card = fillOverlay("Togavsu isn't answering right now", "Keep this page open. Anything you typed stays on it. This box goes away when Togavsu answers again.",
+      "This can't save until Togavsu answers. Try again when this box goes away.");
     card.focus();
     schedule(DOWN_EVERY);
   }
@@ -206,6 +224,7 @@
     if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
     overlay = null;
     overlayMode = "";
+    outage = false;
     blockedLine = null;
     blocking = false;
     if (lastFocus && lastFocus.focus) lastFocus.focus();
@@ -248,7 +267,17 @@
     if (overlay && overlayMode === "running") return DOWN_EVERY;
     return watching ? SCHEDULED_EVERY : EVERY;
   }
-  function down() { if (watching || (overlay && overlayMode === "running")) showRunning(); }
+  // A failed poll. code is the API's error code when Togavsu's server answered.
+  function down(code) {
+    if (code === "restore_in_progress" || watching) { showRunning(); return; }
+    if (overlay && overlayMode === "running") return;
+    // The server answered that the core is down: a save now would lose the page.
+    // A poll that got no answer at all is this computer's connection, so it shows nothing.
+    if (code !== undefined) showOutage();
+  }
+  function failed(r) {
+    return r.json().then(function (b) { down((b && b.code) || ""); }, function () { down(""); });
+  }
   function check() {
     pollTimer = null;
     var req;
@@ -265,10 +294,13 @@
         watching = false;
         return null;
       }
-      if (r.status === 502 || r.status === 503 || r.status === 504) { down(); return null; }
+      if (r.status === 502 || r.status === 503 || r.status === 504) return failed(r);
       if (r.status !== 200) return null;
       return r.json().then(function (n) {
         var live = n && (n.state === "scheduled" || n.state === "running");
+        // Togavsu answers again after an outage with no restore: the page under the
+        // box is as it was, so the box just goes.
+        if (overlay && overlayMode === "running" && outage && (!n || n.state === "none" || n.state === "called_off")) closeOverlay();
         if (overlay && overlayMode === "running" && !live) showBack();
         // A failed poll during the countdown opened the box early. When the core
         // answers again with time left, take the box away so people can save.
