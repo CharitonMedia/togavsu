@@ -530,12 +530,19 @@ func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id dom
 // any rest is a second transfer and payment for the invoice's other lines. The fee payment
 // is returned when there is one.
 func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents) (Payment, TrustPosted, error) {
-	return s.applyTrust(ctx, p, invoiceID, client, account, amount, "", nil)
+	return s.applyTrust(ctx, p, invoiceID, client, account, amount, "", nil, nil)
 }
 
+// trustFit decides, in the applying transaction, how much to apply from the invoice as that
+// transaction reads it (after its flat fee is brought in line). Zero applies nothing.
+type trustFit func(t *txn, inv Invoice) (domain.Cents, error)
+
 // applyTrust is ApplyTrust with the transfer's description, when the system applies trust
-// for a reason of its own (autopay), and a step that joins the same transaction.
-func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents, desc string, after func(t *txn, applied Payment) error) (Payment, TrustPosted, error) {
+// for a reason of its own (autopay), and a step that joins the same transaction. With fit
+// set, the amount is fit's, not amount: an invoice paid down since the caller read it gets
+// a smaller application, and one with nothing left due gets none; after still runs then,
+// with a zero Payment, so the caller's step commits in the same transaction.
+func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents, desc string, fit trustFit, after func(t *txn, applied Payment) error) (Payment, TrustPosted, error) {
 	if err := amountField("amount_cents", amount); err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
@@ -555,17 +562,32 @@ func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID,
 		if s.d.Trust == nil {
 			return ErrTrustUnavailable
 		}
-		if !inv.Open() {
-			return domain.Conflict("Trust can be applied only to a sent invoice with a balance due.")
-		}
-		if amount > inv.BalanceDueCents {
-			return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
+		if fit == nil {
+			if !inv.Open() {
+				return domain.Conflict("Trust can be applied only to a sent invoice with a balance due.")
+			}
+			if amount > inv.BalanceDueCents {
+				return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
+			}
 		}
 		if !s.isClient(inv.MatterID, client) {
 			return domain.Invalid("client_id", "Pick a client on this matter.")
 		}
-		if inv, err = s.syncInvoiceFee(t, inv); err != nil {
-			return err
+		if fit == nil || inv.Open() {
+			if inv, err = s.syncInvoiceFee(t, inv); err != nil {
+				return err
+			}
+		}
+		if fit != nil {
+			if amount, err = fit(t, inv); err != nil {
+				return err
+			}
+			if !positive(int64(amount)) {
+				if after != nil {
+					return after(t, Payment{})
+				}
+				return nil
+			}
 		}
 		if !inv.Open() {
 			return domain.Conflict("Invoice " + inv.Number + " has no balance due. Its flat fee was applied on the matter's trust page.")

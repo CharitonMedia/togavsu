@@ -1518,6 +1518,78 @@ func TestAutopayApplicationFinishesAfterACrash(t *testing.T) {
 	}
 }
 
+// TestAutopayApplicationReadsTheBalanceItApplies: with payments.autopay_apply_to_invoice
+// on, a payment by hand commits after the application reads the invoice and before it
+// applies the deposit. The application uses the balance its own transaction reads: a
+// partial payment leaves a smaller application that pays the invoice, and a payment in
+// full leaves none, with the deposit kept in trust and nothing logged for staff.
+func TestAutopayApplicationReadsTheBalanceItApplies(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		byHand  int64
+		applied int64
+	}{{"partial_payment", 25000, 50000}, {"paid_in_full", 75000, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newAutopayRig(t)
+			r.f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.autopay_apply_to_invoice", map[string]any{"value": true})
+			inv, due := r.invoice(t, r.matter, 25, 300_00)
+			charge, _, _, _ := r.charge(t, inv)
+			var once sync.Once
+			paid := 0
+			billing.OnAutopayApplyReadForTest(func(id domain.ID) {
+				if string(id) != inv {
+					return
+				}
+				once.Do(func() {
+					// The payment's own after-commit work waits behind the running poll in
+					// production; here it is stopped, so the payment returns once it commits.
+					billing.StopAutopaySyncForTest(true)
+					defer billing.StopAutopaySyncForTest(false)
+					paid = r.f.admin.do("POST", "/api/v1/payments", map[string]any{"contact_id": r.contact, "matter_id": r.matter, "amount_cents": tc.byHand,
+						"destination": "operating", "method": "check", "invoice_id": inv}).code
+				})
+			})
+			t.Cleanup(func() { billing.OnAutopayApplyReadForTest(nil) })
+			r.reach(t, due)
+			r.poll(t)
+			billing.OnAutopayApplyReadForTest(nil)
+			if paid != http.StatusCreated {
+				t.Fatalf("payment before the application: %d", paid)
+			}
+			var balance int64
+			var status string
+			if err := r.f.app.Pool.QueryRow(`SELECT balance_due_cents, status FROM core.invoices WHERE id=$1`, inv).Scan(&balance, &status); err != nil {
+				t.Fatal(err)
+			}
+			if balance != 0 || status != "paid" {
+				t.Fatalf("invoice after the application: balance %d, status %s", balance, status)
+			}
+			var payment string
+			if err := r.f.app.Pool.QueryRow(`SELECT payment_id FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid' AND NOT apply_pending`, charge).Scan(&payment); err != nil {
+				t.Fatalf("charge still waiting to be applied: %v", err)
+			}
+			if r.f.count(`SELECT count(*) FROM core.trust_ledger WHERE id=(SELECT trust_entry_id FROM core.payments WHERE id=$1) AND amount_cents=75000`, payment) != 1 {
+				t.Fatal("the deposit isn't in trust")
+			}
+			sys := string(domain.SystemUserID)
+			applied := r.f.count(`SELECT count(*) FROM core.audit_log WHERE entity='invoice_autopay_charge' AND entity_id=$1 AND field='applied_payment_id' AND actor_id=$2`, charge, sys)
+			transfers := r.f.count(`SELECT count(*) FROM core.trust_ledger WHERE matter_id=$1 AND entry_type='transfer_to_operating'`, r.matter)
+			if tc.applied > 0 {
+				if applied != 1 || transfers != 1 || r.f.count(`SELECT count(*) FROM core.trust_ledger WHERE matter_id=$1 AND entry_type='transfer_to_operating' AND amount_cents=$2`, r.matter, -tc.applied) != 1 ||
+					r.f.count(`SELECT count(*) FROM core.payments WHERE invoice_id=$1 AND method='internal_transfer' AND status='completed' AND amount_cents=$2`, inv, tc.applied) != 1 {
+					t.Fatalf("application of %d: audited %d, transfers %d", tc.applied, applied, transfers)
+				}
+			} else if applied != 0 || transfers != 0 || r.f.count(`SELECT count(*) FROM core.payments WHERE invoice_id=$1 AND method='internal_transfer'`, inv) != 0 ||
+				r.f.count(`SELECT count(*) FROM core.audit_log WHERE entity='invoice_autopay_charge' AND entity_id=$1 AND field='apply_pending' AND new_value='false' AND actor_id=$2`, charge, sys) != 1 {
+				t.Fatalf("an invoice paid in full: audited %d, transfers %d", applied, transfers)
+			}
+			if n := r.f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'error_code'='PAY-AUTOPAY-APPLY'`); n != 0 {
+				t.Fatalf("%d application failures logged for staff", n)
+			}
+		})
+	}
+}
+
 // TestAutopayMissedChargeEmailKeepsTheWall: a LawPay autopay charge that can't be
 // recorded emails the missed-charge alert. On a walled matter the attorney on the wall
 // gets the details; the admin outside the wall and the extra address get only the
