@@ -239,6 +239,25 @@ type openapiComponents struct {
 	Schemas       map[string]any             `json:"schemas"`
 	Parameters    map[string]openapiParam    `json:"parameters"`
 	RequestBodies map[string]openapiBodySpec `json:"requestBodies"`
+	// SecuritySchemes is read so a module may name its context token scheme
+	// anything, as OpenAPI allows.
+	SecuritySchemes map[string]struct {
+		Type string `json:"type"`
+		In   string `json:"in"`
+		Name string `json:"name"`
+	} `json:"securitySchemes"`
+}
+
+// contextScheme reports whether a security scheme name means the context token:
+// an API key in the X-Togavsu-Context-Token header, or the name contextToken when
+// the document declares no scheme by that name.
+func (c openapiComponents) contextScheme(name string) bool {
+	scheme, declared := c.SecuritySchemes[name]
+	if !declared {
+		return name == "contextToken"
+	}
+	return strings.EqualFold(scheme.Type, "apiKey") && strings.EqualFold(scheme.In, "header") &&
+		strings.EqualFold(scheme.Name, "X-Togavsu-Context-Token")
 }
 
 // openapiBodySpec is an operation's requestBody, or a "#/components/requestBodies"
@@ -373,8 +392,13 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 		return nil, false
 	}
 	var out []moduleTool
-	seen := map[string]bool{}
+	seen, clash := map[string]bool{}, map[string]bool{}
 	cache := map[string]*walkedDef{}
+	// Each tool's listing carries the shared schemas it uses, so a document that
+	// reuses a big schema in many operations lists far more than it is. The
+	// listing is counted as each tool is built, and a module whose listing would
+	// pass the same limit as its document lists no tools.
+	var listed int
 	for path, item := range doc.Paths {
 		if !strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/openapi.json") {
 			continue
@@ -404,7 +428,7 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 			if op.Security != nil {
 				security = *op.Security
 			}
-			if !takesContextToken(security) {
+			if !takesContextToken(security, doc.Components.contextScheme) {
 				continue
 			}
 			t := moduleTool{Module: module, ModuleName: moduleName, Method: strings.ToUpper(method), Path: path, Summary: op.Summary}
@@ -471,39 +495,45 @@ func parseModuleTools(module, moduleName string, raw []byte) (tools []moduleTool
 			sort.Strings(t.PathParams)
 			t.Name = module + moduleToolSep + unsafeToolChars.ReplaceAllString(op.OperationID, "_")
 			if seen[t.Name] {
-				continue
+				clash[t.Name] = true
 			}
 			seen[t.Name] = true
+			b, err := json.Marshal(t.listEntry())
+			if err != nil {
+				return nil, true
+			}
+			listed += len(b)
+			if listed > moduleToolLimit {
+				return nil, true
+			}
 			out = append(out, t)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	// Each tool's listing carries the shared schemas it uses, so a document that
-	// reuses a big schema in many operations lists far more than it is. A module whose
-	// listing would pass the same limit as its document lists no tools.
-	var listed int
+	// Two operation IDs that come out as the same tool name would make the name
+	// call whichever was read first. Neither is listed.
+	var kept []moduleTool
 	for _, t := range out {
-		b, err := json.Marshal(t.listEntry())
-		if err != nil {
-			return nil, true
-		}
-		listed += len(b)
-		if listed > moduleToolLimit {
-			return nil, true
+		if !clash[t.Name] {
+			kept = append(kept, t)
 		}
 	}
-	return out, true
+	sort.Slice(kept, func(i, j int) bool { return kept[i].Name < kept[j].Name })
+	return kept, true
 }
 
-func takesContextToken(security []map[string][]string) bool {
+// takesContextToken reports whether one of the security requirements is the
+// context token alone.
+func takesContextToken(security []map[string][]string, isContext func(string) bool) bool {
 	for _, req := range security {
-		only := true
+		only, any := true, false
 		for scheme := range req {
-			if scheme != "contextToken" {
+			if isContext(scheme) {
+				any = true
+			} else {
 				only = false
 			}
 		}
-		if _, ok := req["contextToken"]; ok && only {
+		if any && only {
 			return true
 		}
 	}
@@ -791,7 +821,33 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		rpcReply(w, req.ID, toolResult(http.StatusRequestEntityTooLarge, "application/json", []byte(msg)), nil)
 		return
 	}
-	rpcReply(w, req.ID, toolResult(rec.Code, rec.Header().Get("Content-Type"), rec.Body.Bytes()), nil)
+	rpcReply(w, req.ID, moduleResult(t.Method, rec.Code, rec.Header(), rec.Body.Bytes()), nil)
+}
+
+// moduleResult is the module's answer as a tool result. It keeps the HTTP status.
+// A redirect is never reported as success: a screen that sends a write to its
+// sign-in page has not done the work, so the caller gets where it was sent.
+func moduleResult(method string, code int, h http.Header, body []byte) map[string]any {
+	if code >= http.StatusMultipleChoices && code < http.StatusBadRequest {
+		problem := map[string]any{"code": "module_redirect", "status": code, "location": h.Get("Location"),
+			"message": "The module answered with a redirect instead of a result. Open the location to see where it sent the call."}
+		if method != http.MethodGet {
+			problem["outcome"] = "unknown"
+			problem["message"] = "The module answered with a redirect instead of a result, so it may or may not have done the work. Check before you call it again."
+		}
+		text, _ := json.Marshal(problem)
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": string(text)}},
+			"isError":           true,
+			"structuredContent": problem,
+		}
+	}
+	res := toolResult(code, h.Get("Content-Type"), body)
+	res["_meta"] = map[string]any{"http_status": code}
+	if _, has := res["structuredContent"]; !has {
+		res["structuredContent"] = map[string]any{"status": code, "text": string(body)}
+	}
+	return res
 }
 
 // requestNeverSent reports whether a proxy failure happened before the module could

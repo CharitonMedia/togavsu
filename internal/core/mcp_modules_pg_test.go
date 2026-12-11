@@ -601,3 +601,68 @@ func TestModuleToolsFollowTheDeployedContainer(t *testing.T) {
 		t.Fatalf("after the update the list kept the old container's tools: %s", body)
 	}
 }
+
+// Two operation IDs that come out as the same tool name list neither, so a name
+// never calls whichever route happened to be read first.
+func TestParseModuleToolsDropsClashingNames(t *testing.T) {
+	doc := `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{
+	  "/a":{"get":{"operationId":"get note"}},
+	  "/b":{"get":{"operationId":"get_note"}},
+	  "/c":{"get":{"operationId":"get.note"}},
+	  "/d":{"get":{"operationId":"listNotes"}}}}`
+	for range [8]struct{}{} {
+		tools, ok := parseModuleTools("m", "M", []byte(doc))
+		if !ok || len(tools) != len("x") || tools[0].Name != "m__listNotes" {
+			t.Fatalf("clashing names: %+v %v", tools, ok)
+		}
+	}
+}
+
+// The context token may be declared under any name, and the name contextToken
+// counts only when it is declared as the context token or not declared at all.
+func TestParseModuleToolsReadsDeclaredContextScheme(t *testing.T) {
+	doc := `{"openapi":"3.1.0",
+	  "components":{"securitySchemes":{
+	    "viewer":{"type":"apiKey","in":"header","name":"x-togavsu-context-token"},
+	    "contextToken":{"type":"apiKey","in":"header","name":"X-Other-Token"}}},
+	  "paths":{
+	    "/a":{"get":{"operationId":"byViewer","security":[{"viewer":[]}]}},
+	    "/b":{"get":{"operationId":"byOtherHeader","security":[{"contextToken":[]}]}},
+	    "/c":{"get":{"operationId":"undeclared","security":[{"session":[]}]}}}}`
+	tools, ok := parseModuleTools("m", "M", []byte(doc))
+	if !ok || len(tools) != len("x") || tools[0].Name != "m__byViewer" {
+		t.Fatalf("declared schemes: %+v %v", tools, ok)
+	}
+	plain := `{"openapi":"3.1.0","security":[{"contextToken":[]}],"paths":{"/a":{"get":{"operationId":"plain"}}}}`
+	if tools, ok := parseModuleTools("m", "M", []byte(plain)); !ok || len(tools) != len("x") {
+		t.Fatalf("an undeclared contextToken: %+v %v", tools, ok)
+	}
+}
+
+// A module's redirect is never a success: a write that lands on a sign-in page may
+// not have run, so the tool says where it was sent and that the outcome is unknown.
+// Other replies keep their HTTP status.
+func TestModuleResultKeepsStatusAndRedirects(t *testing.T) {
+	h := http.Header{"Location": {"/m/matter-clock/login"}}
+	post := moduleResult(http.MethodPost, http.StatusFound, h, []byte("<html>"))
+	sc, _ := post["structuredContent"].(map[string]any)
+	if post["isError"] != true || sc["code"] != "module_redirect" || sc["location"] != "/m/matter-clock/login" ||
+		sc["status"] != http.StatusFound || sc["outcome"] != "unknown" {
+		t.Fatalf("a redirected write: %v", post)
+	}
+	get := moduleResult(http.MethodGet, http.StatusSeeOther, h, nil)
+	sc, _ = get["structuredContent"].(map[string]any)
+	if get["isError"] != true || sc["code"] != "module_redirect" || sc["outcome"] != nil {
+		t.Fatalf("a redirected read: %v", get)
+	}
+	text := moduleResult(http.MethodPost, http.StatusCreated, http.Header{"Content-Type": {"text/plain"}}, []byte("saved"))
+	sc, _ = text["structuredContent"].(map[string]any)
+	meta, _ := text["_meta"].(map[string]any)
+	if text["isError"] != false || sc["status"] != http.StatusCreated || sc["text"] != "saved" || meta["http_status"] != http.StatusCreated {
+		t.Fatalf("a text reply: %v", text)
+	}
+	js := moduleResult(http.MethodGet, http.StatusOK, http.Header{"Content-Type": {"application/json"}}, []byte(`{"n":1}`))
+	if meta, _ := js["_meta"].(map[string]any); meta["http_status"] != http.StatusOK {
+		t.Fatalf("a JSON reply: %v", js)
+	}
+}
