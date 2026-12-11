@@ -22,6 +22,8 @@ type versionMigrator struct {
 	order   *[]string
 	applied []int
 	err     error
+	// stuck reports that the migrate container couldn't be removed afterwards.
+	stuck bool
 }
 
 func (m versionMigrator) Apply(context.Context, string) (bool, error) {
@@ -30,7 +32,11 @@ func (m versionMigrator) Apply(context.Context, string) (bool, error) {
 
 func (m versionMigrator) RunMigration(_ context.Context, image, name string, _ func(phase, id string) error) (migrationStatus, error) {
 	*m.order = append(*m.order, "migrate:"+image)
-	return migrationStatus{Known: true, Ran: len(m.applied) > 0, Applied: m.applied, Name: name}, m.err
+	st := migrationStatus{Known: true, Ran: len(m.applied) > 0, Applied: m.applied, Name: name}
+	if m.stuck {
+		st.ID, st.CleanupPending = "mig-stuck", true
+	}
+	return st, m.err
 }
 
 type scriptReverter struct {
@@ -174,12 +180,13 @@ func TestFailedMigrationLeavesDatabaseUnchanged(t *testing.T) {
 		t.Fatalf("order %v", order)
 	}
 	notes := mailed(t, up)
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database migration failed") || !strings.Contains(notes[0], "none of them stayed") {
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database migration failed") || !strings.Contains(notes[0], "before any went in") {
 		t.Fatalf("notes %q", notes)
 	}
 }
 
-// A migration run that committed and then failed (the seal check after it, say)
+// A migration run that committed some of its migrations and then failed (a later
+// migration, or the seal check after it)
 // is undone like a failed health check.
 func TestMigrationErrorAfterCommitIsUndone(t *testing.T) {
 	var order []string
@@ -598,4 +605,40 @@ func (p *blindAfterSwitch) ActiveUpstream(ctx context.Context) (string, error) {
 		return "", errors.New("admin API down")
 	}
 	return p.scriptProxy.ActiveUpstream(ctx)
+}
+
+// The migrations committed but the migrate container couldn't be removed. The undo
+// waits until Recover confirms that container gone, then runs and is emailed.
+func TestStuckMigrateContainerUndoesOnceItIsGone(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, _ := rollbackUpdater(t, &order, nil, rev)
+	up.Migrator = versionMigrator{order: &order, applied: []int{3000, 3001}, stuck: true, err: errors.New("container still present")}
+	got, err := up.Apply(context.Background(), true)
+	if err == nil || got.Rollback != "cleanup_unreconciled" || !got.MigrationRan || containsStep(order, "revert:") || stepIndex(order, "start:") >= 0 {
+		t.Fatalf("got %+v %v order %v", got, err, order)
+	}
+	rec, ok, err := up.Journal.Latest(got.BackupID)
+	if err != nil || !ok || !rec.RollbackPending || rec.RollbackReason != "migration" || !slices.Equal(rec.RollbackApplied, []int{3000, 3001}) {
+		t.Fatalf("journal %+v %v %v", rec, ok, err)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.Contains(notes[0], "database changes went in") {
+		t.Fatalf("notes %q", notes)
+	}
+	if err := up.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	removed, reverted := stepIndex(order, "remove:mig-stuck"), stepIndex(order, "revert:")
+	if removed < 0 || reverted < removed || !slices.Equal(rev.versions, []int{3000, 3001}) {
+		t.Fatalf("order %v reverted %v", order, rev.versions)
+	}
+	after, _, _ := up.Journal.Latest(got.BackupID)
+	if after.RollbackPending || !after.terminal() {
+		t.Fatalf("journal %+v", after)
+	}
+	notes = mailed(t, up)
+	if len(notes) != 2 || !strings.HasPrefix(notes[1], "Update undone: database changes reversed") {
+		t.Fatalf("notes %q", notes)
+	}
 }

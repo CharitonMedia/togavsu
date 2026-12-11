@@ -7,8 +7,9 @@
 //	                  (TOGAVSU_ADMIN_DATABASE_URL is a superuser and is required; see
 //	                  core.MigrateSealed), verify the seal,
 //	                  print migrated=true|false and applied=<versions>, and exit; Compose's
-//	                  migrate one-shot and the supervisor's update migrator run it. Every
-//	                  pending migration runs in one transaction, so a failure applies none.
+//	                  migrate one-shot and the supervisor's update migrator run it. Each
+//	                  migration runs in its own transaction; after a failure, applied=
+//	                  names the ones that committed before it.
 //	core migrate-down <v1,v2,...>
 //	                  undo those core migrations with their down sections in one
 //	                  transaction (core.RevertSealed); exit 3, having changed nothing, when
@@ -77,9 +78,9 @@ func main() {
 	os.Exit(serve(ctx, os.Stdout, os.Stderr))
 }
 
-// migrate prints migrated=true and the applied versions when the migrations committed,
-// so the supervisor knows what to undo if the new core then fails. They run in one
-// transaction, so a failed run prints migrated=false: nothing stayed.
+// migrate prints migrated=true and the applied versions when any migration committed,
+// so the supervisor knows what to undo if a later migration or the new core fails.
+// Each runs in its own transaction, so a failed run still names the ones before it.
 func migrate(ctx context.Context, stdout, stderr io.Writer) int {
 	cfg, err := bootstrap.Load()
 	if err != nil {

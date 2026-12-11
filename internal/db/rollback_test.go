@@ -105,6 +105,32 @@ func TestOneTransactionFailureUndoesTheWholeRelease(t *testing.T) {
 	}
 }
 
+// core migrate runs each migration in its own transaction. When a later one fails, the
+// ones before it stay and are reported, so the update can undo exactly those.
+func TestFailedMigrationReportsTheOnesBeforeIt(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	base := []Migration{{Version: 1, SQL: "CREATE TABLE clients (id TEXT PRIMARY KEY, name TEXT);\n"}}
+	if _, err := applyVersions(ctx, db, ApplySpec{Owner: CoreOwner, Dialect: "postgres", Migrations: base}); err != nil {
+		t.Fatal(err)
+	}
+	release := append(append([]Migration(nil), base...),
+		Migration{Version: 2, SQL: "-- +goose Up\nCREATE TABLE matters (id TEXT PRIMARY KEY);\n-- +goose Down\nDROP TABLE matters;\n"},
+		Migration{Version: 3, SQL: "INSERT INTO missing_table (id) VALUES ('x');\n"},
+	)
+	spec := ApplySpec{Owner: CoreOwner, Dialect: "postgres", Migrations: release}
+	applied, err := applyVersions(ctx, db, spec)
+	if err == nil || len(applied) != 1 || applied[0] != 2 || !tableExists(t, db, "matters") {
+		t.Fatalf("applied %v err %v", applied, err)
+	}
+	if err := revert(ctx, db, spec, applied); err != nil {
+		t.Fatal(err)
+	}
+	if got := appliedVersions(t, db, CoreOwner); len(got) != 1 || got[0] != 1 || tableExists(t, db, "matters") {
+		t.Fatalf("after the undo: %v", got)
+	}
+}
+
 // A canceled run rolls back too, and the session is clean for the next borrower.
 func TestOneTransactionCanceledRunRollsBack(t *testing.T) {
 	db := openDB(t)

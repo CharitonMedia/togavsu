@@ -236,11 +236,23 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			rec.CurrentID = current.ID
 			rec.CurrentName = current.Name
 		})
-		return UpdateResult{Status: "refused", Reason: "migration", From: current.Image, To: release.Image, BackupID: backupID, Rollback: "cleanup_unreconciled"}, err
+		cause := "the container that ran its database changes couldn't be removed"
+		if errors.Is(err, ErrMigrationUnknown) {
+			cause = "Togavsu couldn't tell whether its database changes finished"
+		}
+		body := "Togavsu stopped the update to " + release.Image + " because " + cause + ". The current version is still running. Togavsu removes that container the next time the supervisor starts and before the next update."
+		if ran {
+			// The migrations committed. Recover undoes them once the container is
+			// confirmed gone and the update is marked failed.
+			u.holdRollbackFor(opID, backupID, ran, applied, release.Image, "migration")
+			body += " The update's database changes went in. Togavsu undoes them once that container is gone, and emails you what it did."
+		}
+		u.notify(ctx, "Update needs attention: database change container not removed", body)
+		return UpdateResult{Status: "refused", Reason: "migration", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran, Rollback: "cleanup_unreconciled"}, err
 	}
 	if err != nil {
 		if !ran {
-			u.notify(ctx, "Update stopped: database migration failed", "Togavsu stopped the update to "+release.Image+" because one of its database changes failed. The changes run together, so none of them stayed and the database is as it was. The current version is still running; nothing else needs doing. Cause: "+Scrub(err.Error()))
+			u.notify(ctx, "Update stopped: database migration failed", "Togavsu stopped the update to "+release.Image+" because its database changes failed before any went in, so the database is as it was. The current version is still running; nothing else needs doing. Cause: "+Scrub(err.Error()))
 		}
 		rolled := u.abort(ctx, opID, backupID, ran, applied, nil, "migration", release.Image)
 		if cerr := u.confirmMigrationGone(opID, st); cerr != nil {
@@ -415,13 +427,17 @@ func (u *Updater) abort(ctx context.Context, opID, backupID string, migrated boo
 // committed but whose outcome Recover settles later. finishPendingRollback runs
 // it when that update ends failed and drops it when the new core ends up serving.
 func (u *Updater) holdRollback(opID, backupID string, migrated bool, applied []int, image string) {
+	u.holdRollbackFor(opID, backupID, migrated, applied, image, "proxy")
+}
+
+func (u *Updater) holdRollbackFor(opID, backupID string, migrated bool, applied []int, image, reason string) {
 	if !migrated {
 		return
 	}
 	_ = u.note(opID, func(rec *updateIntent) {
 		rec.RollbackPending = true
 		rec.RollbackApplied = append([]int(nil), applied...)
-		rec.RollbackReason = "proxy"
+		rec.RollbackReason = reason
 		rec.RollbackImage = image
 		rec.BackupID = backupID
 	})

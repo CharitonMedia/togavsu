@@ -203,7 +203,7 @@ func MigrateCount(ctx context.Context, dsn string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return db.ApplyCount(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms, OneTransaction: true})
+	return db.ApplyCount(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms})
 }
 
 // ErrNoAdminDatabaseURL is returned by MigrateSealed when it has no superuser URL: the
@@ -217,8 +217,8 @@ var ErrNoAdminDatabaseURL = errors.New("core: migrate needs the superuser databa
 // (db.ApplySealed), and a migration that names an append-only table gets it for its
 // own transaction only, so no other session ever sees an unsealed ledger, even while
 // the old core serves during an update or when a migration fails or the process dies.
-// Every pending migration runs in one transaction, so a failure anywhere leaves the
-// database as it was before the run. It then runs the seal again, which also repairs a
+// Each migration runs in its own transaction, so a failure keeps the ones before it,
+// and the returned versions name exactly those. It then runs the seal again, which also repairs a
 // database an older core migrate left unsealed. ran reports whether a migration was
 // applied. An empty adminDSN fails before anything runs, and the run fails unless
 // db.VerifySealed then passes on the application role's own connection.
@@ -233,7 +233,7 @@ func MigrateSealedVersions(ctx context.Context, dsn, adminDSN string) ([]int, er
 	var applied []int
 	err := withSealedAdmin(ctx, dsn, adminDSN, func(admin, plain *sql.DB, app string, ms []db.Migration) error {
 		var merr error
-		applied, merr = db.ApplySealedVersions(ctx, admin, app, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms, OneTransaction: true})
+		applied, merr = db.ApplySealedVersions(ctx, admin, app, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms})
 		if errors.Is(merr, db.ErrNotSuperuser) {
 			applied = nil
 			return merr
