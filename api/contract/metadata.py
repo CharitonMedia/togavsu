@@ -1030,7 +1030,8 @@ EVENT_EXEMPTIONS = {
     "initPortalPay": "Signs a stateless pay session. The processor module's authorization emits its own event.",
     "chargeOperatingFee": "An outside operating charge. The intake module owns conversion events, or the "
                           "payment transaction emits payment.created.",
-    "logPaymentClientError": "Records a payment error for diagnosis, as far as it can, and nothing else.",
+    "logPaymentClientError": "Records a known payment error code for diagnosis, as far as it can, and nothing else; "
+                             "it stores no text from the browser.",
     "receiveLawPayWebhook": "Logs the raw delivery and updates a known pending payment's status only. It "
                             "never writes the ledger or emits a payment completion event.",
 

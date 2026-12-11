@@ -40,7 +40,7 @@ func TestCheckpoint8HostedFieldsAttemptAndErrorLogging(t *testing.T) {
  if(scenario==='success'||(staff&&scenario==='init')){assert.equal(window.location.href,'/success');assert.equal(approved,1);}
  else{
   const log=requests.find(r=>r.path.endsWith('/client-error'));assert.ok(log,staff+':'+scenario);
-  const body=JSON.parse(log.request.body);assert.equal(body.error_code,code);assert.equal(body.matter_id,'matter');assert.equal(body.page_url,'/original');assert.equal(log.request.headers['X-CSRF-Token'],'csrf');
+  const body=JSON.parse(log.request.body);assert.deepEqual(Object.keys(body).sort(),['error_code','matter_id'],'the report sends only the matter and the code');assert.equal(body.error_code,code);assert.equal(body.matter_id,'matter');assert.equal(log.request.headers['X-CSRF-Token'],'csrf');
  }
 }})().catch(e=>{console.error(e);process.exitCode=1;});`
 	if out, err := exec.Command("node", "-e", harness, payHostedFields).CombinedOutput(); err != nil {

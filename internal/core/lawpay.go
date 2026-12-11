@@ -202,17 +202,18 @@ func (a *App) paymentClientErrorJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// Only the matter and a code: a message, address or other text from the browser is
+	// refused, and the user agent is never read, so a report can't carry a typed number
+	// or a Hosted Fields token into the log (PLN-13).
 	var in struct {
-		MatterID     domain.ID `json:"matter_id"`
-		ErrorCode    string    `json:"error_code"`
-		ErrorMessage string    `json:"error_message"`
-		PageURL      string    `json:"page_url"`
+		MatterID  domain.ID `json:"matter_id"`
+		ErrorCode string    `json:"error_code"`
 	}
 	if err = decodeStrict(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if err = a.Billing.LogPaymentClientError(r.Context(), p, in.MatterID, in.ErrorCode, in.ErrorMessage, r.UserAgent(), in.PageURL); err != nil {
+	if err = a.Billing.LogPaymentClientError(r.Context(), p, in.MatterID, in.ErrorCode); err != nil {
 		writeErr(w, err)
 		return
 	}

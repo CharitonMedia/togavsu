@@ -75516,7 +75516,7 @@
           "client": "own",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "event_exemption": "Records a payment error for diagnosis, as far as it can, and nothing else.",
+          "event_exemption": "Records a known payment error code for diagnosis, as far as it can, and nothing else; it stores no text from the browser.",
           "events_on_failure": "none",
           "admin_bypasses_wall": false,
           "effect_order": "authorize_before_external_effect"
@@ -75577,13 +75577,8 @@
                     "description": "Required for staff; payments:write and matter-wall access are checked on this matter."
                   },
                   "error_code": {
-                    "type": "string"
-                  },
-                  "error_message": {
-                    "type": "string"
-                  },
-                  "page_url": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "The pay page's error code: PAY-101 (Hosted Fields did not load), PAY-104 (Hosted Fields could not set up), PAY-105 (a submitted payment failed) or PAY-INIT (the page could not start). Any other value is stored as other. No message, address or user agent is taken from the browser; core stores the code with the page it knows, the matter, the caller and the time."
                   }
                 },
                 "required": [],
