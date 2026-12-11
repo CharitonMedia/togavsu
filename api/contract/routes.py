@@ -6737,7 +6737,9 @@ def _invoice_autopay(api: Contract) -> None:
             "otherwise the charge is marked cancelled and the invoice may be scheduled anew. When the module answers that the "
             "schedule already ran (already_charged) and no money is recorded for the charge, the charge is marked paid with "
             "its flag kept, so its invoice isn't scheduled again, and the answer is 409 autopay_cancel_failed asking staff to "
-            "record the payment and check it again; that next check clears the flag. A charge with nothing to check is "
+            "record the payment and check it again; that next check clears the flag. A LawPay charge flagged amount_unknown "
+            "(LawPay reported it paid without a positive amount, so nothing was posted) is marked paid, since LawPay collected "
+            "it; staff record the money by hand. A charge with nothing to check is "
             "returned unchanged. Clients can't call it." + about
         ),
         tag="Billing",

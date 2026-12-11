@@ -123,6 +123,25 @@ func (f *LawPay) SettleOccurrence(occurrenceID, outcome string) bool {
 	return false
 }
 
+// ReportOccurrenceAmount makes ListOccurrences report cents as the occurrence's amount,
+// as 8am would answer an occurrence whose amount is missing (zero, which is how the
+// adapter reads an absent or null amount), zero, below zero or another figure. The money
+// charged and its transaction are left as they are. It reports whether the occurrence
+// exists.
+func (f *LawPay) ReportOccurrenceAmount(occurrenceID string, cents int64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, id := range f.recOrder {
+		for _, o := range f.recs[id].occ {
+			if o.ID == occurrenceID {
+				o.AmountCents = cents
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // RecurringToken is the hosted fields token a recurring or scheduled charge now charges.
 func (f *LawPay) RecurringToken(id string) string {
 	f.mu.Lock()
