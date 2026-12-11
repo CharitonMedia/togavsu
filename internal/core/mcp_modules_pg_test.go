@@ -55,6 +55,8 @@ const moduleToolsSpec = `{
       "parameters": [{"name": "id", "in": "path", "required": true}],
       "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object"}}}},
       "responses": {"200": {"$ref": "#/components/responses/Receipt"}, "404": {"content": {"text/plain": {}}}}}},
+    "/api/notes/count": {"get": {"operationId": "countNotes",
+      "parameters": [{"name": "since", "in": "query", "required": true, "content": {"application/json": {"schema": {"type": ["object", "null"]}}}}]}},
     "/api/notes/search": {"get": {"operationId": "searchNotes",
       "parameters": [{"name": "q", "in": "query", "content": {"text/plain": {"schema": {"type": "string"}}}}]}},
     "/api/notes/import": {"post": {"operationId": "importNotes",
@@ -359,6 +361,17 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		"params": map[string]any{"name": "matter-clock__listNotes", "arguments": json.RawMessage(`{"tool_revision":"` + toolRevision(x.app, "matter-clock__listNotes") + `","query":{"folder":"inbox","match":{"color":"red & blue","size":9007199254740993}}}`)}})
 	if c, want := last(), (url.Values{"folder": {"inbox"}, "match": {`{"color":"red & blue","size":9007199254740993}`}}).Encode(); c.query != want {
 		t.Fatalf("match reached the module as %q, want %q", c.query, want)
+	}
+	// A required JSON content value may be null, which goes as JSON null; leaving
+	// it out is refused before the module.
+	x.staff.must(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 13, "method": "tools/call",
+		"params": map[string]any{"name": "matter-clock__countNotes", "arguments": json.RawMessage(`{"tool_revision":"` + toolRevision(x.app, "matter-clock__countNotes") + `","query":{"since":null}}`)}})
+	if c := last(); c.path != "/api/notes/count" || c.query != "since=null" {
+		t.Fatalf("a null since reached the module as %s?%s", c.path, c.query)
+	}
+	countCalls := count()
+	if bad := modCall(x.app, x.staff, "matter-clock__countNotes", map[string]any{"query": map[string]any{}}); bad.json["error"] == nil || !strings.Contains(bad.body, "missing query argument since") || count() != countCalls {
+		t.Fatalf("countNotes without since: %s, module calls %d to %d", bad.body, countCalls, count())
 	}
 	// A call asks for the media types the operation's success responses declare,
 	// through a shared response too, so a module that answers with a PDF can.

@@ -1074,7 +1074,9 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		}
 	}
 	for _, qp := range t.Query {
-		if v, has := args.Query[qp.Name]; qp.Required && (!has || v == nil) {
+		// A JSON content value may be null on purpose, as a JSON body may; only a
+		// missing key is missing there.
+		if v, has := args.Query[qp.Name]; qp.Required && (!has || (v == nil && qp.Content == "")) {
 			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing query argument " + qp.Name})
 			return
 		}
