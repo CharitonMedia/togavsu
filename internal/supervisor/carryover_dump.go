@@ -1035,19 +1035,9 @@ func (r *carryMatterGraph) linksOf(table string) []carryLink {
 	}
 	var out []carryLink
 	if t != nil {
-		pos := carryIndex(t.Columns)
-		fks := append([]CarryForeignKey(nil), t.ForeignKeys...)
-		sort.SliceStable(fks, func(i, j int) bool { return pos[fks[i].Columns[0]] < pos[fks[j].Columns[0]] })
-		for _, fk := range fks {
-			if len(fk.Columns) == 1 && len(fk.RefColumns) == 1 {
-				out = append(out, carryLink{fk.Columns[0], fk.RefTable, fk.RefColumns[0]})
-			}
-		}
-	}
-	if schema, name, ok := strings.Cut(table, "."); ok && schema == "core" {
-		for _, l := range carryLinks[name] {
-			out = append(out, carryLink{l[0], "core." + l[1], "id"})
-		}
+		out = carryLinksFor(table, t.Columns, t.ForeignKeys)
+	} else {
+		out = carryLinksFor(table, nil, nil)
 	}
 	r.links[table] = out
 	return out

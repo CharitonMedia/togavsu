@@ -24,6 +24,8 @@ type fakeCarryDB struct {
 	rowsErr  error
 	readErr  error
 	applied  [][]CarryItem
+	// commits holds the jobs whose Apply committed, as carryCommitTable does.
+	commits map[string]bool
 	// onRows runs inside the nth call to Rows (from 1), before it answers.
 	onRows    func(f *fakeCarryDB, n int)
 	rowsCalls int
@@ -74,7 +76,46 @@ func (f *fakeCarryDB) Rows(_ context.Context, items []CarryItem) (map[string][]s
 	return out, nil
 }
 
-func (f *fakeCarryDB) Apply(_ context.Context, items []CarryItem) error {
+// Lookup answers from live: each table's ForeignKeys, and the first row of a table whose
+// column holds the value.
+func (f *fakeCarryDB) Lookup(_ context.Context, want []CarryLookup) (CarryLookupResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	res := CarryLookupResult{ForeignKeys: map[string][]CarryForeignKey{}, Found: make([]CarryLookupRows, len(want))}
+	for name, t := range f.live {
+		if len(t.ForeignKeys) > 0 {
+			res.ForeignKeys[name] = t.ForeignKeys
+		}
+	}
+	for i, w := range want {
+		t := f.live[w.Table]
+		if t == nil {
+			continue
+		}
+		ci, ok := carryIndex(t.Columns)[w.Column]
+		if !ok {
+			continue
+		}
+		res.Found[i] = CarryLookupRows{Columns: t.Columns, Rows: map[string][]string{}}
+		for _, v := range w.Values {
+			for _, row := range t.Rows {
+				if row[ci] == v {
+					res.Found[i].Rows[v] = row
+					break
+				}
+			}
+		}
+	}
+	return res, nil
+}
+
+func (f *fakeCarryDB) Committed(_ context.Context, job string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.commits[job], nil
+}
+
+func (f *fakeCarryDB) Apply(_ context.Context, job string, items []CarryItem) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.step("apply")
@@ -82,6 +123,10 @@ func (f *fakeCarryDB) Apply(_ context.Context, items []CarryItem) error {
 		return f.applyErr
 	}
 	f.applied = append(f.applied, items)
+	if f.commits == nil {
+		f.commits = map[string]bool{}
+	}
+	f.commits[job] = true
 	for _, it := range items {
 		if it.Op == CarryDeleted {
 			delete(f.rows, it.Key)
@@ -443,10 +488,12 @@ func TestCarryRecoverRunningJob(t *testing.T) {
 			if err := c.Store.PutJob(carryTestSet, job); err != nil {
 				t.Fatal(err)
 			}
+			// Rows that read as written prove nothing: only the job's commit row does.
+			db.rows["pending"] = []string{"time", "r1", "{}", "m1"}
+			db.rows["h1"] = []string{"h1", "r1", "update"}
+			delete(db.rows, "gone")
 			if tc.written {
-				db.rows["pending"] = []string{"time", "r1", "{}", "m1"}
-				db.rows["h1"] = []string{"h1", "r1", "update"}
-				delete(db.rows, "gone")
+				db.commits = map[string]bool{job.ID: true}
 			}
 			if err := c.Recover(t.Context()); err != nil {
 				t.Fatal(err)

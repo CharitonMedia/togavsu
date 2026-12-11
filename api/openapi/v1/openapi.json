@@ -98088,7 +98088,7 @@
           },
           "matter_now": {
             "type": "string",
-            "description": "The matter the live record belongs to now, when staff moved it to another matter after the restore. Its wall applies too, and bringing the record back is refused if it moves again after the list was read."
+            "description": "The matter the live record belongs to now, when staff moved it, or a record it belongs to such as a file version's file, to another matter after the restore. Its wall applies too, and bringing the record back is refused if it moves again after the list was read."
           },
           "matter_name": {
             "type": "string",

@@ -414,15 +414,42 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 		if err != nil {
 			return nil, err
 		}
+		// starts are the rows whose matter comes from their parents, by eval in startAt.
+		var starts []carryLiveStart
+		var startAt []int
 		for j, it := range probe {
 			e := &evals[probeAt[j]]
 			row, found := rows[it.Key]
 			e.live, e.found = row, found
 			if found {
-				e.matterNow = carryRowMatter(it.Table, carryRowVal(schema[it.Table].Columns, row), it.RecordID)
+				// Rows answers in the item's column order, not the live table's.
+				cols, _ := carryRowOf(it)
+				e.matterNow = carryRowMatter(it.Table, carryRowVal(cols, row), it.RecordID)
 			}
 			if reason := carryConflict(it, schema[it.Table], row, found); reason != "" {
 				e.base, e.reason = CarryConflict, reason
+			}
+			for _, s := range carryParentRows(it, row, found) {
+				starts = append(starts, s)
+				startAt = append(startAt, probeAt[j])
+			}
+		}
+		// A record that takes its matter from a parent belongs now to the matter that
+		// parent has now: staff may have moved it after the restore. That matter is
+		// matterNow, so the core's walls and expect check cover it.
+		if len(starts) > 0 {
+			ms, err := carryLiveMatters(ctx, c.DB, schema, starts)
+			if err != nil {
+				return nil, err
+			}
+			for k, m := range ms {
+				e := &evals[startAt[k]]
+				if e.matterNow != "" && e.matterNow != e.item.MatterID {
+					continue
+				}
+				if now := carryLiveMatterNow(e.item, m); now != "" {
+					e.matterNow = now
+				}
 			}
 		}
 	}
@@ -957,7 +984,7 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		checkErr = c.recheck(ctx, items, forced)
 	}
 	if stopErr == nil && checkErr == nil {
-		applyErr = c.DB.Apply(ctx, items)
+		applyErr = c.DB.Apply(ctx, job.ID, items)
 		if applyErr == nil {
 			job.Applied = len(items)
 			markErr = c.Store.Mark(job.SetID, job.Items, CarryMark{State: CarryApplied, At: c.now().UTC(), By: job.By, Job: job.ID})
@@ -1085,9 +1112,9 @@ func carryUnread(table, col string) bool {
 }
 
 // Recover finishes bring-backs a supervisor restart cut off. It starts the cores the
-// job stopped, then reads the live rows: Apply is one transaction, so either every item
-// reads as written (the job completed) or none does (it was interrupted and wrote
-// nothing). It tells the admin either way.
+// job stopped, then reads whether the job's write committed: Apply is one transaction
+// that records the job in its last statement, so either every item was written (the job
+// completed) or none was (it was interrupted). It tells the admin either way.
 func (c *Carryover) Recover(ctx context.Context) error {
 	if c == nil || c.Store == nil {
 		return nil
@@ -1166,30 +1193,12 @@ func (c *Carryover) restartJob(ctx context.Context, job CarryJob) error {
 
 func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 	startErr := c.startCores(ctx, job.Stopped)
-	written, missing := 0, 0
-	set, _, err := c.Store.Load(job.SetID)
-	var items []CarryItem
-	if err == nil {
-		want := map[string]bool{}
-		for _, k := range job.Items {
-			want[k] = true
-		}
-		for _, it := range set.Items {
-			if want[it.Key] {
-				items = append(items, it)
-			}
-		}
-		var rows map[string][]string
-		rows, err = c.DB.Rows(ctx, items)
-		if err == nil {
-			for _, it := range items {
-				if carryWritten(it, rows) {
-					written++
-				} else {
-					missing++
-				}
-			}
-		}
+	// The write is one transaction that records the job in its last statement, so the
+	// job either committed every item or none.
+	written := 0
+	done, err := c.DB.Committed(ctx, job.ID)
+	if err == nil && done {
+		written = len(job.Items)
 	}
 	job.Finished = c.now().UTC()
 	var subject, body string
@@ -1199,7 +1208,7 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 		job.Error = "The supervisor restarted during this bring-back, and Togavsu couldn't check what was written. Cause: " + Scrub(err.Error())
 		subject = "Bringing back saved work was interrupted"
 		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". Togavsu couldn't check what was written, so look at that carry-over on the Backups tab. Cause: " + Scrub(err.Error())
-	case missing == 0 && written > 0:
+	case written > 0:
 		if merr := c.Store.Mark(job.SetID, job.Items, CarryMark{State: CarryApplied, At: c.now().UTC(), By: job.By, Job: job.ID}); merr != nil {
 			err = merr
 		}
@@ -1212,10 +1221,6 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 		job.Error = "The supervisor restarted during this bring-back. Nothing was written; bring the records back again."
 		subject = "Bringing back saved work was interrupted"
 		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". Nothing was written. Open the Backups tab to bring those records back again."
-		if written > 0 {
-			job.Error = "The supervisor restarted during this bring-back. Some records read as written and some don't; check them before you bring any back again."
-			body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". " + plural(written, "record reads", "records read") + " as written and " + plural(missing, "doesn't", "don't") + ". Check that carry-over on the Backups tab before you bring any back again."
-		}
 	}
 	if startErr != nil {
 		job.Error = strings.TrimSpace(job.Error + " The core didn't come back healthy. Togavsu keeps trying to start it. Cause: " + Scrub(startErr.Error()))

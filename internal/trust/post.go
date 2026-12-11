@@ -358,7 +358,7 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 		},
 	}))
 	if isDebit(e.Signed) {
-		flags, events, err := s.raise(ctx, who, e, bal, matter, rd.ok)
+		flags, events, err := s.raise(ctx, who, e, bal, matter, rd.ok, raiseCause{})
 		if err != nil {
 			return PostResult{}, err
 		}
@@ -438,7 +438,11 @@ func (s *Service) syncBalances(ctx context.Context, rows []domain.TrustBalance) 
 // read: the caller through callerSees, each email address through addrSees, and the
 // commit event through unwalled. A walled matter's amount never shows through a client or
 // account total.
-func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal snapshot, matter domain.Matter, callerSees func(context.Context, domain.ID) (bool, error)) ([]Flag, []Event, error) {
+//
+// cause says why: a posting, or a balance rebuild after records were brought back from a
+// backup (RebuildBalances), where e is the newest entry on the owner and a scope that
+// already has an open flag gets no second one.
+func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal snapshot, matter domain.Matter, callerSees func(context.Context, domain.ID) (bool, error), cause raiseCause) ([]Flag, []Event, error) {
 	type raised struct {
 		flag  Flag
 		parts scopeParts // nil for a matter flag
@@ -452,10 +456,10 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 			return err
 		}
 		now := s.now()
-		reason := fmt.Sprintf("%s balance %s after %s", scope, domain.Cents(cents), e.EntryType)
+		reason := fmt.Sprintf("%s balance %s after %s", scope, domain.Cents(cents), cause.after(e))
 		if parts != nil {
 			// The audit row and the stored reason must not carry a walled-inclusive total.
-			reason = fmt.Sprintf("%s balance below zero after %s", scope, e.EntryType)
+			reason = fmt.Sprintf("%s balance below zero after %s", scope, cause.after(e))
 		}
 		f := Flag{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: actorID(who), TrustEntryID: e.ID, Scope: scope, BalanceCents: cents, Status: "open",
 			entryMatter: e.MatterID, entryClient: e.ClientID, entryAccount: e.TrustAccountID, reason: reason}
@@ -486,17 +490,17 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 		}})
 		return nil
 	}
-	if negative(bal.MatterCents) {
+	if negative(bal.MatterCents) && !cause.open[ScopeMatter] {
 		if err := add(ScopeMatter, bal.MatterCents, nil); err != nil {
 			return nil, nil, err
 		}
 	}
-	if negative(bal.ClientCents) {
+	if negative(bal.ClientCents) && !cause.open[ScopeClient] {
 		if err := add(ScopeClient, bal.ClientCents, bal.client); err != nil {
 			return nil, nil, err
 		}
 	}
-	if negative(bal.AccountCents) {
+	if negative(bal.AccountCents) && !cause.open[ScopeAccount] {
 		if err := add(ScopeAccount, bal.AccountCents, bal.account); err != nil {
 			return nil, nil, err
 		}
@@ -539,12 +543,33 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 			subject = title
 			text = fmt.Sprintf("A trust %s of %s on matter %s %s took a balance below zero. The entry was not blocked.\n\n%s\n\nAn attorney or admin clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
 				e.EntryType, absCents(e.Signed), matter.Number, matter.Name, strings.Join(lines, "\n"), link)
+			if cause.restored {
+				text = fmt.Sprintf("Trust records brought back from a backup left a balance below zero on matter %s %s. Nothing was blocked; the flag points to the matter's newest entry.\n\n%s\n\nAn attorney or admin clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
+					matter.Number, matter.Name, strings.Join(lines, "\n"), link)
+			}
 		}
 		if err := s.queueMail(ctx, who, MailKindTrustFlag, flags[0].ID, t.addr, subject, text); err != nil {
 			return nil, nil, err
 		}
 	}
 	return flags, events, nil
+}
+
+// raiseCause is why raise runs. The zero value is a posting: every scope below zero gets
+// a flag and the text names the entry type. restored is a balance rebuild after records
+// were brought back from a backup: the text says so, and a scope marked in open already
+// has an open flag, so it gets no second one.
+type raiseCause struct {
+	restored bool
+	open     map[string]bool
+}
+
+// after is what the flag reason says took the balance below zero.
+func (c raiseCause) after(e Entry) string {
+	if c.restored {
+		return "records were brought back from a backup"
+	}
+	return e.EntryType
 }
 
 // The below-zero email cannot be turned off, but a recipient outside the matter's wall

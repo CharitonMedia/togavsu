@@ -3,6 +3,7 @@ package trust
 import (
 	"context"
 	"fmt"
+	"log"
 	"regexp"
 	"sort"
 
@@ -258,9 +259,16 @@ func (s *Service) VerifyBalances(ctx context.Context) error {
 
 // RebuildBalances recomputes every cache row from the ledger, then pushes every row to
 // the balance sink, which repairs a practice copy left wrong by a failed sink call.
+//
+// Rows written straight into the ledger (records brought back from a backup) skip the
+// posting path, so the rebuild raises the below-zero flags, notifications and email a
+// post would have, for each owner whose cached balance it lowered (flagRebuilt). A
+// rebuild that lowers nothing raises nothing.
 func (s *Service) RebuildBalances(ctx context.Context) error {
 	var pushed []domain.TrustBalance
+	var changed []rebuiltOwner
 	_, err := s.tx(ctx, func(ctx context.Context) error {
+		pushed, changed = nil, nil
 		if err := s.lock(ctx); err != nil {
 			return err
 		}
@@ -268,13 +276,9 @@ func (s *Service) RebuildBalances(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		type owner struct {
-			a, c, m domain.ID
-			v       int64
-		}
-		var all []owner
+		var all []rebuiltOwner
 		for rows.Next() {
-			var o owner
+			var o rebuiltOwner
 			if err := rows.Scan(&o.a, &o.c, &o.m, &o.v); err != nil {
 				rows.Close()
 				return err
@@ -285,18 +289,102 @@ func (s *Service) RebuildBalances(ctx context.Context) error {
 			return err
 		}
 		for _, o := range all {
+			old, had, err := s.cacheRow(ctx, o.a, o.c, o.m)
+			if err != nil {
+				return err
+			}
 			row, err := s.cache(ctx, domain.SystemPrincipal(), o.a, o.c, o.m, o.v)
 			if err != nil {
 				return err
 			}
 			pushed = append(pushed, row)
+			// Only a balance the rebuild lowered can need a flag, as only a debit raises one
+			// when posting.
+			if !had || o.v < int64(old.BalanceCents) {
+				changed = append(changed, o)
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+	s.flagRebuilt(ctx, changed)
 	return s.syncBalances(ctx, pushed)
+}
+
+// rebuiltOwner is one (account, client, matter) ledger sum the rebuild cached.
+type rebuiltOwner struct {
+	a, c, m domain.ID
+	v       int64
+}
+
+// flagRebuilt raises, for each owner the rebuild lowered, the flags raise gives a post:
+// the matter, client and account totals below zero, with the notifications and email.
+// A scope that already has an open flag for that owner gets no second one. The flag
+// points to the owner's newest ledger entry. Each owner runs in its own transaction, so
+// a failure leaves the rebuilt cache and the other owners' flags in place; it is logged,
+// not returned, so the core still starts.
+func (s *Service) flagRebuilt(ctx context.Context, changed []rebuiltOwner) {
+	sys := domain.SystemPrincipal()
+	for _, o := range changed {
+		var events []Event
+		joined, err := s.tx(ctx, func(ctx context.Context) error {
+			events = nil
+			if err := s.lock(ctx); err != nil {
+				return err
+			}
+			bal, err := s.balances(ctx, o.a, o.c, o.m)
+			if err != nil {
+				return err
+			}
+			open, err := s.openFlagScopes(ctx, o.a, o.c, o.m)
+			if err != nil {
+				return err
+			}
+			if (!negative(bal.MatterCents) || open[ScopeMatter]) && (!negative(bal.ClientCents) || open[ScopeClient]) && (!negative(bal.AccountCents) || open[ScopeAccount]) {
+				return nil
+			}
+			newest, err := s.entries(ctx, EntryFilter{TrustAccountID: o.a, ClientID: o.c, MatterID: o.m, newest: 1})
+			if err != nil || len(newest) == 0 {
+				return err
+			}
+			matter, err := s.practice.Matter(ctx, o.m)
+			if err != nil {
+				return notFound(err, "matter")
+			}
+			_, events, err = s.raise(ctx, sys, newest[0], bal, matter, s.unwalled, raiseCause{restored: true, open: open})
+			return err
+		})
+		if err != nil {
+			log.Printf("trust: below-zero flags after a balance rebuild (account %s client %s matter %s): %v", o.a, o.c, o.m, err)
+			continue
+		}
+		s.publish(ctx, joined, stampActors(sys, events))
+	}
+}
+
+// openFlagScopes is the scopes with an unresolved flag for the owner: a matter flag on the
+// same account, client and matter (an older flag stored no account), a client flag on the
+// client, an account flag on the account.
+func (s *Service) openFlagScopes(ctx context.Context, account, client, matter domain.ID) (map[string]bool, error) {
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT DISTINCT scope FROM trust_flags WHERE resolved_at = 0 AND (
+		(scope = 'matter' AND matter_id = $3 AND client_id = $2 AND (trust_account_id = $1 OR trust_account_id IS NULL))
+		OR (scope = 'client' AND client_id = $2)
+		OR (scope = 'account' AND trust_account_id = $1))`, string(account), string(client), string(matter))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	open := map[string]bool{}
+	for rows.Next() {
+		var scope string
+		if err := rows.Scan(&scope); err != nil {
+			return nil, err
+		}
+		open[scope] = true
+	}
+	return open, rows.Err()
 }
 
 // Accounts.

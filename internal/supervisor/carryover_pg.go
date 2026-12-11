@@ -806,6 +806,10 @@ func buildCarryApply(rels map[string]carryRel, items []CarryItem) (carryApplyPla
 	return plan, nil
 }
 
+// carryTakenMessage is the fixed text the apply script raises when an append-only row
+// it carries was kept out by a different row holding the same unique values.
+const carryTakenMessage = "carry-over row taken by a later row"
+
 func carryLiteral(v string) string {
 	return "'" + strings.ReplaceAll(v, "'", "''") + "'"
 }
@@ -857,6 +861,18 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) err
 		}
 	}
 	s.add(stmt + ";\n")
+	if r.appendOnly() {
+		// ON CONFLICT DO NOTHING keeps a row already there, but a row staff saved after
+		// the restore can hold the same unique values (a file's version number) and differ.
+		// Then the carried row was never written, so the job stops and writes nothing.
+		var same []string
+		for _, c := range g.cols {
+			q := ledgerseal.QuoteIdent(c)
+			same = append(same, "carry_r."+q+"::text IS NOT DISTINCT FROM carry_t."+q+"::text")
+		}
+		s.add(fmt.Sprintf("DO $carry$ BEGIN IF EXISTS (SELECT 1 FROM pg_temp.%s AS carry_t WHERE NOT EXISTS (SELECT 1 FROM %s AS carry_r WHERE %s)) THEN RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = '%s'; END IF; END $carry$;\n",
+			tmp, r.only(), strings.Join(same, " AND "), carryTakenMessage))
+	}
 	// The billing store fills its report projections (billing_unbilled, billing_aging) and
 	// its search columns when it writes a record, and at start for every row whose indexed
 	// is 0. A row written here went round the store, so it is marked for that refill.
@@ -994,11 +1010,20 @@ var (
 	carryErrCopy  = regexp.MustCompile(`COPY (carry_\d+), line (\d+)`)
 )
 
-// Apply writes the items in one transaction. Any error rolls the whole transaction back;
-// the error names the table, and the item when psql's report shows it.
-func (p PsqlCarry) Apply(ctx context.Context, items []CarryItem) error {
+// carryCommitTable records, in the same transaction as the rows, each job whose write
+// committed, so a supervisor restarted mid-job reads whether it did instead of guessing
+// from the live rows. It is never carried over.
+const carryCommitTable = "core.togavsu_carry_commit"
+
+// Apply writes the items in one transaction, with job's row in carryCommitTable. Any
+// error rolls the whole transaction back; the error names the table, and the item when
+// psql's report shows it.
+func (p PsqlCarry) Apply(ctx context.Context, job string, items []CarryItem) error {
 	if len(items) == 0 {
 		return nil
+	}
+	if job == "" {
+		return fmt.Errorf("carry-over apply: no job id: %w", ErrBadRequest)
 	}
 	rels, err := p.rels(ctx)
 	if err != nil {
@@ -1008,11 +1033,36 @@ func (p PsqlCarry) Apply(ctx context.Context, items []CarryItem) error {
 	if err != nil {
 		return err
 	}
-	_, stderr, err := p.run(ctx, plan.script.b.String())
+	script, ok := strings.CutSuffix(plan.script.b.String(), "COMMIT;\n")
+	if !ok {
+		return fmt.Errorf("carry-over apply: the script has no commit")
+	}
+	// Togavsu's database always has the core schema; the DO block only creates it for a
+	// database without one, so no CREATE right is needed where it exists.
+	script += "DO $carry$ BEGIN IF to_regnamespace('core') IS NULL THEN CREATE SCHEMA core; END IF; END $carry$;\n" +
+		"CREATE TABLE IF NOT EXISTS " + carryCommitTable + " (job_id text PRIMARY KEY, committed_at timestamptz NOT NULL DEFAULT now());\n" +
+		"INSERT INTO " + carryCommitTable + " (job_id) VALUES (" + carryLiteral(job) + ");\nCOMMIT;\n"
+	_, stderr, err := p.run(ctx, script)
 	if err == nil {
 		return nil
 	}
 	return fmt.Errorf("carry-over apply%s: psql: %w: %s", plan.where(stderr), err, carryPsqlError(stderr))
+}
+
+// Committed reports whether job's write committed: its row is in carryCommitTable.
+func (p PsqlCarry) Committed(ctx context.Context, job string) (bool, error) {
+	out, stderr, err := p.run(ctx, "SELECT to_regclass("+carryLiteral(carryCommitTable)+") IS NOT NULL;\n")
+	if err != nil {
+		return false, fmt.Errorf("carry-over commit check: psql: %w: %s", err, carryPsqlError(stderr))
+	}
+	if strings.TrimSpace(out) != "t" {
+		return false, nil
+	}
+	out, stderr, err = p.run(ctx, "SELECT count(*) FROM "+carryCommitTable+" WHERE job_id = "+carryLiteral(job)+";\n")
+	if err != nil {
+		return false, fmt.Errorf("carry-over commit check: psql: %w: %s", err, carryPsqlError(stderr))
+	}
+	return strings.TrimSpace(out) == "1", nil
 }
 
 // carryPsqlError says what kind of error psql reported without any of its text that
@@ -1032,6 +1082,9 @@ func carryPsqlError(stderr string) string {
 		return "the database refused the change"
 	}
 	msg := m[2]
+	if strings.Contains(msg, carryTakenMessage) {
+		return "a record saved after the restore already holds the same unique values, such as a file's version number, so a record couldn't be written"
+	}
 	if c := carryErrName.FindStringSubmatch(msg); c != nil {
 		return "the change breaks the " + c[1] + " rule " + c[2]
 	}

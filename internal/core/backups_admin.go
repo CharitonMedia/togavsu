@@ -238,6 +238,7 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 				Error    string    `json:"error"`
 				Started  time.Time `json:"started"`
 				Finished time.Time `json:"finished"`
+				Restart  bool      `json:"restart"`
 			} `json:"job"`
 			Items []struct {
 				Key          string   `json:"key"`
@@ -261,7 +262,7 @@ func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, st
 		}
 		if d.Job != nil {
 			set.Job = &dashboard.CarryJobRow{ID: d.Job.ID, Status: d.Job.Status, Applied: d.Job.Applied, Error: d.Job.Error,
-				Started: d.Job.Started, Finished: d.Job.Finished}
+				Started: d.Job.Started, Finished: d.Job.Finished, Restart: d.Job.Restart}
 		}
 		items := make([]dashboard.CarryItemRow, 0, len(d.Items))
 		for _, it := range d.Items {

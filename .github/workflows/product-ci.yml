@@ -39,7 +39,18 @@ jobs:
       - run: sh scripts/ci/test-core-image-gate.sh
       - run: sh scripts/ci/pending-gate.sh
       - run: python3 scripts/ci/check-compose.py
-      - run: sh scripts/ci/ui-qc.sh
+      - name: UI QC
+        # runner.temp is only available at step level, not in job-level env.
+        env:
+          TOGAVSU_UI_QC_ARTIFACTS: ${{ runner.temp }}/ui-qc
+        run: sh scripts/ci/ui-qc.sh
+      - name: UI QC screenshots and results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ui-qc-screens
+          path: ${{ runner.temp }}/ui-qc
+          retention-days: 7
 
   supervisor-update-load:
     name: Supervisor update under load

@@ -216,10 +216,20 @@ type CarryJobRow struct {
 	Error    string
 	Started  time.Time
 	Finished time.Time
+	// Restart is set while the core the bring-back stopped hasn't come back healthy.
+	Restart bool
 }
 
 // StatusLabel says how the bring-back went.
 func (j CarryJobRow) StatusLabel() string {
+	label := j.statusLabel()
+	if j.Restart && j.Status != "running" {
+		label += " Togavsu didn't come back healthy afterward and keeps trying to start it; you get an email when it's running again."
+	}
+	return label
+}
+
+func (j CarryJobRow) statusLabel() string {
 	switch j.Status {
 	case "running":
 		return "Bringing records back now. Togavsu restarts for a moment; reload this page in a minute."

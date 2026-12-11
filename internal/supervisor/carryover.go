@@ -213,13 +213,21 @@ type CarryDB interface {
 	// Rows returns the live row for each item's key, in the item's RestoredColumns order
 	// when it has them, else SavedColumns; an item whose row is not there is absent.
 	Rows(ctx context.Context, items []CarryItem) (map[string][]string, error)
+	// Lookup returns every live table's foreign keys and, for each lookup, the live rows
+	// of its table whose column holds one of its raw COPY values (the first row per
+	// value, in the live table's column order). With no lookups it reads only the
+	// foreign keys. evaluate follows a record's parents through it to the matter the
+	// record belongs to now (carryover_livematter.go).
+	Lookup(ctx context.Context, want []CarryLookup) (CarryLookupResult, error)
 	// Apply writes the items in one transaction: an added or changed item inserts its
 	// Saved row or replaces the live row with it (columns the item doesn't carry keep
 	// their live value or default), and a deleted item deletes the live row. A sequence
 	// behind a written column moves past the highest value written. Any error rolls the
 	// whole transaction back; a refused item is named, and an error Postgres raises
 	// names the table it failed on.
-	Apply(ctx context.Context, items []CarryItem) error
+	Apply(ctx context.Context, job string, items []CarryItem) error
+	// Committed reports whether the Apply for job committed.
+	Committed(ctx context.Context, job string) (bool, error)
 }
 
 // CarryKey is the stable item key: the first 16 bytes of SHA-256 over the table and its
@@ -241,6 +249,7 @@ func CarryKey(table string, key []string) string {
 var carrySkip = map[string]bool{
 	"schema_migrations":           true,
 	"togavsu_restore_op":          true,
+	"togavsu_carry_commit":        true,
 	"sessions":                    true,
 	"edit_locks":                  true,
 	"core_setup_code":             true,

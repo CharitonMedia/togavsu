@@ -3749,7 +3749,7 @@ SCHEMAS = _register(
                 "record_id": {"type": "string"},
                 "matter_id": {"type": "string", "description": "The matter the record belongs to: read from the record, or from the records it belongs to (a file version's file, an invoice line's invoice)."},
                 "matter_from": {"type": "string", "description": "A second matter the record touches: the matter it had before staff moved it, or the other matter a link joins. The walls of both matters apply."},
-                "matter_now": {"type": "string", "description": "The matter the live record belongs to now, when staff moved it to another matter after the restore. Its wall applies too, and bringing the record back is refused if it moves again after the list was read."},
+                "matter_now": {"type": "string", "description": "The matter the live record belongs to now, when staff moved it, or a record it belongs to such as a file version's file, to another matter after the restore. Its wall applies too, and bringing the record back is refused if it moves again after the list was read."},
                 "matter_name": {"type": "string", "description": "That matter's name, when it is in the database now and the caller can see it. A matter added after the backup has none until it is brought back."},
                 "matter_number": {"type": "string", "description": "That matter's number, with matter_name."},
                 "label": {"type": "string", "description": "Plain noun for the record, such as time entry, trust sign-off or matter."},

@@ -82,7 +82,7 @@ INSERT INTO carry_test_trip.docs (kind, id, body) VALUES ('note', 'n1', '{"matte
 	if len(items) != 4 {
 		t.Fatalf("items %v", ops)
 	}
-	if err := c.Apply(ctx, items); err != nil {
+	if err := c.Apply(ctx, carryTestJobID(), items); err != nil {
 		t.Fatal(err)
 	}
 	live, err = c.Read(ctx, names)

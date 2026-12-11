@@ -5,7 +5,10 @@
 //   node ui-qc.mjs plan.json out-dir
 //
 // plan.json comes from TestUIVisualQC: {base, sessions: {role: [cookie...]}, pages:
-// [{name, role, path, expect, width, action}]}. Exit 1 on any unexpected status or error.
+// [{name, role, path, expect, width, action, steps, texts, absent}]}. steps are forms
+// to submit in turn ({name, click, texts}): each click must land on a 200 page with no
+// error notice and the step's texts, and saves <page>-<step>.png. texts must show on
+// the page at the end and absent must not. Exit 1 on any unexpected status or error.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -20,6 +23,15 @@ const browser = await puppeteer.launch({
   executablePath: process.env.CHROME || "/usr/bin/google-chrome",
   args: ["--no-sandbox", "--disable-gpu", "--font-render-hinting=none"],
 });
+// missingTexts names each of texts the page doesn't show and each of absent it does.
+async function missingTexts(page, texts, absent) {
+  if (!(texts || []).length && !(absent || []).length) return [];
+  const shown = await page.evaluate(() => document.body ? document.body.innerText : "");
+  return [
+    ...(texts || []).filter((t) => !shown.includes(t)).map((t) => `the page doesn't show "${t}"`),
+    ...(absent || []).filter((t) => shown.includes(t)).map((t) => `the page shows "${t}"`),
+  ];
+}
 const results = [];
 let failed = 0;
 for (const pg of plan.pages) {
@@ -75,9 +87,23 @@ for (const pg of plan.pages) {
       await page.click("#sidebar-toggle");
       await new Promise((r) => setTimeout(r, 400));
     }
+    // Forms submitted through the real page: the POST goes through the core and the
+    // page it lands on must be a clean 200 without an error notice.
+    for (const [i, st] of (pg.steps || []).entries()) {
+      const label = `step ${i + 1} (${st.name})`;
+      const button = await page.$(st.click);
+      if (!button) { problems.push(`${label}: nothing matches ${st.click}`); break; }
+      const [res] = await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0", timeout: 30000 }), button.click()]);
+      const landed = new URL(page.url());
+      if (!res || res.status() !== 200) problems.push(`${label}: the form landed with status ${res ? res.status() : 0} at ${landed.pathname}${landed.search}`);
+      if (landed.searchParams.get("error")) problems.push(`${label}: the form answered an error: ${landed.searchParams.get("error")}`);
+      problems.push(...(await missingTexts(page, st.texts, []).catch((e) => ["text check: " + e.message])).map((p) => `${label}: ${p}`));
+      await page.screenshot({ path: path.join(outDir, `${pg.name}-${String(i + 1).padStart(2, "0")}-${st.name}.png`), fullPage: !!pg.full });
+    }
   } catch (e) {
     problems.push("navigation: " + e.message);
   }
+  problems.push(...(await missingTexts(page, pg.texts, pg.absent).catch((e) => ["text check: " + e.message])));
   // Home widgets: rows must get the same gutter as columns, and no widget may overlap another.
   const gridProblems = await page.evaluate(() => {
     const items = [...document.querySelectorAll("#home-grid.gs-ready .grid-stack-item-content")].map((e) => e.getBoundingClientRect());
@@ -154,8 +180,8 @@ for (const pg of plan.pages) {
   await page.screenshot({ path: file, fullPage: !!pg.full });
   const ok = status === (pg.expect || 200) && problems.length === 0;
   if (!ok) failed++;
-  results.push({ name: pg.name, role: pg.role, url: pg.path, action: pg.action || undefined, width: pg.width || 1366, status, expect: pg.expect || 200, title, problems, ok });
-  console.log(`${ok ? "ok  " : "FAIL"} ${pg.role.padEnd(10)} ${String(status).padEnd(4)} ${pg.path}${pg.action ? " [" + pg.action + "]" : ""}${problems.length ? "\n     " + problems.join("\n     ") : ""}`);
+  results.push({ name: pg.name, role: pg.role, url: pg.path, action: pg.action || undefined, steps: pg.steps ? pg.steps.map((st) => st.name) : undefined, width: pg.width || 1366, status, expect: pg.expect || 200, title, problems, ok });
+  console.log(`${ok ? "ok  " : "FAIL"} ${pg.role.padEnd(10)} ${String(status).padEnd(4)} ${pg.path}${pg.action ? " [" + pg.action + "]" : ""}${pg.steps ? " [" + pg.steps.map((st) => st.name).join(", ") + "]" : ""}${problems.length ? "\n     " + problems.join("\n     ") : ""}`);
   await ctx.close();
 }
 await browser.close();
