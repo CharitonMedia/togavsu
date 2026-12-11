@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -160,10 +159,6 @@ const (
  AND ($3 = '' OR c.request_id = $3)`
 )
 
-// autopaySourceMu keeps a processor payment's create and status calls from turning on its
-// autopay twice.
-var autopaySourceMu sync.Mutex
-
 // autopayFromProcessor turns on the autopay a client asked for with a processor payment,
 // once the module records that payment completed with its own charge id as the
 // reference_number. It runs once per payment; a failure leaves the payment as it is and
@@ -171,15 +166,19 @@ var autopaySourceMu sync.Mutex
 // payment was recorded (setAsideCheckoutIn) never turns autopay on. The client is checked
 // again first (autopayClientAccess): a client walled out or taken off the matter after the
 // payment was recorded gets no autopay, though the payment is kept.
+//
+// Two core processes on one database can each take a callback for the same payment. The
+// read below only spares a callback that comes after the autopay was saved the checks
+// that follow. What makes it once is the unique index invoice_autopay_source_payment
+// (migration 2246): the insert in turnOnAutopay's transaction fails for a payment that
+// already gave an autopay, active or stopped, so the whole transaction rolls back and the
+// later callback neither replaces that autopay nor brings back one that was stopped.
 func (s *Service) autopayFromProcessor(ctx context.Context, grant ProcessorInit, pay Payment) {
 	if grant.Autopay == nil || grant.SetAsideAt != nil || !s.autopayOn() || pay.Status != PayCompleted || pay.ReferenceNumber == "" {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
-	autopaySourceMu.Lock()
-	defer autopaySourceMu.Unlock()
-	done, err := s.queryAutopay(ctx, `WHERE source_payment_id = $1`, pay.ID)
-	if err != nil || len(done) > 0 {
+	if done, err := s.autopayFromPayment(ctx, pay.ID); err != nil || done {
 		if err != nil {
 			logPlan("autopay from payment %s: %v", pay.ID, err)
 		}
@@ -200,8 +199,21 @@ func (s *Service) autopayFromProcessor(ctx context.Context, grant ProcessorInit,
 	ask := autopayAsk{On: true, CapCents: &capCents, Text: grant.Autopay.AuthorizationText, IP: grant.Autopay.AuthorizedIP}
 	if _, err := s.turnOnAutopay(ctx, grant.Autopay.ClientUserID, ask, grant.ContactID, grant.MatterID,
 		autopaySource{Processor: grant.ProcessorModuleID, ChargeID: pay.ReferenceNumber, PaymentID: pay.ID}); err != nil {
+		// Another callback for this payment saved its autopay first; this one rolled back
+		// and changed nothing.
+		if done, _ := s.autopayFromPayment(ctx, pay.ID); done {
+			logPlan("autopay from payment %s: another callback already turned it on; this one changed nothing", pay.ID)
+			return
+		}
 		fail(err.Error())
 	}
+}
+
+// autopayFromPayment reports whether payment already gave an autopay, active or stopped.
+func (s *Service) autopayFromPayment(ctx context.Context, payment domain.ID) (bool, error) {
+	var done bool
+	err := s.apConn(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM invoice_autopay WHERE source_payment_id = $1)`, payment).Scan(&done)
+	return done, err
 }
 
 // autopayClientAccess checks the client who ticked the autopay box as a new pay page
