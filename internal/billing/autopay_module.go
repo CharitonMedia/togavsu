@@ -1158,6 +1158,12 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 			if _, err = s.autopayDeposit(t, ap, paidCharge{TransactionID: transaction, AmountCents: domain.Cents(in.AmountCents), TrustID: trust, Source: module, Method: method}); err != nil {
 				return err
 			}
+			// The event row names the deposit it recorded on the matter, so a later check or
+			// confirmed cancel reads the charge's money from that deposit (paidAside).
+			if _, err = s.apConn(t.ctx).ExecContext(t.ctx, `UPDATE invoice_autopay_module_events SET deposit_transaction_id = $3 WHERE module_id = $1 AND event_id = $2`,
+				module, eventID, transaction); err != nil {
+				return err
+			}
 		}
 		before := *row
 		row.AttentionCode, row.UpdatedAt = why.code, s.now()
@@ -1651,14 +1657,50 @@ func (s *Service) cancelledFlagged(t *txn, row *AutopayCharge, reason string) (s
 		"and the invoice gets no new schedule until staff mark it checked", nil
 }
 
-// paidAside reports whether the module reported the charge paid in an event that was set
-// aside: the money it reported is recorded once as a trust deposit on the matter
-// (setAsideCharge) and not applied to the invoice.
+// paidAside reports whether money the module reported for the charge is held as a trust
+// deposit on the charge's matter: a paid occurrence set aside for the charge recorded a
+// deposit (setAsideCharge saves its transaction on the event row), that deposit is on the
+// charge's matter (invoice_autopay_deposits), no other charge holds its transaction, and
+// its payment is a completed trust deposit. A set-aside event that recorded nothing here,
+// such as a transaction_conflict whose transaction is recorded on another matter or for
+// another charge, never counts, even after a later occurrence flags the charge
+// occurrence_mismatch.
 func (s *Service) paidAside(ctx context.Context, charge domain.ID) (bool, error) {
-	var aside bool
-	err := s.apConn(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM invoice_autopay_module_events WHERE charge_id = $1 AND set_aside AND event = $2)`,
-		string(charge), EventModulePlanPaid).Scan(&aside)
-	return aside, err
+	rows, err := s.apConn(ctx).QueryContext(ctx, `SELECT d.payment_id, c.matter_id FROM invoice_autopay_module_events e
+JOIN invoice_autopay_charges c ON c.id = e.charge_id
+JOIN invoice_autopay_deposits d ON d.processor = e.module_id AND d.transaction_id = e.deposit_transaction_id AND d.matter_id = c.matter_id
+WHERE e.charge_id = $1 AND e.set_aside AND e.event = $2 AND e.deposit_transaction_id <> ''
+AND NOT EXISTS (SELECT 1 FROM invoice_autopay_charges o WHERE o.id <> c.id AND o.processor = e.module_id AND o.lawpay_transaction_id = d.transaction_id)
+ORDER BY d.payment_id`, string(charge), EventModulePlanPaid)
+	if err != nil {
+		return false, err
+	}
+	type deposit struct{ payment, matter domain.ID }
+	var found []deposit
+	for rows.Next() {
+		var payment, matter string
+		if err := rows.Scan(&payment, &matter); err != nil {
+			_ = rows.Close()
+			return false, err
+		}
+		found = append(found, deposit{domain.ID(payment), domain.ID(matter)})
+	}
+	if err := firstErr(rows.Err(), rows.Close()); err != nil {
+		return false, err
+	}
+	for _, d := range found {
+		pay, err := s.payment(ctx, d.payment)
+		if notFound(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if pay.MatterID == d.matter && pay.Status == PayCompleted && pay.Destination == DestTrust {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // checkedCancelText tells staff, in the email for a scheduled transaction_conflict charge,
