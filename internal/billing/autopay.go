@@ -1586,6 +1586,18 @@ func (s *Service) withCharges(ctx context.Context, rows []InvoiceAutopay) ([]Inv
 // until staff mark it checked, since the processor may still run a charge Togavsu can't
 // cancel (stopHeld). A charge the module says already ran is left for its occurrence
 // event. Stopping a stopped autopay changes nothing.
+//
+// Another core may be scheduling an invoice for the autopay while it stops. A schedule
+// claim (claimScheduleCall) takes the autopay's row lock and checks the autopay is active
+// before it saves its call, and the stop marks the autopay stopped under that same row
+// lock, only once no schedule_invoice call for it is waiting (claimed, or sent with no
+// answer yet) and no charge the stop hasn't dealt with is scheduled, retrying or held
+// (stopBusy). A claim that comes after that commit finds the autopay stopped and asks the
+// processor for nothing. A call claimed before it is found there, and the stop goes round
+// again: it sends that call again with its own request_id, so it gets the same scheduled
+// charge back, and cancels that charge, as it does for any call that got no answer. After
+// stopPasses rounds that each found new work, the stop is refused (409) with autopay
+// still on.
 func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain.ID) (InvoiceAutopay, error) {
 	if err := s.autopayReady(); err != nil {
 		return InvoiceAutopay{}, err
@@ -1603,10 +1615,70 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	s.autopayMu.Lock()
 	defer s.autopayMu.Unlock()
+	actor := p
+	if ClientOnly(p) {
+		// The client role stays read-only; this write carries out the client's own stop.
+		actor = domain.SystemPrincipal()
+		actor.UserID = p.UserID
+	}
+	for pass := 1; ; pass++ {
+		handled, err := s.stopCharges(ctx, a, id)
+		if err != nil {
+			return InvoiceAutopay{}, err
+		}
+		busy := false
+		err = s.write(ctx, actor, func(t *txn) error {
+			busy = false
+			row, err := s.autopayRow(t.ctx, id, true)
+			if err != nil || row.Status != AutopayActive {
+				return err
+			}
+			if busy, err = s.stopBusy(t, id, handled); err != nil || busy {
+				return err
+			}
+			before := row
+			now := s.now()
+			row.Status, row.StoppedAt, row.StoppedBy, row.UpdatedAt = AutopayStopped, &now, actor.EventActor(), now
+			if !p.UserID.IsZero() {
+				row.StoppedBy = p.UserID
+			}
+			if err := s.updateAutopay(t.ctx, row); err != nil {
+				return err
+			}
+			if err := t.diff(AutopayRecord, row.ID, autopayAudit(before), autopayAudit(row), "Autopay turned off"); err != nil {
+				return err
+			}
+			return t.event(EventAutopayStopped, AutopayRecord, row.ID, row.MatterID, "Invoice autopay turned off", false)
+		})
+		if err != nil {
+			return InvoiceAutopay{}, err
+		}
+		if !busy {
+			return s.GetAutopay(ctx, p, id)
+		}
+		logPlan("autopay %s: an invoice was being scheduled for it while it stopped; the stop deals with that schedule first (round %d)", id, pass)
+		if pass == stopPasses {
+			return InvoiceAutopay{}, &PaymentError{Message: "An invoice is being scheduled for this autopay right now, so autopay is still on. Try again in a minute.",
+				Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
+		}
+	}
+}
+
+// stopPasses is how many rounds a stop makes before it gives up on an autopay that keeps
+// getting new schedule work from another core.
+const stopPasses = 3
+
+// stopCharges is one round of a stop's work with the processor, before the autopay is
+// marked stopped: it finishes the autopay's schedule calls that got no answer, refuses
+// the stop while a schedule_unknown hold stands, and cancels every scheduled charge and
+// every failed charge the processor hasn't settled. It returns the charges it dealt with,
+// so the stop's last check (stopBusy) looks only for work that came after. Callers hold
+// autopayMu.
+func (s *Service) stopCharges(ctx context.Context, a InvoiceAutopay, id domain.ID) ([]domain.ID, error) {
 	// A schedule_invoice call that got no answer may have made a charge: it is finished
 	// first, so that charge is cancelled too.
 	if err := s.retryAutopayCalls(ctx, id); err != nil {
-		return InvoiceAutopay{}, stopRefused(s.autopayProcessorName(ctx, a.Processor), err)
+		return nil, stopRefused(s.autopayProcessorName(ctx, a.Processor), err)
 	}
 	// A schedule whose outcome stayed unknown (holdUnknownIn), including one the retry above
 	// just answered, may be a charge the processor still holds and runs. Togavsu has no
@@ -1615,27 +1687,30 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 	// check it with the processor and mark it checked.
 	held, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND attention = $2 ORDER BY scheduled_for, id`, id, attentionScheduleUnknown)
 	if err != nil {
-		return InvoiceAutopay{}, err
+		return nil, err
 	}
 	if len(held) > 0 {
-		return InvoiceAutopay{}, s.stopHeld(ctx, held[0])
+		return nil, s.stopHeld(ctx, held[0])
 	}
+	var handled []domain.ID
 	pending, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND status = 'scheduled' ORDER BY scheduled_for, id`, id)
 	if err != nil {
-		return InvoiceAutopay{}, err
+		return nil, err
 	}
 	for _, c := range pending {
 		if c.AttentionCode == attentionCancelNotFound {
-			return InvoiceAutopay{}, &PaymentError{Message: s.chargeAttention(ctx, c) + " Autopay is still on until then.", Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
+			return nil, &PaymentError{Message: s.chargeAttention(ctx, c) + " Autopay is still on until then.", Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
 		}
 		err := s.cancelCharge(ctx, c, "Autopay "+string(id)+" turned off")
 		if errors.Is(err, errAutopayAlreadyCharged) {
 			// The charge ran; the module's occurrence event records it.
+			handled = append(handled, c.ID)
 			continue
 		}
 		if err != nil {
-			return InvoiceAutopay{}, stopRefused(s.autopayProcessorName(ctx, c.Processor), err)
+			return nil, stopRefused(s.autopayProcessorName(ctx, c.Processor), err)
 		}
+		handled = append(handled, c.ID)
 	}
 	// A failed charge the processor hasn't settled may still be collected by the
 	// processor's own retry, so it is cancelled with its processor too before autopay is
@@ -1644,7 +1719,7 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 	// (stopModuleRetries).
 	retrying, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND status = 'failed' AND NOT processor_settled ORDER BY scheduled_for, id`, id)
 	if err != nil {
-		return InvoiceAutopay{}, err
+		return nil, err
 	}
 	for _, c := range retrying {
 		stopRetries := s.stopLawPayRetries
@@ -1654,40 +1729,32 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 		if err := stopRetries(ctx, c, "Autopay "+string(id)+" turned off"); err != nil {
 			var pe *PaymentError
 			if errors.As(err, &pe) && pe.HTTPStatus == http.StatusConflict {
-				return InvoiceAutopay{}, pe
+				return nil, pe
 			}
-			return InvoiceAutopay{}, stopRefused(s.autopayProcessorName(ctx, c.Processor), err)
+			return nil, stopRefused(s.autopayProcessorName(ctx, c.Processor), err)
 		}
+		handled = append(handled, c.ID)
 	}
-	actor := p
-	if ClientOnly(p) {
-		// The client role stays read-only; this write carries out the client's own stop.
-		actor = domain.SystemPrincipal()
-		actor.UserID = p.UserID
+	return handled, nil
+}
+
+// stopBusy reports, in the stop's transaction that holds the autopay's row lock, whether
+// schedule work for the autopay came after the stop's round with the processor
+// (stopCharges): a schedule_invoice call waiting for it, claimed or sent with no answer
+// yet, or a charge that round didn't deal with that is scheduled, failed with retries
+// the processor hasn't settled, or held as schedule_unknown. Every schedule claim takes
+// the same row lock first (claimScheduleCall), so none can save a call between this check
+// and the stop's commit.
+func (s *Service) stopBusy(t *txn, id domain.ID, handled []domain.ID) (bool, error) {
+	done := make([]string, len(handled))
+	for i, c := range handled {
+		done[i] = string(c)
 	}
-	err = s.write(ctx, actor, func(t *txn) error {
-		row, err := s.autopayRow(t.ctx, id, true)
-		if err != nil || row.Status != AutopayActive {
-			return err
-		}
-		before := row
-		now := s.now()
-		row.Status, row.StoppedAt, row.StoppedBy, row.UpdatedAt = AutopayStopped, &now, actor.EventActor(), now
-		if !p.UserID.IsZero() {
-			row.StoppedBy = p.UserID
-		}
-		if err := s.updateAutopay(t.ctx, row); err != nil {
-			return err
-		}
-		if err := t.diff(AutopayRecord, row.ID, autopayAudit(before), autopayAudit(row), "Autopay turned off"); err != nil {
-			return err
-		}
-		return t.event(EventAutopayStopped, AutopayRecord, row.ID, row.MatterID, "Invoice autopay turned off", false)
-	})
-	if err != nil {
-		return InvoiceAutopay{}, err
-	}
-	return s.GetAutopay(ctx, p, id)
+	var busy bool
+	err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM invoice_autopay_module_calls WHERE autopay_id = $1 AND status = 'waiting' AND operation = 'schedule_invoice')
+ OR EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE autopay_id = $1 AND (status = 'scheduled' OR status = 'failed' AND NOT processor_settled OR attention = $2)
+ AND NOT (id = ANY (string_to_array($3, ','))))`, string(id), attentionScheduleUnknown, strings.Join(done, ",")).Scan(&busy)
+	return busy, err
 }
 
 // stopLawPayRetries cancels at LawPay the scheduled charge of a failed charge LawPay hasn't
