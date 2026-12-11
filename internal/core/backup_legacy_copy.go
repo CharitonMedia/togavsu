@@ -40,8 +40,8 @@ var legacyCopyChecked sync.Map
 
 // copyMatches reports whether the copy at path holds the backup meta describes:
 // the same size and, when the supervisor gives one, the same SHA-256.
-func copyMatches(path string, meta supBackup) bool {
-	st, err := os.Stat(path)
+func copyMatches(f *os.File, path string, meta supBackup) bool {
+	st, err := f.Stat()
 	if err != nil || st.Size() != meta.Bytes {
 		return false
 	}
@@ -54,13 +54,8 @@ func copyMatches(path string, meta supBackup) bool {
 			return true
 		}
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
 	digest := sha256.New()
-	if _, err := io.Copy(digest, f); err != nil || hex.EncodeToString(digest.Sum(nil)) != meta.SHA256 {
+	if _, err := io.Copy(digest, io.NewSectionReader(f, int64(len("")), st.Size())); err != nil || hex.EncodeToString(digest.Sum(nil)) != meta.SHA256 {
 		legacyCopyChecked.Delete(path)
 		return false
 	}
@@ -68,7 +63,6 @@ func copyMatches(path string, meta supBackup) bool {
 	return true
 }
 
-// noteCheckedCopy remembers that the copy at path, as it stands now, matched sum.
 func noteCheckedCopy(path, sum string) {
 	if st, err := os.Stat(path); err == nil && sum != "" {
 		legacyCopyChecked.Store(path, checkedCopy{size: st.Size(), mod: st.ModTime(), sum: sum})
@@ -91,9 +85,13 @@ func (b *backups) legacyCopyPath(id string) string {
 // reports false when there is no usable copy, so the caller asks the supervisor.
 func (b *backups) serveKeptCopy(w http.ResponseWriter, r *http.Request, p domain.Principal, id string, requested byteRange) bool {
 	path := b.legacyCopyPath(id)
-	if _, err := os.Stat(path); err != nil {
+	// The range is served from the file that was checked, so a range that
+	// finishes the copy and removes it can't pull it out from under this one.
+	f, err := os.Open(path)
+	if err != nil {
 		return false
 	}
+	defer f.Close()
 	// The supervisor still decides whether the backup exists, how big it is,
 	// and what its SHA-256 is. A copy that differs is fetched again.
 	var meta supBackup
@@ -102,60 +100,68 @@ func (b *backups) serveKeptCopy(w http.ResponseWriter, r *http.Request, p domain
 		fail(w, err)
 		return true
 	}
-	if !copyMatches(path, meta) {
+	if !copyMatches(f, path, meta) {
 		dropKeptCopy(path)
 		return false
 	}
-	b.serveCopyRange(w, r, p, id, path, requested)
+	b.serveCopyRange(w, r, p, id, f, path, requested)
 	return true
 }
 
 // keepLegacyCopy saves the whole archive an older supervisor sent, checking
 // its size and SHA-256 against the supervisor's record of the backup.
-func (b *backups) keepLegacyCopy(ctx context.Context, id string, meta supBackup, body io.Reader) (string, error) {
+func (b *backups) keepLegacyCopy(ctx context.Context, id string, meta supBackup, body io.Reader) (*os.File, error) {
 	path := b.legacyCopyPath(id)
 	lock, _ := legacyCopyLocks.LoadOrStore(path, &sync.Mutex{})
 	mu := lock.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
-	if copyMatches(path, meta) {
-		return path, nil // Another request finished the copy while this one waited.
+	if f, err := os.Open(path); err == nil {
+		if copyMatches(f, path, meta) {
+			return f, nil // Another request finished the copy while this one waited.
+		}
+		_ = f.Close()
 	}
 	dropKeptCopy(path)
 	if err := os.MkdirAll(b.legacyCopyDir(), 0o700); err != nil {
-		return "", err
+		return nil, err
 	}
 	b.sweepLegacyCopies(ctx)
 	tmp, err := os.CreateTemp(b.legacyCopyDir(), id+".*.tmp")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer os.Remove(tmp.Name())
 	digest := sha256.New()
 	n, copyErr := io.Copy(io.MultiWriter(tmp, digest), body)
 	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
-		return "", err
+		return nil, err
 	}
 	if copyErr != nil || n != meta.Bytes || meta.SHA256 != "" && hex.EncodeToString(digest.Sum(nil)) != meta.SHA256 {
-		return "", errLegacyCopyShort
+		return nil, errLegacyCopyShort
+	}
+	// Open the copy before it is renamed into place, so this request keeps it
+	// even if another range finishes it and removes it right away.
+	kept, err := os.Open(tmp.Name())
+	if err != nil {
+		return nil, err
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return "", err
+		_ = kept.Close()
+		return nil, err
 	}
 	noteCheckedCopy(path, meta.SHA256)
-	return path, syncUploadDir(b.legacyCopyDir())
+	if err := syncUploadDir(b.legacyCopyDir()); err != nil {
+		_ = kept.Close()
+		return nil, err
+	}
+	return kept, nil
 }
 
 var errLegacyCopyShort = errors.New("the supervisor sent an incomplete archive")
 
 // serveCopyRange sends one range of a kept copy and audits it.
-func (b *backups) serveCopyRange(w http.ResponseWriter, r *http.Request, p domain.Principal, id, path string, requested byteRange) {
-	f, err := os.Open(path)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	defer f.Close()
+func (b *backups) serveCopyRange(w http.ResponseWriter, r *http.Request, p domain.Principal, id string, f *os.File, path string, requested byteRange) {
 	st, err := f.Stat()
 	if err != nil {
 		fail(w, err)

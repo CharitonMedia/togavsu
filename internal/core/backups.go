@@ -552,7 +552,7 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", fmt.Sprintf("the archive has %d bytes", meta.Bytes))
 			return
 		}
-		path, err := b.keepLegacyCopy(r.Context(), id, meta, body)
+		copied, err := b.keepLegacyCopy(r.Context(), id, meta, body)
 		if errors.Is(err, errLegacyCopyShort) {
 			problem(w, http.StatusBadGateway, "response_incomplete", "the supervisor sent less of the archive than its record says")
 			return
@@ -561,7 +561,8 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 			fail(w, err)
 			return
 		}
-		b.serveCopyRange(w, r, p, id, path, requested)
+		defer copied.Close()
+		b.serveCopyRange(w, r, p, id, copied, b.legacyCopyPath(id), requested)
 		return
 	default:
 		problem(w, http.StatusBadGateway, "supervisor_error", fmt.Sprintf("the supervisor answered the download with HTTP %d", status))
