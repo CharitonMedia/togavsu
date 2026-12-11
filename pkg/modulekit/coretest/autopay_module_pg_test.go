@@ -1388,6 +1388,141 @@ func TestAutopayModuleConflictNamesNoOtherMatter(t *testing.T) {
 	}
 }
 
+// TestAutopayModuleConflictCheckedKeepsTheHold: the module reports a held charge paid with
+// a transaction another charge on the matter already holds, so the charge is flagged
+// transaction_conflict while the module's schedule for it is still live. That transaction
+// can't show the schedule ran, so Mark as checked first has the module cancel it. While
+// the module can't confirm that, the check is refused with 409 and changes nothing, a tick
+// schedules nothing new for the invoice, and a stop still sends the cancel for the charge
+// (and is refused) instead of skipping it. Once the module confirms, the check marks the
+// charge cancelled and the invoice is scheduled anew. An already_charged answer, with no
+// money recorded for the charge, refuses the check until the module's occurrence event
+// records the payment.
+func TestAutopayModuleConflictCheckedKeepsTheHold(t *testing.T) {
+	c, pp := planModuleFixture(t)
+	autopay := moduleAutopay(t, c, pp, "synthetic-module-charge-conflict-check")
+	inv1, _ := sendModuleInvoice(t, c, 10)
+	inv2, _ := sendModuleInvoice(t, c, 6)
+	held := pp.ScheduledInvoices()
+	if len(held) < 2 || held[len(held)-2].InvoiceID != inv1 || held[len(held)-1].InvoiceID != inv2 {
+		t.Fatalf("schedules: %+v", held)
+	}
+	held1, held2 := held[len(held)-2], held[len(held)-1]
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv1, held1.ID, held1.ScheduledFor, "synthetic-conflict-check-tx", held1.AmountCents)
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv2, held2.ID, held2.ScheduledFor, "synthetic-conflict-check-tx", held2.AmountCents)
+	ch := chargeOf(t, c, autopay, held2.ID)
+	if ch["status"] != "scheduled" || ch["attention_code"] != "transaction_conflict" || !strings.Contains(ch["attention"].(string), "cancel the old schedule") {
+		t.Fatalf("charge after a transaction another charge holds: %v", ch)
+	}
+	live := func(id string) bool {
+		for _, si := range pp.ScheduledInvoices() {
+			if si.ID == id {
+				return si.Status == "scheduled"
+			}
+		}
+		return false
+	}
+	if !live(held2.ID) {
+		t.Fatalf("the module's schedule isn't live: %+v", pp.ScheduledInvoices())
+	}
+	checked := "/api/v1/invoice-autopay/" + autopay + "/charges/" + ch["id"].(string) + "/checked"
+	stop := "/api/v1/invoice-autopay/" + autopay + "/stop"
+	schedules := len(scheduleCalls(pp, "schedule_invoice"))
+	cancels := len(scheduleCalls(pp, "cancel_scheduled"))
+	held2Cancels := func() int {
+		n := 0
+		for _, call := range scheduleCalls(pp, "cancel_scheduled") {
+			if call.Input["scheduled_id"] == held2.ID {
+				n++
+			}
+		}
+		return n
+	}
+
+	// The module can't confirm the schedule ended: the check is refused, the hold stays,
+	// and a tick schedules nothing.
+	pp.SetUnavailable("cancel_scheduled", true)
+	if r := c.Attorney.Do("POST", checked, nil); r.Code != http.StatusConflict || r.JSON["code"] != "autopay_cancel_failed" {
+		t.Fatalf("a conflict check the module didn't confirm: %d %s", r.Code, r.Body)
+	}
+	if n := len(scheduleCalls(pp, "cancel_scheduled")); n <= cancels {
+		t.Fatalf("the check sent no cancel_scheduled: %d calls", n)
+	}
+	if got := chargeOf(t, c, autopay, held2.ID); got["status"] != "scheduled" || got["attention_code"] != "transaction_conflict" {
+		t.Fatalf("charge after a refused check: %v", got)
+	}
+	c.PollAutopay()
+	if n := len(scheduleCalls(pp, "schedule_invoice")); n != schedules {
+		t.Fatalf("schedule_invoice calls after a refused check: %d, before %d", n, schedules)
+	}
+	if got := autopayCharge(t, c, autopay, inv2); got == nil || got["id"] != ch["id"] || got["status"] != "scheduled" {
+		t.Fatalf("the invoice lost its hold: %v", got)
+	}
+
+	// A stop now still cancels the flagged charge with the module; unconfirmed, it is
+	// refused and autopay stays on.
+	before := held2Cancels()
+	if r := c.Client.Do("POST", stop, nil); r.Code == http.StatusOK {
+		t.Fatalf("a stop the module didn't confirm went through: %s", r.Body)
+	}
+	if held2Cancels() <= before {
+		t.Fatal("the stop skipped the flagged charge's cancel")
+	}
+	if a := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+autopay, nil); a.JSON["status"] != "active" {
+		t.Fatalf("autopay after a refused stop: %s", a.Body)
+	}
+	if got := chargeOf(t, c, autopay, held2.ID); got["status"] != "scheduled" || got["attention_code"] != "transaction_conflict" || !live(held2.ID) {
+		t.Fatalf("charge after a refused stop: %v", got)
+	}
+
+	// Once the module confirms, the check marks the charge cancelled and the invoice is
+	// scheduled anew.
+	pp.SetUnavailable("cancel_scheduled", false)
+	c.Attorney.Must(http.StatusOK, "POST", checked, nil)
+	if got := chargeOf(t, c, autopay, held2.ID); got["status"] != "cancelled" || got["attention_code"] != nil {
+		t.Fatalf("charge after a confirmed check: %v", got)
+	}
+	if live(held2.ID) {
+		t.Fatalf("the module's old schedule still runs: %+v", pp.ScheduledInvoices())
+	}
+	if got := autopayCharge(t, c, autopay, inv2); got == nil || got["id"] == ch["id"] || got["status"] != "scheduled" {
+		t.Fatalf("the invoice wasn't scheduled anew: %v", got)
+	}
+
+	// already_charged: the schedule ran, but Togavsu holds no money for it, so the check is
+	// refused until the module's occurrence event records the payment.
+	inv3, _ := sendModuleInvoice(t, c, 4)
+	held = pp.ScheduledInvoices()
+	held3 := held[len(held)-1]
+	if held3.InvoiceID != inv3 {
+		t.Fatalf("third schedule: %+v", held)
+	}
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv3, held3.ID, held3.ScheduledFor, "synthetic-conflict-check-tx", held3.AmountCents)
+	ch3 := chargeOf(t, c, autopay, held3.ID)
+	if ch3["attention_code"] != "transaction_conflict" {
+		t.Fatalf("third charge: %v", ch3)
+	}
+	checked = "/api/v1/invoice-autopay/" + autopay + "/charges/" + ch3["id"].(string) + "/checked"
+	schedules = len(scheduleCalls(pp, "schedule_invoice"))
+	pp.FailNext("cancel_scheduled", "already_charged")
+	if r := c.Attorney.Do("POST", checked, nil); r.Code != http.StatusConflict || r.JSON["code"] != "autopay_cancel_failed" {
+		t.Fatalf("an already_charged conflict check: %d %s", r.Code, r.Body)
+	}
+	c.PollAutopay()
+	if got := chargeOf(t, c, autopay, held3.ID); got["status"] != "scheduled" || got["attention_code"] != "transaction_conflict" {
+		t.Fatalf("third charge after already_charged: %v", got)
+	}
+	if n := len(scheduleCalls(pp, "schedule_invoice")); n != schedules {
+		t.Fatalf("schedule_invoice calls after already_charged: %d, before %d", n, schedules)
+	}
+	autopayPush(t, pp, http.StatusNoContent, true, autopay, inv3, held3.ID, held3.ScheduledFor, "synthetic-conflict-check-own-tx", held3.AmountCents)
+	if got := chargeOf(t, c, autopay, held3.ID); got["status"] != "paid" || got["attention_code"] != nil || got["lawpay_transaction_id"] != "synthetic-conflict-check-own-tx" {
+		t.Fatalf("third charge after its own payment: %v", got)
+	}
+	c.Attorney.Must(http.StatusOK, "POST", checked, nil)
+	c.Client.Must(http.StatusOK, "POST", stop, nil)
+}
+
 // mismatchedOccurrence has the module report the autopay's newest scheduled charge paid
 // with the amount and due date that change gives it, and checks that the occurrence is set
 // aside: the charge stays scheduled and is flagged occurrence_mismatch, its money is one
