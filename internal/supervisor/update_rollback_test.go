@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -75,6 +74,16 @@ func rollbackUpdater(t *testing.T, order *[]string, health error, rev *scriptRev
 	return up, rt
 }
 
+// unstartedUpdater is rollbackUpdater for an update whose new core Docker refuses
+// to start. That core never ran, so it changed nothing, and the update's database
+// changes are undone.
+func unstartedUpdater(t *testing.T, order *[]string, rev *scriptReverter) (*Updater, *scriptRuntime) {
+	t.Helper()
+	up, rt := rollbackUpdater(t, order, nil, rev)
+	rt.neverStart = true
+	return up, rt
+}
+
 func mailed(t *testing.T, up *Updater) []string {
 	t.Helper()
 	notes, err := upOutbox(t, up).List()
@@ -92,15 +101,16 @@ func stepIndex(order []string, prefix string) int {
 	return slices.IndexFunc(order, func(s string) bool { return strings.HasPrefix(s, prefix) })
 }
 
-// The new core fails its health check after the migrations committed: the
-// supervisor removes it, undoes exactly those migrations in place while the
-// previous core keeps serving, restores nothing and tells the admin.
-func TestHealthFailureUndoesMigrationsInPlace(t *testing.T) {
+// Docker refuses to start the new core after the migrations committed, so it
+// changed nothing: the supervisor removes it, undoes exactly those migrations in
+// place while the previous core keeps serving, restores nothing and tells the
+// admin.
+func TestUnstartedNewCoreUndoesMigrationsInPlace(t *testing.T) {
 	var order []string
 	rev := &scriptReverter{order: &order}
-	up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+	up, _ := unstartedUpdater(t, &order, rev)
 	got, err := up.Apply(context.Background(), true)
-	if !errors.Is(err, ErrHealth) {
+	if err == nil || got.Reason != "start" {
 		t.Fatalf("got %v", err)
 	}
 	if got.Rollback != "migrations_reversed" || got.Restored || !got.MigrationRan {
@@ -116,7 +126,7 @@ func TestHealthFailureUndoesMigrationsInPlace(t *testing.T) {
 		t.Fatalf("migrations undone before the new core was gone: %v", order)
 	}
 	notes := mailed(t, up)
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: database changes reversed") || !strings.Contains(notes[0], "health check") || !strings.Contains(notes[0], testReleaseImage) {
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update undone: database changes reversed") || !strings.Contains(notes[0], "didn't start") || !strings.Contains(notes[0], testReleaseImage) {
 		t.Fatalf("notes %q", notes)
 	}
 	evs, err := up.Ledger.List("update")
@@ -143,9 +153,9 @@ func TestNotReversibleMigrationRestoresBackup(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var order []string
 			rev := &scriptReverter{order: &order, err: revErr}
-			up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+			up, _ := unstartedUpdater(t, &order, rev)
 			got, err := up.Apply(context.Background(), true)
-			if !errors.Is(err, ErrHealth) {
+			if err == nil || got.Reason != "start" {
 				t.Fatalf("got %v", err)
 			}
 			if got.Rollback != "backup_restored" || !got.Restored {
@@ -187,9 +197,9 @@ func TestUnknownUndoOutcomeDoesNotRestore(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var order []string
 			rev := &scriptReverter{order: &order, err: revErr}
-			up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+			up, _ := unstartedUpdater(t, &order, rev)
 			got, err := up.Apply(context.Background(), true)
-			if !errors.Is(err, ErrHealth) || got.Rollback != "preserved_writes" || got.Restored {
+			if err == nil || got.Reason != "start" || got.Rollback != "preserved_writes" || got.Restored {
 				t.Fatalf("result %+v %v", got, err)
 			}
 			if !(stepIndex(order, "revert:") >= 0) || containsStep(order, "restore") {
@@ -241,19 +251,23 @@ func TestMigrationErrorAfterCommitIsUndone(t *testing.T) {
 	}
 }
 
-// Caddy refusing the new core after the migrations committed also undoes them:
-// the new core never took a request, so nobody saved work in its changes.
-func TestPreviousCoreStillServingUndoesMigrations(t *testing.T) {
+// Caddy refusing the new core after the migrations committed leaves them in place:
+// the new core started, so it may have saved data in its startup work.
+func TestCaddyRefusalAfterTheNewCoreStartedLeavesChanges(t *testing.T) {
 	var order []string
 	rev := &scriptReverter{order: &order}
 	up, _ := rollbackUpdater(t, &order, nil, rev)
 	up.Proxy = errProxy{fmt.Errorf("%w: caddy refused the new upstream", ErrSwitchNotApplied)}
 	got, err := up.Apply(context.Background(), true)
-	if err == nil || got.Reason != "proxy" || got.Rollback != "migrations_reversed" {
+	if err == nil || got.Reason != "proxy" || got.Rollback != "preserved_writes" {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if removed, reverted := stepIndex(order, "remove:new-"), stepIndex(order, "revert:"); removed < 0 || reverted < removed {
+	if stepIndex(order, "remove:new-") < 0 || stepIndex(order, "revert:") >= 0 || containsStep(order, "restore") {
 		t.Fatalf("order %v", order)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update stopped: database changes left for you") || !strings.Contains(notes[0], "restore backup "+got.BackupID) {
+		t.Fatalf("notes %q", notes)
 	}
 }
 
@@ -282,10 +296,10 @@ func TestPreviousCoreServingAfterPossibleTrafficLeavesChanges(t *testing.T) {
 // With no way to undo the change and no backup, the admin is told how to go back.
 func TestNoUndoAndNoBackupPreservesWrites(t *testing.T) {
 	var order []string
-	up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), nil)
+	up, _ := unstartedUpdater(t, &order, nil)
 	up.Restore = nil
 	got, err := up.Apply(context.Background(), true)
-	if !errors.Is(err, ErrHealth) || got.Rollback != "preserved_writes" || got.Restored {
+	if err == nil || got.Reason != "start" || got.Rollback != "preserved_writes" || got.Restored {
 		t.Fatalf("%+v %v", got, err)
 	}
 	notes := mailed(t, up)
@@ -464,6 +478,7 @@ func TestFailedUpdateRestoresBackupUnderTheUpdateGate(t *testing.T) {
 	var order []string
 	state := t.TempDir()
 	script := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Name: "core", Image: "togavsu-core:1.0.0", Labels: map[string]string{"togavsu.version": "1.0.0"}}}}
+	script.neverStart = true
 	rt := newCoreUnhealthy{script}
 	ops := &Operations{
 		Store:         store,
@@ -485,7 +500,7 @@ func TestFailedUpdateRestoresBackupUnderTheUpdateGate(t *testing.T) {
 	up.Restore = ops.RestoreForUpdate
 	ops.Updater = up
 	got, err := ops.Update(context.Background(), true)
-	if !errors.Is(err, ErrHealth) || got.Rollback != "backup_restored" || !got.Restored {
+	if err == nil || got.Reason != "start" || got.Rollback != "backup_restored" || !got.Restored {
 		t.Fatalf("%+v %v (order %v)", got, err, order)
 	}
 	stop, dump, restart := slices.Index(order, "stop:old"), slices.Index(order, "dump"), slices.Index(order, "restart:old")
@@ -523,9 +538,9 @@ func (r newCoreUnhealthy) WaitHealthy(ctx context.Context, id string, timeout ti
 func TestRevertCleanupFailureKeepsTheUndo(t *testing.T) {
 	var order []string
 	rev := &scriptReverter{order: &order, err: fmt.Errorf("%w: remove failed", ErrRevertCleanup)}
-	up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+	up, _ := unstartedUpdater(t, &order, rev)
 	got, err := up.Apply(context.Background(), true)
-	if !errors.Is(err, ErrHealth) {
+	if err == nil || got.Reason != "start" {
 		t.Fatalf("got %v", err)
 	}
 	if got.Rollback != "migrations_reversed" || got.Restored || containsStep(order, "restore") {
@@ -551,23 +566,23 @@ func TestRevertCleanupFailureKeepsTheUndo(t *testing.T) {
 	}
 }
 
-// The new core failed its health check and couldn't be confirmed gone. Its
+// Docker refused to start the new core, and it couldn't be confirmed gone. Its
 // database changes stay until it is, so it never runs against a schema being
 // taken out from under it. Recover removes it, then undoes them.
 func TestRollbackWaitsForTheNewCoreToBeGone(t *testing.T) {
 	var order []string
 	rev := &scriptReverter{order: &order}
-	up, rt := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
-	rt.failRemove = 1
+	up, rt := unstartedUpdater(t, &order, rev)
+	rt.failRemove = 2
 	got, err := up.Apply(context.Background(), true)
-	if !errors.Is(err, ErrHealth) || !strings.Contains(err.Error(), "still present") {
+	if err == nil || got.Reason != "start" || !strings.Contains(err.Error(), "still present") {
 		t.Fatalf("got %v", err)
 	}
 	if got.Rollback != "cleanup_unreconciled" || (stepIndex(order, "revert:") >= 0) || containsStep(order, "restore") {
 		t.Fatalf("result %+v order %v", got, order)
 	}
 	rec, ok, err := up.Journal.Latest(got.BackupID)
-	if err != nil || !ok || !rec.RollbackPending || !slices.Equal(rec.RollbackApplied, []int{3000, 3001}) || rec.RollbackReason != "health" || rec.terminal() {
+	if err != nil || !ok || !rec.RollbackPending || !slices.Equal(rec.RollbackApplied, []int{3000, 3001}) || rec.RollbackReason != "start" || rec.terminal() {
 		t.Fatalf("journal %+v %v %v", rec, ok, err)
 	}
 	notes := mailed(t, up)
@@ -632,9 +647,10 @@ func TestUnreconciledProxyLeavesChangesOnceThePreviousCoreServes(t *testing.T) {
 }
 
 // Caddy's settings couldn't be read, so the switch never went out and the route
-// couldn't be confirmed. Nobody could have saved work through the new core, so once
-// Recover finds the previous core serving it undoes the changes in place.
-func TestUnreadCaddyConfigUndoesOnceThePreviousCoreServes(t *testing.T) {
+// couldn't be confirmed. The new core started, so it may have saved data: once
+// Recover finds the previous core serving, the changes stay and the admin is
+// emailed which backup to restore.
+func TestUnreadCaddyConfigLeavesChangesOnceThePreviousCoreServes(t *testing.T) {
 	var order []string
 	rev := &scriptReverter{order: &order}
 	up, _ := rollbackUpdater(t, &order, nil, rev)
@@ -644,17 +660,17 @@ func TestUnreadCaddyConfigUndoesOnceThePreviousCoreServes(t *testing.T) {
 		t.Fatalf("got %+v %v order %v", got, err, order)
 	}
 	rec, ok, err := up.Journal.Latest(got.BackupID)
-	if err != nil || !ok || !rec.RollbackPending || rec.RollbackMayHaveServed {
+	if err != nil || !ok || !rec.RollbackPending || rec.RollbackMayHaveServed || !rec.CandidateStarted {
 		t.Fatalf("journal %+v %v %v", rec, ok, err)
 	}
 	notes := mailed(t, up)
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update needs attention: web server settings unreadable") || strings.Contains(notes[0], "may have saved work") {
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Update needs attention: web server settings unreadable") || !strings.Contains(notes[0], "leaves them in place") {
 		t.Fatalf("notes %q", notes)
 	}
 	if err := up.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if stepIndex(order, "remove:new-") < 0 || stepIndex(order, "revert:") < 0 || containsStep(order, "restore") {
+	if stepIndex(order, "remove:new-") < 0 || stepIndex(order, "revert:") >= 0 || containsStep(order, "restore") {
 		t.Fatalf("order %v", order)
 	}
 	after, _, _ := up.Journal.Latest(got.BackupID)
@@ -662,7 +678,7 @@ func TestUnreadCaddyConfigUndoesOnceThePreviousCoreServes(t *testing.T) {
 		t.Fatalf("journal %+v", after)
 	}
 	notes = mailed(t, up)
-	if len(notes) != 2 || !strings.HasPrefix(notes[1], "Update undone: database changes reversed") {
+	if len(notes) != 2 || !strings.HasPrefix(notes[1], "Update stopped: database changes left for you") || !strings.Contains(notes[1], "restore backup "+got.BackupID) {
 		t.Fatalf("notes %q", notes)
 	}
 }
@@ -902,6 +918,11 @@ func fakeMigrateDocker(t *testing.T, id string, code int, logs string, labels *m
 	mux.HandleFunc("/v1.44/containers/"+id+"/start", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("/v1.44/containers/"+id+"/stop", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotModified) })
 	mux.HandleFunc("/v1.44/containers/"+id+"/wait", func(w http.ResponseWriter, r *http.Request) {
+		if code < 0 {
+			// Docker's reply to the wait is lost.
+			http.Error(w, "connection reset", http.StatusInternalServerError)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]int{"StatusCode": code})
 	})
 	mux.HandleFunc("/v1.44/containers/"+id+"/logs", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(logs)) })
@@ -976,6 +997,60 @@ func TestMigrateWithoutItsReportIsUnknown(t *testing.T) {
 	m := DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, LogDir: t.TempDir()}}
 	if err := m.Revert(context.Background(), testReleaseImage, "togavsu-migrate-undo", []int{2300}); err != nil || labels["togavsu.role"] != "migrate" {
 		t.Fatalf("revert %v labels %v", err, labels)
+	}
+}
+
+// When Docker's reply to the wait is lost, the stopped container's log still holds
+// core migrate's report: it goes in the journal, and the versions it lists are
+// undone like any failed migration. A report that can't be journaled keeps the
+// container, which holds it, until the update settles.
+func TestLostWaitReplyStillReadsTheReport(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		code          int
+		logs          string
+		journalFails  bool
+		unknown, kept bool
+		want          error
+	}{
+		{"lost reply, report complete", -1, "migrated=true\napplied=2300\n", false, false, false, nil},
+		{"lost reply, report not journaled", -1, "migrated=true\napplied=2300\n", true, false, true, ErrMigrationNotJournaled},
+		{"lost reply, no report", -1, "applying 2300\n", false, true, false, ErrMigrationUnknown},
+		{"report not journaled", 0, "migrated=true\napplied=2300\n", true, false, true, ErrMigrationNotJournaled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var labels map[string]string
+			srv := fakeMigrateDocker(t, "mig", tc.code, tc.logs, &labels)
+			defer srv.Close()
+			m := DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, LogDir: t.TempDir()}}
+			journaled := false
+			st, err := m.RunMigration(context.Background(), testReleaseImage, "togavsu-migrate-x", func(phase string, got migrationStatus) error {
+				if phase != "migration_reported" {
+					return nil
+				}
+				if tc.journalFails {
+					return errors.New("disk full")
+				}
+				journaled = slices.Equal(got.Applied, []int{2300})
+				return nil
+			})
+			if err == nil || errors.Is(err, ErrMigrationUnknown) != tc.unknown || st.Known == tc.unknown {
+				t.Fatalf("status %+v err %v", st, err)
+			}
+			if tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("err %v, want %v", err, tc.want)
+			}
+			if !tc.unknown && (!st.Ran || !slices.Equal(st.Applied, []int{2300})) {
+				t.Fatalf("status %+v", st)
+			}
+			if journaled != (!tc.unknown && !tc.journalFails) {
+				t.Fatalf("journaled %v", journaled)
+			}
+			_, ierr := m.Docker.Inspect(context.Background(), "mig")
+			if kept := ierr == nil; kept != tc.kept {
+				t.Fatalf("container kept %v (%v)", kept, ierr)
+			}
+		})
 	}
 }
 
@@ -1054,9 +1129,9 @@ func TestStoppedSupervisorStillKnowsTheChanges(t *testing.T) {
 func TestDirectRollbackClearsTheHold(t *testing.T) {
 	var order []string
 	rev := &scriptReverter{order: &order}
-	up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+	up, _ := unstartedUpdater(t, &order, rev)
 	got, err := up.Apply(context.Background(), true)
-	if !errors.Is(err, ErrHealth) || got.Rollback != "migrations_reversed" {
+	if err == nil || got.Reason != "start" || got.Rollback != "migrations_reversed" {
 		t.Fatalf("got %+v %v", got, err)
 	}
 	rec, _, _ := up.Journal.Latest(got.BackupID)
@@ -1112,9 +1187,9 @@ func TestRevertOutcomeComesFromItsReport(t *testing.T) {
 func TestUndoThatCommittedIsNotFollowedByARestore(t *testing.T) {
 	var order []string
 	rev := &scriptReverter{order: &order, err: fmt.Errorf("%w: exited 1", ErrRevertAfterCommit)}
-	up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
+	up, _ := unstartedUpdater(t, &order, rev)
 	got, err := up.Apply(context.Background(), true)
-	if !errors.Is(err, ErrHealth) || got.Rollback != "migrations_reversed" || got.Restored || containsStep(order, "restore") {
+	if err == nil || got.Reason != "start" || got.Rollback != "migrations_reversed" || got.Restored || containsStep(order, "restore") {
 		t.Fatalf("result %+v %v order %v", got, err, order)
 	}
 	notes := mailed(t, up)
@@ -1149,19 +1224,30 @@ func TestUnjournaledMigrationReportIsUndoneAtOnce(t *testing.T) {
 	}
 }
 
-// A supervisor that stopped after core migrate started, and before its report went
-// in the journal, reads the report from the saved migrate log on restart.
+// A supervisor that stopped after core migrate started, or lost Docker's reply
+// while it ran, and so never journaled its report, reads the report from the saved
+// migrate log on restart. After a lost reply the admin already has the email that
+// the outcome is unknown, so a missing log sends no second one.
 func TestRestartReadsTheSavedMigrateLog(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		logs     string
-		reverted bool
-		mail     string
-	}{
-		{"changes went in", "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n", true, "Update undone: database changes reversed"},
-		{"nothing changed", "2026-01-02T02:30:01Z migrated=false\n", false, ""},
-		{"no saved log", "", false, "Update needs attention: database changes may have gone in"},
-	} {
+	type testCase struct {
+		name, phase string
+		logs        string
+		reverted    bool
+		mail        string
+	}
+	var cases []testCase
+	for _, phase := range []string{"migration_starting", "migration_unknown"} {
+		noLog := "Update needs attention: database changes may have gone in"
+		if phase == "migration_unknown" {
+			noLog = ""
+		}
+		cases = append(cases,
+			testCase{phase + ": changes went in", phase, "2026-01-02T02:30:01Z migrated=true\n2026-01-02T02:30:01Z applied=3000,3001\n", true, "Update undone: database changes reversed"},
+			testCase{phase + ": nothing changed", phase, "2026-01-02T02:30:01Z migrated=false\n", false, ""},
+			testCase{phase + ": no saved log", phase, "", false, noLog},
+		)
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var order []string
 			rev := &scriptReverter{order: &order}
@@ -1170,7 +1256,7 @@ func TestRestartReadsTheSavedMigrateLog(t *testing.T) {
 			if tc.logs != "" {
 				rt.savedLogs = map[string]string{"mig1": tc.logs}
 			}
-			if err := up.Journal.Put(updateIntent{ID: "op1", Status: "running", Phase: "migration_starting", MigrationName: "togavsu-migrate-abc", MigrationID: "mig1", MigrationImage: testReleaseImage, BackupID: "op1", CurrentID: "old", CurrentName: "core"}); err != nil {
+			if err := up.Journal.Put(updateIntent{ID: "op1", Status: "running", Phase: tc.phase, MigrationName: "togavsu-migrate-abc", MigrationID: "mig1", MigrationImage: testReleaseImage, BackupID: "op1", CurrentID: "old", CurrentName: "core"}); err != nil {
 				t.Fatal(err)
 			}
 			if err := up.Recover(context.Background()); err != nil {
@@ -1341,119 +1427,13 @@ func TestFailedCleanupKeepsTheStartedMigration(t *testing.T) {
 	}
 }
 
-// checkProxy runs check just before the switch reaches Caddy.
-type checkProxy struct {
-	*scriptProxy
-	check func()
-}
-
-func (p checkProxy) Switch(ctx context.Context, upstream string) error {
-	p.check()
-	return p.scriptProxy.Switch(ctx, upstream)
-}
-
-// candidateHoldOf asks the hold endpoint as the new core does, by its name.
-func candidateHoldOf(t *testing.T, ops *Operations, name string) bool {
-	t.Helper()
-	srv := httptest.NewServer(NewMux("hold-token", ops, nil))
-	defer srv.Close()
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/restores/hold?candidate="+url.QueryEscape(name), nil)
-	req.Header.Set("Authorization", "Bearer hold-token")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	var body struct {
-		Hold *bool `json:"hold"`
-	}
-	if err := json.NewDecoder(res.Body).Decode(&body); err != nil || res.StatusCode != http.StatusOK || body.Hold == nil {
-		t.Fatalf("hold answer %d %v", res.StatusCode, err)
-	}
-	return *body.Hold
-}
-
-// An update's new core writes nothing before Caddy may send it requests: the
-// supervisor holds it, by its container name, from before it is created until the
-// switch, so undoing the update's database changes before then removes no work.
-// The core Compose started, which asks with no name, is never held by an update.
-func TestNewCoreStaysHeldUntilTheSwitch(t *testing.T) {
-	var order []string
-	up, rt := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order})
-	ops := &Operations{UpdateJournal: up.Journal}
-	name := ""
-	heldAtStart, heldAtSwitch := false, false
-	rt.afterStart = func() {
-		name = rt.started[len(rt.started)-1].Name
-		heldAtStart = candidateHoldOf(t, ops, name)
-	}
-	up.Proxy = checkProxy{scriptProxy: up.Proxy.(*scriptProxy), check: func() { heldAtSwitch = candidateHoldOf(t, ops, name) }}
-	res, err := up.Apply(context.Background(), false)
-	if err != nil || res.Status != "applied" {
-		t.Fatalf("apply %+v %v (order %v)", res, err, order)
-	}
-	if !heldAtStart || !heldAtSwitch {
-		t.Fatalf("new core not held before the switch: start %v switch %v", heldAtStart, heldAtSwitch)
-	}
-	if candidateHoldOf(t, ops, name) {
-		t.Fatal("new core still held after the update completed")
-	}
-	if candidateHoldOf(t, ops, "core") || candidateHoldOf(t, ops, "togavsu-core-unknown") {
-		t.Fatal("a core the update didn't start is held")
-	}
-}
-
-// Caddy sends the new core its first requests the moment the switch lands, before
-// the update journals the release. The hold answer then follows Caddy's live
-// route, so those requests are served; before Caddy routes there, it holds.
-func TestNewCoreOpensOnceCaddyRoutesToIt(t *testing.T) {
-	var order []string
-	up, rt := rollbackUpdater(t, &order, nil, &scriptReverter{order: &order})
-	live := "core:8080"
-	sp := up.Proxy.(*scriptProxy)
-	sp.live = &live
-	ops := &Operations{UpdateJournal: up.Journal, Updater: up}
-	name := ""
-	rt.afterStart = func() { name = rt.started[len(rt.started)-1].Name }
-	heldBefore, heldAfter := false, true
-	up.Proxy = routeCheckProxy{sp: sp, before: func() { heldBefore = candidateHoldOf(t, ops, name) }, after: func() { heldAfter = candidateHoldOf(t, ops, name) }}
-	res, err := up.Apply(context.Background(), false)
-	if err != nil || res.Status != "applied" {
-		t.Fatalf("apply %+v %v (order %v)", res, err, order)
-	}
-	if !heldBefore {
-		t.Fatal("new core opened before Caddy routed to it")
-	}
-	if heldAfter {
-		t.Fatal("new core held after Caddy routed requests to it")
-	}
-}
-
-type routeCheckProxy struct {
-	sp            *scriptProxy
-	before, after func()
-}
-
-func (p routeCheckProxy) Switch(ctx context.Context, upstream string) error {
-	p.before()
-	err := p.sp.Switch(ctx, upstream)
-	p.after()
-	return err
-}
-
-func (p routeCheckProxy) ActiveUpstream(ctx context.Context) (string, error) {
-	return p.sp.ActiveUpstream(ctx)
-}
-
-// A new core from an image that predates the update hold could write through
-// module requests and its background workers before any switch. When it then
-// fails its health check, its database changes stay and the admin is emailed,
-// as for a core that served.
-func TestUnheldNewCoreLeavesTheDatabaseChanges(t *testing.T) {
+// A new core that started could change data in its startup work and background
+// workers before any switch. When it then fails its health check, its database
+// changes stay and the admin is emailed, as for a core that served.
+func TestStartedNewCoreLeavesTheDatabaseChanges(t *testing.T) {
 	var order []string
 	rev := &scriptReverter{order: &order}
-	up, rt := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
-	rt.unheld = true
+	up, _ := rollbackUpdater(t, &order, errors.New("unhealthy"), rev)
 	res, err := up.Apply(context.Background(), false)
 	if err == nil || res.Rollback != "preserved_writes" {
 		t.Fatalf("apply %+v %v", res, err)
@@ -1467,7 +1447,7 @@ func TestUnheldNewCoreLeavesTheDatabaseChanges(t *testing.T) {
 	}
 	recs, _ := up.Journal.read()
 	for _, rec := range recs {
-		if rec.RollbackPending || !rec.terminal() || !rec.CandidateUnheld {
+		if rec.RollbackPending || !rec.terminal() || !rec.CandidateStarted {
 			t.Fatalf("journal %+v", rec)
 		}
 	}

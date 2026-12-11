@@ -2289,33 +2289,6 @@ func (o *Operations) keepFiles(id, path, safety string) error {
 // file write is being rolled back. The core serves only its health check and
 // the supervisor's file import until this is false, so nothing a user does in
 // that window can be lost to a rollback. An unreadable journal holds.
-// CandidateHold reports whether the update's new core named name is still held
-// (UpdateJournal.CandidateHold). An unreadable journal holds it. While the
-// update is switching Caddy to that core, the core is released as soon as
-// Caddy's live route points at it, so the first requests Caddy sends there are
-// served instead of waiting for the update to journal the release.
-func (o *Operations) CandidateHold(ctx context.Context, name string) (bool, error) {
-	j := o.UpdateJournal
-	if o.Updater != nil && o.Updater.Journal != nil {
-		j = o.Updater.Journal
-	}
-	if name == "" || j == nil {
-		return false, nil
-	}
-	held, err := j.CandidateHold(name)
-	if err != nil || !held || o.Updater == nil {
-		return held, err
-	}
-	to, switching, err := j.CandidateSwitchTo(name)
-	if err != nil || !switching {
-		return true, err
-	}
-	if live, lerr := o.Updater.readLive(ctx); lerr == nil && live == to {
-		return false, nil
-	}
-	return true, nil
-}
-
 func (o *Operations) FileHold() (bool, error) {
 	o.jobsMu.Lock()
 	busy := len(o.files) > 0 || o.rollingBack > 0

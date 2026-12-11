@@ -6,7 +6,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,76 +23,16 @@ import (
 // opens once the supervisor says no restore holds it (GET /v1/restores/hold).
 // It fails closed: until the supervisor answers, the core stays held. A core
 // with no supervisor configured, or a public demo build, never holds.
-//
-// An update's new core asks with its container name (candidate=), and the
-// supervisor holds it until Caddy, the web server, sends requests to it. Until
-// then the core takes no module request and runs no background worker, so an
-// update stopped before the switch can undo its database changes without
-// removing anyone's work.
 type restoreHold struct {
-	held      atomic.Bool
-	b         *backups
-	candidate string
-	stop      context.CancelFunc
-	done      chan struct{}
-	closed    sync.Once
-
-	// opened runs open once, whether the poll or a request finds the hold over.
-	opened sync.Once
-	open   func()
-	// asking serializes the asks a held update candidate makes for a request, and
-	// asked is when the last one finished, so a burst of requests asks once.
-	asking sync.Mutex
-	asked  time.Time
+	held   atomic.Bool
+	b      *backups
+	stop   context.CancelFunc
+	done   chan struct{}
+	closed sync.Once
 }
 
-// release opens the core: it stops holding and runs open once.
-func (h *restoreHold) release() {
-	h.held.Store(false)
-	h.opened.Do(func() {
-		if h.stop != nil {
-			h.stop()
-		}
-		if h.open != nil {
-			h.open()
-		}
-	})
-}
-
-// recheck asks the supervisor again for a request that reached a held update
-// candidate, and reports whether the core is open. Caddy sends a new core its
-// first requests the moment the update switches to it, before the next poll, so
-// the core asks then instead of turning those requests away. Restore holds keep
-// to the poll.
-func (h *restoreHold) recheck(ctx context.Context) bool {
-	// gap is how soon a held update candidate asks again for a request after its
-	// last answer, so a burst of requests asks once.
-	const gap = 200 * time.Millisecond
-	if !h.held.Load() {
-		return true
-	}
-	if h.candidate == "" {
-		return false
-	}
-	h.asking.Lock()
-	defer h.asking.Unlock()
-	if !h.held.Load() {
-		return true
-	}
-	if !h.asked.IsZero() && time.Since(h.asked) < gap {
-		return false
-	}
-	hold, err := h.ask(ctx)
-	h.asked = time.Now()
-	if err == nil && !hold {
-		h.release()
-		return true
-	}
-	return false
-}
-
-func newRestoreHold(b *backups, candidate string) *restoreHold {
-	h := &restoreHold{b: b, candidate: candidate}
+func newRestoreHold(b *backups) *restoreHold {
+	h := &restoreHold{b: b}
 	// A public demo build never talks to the supervisor and has no restores, so
 	// nothing can hold it.
 	h.held.Store(!demo.Enabled && b != nil && b.secret != "")
@@ -104,16 +43,16 @@ func newRestoreHold(b *backups, candidate string) *restoreHold {
 // otherwise when the supervisor first answers that nothing holds the core.
 // A held core asks again every poll.
 func (h *restoreHold) watch(poll time.Duration, open func()) {
-	h.open = open
 	if !h.held.Load() {
-		h.release()
+		open()
 		return
 	}
 	// The first answer is awaited here, before the core listens, so a core that
 	// nothing holds opens without a held moment.
 	hold, err := h.ask(context.Background())
 	if err == nil && !hold {
-		h.release()
+		h.held.Store(false)
+		open()
 		return
 	}
 	ctx, stop := context.WithCancel(context.Background())
@@ -131,15 +70,13 @@ func (h *restoreHold) watch(poll time.Duration, open func()) {
 				return
 			case <-time.After(poll):
 			}
-			if !h.held.Load() {
-				return // a request found the hold over and opened the core
-			}
 			hold, err = h.ask(ctx)
 			if ctx.Err() != nil {
 				return
 			}
 			if err == nil && !hold {
-				h.release()
+				h.held.Store(false)
+				open()
 				return
 			}
 		}
@@ -147,11 +84,7 @@ func (h *restoreHold) watch(poll time.Duration, open func()) {
 }
 
 func (h *restoreHold) ask(ctx context.Context) (bool, error) {
-	path := "/v1/restores/hold"
-	if h.candidate != "" {
-		path += "?candidate=" + url.QueryEscape(h.candidate)
-	}
-	res, err := h.b.send(ctx, http.MethodGet, path, "", nil)
+	res, err := h.b.send(ctx, http.MethodGet, "/v1/restores/hold", "", nil)
 	if err != nil {
 		return true, err
 	}
@@ -191,7 +124,7 @@ func (h *restoreHold) close() {
 // bytes) and the file import from the supervisor itself.
 func (a *App) holdGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if a.hold == nil || a.hold.recheck(r.Context()) {
+		if a.hold == nil || !a.hold.held.Load() {
 			next.ServeHTTP(w, r)
 			return
 		}

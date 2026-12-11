@@ -194,8 +194,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		return 2
 	}
 	app, err := core.Open(ctx, core.Config{DatabaseURL: cfg.DatabaseURL, Key: cfg.EncryptionKey, Domain: cfg.Domain,
-		SupervisorURL: core.SupervisorURL, SupervisorSecret: cfg.SupervisorSecret, RequireSealed: true,
-		UpdateCandidate: bootstrap.UpdateCandidate()})
+		SupervisorURL: core.SupervisorURL, SupervisorSecret: cfg.SupervisorSecret, RequireSealed: true})
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 1
@@ -207,7 +206,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	proxyServer := &http.Server{Handler: app.HoldEgress(app.EgressProxy()), BaseContext: func(net.Listener) context.Context { return ctx }}
+	proxyServer := &http.Server{Handler: app.EgressProxy(), BaseContext: func(net.Listener) context.Context { return ctx }}
 	done := make(chan error, 2)
 	if proxyListener != nil {
 		defer proxyListener.Close()

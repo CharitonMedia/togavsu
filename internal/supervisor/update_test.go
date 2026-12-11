@@ -36,8 +36,8 @@ type scriptRuntime struct {
 	failRemove   int
 	failInspect  int
 	savedLogs    map[string]string
-	// unheld makes the new core's image one that predates the update hold.
-	unheld bool
+	// neverStart makes Docker refuse to start the update's new core.
+	neverStart bool
 }
 
 func (r *scriptRuntime) add(step string) {
@@ -126,11 +126,7 @@ func (r *scriptRuntime) CreateCore(_ context.Context, image, name string) (Conta
 	r.used[name] = true
 	r.add("start:" + image)
 	r.add("name:" + name)
-	labels := map[string]string{"togavsu.version": "1.1.0", updateHoldLabel: "1"}
-	if r.unheld {
-		delete(labels, updateHoldLabel)
-	}
-	info := ContainerInfo{ID: "new-" + name, Name: name, Image: image, Labels: labels, State: "running", Running: true}
+	info := ContainerInfo{ID: "new-" + name, Name: name, Image: image, Labels: map[string]string{"togavsu.version": "1.1.0"}, State: "running", Running: true}
 	r.started = append(r.started, info)
 	if r.loseCreate {
 		return ContainerInfo{}, errors.New("lost create reply")
@@ -155,6 +151,16 @@ func (r *scriptRuntime) Start(ctx context.Context, id string) error {
 		return nil
 	}
 	if id == r.failStart {
+		return errors.New("start failed")
+	}
+	if r.neverStart && strings.HasPrefix(id, "new-") {
+		// Docker refused the start: the new core stays created and never ran.
+		r.states[id] = "created"
+		for i := range r.started {
+			if r.started[i].ID == id {
+				r.started[i].State, r.started[i].Running = "created", false
+			}
+		}
 		return errors.New("start failed")
 	}
 	r.states[id] = "running"
@@ -312,8 +318,8 @@ func TestUpdateWithoutReleaseKeyIsRefusedWithoutNotice(t *testing.T) {
 	}
 }
 
-// A migration runner that doesn't report its versions can't be undone in place, so
-// the failed update restores the pre-update backup.
+// The new core started before it failed its health check, so it may have changed
+// data; the update's database changes stay for the admin.
 func TestUpdateHealthFailureRestoresBackup(t *testing.T) {
 	var order []string
 	rt := &scriptRuntime{
@@ -326,10 +332,10 @@ func TestUpdateHealthFailureRestoresBackup(t *testing.T) {
 	if !errors.Is(err, ErrHealth) {
 		t.Fatalf("got %v", err)
 	}
-	if !got.Restored || !got.MigrationRan || got.Rollback != "backup_restored" {
+	if got.Restored || !got.MigrationRan || got.Rollback != "preserved_writes" {
 		t.Fatalf("result %+v", got)
 	}
-	if !containsStep(order, "pull:"+testReleaseImage) || !containsStep(order, "restore") {
+	if !containsStep(order, "pull:"+testReleaseImage) || containsStep(order, "restore") {
 		t.Fatalf("order %v", order)
 	}
 	stoppedNew := false
@@ -495,7 +501,7 @@ func (p errProxy) Switch(context.Context, string) error { return p.err }
 
 func TestRollbackFailureIsReported(t *testing.T) {
 	var order []string
-	rt := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Labels: map[string]string{"togavsu.version": "1.0.0"}}}, health: errors.New("unhealthy")}
+	rt := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Labels: map[string]string{"togavsu.version": "1.0.0"}}}, neverStart: true}
 	up := testUpdater(t, rt, &order)
 	up.Restore = func(context.Context, string) error { return errors.New("restore exploded") }
 	_, err := up.Apply(context.Background(), true)

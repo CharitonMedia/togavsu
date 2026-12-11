@@ -567,10 +567,6 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/core/app.go"):
 		// AES-256 keys are 32 bytes, checked before any service is built.
 		return fn == "Open"
-	case strings.HasSuffix(slash, "internal/core/restorehold.go"):
-		// How soon a held update candidate asks the supervisor again for a request: a
-		// guard against a burst of asks, not a firm setting.
-		return fn == "recheck"
 	case strings.HasSuffix(slash, "internal/settings/seal.go"):
 		// AES-256-GCM keys are 32 bytes. That width is not a firm setting.
 		return fn == "NewSealingStore"

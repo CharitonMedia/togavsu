@@ -40,25 +40,23 @@ type updateIntent struct {
 	// Recover then leaves those changes in place and emails the admin, because
 	// undoing them would delete that work, and that is the admin's call.
 	RollbackMayHaveServed bool `json:"rollback_may_have_served,omitempty"`
-	// CandidateUnheld means the new core's image predates the update hold, so it
-	// could write through module requests and its background workers before any
-	// switch. Its database changes are then treated like ones that served.
-	CandidateUnheld bool `json:"candidate_unheld,omitempty"`
-	// CandidateReleased means Caddy may send requests to the new core, so the
-	// supervisor stops holding it (CandidateHold) and it opens.
-	CandidateReleased bool      `json:"candidate_released,omitempty"`
-	RollbackApplied   []int     `json:"rollback_applied,omitempty"`
-	RollbackReason    string    `json:"rollback_reason,omitempty"`
-	RollbackImage     string    `json:"rollback_image,omitempty"`
-	CurrentID         string    `json:"current_id,omitempty"`
-	CurrentName       string    `json:"current_name,omitempty"`
-	NextName          string    `json:"next_name,omitempty"`
-	NextID            string    `json:"next_id,omitempty"`
-	SwitchTo          string    `json:"switch_to,omitempty"`
-	Cleanup           string    `json:"cleanup,omitempty"`
-	BackupID          string    `json:"backup_id,omitempty"`
-	Started           time.Time `json:"started"`
-	Finished          time.Time `json:"finished,omitempty"`
+	// CandidateStarted means the supervisor asked Docker to start the new core. A
+	// core that started can change data in its startup work and background workers
+	// before any switch, so a later failure leaves the update's database changes
+	// in place and emails the admin, as for a core that served.
+	CandidateStarted bool      `json:"candidate_started,omitempty"`
+	RollbackApplied  []int     `json:"rollback_applied,omitempty"`
+	RollbackReason   string    `json:"rollback_reason,omitempty"`
+	RollbackImage    string    `json:"rollback_image,omitempty"`
+	CurrentID        string    `json:"current_id,omitempty"`
+	CurrentName      string    `json:"current_name,omitempty"`
+	NextName         string    `json:"next_name,omitempty"`
+	NextID           string    `json:"next_id,omitempty"`
+	SwitchTo         string    `json:"switch_to,omitempty"`
+	Cleanup          string    `json:"cleanup,omitempty"`
+	BackupID         string    `json:"backup_id,omitempty"`
+	Started          time.Time `json:"started"`
+	Finished         time.Time `json:"finished,omitempty"`
 }
 
 func (r updateIntent) terminal() bool {
@@ -143,48 +141,6 @@ func (j *UpdateJournal) Latest(id string) (updateIntent, bool, error) {
 	}
 	rec, ok := all[id]
 	return rec, ok, nil
-}
-
-// CandidateHold reports whether the core container named name is an update's new
-// core that Caddy can't have sent requests to yet. Such a core stays held: it
-// serves only its health check, takes no module request and starts no background
-// worker, so undoing the update's database changes can't remove anyone's work.
-// The update journals the name before it creates the container, so a name it
-// doesn't hold isn't a waiting new core. A completed update releases its core.
-func (j *UpdateJournal) CandidateHold(name string) (bool, error) {
-	if name == "" {
-		return false, nil
-	}
-	all, err := j.read()
-	if err != nil {
-		return true, err
-	}
-	for _, rec := range all {
-		if rec.NextName == name {
-			return rec.Status != "completed" && !rec.CandidateReleased, nil
-		}
-	}
-	return false, nil
-}
-
-// CandidateSwitchTo returns the upstream that a held new core named name is
-// being switched to, while the switch itself is under way (phase
-// switch_intended). Caddy may start sending it requests before the supervisor
-// journals the release, so the hold answer checks Caddy's live route then.
-func (j *UpdateJournal) CandidateSwitchTo(name string) (string, bool, error) {
-	if name == "" {
-		return "", false, nil
-	}
-	all, err := j.read()
-	if err != nil {
-		return "", false, err
-	}
-	for _, rec := range all {
-		if rec.NextName == name && rec.Status != "completed" && !rec.CandidateReleased && rec.Phase == "switch_intended" && rec.SwitchTo != "" {
-			return rec.SwitchTo, true, nil
-		}
-	}
-	return "", false, nil
 }
 
 func (j *UpdateJournal) Incomplete() ([]updateIntent, error) {

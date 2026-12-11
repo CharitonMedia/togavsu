@@ -71,10 +71,8 @@ COPY deploy/core/entrypoint.sh /usr/local/bin/core-entrypoint
 RUN chmod 755 /usr/local/bin/core-entrypoint
 # The supervisor compares the togavsu.version label of the running and the advertised
 # core; the same build argument is the version compiled into the binary above.
-# togavsu.update-hold says this core stays held, writing nothing, while it is an
-# update's new core that Caddy doesn't send requests to yet.
 ARG TOGAVSU_VERSION=dev
-LABEL togavsu.role=core togavsu.version=$TOGAVSU_VERSION togavsu.update-hold=1
+LABEL togavsu.role=core togavsu.version=$TOGAVSU_VERSION
 USER 65532:65532
 EXPOSE 8080
 # The supervisor swaps in a core only after Docker reports this check healthy, and waits

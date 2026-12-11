@@ -51,7 +51,7 @@ class InstallGuideTest(unittest.TestCase):
         # guide says so and pending.md no longer lists it.
         self.assertNotIn("Automatic migration rollback", self.pending)
         self.assertNotIn("Togavsu can't roll back a failed migration on its own.", self.guide)
-        self.assertIn("A failed update puts the database back by itself.", self.guide)
+        self.assertIn("A failed update puts the database back by itself when the new core never started.", self.guide)
 
     def test_api_paths_the_guide_names_exist(self):
         # The guide points admins at API routes instead; each one is served by the core.

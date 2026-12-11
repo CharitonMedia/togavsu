@@ -186,12 +186,12 @@ func (r *slowSaveRuntime) SaveLogs(context.Context, string, string) {
 	r.saved = time.Now()
 }
 
-// Putting the database back after a failed health check starts after the new
-// core's removal and log save, and has no deadline: a canceled request or a slow log
-// save can't cut the restore short.
+// Putting the database back after the new core failed to start begins after its
+// removal and log save, and has no deadline: a canceled request or a slow log save
+// can't cut the restore short.
 func TestAbortRollbackContextStartsAfterLogSave(t *testing.T) {
 	var order []string
-	script := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Labels: map[string]string{"togavsu.version": "1.0.0"}}}, health: errors.New("unhealthy")}
+	script := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Labels: map[string]string{"togavsu.version": "1.0.0"}}}, neverStart: true}
 	up := testUpdater(t, script, &order)
 	rt := &slowSaveRuntime{scriptRuntime: script, delay: 300 * time.Millisecond}
 	up.Runtime = rt

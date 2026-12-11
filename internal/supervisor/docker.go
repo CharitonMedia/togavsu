@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -403,9 +402,6 @@ func (d *DockerRuntime) Inspect(ctx context.Context, id string) (ContainerInfo, 
 			Status  string `json:"Status"`
 			Running bool   `json:"Running"`
 		} `json:"State"`
-		Config struct {
-			Labels map[string]string `json:"Labels"`
-		} `json:"Config"`
 		NetworkSettings struct {
 			Networks map[string]struct {
 				Aliases  []string `json:"Aliases"`
@@ -435,7 +431,7 @@ func (d *DockerRuntime) Inspect(ctx context.Context, id string) (ContainerInfo, 
 			DNSNames []string `json:"DNSNames"`
 		}{network: inspected.NetworkSettings.Networks[network]}
 	}
-	return ContainerInfo{ID: gotID, Name: name, Labels: inspected.Config.Labels, Aliases: networkAliases([]string{"/" + name}, aliases), State: state, Running: running}, nil
+	return ContainerInfo{ID: gotID, Name: name, Aliases: networkAliases([]string{"/" + name}, aliases), State: state, Running: running}, nil
 }
 
 func networkAliases(names []string, networks map[string]struct {
@@ -480,9 +476,7 @@ func (d *DockerRuntime) CreateCore(ctx context.Context, image, name string) (Con
 			"togavsu.role":        "core",
 			"togavsu.core.active": "0",
 		},
-		// The new core asks the supervisor whether it is still held, by this name,
-		// until Caddy sends requests to it (UpdateJournal.CandidateHold).
-		"Env": append(slices.Clone(d.coreEnv()), "TOGAVSU_UPDATE_CANDIDATE="+name),
+		"Env": d.coreEnv(),
 		"HostConfig": map[string]any{
 			"NetworkMode": d.Network,
 			"Binds":       d.coreBinds(),
@@ -506,15 +500,7 @@ func (d *DockerRuntime) CreateCore(ctx context.Context, image, name string) (Con
 		}
 		return info, nil
 	}
-	// The labels say whether the image's core honors the update hold. A failed
-	// read leaves them empty, which counts as a core that doesn't.
-	var made struct {
-		Config struct {
-			Labels map[string]string `json:"Labels"`
-		} `json:"Config"`
-	}
-	_ = d.call(ctx, http.MethodGet, dockerAPI+"/containers/"+created.ID+"/json", nil, &made)
-	return ContainerInfo{ID: created.ID, Name: name, Image: image, Labels: made.Config.Labels}, nil
+	return ContainerInfo{ID: created.ID, Name: name, Image: image}, nil
 }
 
 func (d *DockerRuntime) StartCore(ctx context.Context, image, name string) (ContainerInfo, error) {
@@ -810,6 +796,21 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 		StatusCode int `json:"StatusCode"`
 	}
 	if err := m.Docker.call(ctx, http.MethodPost, dockerAPI+"/containers/"+id+"/wait", nil, &waited); err != nil {
+		// Docker's reply was lost. Once the container is stopped its log is final, so
+		// a complete report there still says which migrations committed.
+		stop, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_ = m.Docker.Stop(stop, id)
+		cancel()
+		if logs, lerr := m.logs(context.Background(), id); lerr == nil && strings.Contains(logs, "migrated=") {
+			st := migrationReport(name, id, logs)
+			if rerr := before("migration_reported", st); rerr != nil {
+				// The container keeps the report until the update settles.
+				return st, fmt.Errorf("%w: %v", ErrMigrationNotJournaled, rerr)
+			}
+			pending, cerr := m.finishMigrationContainer(id)
+			st.CleanupPending = pending
+			return st, errors.Join(fmt.Errorf("migrate's exit status was lost: %v", err), cerr)
+		}
 		pending, cerr := m.finishMigrationContainer(id)
 		return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, err), cerr)
 	}
@@ -823,12 +824,16 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 	known := err == nil && (strings.Contains(logs, "migrated=") || waited.StatusCode == 2)
 	var reportErr error
 	if known {
-		st.Known = true
-		st.Ran = strings.Contains(logs, "migrated=true")
-		st.Applied = appliedVersions(logs)
+		st = migrationReport(name, id, logs)
 		// The report goes in the journal before the container that holds it is
 		// removed.
 		reportErr = before("migration_reported", st)
+	}
+	if reportErr != nil {
+		// The container keeps the report until the update settles: the caller undoes
+		// the changes from st, and a supervisor that stops first reads the report
+		// from the log saved when the container is removed.
+		return st, fmt.Errorf("%w: %v", ErrMigrationNotJournaled, reportErr)
 	}
 	pending, cerr := m.finishMigrationContainer(id)
 	st.CleanupPending = pending
@@ -838,9 +843,6 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 	if !known {
 		return st, errors.Join(fmt.Errorf("%w: migrate exited %d without reporting its migrations", ErrMigrationUnknown, waited.StatusCode), cerr)
 	}
-	if reportErr != nil {
-		return st, errors.Join(fmt.Errorf("%w: %v", ErrMigrationNotJournaled, reportErr), cerr)
-	}
 	if cerr != nil {
 		return st, cerr
 	}
@@ -848,6 +850,12 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 		return st, fmt.Errorf("migrate exited %d", waited.StatusCode)
 	}
 	return st, nil
+}
+
+// migrationReport reads what core migrate printed once its database work was
+// over.
+func migrationReport(name, id, logs string) migrationStatus {
+	return migrationStatus{Name: name, ID: id, Known: true, Ran: strings.Contains(logs, "migrated=true"), Applied: appliedVersions(logs)}
 }
 
 // appliedVersions reads the applied=<v1,v2,...> line core migrate prints when its

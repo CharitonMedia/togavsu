@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -118,6 +119,11 @@ type Updater struct {
 	HealthTimeout time.Duration
 	Journal       *UpdateJournal
 	UpstreamFile  string
+
+	// startedMu guards startedOp, the update whose new core this supervisor asked
+	// Docker to start, for an Updater with no journal.
+	startedMu sync.Mutex
+	startedOp string
 }
 
 type migrationStatus struct {
@@ -261,7 +267,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		} else if !st.Known {
 			// The outcome is unknown, so the changes may have gone in. Togavsu can't
 			// tell which ones to undo; going back is the admin's call.
-			body += " Some of the update's database changes may have gone in, and Togavsu can't tell which, so it leaves the database as it is."
+			body += " Some of the update's database changes may have gone in. When that container is gone, Togavsu reads the report it saved from it. If the report lists changes that went in, Togavsu undoes them and emails you what it did. If not, Togavsu can't tell which went in, so it leaves the database as it is."
 			if backupID != "" {
 				body += " If staff see errors, restore backup " + backupID + ", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them."
 			}
@@ -360,10 +366,6 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		return UpdateResult{Status: "refused", Reason: "proxy", From: current.Image, To: release.Image, BackupID: backupID}, err
 	}
 	switchErr := u.Proxy.Switch(ctx, upstream)
-	if mayHaveServed(switchErr) {
-		// Caddy may send requests to the new core now, so it opens.
-		u.releaseCandidate(opID)
-	}
 	if errors.Is(switchErr, ErrProxyUnreconciled) {
 		_ = u.note(opID, func(rec *updateIntent) {
 			rec.Status = "running"
@@ -382,7 +384,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			subject = "Update needs attention: web server settings unreadable"
 			body = "Togavsu couldn't read the settings of Caddy, its web server, so it never switched requests to the new version. The new core was left running until Togavsu confirms where Caddy sends requests. It checks again the next time the supervisor starts and before the next update."
 			if ran {
-				body += " Once it confirms the current version is serving, Togavsu undoes the new version's database changes and emails you the result."
+				body += " The new version started, so it may have saved data in the update's database changes, and Togavsu leaves them in place. Once it confirms the current version is serving, Togavsu emails you which backup to restore, and going back is your call."
 			}
 		case ran:
 			body += " Staff may have saved work through the new version, so Togavsu won't undo its database changes on its own. If the current version turns out to be the one serving, Togavsu emails you which backup to restore, and going back is your call."
@@ -396,29 +398,25 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		served := mayHaveServed(switchErr)
 		if routed == "previous_serving" && ran {
 			// Caddy still sends requests to the previous core and the new one is gone.
-			// When Caddy never took the new core, nobody could have saved work through
-			// it, so its database changes are undone like any other stop. Otherwise
-			// they stay and the admin decides.
-			if served || u.candidateUnheld(opID) {
-				rolled := u.leaveForAdmin(ctx, backupID, release.Image)
-				u.dropHold(opID)
-				u.record("update", map[string]string{
-					"status":   "refused",
-					"reason":   "proxy",
-					"image":    release.Image,
-					"backup":   backupID,
-					"restored": "false",
-					"rollback": rolled.Mode,
-				})
-				return mergeRollback(result, rolled, routeErr)
-			}
-			rolled := u.abort(ctx, opID, backupID, ran, applied, nil, "proxy", release.Image)
+			// The new core started and passed its health check, so it may have changed
+			// data, and Caddy may have sent it requests. Its database changes stay and
+			// the admin decides.
+			rolled := u.leaveForAdmin(ctx, backupID, release.Image)
+			u.dropHold(opID)
+			u.record("update", map[string]string{
+				"status":   "refused",
+				"reason":   "proxy",
+				"image":    release.Image,
+				"backup":   backupID,
+				"restored": "false",
+				"rollback": rolled.Mode,
+			})
 			return mergeRollback(result, rolled, routeErr)
 		}
 		// Where requests go, or whether the new core is gone, isn't settled yet.
-		// Recover settles it: if the previous core turns out to be serving, it undoes
-		// the database changes then, unless the new core may have served; if the new
-		// one is serving, they stay.
+		// Recover settles it. The new core started, so the database changes stay
+		// either way; if the previous core turns out to be serving, the admin is
+		// emailed which backup to restore.
 		u.holdRollback(opID, backupID, ran, applied, release.Image, served)
 		return result, routeErr
 	}
@@ -471,15 +469,15 @@ func (u *Updater) abort(ctx context.Context, opID, backupID string, migrated boo
 				rec.RollbackApplied = append([]int(nil), applied...)
 				rec.RollbackReason = reason
 				rec.RollbackImage = image
-				rec.RollbackMayHaveServed = rec.RollbackMayHaveServed || rec.CandidateUnheld
 				rec.BackupID = backupID
 			})
 			body += " The update's database changes are still in place. Togavsu undoes them once that container is gone, and emails you what it did."
 		}
 		u.notify(cleanCtx, "Update needs attention: stopped core container not removed", body)
-	} else if migrated && u.candidateUnheld(opID) {
-		// The new core could have written before it stopped (startCandidate), so
-		// undoing its database changes could delete work. The admin decides.
+	} else if migrated && u.candidateStarted(opID) {
+		// The new core started, so it may have changed data before it stopped
+		// (startCandidate), and undoing its database changes could delete that. The
+		// admin decides.
 		out = u.leaveForAdmin(ctx, backupID, image)
 		u.dropHold(opID)
 	} else if migrated {
@@ -514,25 +512,36 @@ func (u *Updater) holdRollbackFor(opID, backupID string, migrated bool, applied 
 		rec.RollbackApplied = append([]int(nil), applied...)
 		rec.RollbackReason = reason
 		rec.RollbackImage = image
-		rec.RollbackMayHaveServed = served || rec.CandidateUnheld
+		rec.RollbackMayHaveServed = served
 		rec.BackupID = backupID
 	})
 }
 
-// updateHoldLabel marks a core image whose core stays held, writing nothing,
-// until the supervisor switches requests to it (UpdateJournal.CandidateHold).
-const updateHoldLabel = "togavsu.update-hold"
-
-// releaseCandidate lets the update's new core open: Caddy may send requests to it.
-func (u *Updater) releaseCandidate(opID string) {
-	_ = u.note(opID, func(rec *updateIntent) { rec.CandidateReleased = true })
+// candidateStarted reports whether the update's new core may have started, and
+// so may have changed data in its startup work or background workers. A journal
+// that can't be read counts as started, so the changes stay.
+func (u *Updater) candidateStarted(opID string) bool {
+	u.startedMu.Lock()
+	here := opID != "" && u.startedOp == opID
+	u.startedMu.Unlock()
+	if u.Journal == nil {
+		return here
+	}
+	rec, ok, err := u.Journal.Latest(opID)
+	return err != nil || (ok && rec.CandidateStarted)
 }
 
-// candidateUnheld reports whether the update's new core could have written
-// before any switch, because its image predates the update hold.
-func (u *Updater) candidateUnheld(opID string) bool {
-	rec, ok, err := u.Journal.Latest(opID)
-	return err == nil && ok && rec.CandidateUnheld
+// setStarted records in memory whether this supervisor asked Docker to start the
+// update's new core; the journal records it for a supervisor that restarts.
+func (u *Updater) setStarted(opID string, started bool) {
+	u.startedMu.Lock()
+	defer u.startedMu.Unlock()
+	switch {
+	case started:
+		u.startedOp = opID
+	case u.startedOp == opID:
+		u.startedOp = ""
+	}
 }
 
 // dropHold clears the journaled rollback once it ran here, so Recover doesn't
@@ -560,7 +569,7 @@ func mayHaveServed(switchErr error) bool {
 func (u *Updater) leaveForAdmin(ctx context.Context, backupID, image string) rollbackOutcome {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateCleanupTimeout)
 	defer cancel()
-	body := "Togavsu stopped the update to " + image + ", and the current version is running again. The new version may have taken requests before it stopped, so staff may have saved work in the update's database changes. Togavsu left those changes in place rather than delete that work. Going back is your call."
+	body := "Togavsu stopped the update to " + image + ", and the current version is running again. The new version started before it stopped, so it may have saved data, from its startup work, background jobs or staff requests, in the update's database changes. Togavsu left those changes in place rather than delete that work. Going back is your call."
 	if backupID != "" {
 		body += " To go back, restore backup " + backupID + ", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them."
 	} else {
@@ -897,6 +906,13 @@ func (u *Updater) runMigration(ctx context.Context, opID, backupID, image string
 	return migrationStatus{Known: true, Ran: ran, Name: name}, err
 }
 
+// markStarting journals that the new core is about to start. From here it may
+// change data, so a stop leaves the update's database changes for the admin.
+func markStarting(rec *updateIntent) {
+	rec.Phase = "candidate_starting"
+	rec.CandidateStarted = true
+}
+
 func (u *Updater) startCandidate(ctx context.Context, opID, image, name string, current ContainerInfo, backupID string) (ContainerInfo, error) {
 	if err := u.note(opID, func(rec *updateIntent) {
 		rec.Status = "running"
@@ -928,6 +944,10 @@ func (u *Updater) startCandidate(ctx context.Context, opID, image, name string, 
 			}
 		}
 	} else {
+		if err := u.note(opID, markStarting); err != nil {
+			return ContainerInfo{}, err
+		}
+		u.setStarted(opID, true)
 		info, err = u.Runtime.StartCore(ctx, image, name)
 		if err != nil {
 			if info.Name == "" {
@@ -939,29 +959,26 @@ func (u *Updater) startCandidate(ctx context.Context, opID, image, name string, 
 	if info.Name == "" {
 		info.Name = name
 	}
-	unheld := info.Labels[updateHoldLabel] != "1"
 	if err := u.note(opID, func(rec *updateIntent) {
 		rec.Phase = "candidate_created"
 		rec.NextID = info.ID
 		rec.NextName = info.Name
-		if unheld {
-			// This core's image predates the update hold, so it can write through
-			// module requests and background workers before any switch. Its
-			// database changes are then treated like ones that served.
-			rec.CandidateUnheld = true
-			if rec.RollbackPending {
-				rec.RollbackMayHaveServed = true
-			}
-		}
 	}); err != nil {
 		return info, err
 	}
 	if ok {
-		if err := u.note(opID, func(rec *updateIntent) { rec.Phase = "candidate_starting" }); err != nil {
+		if err := u.note(opID, markStarting); err != nil {
 			return info, err
 		}
+		u.setStarted(opID, true)
 		if serr := u.Runtime.Start(ctx, info.ID); serr != nil {
 			found, ferr := u.Runtime.Inspect(ctx, info.ID)
+			if ferr == nil && found.State == "created" {
+				// Docker shows the container never ran, so it changed nothing.
+				if u.note(opID, func(rec *updateIntent) { rec.CandidateStarted = false }) == nil {
+					u.setStarted(opID, false)
+				}
+			}
 			if ferr != nil || !found.Running {
 				if cerr := confirmAbsent(info.ID, logLabelCore, u.Runtime); cerr != nil {
 					_ = u.note(opID, func(rec *updateIntent) {
@@ -1034,7 +1051,6 @@ func (u *Updater) route(ctx context.Context, opID string, current, next Containe
 	hit := hits[0]
 	switch {
 	case sameCore(hit, next):
-		u.releaseCandidate(opID)
 		if err := u.persistObservedRoute(live); err != nil {
 			_ = u.keepPending(opID, "route_file", "route_unpersisted")
 			return "route_unpersisted", err
@@ -1268,7 +1284,7 @@ func (u *Updater) finishPendingRollback(ctx context.Context, opID string, told b
 			"restored": "false",
 			"rollback": "interrupted",
 		})
-	case rec.Status == "failed" && rec.RollbackMayHaveServed:
+	case rec.Status == "failed" && (rec.RollbackMayHaveServed || rec.CandidateStarted):
 		out = u.leaveForAdmin(ctx, rec.BackupID, rec.RollbackImage)
 		u.record("update", map[string]string{
 			"status":   "rolled_back",
@@ -1308,8 +1324,9 @@ type savedLogReader interface {
 // recoverMigrationReport reads what core migrate reported from its saved log, for an
 // update whose supervisor stopped before journaling that report. Committed
 // migrations are held for Recover to undo; an unknown outcome is emailed to the admin
-// with the backup to restore. A run that changed nothing needs neither.
-func (u *Updater) recoverMigrationReport(ctx context.Context, item *updateIntent, id string) {
+// with the backup to restore, unless told says the admin already has that email. A
+// run that changed nothing needs neither.
+func (u *Updater) recoverMigrationReport(ctx context.Context, item *updateIntent, id string, told bool) {
 	logs := ""
 	if r, ok := u.Runtime.(savedLogReader); ok {
 		logs, _ = r.SavedLog(id, logLabelMigrate)
@@ -1325,6 +1342,9 @@ func (u *Updater) recoverMigrationReport(ctx context.Context, item *updateIntent
 		item.RollbackReason = "interrupted"
 		item.RollbackImage = item.MigrationImage
 		item.RollbackMayHaveServed = false
+		return
+	}
+	if told {
 		return
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateCleanupTimeout)
@@ -1378,15 +1398,19 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 		}
 		item.Cleanup = ""
 		if item.NextID == "" && item.NextName == "" {
-			started := item.Phase == "migration_starting"
+			// migration_unknown means Docker's reply was lost while core migrate ran;
+			// its saved log may still hold the report.
+			started := item.Phase == "migration_starting" || item.Phase == "migration_unknown"
+			told := item.Phase == "migration_unknown"
 			item.Status = "failed"
 			item.Phase = "failed"
 			item.MigrationRan = "unknown"
 			item.Finished = u.now().UTC()
 			if started && !item.RollbackPending {
-				// The supervisor stopped after core migrate started and before its
-				// report went in the journal. The saved migrate log still has it.
-				u.recoverMigrationReport(ctx, &item, id)
+				// The supervisor stopped, or lost Docker's reply, after core migrate
+				// started and before its report went in the journal. The saved migrate
+				// log still has it.
+				u.recoverMigrationReport(ctx, &item, id, told)
 			}
 			return u.Journal.Put(item)
 		}
@@ -1407,8 +1431,6 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 		hit := hits[0]
 		switch {
 		case hit.ID == item.NextID || (item.NextName != "" && hit.Name == item.NextName):
-			// Caddy sends requests to the new core, so it opens.
-			item.CandidateReleased = true
 			if err := u.persistObservedRoute(live); err != nil {
 				item.Status = "running"
 				item.Cleanup = "route_file"

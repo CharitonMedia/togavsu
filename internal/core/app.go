@@ -87,11 +87,6 @@ type Config struct {
 	// SupervisorURL (the Compose service).
 	SupervisorURL    string
 	SupervisorSecret string
-	// UpdateCandidate is this core's container name when the supervisor started it
-	// as an update's new core (TOGAVSU_UPDATE_CANDIDATE). Such a core stays held,
-	// writing nothing, until the supervisor has switched requests to it, so an undo
-	// of the update's database changes before then can't remove anyone's work.
-	UpdateCandidate string
 	// RequireSealed makes Open refuse a database whose append-only tables are not sealed
 	// to db.LedgerOwner (db.VerifySealed), before it migrates or serves anything. The
 	// serving core (cmd/core) sets it; only core migrate, as the superuser, can seal.
@@ -627,9 +622,8 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// Background work writes to the database, so it starts only once no restore
 	// hold keeps users out (restorehold.go): a write made before the restore's
 	// file bytes are back would be lost if those bytes then failed and the
-	// database were rolled back. An update's new core is held the same way until
-	// requests are switched to it.
-	app.hold = newRestoreHold(app.backups, cfg.UpdateCandidate)
+	// database were rolled back.
+	app.hold = newRestoreHold(app.backups)
 	app.hold.watch(time.Second, func() {
 		app.startBackground(func() {
 			// Module events are pumped and their webhooks sent every five seconds.

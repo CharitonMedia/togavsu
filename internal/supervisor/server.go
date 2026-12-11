@@ -359,21 +359,10 @@ func (h *handlers) listDestinationBackups(w http.ResponseWriter, r *http.Request
 // restoreHold tells the core whether to keep users out while a restore's file
 // bytes are written back (Operations.FileHold). An unreadable journal answers
 // hold: true with the error logged, so the core stays closed.
-//
-// An update's new core asks with its container name (candidate=). It is also held
-// until Caddy may send requests to it (Operations.CandidateHold), so it writes
-// nothing an undo of the update's database changes would remove.
-func (h *handlers) restoreHold(w http.ResponseWriter, r *http.Request) {
+func (h *handlers) restoreHold(w http.ResponseWriter, _ *http.Request) {
 	hold, err := h.ops.FileHold()
 	if err != nil {
 		h.log.Warn("restore hold: journal unreadable", "error", Scrub(err.Error()))
-	}
-	if name := r.URL.Query().Get("candidate"); name != "" && !hold {
-		held, cerr := h.ops.CandidateHold(r.Context(), name)
-		if cerr != nil {
-			h.log.Warn("update hold: journal unreadable", "error", Scrub(cerr.Error()))
-		}
-		hold = held
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"hold": hold})
 }
