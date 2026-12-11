@@ -292,7 +292,7 @@ func (s *Service) chargeAttention(ctx context.Context, c AutopayCharge) string {
 		return "The payment module reported this charge paid or failed, but Togavsu doesn't hold it as scheduled for this autopay. Togavsu recorded any money it charged as a trust deposit on the matter, once, and didn't apply it to the invoice. Check it with the payment module, then mark it as checked."
 	}
 	if c.AttentionCode == attentionMismatch {
-		return "The payment module reported this charge with an amount or date that doesn't match the schedule Togavsu holds, so Togavsu didn't count it as the scheduled payment. Togavsu recorded any money it charged as a trust deposit on the matter, once, and didn't apply it to the invoice. The invoice gets no new autopay charge until this is checked. Check it with the payment module and apply the deposit to the invoice if it belongs there, then mark it as checked."
+		return "The payment module reported this charge with an amount or date that doesn't match the schedule Togavsu holds, so Togavsu didn't count it as the scheduled payment. Togavsu recorded any money it charged as a trust deposit on the matter, once, and didn't apply it to the invoice. The invoice gets no new autopay charge until this is checked. Check it with the payment module and apply the deposit to the invoice if it belongs there, then mark it as checked. Togavsu then asks the payment module to cancel the old schedule and finishes the check only once the module confirms it won't run. If the module reported money for this charge, autopay never charges this invoice again; apply the deposit by hand."
 	}
 	if c.AttentionCode == attentionConflict {
 		return "The payment module reported this charge paid with a transaction that Togavsu already recorded, as a trust deposit on another matter or for another autopay charge, so Togavsu recorded nothing more for it here. The invoice gets no new autopay charge until this is checked. Check the transaction with the payment module, then mark it as checked."
@@ -1180,7 +1180,10 @@ func (s *Service) setAsideCharge(ctx context.Context, module, event, eventID str
 		} else {
 			text += "Nothing was charged and nothing changed. "
 		}
-		text += "The invoice gets no new autopay charge until this is checked. Check the charge with the payment module and apply the deposit to the invoice if it belongs there, then mark it as checked on the autopay page."
+		text += "The invoice gets no new autopay charge until this is checked. Check the charge with the payment module and apply the deposit to the invoice if it belongs there, then mark it as checked on the autopay page. Togavsu then asks the payment module to cancel the old schedule and finishes the check only once the module confirms it won't run."
+		if paid {
+			text += " Since the module reported money for this charge, autopay won't charge this invoice again after the check; apply the deposit by hand."
+		}
 	case attentionConflict:
 		if !why.charge.IsZero() {
 			held := "another autopay charge on this matter"
@@ -1408,6 +1411,12 @@ func errCheckedOutcome() error {
 // fate the module couldn't tell goes back to scheduled, and the invoice is compared with
 // it again. The module's occurrence event, when one comes, is still recorded. A charge set
 // aside keeps its status and its money stays where it was recorded; only the flag goes.
+// A scheduled occurrence_mismatch charge is finished only once its module confirms that
+// the old schedule won't run (cancelCheckedSchedule); until then the check is refused and
+// the flag stays. It is then marked paid when the module reported money for it that was
+// set aside as a trust deposit (paidAside), so autopay never schedules that invoice
+// again and staff apply the deposit by hand, and cancelled otherwise, so the invoice may
+// be scheduled anew.
 // A schedule_unknown hold needs outcome, what the processor did: CheckedCollected marks
 // the hold paid, so autopay never schedules that invoice again and a payment staff
 // recorded by hand can't be charged a second time; CheckedNotCharged lets the invoice be
@@ -1445,6 +1454,17 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	s.autopayMu.Lock()
 	defer s.autopayMu.Unlock()
+	// settled is the module's answer to the check's cancel of a scheduled occurrence_mismatch
+	// charge: cancelled, not_found or already_charged, each saying the old schedule won't
+	// run. It is sent before the check's transaction, read again under the lock.
+	settled := ""
+	if live, err := s.chargeRow(ctx, charge, false); err != nil {
+		return InvoiceAutopay{}, err
+	} else if live != nil && mismatchLive(*live) {
+		if settled, err = s.cancelCheckedSchedule(ctx, *live); err != nil {
+			return InvoiceAutopay{}, err
+		}
+	}
 	err = s.write(ctx, p, func(t *txn) error {
 		row, err := s.chargeRow(t.ctx, charge, true)
 		if err != nil || row == nil || row.AttentionCode == "" {
@@ -1452,6 +1472,36 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 		}
 		before := *row
 		why := "Staff checked the charge with the payment module"
+		if mismatchLive(*row) {
+			if settled == "" {
+				// The charge became a live mismatch after it was read; no cancel was sent.
+				return domain.Conflict("This autopay charge changed while it was being checked. Try again.")
+			}
+			aside, err := s.paidAside(t.ctx, row.ID)
+			if err != nil {
+				return err
+			}
+			name := s.autopayProcessorName(t.ctx, row.Processor)
+			switch {
+			case aside:
+				// The module reported money for this charge, recorded as a set-aside trust
+				// deposit. Marked paid, the charge keeps autopay from ever scheduling the
+				// invoice again (syncInvoice), so that money is never charged a second time;
+				// staff apply the deposit to the invoice by hand.
+				row.Status = AutopayChargePaid
+				why = "Staff checked a charge whose reported amount or date didn't match its schedule. " + name + " confirmed the old schedule won't run (" + settled +
+					"), and the money it reported stays set aside as a trust deposit on the matter, so the charge is marked paid and autopay schedules nothing more for the invoice"
+			case settled == "already_charged":
+				// The module says the schedule ran, but the only report Togavsu holds is a
+				// failure, so its money isn't recorded yet. The flag stays until it is.
+				return &PaymentError{Message: name + " says this charge already ran, but Togavsu holds no payment for it yet, so the charge stays flagged and autopay schedules nothing new for this invoice. Togavsu records the payment when " +
+					name + " reports it. Check the charge with " + name + ", then mark it as checked again.", Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
+			default:
+				row.Status = AutopayChargeCancelled
+				why = "Staff checked a charge whose reported amount or date didn't match its schedule. " + name + " confirmed the old schedule won't run (" + settled +
+					") and reported no money for it, so the charge is marked cancelled and the invoice may be scheduled again"
+			}
+		}
 		if row.AttentionCode == attentionCancelNotFound && row.Status == AutopayChargeScheduled {
 			row.Status = AutopayChargeCancelled
 			why += "; the module doesn't hold it, so it is marked cancelled"
@@ -1459,7 +1509,7 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 		if row.AttentionCode == attentionSetAside {
 			why += "; the charge it reported stays set aside"
 		}
-		if (row.AttentionCode == attentionMismatch || row.AttentionCode == attentionConflict) && row.Status == AutopayChargeScheduled {
+		if row.AttentionCode == attentionConflict && row.Status == AutopayChargeScheduled {
 			// The module reported this schedule ran, so the core no longer holds it as live
 			// and the invoice may be scheduled again.
 			row.Status = AutopayChargeCancelled
@@ -1501,4 +1551,81 @@ func (s *Service) MarkAutopayChargeChecked(ctx context.Context, p domain.Princip
 		logPlan("autopay %s: invoice %s: %v", a.ID, c.InvoiceID, err)
 	}
 	return s.GetAutopay(ctx, p, autopay)
+}
+
+// mismatchLive reports whether c is a module charge still held as scheduled that is
+// flagged occurrence_mismatch: the module reported an occurrence for it that didn't match
+// the stored schedule, so its schedule may still run on the stored date.
+func mismatchLive(c AutopayCharge) bool {
+	return c.AttentionCode == attentionMismatch && c.Status == AutopayChargeScheduled && processorOf(c.Processor) != BuiltinLawPay
+}
+
+// paidAside reports whether the module reported the charge paid in an event that was set
+// aside: the money it reported is recorded once as a trust deposit on the matter
+// (setAsideCharge) and not applied to the invoice.
+func (s *Service) paidAside(ctx context.Context, charge domain.ID) (bool, error) {
+	var aside bool
+	err := s.apConn(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM invoice_autopay_module_events WHERE charge_id = $1 AND set_aside AND event = $2)`,
+		string(charge), EventModulePlanPaid).Scan(&aside)
+	return aside, err
+}
+
+// checkedCancelState is the call_state of the cancel_scheduled a staff check sends. It
+// never equals a charge's cancelCallState, so a sync abandons the call instead of sending
+// it again through cancelCharge, which would mark the charge cancelled with no flag and let
+// the invoice be scheduled again before the check decides what the charge is.
+func checkedCancelState(c AutopayCharge) string { return "checked:" + cancelCallState(c) }
+
+// cancelCheckedSchedule asks a scheduled occurrence_mismatch charge's module to cancel its
+// schedule (cancel_scheduled) when staff mark the charge checked, since the reported
+// occurrence wasn't that schedule's payment and the schedule may still run on its stored
+// date. The call is stored before it is sent and answered whatever comes back, so nothing
+// sends it again on its own; the next check sends a new one. It returns the module's
+// answer when that answer says the old schedule won't run: cancelled, not_found (the
+// module holds no such schedule) or already_charged (it ran, and its occurrence event
+// records the money). Any other answer, or none, or a module that can't be reached,
+// confirms nothing: PAY-AUTOPAY-CANCEL is logged, the check is refused with 409
+// autopay_cancel_failed, and the charge keeps its flag. The charge itself is left as it
+// is here; the check's transaction marks it. Callers hold autopayMu.
+func (s *Service) cancelCheckedSchedule(ctx context.Context, c AutopayCharge) (string, error) {
+	ctx = audit.Detach(ctx)
+	if _, err := s.retireAutopayCalls(ctx, c.InvoiceID); err != nil {
+		return "", err
+	}
+	call, err := s.waitingCall(ctx, `operation = 'cancel_scheduled' AND charge_id = $1`, c.ID)
+	if err != nil {
+		return "", err
+	}
+	if call == nil {
+		call = &autopayCall{Module: c.Processor, Operation: opCancelScheduled, AutopayID: c.AutopayID, InvoiceID: c.InvoiceID, ChargeID: c.ID, State: checkedCancelState(c)}
+		if err := s.insertCall(ctx, call); err != nil {
+			return "", err
+		}
+	}
+	var result struct {
+		ScheduledID string `json:"scheduled_id"`
+		Status      string `json:"status"`
+	}
+	raw, code, message, err := s.sendAutopayCall(ctx, *call, map[string]any{"scheduled_id": c.ScheduledID}, func(raw json.RawMessage) bool {
+		return json.Unmarshal(raw, &result) == nil && result.Status == AutopayChargeCancelled && result.ScheduledID == c.ScheduledID
+	})
+	outcome, said := code, code+": "+message
+	switch {
+	case err != nil:
+		outcome, said = outcomeUnknown, err.Error()
+	case raw != nil:
+		outcome = AutopayChargeCancelled
+	}
+	if aerr := s.answerCall(ctx, call.RequestID, outcome); aerr != nil {
+		return "", aerr
+	}
+	switch outcome {
+	case AutopayChargeCancelled, "not_found", "already_charged":
+		return outcome, nil
+	}
+	name := s.autopayProcessorName(ctx, c.Processor)
+	s.logPaymentError(ctx, c.MatterID, "PAY-AUTOPAY-CANCEL", "Autopay charge "+string(c.ID)+": staff marked it checked, but "+name+
+		" didn't confirm that its old schedule won't run, so it stays flagged: "+said, "", "")
+	return "", &PaymentError{Message: name + " didn't confirm that the old schedule of this autopay charge won't run, so the charge stays flagged and autopay schedules nothing new for this invoice. Try again in a few minutes. If this keeps happening, check the charge with " +
+		name + ".", Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
 }
