@@ -319,7 +319,9 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	}
 	if res.AutopayID, err = s.turnOnAutopay(context.WithoutCancel(ctx), p.UserID, in.autopayAsk(), v.ContactID, v.MatterID,
 		autopaySource{Processor: BuiltinLawPay, ChargeID: res.TransactionID, PaymentID: res.PaymentID}); err != nil {
-		s.logPaymentError(ctx, v.MatterID, "PAY-AUTOPAY-SAVE", "Autopay could not be saved after LawPay charge "+tx.ID+": "+err.Error(), userAgent, "")
+		// The diagnostic keeps no browser-supplied header: a user agent is the browser's
+		// text and could carry anything it typed (PLN-13).
+		s.logPaymentError(ctx, v.MatterID, "PAY-AUTOPAY-SAVE", "Autopay could not be saved after LawPay charge "+tx.ID+": "+err.Error(), "", "")
 		res.AutopayNote = "Your payment went through, but autopay couldn't be turned on. Pay again with the box ticked, or contact the firm."
 	}
 	return res, nil
