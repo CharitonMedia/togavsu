@@ -1168,6 +1168,11 @@ func TestRevertOutcomeComesFromItsReport(t *testing.T) {
 		{"exit 0 with no report", 0, "", ErrMigrationUnknown},
 		{"undo rolled back", 1, "reverted=none\n", ErrRevertFailed},
 		{"refused to start", 2, "core entrypoint: migrate-down needs the admin url\n", ErrRevertFailed},
+		// Docker loses its reply to the wait (code -1): the report in the stopped
+		// container decides.
+		{"exit status lost after the commit", -1, "reverted=3000,3001\n", nil},
+		{"exit status lost, nothing changed", -1, "reverted=none\n", ErrRevertFailed},
+		{"exit status lost, no report", -1, "", ErrMigrationUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var labels map[string]string

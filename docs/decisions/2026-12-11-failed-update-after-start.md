@@ -8,7 +8,7 @@ When an update's migrations committed and the new core never started, the superv
 
 Once the new core has started, it may have saved data on the new schema through its startup work, background jobs or staff requests, and undoing the migrations or restoring the backup could delete that data. So any later failure, a failed health check included, leaves the database changes in place. The old core keeps running, and the admin gets an email naming the backup taken just before the update. Restoring it is the admin's call. This replaces the core PRD's earlier line that a failed health check restores the backup when a migration ran.
 
-A fault writing the update journal before the new core starts gets the same rollback as any other failure there. The supervisor takes a backup before every update starts. It undoes the committed migrations in place, or restores that backup when it can't, then stops the update and emails the admin what failed. No failure before the new core starts leaves the changes in place.
+A fault writing the update journal before the new core starts gets the same rollback as any other failure there. The supervisor takes a backup before every update starts. It undoes the committed migrations in place, or restores that backup when it can't, then stops the update and emails the admin what failed. A journal fault never leaves the changes in place.
 
 When Docker's reply is lost while core migrate runs, the supervisor still reads core migrate's saved report. It keeps the one-shot container until the report is in the journal or saved to the log folder. A report counts only when it is complete; one cut off partway is an unknown outcome, and the database is left as it is.
 

@@ -940,10 +940,31 @@ func (m DockerMigrator) Revert(ctx context.Context, image, name string, versions
 		return errors.Join(fmt.Errorf("%w: %v", ErrRevertFailed, err), left(cerr))
 	}
 	code, werr := m.Docker.waitExit(ctx, id)
-	var logs string
-	if werr == nil {
-		logs, werr = m.logs(ctx, id)
+	if werr != nil && !errors.Is(werr, ErrNotFound) && ctx.Err() == nil {
+		// Docker may have lost only its reply while the undo runs on, so ask again.
+		code, werr = m.Docker.waitExit(ctx, id)
 	}
+	if werr != nil {
+		// The exit status is lost. Once the container is stopped its log is final, and
+		// the report in it still says whether the undo committed.
+		stop, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_ = m.Docker.Stop(stop, id)
+		cancel()
+		logs, lerr := m.logs(context.WithoutCancel(ctx), id)
+		_, cerr := m.finishMigrationContainer(id)
+		if lerr != nil {
+			return errors.Join(fmt.Errorf("%w: migrate-down's exit status was lost (%v) and reading its log failed: %v", ErrMigrationUnknown, werr, lerr), left(cerr))
+		}
+		switch reverted := revertedValue(logs); {
+		case reverted != "" && reverted != "none":
+			return left(cerr)
+		case reverted == "none":
+			return errors.Join(fmt.Errorf("%w: migrate-down's exit status was lost (%v), and its report says it changed nothing", ErrRevertFailed, werr), left(cerr))
+		default:
+			return errors.Join(fmt.Errorf("%w: migrate-down's exit status was lost (%v), and it didn't report whether its undo committed", ErrMigrationUnknown, werr), left(cerr))
+		}
+	}
+	logs, werr := m.logs(ctx, id)
 	_, cerr := m.finishMigrationContainer(id)
 	if werr != nil {
 		return errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, werr), left(cerr))
