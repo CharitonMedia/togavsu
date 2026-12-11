@@ -1079,12 +1079,36 @@ var carryLinks = map[string][][2]string{
 	"invoice_lines": {{"time_entry_id", "time_entries"}, {"expense_id", "expenses"}},
 }
 
+// carryKindLinks are the core's links with no foreign key whose parent table depends on
+// another column of the row, by core table name without its schema: column, the column
+// that names the parent's kind, that kind, and the parent table, also in core. A storage
+// location or a storage move item names a file version or a rendition by object_id and
+// says which in object_kind (0600_files_store), so it belongs to that object's file and
+// matter.
+var carryKindLinks = map[string][][4]string{
+	"file_object_locations": {
+		{"object_id", "object_kind", "version", "file_versions"},
+		{"object_id", "object_kind", "rendition", "file_renditions"},
+	},
+	"storage_move_items": {
+		{"object_id", "object_kind", "version", "file_versions"},
+		{"object_id", "object_kind", "rendition", "file_renditions"},
+	},
+}
+
 // carryGraphDepth caps how many parents carryMatterGraph follows from one row.
 const carryGraphDepth = 6
 
 // carryLink is one single-column link from a child column to a parent table's column.
+// A link with whenCol set holds only for a row whose whenCol reads when.
 type carryLink struct {
 	col, parent, parentCol string
+	whenCol, when          string
+}
+
+// holds reports whether the link applies to the row val reads.
+func (l carryLink) holds(val func(string) string) bool {
+	return l.whenCol == "" || val(l.whenCol) == l.when
 }
 
 // carryMatterGraph finds the matter a row belongs to through its parents: foreign keys the dump
@@ -1180,7 +1204,7 @@ func (r *carryMatterGraph) matters(side int, table string, cols, row []string) [
 		idx := carryIndex(cols)
 		for _, l := range r.linksOf(table) {
 			i, ok := idx[l.col]
-			if !ok || row[i] == CarryNull || row[i] == "" {
+			if !ok || row[i] == CarryNull || row[i] == "" || !l.holds(val) {
 				continue
 			}
 			if strings.HasSuffix(l.parent, ".matters") && l.parentCol == "id" {

@@ -41,6 +41,8 @@ type CarryStore struct {
 	// are sealed with, in memory only.
 	rot   sync.RWMutex
 	known string
+	// failFinish, set only by tests, makes FinishJob fail before it writes.
+	failFinish func() error
 }
 
 // CarryDir is the carry-over directory under a backup directory.
@@ -321,6 +323,36 @@ func (s *CarryStore) PutJob(id string, job CarryJob) error {
 		return fmt.Errorf("job id %q: %w", job.ID, ErrBadRequest)
 	}
 	return s.updateState(id, func(st *CarryState) error {
+		for i := range st.Jobs {
+			if st.Jobs[i].ID == job.ID {
+				st.Jobs[i] = job
+				return nil
+			}
+		}
+		st.Jobs = append(st.Jobs, job)
+		return nil
+	})
+}
+
+// FinishJob saves a job and, when it wrote its items, their applied marks in one write of
+// the state file, so a list never shows a job completed while its items still read as
+// waiting to come back.
+func (s *CarryStore) FinishJob(id string, job CarryJob, applied bool) error {
+	if !ValidCarryJobID(job.ID) {
+		return fmt.Errorf("job id %q: %w", job.ID, ErrBadRequest)
+	}
+	if s.failFinish != nil {
+		if err := s.failFinish(); err != nil {
+			return err
+		}
+	}
+	return s.updateState(id, func(st *CarryState) error {
+		if applied {
+			mark := CarryMark{State: CarryApplied, At: job.Finished, By: job.By, Job: job.ID}
+			for _, k := range job.Items {
+				st.Marks[k] = mark
+			}
+		}
 		for i := range st.Jobs {
 			if st.Jobs[i].ID == job.ID {
 				st.Jobs[i] = job

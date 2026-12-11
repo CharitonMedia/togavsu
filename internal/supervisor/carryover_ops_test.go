@@ -907,3 +907,62 @@ func TestCarryRecoverSettlesUnconfirmed(t *testing.T) {
 	}
 	_ = db
 }
+
+func TestCarryMarksNotSavedSettleFromCommitRecord(t *testing.T) {
+	c, _, _, _ := testCarryover(t)
+	fail := errors.New("disk full")
+	c.Store.failFinish = func() error { return fail }
+	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "running" || !got.Unconfirmed {
+		t.Fatalf("a write whose marks weren't saved reads as finished: %+v", got)
+	}
+	// The items can't be offered for a second write while the marks are missing.
+	if _, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1"); !errors.Is(err, fail) {
+		t.Fatalf("second bring-back went ahead: %v", err)
+	}
+	c.Store.failFinish = nil
+	if _, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1"); err == nil {
+		t.Fatal("the written item was offered again")
+	}
+	got, _ = c.Job(carryTestSet, job.ID)
+	if got.Status != "completed" || got.Unconfirmed {
+		t.Fatalf("%+v", got)
+	}
+	st, _ := c.Store.State(carryTestSet)
+	if st.Marks["pending"].State != CarryApplied || st.Marks["pending"].Job != job.ID {
+		t.Fatalf("%+v", st.Marks["pending"])
+	}
+}
+
+func TestCarryRecoverMarksCommittedRunningJob(t *testing.T) {
+	c, db, _, _ := testCarryover(t)
+	id := "job-20261211T020000Z-0000000000000002"
+	db.mu.Lock()
+	if db.commits == nil {
+		db.commits = map[string]bool{}
+	}
+	db.commits[id] = true
+	db.mu.Unlock()
+	job := CarryJob{ID: id, SetID: carryTestSet, Status: "running", Items: []string{"pending"}, By: "u1", Stopped: []string{"core-1"}}
+	if err := c.Store.PutJob(carryTestSet, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := c.Store.State(carryTestSet)
+	if st.Marks["pending"].State != CarryApplied {
+		t.Fatalf("%+v", st.Marks["pending"])
+	}
+	got, _ := c.Job(carryTestSet, id)
+	if got.Status != "completed" {
+		t.Fatalf("%+v", got)
+	}
+}

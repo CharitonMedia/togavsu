@@ -168,6 +168,23 @@ type supCarryDetail struct {
 	// a list saved before the supervisor kept them. carryWalled reads it; shownCarry
 	// clears it, so it never leaves the core.
 	SavedWalls map[string]supSavedWall `json:"saved_walls,omitempty"`
+	// HistoryRows comes from the supervisor: the history and mirror rows the list leaves
+	// out, with the matters each is on. A bring-back can write one whose record isn't
+	// listed, so carryWalled checks their walls too; shownCarry clears it, so it never
+	// leaves the core.
+	HistoryRows []supCarryHistory `json:"history_rows,omitempty"`
+}
+
+// supCarryHistory is the supervisor's CarryHistoryView: a history or mirror row, the
+// matters it is on (those it names and those of the record it goes with), its status
+// and its mark.
+type supCarryHistory struct {
+	Key     string        `json:"key"`
+	Table   string        `json:"table"`
+	Mirror  bool          `json:"mirror,omitempty"`
+	Matters []string      `json:"matters,omitempty"`
+	Status  string        `json:"status"`
+	Mark    *supCarryMark `json:"mark,omitempty"`
 }
 
 // supSavedWall is the supervisor's CarrySavedWall: the users a saved wall lets in.
@@ -448,7 +465,8 @@ func (b *backups) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 
 // shownCarry is the list as p may see it. Items on matters walled from p (by the wall
 // now or by the wall the saved work had, see carryWalled) are left out, with the counts,
-// the history count and the latest job worked out without them. Each item left gets the
+// the history count and the latest job worked out without them and without the walled
+// history and mirror rows. Each item left gets the
 // plain label for its kind of record and the name of its matter when p can see that
 // matter now; a matter added after the backup gets no name.
 func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarryDetail) supCarryDetail {
@@ -458,10 +476,24 @@ func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarry
 		d.Job = &j
 	}
 	d.Counts = supCarryCounts{}
+	// The history count leaves out the history rows walled from p: by history_rows when
+	// the supervisor sends them (a row is walled with its record, and by any matter it
+	// names), else by the history_count of each walled item. Mirror rows aren't counted.
+	byRows := len(d.HistoryRows) > 0
+	for _, h := range d.HistoryRows {
+		if walled[h.Key] {
+			d.WalledWork = true
+			if !h.Mirror {
+				d.History--
+			}
+		}
+	}
 	kept := make([]supCarryItem, 0, len(d.Items))
 	for _, it := range d.Items {
 		if walled[it.Key] {
-			d.History -= it.HistoryCount
+			if !byRows {
+				d.History -= it.HistoryCount
+			}
 			d.WalledWork = true
 			continue
 		}
@@ -487,6 +519,7 @@ func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarry
 	d.Items = kept
 	d.WallVersions = nil
 	d.SavedWalls = nil
+	d.HistoryRows = nil
 	names := b.matterNames(ctx, p, d.Items)
 	for i := range d.Items {
 		it := &d.Items[i]
@@ -542,28 +575,41 @@ func (b *backups) carryAllowed(w http.ResponseWriter, r *http.Request, p domain.
 			carryWalledProblem(w, "Some of these items are on matters walled from you. Only an admin on those walls can "+what+" that work.", refused)
 			return nil, nil, carryExpect{}, false
 		}
-		return nil, shown, expect, true
 	}
+	// skip names every walled item and history or mirror row, for all and for named
+	// items alike: the history and mirror rows that come with a named record are
+	// checked by the matters they are on, and none on a skipped item's record comes.
 	skip := make([]string, 0, len(walled))
 	for _, it := range d.Items {
 		if walled[it.Key] {
 			skip = append(skip, it.Key)
 		}
 	}
+	for _, h := range d.HistoryRows {
+		if walled[h.Key] {
+			skip = append(skip, h.Key)
+		}
+	}
 	return skip, shown, expect, true
 }
 
-// carryJobShown is a job as p may see it: the keys of items walled from p are left out,
-// and so are they from the count of records written. The keys of history rows, which the
-// list doesn't show, stay; they name no matter.
+// carryJobShown is a job as p may see it: the keys of items and history or mirror rows
+// walled from p are left out, and so are they from the count of records written.
 func carryJobShown(j supCarryJob, d supCarryDetail, walled map[string]bool) supCarryJob {
 	j.clean()
 	if len(walled) == 0 {
 		return j
 	}
-	status := map[string]supCarryItem{}
+	type state struct {
+		status string
+		mark   *supCarryMark
+	}
+	status := map[string]state{}
 	for _, it := range d.Items {
-		status[it.Key] = it
+		status[it.Key] = state{it.Status, it.Mark}
+	}
+	for _, h := range d.HistoryRows {
+		status[h.Key] = state{h.Status, h.Mark}
 	}
 	keep := make([]string, 0, len(j.Items))
 	for _, k := range j.Items {
@@ -571,7 +617,7 @@ func carryJobShown(j supCarryJob, d supCarryDetail, walled map[string]bool) supC
 			keep = append(keep, k)
 			continue
 		}
-		if it := status[k]; it.Status == "applied" && it.Mark != nil && it.Mark.Job == j.ID && j.Applied > 0 {
+		if it := status[k]; it.status == "applied" && it.mark != nil && it.mark.Job == j.ID && j.Applied > 0 {
 			j.Applied--
 		}
 	}
@@ -595,7 +641,9 @@ func carryWalledProblem(w http.ResponseWriter, msg string, items []string) {
 // plus those it added. The wall rows of a matter are on that matter, so only someone
 // both walls let in can bring a wall row back. An item that also names a second matter
 // (matter_from: the matter before a move, or the other side of a link) or a matter the
-// live record names now (matter_now) is walled when any of them is. Items with no matter
+// live record names now (matter_now) is walled when any of them is. A history or mirror
+// row (history_rows) is walled when any matter it is on is, the matters of its record
+// included, so a row whose record isn't listed is checked too. Items with no matter
 // are never walled. Work on a walled matter that no admin is on waits in the list;
 // nothing here removes it.
 func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarryDetail) map[string]bool {
@@ -630,6 +678,13 @@ func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarr
 		wl.walled = true
 		wl.in = wl.in || mine
 	}
+	for _, h := range d.HistoryRows {
+		for _, m := range h.Matters {
+			if m != "" {
+				at(m)
+			}
+		}
+	}
 	out := map[string]bool{}
 	hidden := map[string]bool{}
 	for m, wl := range walls {
@@ -658,6 +713,11 @@ func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarr
 	for _, it := range d.Items {
 		if hidden[it.MatterID] || hidden[it.MatterFrom] || hidden[it.MatterNow] {
 			out[it.Key] = true
+		}
+	}
+	for _, h := range d.HistoryRows {
+		if slices.ContainsFunc(h.Matters, func(m string) bool { return hidden[m] }) {
+			out[h.Key] = true
 		}
 	}
 	return out

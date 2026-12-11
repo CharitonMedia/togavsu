@@ -114,6 +114,25 @@ type CarryDetail struct {
 	// before the walls were kept. The core checks them beside the wall now and doesn't
 	// pass them on.
 	SavedWalls map[string]CarrySavedWall `json:"saved_walls"`
+	// HistoryRows are the set's history and mirror rows, which Items leaves out, each
+	// with the matters it is on (carryHistoryMatters). A bring-back can write one whose
+	// record isn't listed at all (an event about a file that didn't change), so the core
+	// checks its walls as it does an item's: it names the walled ones in skip, and leaves
+	// their keys out of the jobs it shows. The core doesn't pass them on.
+	HistoryRows []CarryHistoryView `json:"history_rows,omitempty"`
+}
+
+// CarryHistoryView is one history or mirror row as the detail shows it to the core. It
+// carries no row values.
+type CarryHistoryView struct {
+	Key    string `json:"key"`
+	Table  string `json:"table"`
+	Mirror bool   `json:"mirror,omitempty"`
+	// Matters are every matter the row is on: those it names, and those of the record
+	// it goes with. Empty when none is known.
+	Matters []string   `json:"matters,omitempty"`
+	Status  string     `json:"status"`
+	Mark    *CarryMark `json:"mark,omitempty"`
 }
 
 // CarryRefusal is a request for items that can't be brought back or left out as asked.
@@ -338,6 +357,74 @@ func carryHistoryOf(it CarryItem) string {
 	return ""
 }
 
+// carryHistoryEntity is the kind of record an audit log row describes (its entity, such
+// as "matter"), read from core.audit_log's entity column or the practice store's copy of
+// the entry. "" for any other row.
+func carryHistoryEntity(it CarryItem) string {
+	cols, row := it.SavedColumns, it.Saved
+	if row == nil {
+		cols, row = it.RestoredColumns, it.Restored
+	}
+	val := carryRowVal(cols, row)
+	switch {
+	case it.Table == "core.audit_log":
+		return val("entity")
+	case it.Table == "core.practice_records" && it.Kind == "audit":
+		return carryBodyPath(val, "Entry", "Entity")
+	}
+	return ""
+}
+
+// carryHistoryMatters returns, by key, the matters each history and mirror row is on:
+// the matters the row names itself (carryItemMatters), and those of the record it goes
+// with, read from that record's listed items and its other history and mirror rows. A
+// row that names no matter (an audit log row) belongs to the matters its record does,
+// and an audit log row about a matter is on that matter. The core checks the walls of
+// all of them, so a row whose record isn't listed (an event about a file that didn't
+// change) is never written by an admin its matter's wall keeps out. A row whose record
+// shows no matter anywhere in the set is on none.
+func carryHistoryMatters(evals []carryEval) map[string][]string {
+	of := make([]string, len(evals))
+	byRecord := map[string][]string{}
+	for i := range evals {
+		e := &evals[i]
+		id := e.item.RecordID
+		if e.item.History {
+			id = carryHistoryOf(e.item)
+		}
+		of[i] = id
+		if id == "" {
+			continue
+		}
+		byRecord[id] = append(byRecord[id], carryItemMatters(e.item, e.matterNow)...)
+		if e.item.History && carryHistoryEntity(e.item) == "matter" {
+			byRecord[id] = append(byRecord[id], id)
+		}
+	}
+	out := map[string][]string{}
+	for i := range evals {
+		e := &evals[i]
+		if !e.item.History {
+			continue
+		}
+		ms := carryItemMatters(e.item, e.matterNow)
+		if of[i] != "" {
+			ms = append(ms, byRecord[of[i]]...)
+		}
+		out[e.item.Key] = carryUniq(ms)
+	}
+	return out
+}
+
+// carryEvalMatters is every matter an item is on: for a history or mirror row the
+// matters carryHistoryMatters found (hm), for a listed item carryItemMatters.
+func carryEvalMatters(e *carryEval, hm map[string][]string) []string {
+	if e.item.History {
+		return hm[e.item.Key]
+	}
+	return carryItemMatters(e.item, e.matterNow)
+}
+
 // carryMissing lists the saved columns that hold a value and that the live table lacks,
 // and for a deleted item the key columns it lacks.
 func carryMissing(it CarryItem, live CarryLiveTable) []string {
@@ -475,6 +562,11 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 				e.status = CarryLeftOut
 			}
 		}
+	}
+	// A file version or rendition comes back only with the rows that say where its bytes
+	// are and whether a scanner quarantined it (carryover_companions.go).
+	if err := c.carryCompanionsCheck(ctx, schema, evals); err != nil {
+		return nil, err
 	}
 	return evals, nil
 }
@@ -618,9 +710,10 @@ func (c *Carryover) Detail(ctx context.Context, id string) (CarryDetail, error) 
 		return CarryDetail{}, err
 	}
 	d := carryDetailOf(set, st, evals)
+	hm := carryHistoryMatters(evals)
 	var matters []string
-	for _, e := range evals {
-		matters = append(matters, carryItemMatters(e.item, e.matterNow)...)
+	for i := range evals {
+		matters = append(matters, carryEvalMatters(&evals[i], hm)...)
 	}
 	if matters = carryUniq(matters); len(matters) > 0 {
 		if d.WallVersions, err = c.DB.WallVersions(ctx, matters); err != nil {
@@ -641,9 +734,12 @@ func carryDetailOf(set CarrySet, st CarryState, evals []carryEval) CarryDetail {
 		}
 	}
 	need := carryNeeds(evals)
+	hm := carryHistoryMatters(evals)
 	for i := range evals {
 		e := &evals[i]
 		if e.item.History {
+			d.HistoryRows = append(d.HistoryRows, CarryHistoryView{Key: e.item.Key, Table: e.item.Table, Mirror: e.item.Mirror,
+				Matters: hm[e.item.Key], Status: e.status, Mark: e.mark})
 			continue
 		}
 		it := e.item
@@ -660,8 +756,8 @@ func carryDetailOf(set CarrySet, st CarryState, evals []carryEval) CarryDetail {
 	d.Job = carryLatestJob(st)
 	if set.SavedWalls != nil {
 		d.SavedWalls = map[string]CarrySavedWall{}
-		for _, e := range evals {
-			for _, m := range carryItemMatters(e.item, e.matterNow) {
+		for i := range evals {
+			for _, m := range carryEvalMatters(&evals[i], hm) {
 				if w, ok := set.SavedWalls[m]; ok {
 					d.SavedWalls[m] = w
 				}
@@ -695,9 +791,10 @@ func carryRunning(st CarryState, keys map[string]bool) bool {
 // was not left out. Waiting, refused and applied items are refused when named and
 // skipped by all; a conflict needs force. History rows of the chosen records come with
 // them (all: every history row still to write), and so do the mirror rows of those
-// records. skip names items all leaves alone (the core passes the items on matters
-// walled from the admin); their history and mirror rows stay too. The job runs on
-// after this returns.
+// records. skip names items all leaves alone, and history and mirror rows no
+// bring-back takes (the core passes the items and rows on matters walled from the
+// admin, by the detail's history_rows for the rows); a skipped item's history and
+// mirror rows stay too, named or all. The job runs on after this returns.
 func (c *Carryover) BringBack(ctx context.Context, id string, keys, skip []string, all, force bool, by string) (CarryJob, error) {
 	return c.BringBackChecked(ctx, id, keys, skip, all, force, by, nil)
 }
@@ -756,10 +853,16 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	ready := func(e *carryEval) bool {
 		return e.status != CarryApplied && (e.base == CarryPending || (force && e.base == CarryConflict))
 	}
+	// skip names items and history or mirror rows. A skipped item's record keeps its
+	// history and mirror rows out of the job too, named or all.
 	skipped := map[string]bool{}
+	skippedRecords := map[string]bool{}
 	for _, k := range skip {
-		if e, ok := byKey[k]; ok && !e.item.History {
+		if e, ok := byKey[k]; ok {
 			skipped[k] = true
+			if !e.item.History {
+				skippedRecords[e.item.RecordID] = true
+			}
 		}
 	}
 	var chosen []*carryEval
@@ -793,11 +896,16 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 			return CarryJob{}, &CarryRefusal{Message: "Some of these items can't be brought back now: they were brought back already, they wait for an update, their table only takes new rows, or someone changed them after the restore (bring those back with force).", Items: refused}
 		}
 	}
+	if !all {
+		// A named version or rendition brings the rows that point back to it, such as
+		// where its bytes are stored, in the same job (carryover_companions.go).
+		chosen = carryWithCompanions(chosen, evals, seen, skipped, ready)
+	}
 	need := carryNeeds(evals)
 	if all {
 		chosen = carryWithNeeds(chosen, need, seen)
 	} else if missing := carryNeedsMissing(chosen, need, seen); len(missing) > 0 {
-		return CarryJob{}, &CarryRefusal{Message: "These items need other saved work brought back with them, such as a file's new version. Choose the items listed here too.", Items: missing}
+		return CarryJob{}, &CarryRefusal{Message: "These items need other saved work brought back with them, such as a file's new version or the record of where a version's contents are stored. Choose the items listed here too; one changed after the restore needs force, and one left out has to be taken back into the list first.", Items: missing}
 	}
 	if len(chosen) == 0 {
 		return CarryJob{}, &CarryRefusal{Message: "Nothing in this carry-over is ready to bring back."}
@@ -843,7 +951,12 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 		if e.status != CarryPending && !(e.item.Mirror && force && e.status == CarryConflict) {
 			continue
 		}
+		// The core skips a row on a matter walled from the admin, and every row of a
+		// skipped item's record, whether that record is listed or not.
 		of := carryHistoryOf(e.item)
+		if skipped[e.item.Key] || skippedRecords[of] {
+			continue
+		}
 		if records[of] || (all && !held[of]) {
 			chosen = append(chosen, e)
 			seen[e.item.Key] = true
@@ -852,7 +965,7 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	if carryRunning(st, seen) {
 		return CarryJob{}, ErrBusy
 	}
-	guard, err := c.guardOf(ctx, chosen, expectWalls)
+	guard, err := c.guardOf(ctx, chosen, carryHistoryMatters(evals), expectWalls)
 	if err != nil {
 		return CarryJob{}, err
 	}
@@ -884,7 +997,9 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 // an added item is such a pointer (a file's current_version_id and its new version, a
 // time entry's MatterID and its new matter). A foreign key would refuse the write;
 // current_version_id has none, so without this a file could come back pointing at a
-// version that isn't there.
+// version that isn't there. A file version or rendition also needs the added or changed
+// rows that point back to it, where its bytes are stored and its quarantine marks
+// (carryCompanions), so it never comes back without them.
 func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 	added := map[string][]*carryEval{}
 	for i := range evals {
@@ -893,7 +1008,7 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 			added[e.item.RecordID] = append(added[e.item.RecordID], e)
 		}
 	}
-	out := map[*carryEval][]*carryEval{}
+	out := carryCompanions(evals)
 	if len(added) == 0 {
 		return out
 	}
@@ -1014,15 +1129,15 @@ type carryGuard struct {
 	walls map[string]string
 }
 
-// guardOf reads the wall versions of every matter the chosen items name, history and
-// mirror rows included, and refuses the items on a matter whose version differs from
-// expectWalls (nil checks nothing).
-func (c *Carryover) guardOf(ctx context.Context, chosen []*carryEval, expectWalls map[string]string) (carryGuard, error) {
+// guardOf reads the wall versions of every matter the chosen items are on, history and
+// mirror rows included (hm, from carryHistoryMatters), and refuses the items on a matter
+// whose version differs from expectWalls (nil checks nothing).
+func (c *Carryover) guardOf(ctx context.Context, chosen []*carryEval, hm map[string][]string, expectWalls map[string]string) (carryGuard, error) {
 	g := carryGuard{nows: make(map[string]string, len(chosen)), walls: map[string]string{}}
 	var matters []string
 	for _, e := range chosen {
 		g.nows[e.item.Key] = e.matterNow
-		matters = append(matters, carryItemMatters(e.item, e.matterNow)...)
+		matters = append(matters, carryEvalMatters(e, hm)...)
 	}
 	if matters = carryUniq(matters); len(matters) > 0 {
 		walls, err := c.DB.WallVersions(ctx, matters)
@@ -1036,7 +1151,7 @@ func (c *Carryover) guardOf(ctx context.Context, chosen []*carryEval, expectWall
 	}
 	var changed []string
 	for _, e := range chosen {
-		for _, m := range carryItemMatters(e.item, e.matterNow) {
+		for _, m := range carryEvalMatters(e, hm) {
 			if want, ok := expectWalls[m]; !ok || want != g.walls[m] {
 				changed = append(changed, e.item.Key)
 				break
@@ -1068,7 +1183,7 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		return err
 	}
 	var stopErr, checkErr, applyErr, markErr error
-	unconfirmed := false
+	unconfirmed, wrote := false, false
 	var cores []ContainerInfo
 	if c.Runtime != nil {
 		list, err := c.Runtime.ListAllCores(ctx)
@@ -1130,7 +1245,7 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		}
 		if applyErr == nil {
 			job.Applied = len(items)
-			markErr = c.Store.Mark(job.SetID, job.Items, CarryMark{State: CarryApplied, At: c.now().UTC(), By: job.By, Job: job.ID})
+			wrote = true
 		}
 	}
 	startErr := c.startCores(ctx, job.Stopped)
@@ -1151,9 +1266,6 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		job.Error = "Nothing was written. Cause: " + Scrub(applyErr.Error())
 	default:
 		job.Status = "completed"
-		if markErr != nil {
-			job.Error = "The records were written, but Togavsu couldn't record that on the Backups tab. Cause: " + Scrub(markErr.Error())
-		}
 	}
 	if startErr != nil {
 		if job.Error != "" {
@@ -1163,7 +1275,20 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		job.Restart = true
 		c.restarts.Store(true)
 	}
-	_ = put()
+	if wrote {
+		// The job and its marks go in one write. When that fails, the job is kept
+		// unconfirmed so the commit record settles it before the list changes again;
+		// if even that can't be saved, the job still reads as running and the next
+		// supervisor start settles it from the same record.
+		if markErr = c.Store.FinishJob(job.SetID, job, true); markErr != nil {
+			c.log().Warn("carry-over: job state not saved", "carryover", job.SetID, "job", job.ID, "error", Scrub(markErr.Error()))
+			job.Status, job.Unconfirmed, job.Applied = "running", true, 0
+			job.Error = strings.TrimSpace("The records were written, but Togavsu couldn't record that on the Backups tab yet. It records it before the next change to this list and when the supervisor starts. Cause: " + Scrub(markErr.Error()) + " " + job.Error)
+			_ = put()
+		}
+	} else {
+		_ = put()
+	}
 	switch {
 	case unconfirmed:
 		c.notify("Bringing back saved work needs a check", "Togavsu wrote "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+" but lost touch with the database before it could confirm the write. "+job.Error)
@@ -1222,18 +1347,14 @@ func (c *Carryover) settleJob(ctx context.Context, job CarryJob) error {
 	if done {
 		job.Status, job.Applied, job.Error = "completed", len(job.Items), ""
 		subject = "Saved work was brought back"
-		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose answer was lost: " + plural(len(job.Items), "record was", "records were") + " written."
-		if err := c.Store.Mark(job.SetID, job.Items, CarryMark{State: CarryApplied, At: c.now().UTC(), By: job.By, Job: job.ID}); err != nil {
-			job.Error = "The records were written, but Togavsu couldn't record that on the Backups tab. Cause: " + Scrub(err.Error())
-			body += " " + job.Error
-		}
+		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose result wasn't recorded: " + plural(len(job.Items), "record was", "records were") + " written."
 	} else {
 		job.Status = "failed"
 		job.Error = "Nothing was written. Togavsu lost touch with the database during the write, and the write didn't finish. Bring the records back again."
 		subject = "Bringing back saved work failed"
-		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose answer was lost. Nothing was written. Open the Backups tab to bring those records back again."
+		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose result wasn't recorded. Nothing was written. Open the Backups tab to bring those records back again."
 	}
-	if err := c.Store.PutJob(job.SetID, job); err != nil {
+	if err := c.Store.FinishJob(job.SetID, job, done); err != nil {
 		return err
 	}
 	c.notify(subject, body)
@@ -1473,9 +1594,6 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 		subject = "Bringing back saved work was interrupted"
 		body = "The supervisor restarted while bringing back work from carry-over " + job.SetID + ". Togavsu couldn't check what was written, so look at that carry-over on the Backups tab. Cause: " + Scrub(err.Error())
 	case written > 0:
-		if merr := c.Store.Mark(job.SetID, job.Items, CarryMark{State: CarryApplied, At: c.now().UTC(), By: job.By, Job: job.ID}); merr != nil {
-			err = merr
-		}
 		job.Status = "completed"
 		job.Applied = written
 		subject = "Saved work was brought back"
@@ -1492,7 +1610,7 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 		job.Restart = true
 		c.restarts.Store(true)
 	}
-	perr := c.Store.PutJob(job.SetID, job)
+	perr := c.Store.FinishJob(job.SetID, job, written > 0)
 	c.notify(subject, body)
 	return errors.Join(startErr, perr)
 }

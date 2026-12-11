@@ -44,7 +44,7 @@ type CarryLookupResult struct {
 }
 
 // carryLinksFor is a table's single-column links: its foreign keys in the order of
-// their first column in cols, then carryLinks.
+// their first column in cols, then carryLinks, then carryKindLinks.
 func carryLinksFor(table string, cols []string, fks []CarryForeignKey) []carryLink {
 	var out []carryLink
 	pos := carryIndex(cols)
@@ -52,12 +52,15 @@ func carryLinksFor(table string, cols []string, fks []CarryForeignKey) []carryLi
 	sort.SliceStable(fks, func(i, j int) bool { return pos[fks[i].Columns[0]] < pos[fks[j].Columns[0]] })
 	for _, fk := range fks {
 		if len(fk.Columns) == 1 && len(fk.RefColumns) == 1 {
-			out = append(out, carryLink{fk.Columns[0], fk.RefTable, fk.RefColumns[0]})
+			out = append(out, carryLink{col: fk.Columns[0], parent: fk.RefTable, parentCol: fk.RefColumns[0]})
 		}
 	}
 	if schema, name, ok := strings.Cut(table, "."); ok && schema == "core" {
 		for _, l := range carryLinks[name] {
-			out = append(out, carryLink{l[0], "core." + l[1], "id"})
+			out = append(out, carryLink{col: l[0], parent: "core." + l[1], parentCol: "id"})
+		}
+		for _, l := range carryKindLinks[name] {
+			out = append(out, carryLink{col: l[0], parent: "core." + l[3], parentCol: "id", whenCol: l[1], when: l[2]})
 		}
 	}
 	return out
@@ -127,7 +130,7 @@ func carryLiveMatters(ctx context.Context, db CarryDB, tables map[string]CarryLi
 			idx := carryIndex(n.cols)
 			for _, l := range linksOf(n.table) {
 				i, ok := idx[l.col]
-				if !ok || i >= len(n.row) || n.row[i] == CarryNull || n.row[i] == "" {
+				if !ok || i >= len(n.row) || n.row[i] == CarryNull || n.row[i] == "" || !l.holds(val) {
 					continue
 				}
 				if strings.HasSuffix(l.parent, ".matters") && l.parentCol == "id" {

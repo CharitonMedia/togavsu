@@ -110,7 +110,8 @@ func TestCarryBringBackRefusesStaleWalls(t *testing.T) {
 	db.walls["m1"] = nil
 	_, err = c.BringBackGuarded(t.Context(), carryTestSet, []string{"pending", "same"}, nil, false, false, "u1", map[string]string{}, d.WallVersions)
 	var refusal *CarryRefusal
-	if got := carryRefused(t, err); strings.Join(got, ",") != "pending,same" {
+	// h1 and h2, the audit rows of pending's record, are on its matter too.
+	if got := carryRefused(t, err); strings.Join(got, ",") != "h1,h2,pending,same" {
 		t.Fatalf("refused %v", got)
 	}
 	if !errors.As(err, &refusal) || refusal.Message != "Someone changed who can see these matters since the list was opened. Open the list again before bringing them back." {
@@ -118,7 +119,7 @@ func TestCarryBringBackRefusesStaleWalls(t *testing.T) {
 	}
 	// A matter the caller has no version for is stale too.
 	_, err = c.BringBackGuarded(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1", map[string]string{}, map[string]string{"m9": "x"})
-	if got := carryRefused(t, err); strings.Join(got, ",") != "pending" {
+	if got := carryRefused(t, err); strings.Join(got, ",") != "h1,h2,pending" {
 		t.Fatalf("refused %v", got)
 	}
 	if st, _ := c.Store.State(carryTestSet); len(st.Jobs) != 0 || len(*order) != 0 || db.applied != nil {
@@ -151,7 +152,7 @@ func TestCarryWallVersionsHTTP(t *testing.T) {
 		t.Fatalf("%d %s %v", res.StatusCode, body, err)
 	}
 	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/bring-back", `{"items":["pending"],"by":"u1","expect":{},"expect_walls":{"m1":"0000000000000000"}}`)
-	if res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"items":["pending"]`) || !strings.Contains(string(body), "who can see") {
+	if res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"items":["h1","h2","pending"]`) || !strings.Contains(string(body), "who can see") {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/bring-back", `{"items":["pending"],"by":"u1","expect":{},"expect_walls":{"m1":"`+d.WallVersions["m1"]+`"}}`)
