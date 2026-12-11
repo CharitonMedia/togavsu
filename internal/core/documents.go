@@ -384,9 +384,10 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 }
 
 // runDocuments is the documents' background work until ctx ends: Doc Tender's worker
-// (each file as it arrives, retries, the nightly sweep and the daily notice), the drop
-// folder scan, resuming storage moves a stopped core left running, and calendar
-// reminders and the daily invoices.due_soon module events.
+// (each file as it arrives, retries, the nightly sweep and the daily notice), the
+// Files search text rebuild once at start, the drop folder scan, resuming storage moves
+// a stopped core left running, and calendar reminders and the daily invoices.due_soon
+// module events.
 // ponytail: ceiling: in-process tickers (drop folder every 10 seconds, reminders every
 // minute) beside Doc Tender's Postgres-leased jobs. Upgrade path: the shared Postgres
 // job queue (PRD 6) runs drop scans, moves and reminders as jobs. Trigger: a second
@@ -399,6 +400,7 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Dura
 			log.Printf("core: doc tender worker: %v", err)
 		}
 	})
+	spawn(&wg, func() { rebuildSearchText(ctx, d.Files.RebuildSearchText, log.Printf) })
 	spawn(&wg, func() {
 		if err := d.Files.ResumeMoves(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("core: storage moves: %v", err)
@@ -447,5 +449,21 @@ func tick(ctx context.Context, every time.Duration, f func()) {
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// rebuildSearchText writes the Files search text that a carry-over left missing or
+// out of date (files.Service.RebuildSearchText) and logs what it changed and any file
+// it could not read. It runs once each time the background work starts: every
+// bring-back stops and starts the cores, and the background work starts only after a
+// restore's file bytes are back, so a Markdown copy brought back is read once it is in
+// storage. A file it could not read is tried again at the next start.
+func rebuildSearchText(ctx context.Context, rebuild func(context.Context) (files.SearchRebuild, error), logf func(string, ...any)) {
+	n, err := rebuild(ctx)
+	if n != (files.SearchRebuild{}) {
+		logf("core: files search text: wrote %d, removed %d", n.Written, n.Removed)
+	}
+	if err != nil && ctx.Err() == nil {
+		logf("core: files search text: %v", err)
 	}
 }

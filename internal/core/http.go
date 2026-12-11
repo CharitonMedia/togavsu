@@ -77,6 +77,7 @@ func (a *App) routes() {
 	m.HandleFunc("POST /mcp", a.mcp)
 	a.backups.mount(m)
 	a.backups.mountUpdates(m)
+	a.backups.mountCarryovers(m)
 
 	m.HandleFunc("GET /{$}", a.home)
 	m.HandleFunc("GET /setup", a.setupPage)

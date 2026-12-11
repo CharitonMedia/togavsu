@@ -207,7 +207,170 @@ func (a *backupsAdmin) Backups(r *http.Request, p domain.Principal) (*dashboard.
 		}
 		v.Restores = append(v.Restores, row)
 	}
+	if v.Carryovers, v.CarryError, err = a.carryovers(r); err != nil {
+		return nil, err
+	}
 	return v, nil
+}
+
+// carryovers reads the work saved after each restore (GET /api/v1/carryovers, then
+// each list's items) for the Work saved after a restore panel. A failure other than a
+// refusal comes back as the line the panel shows. A list that can't be opened doesn't
+// keep the others off the panel: the line says how many couldn't be opened, and why.
+func (a *backupsAdmin) carryovers(r *http.Request) ([]dashboard.CarryoverSet, string, error) {
+	var list apiList[struct {
+		ID         string `json:"id"`
+		Unreadable bool   `json:"unreadable"`
+		Problem    string `json:"problem"`
+	}]
+	if msg, err := shown(a.call(r, http.MethodGet, "/api/v1/carryovers", "", nil, &list)); err != nil || msg != "" {
+		return nil, msg, err
+	}
+	var out []dashboard.CarryoverSet
+	var locked, failed int
+	for _, c := range list.Data {
+		if c.Unreadable {
+			if c.Problem == carryUnreadableMsg {
+				locked++
+			} else {
+				failed++
+			}
+			continue
+		}
+		var d struct {
+			ID        string    `json:"id"`
+			BackupID  string    `json:"backup_id"`
+			SafetyID  string    `json:"safety_backup_id"`
+			CreatedAt time.Time `json:"created_at"`
+			// HistoryReady counts the history rows Bring back all writes now.
+			HistoryReady int `json:"history_ready"`
+			Job          *struct {
+				ID       string    `json:"id"`
+				Status   string    `json:"status"`
+				Applied  int       `json:"applied"`
+				Error    string    `json:"error"`
+				Started  time.Time `json:"started"`
+				Finished time.Time `json:"finished"`
+				Restart  bool      `json:"restart"`
+			} `json:"job"`
+			Items []struct {
+				Key          string   `json:"key"`
+				Label        string   `json:"label"`
+				MatterID     string   `json:"matter_id"`
+				MatterName   string   `json:"matter_name"`
+				MatterNumber string   `json:"matter_number"`
+				Op           string   `json:"op"`
+				Status       string   `json:"status"`
+				Reason       string   `json:"reason"`
+				HistoryCount int      `json:"history_count"`
+				Needs        []string `json:"needs"`
+			} `json:"items"`
+		}
+		callErr := a.call(r, http.MethodGet, "/api/v1/carryovers/"+url.PathEscape(c.ID), "", nil, &d)
+		if msg, err := shown(callErr); err != nil {
+			return nil, "", err
+		} else if msg != "" {
+			var api *domain.APIError
+			errors.As(callErr, &api)
+			switch api.Code {
+			case domain.CodeNotFound: // deleted since the list was read
+			case "carryover_unreadable":
+				locked++
+			default:
+				failed++
+			}
+			continue
+		}
+		set := dashboard.CarryoverSet{ID: d.ID, RestoredAt: d.CreatedAt, BackupID: d.BackupID, SafetyID: d.SafetyID,
+			HistoryReady: d.HistoryReady}
+		// A backup id starts with the time it was taken, in this layout.
+		const stamp = "20060102T150405Z"
+		if len(d.BackupID) >= len(stamp) {
+			set.BackupAt, _ = time.Parse(stamp, d.BackupID[:len(stamp)])
+		}
+		if d.Job != nil {
+			set.Job = &dashboard.CarryJobRow{ID: d.Job.ID, Status: d.Job.Status, Applied: d.Job.Applied, Error: d.Job.Error,
+				Started: d.Job.Started, Finished: d.Job.Finished, Restart: d.Job.Restart}
+		}
+		items := make([]dashboard.CarryItemRow, 0, len(d.Items))
+		for _, it := range d.Items {
+			name := it.MatterName
+			if name != "" && it.MatterNumber != "" {
+				name = it.MatterNumber + " · " + name
+			}
+			items = append(items, dashboard.CarryItemRow{Key: it.Key, Label: it.Label, MatterID: it.MatterID, MatterName: name,
+				Op: it.Op, Status: it.Status, Reason: it.Reason, History: it.HistoryCount, Needs: it.Needs})
+		}
+		out = append(out, dashboard.NewCarryoverSet(set, items))
+	}
+	return out, carryUnopenedLine(locked, failed), nil
+}
+
+// carryUnopenedLine is the panel's line for the lists it couldn't open: locked under
+// another backup passphrase, or failed another way. None is "".
+func carryUnopenedLine(locked, failed int) string {
+	lists := func(n int) string {
+		if n == 1 {
+			return "1 list"
+		}
+		return strconv.Itoa(n) + " lists"
+	}
+	var parts []string
+	if locked == 1 {
+		parts = append(parts, "Togavsu can't open 1 list of work saved after a restore with the current Backup passphrase setting; it opens again if that setting goes back to the passphrase in use when the list was saved.")
+	} else if locked > 1 {
+		parts = append(parts, "Togavsu can't open "+lists(locked)+" of work saved after a restore with the current Backup passphrase setting; they open again if that setting goes back to the passphrase in use when they were saved.")
+	}
+	if failed > 0 {
+		parts = append(parts, "Togavsu couldn't open "+lists(failed)+" of work saved after a restore just now; try again in a moment, and if it keeps failing check the supervisor's log on the server.")
+	}
+	return strings.Join(parts, " ")
+}
+
+// carryAct runs one form on the Work saved after a restore panel: carry-bring-back,
+// carry-leave-out or carry-delete, through the carry-over API.
+func (a *backupsAdmin) carryAct(r *http.Request, action string) (string, error) {
+	id := r.FormValue("carryover_id")
+	if !carryID.MatchString(id) {
+		return "", domain.Invalid("carryover_id", "Pick a list of saved work.")
+	}
+	base := "/api/v1/carryovers/" + id
+	items := r.Form["item"]
+	all := r.FormValue("all") == "yes"
+	switch action {
+	case "carry-bring-back":
+		if all && r.FormValue("confirm") != "yes" {
+			return "", domain.Invalid("confirm", "Tick the box to confirm Togavsu restarts for a moment while the records go back in.")
+		}
+		body, _ := json.Marshal(map[string]any{"items": items, "all": all, "force": r.FormValue("force") == "yes"})
+		if err := a.call(r, http.MethodPost, base+"/bring-back", "application/json", bytes.NewReader(body), nil); err != nil {
+			return "", err
+		}
+		what := "every record that's ready"
+		if !all {
+			what = dashboard.CarryCount(len(items), "record")
+		}
+		return "Bringing back " + what + ". Togavsu stops for a moment while they go in and then starts again. Reload this page in a minute to see the result.", nil
+	case "carry-leave-out":
+		undo := r.FormValue("undo") == "yes"
+		body, _ := json.Marshal(map[string]any{"items": items, "all": all, "undo": undo})
+		if err := a.call(r, http.MethodPost, base+"/leave-out", "application/json", bytes.NewReader(body), nil); err != nil {
+			return "", err
+		}
+		if undo {
+			return "The record is back on the list to bring back.", nil
+		}
+		return "Left out. Nothing was deleted; you can still bring it back from this list.", nil
+	case "carry-delete":
+		if r.FormValue("confirm") != "yes" {
+			return "", domain.Invalid("confirm", "Tick the box to confirm you want to delete this list.")
+		}
+		if err := a.call(r, http.MethodDelete, base, "", nil, nil); err != nil {
+			return "", err
+		}
+		return "List deleted. The safety backup from before the restore still holds that work until it gets old enough to be removed.", nil
+	}
+	return "", domain.NotFound("action")
 }
 
 // Updates is the Updates tab: the update history, newest first.
@@ -286,6 +449,8 @@ func (a *backupsAdmin) Act(r *http.Request, p domain.Principal, action string) (
 		return got.Name + " passed the test. Togavsu wrote a test file there, read it back and deleted it.", nil
 	case "backups/restore":
 		return a.restore(r)
+	case "backups/carry-bring-back", "backups/carry-leave-out", "backups/carry-delete":
+		return a.carryAct(r, strings.TrimPrefix(action, "backups/"))
 	case "updates/update-now":
 		if err := a.call(r, http.MethodPost, "/api/v1/updates", "application/json", strings.NewReader("{}"), nil); err != nil {
 			return "", err

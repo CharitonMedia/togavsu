@@ -58,6 +58,9 @@ func serve() error {
 	if err := ops.Recover(context.Background()); err != nil {
 		return err
 	}
+	if err := ops.Carryover.Recover(context.Background()); err != nil {
+		log.Warn("carry-over recovery", "error", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	errc := make(chan error, 1)
@@ -214,6 +217,42 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 		},
 		Measure: supervisor.MeasureCommand("psql", cfg.AdminDatabaseURL),
 	}
+	// A restore rolls back the transactions Togavsu prepared for two-phase commit in the
+	// core database before its safety backup. It needs the admin role on that database.
+	if cfg.AdminDatabaseURL != "" {
+		ops.ClearPrepared = supervisor.ClearPreparedCommand("psql", cfg.AdminDatabaseURL, cfg.DatabaseURL)
+	}
+	// Carry-over needs the admin role on the core database. Without it a restore still
+	// runs; the work saved after the backup stays in the safety backup.
+	carryURL, err := supervisor.CarryDatabaseURL(cfg.AdminDatabaseURL, cfg.DatabaseURL)
+	var carryApp, carryAppURL string
+	if err == nil {
+		// Carry-over writes a sealed ledger table as the core's role, as the core does.
+		carryApp, err = supervisor.CarryAppRole(cfg.AdminDatabaseURL, cfg.DatabaseURL)
+	}
+	if err == nil {
+		// The write and the reads that can run a module's code log in as the core's role,
+		// never as the admin ("" when the core logs in as the admin).
+		carryAppURL, err = supervisor.CarryAppURL(cfg.AdminDatabaseURL, cfg.DatabaseURL)
+	}
+	if err != nil {
+		slog.Warn("carry-over is off: work saved after a restored backup won't be listed", "error", err)
+	} else {
+		ops.Carryover = &supervisor.Carryover{
+			Store: &supervisor.CarryStore{Dir: supervisor.CarryDir(cfg.BackupDir), Passphrase: cfg.ReloadPassphrase,
+				Key: cfg.FieldKey, Outbox: outbox},
+			Backups: store,
+			DB: supervisor.PsqlCarry{Bin: "psql", URL: carryURL, App: carryApp, AppURL: carryAppURL,
+				FieldKey: supervisor.DatabaseFieldKey("psql", carryURL, cfg.FieldKey)},
+			FieldKey: supervisor.DatabaseFieldKey("psql", carryURL, cfg.FieldKey),
+			Objects:  coreFiles,
+			Runtime:  docker,
+			Outbox:   outbox,
+			Gate:     ops.Gate,
+		}
+		// A bring-back waits for a restore or an update its journal still holds open.
+		ops.Carryover.Unresolved = ops.Unresolved
+	}
 	return ops, live, nil
 }
 
@@ -235,6 +274,9 @@ func schedule(ctx context.Context, cfg supervisor.Config, ops *supervisor.Operat
 			cur := runner.Current()
 			_, _ = supervisor.PruneLogFiles(cfg.LogDir, now, cur.LogRetention)
 			_ = ops.Prune(ctx, cur.LocalRetention)
+			if err := ops.Carryover.RetryRestarts(ctx); err != nil {
+				slog.Warn("carry-over: a core that stopped for a bring-back is still not healthy", "error", supervisor.Scrub(err.Error()))
+			}
 		}
 	}
 }

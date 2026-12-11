@@ -48,6 +48,9 @@ PROBLEM_CODES = [
     "matter_mismatch",
     "duplicate_email",
     "password_change_required",
+    "carryover_not_ready",
+    "operation_in_progress",
+    "recovery_required",
 ]
 
 
@@ -240,6 +243,9 @@ def _arr(items: dict, description: str = "") -> dict:
 
 # Backup ids are the supervisor's archive names (docs/platform/backup-format.md), not UUIDs.
 _BACKUP_ID = {"type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Backup id: UTC time and 16 hex characters."}
+_CARRY_ID = {"type": "string", "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Carry-over list id: carry- and the restore id's time and hex."}
+_CARRY_JOB_ID = {"type": "string", "pattern": "^job-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Bring-back job id."}
+_CARRY_KEY = {"type": "string", "pattern": "^[0-9a-f]{32}$", "description": "Item key, stable within its list."}
 
 
 def _meta(extra: dict, required: list[str], description: str = "", mutable: bool = True) -> dict:
@@ -676,7 +682,11 @@ SCHEMAS = _register(
             {
                 "survivor_id": _uuid(),
                 "archived_id": _uuid(),
-                "modules_relinked": _arr(_obj({"module_id": {"type": "string"}, "rows": {"type": "integer", "minimum": 0}}, ["module_id", "rows"])),
+                "modules_relinked": _arr(_obj({
+                    "module_id": {"type": "string"},
+                    "rows": {"type": "integer", "minimum": 0},
+                    "finishing": {"type": "boolean", "description": "Present and true when the merge is done but this module's part of the move is still being finished: the moved rows show in the module once Togavsu finishes it in the background, during normal operation."},
+                }, ["module_id", "rows"])),
             },
             ["survivor_id", "archived_id", "modules_relinked"],
             "Merge moves module foreign keys in the same transaction and archives the other record instead of deleting it.",
@@ -3698,6 +3708,102 @@ SCHEMAS = _register(
             },
             ["passphrase"],
             "One source is required: backup_id or upload_token. passphrase is always required. A body with neither source is validation_failed.",
+        ),
+        "CarryoverCounts": _obj(
+            {name: {"type": "integer", "minimum": 0} for name in ("pending", "applied", "waiting", "conflict", "left_out", "refused")},
+            ["pending", "applied", "waiting", "conflict", "left_out", "refused"],
+            "Items by status, history rows aside. listCarryover reads only the saved marks, so there every item not brought back or left out counts as pending; getCarryover splits out the rest.",
+        ),
+        "CarryoverMark": _obj(
+            {
+                "state": _enum(["applied", "left_out"]),
+                "at": _dt(),
+                "by": {"type": "string", "description": "User id that acted, or system."},
+                "job": {"type": "string", "description": "The bring-back job that wrote the item."},
+            },
+            ["state", "at"],
+            "What the admin did with an item.",
+        ),
+        "CarryoverJob": _obj(
+            {
+                "id": _CARRY_JOB_ID,
+                "carryover_id": _CARRY_ID,
+                "status": _enum(
+                    ["running", "completed", "failed", "interrupted"],
+                    "interrupted means a supervisor restart cut the job off before it wrote anything; completed after a restart means every item was written.",
+                ),
+                "items": _arr(_CARRY_KEY, "Keys asked for, history rows that come with them included."),
+                "force": {"type": "boolean"},
+                "by": {"type": "string", "description": "User id that started the job."},
+                "started": _dt(),
+                "finished": _dt("When the job ended. Absent while it runs."),
+                "applied": {"type": "integer", "minimum": 0, "description": "Rows written."},
+                "error": {"type": "string", "description": "What went wrong, in plain words. A database error names the rule the change broke, never a value from a record."},
+                "stopped": _arr({"type": "string"}, "Core containers the job stopped and starts again. The job saves this list before it stops anything, and stops nothing if it can't."),
+                "restart": {"type": "boolean", "description": "True while a stopped core hasn't come back healthy. The supervisor keeps starting it, at startup and on its schedule, until it does."},
+            },
+            ["id", "carryover_id", "status", "items", "started", "applied"],
+            "One bring-back. It stops Togavsu, writes the items in one transaction, and starts Togavsu again, so users are cut off for a moment. A failed write writes nothing.",
+        ),
+        "CarryoverItem": _obj(
+            {
+                "key": _CARRY_KEY,
+                "table": {"type": "string", "description": "Schema and table, such as core.billing_records or a module's <schema>.<table>."},
+                "kind": {"type": "string", "description": "Document kind for the core's practice_records and billing_records tables, such as time_entry or matter."},
+                "record_id": {"type": "string"},
+                "matter_id": {"type": "string", "description": "The matter the record belongs to: read from the record, or from the records it belongs to (a file version's file, an invoice line's invoice)."},
+                "matter_from": {"type": "string", "description": "A second matter the record touches: the matter it had before staff moved it, or the other matter a link joins."},
+                "matter_name": {"type": "string", "description": "That matter's name, when it is in the database now, walled or not. A matter added after the backup has none until it is brought back."},
+                "matter_number": {"type": "string", "description": "That matter's number, with matter_name."},
+                "label": {"type": "string", "description": "Plain noun for the record, such as time entry, trust sign-off or matter."},
+                "op": _enum(["added", "changed", "deleted"], "What staff did to the record after the backup."),
+                "fields": _arr({"type": "string"}, "Columns that changed."),
+                "status": _enum(
+                    ["pending", "applied", "waiting", "conflict", "left_out", "refused"],
+                    "applied: brought back. waiting: this version has no place for the record until an update adds one. refused: a change or delete on a table that only takes new rows, a secret sealed with a key the restore replaced, which has to be entered again, or a file version, rendition or location whose stored contents can't be checked to open with the key Togavsu uses now. conflict: the record changed again after the restore, or the live record has a column added since the backup that holds a value the saved record would lose; bringing it back needs force.",
+                ),
+                "reason": {"type": "string", "description": "Why the item is waiting, refused or in conflict, in plain words."},
+                "history_count": {"type": "integer", "minimum": 0, "description": "Audit log and timeline rows about the record. They come back with it."},
+                "needs": _arr(_CARRY_KEY, "Other new work in the list that the record points to, such as a file's new version, and that isn't back yet. Bringing the record back needs these keys named with it."),
+                "mark": _ref("CarryoverMark"),
+            },
+            ["key", "table", "record_id", "op", "status", "history_count", "label"],
+            "One record saved after the backup. It carries no values from the record.",
+        ),
+        "Carryover": _obj(
+            {
+                "id": _CARRY_ID,
+                "restore_id": {"type": "string", "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"},
+                "backup_id": _BACKUP_ID,
+                "safety_backup_id": dict(_BACKUP_ID, description="The safety backup the restore took first. It holds every record in this list until local retention removes it."),
+                "source": {"type": "string", "description": "Where the restore came from, when it wasn't a backup on this server."},
+                "created_at": _dt(),
+                "counts": _ref("CarryoverCounts"),
+                "history": {"type": "integer", "minimum": 0, "description": "Audit log and timeline rows in the list."},
+                "job": _ref("CarryoverJob"),
+                "items": _arr(_ref("CarryoverItem"), "The records, from getCarryover and leaveOutCarryover only."),
+                "history_ready": {"type": "integer", "minimum": 0, "description": "Audit log, timeline and other history rows that bringBackCarryover with all writes now. A list can hold such rows with no item pending, as when a download of a file that didn't change leaves only an audit row and a timeline event; all brings them back on their own."},
+                "unreadable": {"type": "boolean", "description": "From listCarryover only: true when Togavsu couldn't open this list, for example after the Backup passphrase setting changed while the supervisor was stopped. Its counts and history read zero and it has no job; the other lists are shown as usual."},
+                "problem": {"type": "string", "description": "Why an unreadable list couldn't be opened, in one sentence."},
+            },
+            ["id", "restore_id", "backup_id", "safety_backup_id", "created_at", "counts", "history"],
+            "Work saved after a restored backup. A restore collects every record that differs from the backup before Togavsu starts again. Nothing removes the list but deleteCarryover. Carry-over is admin-only and applies no matter walls: the list shows and brings back the work on every matter, walled ones included.",
+        ),
+        "CarryoverBringBack": _obj(
+            {
+                "items": dict(_arr(_CARRY_KEY, "Keys from getCarryover. A named item that was left out still comes back. An item that points to other new work, such as a file and its new version, needs that work named too, or brought back first; otherwise the call is refused and lists the missing keys. all skips such an item when its other work stays out."), maxItems=10000),
+                "all": {"type": "boolean", "description": "Every pending item not left out, and every history row still to write (history_ready), even when no item is pending."},
+                "force": {"type": "boolean", "description": "Also bring back conflict items, replacing what was saved after the restore."},
+            },
+            description="Name items or set all. Togavsu records the caller as the one who brought them back.",
+        ),
+        "CarryoverLeaveOut": _obj(
+            {
+                "items": dict(_arr(_CARRY_KEY), maxItems=10000),
+                "all": {"type": "boolean", "description": "Every item not brought back."},
+                "undo": {"type": "boolean", "description": "Take the left-out mark away."},
+            },
+            description="Name items or set all. Leaving an item out deletes nothing; it can be brought back later.",
         ),
         "UpdateRecord": _meta(
             {

@@ -479,6 +479,12 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | restores | `POST` | `/api/v1/restores` | `createRestore` | required:createRestore | admin | backups:admin |
 | restores | `GET` | `/api/v1/restores/{restore_id}` | `getRestore` | required:getRestore | admin | backups:admin |
 | backups, restores | `POST` | `/api/v1/backup-uploads` | `createBackupUpload` | required:createBackupUpload | admin | backups:admin |
+| carryovers, restores | `GET` | `/api/v1/carryovers` | `listCarryover` | required:listCarryover | admin | backups:admin |
+| carryovers, restores | `GET` | `/api/v1/carryovers/{carryover_id}` | `getCarryover` | required:getCarryover | admin | backups:admin |
+| carryovers, restores | `DELETE` | `/api/v1/carryovers/{carryover_id}` | `deleteCarryover` | required:deleteCarryover | admin | backups:admin |
+| carryovers, restores | `POST` | `/api/v1/carryovers/{carryover_id}/bring-back` | `bringBackCarryover` | required:bringBackCarryover | admin | backups:admin |
+| carryovers | `GET` | `/api/v1/carryovers/{carryover_id}/jobs/{job_id}` | `getCarryoverJob` | required:getCarryoverJob | admin | backups:admin |
+| carryovers | `POST` | `/api/v1/carryovers/{carryover_id}/leave-out` | `leaveOutCarryover` | required:leaveOutCarryover | admin | backups:admin |
 | updates | `GET` | `/api/v1/updates` | `listUpdates` | required:listUpdates | admin | updates:admin |
 | updates | `POST` | `/api/v1/updates` | `startUpdate` | required:startUpdate | admin | updates:admin |
 | modules | `GET` | `/api/v1/modules` | `listModules` | required:listModules | admin | modules:read |
@@ -548,4 +554,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 542.
+Operations: 548.

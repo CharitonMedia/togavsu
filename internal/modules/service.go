@@ -143,7 +143,87 @@ func New(d Deps) (*Service, error) {
 		d.HTTP = http.DefaultClient
 	}
 	s := &Service{d: d, schemas: &Schemas{DB: d.DB, Now: d.Now}, cache: map[string]*Installed{}}
+	s.schemas.Password = s.dbPassword
 	return s, nil
+}
+
+// dbPassword is the module's database password from its sealed copy in core.modules, or
+// "" when the core holds none (an uninstalled module). It never logs the password.
+// The module sessions in Schemas read it here (sessions.go).
+func (s *Service) dbPassword(ctx context.Context, module string) (string, error) {
+	r, err := scanMod(s.d.DB.QueryRowContext(ctx, `SELECT `+modCols+` FROM core.modules WHERE id = $1`, module))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return s.open(r.DBPassword)
+}
+
+// twoPhaseCheck refuses a module install, update or migration while Postgres runs with
+// max_prepared_transactions at 0, and tells the admins (noteTwoPhase).
+func (s *Service) twoPhaseCheck(ctx context.Context) error {
+	ready, err := s.noteTwoPhase(ctx)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return domain.Conflict(TwoPhaseRestartMessage)
+	}
+	return nil
+}
+
+// noteTwoPhase reads max_prepared_transactions. While it is 0 every active admin has a
+// notification with TwoPhaseRestartMessage; once it is on, those notifications go away.
+func (s *Service) noteTwoPhase(ctx context.Context) (bool, error) {
+	err := s.schemas.TwoPhaseReady(ctx)
+	if err == nil {
+		_, derr := s.d.DB.ExecContext(ctx, `DELETE FROM core.notifications WHERE kind = $1`, TwoPhaseNoticeKind)
+		return true, derr
+	}
+	if !errors.Is(err, ErrTwoPhaseOff) {
+		return false, err
+	}
+	log.Printf("modules: %s", TwoPhaseRestartMessage)
+	admins, err := s.activeAdmins(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, u := range admins {
+		id, err := domain.NewID()
+		if err != nil {
+			return false, err
+		}
+		if _, err := s.d.DB.ExecContext(ctx, `INSERT INTO core.notifications (id, created_at, updated_at, created_by, user_id, kind, title, link, matter_id, read_at)
+SELECT $1, $2, $2, $3, $4, $5, $6, $7, NULL, 0
+WHERE NOT EXISTS (SELECT 1 FROM core.notifications WHERE kind = $5 AND user_id = $4)`,
+			string(id), domain.UnixMicroUTC(s.now()), string(domain.SystemUserID), u, TwoPhaseNoticeKind, TwoPhaseRestartMessage, "/admin?tab=modules"); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// activeAdmins lists the ids of the active users who hold the admin role.
+func (s *Service) activeAdmins(ctx context.Context) ([]string, error) {
+	rows, err := s.d.DB.QueryContext(ctx, `SELECT id, roles FROM core.users WHERE active = 1 ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var admins []string
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		roles, perr := domain.ParseRoles(raw)
+		if perr == nil && (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) {
+			admins = append(admins, id)
+		}
+	}
+	return admins, rows.Err()
 }
 
 // Schemas exposes the schema owner for the core's delete and merge paths.
@@ -710,6 +790,9 @@ func (s *Service) install(ctx context.Context, p domain.Principal, v marketplace
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.twoPhaseCheck(ctx); err != nil {
+		return View{}, err
+	}
 	pkg, key, ms, err := s.verify(v)
 	if err != nil {
 		return View{}, err
@@ -810,6 +893,9 @@ func (s *Service) decidePermissions(ctx context.Context, p domain.Principal, id 
 	pendingUpdate := r.PendingPackageID != "" && (r.Status == StatusInstalled || r.Status == StatusDisabled)
 	if r.Status != StatusAwaiting && !pendingUpdate {
 		return View{}, domain.Conflict("module " + id + " has no permissions awaiting a decision")
+	}
+	if err := s.twoPhaseCheck(ctx); err != nil {
+		return View{}, err
 	}
 	perms, err := s.permissions(ctx, id)
 	if err != nil {
@@ -963,6 +1049,9 @@ func (s *Service) approvedScopes(ctx context.Context, module string) ([]string, 
 // activate creates the schema and login, runs the migrations, issues the scoped token
 // and brings the module up: help pages, widgets and its container.
 func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) error {
+	if err := s.twoPhaseCheck(ctx); err != nil {
+		return err
+	}
 	pkg, err := s.loadPackage(ctx, r.PackageID)
 	if err != nil {
 		return err
@@ -1322,6 +1411,9 @@ func (s *Service) update(ctx context.Context, p domain.Principal, id string, v m
 	if r.Status != StatusInstalled && r.Status != StatusDisabled {
 		return UpdateResult{}, domain.Conflict("module " + id + " isn't installed")
 	}
+	if err := s.twoPhaseCheck(ctx); err != nil {
+		return UpdateResult{}, err
+	}
 	pkg, key, ms, err := s.verify(v)
 	if err != nil {
 		return UpdateResult{}, err
@@ -1395,6 +1487,9 @@ func (s *Service) update(ctx context.Context, p domain.Principal, id string, v m
 // token back in step with the version that keeps running.
 func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow, pid string, prior map[string]string) (UpdateResult, error) {
 	prev := r.Version
+	if err := s.twoPhaseCheck(ctx); err != nil {
+		return UpdateResult{}, err
+	}
 	pkg, err := s.loadPackage(ctx, pid)
 	if err != nil {
 		return UpdateResult{}, err
@@ -1841,7 +1936,24 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 // Start re-registers every enabled module's widgets and sidebar entries when the core
 // starts. Help pages are persistent; the widget catalog and the sidebar are in memory.
 // A demo build registers only the modules it runs (demo.RunsModule).
+//
+// Start first finishes any two-phase work a stopped core left prepared (ResolvePrepared
+// in twophase.go), rolls back any transaction a module prepared on its own and tells the
+// admins (RollbackStray in prepared.go), and checks max_prepared_transactions, so the
+// admins hear about a database that still needs its restart.
 func (s *Service) Start(ctx context.Context) error {
+	if _, err := s.noteTwoPhase(ctx); err != nil {
+		return err
+	}
+	res, err := s.schemas.ResolvePrepared(ctx)
+	if err != nil {
+		log.Printf("modules: finishing prepared module work at start: %v", err)
+	} else if res.Committed > zero || res.RolledBack > zero {
+		log.Printf("modules: finished prepared module work at start: %d committed, %d rolled back", res.Committed, res.RolledBack)
+	}
+	if err := s.rollbackStray(ctx); err != nil {
+		log.Printf("modules: rolling back transactions modules left prepared, at start: %v", err)
+	}
 	mods, err := s.Enabled(ctx)
 	if err != nil {
 		return err

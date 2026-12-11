@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -372,6 +373,83 @@ func (p PostgresCatalog) DropVerified(ctx context.Context, opID, fresh, oid stri
 	return dropVerifiedDatabase(ctx, bin, p.AdminURL, opID, fresh, oid)
 }
 
+// clearPrepared rolls back every prepared transaction in the core database, whatever
+// its name and whoever prepared it, before a restore takes its safety backup and again
+// right before the swap renames the database. A prepared transaction keeps its locks,
+// which can hold up pg_dump, and Postgres refuses to rename or drop a database that
+// holds one. The writers are stopped by then, and the restore replaces the database, so
+// the work those transactions hold is replaced too. The names Togavsu gives start with
+// togavsu-2pc. (a module migration's) or togavsu-carry- (a bring-back written in steps),
+// but a module can prepare one under any name, so the name is no guide. list reads the
+// names of the prepared transactions in the core database, and rollback rolls one back.
+// A transaction that ended by itself after the list was read is not an error.
+func clearPrepared(ctx context.Context, list func(context.Context) ([]string, error), rollback func(context.Context, string) error) error {
+	gids, err := list(ctx)
+	if err != nil {
+		return fmt.Errorf("read the prepared transactions in the core database: %w", err)
+	}
+	for _, gid := range gids {
+		rerr := rollback(ctx, gid)
+		if rerr == nil {
+			continue
+		}
+		left, lerr := list(ctx)
+		if lerr != nil {
+			return fmt.Errorf("roll back prepared transaction %q: %w", gid, errors.Join(rerr, lerr))
+		}
+		if slices.Contains(left, gid) {
+			return fmt.Errorf("roll back prepared transaction %q: %w", gid, rerr)
+		}
+	}
+	return nil
+}
+
+// ClearPreparedCommand is clearPrepared through psql, connected to the core database
+// (databaseURL's database) as the admin (adminURL).
+func ClearPreparedCommand(bin, adminURL, databaseURL string) func(context.Context) error {
+	if bin == "" {
+		bin = "psql"
+	}
+	return func(ctx context.Context) error {
+		name, err := databaseName(databaseURL)
+		if err != nil {
+			return err
+		}
+		return clearPreparedIn(ctx, bin, adminURL, name)
+	}
+}
+
+// clearPreparedIn is clearPrepared through psql, connected to the database name as the
+// admin (adminURL): ROLLBACK PREPARED runs only in the database that prepared the
+// transaction. Each name is read hex encoded, so any character in it reads back whole,
+// and each rollback runs by itself, since ROLLBACK PREPARED can't run inside a
+// transaction block.
+func clearPreparedIn(ctx context.Context, bin, adminURL, name string) error {
+	target, err := withDatabase(adminURL, name)
+	if err != nil {
+		return err
+	}
+	list := func(ctx context.Context) ([]string, error) {
+		lines, err := psqlLines(ctx, bin, target, "SELECT encode(convert_to(gid, 'UTF8'), 'hex') FROM pg_prepared_xacts WHERE database = current_database() ORDER BY gid")
+		if err != nil {
+			return nil, err
+		}
+		gids := make([]string, 0, len(lines))
+		for _, l := range lines {
+			raw, err := hex.DecodeString(l)
+			if err != nil {
+				return nil, fmt.Errorf("prepared transaction name %q: %w", l, err)
+			}
+			gids = append(gids, string(raw))
+		}
+		return gids, nil
+	}
+	rollback := func(ctx context.Context, gid string) error {
+		return psqlExec(ctx, bin, target, "ROLLBACK PREPARED "+carryLiteral(gid))
+	}
+	return clearPrepared(ctx, list, rollback)
+}
+
 // swapDatabase renames orig to replaced and fresh to orig in one Postgres
 // transaction, then drops replaced. DROP DATABASE cannot run inside a
 // transaction block (verified on Postgres 17), so the drop stays outside.
@@ -407,7 +485,18 @@ func swapDatabase(ctx context.Context, bin, adminURL, orig, fresh, suffix string
 	if err := ensureRestoreOp(ctx, bin, adminURL, opID, orig, fresh, replaced); err != nil {
 		return err
 	}
-	_, _ = psqlLines(rec, bin, adminURL, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"+orig+"' AND pid <> pg_backend_pid()")
+	terminate := func() {
+		_, _ = psqlLines(rec, bin, adminURL, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"+orig+"' AND pid <> pg_backend_pid()")
+	}
+	terminate()
+	// Postgres won't rename a database that holds a prepared transaction, and one can
+	// have been prepared since the restore cleared them before its safety backup. They
+	// are rolled back here, after the sessions that could prepare one are ended, and the
+	// sessions are ended again, since the clear opened one.
+	if err := clearPreparedIn(ctx, bin, adminURL, orig); err != nil {
+		return reconcileSwap(ctx, bin, adminURL, opID, orig, fresh, replaced, fmt.Errorf("roll back the prepared transactions in %s before the swap: %w", orig, err))
+	}
+	terminate()
 	txn, err := swapTransactionSQL(opID, orig, fresh, replaced)
 	if err != nil {
 		return err

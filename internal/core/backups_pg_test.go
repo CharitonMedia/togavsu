@@ -212,7 +212,8 @@ func TestBackupMCPDenialsPreserveRESTStatus(t *testing.T) {
 		tested++
 		args := map[string]any{"path": map[string]any{
 			"backup_id": "20261112T090000Z-0123456789abcdef", "destination_id": "synthetic-destination",
-			"restore_id": "restore-20261112T090200Z-00000000000000bb",
+			"restore_id": "restore-20261112T090200Z-00000000000000bb", "carryover_id": "carry-20261112T090200Z-00000000000000bb",
+			"job_id": "job-20261112T100000Z-00000000000000cc",
 		}}
 		for _, who := range []struct {
 			name string
@@ -240,8 +241,8 @@ func TestBackupMCPDenialsPreserveRESTStatus(t *testing.T) {
 			})
 		}
 	}
-	if tested != 15 {
-		t.Fatalf("tested %d backup tools, want all 15", tested)
+	if tested != 21 {
+		t.Fatalf("tested %d backup tools, want all 21", tested)
 	}
 	mu.Lock()
 	deniedCalls := append([]string(nil), calls...)

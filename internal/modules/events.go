@@ -1030,8 +1030,8 @@ func deliveryEvent(eventID, module, payload string) domain.Event {
 	return ev
 }
 
-// Run pumps and delivers until ctx ends, every interval. The core starts it beside its
-// other background jobs.
+// Run pumps and delivers until ctx ends, every interval, and settles prepared module work
+// (SettlePrepared). The core starts it beside its other background jobs.
 // ponytail: ceiling: one in-process ticker, like the trust mail loop. Upgrade path: the
 // Postgres job queue (PRD 6) owns delivery and retries. Trigger: the job queue ships.
 func (s *Service) Run(ctx context.Context, every time.Duration, logf func(string, ...any)) {
@@ -1043,6 +1043,9 @@ func (s *Service) Run(ctx context.Context, every time.Duration, logf func(string
 		}
 		if _, err := s.Deliver(ctx); err != nil && ctx.Err() == nil {
 			logf("modules: webhooks: %v", err)
+		}
+		if err := s.SettlePrepared(ctx); err != nil && ctx.Err() == nil {
+			logf("modules: prepared module work: %v", err)
 		}
 		select {
 		case <-ctx.Done():

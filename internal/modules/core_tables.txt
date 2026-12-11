@@ -85,6 +85,7 @@ module_permissions
 module_public_pages
 module_secrets
 module_settings
+module_two_phase
 modules
 note_tags
 notes
@@ -115,6 +116,7 @@ timers
 totp_secrets
 trust_accounts
 trust_balance_cache
+trust_balance_checks
 trust_evergreen
 trust_flag_parts
 trust_flags

@@ -242,6 +242,7 @@ type env struct {
 	t                         *testing.T
 	dsn, dataDir              string
 	opt                       Options
+	cfg                       func(*core.Config)
 	recovery                  map[string][]string
 	app                       *core.App
 	ui                        *UI
@@ -258,7 +259,14 @@ func newEnv(t *testing.T) *env {
 // newEnvWith mounts the ui with opt over a running core.
 func newEnvWith(t *testing.T, opt Options) *env {
 	t.Helper()
-	e := &env{t: t, dsn: appRoleDSN(t), dataDir: t.TempDir(), opt: opt, recovery: map[string][]string{}}
+	return newEnvConfig(t, opt, nil)
+}
+
+// newEnvConfig is newEnvWith with cfg applied to the core's config each time the core
+// opens, such as a fake supervisor's address.
+func newEnvConfig(t *testing.T, opt Options, cfg func(*core.Config)) *env {
+	t.Helper()
+	e := &env{t: t, dsn: appRoleDSN(t), dataDir: t.TempDir(), opt: opt, cfg: cfg, recovery: map[string][]string{}}
 	e.open()
 	t.Cleanup(e.shut)
 	e.admin = e.firstRun()
@@ -276,7 +284,11 @@ func (e *env) open() {
 	t := e.t
 	t.Helper()
 	ctx := context.Background()
-	app, err := core.Open(ctx, core.Config{SetupLog: testkit.SetupLog(t), DatabaseURL: e.dsn, Key: testKey, Domain: "firm.example", MailEvery: -1, DataDir: e.dataDir})
+	cfg := core.Config{SetupLog: testkit.SetupLog(t), DatabaseURL: e.dsn, Key: testKey, Domain: "firm.example", MailEvery: -1, DataDir: e.dataDir}
+	if e.cfg != nil {
+		e.cfg(&cfg)
+	}
+	app, err := core.Open(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -69084,7 +69084,7 @@
       "post": {
         "operationId": "createRestore",
         "summary": "Create a restore",
-        "description": "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed.",
+        "description": "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed. operation_in_progress while a bring-back from carry-over is still being checked or still has module logins turned off or a core down, since the restore would replace the database that holds its commit record; Togavsu keeps checking, and nothing starts.",
         "tags": [
           "Backups"
         ],
@@ -69196,7 +69196,8 @@
           }
         },
         "x-togavsu-error-codes": [
-          "validation_failed"
+          "validation_failed",
+          "operation_in_progress"
         ]
       }
     },
@@ -69424,6 +69425,698 @@
         }
       }
     },
+    "/api/v1/carryovers": {
+      "get": {
+        "operationId": "listCarryover",
+        "summary": "List carry-over lists",
+        "description": "Lists the work saved after each restored backup, newest first. A restore, or an update undo that runs one, collects every record that differs from the backup before Togavsu starts again. counts here split out only applied and left_out; getCarryover gives the exact split. An install without carry-over lists none.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Carryover"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers",
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listCarryover",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/carryovers/{carryover_id}": {
+      "get": {
+        "operationId": "getCarryover",
+        "summary": "Get a carry-over list",
+        "description": "One list with its items. Each item names its table, kind, record, matter and status, with matter_name and label added for display. Matter walls don't apply: the items cover every matter, walled ones included. No values from the records are returned.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "carryover_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter carryover_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Carryover"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers",
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getCarryover",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteCarryover",
+        "summary": "Delete a carry-over list",
+        "description": "Removes the list. Only this call removes one. The records stay in the safety backup until local retention removes that backup. operation_in_progress while a bring-back runs, and while a finished one still has module logins turned off, a core down, or an outcome Togavsu hasn't read yet. Matter walls don't apply: the list can be deleted with work on any matter still in it.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "carryover_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter carryover_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers",
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "event_exemption": "Writes audit rows only. The list is supervisor bookkeeping; the records stay in the safety backup.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "deleteCarryover",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "operation_in_progress"
+        ]
+      }
+    },
+    "/api/v1/carryovers/{carryover_id}/bring-back": {
+      "post": {
+        "operationId": "bringBackCarryover",
+        "summary": "Bring back work saved after a backup",
+        "description": "Writes the named items, or all pending items, back into the database in one job. Togavsu stops for a moment while the records go in and starts again. History rows about each record come with it. An item that is applied, waiting, refused, or in conflict without force is carryover_not_ready, and nothing starts. operation_in_progress while another backup job runs; recovery_required while a restore is still open. Matter walls don't apply: named items and all cover every matter, walled ones included. Poll getCarryoverJob for the result.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "carryover_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter carryover_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarryoverJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers",
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "event_exemption": "Writes audit rows only. The records it brings back are written by the supervisor while Togavsu is stopped, with the history rows saved about them, so no new event is emitted.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "bringBackCarryover",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "carryover_not_ready",
+          "operation_in_progress",
+          "recovery_required"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarryoverBringBack"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/carryovers/{carryover_id}/jobs/{job_id}": {
+      "get": {
+        "operationId": "getCarryoverJob",
+        "summary": "Get a bring-back job",
+        "description": "One bring-back job and its result.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "carryover_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter carryover_id."
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter job_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarryoverJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getCarryoverJob",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/carryovers/{carryover_id}/leave-out": {
+      "post": {
+        "operationId": "leaveOutCarryover",
+        "summary": "Leave out or keep work saved after a backup",
+        "description": "Marks the named items, or every item not brought back, as left out, or with undo takes that mark away. Nothing is deleted; a left-out item can still be brought back. Matter walls don't apply, as on bringBackCarryover. A named item that was brought back already is carryover_not_ready, with items listing those keys, and nothing is marked. Returns the list with its items.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "carryover_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter carryover_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Carryover"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "event_exemption": "Writes audit rows only. Leaving an item out changes no firm record.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "leaveOutCarryover",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "carryover_not_ready",
+          "operation_in_progress"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarryoverLeaveOut"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/updates": {
       "get": {
         "operationId": "listUpdates",
@@ -69550,7 +70243,7 @@
       "post": {
         "operationId": "startUpdate",
         "summary": "Update now",
-        "description": "An admin starts an update now. Scheduled runs stay inside the update window. A failed signature, migration, or health check aborts and keeps the running version.",
+        "description": "An admin starts an update now. Scheduled runs stay inside the update window. A failed signature, migration, or health check aborts and keeps the running version. operation_in_progress while a bring-back from carry-over is still being checked or still has module logins turned off or a core down; Togavsu keeps checking, and nothing starts.",
         "tags": [
           "Updates"
         ],
@@ -69650,6 +70343,9 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-togavsu-error-codes": [
+          "operation_in_progress"
         ],
         "requestBody": {
           "required": true,
@@ -82123,7 +82819,10 @@
               "field_locked",
               "matter_mismatch",
               "duplicate_email",
-              "password_change_required"
+              "password_change_required",
+              "carryover_not_ready",
+              "operation_in_progress",
+              "recovery_required"
             ]
           },
           "detail": {
@@ -83798,6 +84497,10 @@
                 "rows": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "finishing": {
+                  "type": "boolean",
+                  "description": "Present and true when the merge is done but this module's part of the move is still being finished: the moved rows show in the module once Togavsu finishes it in the background, during normal operation."
                 }
               },
               "required": [
@@ -97211,6 +97914,382 @@
           "passphrase"
         ],
         "description": "One source is required: backup_id or upload_token. passphrase is always required. A body with neither source is validation_failed."
+      },
+      "CarryoverCounts": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pending": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "applied": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "conflict": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "left_out": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "refused": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "pending",
+          "applied",
+          "waiting",
+          "conflict",
+          "left_out",
+          "refused"
+        ],
+        "description": "Items by status, history rows aside. listCarryover reads only the saved marks, so there every item not brought back or left out counts as pending; getCarryover splits out the rest."
+      },
+      "CarryoverMark": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "left_out"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "by": {
+            "type": "string",
+            "description": "User id that acted, or system."
+          },
+          "job": {
+            "type": "string",
+            "description": "The bring-back job that wrote the item."
+          }
+        },
+        "required": [
+          "state",
+          "at"
+        ],
+        "description": "What the admin did with an item."
+      },
+      "CarryoverJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^job-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+            "description": "Bring-back job id."
+          },
+          "carryover_id": {
+            "type": "string",
+            "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+            "description": "Carry-over list id: carry- and the restore id's time and hex."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "completed",
+              "failed",
+              "interrupted"
+            ],
+            "description": "interrupted means a supervisor restart cut the job off before it wrote anything; completed after a restart means every item was written."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Item key, stable within its list."
+            },
+            "description": "Keys asked for, history rows that come with them included."
+          },
+          "force": {
+            "type": "boolean"
+          },
+          "by": {
+            "type": "string",
+            "description": "User id that started the job."
+          },
+          "started": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "finished": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the job ended. Absent while it runs."
+          },
+          "applied": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Rows written."
+          },
+          "error": {
+            "type": "string",
+            "description": "What went wrong, in plain words. A database error names the rule the change broke, never a value from a record."
+          },
+          "stopped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Core containers the job stopped and starts again. The job saves this list before it stops anything, and stops nothing if it can't."
+          },
+          "restart": {
+            "type": "boolean",
+            "description": "True while a stopped core hasn't come back healthy. The supervisor keeps starting it, at startup and on its schedule, until it does."
+          }
+        },
+        "required": [
+          "id",
+          "carryover_id",
+          "status",
+          "items",
+          "started",
+          "applied"
+        ],
+        "description": "One bring-back. It stops Togavsu, writes the items in one transaction, and starts Togavsu again, so users are cut off for a moment. A failed write writes nothing."
+      },
+      "CarryoverItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Item key, stable within its list."
+          },
+          "table": {
+            "type": "string",
+            "description": "Schema and table, such as core.billing_records or a module's <schema>.<table>."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Document kind for the core's practice_records and billing_records tables, such as time_entry or matter."
+          },
+          "record_id": {
+            "type": "string"
+          },
+          "matter_id": {
+            "type": "string",
+            "description": "The matter the record belongs to: read from the record, or from the records it belongs to (a file version's file, an invoice line's invoice)."
+          },
+          "matter_from": {
+            "type": "string",
+            "description": "A second matter the record touches: the matter it had before staff moved it, or the other matter a link joins."
+          },
+          "matter_name": {
+            "type": "string",
+            "description": "That matter's name, when it is in the database now, walled or not. A matter added after the backup has none until it is brought back."
+          },
+          "matter_number": {
+            "type": "string",
+            "description": "That matter's number, with matter_name."
+          },
+          "label": {
+            "type": "string",
+            "description": "Plain noun for the record, such as time entry, trust sign-off or matter."
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "added",
+              "changed",
+              "deleted"
+            ],
+            "description": "What staff did to the record after the backup."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Columns that changed."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "applied",
+              "waiting",
+              "conflict",
+              "left_out",
+              "refused"
+            ],
+            "description": "applied: brought back. waiting: this version has no place for the record until an update adds one. refused: a change or delete on a table that only takes new rows, a secret sealed with a key the restore replaced, which has to be entered again, or a file version, rendition or location whose stored contents can't be checked to open with the key Togavsu uses now. conflict: the record changed again after the restore, or the live record has a column added since the backup that holds a value the saved record would lose; bringing it back needs force."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the item is waiting, refused or in conflict, in plain words."
+          },
+          "history_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Audit log and timeline rows about the record. They come back with it."
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Item key, stable within its list."
+            },
+            "description": "Other new work in the list that the record points to, such as a file's new version, and that isn't back yet. Bringing the record back needs these keys named with it."
+          },
+          "mark": {
+            "$ref": "#/components/schemas/CarryoverMark"
+          }
+        },
+        "required": [
+          "key",
+          "table",
+          "record_id",
+          "op",
+          "status",
+          "history_count",
+          "label"
+        ],
+        "description": "One record saved after the backup. It carries no values from the record."
+      },
+      "Carryover": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+            "description": "Carry-over list id: carry- and the restore id's time and hex."
+          },
+          "restore_id": {
+            "type": "string",
+            "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+          },
+          "backup_id": {
+            "type": "string",
+            "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+            "description": "Backup id: UTC time and 16 hex characters."
+          },
+          "safety_backup_id": {
+            "type": "string",
+            "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+            "description": "The safety backup the restore took first. It holds every record in this list until local retention removes it."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the restore came from, when it wasn't a backup on this server."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "counts": {
+            "$ref": "#/components/schemas/CarryoverCounts"
+          },
+          "history": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Audit log and timeline rows in the list."
+          },
+          "job": {
+            "$ref": "#/components/schemas/CarryoverJob"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CarryoverItem"
+            },
+            "description": "The records, from getCarryover and leaveOutCarryover only."
+          },
+          "history_ready": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Audit log, timeline and other history rows that bringBackCarryover with all writes now. A list can hold such rows with no item pending, as when a download of a file that didn't change leaves only an audit row and a timeline event; all brings them back on their own."
+          },
+          "unreadable": {
+            "type": "boolean",
+            "description": "From listCarryover only: true when Togavsu couldn't open this list, for example after the Backup passphrase setting changed while the supervisor was stopped. Its counts and history read zero and it has no job; the other lists are shown as usual."
+          },
+          "problem": {
+            "type": "string",
+            "description": "Why an unreadable list couldn't be opened, in one sentence."
+          }
+        },
+        "required": [
+          "id",
+          "restore_id",
+          "backup_id",
+          "safety_backup_id",
+          "created_at",
+          "counts",
+          "history"
+        ],
+        "description": "Work saved after a restored backup. A restore collects every record that differs from the backup before Togavsu starts again. Nothing removes the list but deleteCarryover. Carry-over is admin-only and applies no matter walls: the list shows and brings back the work on every matter, walled ones included."
+      },
+      "CarryoverBringBack": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Item key, stable within its list."
+            },
+            "description": "Keys from getCarryover. A named item that was left out still comes back. An item that points to other new work, such as a file and its new version, needs that work named too, or brought back first; otherwise the call is refused and lists the missing keys. all skips such an item when its other work stays out.",
+            "maxItems": 10000
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Every pending item not left out, and every history row still to write (history_ready), even when no item is pending."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Also bring back conflict items, replacing what was saved after the restore."
+          }
+        },
+        "description": "Name items or set all. Togavsu records the caller as the one who brought them back."
+      },
+      "CarryoverLeaveOut": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Item key, stable within its list."
+            },
+            "maxItems": 10000
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Every item not brought back."
+          },
+          "undo": {
+            "type": "boolean",
+            "description": "Take the left-out mark away."
+          }
+        },
+        "description": "Name items or set all. Leaving an item out deletes nothing; it can be brought back later."
       },
       "UpdateRecord": {
         "type": "object",

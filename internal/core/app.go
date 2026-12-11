@@ -297,6 +297,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err := pool.PingContext(ctx); err != nil {
 		return fail(fmt.Errorf("core: database: %w", err))
 	}
+	// A bring-back from a backup (the supervisor's carry-over) may still be writing: a
+	// transaction it prepared or a session it writes in is there. Startup waits until
+	// neither is, before it loads practice records and rebuilds trust balances with
+	// their below-zero check (openFinance), so those include every row it wrote.
+	if err := modules.WaitCarryOver(ctx, pool, log.Printf); err != nil {
+		return fail(fmt.Errorf("core: wait for a bring-back: %w", err))
+	}
 	// A firm restored from another computer keeps its own field key, sealed in the
 	// database with this installation's key. Every seal below uses that key.
 	key, err := fieldkey.Resolve(ctx, pool, cfg.Key)

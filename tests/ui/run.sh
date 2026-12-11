@@ -38,7 +38,8 @@ fi
 if [ -z "${TOGAVSU_TEST_DATABASE_URL:-}" ]; then
   pg=togavsu-ui-qc-$$
   docker run -d --rm --name "$pg" -e POSTGRES_USER=togavsu -e POSTGRES_PASSWORD=synthetic-ui-qc \
-    -e POSTGRES_DB=togavsu -p 127.0.0.1::5432 postgres:17 >/dev/null
+    -e POSTGRES_DB=togavsu -p 127.0.0.1::5432 postgres:17 \
+    -c max_connections=100 -c max_prepared_transactions=100 >/dev/null
   i=0
   until docker exec "$pg" pg_isready -U togavsu -d togavsu -h 127.0.0.1 >/dev/null 2>&1; do
     i=$((i + 1)); [ "$i" -lt 60 ] || { echo "postgres did not start" >&2; exit 1; }

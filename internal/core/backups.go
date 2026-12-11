@@ -90,6 +90,8 @@ func (b *backups) mount(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/restores/{restore_id}", b.getRestore)
 	m.HandleFunc("GET "+fileBytesPath, b.exportFiles)
 	m.HandleFunc("PUT "+fileBytesPath, b.importFiles)
+	m.HandleFunc("POST "+carryObjectsPath+"/check", b.checkCarryObjects)
+	m.HandleFunc("PUT "+carryObjectsPath+"/{object_id}", b.putCarryObject)
 }
 
 // --- supervisor wire ---
@@ -149,6 +151,8 @@ type supError struct {
 	Status  int
 	Code    string `json:"error"`
 	Message string `json:"message"`
+	// Items are the carry-over keys a 422 carryover_not_ready names.
+	Items []string `json:"items,omitempty"`
 }
 
 func (e *supError) Error() string {
@@ -168,6 +172,22 @@ func (b *backups) call(ctx context.Context, method, path, ctype string, body io.
 		return nil
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(out)
+}
+
+// callAll is call with no cap on the answer. The carry-over routes use it: a list's
+// detail grows with the work saved after the backup, and the core reads all of it to
+// label each item and name its matter.
+func (b *backups) callAll(ctx context.Context, method, path, ctype string, body io.Reader, out any) error {
+	res, err := b.send(ctx, method, path, ctype, body)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if out == nil {
+		_, _ = io.Copy(io.Discard, res.Body)
+		return nil
+	}
+	return json.NewDecoder(res.Body).Decode(out)
 }
 
 // send makes one supervisor request and turns an error status into supError.

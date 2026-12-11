@@ -36,6 +36,20 @@ type qcPage struct {
 	Action string `json:"action,omitempty"`
 	Query  string `json:"query,omitempty"`
 	Full   bool   `json:"full,omitempty"`
+	// Texts must show on the page once its action and steps are done; Absent must not.
+	Texts  []string `json:"texts,omitempty"`
+	Absent []string `json:"absent,omitempty"`
+	// Steps are forms to submit in turn, each by clicking its button.
+	Steps []qcStep `json:"steps,omitempty"`
+}
+
+// qcStep is one form submitted on a QC page: ui-qc.mjs clicks Click, waits for the page
+// the form lands on (a 200 with no error notice), checks Texts there and saves a
+// screenshot named after the page and Name.
+type qcStep struct {
+	Name  string   `json:"name"`
+	Click string   `json:"click"`
+	Texts []string `json:"texts,omitempty"`
 }
 
 // TestUIVisualQC seeds synthetic records, serves the composed core and runs
@@ -89,16 +103,6 @@ func TestUIVisualQC(t *testing.T) {
 	render(t, e.admin, "/admin/api-tokens", url.Values{"name": {"Research agent"}, "owner_user_id": {e.atty.id}, "scopes": {"matters:read", "profile:read"}})
 	render(t, e.admin, "/admin/api-tokens", url.Values{"name": {"Intake agent"}, "owner_user_id": {e.staff.id}, "scopes": {"contacts:read"}})
 
-	cookies := func(c *client) []map[string]string {
-		u, _ := url.Parse(e.srv.URL)
-		var out []map[string]string
-		for _, ck := range c.http.Jar.Cookies(u) {
-			if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
-				out = append(out, map[string]string{"name": ck.Name, "value": ck.Value})
-			}
-		}
-		return out
-	}
 	var pages []qcPage
 	add := func(p qcPage) {
 		p.Name = p.Role + "-" + p.Name
@@ -186,11 +190,33 @@ func TestUIVisualQC(t *testing.T) {
 	add(qcPage{Name: "01-help-404", Role: "client", Path: "/help", Expect: http.StatusNotFound})
 	add(qcPage{Name: "02-guide-404", Role: "client", Path: "/help/guide", Expect: http.StatusNotFound})
 	add(qcPage{Name: "01-llms", Role: "anonymous", Path: "/llms.txt"})
-	plan := map[string]any{"base": e.srv.URL, "pages": pages, "sessions": map[string]any{
-		"admin": cookies(e.admin), "attorney": cookies(e.atty), "staff": cookies(e.staff), "accountant": cookies(e.acct), "client": cookies(cl), "anonymous": []any{},
-	}}
-	dir := t.TempDir()
-	planFile := filepath.Join(dir, "plan.json")
+	runQCPlan(t, e, pages, out, mods, map[string]*client{
+		"admin": e.admin, "attorney": e.atty, "staff": e.staff, "accountant": e.acct, "client": cl, "anonymous": nil,
+	})
+	// The Backups tab's Work saved after a restore panel, over a fake supervisor
+	// (carryover_qc_pg_test.go): its own core, so the rest keeps no supervisor.
+	t.Run("carryover", func(t *testing.T) { runCarryQC(t, out, mods) })
+}
+
+// runQCPlan runs qc/ui-qc.mjs over pages on e's server, signed in as each role's
+// client (nil for no one), saving the screenshots and qc.json in out.
+func runQCPlan(t *testing.T, e *env, pages []qcPage, out, mods string, roles map[string]*client) {
+	t.Helper()
+	u, _ := url.Parse(e.srv.URL)
+	sessions := map[string]any{}
+	for role, c := range roles {
+		cookies := []map[string]string{}
+		if c != nil {
+			for _, ck := range c.http.Jar.Cookies(u) {
+				if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+					cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+				}
+			}
+		}
+		sessions[role] = cookies
+	}
+	plan := map[string]any{"base": e.srv.URL, "pages": pages, "sessions": sessions}
+	planFile := filepath.Join(t.TempDir(), "plan.json")
 	rawPlan, _ := json.Marshal(plan)
 	if err := os.WriteFile(planFile, rawPlan, 0o600); err != nil {
 		t.Fatal(err)
@@ -199,7 +225,7 @@ func TestUIVisualQC(t *testing.T) {
 	cmd.Env = append(os.Environ(), "QC_NODE_MODULES="+mods)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("visual QC failed: %v", err)
+		t.Errorf("visual QC failed: %v", err)
 	}
 }
 

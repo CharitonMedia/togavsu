@@ -8,7 +8,7 @@ Later waves program against these types. Do not invent a second principal, money
 
 `domain.Decide` applies the rules once the caller knows whether a matter is walled. `domain.Policy.Authorize` asks a `WallReader` first and fails closed when a matter id is set and no reader is configured. Identity implements `WallReader`.
 
-A walled matter is hidden from every principal who is not on the wall, including an admin. An accountant may read invoices, payments, trust, billing reports, receipts, and invoice PDFs, and may not write. An attorney-only file is hidden from staff and from an accountant, including a receipt or invoice PDF; it is not returned redacted. Staff may record trust deposits and may not withdraw, decide conflicts, or approve invoices. Attorney-only fields on other records are redacted for staff and refused for clients. Clients read shared items on their own matters.
+A walled matter is hidden from every principal who is not on the wall, including an admin. Backups, restores and carry-over are admin-only and list and bring back records on every matter, walled ones included ([decision](../decisions/2026-12-11-carryover-admin-walls.md)). An accountant may read invoices, payments, trust, billing reports, receipts, and invoice PDFs, and may not write. An attorney-only file is hidden from staff and from an accountant, including a receipt or invoice PDF; it is not returned redacted. Staff may record trust deposits and may not withdraw, decide conflicts, or approve invoices. Attorney-only fields on other records are redacted for staff and refused for clients. Clients read shared items on their own matters.
 
 ## API errors
 

@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"strings"
 )
 
@@ -35,6 +36,41 @@ func OpensModuleSecret(key []byte, stored string) bool {
 func OpensStorageSettings(key []byte, stored string) bool {
 	body, ok := strings.CutPrefix(stored, "v1:")
 	return ok && opens(derive(key, "togavsu/storage/settings"), body, []byte("storage_backends.settings"))
+}
+
+// OpenModuleSecret returns what stored, a module secret ("v1:"), holds, opened with the
+// key internal/modules derives from key. The supervisor needs a module's database
+// password to sign in as the module while it brings back that module's records; it
+// keeps the value only for that sign-in. An error says only that the value didn't open.
+func OpenModuleSecret(key []byte, stored string) (string, error) {
+	body, ok := strings.CutPrefix(stored, "v1:")
+	if !ok {
+		return "", errors.New("fieldkey: module secret has no version prefix")
+	}
+	sub := derive(key, "togavsu-modules:seal")
+	if sub == nil {
+		return "", errors.New("fieldkey: field key has the wrong length")
+	}
+	raw, err := base64.StdEncoding.DecodeString(body)
+	if err != nil {
+		return "", errors.New("fieldkey: module secret is not base64")
+	}
+	block, err := aes.NewCipher(sub)
+	if err != nil {
+		return "", err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	if len(raw) < aead.NonceSize() {
+		return "", errors.New("fieldkey: module secret is short")
+	}
+	out, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], nil)
+	if err != nil {
+		return "", errors.New("fieldkey: module secret doesn't open with this field key")
+	}
+	return string(out), nil
 }
 
 func derive(key []byte, label string) []byte {
