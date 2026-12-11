@@ -772,6 +772,15 @@ func (s *Service) finishScheduleCall(ctx context.Context, call autopayCall) (boo
 // that work too: the next sync cancels it with its processor, and it never counts as a
 // current autopay payment. Money its processor reports for it is recorded once as a trust
 // deposit on the matter, set aside for staff and applied to no invoice (autopayChanged).
+//
+// An answer that comes while the call is still waiting can meet a changed invoice too: a
+// payment, credit or void on another core may have sent the same call again, got no clear
+// answer and deleted the invoice's work, as the call was still waiting. So the
+// transaction takes the invoice's own row lock and reads the invoice there, and a charge
+// that no longer matches it (amount, limit, date, or an invoice no longer open) saves the
+// invoice's work with the charge, so the next sync resizes, moves or cancels it. A write
+// that commits later waits for that lock and its own sync finds the charge. LawPay
+// (finishLawPaySchedule) and a module's schedule_invoice both record answers here.
 func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap InvoiceAutopay, inv Invoice, scheduledID string) error {
 	name := s.autopayProcessorName(ctx, call.Module)
 	now := s.now()
@@ -781,9 +790,10 @@ func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap 
 	}
 	row := AutopayCharge{ID: id, AutopayID: ap.ID, InvoiceID: inv.ID, MatterID: inv.MatterID, ScheduledID: scheduledID, Processor: processorOf(call.Module),
 		AmountCents: call.AmountCents, ScheduledFor: call.ScheduledFor, Status: AutopayChargeScheduled, CreatedAt: now, UpdatedAt: now}
-	late, checked, changed := false, false, false
+	today := s.today(ctx)
+	late, checked, changed, drift := false, false, false, false
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
-		late, checked, changed = false, false, false
+		late, checked, changed, drift = false, false, false, false
 		// The autopay's row, read under a share lock before the call's, says whether the
 		// call's autopay still holds. A replacement or stop takes that row's lock to change
 		// it, so it either commits first and is read here, or waits for this charge and then
@@ -798,12 +808,20 @@ func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap 
 			call.RequestID).Scan(&status, &outcome, &charge); err != nil {
 			return err
 		}
+		if status != "waiting" && (charge != "" || !(status == "answered" && outcome == outcomeUnknown || status == "abandoned")) {
+			// Recorded already, by a stop or another core that sent the same call, or
+			// adopted from a module's event.
+			return nil
+		}
+		// The invoice's own row lock, the one every invoice write takes before it changes
+		// the invoice, orders this with a payment, credit or void on any core. One that
+		// committed while the call waited is read here; one that commits later waits for
+		// this charge and then saves its own work, which finds the charge.
+		cur, err := s.lockedInvoice(t, inv.ID)
+		if err != nil {
+			return err
+		}
 		if status != "waiting" {
-			if charge != "" || !(status == "answered" && outcome == outcomeUnknown || status == "abandoned") {
-				// Recorded already, by a stop or another core that sent the same call, or
-				// adopted from a module's event.
-				return nil
-			}
 			have, err := s.moduleCharge(t.ctx, row.Processor, scheduledID)
 			if err != nil || have != nil {
 				return err
@@ -853,7 +871,13 @@ func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap 
 		if err := t.created(AutopayChargeRecord, id, chargeAudit(row), why); err != nil {
 			return err
 		}
-		if late || changed {
+		// The call was sized from the invoice before it was sent. A write that changed the
+		// invoice while the call waited may have had its sync run on another core and get no
+		// clear answer from the processor, and that sync deletes the invoice's work, as the
+		// call was still waiting. So a charge that no longer matches the invoice as it is now
+		// saves the invoice's work too, and the next sync resizes, moves or cancels it.
+		drift = !cur.Open() || cur.BalanceDueCents != row.AmountCents || cur.BalanceDueCents > ap.CapCents || autopayStart(cur, today) != row.ScheduledFor
+		if late || changed || drift {
 			// The answer came after the invoice's sync may have finished, so the invoice's
 			// work is saved with the charge: the next sync compares the invoice with it and
 			// cancels a charge on an autopay that no longer holds.
@@ -876,6 +900,8 @@ func (s *Service) recordScheduledCall(ctx context.Context, call autopayCall, ap 
 	case checked:
 		s.logPaymentError(ctx, inv.MatterID, "PAY-AUTOPAY-SCHEDULE", "Autopay "+string(ap.ID)+": "+name+" answered the schedule of invoice "+inv.Number+" with scheduled charge "+scheduledID+
 			" after staff had already checked that schedule. Togavsu recorded nothing more for it. Check charge "+scheduledID+" with "+name+".")
+	case drift:
+		logPlan("autopay %s: invoice %s changed while %s scheduled charge %s; the invoice's work is saved so the next sync compares the charge with it", ap.ID, inv.ID, name, scheduledID)
 	}
 	return err
 }
