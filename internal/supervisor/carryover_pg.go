@@ -1446,7 +1446,9 @@ func (p PsqlCarry) Apply(ctx context.Context, job string, items []CarryItem, for
 	script += "DO $carry$ BEGIN IF to_regnamespace('core') IS NULL THEN CREATE SCHEMA core; END IF; END $carry$;\n" +
 		"CREATE TABLE IF NOT EXISTS " + carryCommitTable + " (job_id text PRIMARY KEY, committed_at timestamptz NOT NULL DEFAULT now());\n" +
 		"INSERT INTO " + carryCommitTable + " (job_id) VALUES (" + carryLiteral(job) + ");\nCOMMIT;\n"
-	_, stderr, err := p.run(ctx, script)
+	// The session is named for the job, so when its answer is lost Committed can see
+	// whether the transaction is still open before it reads the commit record.
+	_, stderr, err := p.run(ctx, "SET application_name = "+carryLiteral(carryWriteName(job))+";\n"+script)
 	if err == nil {
 		return nil
 	}
@@ -1464,9 +1466,28 @@ var ErrCarryLockBusy = errors.New("a table was in use by another writer")
 // the table held (SQLSTATE 55P03).
 const carryLockBusyMessage = "could not obtain lock on relation"
 
-// Committed reports whether job's write committed: its row is in carryCommitTable.
+// carryWriteName is the application_name of the session that writes job.
+func carryWriteName(job string) string {
+	return "togavsu-carry-" + job
+}
+
+// ErrCarryWriteOpen is a commit check that found the job's write session still in the
+// database: its transaction may still commit, so no outcome can be recorded yet.
+var ErrCarryWriteOpen = errors.New("the write's database session has not ended yet")
+
+// Committed reports whether job's write committed: its row is in carryCommitTable. A
+// write whose answer was lost can still be committing, so the record is read only once
+// the database shows no session of that write left (ErrCarryWriteOpen until then);
+// after that the transaction has ended one way or the other and the record settles it.
 func (p PsqlCarry) Committed(ctx context.Context, job string) (bool, error) {
-	out, stderr, err := p.run(ctx, "SELECT to_regclass("+carryLiteral(carryCommitTable)+") IS NOT NULL;\n")
+	out, stderr, err := p.run(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND application_name = "+carryLiteral(carryWriteName(job))+";\n")
+	if err != nil {
+		return false, fmt.Errorf("carry-over commit check: psql: %w: %s", err, carryPsqlError(stderr))
+	}
+	if strings.TrimSpace(out) != "0" {
+		return false, ErrCarryWriteOpen
+	}
+	out, stderr, err = p.run(ctx, "SELECT to_regclass("+carryLiteral(carryCommitTable)+") IS NOT NULL;\n")
 	if err != nil {
 		return false, fmt.Errorf("carry-over commit check: psql: %w: %s", err, carryPsqlError(stderr))
 	}

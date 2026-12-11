@@ -139,8 +139,17 @@ func carryWritesObject(it CarryItem) bool {
 func carryLostKey(o CarryObject) string { return o.ObjectID + "/" + o.SHA256 }
 
 // carryBytesCheck runs after evaluate has every status. It asks the core, quickly,
-// whether the bytes of each version or rendition still to come back are in storage.
+// whether the bytes of each version or rendition still to come back are in storage. Then
+// a location row whose version or rendition can't come back is held with it
+// (carryCompanionsFollow), so no location row comes back beside an object whose bytes
+// failed the check.
 func (c *Carryover) carryBytesCheck(ctx context.Context, setID string, evals []carryEval) {
+	c.carryObjectsCheck(ctx, setID, evals)
+	carryCompanionsFollow(evals)
+}
+
+// carryObjectsCheck is carryBytesCheck's question to the core.
+func (c *Carryover) carryObjectsCheck(ctx context.Context, setID string, evals []carryEval) {
 	if c.Objects == nil {
 		return
 	}

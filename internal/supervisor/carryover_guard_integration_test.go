@@ -4,8 +4,10 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // carryGuardDB makes a fresh database for one test and drops it, and the roles named,
@@ -147,6 +149,37 @@ RESET ROLE;`)
 	}
 	if got := strings.Join(carryQuery(t, db, "SELECT id || ':' || body FROM mod_d.items ORDER BY id"), ","); got != "a:uno,c:three" {
 		t.Fatalf("rows %s", got)
+	}
+}
+
+// While a write's session is still in the database, its transaction can still
+// commit, so the commit check refuses to answer until the session ends.
+func TestCarryCommittedWaitsForWriteSession(t *testing.T) {
+	db, exec := carryGuardDB(t, "carry_test_open_write")
+	exec("CREATE TABLE public.t (id integer);")
+	job := carryTestJobID()
+	held := make(chan error, 1)
+	go func() {
+		_, _, err := db.run(context.Background(), "SET application_name = "+carryLiteral(carryWriteName(job))+";\nBEGIN;\nSELECT pg_sleep(3);\nROLLBACK;\n")
+		held <- err
+	}()
+	ctx := context.Background()
+	seen := false
+	for range 50 {
+		if _, err := db.Committed(ctx, job); errors.Is(err, ErrCarryWriteOpen) {
+			seen = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !seen {
+		t.Fatal("the open write session was not seen")
+	}
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	if done, err := db.Committed(ctx, job); err != nil || done {
+		t.Fatalf("after the session ended: %v %v", done, err)
 	}
 }
 

@@ -95,6 +95,11 @@ type supCarryItem struct {
 	WallUser string `json:"wall_user,omitempty"`
 	// MatterFrom is the matter a moved record had before the change; both walls apply.
 	MatterFrom string `json:"matter_from,omitempty"`
+	// Matters comes from the supervisor: every matter the saved and the restored rows
+	// name or reach through their parents, matter_id and matter_from among them.
+	// carryWalled applies each one's wall; shownCarry clears it, so it never leaves the
+	// core. A supervisor that sends none leaves matter_id and matter_from to stand for it.
+	Matters []string `json:"matters,omitempty"`
 	// MatterNow is the matter the live record names now, when staff moved it after the
 	// restore; its wall applies too.
 	MatterNow string `json:"matter_now,omitempty"`
@@ -530,6 +535,7 @@ func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarry
 		it := &d.Items[i]
 		it.WallUser = ""
 		it.MattersNow = nil
+		it.Matters = nil
 		it.Label = CarryLabel(it.Table, it.Kind)
 		if m, ok := names[domain.ID(it.MatterID)]; ok {
 			it.MatterName, it.MatterNumber = m.Name, m.Number
@@ -660,7 +666,8 @@ func carryWalledProblem(w http.ResponseWriter, msg string, items []string) {
 // to working the saved wall out: the rows now, less the wall rows the saved work deleted,
 // plus those it added. The wall rows of a matter are on that matter, so only someone
 // both walls let in can bring a wall row back. An item that also names a second matter
-// (matter_from: the matter before a move, or the other side of a link) or matters the
+// (matter_from: the matter before a move, or the other side of a link), any other matter
+// its saved or restored rows reach (matters), or matters the
 // live record belongs to now (matter_now, and every one in matters_now, as when both
 // files of a link moved to two other matters) is walled when any of them is. A history
 // or mirror row (history_rows) is walled when any matter it is on is, the matters of
@@ -679,7 +686,7 @@ func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarr
 		return walls[m]
 	}
 	for _, it := range d.Items {
-		for _, m := range append([]string{it.MatterFrom}, carryNowsOf(it)...) {
+		for _, m := range slices.Concat([]string{it.MatterFrom}, it.Matters, carryNowsOf(it)) {
 			if m != "" {
 				at(m)
 			}
@@ -732,7 +739,8 @@ func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarr
 		}
 	}
 	for _, it := range d.Items {
-		if hidden[it.MatterID] || hidden[it.MatterFrom] || slices.ContainsFunc(carryNowsOf(it), func(m string) bool { return hidden[m] }) {
+		isHidden := func(m string) bool { return hidden[m] }
+		if hidden[it.MatterID] || hidden[it.MatterFrom] || slices.ContainsFunc(it.Matters, isHidden) || slices.ContainsFunc(carryNowsOf(it), isHidden) {
 			out[it.Key] = true
 		}
 	}

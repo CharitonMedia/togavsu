@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 )
 
@@ -68,7 +69,8 @@ func carryFilePlain(it CarryItem) bool {
 
 // carryFilesCheck returns the check evaluate runs on each item: the reason an item
 // pointing to stored bytes is refused, or "". liveKey returns the field key the running
-// core uses. The safety backup's key is read once, and only for an item that needs it.
+// core uses. The safety backup's key sum is read once, and only for an item that needs
+// it: from the set, or for a set saved before the sum was kept, from the safety backup.
 func (c *Carryover) carryFilesCheck(ctx context.Context, set CarrySet, liveKey func() ([]byte, error)) func(CarryItem, *CarryMark) string {
 	checked, same := false, false
 	var cause error
@@ -81,7 +83,7 @@ func (c *Carryover) carryFilesCheck(ctx context.Context, set CarrySet, liveKey f
 		}
 		if !checked {
 			checked = true
-			same, cause = c.carrySameFieldKey(ctx, set.SafetyID, liveKey)
+			same, cause = c.carrySameFieldKey(ctx, set, liveKey)
 			if cause != nil {
 				c.log().Warn("carry-over: file contents not checked", "carryover", set.ID, "safety_backup", set.SafetyID, "error", Scrub(cause.Error()))
 			}
@@ -103,9 +105,10 @@ func (c *Carryover) checksFileBytes() bool {
 }
 
 // carrySameFieldKey reports whether the field key the core uses now is the one the
-// safety backup carries. A key missing on either side is an error: nothing can be
-// checked against it.
-func (c *Carryover) carrySameFieldKey(ctx context.Context, safetyID string, liveKey func() ([]byte, error)) (bool, error) {
+// safety backup carries. The safety backup's key sum comes from the set when it was kept
+// there at collection (CarrySet.SafetyKeySum), and otherwise from the safety backup. A
+// key missing on either side is an error: nothing can be checked against it.
+func (c *Carryover) carrySameFieldKey(ctx context.Context, set CarrySet, liveKey func() ([]byte, error)) (bool, error) {
 	now, err := liveKey()
 	if err != nil {
 		return false, err
@@ -113,12 +116,39 @@ func (c *Carryover) carrySameFieldKey(ctx context.Context, safetyID string, live
 	if len(now) == 0 {
 		return false, errors.New("this installation has no field key")
 	}
-	saved, err := c.safetyKeySum(ctx, safetyID)
+	saved, err := c.setKeySum(ctx, set)
 	if err != nil {
 		return false, err
 	}
 	sum := sha256.Sum256(now)
 	return subtle.ConstantTimeCompare(sum[:], saved[:]) == 1, nil
+}
+
+// carryKeySum is the hex SHA-256 of a field key, as CarrySet.SafetyKeySum keeps it, or ""
+// for no key.
+func carryKeySum(key []byte) string {
+	if len(key) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(key)
+	return hex.EncodeToString(sum[:])
+}
+
+// setKeySum returns the SHA-256 of the field key the set's safety backup carries: the
+// sum kept in the set when it has one, so the safety backup need not be read and may
+// be gone, and for a set saved before the sum was kept, the sum read from the safety
+// backup (safetyKeySum).
+func (c *Carryover) setKeySum(ctx context.Context, set CarrySet) ([sha256.Size]byte, error) {
+	var sum [sha256.Size]byte
+	if set.SafetyKeySum == "" {
+		return c.safetyKeySum(ctx, set.SafetyID)
+	}
+	raw, err := hex.DecodeString(set.SafetyKeySum)
+	if err != nil || len(raw) != sha256.Size {
+		return sum, errors.New("carry-over " + set.ID + " holds a damaged field key fingerprint")
+	}
+	copy(sum[:], raw)
+	return sum, nil
 }
 
 // safetyKeySum returns the SHA-256 of the field key a safety backup carries. A backup

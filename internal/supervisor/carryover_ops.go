@@ -93,6 +93,11 @@ type CarryItemView struct {
 	// apply the walls the saved work had; it does not pass it on.
 	WallUser   string `json:"wall_user,omitempty"`
 	MatterFrom string `json:"matter_from,omitempty"`
+	// Matters is every matter the saved and the restored rows name or reach through
+	// their parents, sorted, MatterID and MatterFrom among them (CarryItem.Matters; just
+	// those two for a set saved before it was kept). The core applies every one's wall
+	// and doesn't pass them on.
+	Matters []string `json:"matters,omitempty"`
 	// MatterNow is the matter the live record names now, when that isn't MatterID: staff
 	// moved it after the restore. The core applies its wall too.
 	MatterNow string `json:"matter_now,omitempty"`
@@ -258,6 +263,9 @@ func (c *Carryover) Collect(ctx context.Context, rec RestoreRecord, safetyID str
 		if p.Dump == nil {
 			return fmt.Errorf("safety backup %s has no database dump", safetyID)
 		}
+		// The sum of its field key, so file items can be checked after a restart
+		// that finds the safety backup pruned or unreadable (carryover_files.go).
+		set.SafetyKeySum = carryKeySum(p.FieldKey)
 		var perr error
 		saved, perr = c.parse()(p.Dump, keep)
 		return perr
@@ -515,8 +523,8 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 	// bytesShut refuses a file version, rendition or location whose bytes may not open
 	// with the key the core uses now (carryover_files.go).
 	bytesShut := c.carryFilesCheck(ctx, set, liveKey)
-	var probe []CarryItem
-	var probeAt []int
+	var probe, done []CarryItem
+	var probeAt, doneAt []int
 	for i, it := range set.Items {
 		e := carryEval{item: it, base: CarryPending}
 		if m, ok := st.Marks[it.Key]; ok {
@@ -544,20 +552,32 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 				probe = append(probe, it)
 				probeAt = append(probeAt, i)
 			}
+			// A record brought back already can still move: staff may put it, or a parent
+			// it takes its matter from, on a walled matter later. Its matters now are read
+			// too, so the core's walls keep hiding it; its status stays applied.
+			if e.mark != nil && e.mark.State == CarryApplied {
+				done = append(done, it)
+				doneAt = append(doneAt, i)
+			}
 		}
 		evals[i] = e
 	}
-	if len(probe) > 0 {
-		rows, err := c.DB.Rows(ctx, probe)
+	if len(probe) > 0 || len(done) > 0 {
+		read := append(append([]CarryItem(nil), probe...), done...)
+		rows, err := c.DB.Rows(ctx, read)
 		if err != nil {
 			return nil, err
 		}
 		// A record that takes its matter from a parent belongs now to the matter that
 		// parent has now: staff may have moved it after the restore. Every such matter
 		// is in mattersNow, so the core's walls and expect check cover each one.
-		nows, err := carryMattersNow(ctx, c.DB, schema, probe, rows)
+		nows, err := carryMattersNow(ctx, c.DB, schema, read, rows)
 		if err != nil {
 			return nil, err
+		}
+		// An applied record gets only its matters now: its live row is not compared.
+		for j, it := range done {
+			evals[doneAt[j]].mattersNow = nows[it.Key]
 		}
 		for j, it := range probe {
 			e := &evals[probeAt[j]]
@@ -773,6 +793,7 @@ func carryDetailOf(set CarrySet, st CarryState, evals []carryEval) CarryDetail {
 		}
 		d.Items = append(d.Items, CarryItemView{Key: it.Key, Table: it.Table, Kind: it.Kind, RecordID: it.RecordID,
 			MatterID: it.MatterID, MatterFrom: it.MatterFrom, MatterNow: now, MattersNow: carryUniq(e.mattersNow),
+			Matters:  carryUniq(carryItemMatters(it, nil)),
 			WallUser: it.WallUser, Op: it.Op, Fields: it.Fields,
 			Needs:  carryNeedsMissing([]*carryEval{e}, need, map[string]bool{it.Key: true}),
 			Status: e.status, Reason: e.reason, HistoryCount: hist[it.RecordID], Mark: e.mark})
@@ -1039,6 +1060,8 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 		}
 	}
 	out := carryCompanions(evals)
+	// A location row comes back only with the version or rendition it places.
+	carryLocationNeeds(evals, out)
 	carryIdemNeeds(evals, out)
 	if len(added) == 0 {
 		return out
@@ -1263,6 +1286,12 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		}
 	}
 	if stopErr == nil && checkErr == nil {
+		// A module keeps running while the cores are stopped, so its database login is
+		// turned off and its sessions ended before the recheck: nothing it does can then
+		// move a record between the recheck and the write.
+		checkErr = c.cutLogins(ctx, &job, put)
+	}
+	if stopErr == nil && checkErr == nil {
 		checkErr = c.recheck(ctx, items, forced, guard)
 	}
 	if stopErr == nil && checkErr == nil {
@@ -1290,6 +1319,8 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 			wrote = true
 		}
 	}
+	// The logins go back on before the cores start, since the core's role is among them.
+	loginErr := c.restoreLogins(ctx, &job, put)
 	startErr := c.startCores(ctx, job.Stopped)
 	job.Finished = c.now().UTC()
 	switch {
@@ -1317,6 +1348,10 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		job.Restart = true
 		c.restarts.Store(true)
 	}
+	if loginErr != nil {
+		// The list stays on the job; the supervisor keeps trying, as it does for Restart.
+		job.Error = strings.TrimSpace(job.Error + " " + carryLoginsMsg + Scrub(loginErr.Error()))
+	}
 	if wrote {
 		// The job and its marks go in one write. When that fails, the job is kept
 		// unconfirmed so the commit record settles it before the list changes again;
@@ -1336,16 +1371,22 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		c.notify("Bringing back saved work needs a check", "Togavsu wrote "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+" but lost touch with the database before it could confirm the write. "+job.Error)
 	case job.Status == "failed":
 		c.notify("Bringing back saved work failed", "Togavsu tried to bring back "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
-	case startErr != nil || markErr != nil:
+	case startErr != nil || markErr != nil || loginErr != nil:
 		c.notify("Saved work is back, but needs attention", "Togavsu brought back "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
 	}
 }
 
-// committed reads the job's commit record, trying again when the read itself fails,
-// since the connection that lost the write's answer may still be recovering.
+// committed reads the job's commit record, trying again after a pause when the read
+// fails or the write's session is still open (ErrCarryWriteOpen), since the connection
+// that lost the write's answer may still be ending. It never reads "not written" while
+// that session is open; an error leaves the job unconfirmed.
 func (c *Carryover) committed(ctx context.Context, job string) (bool, error) {
 	var err error
-	for range carryCommitReads {
+	for try := range carryCommitReads {
+		if try > 0 {
+			// The write's session may still be ending, or the connection recovering.
+			c.sleep(carryLockPause)
+		}
 		var done bool
 		if done, err = c.DB.Committed(ctx, job); err == nil {
 			return done, nil
@@ -1394,6 +1435,9 @@ func (c *Carryover) settle(ctx context.Context, id string) error {
 // settleJob records how an unconfirmed job ended, from its commit record. The cores it
 // stopped were started again when its write returned, so nothing is restarted here.
 func (c *Carryover) settleJob(ctx context.Context, job CarryJob) error {
+	// Logins the job couldn't turn back on go back on first; a list that still can't
+	// stays on the job for the scheduled retry, and the notice says so.
+	loginErr := c.restoreLogins(ctx, &job, c.jobSaver(&job))
 	done, err := c.committed(ctx, job.ID)
 	if err != nil {
 		return ErrBusy
@@ -1411,6 +1455,10 @@ func (c *Carryover) settleJob(ctx context.Context, job CarryJob) error {
 		subject = "Bringing back saved work failed"
 		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose result wasn't recorded. Nothing was written. Open the Backups tab to bring those records back again."
 	}
+	if loginErr != nil {
+		job.Error = strings.TrimSpace(job.Error + " " + carryLoginsMsg + Scrub(loginErr.Error()))
+		body += " " + carryLoginsMsg + Scrub(loginErr.Error())
+	}
 	if err := c.Store.FinishJob(job.SetID, job, done); err != nil {
 		return err
 	}
@@ -1425,9 +1473,9 @@ func (c *Carryover) settleJob(ctx context.Context, job CarryJob) error {
 // record's parents again and fails when any record belongs to other matters now than
 // when it was chosen, every one of them compared (staff moved a parent, such as a file,
 // without touching the record itself), and reads the walls again and fails when the wall of any matter in play
-// reads another version than guard holds. It is the early check: modules keep their
-// database logins while the cores are stopped, so Apply locks the tables and checks the
-// rows again inside its write.
+// reads another version than guard holds. It runs once the module logins are off and
+// their sessions ended (cutLogins), so no module can move a record after it; Apply still
+// locks the tables and checks the rows again inside its write.
 func (c *Carryover) recheck(ctx context.Context, items []CarryItem, forced map[string]carryLive, guard carryGuard) error {
 	probe := items
 	if len(probe) == 0 {
@@ -1579,8 +1627,9 @@ func (c *Carryover) Recover(ctx context.Context) error {
 				}
 			case job.Status == "running":
 				err = c.recoverJob(ctx, job)
-			case job.Restart:
-				err = c.restartJob(ctx, job)
+			case job.Restart || len(job.LockedRoles) > 0:
+				// The logins it turned off go back on first, then its cores start.
+				err = c.retryJob(ctx, job)
 			}
 			if err != nil {
 				errs = append(errs, err)
@@ -1591,7 +1640,8 @@ func (c *Carryover) Recover(ctx context.Context) error {
 }
 
 // RetryRestarts starts again the cores of any finished job whose cores didn't come back
-// healthy. The supervisor calls it on its schedule; it reads the job states only while
+// healthy, and turns back on the database logins of any job that couldn't turn them on
+// (retryJob). The supervisor calls it on its schedule; it reads the job states only while
 // such a job may exist, and it waits its turn behind other operations.
 func (c *Carryover) RetryRestarts(ctx context.Context) error {
 	if c == nil || c.Store == nil || !c.restarts.Load() {
@@ -1610,8 +1660,11 @@ func (c *Carryover) RetryRestarts(ctx context.Context) error {
 	var errs []error
 	for _, e := range entries {
 		for _, job := range e.State.Jobs {
-			if job.Restart && job.Status != "running" {
-				errs = append(errs, c.restartJob(ctx, job))
+			// A job whose logins are still off is retried whatever its status: the gate is
+			// held here, so no job is mid-run, and one left running is unconfirmed or
+			// waits for Recover, which turns them back on too.
+			if (job.Restart && job.Status != "running") || len(job.LockedRoles) > 0 {
+				errs = append(errs, c.retryJob(ctx, job))
 			}
 		}
 	}
@@ -1636,6 +1689,9 @@ func (c *Carryover) restartJob(ctx context.Context, job CarryJob) error {
 }
 
 func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
+	// The logins the job turned off go back on before its cores start, since the core's
+	// role is among them. A list that can't be turned on stays for the scheduled retry.
+	loginErr := c.restoreLogins(ctx, &job, c.jobSaver(&job))
 	startErr := c.startCores(ctx, job.Stopped)
 	// The write is one transaction that records the job in its last statement, so the
 	// job either committed every item or none.
@@ -1673,9 +1729,13 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 		job.Restart = true
 		c.restarts.Store(true)
 	}
+	if loginErr != nil {
+		job.Error = strings.TrimSpace(job.Error + " " + carryLoginsMsg + Scrub(loginErr.Error()))
+		body += " " + carryLoginsMsg + Scrub(loginErr.Error())
+	}
 	perr := c.Store.FinishJob(job.SetID, job, written > 0)
 	c.notify(subject, body)
-	return errors.Join(startErr, perr)
+	return errors.Join(loginErr, startErr, perr)
 }
 
 // LeaveOut marks items left out, or with undo takes that mark away. An item brought

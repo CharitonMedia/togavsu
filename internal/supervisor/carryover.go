@@ -126,6 +126,11 @@ type CarryItem struct {
 	// MatterFrom is the matter the restored row had, when a change moved the record to
 	// another matter. The core checks the walls of both.
 	MatterFrom string `json:"matter_from,omitempty"`
+	// Matters is every matter the saved and the restored rows name or reach through their
+	// parents (carryRelate), MatterID and MatterFrom among them, first found first. The
+	// walls of all of them apply. Nil for a set saved before it was kept; MatterID and
+	// MatterFrom stand for it then (carryItemMatters).
+	Matters []string `json:"matters,omitempty"`
 	// KeyColumns are the table's primary key columns (empty: the whole row is the key).
 	KeyColumns []string `json:"key_columns,omitempty"`
 	// SavedColumns and Saved are the row as staff left it (from the safety backup). Nil
@@ -166,6 +171,14 @@ type CarrySet struct {
 	// in the encrypted rows, never in the header or state file. Not omitempty: an empty
 	// map (nothing was walled) has to read back as empty, not as a set from before.
 	SavedWalls map[string]CarrySavedWall `json:"saved_walls"`
+	// SafetyKeySum is the SHA-256, hex encoded, of the field key the safety backup
+	// carries, read from that backup when the set was collected. The file check
+	// (carryover_files.go) compares the key the core uses now against it, so file items
+	// can still be checked after a supervisor restart when retention pruned the safety
+	// backup or a passphrase change made it unreadable. Only the sum is kept, never the
+	// key, and only in the encrypted rows. Empty for a set saved before it was kept, or
+	// when the safety backup carried no field key; the check then reads the safety backup.
+	SafetyKeySum string `json:"safety_key_sum,omitempty"`
 }
 
 // CarrySavedWall is one matter's wall in the safety backup: the users it lets in, sorted.
@@ -213,6 +226,12 @@ type CarryJob struct {
 	// before any bring-back, leave-out or delete on its list. It stays in the state file
 	// and the core doesn't show it.
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
+	// LockedRoles are the database logins the job turned off while the cores were
+	// stopped (CarryDB.LoginRoles), saved before any is turned off. The list stays until
+	// every one is back on: the job turns them back on before it starts the cores, and
+	// when that fails the supervisor keeps trying at startup and on its schedule, as it
+	// does for Restart.
+	LockedRoles []string `json:"locked_roles,omitempty"`
 }
 
 // CarryLiveTable is a live table's columns and primary key.
@@ -266,6 +285,19 @@ type CarryDB interface {
 	Apply(ctx context.Context, job string, items []CarryItem, forced map[string]carryLive) error
 	// Committed reports whether the Apply for job committed.
 	Committed(ctx context.Context, job string) (bool, error)
+	// LoginRoles lists the logins a bring-back turns off while the cores are stopped,
+	// sorted: every role that can log in now, is not a superuser and owns a schema in
+	// the core database (each module's role owns its schema), and the core's role, never
+	// the role the supervisor connects as. A role that can't log in (a disabled
+	// module's) is not listed.
+	LoginRoles(ctx context.Context) ([]string, error)
+	// CutLogins turns off the login of each role and ends every session those roles
+	// hold on the core database, and returns once none is left. A module that keeps
+	// running then can't write between the recheck and the write.
+	CutLogins(ctx context.Context, roles []string) error
+	// RestoreLogins turns the login of each role back on. A role that no longer exists
+	// is skipped, and a role that can log in already is left as it is.
+	RestoreLogins(ctx context.Context, roles []string) error
 }
 
 // CarryKey is the stable item key: the first 16 bytes of SHA-256 over the table and its

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1237,36 +1238,61 @@ func (r *carryMatterGraph) matters(side int, table string, cols, row []string) [
 // matter its parents reach, from the side its row came from; a second matter it reaches
 // (a link between files on two matters) goes in MatterFrom, so the walls of both apply.
 // A changed item whose restored row reaches another matter than the saved row records
-// that matter in MatterFrom.
+// that matter in MatterFrom. MatterID and MatterFrom hold two matters at most, for
+// display; Matters holds every one: those the saved and the restored rows name and those
+// their parents reach, on both sides, even when the row names a matter itself, so the
+// walls of all of them apply.
 func carryRelate(items []CarryItem, saved, restored CarryData) {
 	r := newCarryGraph(saved, restored)
 	for i := range items {
 		it := &items[i]
-		if it.MatterID == "" {
-			side, cols, row := 0, it.SavedColumns, it.Saved
+		carryRelateShown(r, it)
+		// Every matter, MatterID and MatterFrom first: each side's own matter, then
+		// every matter its parents reach.
+		all := []string{it.MatterID, it.MatterFrom}
+		for side, s := range [][2][]string{{it.SavedColumns, it.Saved}, {it.RestoredColumns, it.Restored}} {
+			cols, row := s[0], s[1]
 			if row == nil {
-				side, cols, row = 1, it.RestoredColumns, it.Restored
+				continue
 			}
-			if ms := r.matters(side, it.Table, cols, row); len(ms) > 0 {
-				it.MatterID = ms[0]
-				if len(ms) > 1 {
-					it.MatterFrom = ms[1]
-				}
-			}
+			all = append(all, carryRowMatter(it.Table, carryRowVal(cols, row), it.RecordID))
+			all = append(all, r.matters(side, it.Table, cols, row)...)
 		}
-		if it.Op != CarryChanged || it.Restored == nil {
-			continue
-		}
-		val := carryRowVal(it.RestoredColumns, it.Restored)
-		from := carryRowMatter(it.Table, val, it.RecordID)
-		if from == "" {
-			if ms := r.matters(1, it.Table, it.RestoredColumns, it.Restored); len(ms) > 0 {
-				from = ms[0]
+		it.Matters = nil
+		for _, m := range all {
+			if m != "" && !slices.Contains(it.Matters, m) {
+				it.Matters = append(it.Matters, m)
 			}
 		}
-		if from != "" && from != it.MatterID {
-			it.MatterFrom = from
+	}
+}
+
+// carryRelateShown fills in MatterID and MatterFrom, the two matters an item shows.
+func carryRelateShown(r *carryMatterGraph, it *CarryItem) {
+	if it.MatterID == "" {
+		side, cols, row := 0, it.SavedColumns, it.Saved
+		if row == nil {
+			side, cols, row = 1, it.RestoredColumns, it.Restored
 		}
+		if ms := r.matters(side, it.Table, cols, row); len(ms) > 0 {
+			it.MatterID = ms[0]
+			if len(ms) > 1 {
+				it.MatterFrom = ms[1]
+			}
+		}
+	}
+	if it.Op != CarryChanged || it.Restored == nil {
+		return
+	}
+	val := carryRowVal(it.RestoredColumns, it.Restored)
+	from := carryRowMatter(it.Table, val, it.RecordID)
+	if from == "" {
+		if ms := r.matters(1, it.Table, it.RestoredColumns, it.Restored); len(ms) > 0 {
+			from = ms[0]
+		}
+	}
+	if from != "" && from != it.MatterID {
+		it.MatterFrom = from
 	}
 }
 

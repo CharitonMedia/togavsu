@@ -24,13 +24,79 @@ import (
 // row in the set and none on the live database is refused, since the core would read it
 // from a home nothing vouches for. Whether the bytes are there, at that location, is
 // checked through the running core (carryover_bytes.go).
+//
+// A file comes back only with its version and its location together. A location row
+// that no carried version or rendition in the set brings (a storage move repointed a
+// file that was there at the backup) is refused, named or not, and all skips it: written
+// alone, it would point a version the restore put back at bytes a later move may have
+// deleted, with nothing checked. A storage move's item rows are refused for the same
+// reason, since the core picks a move up again when it starts and would repoint the file
+// by itself. The admin runs that move again from the storage page instead. And a
+// location row a version or rendition brings needs that object in the same job
+// (carryLocationNeeds), and can't come back when its object can't
+// (carryCompanionsFollow), so a location row is only ever written beside a version or
+// rendition whose bytes were checked.
 
 const (
 	carryLocationTable   = "core.file_object_locations"
 	carryQuarantineTable = "core.file_quarantine_marks"
+	carryMoveItemsTable  = "core.storage_move_items"
 
 	carryBytesNowhere = "Togavsu has no record of where this file's contents are stored, in the saved work or on this server, so written back it couldn't be opened. Upload the file again."
+	// carryLocationAlone refuses a location row no carried version or rendition brings.
+	carryLocationAlone = "A storage move changed where this file is kept after the restore. Togavsu brings a file's location back only with the file version it belongs to, so run that move again: go to Administrative > Files and storage > Storage backends and use Move files."
+	// carryMoveAlone refuses a storage move's item row.
+	carryMoveAlone = "A storage move changed where this file is kept after the restore. Togavsu doesn't bring a storage move back, since the move would start again and change where the file is kept with nothing checked, so run that move again: go to Administrative > Files and storage > Storage backends and use Move files."
 )
+
+// carryAloneReason is the reason it is refused when it changes where a stored object is
+// kept without the version or rendition it belongs to, or "": a location row no carried
+// object brings (brought is false), or a storage move item row that a bring-back would
+// write. History rows are neither.
+func carryAloneReason(it CarryItem, brought bool) string {
+	switch {
+	case it.History:
+		return ""
+	case it.Table == carryLocationTable && !brought:
+		return carryLocationAlone
+	case it.Table == carryMoveItemsTable && it.Op != CarryDeleted:
+		return carryMoveAlone
+	}
+	return ""
+}
+
+// carryLocationNeeds adds to need, for each location row a version or rendition of the
+// set brings, that object: the location comes back only in the same job as it.
+func carryLocationNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
+	for o, ds := range carryCompanions(evals) {
+		for _, d := range ds {
+			if d.item.Table == carryLocationTable && !slices.Contains(need[d], o) {
+				need[d] = append(need[d], o)
+			}
+		}
+	}
+}
+
+// carryCompanionsFollow runs after every check of evaluate that can refuse a version or
+// rendition, the byte check last. A location row whose object waits or was refused waits
+// or is refused with it, so the list never offers it alone.
+func carryCompanionsFollow(evals []carryEval) {
+	for o, ds := range carryCompanions(evals) {
+		if o.status == CarryApplied || (o.base != CarryWaiting && o.base != CarryRefused) {
+			continue
+		}
+		for _, d := range ds {
+			if d.item.Table != carryLocationTable || d.status == CarryApplied || (d.base != CarryPending && d.base != CarryConflict) {
+				continue
+			}
+			d.base = o.base
+			if d.status != CarryLeftOut {
+				d.status = o.base
+			}
+			d.reason = "This comes back only with the file " + carryObjectKind(o.item.Table) + " it belongs to, and that can't come back now. " + o.reason
+		}
+	}
+}
 
 // carryObjectKind is the object_kind a location row gives a table's rows, or "" for a
 // table whose rows are not stored objects.
@@ -99,6 +165,26 @@ func carryCompanions(evals []carryEval) map[*carryEval][]*carryEval {
 // it too, and one left out or in conflict gives it a reason (carryNeeds keeps it back).
 func (c *Carryover) carryCompanionsCheck(ctx context.Context, schema map[string]CarryLiveTable, evals []carryEval) error {
 	comps := carryCompanions(evals)
+	// A location row no carried version or rendition brings, and a storage move's item
+	// row, are refused: a file's location comes back only with its version.
+	brought := map[*carryEval]bool{}
+	for _, ds := range comps {
+		for _, d := range ds {
+			brought[d] = true
+		}
+	}
+	for i := range evals {
+		e := &evals[i]
+		if e.status == CarryApplied {
+			continue
+		}
+		if reason := carryAloneReason(e.item, brought[e]); reason != "" {
+			e.base, e.reason = CarryRefused, reason
+			if e.status != CarryLeftOut {
+				e.status = CarryRefused
+			}
+		}
+	}
 	open := func(e *carryEval) bool {
 		return carryObjectKind(e.item.Table) != "" && !e.item.History && e.item.Op != CarryDeleted &&
 			e.status != CarryApplied && e.status != CarryLeftOut && (e.base == CarryPending || e.base == CarryConflict)

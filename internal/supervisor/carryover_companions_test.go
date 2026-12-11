@@ -43,7 +43,8 @@ func TestCarryDiffLocationMatterThroughObject(t *testing.T) {
 }
 
 // The live side follows the same link: a location whose version's file staff moved to
-// another matter after the restore reads that matter as matter_now.
+// another matter after the restore reads that matter as matter_now. No version in the
+// set brings this location, so it is refused, but the list still shows its matters.
 func TestCarryLiveLocationMatterThroughObject(t *testing.T) {
 	locCols := []string{"object_id", "object_kind", "storage_backend_id", "storage_key", "sealed"}
 	verCols := []string{"id", "file_id"}
@@ -67,7 +68,7 @@ func TestCarryLiveLocationMatterThroughObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := carryStatuses(d)["loc"]; v.MatterNow != "m3" || v.Status != CarryPending {
+	if v := carryStatuses(d)["loc"]; v.MatterNow != "m3" || v.Status != CarryRefused || v.Reason != carryLocationAlone {
 		t.Fatalf("%+v", v)
 	}
 }
@@ -243,5 +244,123 @@ func TestCarryNamedVersionLeavesCompanionOnAnotherMatter(t *testing.T) {
 	}
 	if db.applied != nil {
 		t.Fatalf("written %v", db.applied)
+	}
+}
+
+// carryAloneFixture is carryCompanionsFixture with a location row a storage move changed
+// after the restore for a version that was there at the backup (no version in the set
+// brings it), and the storage move's item row for that version.
+func carryAloneFixture(set *CarrySet, db *fakeCarryDB) {
+	carryCompanionsFixture(set, db)
+	moveCols := []string{"move_id", "object_id", "object_kind", "from_backend_id", "from_key", "size_bytes", "sha256", "status"}
+	set.Items = append(set.Items,
+		CarryItem{Key: "aloneloc", Table: carryLocationTable, RecordID: "v1", MatterID: "m1", Op: CarryChanged,
+			KeyColumns: []string{"object_id"}, SavedColumns: carryCompLocCols, Saved: []string{"v1", "version", "b2", "v1", "0"},
+			RestoredColumns: carryCompLocCols, Restored: []string{"v1", "version", "b1", "v1", "0"}, Fields: []string{"storage_backend_id"}},
+		CarryItem{Key: "moveitem", Table: carryMoveItemsTable, RecordID: "mv1|v1", MatterID: "m1", Op: CarryAdded,
+			KeyColumns: []string{"move_id", "object_id"}, SavedColumns: moveCols, Saved: []string{"mv1", "v1", "version", "b1", "v1", "1", "x", "pending"}},
+	)
+	db.rows["aloneloc"] = []string{"v1", "version", "b1", "v1", "0"}
+	db.schema[carryMoveItemsTable] = CarryLiveTable{Columns: moveCols, Key: []string{"move_id", "object_id"}}
+}
+
+// A location only a storage move changed, and the move's item row, are refused with a
+// reason that tells the admin to run the move again. Named, the bring-back is refused;
+// all skips them. The version saved after the backup still comes back with its location
+// and quarantine mark.
+func TestCarryLocationAloneRefused(t *testing.T) {
+	c, db, _, _ := testCarryoverWith(t, carryAloneFixture)
+	d, err := c.Detail(t.Context(), carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := carryStatuses(d)
+	if v := st["aloneloc"]; v.Status != CarryRefused || v.Reason != carryLocationAlone {
+		t.Fatalf("aloneloc %+v", v)
+	}
+	if v := st["moveitem"]; v.Status != CarryRefused || v.Reason != carryMoveAlone {
+		t.Fatalf("moveitem %+v", v)
+	}
+	if v := st["loc"]; v.Status != CarryPending {
+		t.Fatalf("loc %+v", v)
+	}
+	for _, keys := range [][]string{{"aloneloc"}, {"moveitem"}, {"version", "aloneloc"}} {
+		for _, force := range []bool{false, true} {
+			_, err := c.BringBack(t.Context(), carryTestSet, keys, nil, false, force, "u1")
+			got := carryRefused(t, err)
+			for _, k := range got {
+				if k != "aloneloc" && k != "moveitem" {
+					t.Fatalf("%v force %v: refused %v", keys, force, got)
+				}
+			}
+		}
+	}
+	if db.applied != nil {
+		t.Fatalf("written %v", db.applied)
+	}
+	job := carryJobOf(t, c, nil, nil, true, true)
+	if job.Status != "completed" || slices.Contains(job.Items, "aloneloc") || slices.Contains(job.Items, "moveitem") {
+		t.Fatalf("%+v", job)
+	}
+	got := carryAppliedKeys(db)
+	for _, k := range []string{"loc", "mark", "version"} {
+		if !slices.Contains(got, k) {
+			t.Fatalf("written %v, want %s", got, k)
+		}
+	}
+	if slices.Contains(got, "aloneloc") || slices.Contains(got, "moveitem") {
+		t.Fatalf("written %v", got)
+	}
+}
+
+// A location a version brings comes back only with that version: named alone, the
+// request is refused naming the version, and named together they come back in one job.
+func TestCarryLocationComesOnlyWithItsVersion(t *testing.T) {
+	c, db, _, _ := testCarryoverWith(t, carryCompanionsFixture)
+	d, err := c.Detail(t.Context(), carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := carryStatuses(d)["loc"]; v.Status != CarryPending || !slices.Contains(v.Needs, "version") {
+		t.Fatalf("%+v", v)
+	}
+	_, err = c.BringBack(t.Context(), carryTestSet, []string{"loc"}, nil, false, false, "u1")
+	if got := carryRefused(t, err); !slices.Contains(got, "version") {
+		t.Fatalf("refused %v", got)
+	}
+	if db.applied != nil {
+		t.Fatalf("written %v", db.applied)
+	}
+	job := carryJobOf(t, c, []string{"loc", "version"}, nil, false, false)
+	if job.Status != "completed" || len(db.applied) != 1 {
+		t.Fatalf("%+v %v", job, db.applied)
+	}
+	if got := carryAppliedKeys(db); !reflect.DeepEqual(got, []string{"loc", "mark", "version"}) {
+		t.Fatalf("written %v", got)
+	}
+}
+
+// A version whose bytes are refused holds its location: the location is refused with it
+// and all leaves both out.
+func TestCarryLocationFollowsItsRefusedVersion(t *testing.T) {
+	c, db, _, _ := testCarryoverWith(t, carryCompanionsFixture)
+	// The fixture's version row records no size or SHA-256, so its bytes can't be checked.
+	c.Objects = &fakeObjects{}
+	d, err := c.Detail(t.Context(), carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := carryStatuses(d)
+	if st["version"].Status != CarryRefused || st["version"].Reason != carryBytesUnchecked {
+		t.Fatalf("version %+v", st["version"])
+	}
+	if v := st["loc"]; v.Status != CarryRefused || !strings.HasSuffix(v.Reason, carryBytesUnchecked) || !strings.HasPrefix(v.Reason, "This comes back only with the file version") {
+		t.Fatalf("loc %+v", v)
+	}
+	if _, err := c.BringBack(t.Context(), carryTestSet, nil, nil, true, true, "u1"); err == nil {
+		c.Wait(t.Context())
+	}
+	if got := carryAppliedKeys(db); slices.Contains(got, "loc") || slices.Contains(got, "version") {
+		t.Fatalf("written %v", got)
 	}
 }

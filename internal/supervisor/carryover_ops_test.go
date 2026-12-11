@@ -38,9 +38,66 @@ type fakeCarryDB struct {
 	lostAnswer error
 	// committedErr makes Committed fail, as an unreachable database does.
 	committedErr error
+	// openReads makes that many Committed calls answer ErrCarryWriteOpen, as a write
+	// session that is still ending does.
+	openReads int
 	// applyHook, when set, runs first in Apply; an error it returns is Apply's, with
 	// nothing written.
 	applyHook func() error
+	// roles are the logins LoginRoles lists; locked those CutLogins turned off and
+	// RestoreLogins hasn't turned back on. rolesErr and cutErr make those calls fail;
+	// RestoreLogins fails with restoreErr while restoreFails is above zero, each failure
+	// counting one down.
+	roles        []string
+	locked       map[string]bool
+	rolesErr     error
+	cutErr       error
+	restoreErr   error
+	restoreFails int
+	restores     int
+}
+
+func (f *fakeCarryDB) LoginRoles(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.step("login-roles")
+	if f.rolesErr != nil {
+		return nil, f.rolesErr
+	}
+	return append([]string(nil), f.roles...), nil
+}
+
+func (f *fakeCarryDB) CutLogins(_ context.Context, roles []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.step("logins-off")
+	if f.locked == nil {
+		f.locked = map[string]bool{}
+	}
+	// A failure part way still leaves the first role off, as a cut that stops on a
+	// session it can't end does.
+	for i, r := range roles {
+		if f.cutErr != nil && i > 0 {
+			break
+		}
+		f.locked[r] = true
+	}
+	return f.cutErr
+}
+
+func (f *fakeCarryDB) RestoreLogins(_ context.Context, roles []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.step("logins-on")
+	f.restores++
+	if f.restoreFails > 0 {
+		f.restoreFails--
+		return f.restoreErr
+	}
+	for _, r := range roles {
+		delete(f.locked, r)
+	}
+	return nil
 }
 
 func (f *fakeCarryDB) step(s string) {
@@ -137,6 +194,10 @@ func (f *fakeCarryDB) Committed(_ context.Context, job string) (bool, error) {
 	defer f.mu.Unlock()
 	if f.committedErr != nil {
 		return false, f.committedErr
+	}
+	if f.openReads > 0 {
+		f.openReads--
+		return false, ErrCarryWriteOpen
 	}
 	return f.commits[job], nil
 }
@@ -894,6 +955,47 @@ func TestCarryApplyLostAnswerUnconfirmedSettles(t *testing.T) {
 	st, _ := c.Store.State(carryTestSet)
 	if st.Marks["pending"].State != CarryApplied || st.Marks["pending"].Job != job.ID {
 		t.Fatalf("%+v", st.Marks["pending"])
+	}
+}
+
+// A lost answer while the write's session is still open is never read as "not
+// written": the job waits for the session to end, and records the outcome only then.
+func TestCarryApplyLostAnswerWaitsForSession(t *testing.T) {
+	c, db, _, _ := testCarryover(t)
+	var pauses int
+	c.pause = func(time.Duration) { pauses++ }
+	db.lostAnswer = errors.New("psql: server closed the connection unexpectedly")
+	db.openReads = carryCommitReads - 1
+	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "completed" || got.Unconfirmed || pauses < carryCommitReads-1 {
+		t.Fatalf("job %+v after %d pauses", got, pauses)
+	}
+}
+
+// A session that never ends while the job checks leaves the job unconfirmed, not
+// failed, so the next request or supervisor start settles it.
+func TestCarryApplyLostAnswerSessionStillOpen(t *testing.T) {
+	c, db, _, _ := testCarryover(t)
+	c.pause = func(time.Duration) {}
+	db.lostAnswer = errors.New("psql: server closed the connection unexpectedly")
+	db.openReads = carryCommitReads
+	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "running" || !got.Unconfirmed || strings.Contains(got.Error, "Nothing was written") {
+		t.Fatalf("open session recorded as an outcome: %+v", got)
 	}
 }
 
