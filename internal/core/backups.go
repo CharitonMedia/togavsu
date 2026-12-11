@@ -55,6 +55,8 @@ type backups struct {
 	uploads  string
 	client   *http.Client
 	now      func() time.Time
+	// readCopy, when a test sets it, gets the count of each read from a kept copy.
+	readCopy func(n int)
 }
 
 func newBackups(app *App, cfg Config, dataDir string, now func() time.Time) *backups {
@@ -562,7 +564,7 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", fmt.Sprintf("the archive has %d bytes", meta.Bytes))
 			return
 		}
-		copied, err := b.keepLegacyCopy(r.Context(), id, meta, body, requested.fromStart())
+		copied, sums, err := b.keepLegacyCopy(r.Context(), id, meta, body, requested.fromStart())
 		if errors.Is(err, errLegacyCopyShort) {
 			problem(w, http.StatusBadGateway, "response_incomplete", "the supervisor sent less of the archive than its record says")
 			return
@@ -572,7 +574,9 @@ func (b *backups) download(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer copied.Close()
-		b.serveCopyRange(w, r, p, id, copied, b.legacyCopyPath(id), requested)
+		if !b.serveCopyRange(w, r, p, id, copied, b.legacyCopyPath(id), requested, sums) {
+			fail(w, errKeptCopyChanged)
+		}
 		return
 	default:
 		problem(w, http.StatusBadGateway, "supervisor_error", fmt.Sprintf("the supervisor answered the download with HTTP %d", status))

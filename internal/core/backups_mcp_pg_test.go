@@ -25,6 +25,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/storage"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
@@ -449,6 +450,26 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 			t.Fatalf("kept copy stayed after the last range (%s): %v", encoding, err)
 		}
 	}
+	// A kept copy is locked read-only once it is saved: a finished backup
+	// never changes. Damage below first makes the copy writable again, as only
+	// a test or an outside hand could.
+	const piece = storage.BlockSize
+	damage := func(at int64) {
+		t.Helper()
+		if err := os.Chmod(kept, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		damaged, err := os.OpenFile(kept, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := damaged.WriteAt([]byte{held[at] ^ 0xff}, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := damaged.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// A kept copy that no longer matches the backup's SHA-256 is never served,
 	// even at the same size. The core reads the archive again.
 	mode.Store("old-large-stream")
@@ -457,16 +478,10 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 	if isErr, out := rangeCall("bytes=0-9"); isErr {
 		t.Fatalf("range that keeps a copy: %v", out)
 	}
-	damaged, err := os.OpenFile(kept, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
+	if st, err := os.Stat(kept); err != nil || st.Mode().Perm() != 0o400 {
+		t.Fatalf("the kept copy is not locked read-only: %v, %v", st.Mode(), err)
 	}
-	if _, err := damaged.WriteAt([]byte{held[20] ^ 0xff}, 20); err != nil {
-		t.Fatal(err)
-	}
-	if err := damaged.Close(); err != nil {
-		t.Fatal(err)
-	}
+	damage(20)
 	later := time.Now().Add(time.Minute)
 	if err := os.Chtimes(kept, later, later); err != nil {
 		t.Fatal(err)
@@ -477,6 +492,9 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 	}
 	if requests := archives.Load(); requests != 2 {
 		t.Fatalf("a damaged copy was served: the archive was read %d times", requests)
+	}
+	if st, err := os.Stat(kept); err != nil || st.Mode().Perm() != 0o400 {
+		t.Fatalf("the fetched-again copy is not locked read-only: %v", err)
 	}
 	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", mcpBinaryLimit)); isErr {
 		t.Fatalf("last range after a damaged copy: %v", out)
@@ -490,16 +508,7 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	damaged, err = os.OpenFile(kept, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := damaged.WriteAt([]byte{held[20] ^ 0xff}, 20); err != nil {
-		t.Fatal(err)
-	}
-	if err := damaged.Close(); err != nil {
-		t.Fatal(err)
-	}
+	damage(20)
 	if err := os.Chtimes(kept, before.ModTime(), before.ModTime()); err != nil {
 		t.Fatal(err)
 	}
@@ -516,9 +525,11 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", mcpBinaryLimit)); isErr {
 		t.Fatalf("last range after a damaged copy: %v", out)
 	}
-	// Serving a range never rewrites the copy's time. Last use goes in a marker
-	// beside it, so a change that lands while a checked range is being served
-	// keeps its new time, and the next range hashes the copy and fetches it again.
+	// Later ranges read only the whole pieces that hold them from the copy, and
+	// check each one. Serving a range never rewrites the copy's time; last use
+	// goes in a marker beside it.
+	var copyRead atomic.Int64
+	app.backups.readCopy = func(n int) { copyRead.Add(int64(n)) }
 	if isErr, out := rangeCall("bytes=0-9"); isErr {
 		t.Fatalf("range that keeps a copy: %v", out)
 	}
@@ -526,8 +537,23 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if isErr, out := rangeCall("bytes=10-19"); isErr {
-		t.Fatalf("range from the kept copy: %v", out)
+	archives.Store(0)
+	for _, rg := range []struct{ first, last, read int64 }{
+		{10, 19, piece},
+		{5*piece + 7, 5*piece + 16, piece},
+		{2*piece - 5, 2*piece + 4, 2 * piece},
+	} {
+		copyRead.Store(0)
+		isErr, out := rangeCall(fmt.Sprintf("bytes=%d-%d", rg.first, rg.last))
+		if isErr || out["body_base64"] != base64.StdEncoding.EncodeToString(held[rg.first:rg.last+1]) {
+			t.Fatalf("range %d-%d from the kept copy: %v", rg.first, rg.last, out)
+		}
+		if n := copyRead.Load(); n != rg.read {
+			t.Fatalf("range %d-%d read %d bytes of the kept copy, want %d", rg.first, rg.last, n, rg.read)
+		}
+	}
+	if requests := archives.Load(); requests != 0 {
+		t.Fatalf("ranges from a checked copy read the archive %d times", requests)
 	}
 	if st, err := os.Stat(kept); err != nil || !st.ModTime().Equal(checked.ModTime()) {
 		t.Fatalf("serving a range changed the kept copy's time: %v", err)
@@ -535,48 +561,94 @@ func TestBackupRangesFromAnOlderOrShortSupervisor(t *testing.T) {
 	if _, err := os.Stat(kept + usedMarkerSuffix); err != nil {
 		t.Fatalf("serving a range left no last-use marker: %v", err)
 	}
+	// After a restart, or once its checksums are dropped, the next range hashes
+	// the whole copy again before it is served, without asking the supervisor.
+	keptCopySums.ForgetIf(func(keptCopyKey) bool { return true })
+	copyRead.Store(0)
+	if isErr, out := rangeCall("bytes=30-39"); isErr || out["body_base64"] != base64.StdEncoding.EncodeToString(held[30:40]) {
+		t.Fatalf("range after the checksums were dropped: %v", out)
+	}
+	if n := copyRead.Load(); n != int64(len(held))+piece || archives.Load() != 0 {
+		t.Fatalf("range after the checksums were dropped read %d bytes of the copy, %d archives", n, archives.Load())
+	}
+
+	// A change made to the open copy in place, with the same length, is caught
+	// by the next range that covers the changed piece. Ranges in other pieces
+	// are still served from checked pieces.
+	system := domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+	serve := func(f *os.File, sums []storage.BlockSum, first, last int64) (*httptest.ResponseRecorder, bool, any) {
+		t.Helper()
+		served := httptest.NewRecorder()
+		var ok bool
+		var aborted any
+		func() {
+			defer func() { aborted = recover() }()
+			ok = app.backups.serveCopyRange(served, httptest.NewRequest(http.MethodGet, "/", nil), system, heldID, f, kept, byteRange{first: first, last: last}, sums)
+		}()
+		return served, ok, aborted
+	}
 	inFlight, err := os.Open(kept)
 	if err != nil {
 		t.Fatal(err)
 	}
-	damaged, err = os.OpenFile(kept, os.O_WRONLY, 0)
+	st, err := inFlight.Stat()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := damaged.WriteAt([]byte{held[40] ^ 0xff}, 40); err != nil {
-		t.Fatal(err)
+	sums, ok := keptCopySums.Get(copyKey(kept, st, sha(held)))
+	if !ok {
+		t.Fatal("no checksums kept for a checked copy")
 	}
-	if err := damaged.Close(); err != nil {
-		t.Fatal(err)
+	damage(3*piece + 40)
+	if served, ok, aborted := serve(inFlight, sums, 30, 39); !ok || aborted != nil || served.Code != http.StatusPartialContent || !bytes.Equal(served.Body.Bytes(), held[30:40]) {
+		t.Fatalf("range away from the change: %v %v %d", ok, aborted, served.Code)
 	}
-	changed := checked.ModTime().Add(time.Minute)
-	if err := os.Chtimes(kept, changed, changed); err != nil {
-		t.Fatal(err)
+	if served, ok, aborted := serve(inFlight, sums, 3*piece+1000, 3*piece+1009); ok || aborted != nil || served.Body.Len() != 0 {
+		t.Fatalf("a changed piece was served: %v %v %d bytes", ok, aborted, served.Body.Len())
 	}
-	served := httptest.NewRecorder()
-	system := domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
-	app.backups.serveCopyRange(served, httptest.NewRequest(http.MethodGet, "/", nil), system, heldID, inFlight, kept, byteRange{first: 30, last: 39})
 	_ = inFlight.Close()
-	if served.Code != http.StatusPartialContent {
-		t.Fatalf("range checked before the change: %d", served.Code)
+	if _, err := os.Stat(kept); !os.IsNotExist(err) {
+		t.Fatalf("a changed copy stayed: %v", err)
 	}
-	if st, err := os.Stat(kept); err != nil || !st.ModTime().Equal(changed) {
-		t.Fatalf("serving a range hid a change to the kept copy: %v", err)
+	// The same change through the download route: the copy is dropped and the
+	// range comes from the supervisor again.
+	if isErr, out := rangeCall("bytes=0-9"); isErr {
+		t.Fatalf("range that keeps a copy: %v", out)
 	}
+	damage(3*piece + 40)
 	archives.Store(0)
-	isErr, out = rangeCall("bytes=40-49")
-	if isErr || out["body_base64"] != base64.StdEncoding.EncodeToString(held[40:50]) {
-		t.Fatalf("range after a change during a served range: %v", out)
+	isErr, out = rangeCall(fmt.Sprintf("bytes=%d-%d", 3*piece+30, 3*piece+49))
+	if isErr || out["body_base64"] != base64.StdEncoding.EncodeToString(held[3*piece+30:3*piece+50]) {
+		t.Fatalf("range over a changed piece: %v", out)
 	}
 	if requests := archives.Load(); requests != 1 {
-		t.Fatalf("a copy changed during a served range was trusted: the archive was read %d times", requests)
+		t.Fatalf("a changed copy was trusted: the archive was read %d times", requests)
 	}
-	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", mcpBinaryLimit)); isErr {
-		t.Fatalf("last range after a changed copy: %v", out)
+	// A change in a later piece of a range fails the stream before any byte of
+	// that piece is sent.
+	inFlight, err = os.Open(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err = inFlight.Stat(); err != nil {
+		t.Fatal(err)
+	}
+	if sums, ok = keptCopySums.Get(copyKey(kept, st, sha(held))); !ok {
+		t.Fatal("no checksums kept for a checked copy")
+	}
+	damage(piece + 3)
+	served, _, aborted := serve(inFlight, sums, piece-10, piece+9)
+	_ = inFlight.Close()
+	if aborted != http.ErrAbortHandler || !bytes.Equal(served.Body.Bytes(), held[piece-10:piece]) {
+		t.Fatalf("range over a changed second piece: %v %v %d bytes", ok, aborted, served.Body.Len())
+	}
+	if _, err := os.Stat(kept); !os.IsNotExist(err) {
+		t.Fatalf("a copy changed mid-range stayed: %v", err)
 	}
 	if _, err := os.Stat(kept + usedMarkerSuffix); !os.IsNotExist(err) {
-		t.Fatalf("the last-use marker stayed after the last range: %v", err)
+		t.Fatalf("the last-use marker stayed after the copy was dropped: %v", err)
 	}
+	app.backups.readCopy = nil
 	// A range past the end is refused before any copy is saved.
 	mode.Store("old-large-stream")
 	if isErr, out := rangeCall(fmt.Sprintf("bytes=%d-", len(held))); !isErr || out["code"] != "range_not_satisfiable" {

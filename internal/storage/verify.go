@@ -26,6 +26,9 @@ type Verified struct {
 	OnMismatch func(err error)
 	// OnMatch runs once when the read reaches the end and the object matched.
 	OnMatch func()
+	// Blocks, when set, takes the checksum of each piece as the bytes pass, so
+	// OnMatch can keep the pieces of an object that matched in full.
+	Blocks *BlockHasher
 }
 
 // OpenVerified reads key from b and verifies it against size and sha (lowercase hex).
@@ -43,6 +46,9 @@ func (v *Verified) Read(p []byte) (int, error) {
 	}
 	n, err := v.rc.Read(p)
 	v.h.Write(p[:n])
+	if v.Blocks != nil {
+		_, _ = v.Blocks.Write(p[:n])
+	}
 	v.n += int64(n)
 	if v.n > v.wantSize {
 		return 0, v.fail(fmt.Errorf("%w: more than %d bytes", ErrIntegrity, v.wantSize))

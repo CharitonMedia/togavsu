@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/storage"
 )
 
 // An older supervisor ignores Range and sends the whole archive. The core then
@@ -28,51 +30,79 @@ import (
 
 var legacyCopyLocks sync.Map
 
-// checkedCopy is a kept copy whose SHA-256 matched the supervisor's record. A
-// copy is hashed again before it is used whenever its size or time changed, the
-// core restarted, or the range starts at byte 0, so a copy damaged on disk is
-// never served from its start. The time is the one the copy had when it was
-// hashed. Serving a range never changes it: last use goes in a marker file
-// beside the copy, so a change made after the check still shows as a new time.
-type checkedCopy struct {
-	size int64
-	mod  time.Time
-	sum  string
+// A kept copy is locked read-only once it is saved: a finished backup never
+// changes, and the core never opens the copy for writing again. A changed or
+// replaced archive is always a fresh file. When the copy is saved, or when its
+// whole SHA-256 matches the supervisor's record later, the core also keeps the
+// SHA-256 of each storage.BlockSize piece of it, in memory only. Each later
+// range reads the whole pieces that hold it and checks every one before any of
+// its bytes are sent. A range that starts at byte 0 hashes the whole copy again.
+// A restart, a full cache, or any change to the open file's device, inode, size
+// or times means the whole copy is hashed again before the next range.
+
+// keptCopyKey names the exact bytes of one kept copy: its path, what the open
+// file's own Stat reports, and the supervisor's SHA-256 it matched.
+type keptCopyKey struct {
+	path     string
+	dev, ino uint64
+	size     int64
+	mod      int64
+	changed  int64
+	sum      string
 }
 
-var legacyCopyChecked sync.Map
+var keptCopySums storage.BlockCache[keptCopyKey]
 
-// copyMatches reports whether the copy at path holds the backup meta describes:
-// the same size and, when the supervisor gives one, the same SHA-256. With
-// rehash, the open copy is hashed even when it was checked before, as a range
-// that starts at byte 0 promises.
-func copyMatches(f *os.File, path string, meta supBackup, rehash bool) bool {
+func copyKey(path string, st os.FileInfo, sum string) keptCopyKey {
+	dev, ino, changed := fileIdentity(st)
+	return keptCopyKey{path: path, dev: dev, ino: ino, size: st.Size(), mod: st.ModTime().UnixNano(), changed: changed, sum: sum}
+}
+
+// countedCopy reports the bytes read from a kept copy to a test.
+func (b *backups) countedCopy(r io.Reader) io.Reader {
+	if b.readCopy == nil {
+		return r
+	}
+	return countingCopyReader{r: r, read: b.readCopy}
+}
+
+type countingCopyReader struct {
+	r    io.Reader
+	read func(n int)
+}
+
+func (c countingCopyReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.read(n)
+	return n, err
+}
+
+// copySums reports whether the open copy at path holds the backup meta
+// describes: the same size and, when the supervisor gives one, the same
+// SHA-256. It returns the piece checksums a range is checked against, nil when
+// the supervisor gives no SHA-256. Checksums kept for this exact file are used
+// as they are; otherwise, or with rehash, the whole copy is hashed again.
+func (b *backups) copySums(f *os.File, path string, meta supBackup, rehash bool) ([]storage.BlockSum, bool) {
 	st, err := f.Stat()
 	if err != nil || st.Size() != meta.Bytes {
-		return false
+		return nil, false
 	}
 	if meta.SHA256 == "" {
-		return true
+		return nil, true
 	}
-	if v, ok := legacyCopyChecked.Load(path); ok && !rehash {
-		c := v.(checkedCopy)
-		if c.size == st.Size() && c.mod.Equal(st.ModTime()) && c.sum == meta.SHA256 {
-			return true
-		}
+	k := copyKey(path, st, meta.SHA256)
+	if sums, ok := keptCopySums.Get(k); ok && !rehash {
+		return sums, true
 	}
-	digest := sha256.New()
-	if _, err := io.Copy(digest, io.NewSectionReader(f, int64(len("")), st.Size())); err != nil || hex.EncodeToString(digest.Sum(nil)) != meta.SHA256 {
-		legacyCopyChecked.Delete(path)
-		return false
+	digest, blocks := sha256.New(), storage.NewBlockHasher()
+	whole := b.countedCopy(io.NewSectionReader(f, int64(len("")), st.Size()))
+	if _, err := io.Copy(io.MultiWriter(digest, blocks), whole); err != nil || hex.EncodeToString(digest.Sum(nil)) != meta.SHA256 {
+		keptCopySums.Forget(k)
+		return nil, false
 	}
-	noteCheckedCopy(path, meta.SHA256)
-	return true
-}
-
-func noteCheckedCopy(path, sum string) {
-	if st, err := os.Stat(path); err == nil && sum != "" {
-		legacyCopyChecked.Store(path, checkedCopy{size: st.Size(), mod: st.ModTime(), sum: sum})
-	}
+	sums := blocks.Sums()
+	keptCopySums.Put(k, sums)
+	return sums, true
 }
 
 // usedMarkerSuffix names the empty file beside a kept copy whose time records
@@ -96,9 +126,9 @@ func copyLastUsed(path string, st os.FileInfo) time.Time {
 	return last
 }
 
-// dropKeptCopy removes a copy and its marker and forgets that it was checked.
+// dropKeptCopy removes a copy and its marker and forgets its checksums.
 func dropKeptCopy(path string) {
-	legacyCopyChecked.Delete(path)
+	keptCopySums.ForgetIf(func(k keptCopyKey) bool { return k.path == path })
 	_ = os.Remove(path)
 	_ = os.Remove(path + usedMarkerSuffix)
 }
@@ -128,84 +158,122 @@ func (b *backups) serveKeptCopy(w http.ResponseWriter, r *http.Request, p domain
 		fail(w, err)
 		return true
 	}
-	if !copyMatches(f, path, meta, requested.fromStart()) {
+	sums, ok := b.copySums(f, path, meta, requested.fromStart())
+	if !ok {
 		dropKeptCopy(path)
 		return false
 	}
-	b.serveCopyRange(w, r, p, id, f, path, requested)
-	return true
+	return b.serveCopyRange(w, r, p, id, f, path, requested, sums)
 }
 
 // keepLegacyCopy saves the whole archive an older supervisor sent, checking
-// its size and SHA-256 against the supervisor's record of the backup.
-func (b *backups) keepLegacyCopy(ctx context.Context, id string, meta supBackup, body io.Reader, rehash bool) (*os.File, error) {
+// its size and SHA-256 against the supervisor's record of the backup, and
+// locks the saved copy read-only. It returns the open copy and its piece
+// checksums.
+func (b *backups) keepLegacyCopy(ctx context.Context, id string, meta supBackup, body io.Reader, rehash bool) (*os.File, []storage.BlockSum, error) {
 	path := b.legacyCopyPath(id)
 	lock, _ := legacyCopyLocks.LoadOrStore(path, &sync.Mutex{})
 	mu := lock.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
 	if f, err := os.Open(path); err == nil {
-		if copyMatches(f, path, meta, rehash) {
-			return f, nil // Another request finished the copy while this one waited.
+		if sums, ok := b.copySums(f, path, meta, rehash); ok {
+			return f, sums, nil // Another request finished the copy while this one waited.
 		}
 		_ = f.Close()
 	}
 	dropKeptCopy(path)
 	if err := os.MkdirAll(b.legacyCopyDir(), 0o700); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	b.sweepLegacyCopies(ctx)
 	tmp, err := os.CreateTemp(b.legacyCopyDir(), id+".*.tmp")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer os.Remove(tmp.Name())
-	digest := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(tmp, digest), body)
-	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
-		return nil, err
+	digest, blocks := sha256.New(), storage.NewBlockHasher()
+	n, copyErr := io.Copy(io.MultiWriter(tmp, digest, blocks), body)
+	// A finished backup never changes, so its copy is read-only from here on:
+	// only the core's own user may read it, and nothing opens it to write.
+	const lockedCopy = 0o400
+	if err := errors.Join(tmp.Chmod(lockedCopy), tmp.Sync(), tmp.Close()); err != nil {
+		return nil, nil, err
 	}
 	if copyErr != nil || n != meta.Bytes || meta.SHA256 != "" && hex.EncodeToString(digest.Sum(nil)) != meta.SHA256 {
-		return nil, errLegacyCopyShort
+		return nil, nil, errLegacyCopyShort
 	}
 	// Open the copy before it is renamed into place, so this request keeps it
 	// even if another range finishes it and removes it right away.
 	kept, err := os.Open(tmp.Name())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		_ = kept.Close()
-		return nil, err
+		return nil, nil, err
 	}
-	noteCheckedCopy(path, meta.SHA256)
 	if err := syncUploadDir(b.legacyCopyDir()); err != nil {
 		_ = kept.Close()
-		return nil, err
+		return nil, nil, err
 	}
-	return kept, nil
+	var sums []storage.BlockSum
+	if meta.SHA256 != "" {
+		// The checksums go under what the open file reports after the rename,
+		// which can move its change time.
+		st, err := kept.Stat()
+		if err != nil {
+			_ = kept.Close()
+			return nil, nil, err
+		}
+		sums = blocks.Sums()
+		keptCopySums.Put(copyKey(path, st, meta.SHA256), sums)
+	}
+	return kept, sums, nil
 }
 
 var errLegacyCopyShort = errors.New("the supervisor sent an incomplete archive")
 
-// serveCopyRange sends one range of a kept copy and audits it.
-func (b *backups) serveCopyRange(w http.ResponseWriter, r *http.Request, p domain.Principal, id string, f *os.File, path string, requested byteRange) {
+// errKeptCopyChanged is a kept copy whose piece no longer matches the checksum
+// it had when the whole copy matched.
+var errKeptCopyChanged = errors.New("the kept copy of the archive changed on disk")
+
+// serveCopyRange sends one range of a kept copy and audits it. With sums, it
+// reads the whole pieces that hold the range and checks each against its
+// checksum before any of its bytes are sent. A piece that differs, or that
+// ends early, drops the copy, so the next range asks the supervisor, and fails
+// the read. It reports false, having sent nothing, when the first piece
+// already differs.
+func (b *backups) serveCopyRange(w http.ResponseWriter, r *http.Request, p domain.Principal, id string, f *os.File, path string, requested byteRange, sums []storage.BlockSum) bool {
 	st, err := f.Stat()
 	if err != nil {
 		fail(w, err)
-		return
+		return true
 	}
 	size := st.Size()
 	part, ok := requested.within(size)
 	if !ok {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 		problem(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", fmt.Sprintf("the archive has %d bytes", size))
-		return
+		return true
+	}
+	var body io.Reader = b.countedCopy(io.NewSectionReader(f, part.first, part.length()))
+	if sums != nil {
+		start, length := storage.CoveringBlocks(part.first, part.last, size)
+		checked := storage.NewBlockReader(b.countedCopy(io.NewSectionReader(f, start, length)), sums, part.first, part.last, size)
+		checked.OnFail = func(err error) {
+			log.Printf("backups: kept copy of %s refused: %v", id, err)
+			dropKeptCopy(path)
+		}
+		if err := checked.Prime(); err != nil {
+			return false
+		}
+		body = checked
 	}
 	got := part.contentRange(size)
 	if err := b.record(r.Context(), p, "backup", id, "downloaded", got); err != nil {
 		fail(w, err)
-		return
+		return true
 	}
 	markCopyUsed(path)
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -214,13 +282,14 @@ func (b *backups) serveCopyRange(w http.ResponseWriter, r *http.Request, p domai
 	w.Header().Set("Content-Length", strconv.FormatInt(part.length(), 10))
 	w.Header().Set("Content-Range", got)
 	w.WriteHeader(http.StatusPartialContent)
-	sent, err := io.Copy(w, io.NewSectionReader(f, part.first, part.length()))
+	sent, err := io.Copy(w, body)
 	if err != nil || sent != part.length() {
 		panic(http.ErrAbortHandler)
 	}
 	if part.first+part.length() == size {
 		dropKeptCopy(path)
 	}
+	return true
 }
 
 // sweepLegacyCopies removes copies unused for as long as an unfinished upload
