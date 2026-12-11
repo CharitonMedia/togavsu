@@ -97,7 +97,7 @@ Plans post the CORE-41 events `payments.plan_offered`, `payments.plan_activated`
 | `POST /api/v1/payment-plans/{id}/take-installment` | `takePaymentPlanInstallment` | payments:write, staff session only |
 | `POST /api/v1/payment-plans/{id}/checked` | `markPaymentPlanChecked` | payments:write, staff |
 
-Walls and roles are checked in the billing service. A module may read one plan with its own token and `payments:read` (`getPaymentPlan` only), so a texting module can find the payer and check that the plan is still offered, active or past due before sending a notice. That read gets the same answer staff get and no card or bank details; the module's own token sits outside every wall, so a plan on a walled matter answers 404. Listing plans and a plan's occurrences still need a viewer. An agent or module token can offer, change, withdraw and cancel a plan, but authorizing, changing the method and taking an installment are refused for tokens: they happen only on the client's portal page or the staff phone page, with Hosted Fields. Payments recorded by a plan show `payment_plan_id`, `plan_applications` and `unapplied_cents` on `GET /api/v1/payments/{id}`.
+Walls and roles are checked in the billing service. An agent or module token can offer, change, withdraw and cancel a plan, but authorizing, changing the method and taking an installment are refused for tokens: they happen only on the client's portal page or the staff phone page, with Hosted Fields. Payments recorded by a plan show `payment_plan_id`, `plan_applications` and `unapplied_cents` on `GET /api/v1/payments/{id}`.
 
 ## Walls
 
