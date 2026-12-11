@@ -1703,6 +1703,13 @@ func backupHolds(b Backup, quietSince int64) error {
 	return nil
 }
 
+// keepsData reports whether the module's manifest names a data folder, so it may have
+// a data volume. It says yes when the package can't be read.
+func (s *Service) keepsData(ctx context.Context, r modRow) bool {
+	pkg, err := s.loadPackage(ctx, r.PackageID)
+	return err != nil || pkg.Manifest.Container.DataDir != ""
+}
+
 // containerFailed reports a bringDown error from stopping or removing the container.
 func containerFailed(errs []string) bool {
 	for _, e := range errs {
@@ -1904,7 +1911,16 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	// It goes before the schema: if the volume can't be removed, nothing is deleted
 	// yet, and the uninstall can be tried again against the same backup.
 	if rm, ok := s.d.Runtime.(DataRemover); ok && in.Data == "delete" {
-		if err := rm.RemoveData(ctx, id, backup); err != nil {
+		err := rm.RemoveData(ctx, id, backup)
+		if errors.Is(err, ErrSupervisorTooOld) && !s.keepsData(ctx, r) {
+			// No volume to delete, and a supervisor from before module data has
+			// no route for it: the uninstall goes on as it did with it.
+			err = nil
+		}
+		if err != nil {
+			if errors.Is(err, ErrSupervisorTooOld) {
+				return View{}, domain.Conflict("the supervisor needs an update before it can delete this module's files, so its data was kept. Update Togavsu, then try the uninstall again")
+			}
 			if errors.Is(err, ErrBackupLacksModuleData) {
 				// Nothing was deleted: the backup can't stand behind this delete, so
 				// a retry takes or names another one.
@@ -2039,10 +2055,43 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 	return out, nil
 }
 
+// reclaimSchemas gives the login of each module, installed or with its data kept,
+// back its schema and grants. A restore loads the database as the core's login with no owners or grants, so
+// without this a module would come back unable to read its tables. The core does it
+// before it reports healthy, and the supervisor starts modules only after that.
+func (s *Service) reclaimSchemas(ctx context.Context) error {
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id FROM core.modules ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.schemas.Reclaim(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Start re-registers every enabled module's widgets and sidebar entries when the core
 // starts. Help pages are persistent; the widget catalog and the sidebar are in memory.
 // A demo build registers only the modules it runs (demo.RunsModule).
 func (s *Service) Start(ctx context.Context) error {
+	if err := s.reclaimSchemas(ctx); err != nil {
+		return err
+	}
 	mods, err := s.Enabled(ctx)
 	if err != nil {
 		return err

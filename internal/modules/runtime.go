@@ -188,6 +188,9 @@ func (s *Supervisor) call(ctx context.Context, method, path string, body, out an
 		if resp.StatusCode == http.StatusNotFound {
 			err = fmt.Errorf("%w: %w", errSupervisorNotFound, err)
 		}
+		if routeMissing(resp.StatusCode, msg) {
+			err = fmt.Errorf("%w: %w", ErrSupervisorTooOld, err)
+		}
 		var code struct {
 			Error string `json:"error"`
 		}
@@ -237,6 +240,13 @@ func (s *Supervisor) Lease(ctx context.Context) (context.Context, func(), error)
 	}
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, limits().ProxyBodyBytes))
+		if routeMissing(resp.StatusCode, msg) {
+			// A supervisor from before leases has no module lock for a backup to
+			// take either, so the steps go ahead as they did with it.
+			resp.Body.Close()
+			cancel()
+			return ctx, func() {}, nil
+		}
 		err := fmt.Errorf("modules: supervisor lease: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
 		var code struct {
 			Error string `json:"error"`
@@ -276,6 +286,22 @@ var errSupervisorNotFound = errors.New("not found")
 // backup or restore holds the modules, so installs, updates, starts, stops and
 // removals wait.
 var ErrSupervisorBusy = errors.New("a backup or restore is running")
+
+// ErrSupervisorTooOld is a call to a route the running supervisor doesn't have yet:
+// the core was updated and the supervisor wasn't.
+var ErrSupervisorTooOld = errors.New("the supervisor needs an update for this step")
+
+// routeMissing reports an answer from a supervisor without the route: its router's
+// plain 404 or 405, not one of the supervisor's JSON errors.
+func routeMissing(status int, body []byte) bool {
+	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+		return false
+	}
+	var code struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal(body, &code) != nil || code.Error == ""
+}
 
 // ErrBackupLacksModuleData marks the supervisor's refusal to delete a module's
 // data volume against a backup with no copy of it.

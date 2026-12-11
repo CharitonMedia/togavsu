@@ -309,3 +309,39 @@ func TestCoreUpdate2GOccupancyUsesCalendarRead(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A core updated ahead of its supervisor keeps working: a supervisor without the
+// lease route answers with its router's plain 404 or 405, so the steps go ahead
+// without a lease, and a missing data route reads as a supervisor that needs an
+// update. The supervisor's own JSON 404 is still an error.
+func TestSupervisorFromBeforeLeases(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, http.StatusText(status), status)
+		}))
+		s := &modules.Supervisor{URL: srv.URL, Secret: "local-secret"}
+		ctx := context.Background()
+		leased, release, err := s.Lease(ctx)
+		if err != nil || modules.LeaseID(leased) != "" {
+			t.Fatalf("%d: lease from an older supervisor: %v", status, err)
+		}
+		release()
+		if err := s.RemoveData(ctx, "matter-clock", "b1"); !errors.Is(err, modules.ErrSupervisorTooOld) {
+			t.Fatalf("%d: data delete on an older supervisor: %v", status, err)
+		}
+		srv.Close()
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":"not_found","message":"not found"}`)
+	}))
+	defer srv.Close()
+	s := &modules.Supervisor{URL: srv.URL, Secret: "local-secret"}
+	if _, _, err := s.Lease(context.Background()); err == nil {
+		t.Fatal("a supervisor's own not-found answer granted a lease")
+	}
+	if err := s.RemoveData(context.Background(), "matter-clock", "b1"); err == nil || errors.Is(err, modules.ErrSupervisorTooOld) {
+		t.Fatalf("a supervisor's own not-found answer read as an older supervisor: %v", err)
+	}
+}

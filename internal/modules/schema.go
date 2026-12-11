@@ -114,11 +114,29 @@ func (s *Schemas) Provision(ctx context.Context, module string) (role, password 
 	stmts = append(stmts,
 		`GRANT `+quoteIdent(role)+` TO CURRENT_USER`,
 		`CREATE SCHEMA IF NOT EXISTS `+quoteIdent(schema)+` AUTHORIZATION `+quoteIdent(role),
-		`ALTER SCHEMA `+quoteIdent(schema)+` OWNER TO `+quoteIdent(role),
-		`REVOKE ALL ON SCHEMA `+quoteIdent(schema)+` FROM PUBLIC`,
-		`ALTER ROLE `+quoteIdent(role)+` SET search_path TO `+quoteIdent(schema),
-		`GRANT USAGE ON SCHEMA core TO `+quoteIdent(role),
 	)
+	for _, st := range stmts {
+		if _, err := s.DB.ExecContext(ctx, st); err != nil {
+			return "", "", fmt.Errorf("modules: provision %s: %w", module, err)
+		}
+	}
+	if err := s.grant(ctx, module, role); err != nil {
+		return "", "", err
+	}
+	return role, password, nil
+}
+
+// grant gives the module's login its schema, the objects in it and its few core
+// grants. Each statement can run again.
+func (s *Schemas) grant(ctx context.Context, module, role string) error {
+	schema := SchemaFor(module)
+	stmts := []string{
+		`GRANT ` + quoteIdent(role) + ` TO CURRENT_USER`,
+		`ALTER SCHEMA ` + quoteIdent(schema) + ` OWNER TO ` + quoteIdent(role),
+		`REVOKE ALL ON SCHEMA ` + quoteIdent(schema) + ` FROM PUBLIC`,
+		`ALTER ROLE ` + quoteIdent(role) + ` SET search_path TO ` + quoteIdent(schema),
+		`GRANT USAGE ON SCHEMA core TO ` + quoteIdent(role),
+	}
 	tables := make([]string, 0, len(coreRecords))
 	for _, t := range coreRecords {
 		tables = append(tables, t)
@@ -130,10 +148,83 @@ func (s *Schemas) Provision(ctx context.Context, module string) (role, password 
 	}
 	for _, st := range stmts {
 		if _, err := s.DB.ExecContext(ctx, st); err != nil {
-			return "", "", fmt.Errorf("modules: provision %s: %w", module, err)
+			return fmt.Errorf("modules: grant %s: %w", module, err)
 		}
 	}
-	return role, password, nil
+	return s.giveObjects(ctx, module, schema, role)
+}
+
+// giveObjects makes role the owner of every object in schema it doesn't own yet. A
+// restore loads the dump without owners or grants, as the core's login, so after one
+// the module's tables, views, sequences, functions and types belong to the core.
+// Indexes, triggers and a column's sequence follow their table.
+func (s *Schemas) giveObjects(ctx context.Context, module, schema, role string) error {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
+		         WHEN 'f' THEN 'FOREIGN TABLE' WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END,
+		       quote_ident(n.nspname) || '.' || quote_ident(c.relname)
+		  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+		   AND pg_get_userbyid(c.relowner) <> $2
+		   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
+		         AND d.objid = c.oid AND d.deptype IN ('a', 'i', 'e'))
+		UNION ALL
+		SELECT 'ROUTINE', quote_ident(n.nspname) || '.' || quote_ident(p.proname)
+		         || '(' || pg_get_function_identity_arguments(p.oid) || ')'
+		  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+		 WHERE n.nspname = $1 AND pg_get_userbyid(p.proowner) <> $2
+		   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+		         AND d.objid = p.oid AND d.deptype IN ('i', 'e'))
+		UNION ALL
+		SELECT CASE t.typtype WHEN 'd' THEN 'DOMAIN' ELSE 'TYPE' END,
+		       quote_ident(n.nspname) || '.' || quote_ident(t.typname)
+		  FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+		 WHERE n.nspname = $1 AND pg_get_userbyid(t.typowner) <> $2
+		   AND t.typtype IN ('c', 'd', 'e', 'r') AND t.typelem = 0
+		   AND (t.typrelid = 0 OR (SELECT c.relkind FROM pg_class c WHERE c.oid = t.typrelid) = 'c')
+		   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_type'::regclass
+		         AND d.objid = t.oid AND d.deptype = 'e')`, schema, role)
+	if err != nil {
+		return fmt.Errorf("modules: grant %s: %w", module, err)
+	}
+	var stmts []string
+	for rows.Next() {
+		var kind, name string
+		if err := rows.Scan(&kind, &name); err != nil {
+			rows.Close()
+			return fmt.Errorf("modules: grant %s: %w", module, err)
+		}
+		stmts = append(stmts, `ALTER `+kind+` `+name+` OWNER TO `+quoteIdent(role))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("modules: grant %s: %w", module, err)
+	}
+	for _, st := range stmts {
+		if _, err := s.DB.ExecContext(ctx, st); err != nil {
+			return fmt.Errorf("modules: grant %s: %w", module, err)
+		}
+	}
+	return nil
+}
+
+// Reclaim gives an installed module's login back its schema and grants, without a new
+// password, when the login exists and the schema is there. The core runs it for every
+// installed module at start, before the supervisor starts any module after a restore.
+func (s *Schemas) Reclaim(ctx context.Context, module string) error {
+	role, err := s.RoleName(ctx, module)
+	if err != nil {
+		return err
+	}
+	var ready bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)
+		AND EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $2)`, role, SchemaFor(module)).Scan(&ready); err != nil {
+		return err
+	}
+	if !ready {
+		return nil
+	}
+	return s.grant(ctx, module, role)
 }
 
 // SchemaExists reports whether the module's schema is present (kept data).
