@@ -87,7 +87,7 @@ type PlanProcessor struct {
 	// beforeCheckout runs once, on the next start_autopay_payment, before it is answered.
 	beforeCheckout func(in map[string]any)
 	// noCheckout is a base contract provider's: it doesn't provide start_autopay_payment,
-	// so an autopay's first payment opens no page and Pay needs no session for it.
+	// so it opens no page and Pay needs no session.
 	noCheckout bool
 }
 
@@ -109,8 +109,9 @@ func NewPlanProcessor(c *Core, module string) *PlanProcessor {
 
 // WithoutCheckout makes p a provider of the base payment.plans.v1 contract, the five
 // operations without start_autopay_payment (install it with PlanProcessorBaseManifest): it
-// refuses start_autopay_payment, and Pay records an autopay's first payment under the
-// processor grant alone, as for any module payment. It returns p.
+// refuses start_autopay_payment, and Pay needs no open session for the payment. The core
+// offers no autopay box for such a provider, since the client can pay a module only on the
+// page start_autopay_payment opens. It returns p.
 func (p *PlanProcessor) WithoutCheckout() *PlanProcessor {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -462,7 +463,7 @@ func (p *PlanProcessor) Grant(payment string) string {
 // completed and charge as the reference_number. The module can then schedule invoices
 // from charge. With the autopay box ticked, the payer enters the card only on the page
 // start_autopay_payment opened for init, so that session must be open; Pay ends it. A
-// provider made WithoutCheckout opened no page and records the payment under the grant.
+// provider made WithoutCheckout opens no page and needs no session.
 func (p *PlanProcessor) Pay(init Resp, charge string) Resp {
 	p.core.T.Helper()
 	payment, _ := init.JSON["payment_id"].(string)

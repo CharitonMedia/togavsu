@@ -358,17 +358,13 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 	}
 	if ask.On {
 		row.Autopay = &ProcessorAutopay{ClientUserID: p.UserID, CapCents: *ask.CapCents, AuthorizationText: ask.Text, AuthorizedIP: ask.IP}
-		// The core opens the module's page only when it provides the optional
-		// start_autopay_payment. A module with the five base payment.plans.v1 operations
-		// takes the payment through its processor authorization grant, as the base
-		// contract says, and the autopay turns on from the charge it records under it.
-		if s.autopayCheckoutReady(ctx, in.ProcessorModuleID) {
-			request, err := s.d.NewID()
-			if err != nil {
-				return ProcessorInit{}, err
-			}
-			row.Checkout = &ProcessorCheckout{RequestID: string(request), Status: checkoutWaiting}
+		// The client enters the card only on the module's page (start_autopay_payment);
+		// checkAutopayInput refused a module that doesn't provide it.
+		request, err := s.d.NewID()
+		if err != nil {
+			return ProcessorInit{}, err
 		}
+		row.Checkout = &ProcessorCheckout{RequestID: string(request), Status: checkoutWaiting}
 	}
 	credential := grantPrefix + string(row.ID) + "." + base64.RawURLEncoding.EncodeToString(secret)
 	capped := in.Destination == DestOperating && !in.InvoiceID.IsZero()
@@ -407,8 +403,8 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 		return ProcessorInit{}, err
 	}
 	if row.Checkout != nil {
-		// With the autopay box ticked and a module that provides start_autopay_payment, the
-		// client enters the card on the module's own page; the browser is sent there at once.
+		// With the autopay box ticked, the client enters the card on the module's own page
+		// (payment.plans.v1 start_autopay_payment); the browser is sent there at once.
 		return s.startAutopayCheckout(ctx, p, row, payBack)
 	}
 	return row, nil

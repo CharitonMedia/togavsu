@@ -4,20 +4,20 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
 )
 
-// TestAutopayModuleBaseContractEnrolls: a processor module that provides the five base
-// payment.plans.v1 operations and not the optional start_autopay_payment still gets new
-// invoice autopay, through the processor authorization grant the base contract describes.
-// The pay page offers the autopay box, the processor initialization is authorized with the
-// box ticked and answers no module page, the core makes no start_autopay_payment call,
-// the module records the charge under its grant with its charge id, autopay turns on with
-// that charge as its source, and a sent invoice is scheduled on the module from it.
-func TestAutopayModuleBaseContractEnrolls(t *testing.T) {
+// TestPayPageOffersNoAutopayWithoutModulePage: a processor module that provides the five
+// base payment.plans.v1 operations and not start_autopay_payment gets no autopay box. The
+// pay page has no card or bank account fields for a module, and an ordinary module payment
+// on it gives the client none either, so the only place a client can pay a module is the
+// page start_autopay_payment opens. Driven by the client's pay page, the box stays hidden,
+// the page says the module handles the payment as it does for any module, and nothing is
+// sent; it never tells the client the module has a payment that was never made. A
+// submission with autopay set anyway is refused before anything is stored or granted.
+func TestPayPageOffersNoAutopayWithoutModulePage(t *testing.T) {
 	c := coretest.New(t)
 	pp := coretest.NewPlanProcessor(c, "synthetic-plans").WithoutCheckout()
 	c.Serve("synthetic-plans", pp.Handler)
@@ -26,48 +26,36 @@ func TestAutopayModuleBaseContractEnrolls(t *testing.T) {
 	})
 	c.UsePlanProcessor("synthetic-plans")
 
-	body := autopayCheckoutBody(t, c)
-	start := c.Client.Must(http.StatusCreated, "POST", "/api/v1/payments/processor-initializations", body)
-	if start.JSON["autopay"] != true || start.JSON["status"] != "authorized" {
-		t.Fatalf("initialization with the autopay box: %s", start.Body)
+	run := driveClientPayPage(t, c)
+	if !run.Before.AutopayHidden || run.After != nil || run.Before.Loaded != 0 {
+		t.Fatalf("autopay box with a module that has no page for it: %+v, after %+v", run.Before, run.After)
 	}
-	if _, ok := start.JSON["authorization_url"]; ok {
-		t.Fatalf("a base contract module answered a page address: %s", start.Body)
+	if !strings.Contains(run.Before.Error, "selected payment processor module") || strings.Contains(run.Before.Error, "has your payment") {
+		t.Fatalf("pay page with the module: %q", run.Before.Error)
 	}
-	if n := len(scheduleCalls(pp, "start_autopay_payment")); n != 0 {
-		t.Fatalf("start_autopay_payment calls to a module that doesn't provide it: %d", n)
+	if init := run.answer("/api/v1/portal/pay/init"); init == nil || init.JSON["processor"] != "synthetic-plans" {
+		t.Fatalf("pay init from the page: %+v", run.Log)
+	} else if offer, _ := init.JSON["autopay"].(map[string]any); offer != nil && offer["offered"] == true {
+		t.Fatalf("autopay offered: %s", init.Body)
+	}
+	if run.answer("/api/v1/payments/processor-initializations") != nil {
+		t.Fatalf("the page sent a processor initialization: %+v", run.Log)
+	}
+
+	init := c.Client.Must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": c.Open})
+	forced := c.Client.Do("POST", "/api/v1/payments/processor-initializations", map[string]any{"processor_module_id": "synthetic-plans",
+		"contact_id": init.JSON["contact_id"], "matter_id": c.Open, "amount_cents": 5000, "destination": "trust", "trust_account_id": init.JSON["trust_account_id"],
+		"autopay": true, "autopay_cap_cents": moduleChargeCap, "autopay_authorization_text": "Synthetic terms"})
+	if forced.Code != http.StatusConflict || forced.JSON["code"] != "autopay_unavailable" {
+		t.Fatalf("autopay forced on a module without its page: %d %s", forced.Code, forced.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM billing_records WHERE kind = 'processor_initialization'`); n != 0 {
+		t.Fatalf("processor initializations stored: %d", n)
+	}
+	if n := len(scheduleCalls(pp, "start_autopay_payment")); n != 0 || pp.Refused() != 0 {
+		t.Fatalf("calls to the module: %d start_autopay_payment, %d refused", n, pp.Refused())
 	}
 	if c.Count(`SELECT count(*) FROM core.invoice_autopay`) != 0 {
-		t.Fatal("autopay turned on before the module charged")
-	}
-
-	// The module takes the payment as for any module payment and records it completed
-	// under the grant, with its own charge id as the reference_number.
-	if r := pp.Pay(start, "synthetic-base-charge-1"); r.Code != http.StatusCreated {
-		t.Fatalf("module payment: %d %s", r.Code, r.Body)
-	}
-	list := c.Client.Must(http.StatusOK, "GET", "/api/v1/invoice-autopay?status=active&matter_id="+c.Open, nil)
-	rows, _ := list.JSON["data"].([]any)
-	if len(rows) != 1 {
-		t.Fatalf("autopay after the module payment: %s", list.Body)
-	}
-	row := rows[0].(map[string]any)
-	if row["source_charge_id"] != "synthetic-base-charge-1" || row["source_payment_id"] != start.JSON["payment_id"] || row["processor"] != "synthetic-plans" ||
-		row["cap_cents"] != float64(moduleChargeCap) || row["authorization_text"] != body["autopay_authorization_text"] {
-		t.Fatalf("autopay source: %v", row)
-	}
-	autopay := row["id"].(string)
-
-	invoice, balance := sendModuleInvoice(t, c, 10)
-	held := pp.ScheduledInvoices()
-	if len(held) != 1 || held[0].InvoiceID != invoice || held[0].AmountCents != balance || held[0].SourceChargeID != "synthetic-base-charge-1" ||
-		held[0].AutopayID != autopay || held[0].ScheduledFor <= time.Now().UTC().Format(time.DateOnly) {
-		t.Fatalf("scheduled on the module: %+v for %d", held, balance)
-	}
-	if ch := autopayCharge(t, c, autopay, invoice); ch == nil || ch["status"] != "scheduled" || ch["processor"] != "synthetic-plans" {
-		t.Fatalf("core's charge: %v", ch)
-	}
-	if pp.Refused() != 0 {
-		t.Fatalf("calls refused: %d", pp.Refused())
+		t.Fatal("autopay turned on")
 	}
 }
