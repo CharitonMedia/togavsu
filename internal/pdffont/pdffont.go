@@ -160,8 +160,13 @@ func Split(s string, bold bool) []Run {
 				}
 			}
 		}
-		add(rs[i])
-		i++
+		// A letter and accents that don't compose print one by one. The whole run is done
+		// here, so each run of accents is scanned and normalized once, not again from each
+		// accent in it.
+		for _, r := range rs[i:j] {
+			add(r)
+		}
+		i = j
 	}
 	flush()
 	return runs

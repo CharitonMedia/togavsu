@@ -82,32 +82,38 @@ func TestInvoicePDFLongFirmNameWraps(t *testing.T) {
 			}
 		}
 	}
-	// The header of a continued page wraps inside the page too.
-	checkContinuedHeader(t, pdf, firm+" · Invoice "+inv.Number+" (continued)")
+	// The header of a continued page stays one line inside the page.
+	checkContinuedHeader(t, pdf, firm, " · Invoice "+inv.Number+" (continued)")
 }
 
-// checkContinuedHeader finds the lines of header, the small line at the top of each
-// continued page, and checks that they read back whole and stay inside the page width.
-func checkContinuedHeader(t *testing.T, pdf []byte, header string) {
+// checkContinuedHeader checks the small line at the top of every continued page: one line
+// inside the page width that reads whole, or that keeps the suffix whole after a firm name
+// cut short with "...". It returns how many continued pages have it.
+func checkContinuedHeader(t *testing.T, pdf []byte, firm, suffix string) int {
 	t.Helper()
 	L, _ := loadLayout()
-	var parts []string
-	for _, p := range pdfPlacedText(t, pdf) {
-		// The header starts at the top of the second page and its lines follow one another.
-		if len(parts) == 0 && (p.x != L.Margin || p.y != L.Top-L.SmallSize) {
+	placed := pdfPlacedText(t, pdf)
+	var pages int
+	for i, p := range placed {
+		if p.x != L.Margin || p.y != L.Top-L.SmallSize {
 			continue
 		}
-		if p.x != L.Margin || !strings.Contains(header, p.text) {
-			break
-		}
+		pages++
 		if w := textWidth(p.text, fontRegular, L.SmallSize); w > L.Right-L.Margin {
-			t.Fatalf("continued-page header line is %.1fpt wide, past the %.1fpt page", w, L.Right-L.Margin)
+			t.Fatalf("continued-page header is %.1fpt wide, past the %.1fpt page", w, L.Right-L.Margin)
 		}
-		parts = append(parts, p.text)
+		whole := strings.TrimSpace(firm + suffix)
+		if p.text != whole && !(strings.HasSuffix(p.text, "..."+suffix) && strings.HasPrefix(firm, strings.TrimSuffix(p.text, "..."+suffix))) {
+			t.Fatalf("continued-page header reads %q", p.text)
+		}
+		if i+1 < len(placed) && placed[i+1].x == L.Margin && placed[i+1].y == p.y-L.SmallLine {
+			t.Fatalf("continued-page header wrapped onto %q", placed[i+1].text)
+		}
 	}
-	if len(parts) == 0 || strings.Join(parts, " ") != header && strings.Join(parts, "") != header {
-		t.Fatalf("continued-page header did not wrap whole: %q", parts)
+	if pages == 0 {
+		t.Fatal("no continued-page header")
 	}
+	return pages
 }
 
 // A firm name or contact line that fits prints exactly as written, spacing included.
@@ -200,8 +206,103 @@ func TestReportPDFTallRowContinues(t *testing.T) {
 	if len(firmParts) < 2 || strings.Join(firmParts, "") != firm {
 		t.Fatalf("firm name did not wrap whole: %q", firmParts)
 	}
-	checkContinuedHeader(t, pdf, firm+" · Tall row (continued)")
+	checkContinuedHeader(t, pdf, firm, " · Tall row (continued)")
 	if !inOrder(got, "Charges", "Description", "First", "Charges (continued)", "Description", "Charges (continued)", "Description", "Last", "Total") {
 		t.Fatalf("tall row did not repeat the heading and header:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// checkOversizedFirm checks a PDF drawn with a firm name far too long for any header: the
+// name takes at most the layout's firm lines on the first page and ends in "...", each
+// continued page has its one-line header, and nothing but the footer prints below the body.
+func checkOversizedFirm(t *testing.T, pdf []byte, firm, suffix string) {
+	t.Helper()
+	L, _ := loadLayout()
+	pages := bytes.Count(pdf, []byte("/Type /Page /Parent"))
+	if pages < 2 {
+		t.Fatalf("drew %d page; the test needs a continued page", pages)
+	}
+	var firmLines int
+	var cut bool
+	for _, p := range pdfPlacedText(t, pdf) {
+		if p.y != L.FooterY && (p.y < L.BodyBottom || p.y > L.Top) {
+			t.Fatalf("%q printed at y=%v, outside the body", p.text, p.y)
+		}
+		if p.x == L.Margin && p.y != L.Top-L.SmallSize && p.text != "" && strings.Contains(firm, strings.TrimSuffix(p.text, "...")) {
+			firmLines++
+			cut = cut || strings.HasSuffix(p.text, "...")
+		}
+	}
+	if firmLines != L.FirmLines || !cut {
+		t.Fatalf("firm name took %d lines (cut short: %v); the layout gives it %d", firmLines, cut, L.FirmLines)
+	}
+	if n := checkContinuedHeader(t, pdf, firm, suffix); n != pages-1 {
+		t.Fatalf("%d continued-page headers on %d pages", n, pages)
+	}
+}
+
+// A firm name and address far longer than any header keep their lines at the top of the
+// first page, every continued page keeps its body room under a one-line header, and the
+// rows and totals all print inside the body.
+func TestInvoicePDFOversizedFirmName(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Oversized", "hourly", 0, 0)
+	for i := 0; i < 45; i++ {
+		f.logTime(f.attorney, m.ID, "2026-06-01", 5, nil)
+	}
+	inv := f.sent(m.ID)
+	firm := strings.TrimSpace(strings.Repeat("Hargrove Whitfield Abernathy and Pemberton ", 120))
+	address := strings.TrimSpace(strings.Repeat("1200 Long Street Suite 4\n", 60))
+	restore := overrideSettings(f.svc, settingOverride{"firm.name": firm, "firm.address": address})
+	defer restore()
+	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkXref(t, pdf)
+	checkOversizedFirm(t, pdf, firm, " · Invoice "+inv.Number+" (continued)")
+	L, _ := loadLayout()
+	var contact int
+	for _, p := range pdfPlacedText(t, pdf) {
+		if strings.HasPrefix(p.text, "1200 Long Street") {
+			contact++
+		}
+	}
+	if contact == 0 || contact > L.ContactLines {
+		t.Fatalf("address took %d lines; the layout allows %d", contact, L.ContactLines)
+	}
+	if got := pdfStrings(pdf); !inOrder(got, "Total") {
+		t.Fatal("totals missing")
+	}
+}
+
+// The report renderer keeps the same limits for a firm name far longer than any header.
+func TestReportPDFOversizedFirmName(t *testing.T) {
+	f := newFx(t)
+	firm := strings.TrimSpace(strings.Repeat("Hargrove Whitfield Abernathy and Pemberton ", 120))
+	restore := overrideSettings(f.svc, settingOverride{"firm.name": firm})
+	defer restore()
+	rows := make([][]string, 120)
+	for i := range rows {
+		rows[i] = []string{"Conference with client", "$1.00"}
+	}
+	r := PlainReport{
+		Title:  "Long firm",
+		Footer: "Synthetic report",
+		Sections: []ReportSection{{
+			Heading: "Charges",
+			Columns: []ReportColumn{{Name: "Description", Share: 0.8}, {Name: "Amount", Share: 0.2, Right: true}},
+			Rows:    rows,
+			Total:   []string{"Total", "$120.00"},
+		}},
+	}
+	pdf, err := f.svc.RenderReportPDF(f.ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkXref(t, pdf)
+	checkOversizedFirm(t, pdf, firm, " · Long firm (continued)")
+	if got := pdfStrings(pdf); !inOrder(got, "Charges", "Total") {
+		t.Fatal("report body missing")
 	}
 }

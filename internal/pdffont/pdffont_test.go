@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -212,5 +213,34 @@ func TestSplitLatin1Linear(t *testing.T) {
 	})
 	if allocs > 40 {
 		t.Fatalf("Split made %.0f allocations for one %d-byte run", allocs, len(s))
+	}
+}
+
+// A letter followed by a long run of accents that don't compose into one character is split
+// in one pass over the run. Normalizing the rest of the run again from each accent would
+// copy it once per accent, so the bytes allocated would grow with the square of its length.
+func TestSplitAccentRunLinear(t *testing.T) {
+	const n = 4000
+	s := "e" + strings.Repeat("́", n)
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	runs := Split(s, false)
+	runtime.ReadMemStats(&after)
+	var got strings.Builder
+	for _, r := range runs {
+		if r.Font == nil {
+			got.WriteString(r.Text)
+			continue
+		}
+		for _, src := range r.Source {
+			got.WriteString(src)
+		}
+	}
+	if got.String() != s {
+		t.Fatalf("split lost text: %d bytes back of %d", got.Len(), len(s))
+	}
+	if bytes := after.TotalAlloc - before.TotalAlloc; bytes > 4<<20 {
+		t.Fatalf("Split allocated %d bytes for a %d-byte accent run", bytes, len(s))
 	}
 }

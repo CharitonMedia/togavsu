@@ -3,7 +3,6 @@ package billing
 import (
 	"context"
 	"fmt"
-	"strings"
 )
 
 // PlainReport is a report other parts of the core print with the invoice PDF writer, so
@@ -66,10 +65,12 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 		y = L.Top - h - L.Gap - L.FirmSize
 	}
 	if firm != "" {
-		for i, part := range fitLines(firm, fontBold, L.FirmSize, width) {
-			if i > 0 {
+		var below bool
+		for _, part := range capLines(fitLines(firm, fontBold, L.FirmSize, width), L.FirmLines, fontBold, L.FirmSize, width) {
+			if below {
 				y -= L.FirmSize + 2
 			}
+			below = true
 			page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, part)
 		}
 		y -= L.Line + L.Gap
@@ -82,12 +83,11 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 	newPage := func() {
 		page = doc.page()
 		y = L.Top - L.SmallSize
-		for i, part := range fitLines(strings.TrimSpace(firm+" · "+r.Title+" (continued)"), fontRegular, L.SmallSize, width) {
-			if i > 0 {
-				y -= L.SmallLine
-			}
-			page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, part)
+		suffix := r.Title + " (continued)"
+		if firm != "" {
+			suffix = " · " + suffix
 		}
+		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, runningHeader(firm, suffix, L.SmallSize, width))
 		y -= L.Section
 	}
 	room := func(need float64) {

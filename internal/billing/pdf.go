@@ -24,6 +24,8 @@ import (
 // pdfLayout is the invoice page design in PDF points on US Letter: margins, columns, line
 // spacing and font sizes. It is a fixed page design shipped with the code, like the app stylesheet,
 // not a firm setting; the firm's name, contact lines, logo and terms come from the registry.
+// FirmLines and ContactLines are the most lines the firm name and the contact details take
+// at the top of the first page, so a very long name or address can't push the body off it.
 // UnitX, RateX and Right are the right edges of the Unit, Rate and Total columns (Total is
 // inset by Inset); ItemWidth is the width the billing item text wraps to.
 type pdfLayout struct {
@@ -53,6 +55,8 @@ type pdfLayout struct {
 	SmallSize     float64 `json:"small_size"`
 	HeadingDrop   float64 `json:"heading_drop"`
 	BalanceGap    float64 `json:"balance_gap"`
+	FirmLines     int     `json:"firm_lines"`
+	ContactLines  int     `json:"contact_lines"`
 }
 
 //go:embed pdf_layout.json
@@ -109,10 +113,12 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	// The firm block keeps left of the invoice block: a long name or contact line wraps
 	// within that column instead of running under the invoice details.
 	firmWidth := L.HeaderX - L.Gap - L.Margin
-	for i, line := range fitLines(firm, fontBold, L.FirmSize, firmWidth) {
-		if i > 0 {
+	var below bool
+	for _, line := range capLines(fitLines(firm, fontBold, L.FirmSize, firmWidth), L.FirmLines, fontBold, L.FirmSize, firmWidth) {
+		if below {
 			y -= L.FirmSize + 2
 		}
+		below = true
 		page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, line)
 	}
 	y -= L.Line + 2
@@ -128,11 +134,13 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 			}
 		}
 	}
+	var contactParts []string
 	for _, line := range contact {
-		for _, part := range fitLines(line, fontRegular, L.SmallSize+0.5, firmWidth) {
-			page.text(L.Margin, y, fontRegular, L.SmallSize+0.5, mutedColor, part)
-			y -= L.SmallLine
-		}
+		contactParts = append(contactParts, fitLines(line, fontRegular, L.SmallSize+0.5, firmWidth)...)
+	}
+	for _, part := range capLines(contactParts, L.ContactLines, fontRegular, L.SmallSize+0.5, firmWidth) {
+		page.text(L.Margin, y, fontRegular, L.SmallSize+0.5, mutedColor, part)
+		y -= L.SmallLine
 	}
 
 	// Invoice block, top right.
@@ -197,12 +205,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	newPage := func() {
 		page = doc.page()
 		y = L.Top - L.SmallSize
-		for i, part := range fitLines(firm+" · Invoice "+inv.Number+" (continued)", fontRegular, L.SmallSize, L.Right-L.Margin) {
-			if i > 0 {
-				y -= L.SmallLine
-			}
-			page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, part)
-		}
+		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, runningHeader(firm, " · Invoice "+inv.Number+" (continued)", L.SmallSize, L.Right-L.Margin))
 		y -= L.Section
 	}
 	heading := func(title string) {
@@ -418,18 +421,67 @@ var loadFonts = sync.OnceValue(func() pdfFonts {
 // follow it are one character, never split, and measure as the glyph they compose into.
 func breakWord(w string, f pdfFont, size, width float64) []string {
 	var out []string
-	start, used := 0, 0.0
+	// pos is the width measured so far and from is where the current piece starts in it.
+	var start int
+	var pos, from float64
 	for i := 0; i < len(w); {
 		j := clusterEnd(w, i)
 		cw := textWidth(w[i:j], f, size)
-		if used+cw > width && i > start {
+		if pos+cw-from > width && i > start {
 			out = append(out, w[start:i])
-			start, used = i, 0
+			start, from = i, pos
 		}
-		used += cw
+		pos += cw
 		i = j
 	}
 	return append(out, w[start:])
+}
+
+// elide cuts s to fit width, whole characters only, and ends it in "..." when anything
+// was cut. Text that fits comes back unchanged.
+func elide(s string, f pdfFont, size, width float64) string {
+	if textWidth(s, f, size) <= width {
+		return s
+	}
+	const dots = "..."
+	room := width - textWidth(dots, f, size)
+	var cut int
+	var used float64
+	for i := 0; i < len(s); {
+		j := clusterEnd(s, i)
+		used += textWidth(s[i:j], f, size)
+		if used > room {
+			break
+		}
+		cut = j
+		i = j
+	}
+	return strings.TrimRight(s[:cut], " ") + dots
+}
+
+// capLines keeps the first most of lines. When lines run longer, the last one kept ends in
+// "..." so the reader can see the text goes on. A header drawn from it keeps a fixed
+// height, however long the firm's settings are.
+func capLines(lines []string, most int, f pdfFont, size, width float64) []string {
+	if len(lines) <= most {
+		return lines
+	}
+	kept := lines[:most]
+	if len(kept) == 0 {
+		return kept
+	}
+	last := len(kept) - 1
+	kept[last] = elide(kept[last]+" "+lines[most], f, size, width)
+	return kept
+}
+
+// runningHeader is the one small line at the top of every continued page: the firm name
+// and suffix, with the name cut short when the whole line won't fit, so the line never
+// wraps and the body below keeps its room.
+func runningHeader(firm, suffix string, size, width float64) string {
+	firm = strings.Join(strings.Fields(firm), " ")
+	name := elide(firm, fontRegular, size, width-textWidth(suffix, fontRegular, size))
+	return elide(strings.TrimSpace(name+suffix), fontRegular, size, width)
 }
 
 // clusterEnd is the byte offset just past the character that starts at i in w: its first
