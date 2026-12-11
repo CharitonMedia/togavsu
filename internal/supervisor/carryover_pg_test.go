@@ -107,7 +107,7 @@ func TestCarryApplyMarksBillingRowsForReindex(t *testing.T) {
 		{Key: "b", Table: "core.billing_records", Op: CarryAdded, SavedColumns: []string{"kind", "id", "body", "indexed"}, Saved: []string{"time_entry", "t1", "{}", "1"}},
 		{Key: "p", Table: "core.practice_records", Op: CarryAdded, SavedColumns: []string{"kind", "id", "body"}, Saved: []string{"time", "t2", "{}"}},
 	}
-	plan, err := buildCarryApply(rels, items)
+	plan, err := buildCarryApply(rels, items, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,17 +132,28 @@ func TestCarryApplyScript(t *testing.T) {
 		{Key: "n-del", Table: "app.nokey", Op: CarryDeleted, RestoredColumns: []string{"a", "b"}, Restored: []string{"1", CarryNull}},
 		{Key: "l-add", Table: "core.audit_log", Op: CarryAdded, SavedColumns: []string{"id", "msg"}, Saved: []string{"9", "m"}},
 	}
-	plan, err := buildCarryApply(rels, items)
+	plan, err := buildCarryApply(rels, items, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	script := plan.script.b.String()
 	want := []string{
 		carrySession + "BEGIN;\n",
+		// Every table written, and every table that points at one deleted from, is locked.
+		`LOCK TABLE "app"."child", "app"."nokey", "app"."parent", "core"."audit_log" IN EXCLUSIVE MODE;`,
+		// Each item is checked inside the write: the changed row still reads as restored.
+		`CREATE TEMP TABLE carry_check_2 ON COMMIT DROP AS SELECT "id" AS carry_v0, "name" AS carry_v1 FROM "app"."parent" WITH NO DATA;`,
+		"COPY pg_temp.carry_check_2 (carry_v0, carry_v1) FROM STDIN;\n1\tone\n\\.\n",
+		`IF EXISTS (SELECT 1 FROM pg_temp.carry_check_2 AS carry_d WHERE NOT EXISTS (SELECT 1 FROM ONLY "app"."parent" AS carry_t WHERE carry_t."id"::text IS NOT DISTINCT FROM carry_d.carry_v0::text AND carry_t."name"::text IS NOT DISTINCT FROM carry_d.carry_v1::text)) THEN RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'carry-over row changed before the write';`,
 		// Parents before children; tables with no parent among them come first, by name.
 		`CREATE TEMP TABLE carry_0 ON COMMIT DROP AS SELECT "id", "name" FROM "app"."parent" WITH NO DATA;`,
 		"COPY pg_temp.carry_0 (\"id\", \"name\") FROM STDIN;\n3\tthree\n1\tuno\n\\.\n",
+		// The write runs as the table's owner, who may read the temp table.
+		`WHERE c.oid = '"app"."parent"'::regclass;`,
+		`EXECUTE format('GRANT SELECT ON pg_temp.%I TO %I', 'carry_0', carry_o);`,
+		`EXECUTE format('SET LOCAL ROLE %I', carry_o);`,
 		`INSERT INTO "app"."parent" ("id", "name") SELECT "id", "name" FROM pg_temp.carry_0 ON CONFLICT ("id") DO UPDATE SET "name" = EXCLUDED."name";`,
+		"RESET ROLE;\n",
 		`INSERT INTO "core"."audit_log" ("id", "msg") SELECT "id", "msg" FROM pg_temp.carry_1 ON CONFLICT DO NOTHING;`,
 		"COPY pg_temp.carry_2 (\"id\", \"parent_id\", \"body\") FROM STDIN;\n11\t3\ta\\tb\n\\.\n",
 		`INSERT INTO "app"."child" ("id", "parent_id", "body") SELECT "id", "parent_id", "body" FROM pg_temp.carry_2 ON CONFLICT ("id") DO UPDATE SET "parent_id" = EXCLUDED."parent_id", "body" = EXCLUDED."body";`,
@@ -150,7 +161,13 @@ func TestCarryApplyScript(t *testing.T) {
 		"COPY pg_temp.carry_3 (\"id\") FROM STDIN;\n12\n\\.\n",
 		`DELETE FROM ONLY "app"."child" AS carry_t USING pg_temp.carry_3 AS carry_d WHERE carry_t."id" = carry_d."id";`,
 		"COPY pg_temp.carry_4 (\"id\") FROM STDIN;\n2\n\\.\n",
+		// No row the job keeps may point at a row it deletes.
+		`WHERE con.contype = 'f' AND con.confrelid = '"app"."parent"'::regclass`,
+		`|| ' JOIN pg_temp.carry_4 AS carry_d ON ' || 'carry_t."id" = carry_d."id"'`,
+		`MESSAGE = 'carry-over row still referenced by a newer row'`,
+		`EXECUTE format('GRANT SELECT ON pg_temp.%I TO %I', 'carry_4', carry_o);`,
 		`DELETE FROM ONLY "app"."parent" AS carry_t USING pg_temp.carry_4 AS carry_d WHERE carry_t."id" = carry_d."id";`,
+		"RESET ROLE;\n",
 		"COPY pg_temp.carry_5 (\"carry_item\", \"a\", \"b\") FROM STDIN;\n0\t1\t\\N\n\\.\n",
 		`DELETE FROM ONLY "app"."nokey" AS carry_t WHERE (carry_t.tableoid, carry_t.ctid) = (SELECT carry_s.tableoid, carry_s.ctid FROM ONLY "app"."nokey" AS carry_s, pg_temp.carry_5 AS carry_d WHERE carry_d."carry_item" = 0 AND carry_s."a"::text IS NOT DISTINCT FROM carry_d."a"::text AND carry_s."b"::text IS NOT DISTINCT FROM carry_d."b"::text LIMIT 1);`,
 		`SELECT setval('app.parent_id_seq'::regclass, carry_m.m) FROM (SELECT max("id") AS m FROM "app"."parent") AS carry_m, app.parent_id_seq AS carry_s`,
@@ -202,7 +219,7 @@ func TestCarryApplyRefuses(t *testing.T) {
 		"bad op":        {Key: "k", Table: "app.parent", Op: "moved", SavedColumns: []string{"id"}, Saved: []string{"1"}},
 	}
 	for name, it := range cases {
-		if _, err := buildCarryApply(rels, []CarryItem{it}); err == nil || !errors.Is(err, ErrBadRequest) {
+		if _, err := buildCarryApply(rels, []CarryItem{it}, nil, ""); err == nil || !errors.Is(err, ErrBadRequest) {
 			t.Errorf("%s: error %v", name, err)
 		}
 	}

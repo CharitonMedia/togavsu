@@ -44,6 +44,8 @@ type fakeCarry struct {
 	// locked are more lists, older than carrySetA, that the supervisor can't open with
 	// the backup passphrase it reads now: listed, with each detail 409 carryover_unreadable.
 	locked []string
+	// saved, when set, is the detail's saved_walls: the walls of the safety backup.
+	saved map[string]any
 }
 
 func (f *fakeCarry) detail() map[string]any {
@@ -55,7 +57,7 @@ func (f *fakeCarry) detail() map[string]any {
 		}
 		return def
 	}
-	return map[string]any{
+	out := map[string]any{
 		"id": carrySetA, "restore_id": "restore-20261112T090200Z-00000000000000bb", "backup_id": "20261112T090000Z-0123456789abcdef",
 		"safety_backup_id": "20261112T090100Z-00000000000000aa", "created_at": "2026-11-12T09:02:00Z",
 		"counts": map[string]int{"pending": 2, "applied": 0, "waiting": 1, "conflict": 1, "left_out": 0, "refused": 0}, "history": 3,
@@ -74,6 +76,10 @@ func (f *fakeCarry) detail() map[string]any {
 				"reason": "This version has no intake.intake_forms table yet. The record waits for an update that adds it.", "history_count": 0},
 		}, f.extra...),
 	}
+	if f.saved != nil {
+		out["saved_walls"] = f.saved
+	}
+	return out
 }
 
 func (f *fakeCarry) routes(mux *http.ServeMux) {

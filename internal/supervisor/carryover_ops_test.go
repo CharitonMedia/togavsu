@@ -24,6 +24,8 @@ type fakeCarryDB struct {
 	rowsErr  error
 	readErr  error
 	applied  [][]CarryItem
+	// forced holds the forced rows each Apply was handed, in call order.
+	forced []map[string]carryLive
 	// commits holds the jobs whose Apply committed, as carryCommitTable does.
 	commits map[string]bool
 	// onRows runs inside the nth call to Rows (from 1), before it answers.
@@ -31,6 +33,11 @@ type fakeCarryDB struct {
 	rowsCalls int
 	// walls holds each matter's live wall rows, as WallVersions hashes them.
 	walls map[string][]string
+	// lostAnswer makes Apply commit and then return this error, as a connection that
+	// drops after COMMIT does.
+	lostAnswer error
+	// committedErr makes Committed fail, as an unreachable database does.
+	committedErr error
 }
 
 func (f *fakeCarryDB) step(s string) {
@@ -125,13 +132,17 @@ func (f *fakeCarryDB) WallVersions(_ context.Context, matters []string) (map[str
 func (f *fakeCarryDB) Committed(_ context.Context, job string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.committedErr != nil {
+		return false, f.committedErr
+	}
 	return f.commits[job], nil
 }
 
-func (f *fakeCarryDB) Apply(_ context.Context, job string, items []CarryItem) error {
+func (f *fakeCarryDB) Apply(_ context.Context, job string, items []CarryItem, forced map[string]carryLive) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.step("apply")
+	f.forced = append(f.forced, forced)
 	if f.applyErr != nil {
 		return f.applyErr
 	}
@@ -140,6 +151,9 @@ func (f *fakeCarryDB) Apply(_ context.Context, job string, items []CarryItem) er
 		f.commits = map[string]bool{}
 	}
 	f.commits[job] = true
+	if f.lostAnswer != nil {
+		defer func() { err = f.lostAnswer }()
+	}
 	for _, it := range items {
 		if it.Op == CarryDeleted {
 			delete(f.rows, it.Key)
@@ -318,7 +332,7 @@ func TestCarryDetailStatuses(t *testing.T) {
 }
 
 func TestCarryBringBackRefusesAndForces(t *testing.T) {
-	c, _, _, _ := testCarryover(t)
+	c, db, _, _ := testCarryover(t)
 	ctx := t.Context()
 	for _, key := range []string{"notable", "sealed", "done", "changed"} {
 		_, err := c.BringBack(ctx, carryTestSet, []string{key}, nil, false, false, "u1")
@@ -346,6 +360,14 @@ func TestCarryBringBackRefusesAndForces(t *testing.T) {
 	got, err := c.Job(carryTestSet, job.ID)
 	if err != nil || got.Status != "completed" || got.Applied != 1 || !got.Force {
 		t.Fatalf("%+v %v", got, err)
+	}
+	// Apply gets the live row the admin chose to replace, so it checks it again inside
+	// the write.
+	if len(db.forced) != 1 {
+		t.Fatalf("Apply calls %d", len(db.forced))
+	}
+	if was, ok := db.forced[0]["changed"]; !ok || !was.found || strings.Join(was.row, ",") != "time,r3,edited,m1" || len(db.forced[0]) != 1 {
+		t.Fatalf("forced %+v", db.forced[0])
 	}
 	d, err := c.Detail(ctx, carryTestSet)
 	if err != nil {
@@ -798,4 +820,90 @@ func TestCarryLeaveOutWhileBusy(t *testing.T) {
 	if _, err := c.LeaveOut(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u2"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestCarryApplyLostAnswerCommitted(t *testing.T) {
+	c, db, _, _ := testCarryover(t)
+	db.lostAnswer = errors.New("psql: server closed the connection unexpectedly")
+	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "completed" || got.Applied != len(got.Items) || got.Unconfirmed {
+		t.Fatalf("%+v", got)
+	}
+	st, _ := c.Store.State(carryTestSet)
+	if st.Marks["pending"].State != CarryApplied {
+		t.Fatalf("committed write not marked: %+v", st.Marks["pending"])
+	}
+}
+
+func TestCarryApplyLostAnswerUnconfirmedSettles(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
+	db.lostAnswer = errors.New("psql: server closed the connection unexpectedly")
+	db.committedErr = errors.New("psql: could not connect to server")
+	job, err := c.BringBack(t.Context(), carryTestSet, []string{"pending"}, nil, false, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "running" || !got.Unconfirmed || strings.Contains(got.Error, "Nothing was written") {
+		t.Fatalf("lost answer recorded as an outcome: %+v", got)
+	}
+	if !containsStep(*order, "restart:core-1") || rt.states["core-1"] != "running" {
+		t.Fatalf("core not restarted: %v", *order)
+	}
+	if release, ok := c.Gate.Try(); !ok {
+		t.Fatal("gate still held")
+	} else {
+		release()
+	}
+	// While the record can't be read, changes to the list wait.
+	if _, err := c.LeaveOut(t.Context(), carryTestSet, []string{"skip"}, nil, false, false, "u1"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("leave-out ran past an unconfirmed write: %v", err)
+	}
+	if err := c.Delete(t.Context(), carryTestSet); !errors.Is(err, ErrBusy) {
+		t.Fatalf("delete ran past an unconfirmed write: %v", err)
+	}
+	// Once the database answers, the next request settles the job from the record.
+	db.mu.Lock()
+	db.committedErr = nil
+	db.mu.Unlock()
+	if _, err := c.LeaveOut(t.Context(), carryTestSet, []string{"skip"}, nil, false, true, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = c.Job(carryTestSet, job.ID)
+	if got.Status != "completed" || got.Applied != len(got.Items) || got.Unconfirmed {
+		t.Fatalf("%+v", got)
+	}
+	st, _ := c.Store.State(carryTestSet)
+	if st.Marks["pending"].State != CarryApplied || st.Marks["pending"].Job != job.ID {
+		t.Fatalf("%+v", st.Marks["pending"])
+	}
+}
+
+func TestCarryRecoverSettlesUnconfirmed(t *testing.T) {
+	c, db, _, order := testCarryover(t)
+	job := CarryJob{ID: "job-20261211T020000Z-0000000000000001", SetID: carryTestSet, Status: "running", Unconfirmed: true, Items: []string{"pending"}, By: "u1", Stopped: []string{"core-1"}}
+	if err := c.Store.PutJob(carryTestSet, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Job(carryTestSet, job.ID)
+	if got.Status != "failed" || got.Unconfirmed || !strings.Contains(got.Error, "Nothing was written") {
+		t.Fatalf("%+v", got)
+	}
+	if containsStep(*order, "restart:core-1") {
+		t.Fatalf("settling restarted a core: %v", *order)
+	}
+	_ = db
 }

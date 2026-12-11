@@ -217,7 +217,7 @@ func TestCarryApply(t *testing.T) {
 	if !reflect.DeepEqual(before, want) {
 		t.Fatalf("rows before %q, want %q", before, want)
 	}
-	if err := c.Apply(ctx, carryTestJobID(), items); err != nil {
+	if err := c.Apply(ctx, carryTestJobID(), items, nil); err != nil {
 		t.Fatal(err)
 	}
 	parents := carryQuery(t, c, "SELECT id || ':' || name || ':' || note FROM carry_test_apply.parent ORDER BY id")
@@ -255,7 +255,7 @@ func TestCarryApplyRollsBack(t *testing.T) {
 		SavedColumns: []string{"id", "name", "note"}, Saved: []string{"5", "five", "n"}}
 	orphan := CarryItem{Key: "orphan", Table: "carry_test_apply.child", Op: CarryAdded, KeyColumns: []string{"id"},
 		SavedColumns: []string{"id", "parent_id", "body"}, Saved: []string{"20", "99", "x"}}
-	err := c.Apply(ctx, carryTestJobID(), []CarryItem{good, orphan})
+	err := c.Apply(ctx, carryTestJobID(), []CarryItem{good, orphan}, nil)
 	if err == nil {
 		t.Fatal("orphan child applied")
 	}
@@ -273,7 +273,7 @@ func TestCarryApplyRollsBack(t *testing.T) {
 	// A value COPY cannot read names the item.
 	bad := CarryItem{Key: "bad-int", Table: "carry_test_apply.child", Op: CarryAdded, KeyColumns: []string{"id"},
 		SavedColumns: []string{"id", "parent_id", "body"}, Saved: []string{"abc", "1", "x"}}
-	err = c.Apply(ctx, carryTestJobID(), []CarryItem{good, bad})
+	err = c.Apply(ctx, carryTestJobID(), []CarryItem{good, bad}, nil)
 	if err == nil || !strings.Contains(err.Error(), "item bad-int") || !strings.Contains(err.Error(), "carry_test_apply.child") {
 		t.Fatalf("error %v", err)
 	}
@@ -283,12 +283,12 @@ func TestCarryApplyRollsBack(t *testing.T) {
 	// A saved value for a column the live table lacks is refused before anything runs.
 	lost := CarryItem{Key: "lost", Table: "carry_test_apply.parent", Op: CarryAdded, KeyColumns: []string{"id"},
 		SavedColumns: []string{"id", "name", "removed"}, Saved: []string{"6", "six", "kept"}}
-	if err := c.Apply(ctx, carryTestJobID(), []CarryItem{good, lost}); err == nil || !strings.Contains(err.Error(), "removed") {
+	if err := c.Apply(ctx, carryTestJobID(), []CarryItem{good, lost}, nil); err == nil || !strings.Contains(err.Error(), "removed") {
 		t.Fatalf("error %v", err)
 	}
 	// The same column holding NULL is dropped and the row applies.
 	lost.Saved[2] = CarryNull
-	if err := c.Apply(ctx, carryTestJobID(), []CarryItem{lost}); err != nil {
+	if err := c.Apply(ctx, carryTestJobID(), []CarryItem{lost}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if n := carryQuery(t, c, "SELECT note FROM carry_test_apply.parent WHERE id = 6"); len(n) != 1 || n[0] != "dflt" {
@@ -315,7 +315,7 @@ INSERT INTO carry_test_nokey.t VALUES (1, 'x', '{"k": 1}'), (1, 'x', '{"k": 1}')
 	if want := map[string][]string{"del": {"1", "x", `{"k": 1}`}}; !reflect.DeepEqual(rows, want) {
 		t.Fatalf("rows %q, want %q", rows, want)
 	}
-	if err := c.Apply(ctx, carryTestJobID(), []CarryItem{del, add}); err != nil {
+	if err := c.Apply(ctx, carryTestJobID(), []CarryItem{del, add}, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := carryQuery(t, c, "SELECT a || ':' || b FROM carry_test_nokey.t ORDER BY a")
@@ -325,7 +325,7 @@ INSERT INTO carry_test_nokey.t VALUES (1, 'x', '{"k": 1}'), (1, 'x', '{"k": 1}')
 	changed := CarryItem{Key: "chg", Table: "carry_test_nokey.t", Op: CarryChanged,
 		SavedColumns: []string{"a", "b", "doc"}, Saved: []string{"2", "w", CarryNull},
 		RestoredColumns: []string{"a", "b", "doc"}, Restored: []string{"2", "y", CarryNull}}
-	if err := c.Apply(ctx, carryTestJobID(), []CarryItem{changed}); err == nil {
+	if err := c.Apply(ctx, carryTestJobID(), []CarryItem{changed}, nil); err == nil {
 		t.Fatal("changed row of a table with no key applied")
 	}
 }
@@ -369,16 +369,17 @@ INSERT INTO core.audit_log VALUES (1, 'restored');`)); err != nil {
 	deleted := CarryItem{Key: "a1d", Table: "core.audit_log", Op: CarryDeleted, KeyColumns: []string{"id"},
 		RestoredColumns: []string{"id", "msg"}, Restored: []string{"1", "restored"}}
 	for _, bad := range []CarryItem{changed, deleted} {
-		if err := ledger.Apply(ctx, carryTestJobID(), []CarryItem{add, bad}); err == nil || !strings.Contains(err.Error(), "append-only") {
+		if err := ledger.Apply(ctx, carryTestJobID(), []CarryItem{add, bad}, nil); err == nil || !strings.Contains(err.Error(), "append-only") {
 			t.Fatalf("%s: error %v", bad.Op, err)
 		}
 	}
 	// An added row held by a different row with the same unique values was never written,
-	// so the job fails and writes nothing.
+	// so the job fails and writes nothing. The admin chose it over the live row (force).
 	other := CarryItem{Key: "a1a", Table: "core.audit_log", Op: CarryAdded, KeyColumns: []string{"id"},
 		SavedColumns: []string{"id", "msg"}, Saved: []string{"1", "other"}}
+	live := carryLive{row: []string{"1", "restored"}, found: true}
 	job := carryTestJobID()
-	if err := ledger.Apply(ctx, job, []CarryItem{add, other}); err == nil || !strings.Contains(err.Error(), "already holds the same unique values") {
+	if err := ledger.Apply(ctx, job, []CarryItem{add, other}, map[string]carryLive{"a1a": live}); err == nil || !strings.Contains(err.Error(), "already holds the same unique values") {
 		t.Fatalf("error %v", err)
 	}
 	if done, err := ledger.Committed(ctx, job); err != nil || done {
@@ -388,7 +389,7 @@ INSERT INTO core.audit_log VALUES (1, 'restored');`)); err != nil {
 	same := CarryItem{Key: "a1s", Table: "core.audit_log", Op: CarryAdded, KeyColumns: []string{"id"},
 		SavedColumns: []string{"id", "msg"}, Saved: []string{"1", "restored"}}
 	job = carryTestJobID()
-	if err := ledger.Apply(ctx, job, []CarryItem{add, same}); err != nil {
+	if err := ledger.Apply(ctx, job, []CarryItem{add, same}, map[string]carryLive{"a1s": live}); err != nil {
 		t.Fatal(err)
 	}
 	if done, err := ledger.Committed(ctx, job); err != nil || !done {
@@ -437,8 +438,10 @@ UPDATE core.files SET current_version_id = 'v2-staff';`)); err != nil {
 		RestoredColumns: []string{"id", "current_version_id"}, Restored: []string{"f1", "v1"}}
 	version := CarryItem{Key: "ver", Table: "core.file_versions", Op: CarryAdded, KeyColumns: []string{"id"},
 		SavedColumns: []string{"id", "file_id", "version"}, Saved: []string{"v2-carried", "f1", "2"}}
+	// The admin chose the file over the version staff saved (force).
+	forced := map[string]carryLive{"file": {row: []string{"f1", "v2-staff"}, found: true}}
 	job := carryTestJobID()
-	if err := db.Apply(ctx, job, []CarryItem{file, version}); err == nil || !strings.Contains(err.Error(), "already holds the same unique values") {
+	if err := db.Apply(ctx, job, []CarryItem{file, version}, forced); err == nil || !strings.Contains(err.Error(), "already holds the same unique values") {
 		t.Fatalf("error %v", err)
 	}
 	got, err := psqlLines(ctx, c.bin(), url, "SELECT f.current_version_id || ':' || v.version FROM core.files f JOIN core.file_versions v ON v.id = f.current_version_id")
@@ -467,7 +470,7 @@ INSERT INTO carry_test_ident.t (name) VALUES ('one'), ('two');`)
 			SavedColumns: []string{"id", "name"}, Saved: []string{"2", "deux"},
 			RestoredColumns: []string{"id", "name"}, Restored: []string{"2", "two"}},
 	}
-	if err := c.Apply(context.Background(), carryTestJobID(), items); err != nil {
+	if err := c.Apply(context.Background(), carryTestJobID(), items, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := carryQuery(t, c, "SELECT id || ':' || name FROM carry_test_ident.t ORDER BY id")
@@ -494,7 +497,7 @@ INSERT INTO carry_test_billing.billing_records VALUES ('invoice', 'i1', 'old', 1
 		{Key: "chg", Table: tb, Op: CarryChanged, KeyColumns: []string{"kind", "id"}, SavedColumns: cols, Saved: []string{"invoice", "i1", "paid", "1"},
 			RestoredColumns: cols, Restored: []string{"invoice", "i1", "old", "1"}, Fields: []string{"body"}},
 	}
-	if err := c.Apply(context.Background(), carryTestJobID(), items); err != nil {
+	if err := c.Apply(context.Background(), carryTestJobID(), items, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := carryQuery(t, c, "SELECT kind || ':' || id || ':' || body || ':' || indexed FROM carry_test_billing.billing_records ORDER BY kind, id")

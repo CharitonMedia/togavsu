@@ -154,6 +154,21 @@ type CarrySet struct {
 	Source    string      `json:"source,omitempty"`
 	CreatedAt time.Time   `json:"created_at"`
 	Items     []CarryItem `json:"items"`
+	// SavedWalls are the matter walls as staff left them, read from the safety backup
+	// (CarrySavedWalls): by matter id, the users each wall lets in. A matter listed here
+	// was walled; a matter not listed had no wall. The core checks this wall beside the
+	// wall now, so a wall staff removed or widened after the restore lets no one outside
+	// the saved wall see or act on the saved work. Nil for a set saved before it was kept
+	// (the core then works the saved wall out from the wall now and the wall rows among
+	// the items) and for a safety backup with no core.practice_records table. Kept only
+	// in the encrypted rows, never in the header or state file. Not omitempty: an empty
+	// map (nothing was walled) has to read back as empty, not as a set from before.
+	SavedWalls map[string]CarrySavedWall `json:"saved_walls"`
+}
+
+// CarrySavedWall is one matter's wall in the safety backup: the users it lets in, sorted.
+type CarrySavedWall struct {
+	Users []string `json:"users"`
 }
 
 // CarryMark is what the admin did with one item. Kept apart from the set's rows, in the
@@ -190,6 +205,12 @@ type CarryJob struct {
 	// supervisor keeps starting the cores in Stopped until they are, at startup and on
 	// its schedule, and clears it then.
 	Restart bool `json:"restart,omitempty"`
+	// Unconfirmed is set on a running job whose write returned an error before
+	// Togavsu could read whether it committed (the connection dropped, for example).
+	// The job stays running until the commit record settles it: at the next start, and
+	// before any bring-back, leave-out or delete on its list. It stays in the state file
+	// and the core doesn't show it.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
 }
 
 // CarryLiveTable is a live table's columns and primary key.
@@ -199,6 +220,11 @@ type CarryLiveTable struct {
 	// AppendOnly is true for a table the core may only insert into: the audit log and
 	// the sealed ledgers (internal/ledgerseal). Only CarryAdded items apply there.
 	AppendOnly bool
+	// Defaults are the live columns' defaults, read from the catalog. A column a
+	// migration added holds its default in every row that was there before it, so a
+	// changed item's column the restore had no place for is checked against it. A
+	// column missing here has an unknown default.
+	Defaults CarryDefaults
 }
 
 // CarryDB is the live database side of carry-over. PsqlCarry implements it with psql.
@@ -210,8 +236,11 @@ type CarryDB interface {
 	// byte for byte as the dump wrote it. Columns are the live table's columns. A name
 	// with no live table is left out of the result.
 	Read(ctx context.Context, tables []string) (CarryData, error)
-	// Rows returns the live row for each item's key, in the item's RestoredColumns order
-	// when it has them, else SavedColumns; an item whose row is not there is absent.
+	// Rows returns the live row for each item's key, in carryLiveColumns order: the
+	// item's RestoredColumns when it has them, else SavedColumns, then every saved
+	// column the restored row lacks, so the conflict check sees each column a
+	// bring-back writes. A column the live table lacks reads as \N; an item whose row is
+	// not there is absent.
 	Rows(ctx context.Context, items []CarryItem) (map[string][]string, error)
 	// Lookup returns every live table's foreign keys and, for each lookup, the live rows
 	// of its table whose column holds one of its raw COPY values (the first row per
@@ -226,10 +255,13 @@ type CarryDB interface {
 	// Apply writes the items in one transaction: an added or changed item inserts its
 	// Saved row or replaces the live row with it (columns the item doesn't carry keep
 	// their live value or default), and a deleted item deletes the live row. A sequence
-	// behind a written column moves past the highest value written. Any error rolls the
-	// whole transaction back; a refused item is named, and an error Postgres raises
-	// names the table it failed on.
-	Apply(ctx context.Context, job string, items []CarryItem) error
+	// behind a written column moves past the highest value written. Inside the write it
+	// checks again that each item reads as expected: a forced item as the live row in
+	// forced (by item key, as recheck holds it), any other as the restore left it, so a
+	// module that wrote after recheck fails the job. It refuses a delete that a row it
+	// keeps still points at. Any error rolls the whole transaction back; a refused item
+	// is named, and an error Postgres raises names the table it failed on.
+	Apply(ctx context.Context, job string, items []CarryItem, forced map[string]carryLive) error
 	// Committed reports whether the Apply for job committed.
 	Committed(ctx context.Context, job string) (bool, error)
 }

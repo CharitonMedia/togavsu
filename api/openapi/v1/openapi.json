@@ -98128,7 +98128,7 @@
               "left_out",
               "refused"
             ],
-            "description": "applied: brought back. waiting: this version has no place for the record until an update adds one. refused: a change or delete on a table that only takes new rows, or a secret sealed with a key the restore replaced, which has to be entered again. conflict: the record changed again after the restore; bringing it back needs force."
+            "description": "applied: brought back. waiting: this version has no place for the record until an update adds one. refused: a change or delete on a table that only takes new rows, a secret sealed with a key the restore replaced, which has to be entered again, or a file version, rendition or location whose stored contents can't be checked to open with the key Togavsu uses now. conflict: the record changed again after the restore, or the live record has a column added since the backup that holds a value the saved record would lose; bringing it back needs force."
           },
           "reason": {
             "type": "string",

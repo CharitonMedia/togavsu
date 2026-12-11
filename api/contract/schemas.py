@@ -3757,7 +3757,7 @@ SCHEMAS = _register(
                 "fields": _arr({"type": "string"}, "Columns that changed."),
                 "status": _enum(
                     ["pending", "applied", "waiting", "conflict", "left_out", "refused"],
-                    "applied: brought back. waiting: this version has no place for the record until an update adds one. refused: a change or delete on a table that only takes new rows, or a secret sealed with a key the restore replaced, which has to be entered again. conflict: the record changed again after the restore; bringing it back needs force.",
+                    "applied: brought back. waiting: this version has no place for the record until an update adds one. refused: a change or delete on a table that only takes new rows, a secret sealed with a key the restore replaced, which has to be entered again, or a file version, rendition or location whose stored contents can't be checked to open with the key Togavsu uses now. conflict: the record changed again after the restore, or the live record has a column added since the backup that holds a value the saved record would lose; bringing it back needs force.",
                 ),
                 "reason": {"type": "string", "description": "Why the item is waiting, refused or in conflict, in plain words."},
                 "history_count": {"type": "integer", "minimum": 0, "description": "Audit log and timeline rows about the record. They come back with it."},

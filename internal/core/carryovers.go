@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -162,6 +163,16 @@ type supCarryDetail struct {
 	// matter whose wall changed after the walls here were checked. shownCarry clears
 	// it, so it never leaves the core.
 	WallVersions map[string]string `json:"wall_versions,omitempty"`
+	// SavedWalls comes from the supervisor: the walls the safety backup had, by matter,
+	// for the named matters walled then; a named matter not listed had no wall. Nil for
+	// a list saved before the supervisor kept them. carryWalled reads it; shownCarry
+	// clears it, so it never leaves the core.
+	SavedWalls map[string]supSavedWall `json:"saved_walls,omitempty"`
+}
+
+// supSavedWall is the supervisor's CarrySavedWall: the users a saved wall lets in.
+type supSavedWall struct {
+	Users []string `json:"users"`
 }
 
 // carrySet checks the {carryover_id} path value; anything else is not found.
@@ -475,6 +486,7 @@ func (b *backups) shownCarry(ctx context.Context, p domain.Principal, d supCarry
 	}
 	d.Items = kept
 	d.WallVersions = nil
+	d.SavedWalls = nil
 	names := b.matterNames(ctx, p, d.Items)
 	for i := range d.Items {
 		it := &d.Items[i]
@@ -574,14 +586,18 @@ func carryWalledProblem(w http.ResponseWriter, msg string, items []string) {
 }
 
 // carryWalled returns the keys of d's items on matters walled from p: p has to be let in
-// both by the matter's wall now and by the wall the saved work had (the rows now, less
-// the wall rows the saved work deleted, plus those it added). The wall rows of a matter
-// are on that matter, so only someone both walls let in can bring a wall row back. An
-// item that also names a second matter (matter_from: the matter before a move, or the
-// other side of a link) or a matter the live record names now (matter_now) is walled
-// when any of them is. Items with no matter are never
-// walled. Work on a walled matter that no admin is on waits in the list; nothing here
-// removes it.
+// both by the matter's wall now and by the wall the saved work had. The wall the saved
+// work had is the safety backup's, which the supervisor kept when it listed the work
+// (saved_walls), so a wall staff removed or widened after the restore never lets in
+// someone the saved wall kept out, even when that wall was the same in both backups and
+// left no row in the list. A list saved before the supervisor kept those walls falls back
+// to working the saved wall out: the rows now, less the wall rows the saved work deleted,
+// plus those it added. The wall rows of a matter are on that matter, so only someone
+// both walls let in can bring a wall row back. An item that also names a second matter
+// (matter_from: the matter before a move, or the other side of a link) or a matter the
+// live record names now (matter_now) is walled when any of them is. Items with no matter
+// are never walled. Work on a walled matter that no admin is on waits in the list;
+// nothing here removes it.
 func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarryDetail) map[string]bool {
 	type wall struct {
 		walled, in, off bool
@@ -621,13 +637,20 @@ func (b *backups) carryWalled(ctx context.Context, p domain.Principal, d supCarr
 		if b.app.Practice != nil {
 			now, allows = b.app.Practice.WallOn(ctx, p, domain.ID(m))
 		}
-		if !now && !wl.walled {
-			continue
-		}
-		// p has to be let in both by the wall now and by the wall the saved work had:
-		// the rows now, less any the saved work took away, plus any it added.
 		inNow := !now || allows
-		inSaved := (allows && !wl.off) || wl.in
+		var inSaved bool
+		if d.SavedWalls != nil {
+			// The safety backup's wall: a matter it doesn't list had no wall.
+			saved, walled := d.SavedWalls[m]
+			inSaved = !walled || slices.Contains(saved.Users, string(p.UserID))
+		} else {
+			if !now && !wl.walled {
+				continue
+			}
+			// A list from before saved_walls: the rows now, less any the saved work
+			// took away, plus any it added.
+			inSaved = (allows && !wl.off) || wl.in
+		}
 		if !inNow || !inSaved {
 			hidden[m] = true
 		}

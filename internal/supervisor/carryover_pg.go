@@ -18,13 +18,24 @@ import (
 
 // PsqlCarry is the live database side of carry-over, run through psql. URL is the core
 // database with a role that can write every table (the admin URL pointed at the core
-// database). Bin "" is "psql".
+// database). Bin "" is "psql". App is the core's application role (the user of
+// DATABASE_URL): Apply writes a sealed ledger table, which ledgerseal.Owner owns, as
+// App, the role the core writes it as, since the ledger triggers read core tables the
+// ledger owner can't. "" when the core logs in as the admin role itself; then those
+// writes run as the admin, as the core's do.
 type PsqlCarry struct {
 	Bin string
 	URL string
+	App string
 }
 
 var _ CarryDB = PsqlCarry{}
+
+// CarryAppRole is the role for PsqlCarry.App: the user of databaseURL when it differs
+// from the admin's, else "" (the core logs in as the admin role).
+func CarryAppRole(adminURL, databaseURL string) (string, error) {
+	return restoreOwner(adminURL, databaseURL)
+}
 
 // carrySession is the session pg_dump sets up before it reads data, so COPY writes every
 // value the way the dump did. TimeZone is left at the server default, as pg_dump leaves
@@ -42,10 +53,13 @@ SET idle_in_transaction_session_timeout = 0;
 
 // carryCol is a live column. Identity is pg_attribute.attidentity ("a" always, "d" by
 // default, "" none). Seq is the quoted name of the sequence the column owns, if any.
+// Default is the column's DEFAULT expression as pg_get_expr writes it, or its domain's
+// when the column declares none; nil for neither.
 type carryCol struct {
-	Name     string `json:"name"`
-	Identity string `json:"identity"`
-	Seq      string `json:"seq"`
+	Name     string  `json:"name"`
+	Identity string  `json:"identity"`
+	Seq      string  `json:"seq"`
+	Default  *string `json:"default"`
 }
 
 type carryRelName struct {
@@ -116,6 +130,10 @@ FROM (
     (SELECT coalesce(json_agg(json_build_object(
         'name', a.attname,
         'identity', a.attidentity::text,
+        'default', coalesce(
+            (SELECT pg_get_expr(ad.adbin, ad.adrelid) FROM pg_attrdef ad
+             WHERE ad.adrelid = c.oid AND ad.adnum = a.attnum),
+            (SELECT ty.typdefault FROM pg_type ty WHERE ty.oid = a.atttypid AND ty.typtype = 'd')),
         'seq', (SELECT quote_ident(sn.nspname) || '.' || quote_ident(s.relname)
                 FROM pg_depend d
                 JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
@@ -195,9 +213,27 @@ func (p PsqlCarry) Schema(ctx context.Context) (map[string]CarryLiveTable, error
 	}
 	out := make(map[string]CarryLiveTable, len(rels))
 	for name, r := range rels {
-		out[name] = CarryLiveTable{Columns: r.columnNames(), Key: append([]string{}, r.Key...), AppendOnly: r.appendOnly()}
+		out[name] = CarryLiveTable{Columns: r.columnNames(), Key: append([]string{}, r.Key...), AppendOnly: r.appendOnly(), Defaults: r.defaults()}
 	}
 	return out, nil
+}
+
+// defaults reads each column's default as the dump side does (carryReadDefault): a
+// literal is known, an expression such as now() or nextval(...) and an identity column
+// are not, and a column with no default defaults to NULL.
+func (r carryRel) defaults() CarryDefaults {
+	defs := make(CarryDefaults, len(r.Columns))
+	for _, c := range r.Columns {
+		switch {
+		case c.Identity != "":
+			defs[c.Name] = carryDefault{}
+		case c.Default == nil:
+			defs[c.Name] = carryDefault{known: true, null: true}
+		default:
+			defs[c.Name] = carryReadDefault(*c.Default)
+		}
+	}
+	return defs
 }
 
 func carryMarker() (string, error) {
@@ -348,6 +384,25 @@ func carryRowOf(it CarryItem) ([]string, []string) {
 	return it.SavedColumns, it.Saved
 }
 
+// carryLiveColumns is the column order Rows answers an item's live row in: carryRowOf's
+// columns, then each saved column they lack, in saved order. A bring-back writes every
+// saved column the live table has, and a column the restore had no place for, one an
+// update added since, can hold work staff saved after that update, so the conflict check
+// reads it too. carryRowOf's columns come first, so a reader that knows only those finds
+// them where it did.
+func carryLiveColumns(it CarryItem) []string {
+	cols, _ := carryRowOf(it)
+	have := carryIndex(cols)
+	out := append([]string{}, cols...)
+	for _, c := range it.SavedColumns {
+		if _, ok := have[c]; !ok {
+			have[c] = len(out)
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 func carryIndex(cols []string) map[string]int {
 	m := make(map[string]int, len(cols))
 	for i, c := range cols {
@@ -390,8 +445,9 @@ func carryTempName(cols []string, base string) string {
 	return name
 }
 
-// Rows returns the live row for each item's key, in the item's RestoredColumns order
-// when it has them, else SavedColumns. A column the live table lacks reads as \N.
+// Rows returns the live row for each item's key, in carryLiveColumns order: the item's
+// RestoredColumns when it has them, else SavedColumns, then the saved columns the
+// restored row lacks. A column the live table lacks reads as \N.
 func (p PsqlCarry) Rows(ctx context.Context, items []CarryItem) (map[string][]string, error) {
 	out := map[string][]string{}
 	if len(items) == 0 {
@@ -426,7 +482,7 @@ func (p PsqlCarry) Rows(ctx context.Context, items []CarryItem) (map[string][]st
 				cols, row := carryRowOf(it)
 				for _, lr := range t.Rows {
 					if carryWholeMatch(cols, row, live, lr) {
-						out[it.Key] = carryProject(cols, live, lr)
+						out[it.Key] = carryProject(carryLiveColumns(it), live, lr)
 						break
 					}
 				}
@@ -456,8 +512,7 @@ func (p PsqlCarry) Rows(ctx context.Context, items []CarryItem) (map[string][]st
 				return nil, fmt.Errorf("%s: bad row index %q", g.rel.full(), f[0])
 			}
 			it := g.items[i]
-			cols, _ := carryRowOf(it)
-			out[it.Key] = carryProject(cols, live, f[1:])
+			out[it.Key] = carryProject(carryLiveColumns(it), live, f[1:])
 		}
 	}
 	return out, nil
@@ -635,7 +690,17 @@ type carryWriteGroup struct {
 
 // buildCarryApply checks the items against the live tables and builds the one
 // transaction that writes them. Nothing runs when it returns an error.
-func buildCarryApply(rels map[string]carryRel, items []CarryItem) (carryApplyPlan, error) {
+//
+// Modules keep their database logins while the cores are stopped, so the transaction
+// guards itself against them. It locks every table it writes, and every table that
+// points at a table it deletes from, in EXCLUSIVE mode (readers go on, writers wait),
+// then checks that every item's live row still reads as expected (carryCheck): forced
+// holds the live row the admin chose to replace, by item key; any other item must read
+// as the restore left it. Before a delete it checks that no row still points at a row
+// being deleted (carryRefCheck). Each write runs as the role that owns its table
+// (carryAs; app for a sealed ledger table), so a trigger a module defines in its schema
+// runs with the module's rights, never the superuser's.
+func buildCarryApply(rels map[string]carryRel, items []CarryItem, forced map[string]carryLive, app string) (carryApplyPlan, error) {
 	plan := carryApplyPlan{script: &carryScript{}, copies: map[string][]string{}}
 	type tableWork struct {
 		rel     carryRel
@@ -751,6 +816,35 @@ func buildCarryApply(rels map[string]carryRel, items []CarryItem) (carryApplyPla
 	s := plan.script
 	s.add(carrySession)
 	s.add("BEGIN;\n")
+	// Lock first, so no module writes between the checks and the writes.
+	locks := map[string]bool{}
+	for _, name := range names {
+		locks[name] = true
+		if len(work[name].deletes) == 0 {
+			continue
+		}
+		for child, cr := range rels {
+			for _, ref := range cr.Refs {
+				if ref.Schema+"."+ref.Name == name {
+					locks[child] = true
+				}
+			}
+		}
+	}
+	var locked []string
+	for name := range locks {
+		locked = append(locked, name)
+	}
+	sort.Strings(locked)
+	quoted := make([]string, len(locked))
+	for i, name := range locked {
+		quoted[i] = rels[name].quoted()
+	}
+	s.mark("")
+	s.add("LOCK TABLE " + strings.Join(quoted, ", ") + " IN EXCLUSIVE MODE;\n")
+	if err := carryCheck(s, &plan, rels, items, forced); err != nil {
+		return plan, err
+	}
 	n := 0
 	temp := func(keys []CarryItem) string {
 		name := fmt.Sprintf("carry_%d", n)
@@ -765,7 +859,7 @@ func buildCarryApply(rels map[string]carryRel, items []CarryItem) (carryApplyPla
 		tw := work[name]
 		for _, g := range tw.upserts {
 			s.mark(name)
-			if err := carryUpsert(s, tw.rel, g, temp(g.items)); err != nil {
+			if err := carryUpsert(s, tw.rel, g, temp(g.items), app); err != nil {
 				return plan, err
 			}
 		}
@@ -775,13 +869,14 @@ func buildCarryApply(rels map[string]carryRel, items []CarryItem) (carryApplyPla
 		tw := work[order[i]]
 		for _, g := range tw.deletes {
 			s.mark(order[i])
-			if err := carryDelete(s, tw.rel, g, temp(g.items)); err != nil {
+			if err := carryDelete(s, tw.rel, g, temp(g.items), app); err != nil {
 				return plan, err
 			}
 		}
 	}
 	// A restore puts sequences back to the backup's values. Move each sequence a written
-	// column owns past the rows written, so the core's next id does not collide.
+	// column owns past the rows written, so the core's next id does not collide. The
+	// table's owner owns the sequence, a sealed ledger's included.
 	for _, name := range order {
 		tw := work[name]
 		if len(tw.upserts) == 0 {
@@ -796,14 +891,252 @@ func buildCarryApply(rels map[string]carryRel, items []CarryItem) (carryApplyPla
 				}
 				done[c] = true
 				s.mark(name)
+				carryAs(s, tw.rel, ledgerseal.Owner)
 				s.add(fmt.Sprintf("SELECT setval(%s::regclass, carry_m.m) FROM (SELECT max(%s) AS m FROM %s) AS carry_m, %s AS carry_s WHERE carry_m.m > carry_s.last_value OR (carry_m.m = carry_s.last_value AND NOT carry_s.is_called);\n",
 					carryLiteral(col.Seq), ledgerseal.QuoteIdent(c), tw.rel.quoted(), col.Seq))
+				s.add("RESET ROLE;\n")
 			}
 		}
 	}
 	s.mark("")
 	s.add("COMMIT;\n")
 	return plan, nil
+}
+
+// carryChangedMessage is the fixed text the apply script raises when an item's live row
+// no longer reads as the job expected: a module, or anything else that kept writing
+// while the cores were stopped, changed it after the job checked it.
+const carryChangedMessage = "carry-over row changed before the write"
+
+// carryPointedMessage is the fixed text the apply script raises when a row it would
+// delete is still pointed at through a foreign key by a row the job doesn't delete.
+const carryPointedMessage = "carry-over row still referenced by a newer row"
+
+// carryRaise is a DO block that raises msg when cond holds.
+func carryRaise(cond, msg string) string {
+	return fmt.Sprintf("DO $carry$ BEGIN IF %s THEN RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = '%s'; END IF; END $carry$;\n", cond, msg)
+}
+
+// carryAs switches the session, for the rest of the transaction or until RESET ROLE, to
+// the role that owns r, and lets that role read the named temp tables. For a table
+// ledgerseal.Owner owns it switches to ledger instead ("" keeps the session role). A
+// superuser keeps the session role. The owner is read from the catalog inside the
+// transaction, after the locks.
+func carryAs(s *carryScript, r carryRel, ledger string, temps ...string) {
+	as := "NULL"
+	if ledger != "" {
+		as = carryLiteral(ledger)
+	}
+	var grants strings.Builder
+	for _, t := range temps {
+		fmt.Fprintf(&grants, "    EXECUTE format('GRANT SELECT ON pg_temp.%%I TO %%I', %s, carry_o);\n", carryLiteral(t))
+	}
+	s.add(fmt.Sprintf(`DO $carry$ DECLARE carry_o name; BEGIN
+  SELECT CASE WHEN o.rolname = %s THEN %s ELSE o.rolname END INTO carry_o
+    FROM pg_class c JOIN pg_roles o ON o.oid = c.relowner WHERE c.oid = %s::regclass;
+  IF carry_o IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = carry_o AND rolsuper) THEN
+%s    EXECUTE format('SET LOCAL ROLE %%I', carry_o);
+  END IF;
+END $carry$;
+`, carryLiteral(ledgerseal.Owner), as, carryLiteral(r.quoted()), grants.String()))
+}
+
+// carryWant is what an item's live row has to read inside the write: absent, or
+// present with cols holding vals. A keyed item is found by key; a whole-row item by its
+// row.
+type carryWant struct {
+	key, keyVals []string
+	cols, vals   []string
+	absent       bool
+}
+
+// carryWantOf works out what an item has to read, the way the conflict check does
+// (carryConflict): a forced item reads as the live row the admin saw (forced), an added
+// item is absent, and a changed or deleted item reads as the restore left it, on the
+// columns the live table has (billing_records.indexed aside, which the billing store
+// sets). ok is false when there is nothing to check.
+func carryWantOf(r carryRel, it CarryItem, forced map[string]carryLive) (w carryWant, ok bool, err error) {
+	live := func(c string) bool {
+		_, has := r.column(c)
+		return has
+	}
+	rowCols, row := carryRowOf(it)
+	was, isForced := forced[it.Key]
+	if len(it.KeyColumns) == 0 {
+		// Rows finds a whole-row item by the columns its row shares with the live table.
+		for i, c := range rowCols {
+			if live(c) && i < len(row) {
+				w.cols = append(w.cols, c)
+				w.vals = append(w.vals, row[i])
+			}
+		}
+		w.absent = it.Op == CarryAdded
+		if isForced {
+			w.absent = !was.found
+		}
+		return w, len(w.cols) > 0, nil
+	}
+	at := carryIndex(rowCols)
+	missing := false
+	for _, k := range it.KeyColumns {
+		j, has := at[k]
+		if !has || j >= len(row) {
+			return w, false, fmt.Errorf("carry-over apply: %s item %s lacks key column %s: %w", it.Table, it.Key, k, ErrBadRequest)
+		}
+		if !live(k) {
+			missing = true
+		}
+		w.key = append(w.key, k)
+		w.keyVals = append(w.keyVals, row[j])
+	}
+	var srcCols, srcVals []string
+	switch {
+	case isForced && !was.found, !isForced && it.Op == CarryAdded:
+		w.absent = true
+	case isForced:
+		srcCols, srcVals = carryLiveColumns(it), was.row
+	default:
+		srcCols, srcVals = it.RestoredColumns, it.Restored
+	}
+	if missing {
+		// The live table has no such key column, so no live row holds this key.
+		if w.absent {
+			return w, false, nil
+		}
+		return w, false, fmt.Errorf("carry-over apply: %s item %s: a key column is not in the live table: %w", it.Table, it.Key, ErrBadRequest)
+	}
+	for i, c := range srcCols {
+		if i >= len(srcVals) {
+			break
+		}
+		if !live(c) || carryUnread(it.Table, c) {
+			continue
+		}
+		w.cols = append(w.cols, c)
+		w.vals = append(w.vals, srcVals[i])
+	}
+	return w, true, nil
+}
+
+// carryCheck writes, for each table, the check that every item's live row still reads
+// as expected (carryWantOf). Expected values are loaded through COPY into a temp table
+// typed like the live columns, and both sides are compared as text, so a value is
+// compared in the form Rows reads it: a value written differently but read the same
+// passes. Any item that differs raises carryChangedMessage, so nothing is written.
+func carryCheck(s *carryScript, plan *carryApplyPlan, rels map[string]carryRel, items []CarryItem, forced map[string]carryLive) error {
+	type group struct {
+		rel   carryRel
+		want  carryWant
+		items []CarryItem
+		rows  [][]string
+	}
+	var groups []*group
+	index := map[string]*group{}
+	for _, it := range items {
+		r := rels[it.Table]
+		w, ok, err := carryWantOf(r, it, forced)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		sig := strings.Join([]string{it.Table, strconv.FormatBool(w.absent), strings.Join(w.key, "\x01"), strings.Join(w.cols, "\x01")}, "\x00")
+		g := index[sig]
+		if g == nil {
+			g = &group{rel: r, want: w}
+			index[sig] = g
+			groups = append(groups, g)
+		}
+		g.items = append(g.items, it)
+		g.rows = append(g.rows, append(append([]string{}, w.keyVals...), w.vals...))
+	}
+	for gi, g := range groups {
+		tmp := fmt.Sprintf("carry_check_%d", gi)
+		var sel, names, cond []string
+		for i, k := range g.want.key {
+			name := fmt.Sprintf("carry_k%d", i)
+			sel = append(sel, ledgerseal.QuoteIdent(k)+" AS "+name)
+			names = append(names, name)
+			cond = append(cond, "carry_t."+ledgerseal.QuoteIdent(k)+" = carry_d."+name)
+		}
+		for i, c := range g.want.cols {
+			name := fmt.Sprintf("carry_v%d", i)
+			sel = append(sel, ledgerseal.QuoteIdent(c)+" AS "+name)
+			names = append(names, name)
+			cond = append(cond, "carry_t."+ledgerseal.QuoteIdent(c)+"::text IS NOT DISTINCT FROM carry_d."+name+"::text")
+		}
+		s.mark(g.rel.full())
+		s.add(fmt.Sprintf("CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT %s FROM %s WITH NO DATA;\n", tmp, strings.Join(sel, ", "), g.rel.quoted()))
+		s.add(fmt.Sprintf("COPY pg_temp.%s (%s) FROM STDIN;\n", tmp, strings.Join(names, ", ")))
+		for i, row := range g.rows {
+			line, err := carryLine(row)
+			if err != nil {
+				return fmt.Errorf("carry-over apply: %s item %s: %w", g.items[i].Table, g.items[i].Key, err)
+			}
+			s.add(line)
+			plan.copies[tmp] = append(plan.copies[tmp], g.items[i].Key)
+		}
+		s.add("\\.\n")
+		found := fmt.Sprintf("EXISTS (SELECT 1 FROM %s AS carry_t WHERE %s)", g.rel.only(), strings.Join(cond, " AND "))
+		if !g.want.absent {
+			found = "NOT " + found
+		}
+		s.add(carryRaise(fmt.Sprintf("EXISTS (SELECT 1 FROM pg_temp.%s AS carry_d WHERE %s)", tmp, found), carryChangedMessage))
+	}
+	return nil
+}
+
+// carryRefCheck writes the check, run just before a delete, that no row in any table
+// points through a foreign key (whatever its ON DELETE action) at a row the delete
+// removes. Deletes run children first, so a child the job deletes too is gone by then;
+// in a table that points at itself, a row the same delete removes doesn't count. The
+// foreign keys are read from the catalog inside the transaction. A row that points
+// there raises carryPointedMessage, so nothing is written and nothing cascades.
+func carryRefCheck(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) {
+	var match, self []string
+	if g.cols != nil {
+		for _, c := range g.key {
+			q := ledgerseal.QuoteIdent(c)
+			match = append(match, "carry_t."+q+"::text IS NOT DISTINCT FROM carry_d."+q+"::text")
+		}
+	} else {
+		cmp := " = "
+		if strings.Join(g.key, "\x00") != strings.Join(r.Key, "\x00") {
+			cmp = " IS NOT DISTINCT FROM "
+		}
+		for _, c := range g.key {
+			q := ledgerseal.QuoteIdent(c)
+			match = append(match, "carry_t."+q+cmp+"carry_d."+q)
+			self = append(self, "carry_c."+q+cmp+"carry_e."+q)
+		}
+	}
+	selfSQL := ""
+	if len(self) > 0 {
+		selfSQL = " AND NOT EXISTS (SELECT 1 FROM pg_temp." + tmp + " AS carry_e WHERE " + strings.Join(self, " AND ") + ")"
+	}
+	s.add(fmt.Sprintf(`DO $carry$ DECLARE carry_f record; carry_hit boolean; BEGIN
+  FOR carry_f IN
+    SELECT con.conrelid,
+      format('%%s%%I.%%I', CASE WHEN c.relkind = 'p' THEN '' ELSE 'ONLY ' END, n.nspname, c.relname) AS child,
+      (SELECT string_agg(format('carry_c.%%I = carry_t.%%I', ca.attname, pa.attname), ' AND ' ORDER BY k.ord)
+         FROM unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(ck, pk, ord)
+         JOIN pg_attribute ca ON ca.attrelid = con.conrelid AND ca.attnum = k.ck
+         JOIN pg_attribute pa ON pa.attrelid = con.confrelid AND pa.attnum = k.pk) AS cond
+    FROM pg_constraint con
+    JOIN pg_class c ON c.oid = con.conrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE con.contype = 'f' AND con.confrelid = %[1]s::regclass
+  LOOP
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM ' || carry_f.child || ' AS carry_c JOIN ' || %[2]s || ' AS carry_t ON ' || carry_f.cond
+      || ' JOIN pg_temp.%[3]s AS carry_d ON ' || %[4]s
+      || CASE WHEN carry_f.conrelid = %[1]s::regclass THEN %[5]s ELSE '' END || ')' INTO carry_hit;
+    IF carry_hit THEN
+      RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = '%[6]s';
+    END IF;
+  END LOOP;
+END $carry$;
+`, carryLiteral(r.quoted()), carryLiteral(r.only()), tmp, carryLiteral(strings.Join(match, " AND ")), carryLiteral(selfSQL), carryPointedMessage))
 }
 
 // carryTakenMessage is the fixed text the apply script raises when an append-only row
@@ -814,7 +1147,10 @@ func carryLiteral(v string) string {
 	return "'" + strings.ReplaceAll(v, "'", "''") + "'"
 }
 
-func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) error {
+// carryUpsert writes an upsert group: the rows go into a temp table as the session role,
+// then the insert and what follows it run as the table's owner (app for a sealed ledger
+// table; carryAs), and the role is reset.
+func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp, app string) error {
 	list := carryColumnList(g.cols, "")
 	s.add(fmt.Sprintf("CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT %s FROM %s WITH NO DATA;\n", tmp, list, r.quoted()))
 	s.add(fmt.Sprintf("COPY pg_temp.%s (%s) FROM STDIN;\n", tmp, list))
@@ -831,6 +1167,7 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) err
 		s.add(line)
 	}
 	s.add("\\.\n")
+	carryAs(s, r, app, tmp)
 	override := ""
 	for _, c := range g.cols {
 		if col, _ := r.column(c); col.Identity == "a" {
@@ -884,10 +1221,14 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) err
 		}
 		s.add(fmt.Sprintf("UPDATE %s AS carry_t SET indexed = 0 FROM pg_temp.%s AS carry_w WHERE %s;\n", r.quoted(), tmp, strings.Join(on, " AND ")))
 	}
+	s.add("RESET ROLE;\n")
 	return nil
 }
 
-func carryDelete(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) error {
+// carryDelete writes a delete group: the keys go into a temp table as the session role,
+// which then checks that no row it keeps points at a row being deleted (carryRefCheck);
+// the deletes run as the table's owner (carryAs), and the role is reset.
+func carryDelete(s *carryScript, r carryRel, g *carryWriteGroup, tmp, app string) error {
 	whole := g.cols != nil
 	cols := g.key
 	extra := []string{}
@@ -920,6 +1261,8 @@ func carryDelete(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) err
 		s.add(line)
 	}
 	s.add("\\.\n")
+	carryRefCheck(s, r, g, tmp)
+	carryAs(s, r, app, tmp)
 	if !whole {
 		// Primary key columns are never NULL, so = matches and can use the key's index.
 		cmp := " = "
@@ -932,6 +1275,7 @@ func carryDelete(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) err
 			on = append(on, "carry_t."+q+cmp+"carry_d."+q)
 		}
 		s.add(fmt.Sprintf("DELETE FROM %s AS carry_t USING pg_temp.%s AS carry_d WHERE %s;\n", r.only(), tmp, strings.Join(on, " AND ")))
+		s.add("RESET ROLE;\n")
 		return nil
 	}
 	// No key: delete one matching row per item, one statement each, so two equal items
@@ -945,6 +1289,7 @@ func carryDelete(s *carryScript, r carryRel, g *carryWriteGroup, tmp string) err
 		s.add(fmt.Sprintf("DELETE FROM %s AS carry_t WHERE (carry_t.tableoid, carry_t.ctid) = (SELECT carry_s.tableoid, carry_s.ctid FROM %s AS carry_s, pg_temp.%s AS carry_d WHERE carry_d.%s = %d AND %s LIMIT 1);\n",
 			r.only(), r.only(), tmp, ledgerseal.QuoteIdent(idx), i, strings.Join(on, " AND ")))
 	}
+	s.add("RESET ROLE;\n")
 	return nil
 }
 
@@ -1007,7 +1352,7 @@ var (
 	carryErrState = regexp.MustCompile(`(?m)ERROR:\s+(?:([0-9A-Z]{5}):\s+)?(.*)$`)
 	carryErrName  = regexp.MustCompile(`violates (unique|foreign key|check|not-null|exclusion) constraint "([A-Za-z0-9_.]+)"`)
 	carryErrLine  = regexp.MustCompile(`psql:<stdin>:(\d+): ERROR`)
-	carryErrCopy  = regexp.MustCompile(`COPY (carry_\d+), line (\d+)`)
+	carryErrCopy  = regexp.MustCompile(`COPY (carry_(?:check_)?\d+), line (\d+)`)
 )
 
 // carryCommitTable records, in the same transaction as the rows, each job whose write
@@ -1015,10 +1360,13 @@ var (
 // from the live rows. It is never carried over.
 const carryCommitTable = "core.togavsu_carry_commit"
 
-// Apply writes the items in one transaction, with job's row in carryCommitTable. Any
+// Apply writes the items in one transaction, with job's row in carryCommitTable. The
+// transaction locks the tables it writes, checks each item against forced (the live
+// rows the admin chose to replace) or the restored row, refuses a delete that a row it
+// keeps still points at, and writes each table as its owner (buildCarryApply). Any
 // error rolls the whole transaction back; the error names the table, and the item when
 // psql's report shows it.
-func (p PsqlCarry) Apply(ctx context.Context, job string, items []CarryItem) error {
+func (p PsqlCarry) Apply(ctx context.Context, job string, items []CarryItem, forced map[string]carryLive) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -1029,7 +1377,7 @@ func (p PsqlCarry) Apply(ctx context.Context, job string, items []CarryItem) err
 	if err != nil {
 		return err
 	}
-	plan, err := buildCarryApply(rels, items)
+	plan, err := buildCarryApply(rels, items, forced, p.App)
 	if err != nil {
 		return err
 	}
@@ -1038,7 +1386,8 @@ func (p PsqlCarry) Apply(ctx context.Context, job string, items []CarryItem) err
 		return fmt.Errorf("carry-over apply: the script has no commit")
 	}
 	// Togavsu's database always has the core schema; the DO block only creates it for a
-	// database without one, so no CREATE right is needed where it exists.
+	// database without one, so no CREATE right is needed where it exists. Every write
+	// before this reset its role, so the commit row is written as the session role.
 	script += "DO $carry$ BEGIN IF to_regnamespace('core') IS NULL THEN CREATE SCHEMA core; END IF; END $carry$;\n" +
 		"CREATE TABLE IF NOT EXISTS " + carryCommitTable + " (job_id text PRIMARY KEY, committed_at timestamptz NOT NULL DEFAULT now());\n" +
 		"INSERT INTO " + carryCommitTable + " (job_id) VALUES (" + carryLiteral(job) + ");\nCOMMIT;\n"
@@ -1084,6 +1433,12 @@ func carryPsqlError(stderr string) string {
 	msg := m[2]
 	if strings.Contains(msg, carryTakenMessage) {
 		return "a record saved after the restore already holds the same unique values, such as a file's version number, so a record couldn't be written"
+	}
+	if strings.Contains(msg, carryChangedMessage) {
+		return "a record changed while Togavsu was bringing records back, so nothing was written"
+	}
+	if strings.Contains(msg, carryPointedMessage) {
+		return "a record saved after the restore still points to one being removed, so nothing was written"
 	}
 	if c := carryErrName.FindStringSubmatch(msg); c != nil {
 		return "the change breaks the " + c[1] + " rule " + c[2]

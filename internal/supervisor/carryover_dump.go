@@ -761,6 +761,38 @@ func CarryDiff(saved, restored CarryData) []CarryItem {
 	return items
 }
 
+// CarrySavedWalls reads the matter walls out of the safety backup's data: every
+// core.practice_records row of kind "wall" (the rows the core loads its walls from, one
+// per user a wall lets in), by the matter its document names. A matter with any wall row
+// is in the map, with the users its rows name, sorted, even when none names a user. It
+// reads every matter's wall, not only those the items name, so the wall of the matter a
+// record names now (matter_now, known only when the list is read) is there too. Nil when
+// the data has no core.practice_records table to read walls from. A wall identical in
+// both backups leaves no row in the diff; this is what keeps it.
+func CarrySavedWalls(saved CarryData) map[string]CarrySavedWall {
+	t := saved["core.practice_records"]
+	if t == nil {
+		return nil
+	}
+	users := map[string][]string{}
+	for _, row := range t.Rows {
+		val := carryRowVal(t.Columns, row)
+		if val("kind") != "wall" {
+			continue
+		}
+		m := carryBodyField(val, "matter_id", "MatterID")
+		if m == "" {
+			continue
+		}
+		users[m] = append(users[m], carryBodyField(val, "user_id", "UserID"))
+	}
+	out := make(map[string]CarrySavedWall, len(users))
+	for m, us := range users {
+		out[m] = CarrySavedWall{Users: append([]string{}, carryUniq(us)...)}
+	}
+	return out
+}
+
 func carryDiffTable(s, r *CarryTable) []CarryItem {
 	if s == nil {
 		return nil

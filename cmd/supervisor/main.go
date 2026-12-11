@@ -219,13 +219,19 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 	}
 	// Carry-over needs the admin role on the core database. Without it a restore still
 	// runs; the work saved after the backup stays in the safety backup.
-	if carryURL, err := supervisor.CarryDatabaseURL(cfg.AdminDatabaseURL, cfg.DatabaseURL); err != nil {
+	carryURL, err := supervisor.CarryDatabaseURL(cfg.AdminDatabaseURL, cfg.DatabaseURL)
+	var carryApp string
+	if err == nil {
+		// Carry-over writes a sealed ledger table as the core's role, as the core does.
+		carryApp, err = supervisor.CarryAppRole(cfg.AdminDatabaseURL, cfg.DatabaseURL)
+	}
+	if err != nil {
 		slog.Warn("carry-over is off: work saved after a restored backup won't be listed", "error", err)
 	} else {
 		ops.Carryover = &supervisor.Carryover{
 			Store:    &supervisor.CarryStore{Dir: supervisor.CarryDir(cfg.BackupDir), Passphrase: cfg.ReloadPassphrase},
 			Backups:  store,
-			DB:       supervisor.PsqlCarry{Bin: "psql", URL: carryURL},
+			DB:       supervisor.PsqlCarry{Bin: "psql", URL: carryURL, App: carryApp},
 			FieldKey: supervisor.DatabaseFieldKey("psql", carryURL, cfg.FieldKey),
 			Runtime:  docker,
 			Outbox:   outbox,

@@ -26,7 +26,12 @@ type Carryover struct {
 	// (DatabaseFieldKey). An item whose saved secrets don't open with it is refused.
 	// Nil means no key: every sealed value is refused.
 	FieldKey func(ctx context.Context) ([]byte, error)
-	Outbox   *Outbox
+	// SafetyFieldKey returns the field key a safety backup carries: the key the core
+	// sealed file bytes with before the restore. Nil reads it from the archive in
+	// Backups. A carried file version, rendition or location is refused unless that key
+	// is the one FieldKey returns (carryover_files.go).
+	SafetyFieldKey func(ctx context.Context, safetyID string) ([]byte, error)
+	Outbox         *Outbox
 	// Gate is the supervisor's operation gate. A bring-back holds it from the moment
 	// the core stops until the core is healthy again.
 	Gate *Gate
@@ -41,6 +46,8 @@ type Carryover struct {
 	// restarts is set while a job's cores may still be down, so the scheduled retry
 	// reads the job states only then.
 	restarts atomic.Bool
+	// safetyKeys holds the SHA-256 of each safety backup's field key once read.
+	safetyKeys sync.Map
 }
 
 // CarryCounts counts a set's items (history rows aside) by status.
@@ -101,6 +108,12 @@ type CarryDetail struct {
 	// back the versions it checked walls against, and a bring-back refuses work on a
 	// matter whose wall changed since (carryover_walls.go). Only Detail sets it.
 	WallVersions map[string]string `json:"wall_versions,omitempty"`
+	// SavedWalls are the walls the safety backup had (CarrySet.SavedWalls) for every
+	// matter an item names (matter_id, matter_from, matter_now, history rows included)
+	// that was walled then; a named matter not listed had no wall. Null for a set saved
+	// before the walls were kept. The core checks them beside the wall now and doesn't
+	// pass them on.
+	SavedWalls map[string]CarrySavedWall `json:"saved_walls"`
 }
 
 // CarryRefusal is a request for items that can't be brought back or left out as asked.
@@ -236,6 +249,9 @@ func (c *Carryover) Collect(ctx context.Context, rec RestoreRecord, safetyID str
 	if len(set.Items) == 0 {
 		return set, nil
 	}
+	// The walls as staff left them, so a wall changed after the restore can't widen who
+	// sees the saved work.
+	set.SavedWalls = CarrySavedWalls(saved)
 	if err := c.Store.Save(set); err != nil {
 		return set, err
 	}
@@ -378,15 +394,22 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 	// A key it can't read closes every sealed value.
 	var key []byte
 	keyRead, keyErr := false, error(nil)
-	closed := func(it CarryItem) bool {
+	liveKey := func() ([]byte, error) {
 		if !keyRead {
 			keyRead = true
 			if c.FieldKey != nil {
 				key, keyErr = c.FieldKey(ctx)
 			}
 		}
+		return key, keyErr
+	}
+	closed := func(it CarryItem) bool {
+		key, keyErr := liveKey()
 		return keyErr != nil || carrySealedClosed(it, key)
 	}
+	// bytesShut refuses a file version, rendition or location whose bytes may not open
+	// with the key the core uses now (carryover_files.go).
+	bytesShut := c.carryFilesCheck(ctx, set, liveKey)
 	var probe []CarryItem
 	var probeAt []int
 	for i, it := range set.Items {
@@ -410,6 +433,8 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 			} else if carrySealed(it) && (e.mark == nil || e.mark.State != CarryApplied) && closed(it) {
 				e.base = CarryRefused
 				e.reason = "It holds a secret sealed with a key Togavsu no longer uses since the restore, so written back it couldn't be opened. Enter that secret again in Settings."
+			} else if reason := bytesShut(it, e.mark); reason != "" {
+				e.base, e.reason = CarryRefused, reason
 			} else if e.mark == nil || e.mark.State != CarryApplied {
 				probe = append(probe, it)
 				probeAt = append(probeAt, i)
@@ -461,7 +486,7 @@ func carryConflict(it CarryItem, table CarryLiveTable, row []string, found bool)
 	for _, col := range table.Columns {
 		live[col] = !carryUnread(it.Table, col)
 	}
-	cols, _ := carryRowOf(it)
+	cols := carryLiveColumns(it)
 	switch {
 	case it.Op == CarryAdded && found:
 		return "A record with this id was saved after the restore. Bringing this one back would replace it."
@@ -472,7 +497,45 @@ func carryConflict(it CarryItem, table CarryLiveTable, row []string, found bool)
 	case !carryMatches(cols, row, it.RestoredColumns, it.Restored, live):
 		return "This record was changed after the restore. Bringing it back would replace that change."
 	}
+	if saved, unknown := carryNewerHeld(it, table, cols, row, live); len(saved) > 0 {
+		return "Staff saved work in " + carryColumnWords(saved) + " after an update added " + carryThem(saved) + ". Bringing this record back would replace that work."
+	} else if len(unknown) > 0 {
+		return "An update added " + carryColumnWords(unknown) + " with a default Togavsu can't check, so staff may have saved work there. Bringing this record back would replace it."
+	}
 	return ""
+}
+
+// carryNewerHeld checks the live columns a bring-back writes that the restored row had
+// no place for: columns an update added after the restore. Each held its default in
+// every row the update found, so a live value other than that default is work staff
+// saved since (saved), and a default that can't be read as a literal, such as now(),
+// leaves no value to compare with (unknown). Either needs force. cols and row are the
+// live row in carryLiveColumns order.
+func carryNewerHeld(it CarryItem, table CarryLiveTable, cols, row []string, live map[string]bool) (saved, unknown []string) {
+	if len(it.RestoredColumns) == 0 {
+		return nil, nil
+	}
+	restored := carryIndex(it.RestoredColumns)
+	for j, c := range cols {
+		if _, ok := restored[c]; ok || !live[c] {
+			continue
+		}
+		d, ok := table.Defaults[c]
+		switch {
+		case !ok || !d.known || j >= len(row):
+			unknown = append(unknown, c)
+		case !d.holds(row[j]):
+			saved = append(saved, c)
+		}
+	}
+	return saved, unknown
+}
+
+func carryThem(cols []string) string {
+	if len(cols) == 1 {
+		return "it"
+	}
+	return "them"
 }
 
 func carryColumnWords(cols []string) string {
@@ -595,6 +658,16 @@ func carryDetailOf(set CarrySet, st CarryState, evals []carryEval) CarryDetail {
 			Status: e.status, Reason: e.reason, HistoryCount: hist[it.RecordID], Mark: e.mark})
 	}
 	d.Job = carryLatestJob(st)
+	if set.SavedWalls != nil {
+		d.SavedWalls = map[string]CarrySavedWall{}
+		for _, e := range evals {
+			for _, m := range carryItemMatters(e.item, e.matterNow) {
+				if w, ok := set.SavedWalls[m]; ok {
+					d.SavedWalls[m] = w
+				}
+			}
+		}
+	}
 	return d
 }
 
@@ -655,6 +728,10 @@ func (c *Carryover) BringBackGuarded(ctx context.Context, id string, keys, skip 
 	release, ok := c.Gate.Try()
 	if !ok {
 		return CarryJob{}, ErrBusy
+	}
+	if err := c.settle(ctx, id); err != nil {
+		release()
+		return CarryJob{}, err
 	}
 	job, err := c.bringBack(ctx, id, keys, skip, all, force, by, expect, expectWalls, release)
 	if err != nil {
@@ -991,6 +1068,7 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		return err
 	}
 	var stopErr, checkErr, applyErr, markErr error
+	unconfirmed := false
 	var cores []ContainerInfo
 	if c.Runtime != nil {
 		list, err := c.Runtime.ListAllCores(ctx)
@@ -1038,7 +1116,18 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		checkErr = c.recheck(ctx, items, forced, guard)
 	}
 	if stopErr == nil && checkErr == nil {
-		applyErr = c.DB.Apply(ctx, job.ID, items)
+		applyErr = c.DB.Apply(ctx, job.ID, items, forced)
+		if applyErr != nil {
+			// The write is one transaction that records the job last, so an error the
+			// connection gave after the commit is settled by reading that record.
+			done, cerr := c.committed(ctx, job.ID)
+			switch {
+			case cerr != nil:
+				unconfirmed = true
+			case done:
+				applyErr = nil
+			}
+		}
 		if applyErr == nil {
 			job.Applied = len(items)
 			markErr = c.Store.Mark(job.SetID, job.Items, CarryMark{State: CarryApplied, At: c.now().UTC(), By: job.By, Job: job.ID})
@@ -1053,6 +1142,10 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	case checkErr != nil:
 		job.Status = "failed"
 		job.Error = "Nothing was written. " + Scrub(checkErr.Error())
+	case unconfirmed:
+		job.Status = "running"
+		job.Unconfirmed = true
+		job.Error = "Togavsu lost touch with the database while writing and couldn't yet check whether the records went in. It checks again before the next change to this list and when the supervisor starts. Cause: " + Scrub(applyErr.Error())
 	case applyErr != nil:
 		job.Status = "failed"
 		job.Error = "Nothing was written. Cause: " + Scrub(applyErr.Error())
@@ -1072,11 +1165,79 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	}
 	_ = put()
 	switch {
+	case unconfirmed:
+		c.notify("Bringing back saved work needs a check", "Togavsu wrote "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+" but lost touch with the database before it could confirm the write. "+job.Error)
 	case job.Status == "failed":
 		c.notify("Bringing back saved work failed", "Togavsu tried to bring back "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
 	case startErr != nil || markErr != nil:
 		c.notify("Saved work is back, but needs attention", "Togavsu brought back "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
 	}
+}
+
+// committed reads the job's commit record, trying again when the read itself fails,
+// since the connection that lost the write's answer may still be recovering.
+func (c *Carryover) committed(ctx context.Context, job string) (bool, error) {
+	var err error
+	for range carryCommitReads {
+		var done bool
+		if done, err = c.DB.Committed(ctx, job); err == nil {
+			return done, nil
+		}
+	}
+	return false, err
+}
+
+// carryCommitReads is how many times a lost write's commit record is read before the
+// job is left unconfirmed.
+const carryCommitReads = 3
+
+// settle finishes the unconfirmed jobs of a set from their commit records. The caller
+// holds the gate. A job whose record still can't be read stays unconfirmed, and the
+// request waits: ErrBusy, as for a running job.
+func (c *Carryover) settle(ctx context.Context, id string) error {
+	st, err := c.Store.State(id)
+	if err != nil {
+		return err
+	}
+	for _, job := range st.Jobs {
+		if job.Status == "running" && job.Unconfirmed {
+			if err := c.settleJob(ctx, job); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// settleJob records how an unconfirmed job ended, from its commit record. The cores it
+// stopped were started again when its write returned, so nothing is restarted here.
+func (c *Carryover) settleJob(ctx context.Context, job CarryJob) error {
+	done, err := c.committed(ctx, job.ID)
+	if err != nil {
+		return ErrBusy
+	}
+	job.Unconfirmed = false
+	job.Finished = c.now().UTC()
+	var subject, body string
+	if done {
+		job.Status, job.Applied, job.Error = "completed", len(job.Items), ""
+		subject = "Saved work was brought back"
+		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose answer was lost: " + plural(len(job.Items), "record was", "records were") + " written."
+		if err := c.Store.Mark(job.SetID, job.Items, CarryMark{State: CarryApplied, At: c.now().UTC(), By: job.By, Job: job.ID}); err != nil {
+			job.Error = "The records were written, but Togavsu couldn't record that on the Backups tab. Cause: " + Scrub(err.Error())
+			body += " " + job.Error
+		}
+	} else {
+		job.Status = "failed"
+		job.Error = "Nothing was written. Togavsu lost touch with the database during the write, and the write didn't finish. Bring the records back again."
+		subject = "Bringing back saved work failed"
+		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose answer was lost. Nothing was written. Open the Backups tab to bring those records back again."
+	}
+	if err := c.Store.PutJob(job.SetID, job); err != nil {
+		return err
+	}
+	c.notify(subject, body)
+	return nil
 }
 
 // recheck reads the items again once the cores have stopped and fails when any was
@@ -1086,8 +1247,9 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 // record's parents again and fails when any record belongs to another matter now than
 // when it was chosen (staff moved a parent, such as a file, without touching the record
 // itself), and reads the walls again and fails when the wall of any matter in play
-// reads another version than guard holds. The cores are the only writers, and they stay
-// stopped until Apply has committed, so what this reads still holds through the write.
+// reads another version than guard holds. It is the early check: modules keep their
+// database logins while the cores are stopped, so Apply locks the tables and checks the
+// rows again inside its write.
 func (c *Carryover) recheck(ctx context.Context, items []CarryItem, forced map[string]carryLive, guard carryGuard) error {
 	probe := items
 	if len(probe) == 0 {
@@ -1229,6 +1391,12 @@ func (c *Carryover) Recover(ctx context.Context) error {
 		for _, job := range e.State.Jobs {
 			var err error
 			switch {
+			case job.Status == "running" && job.Unconfirmed:
+				// Its cores came back when the write returned; only its outcome is open.
+				// A record that still can't be read leaves it for the next request.
+				if err = c.settleJob(ctx, job); errors.Is(err, ErrBusy) {
+					err = fmt.Errorf("carry-over %s job %s: Togavsu still can't read whether its write finished", job.SetID, job.ID)
+				}
 			case job.Status == "running":
 				err = c.recoverJob(ctx, job)
 			case job.Restart:
@@ -1342,6 +1510,9 @@ func (c *Carryover) LeaveOut(ctx context.Context, id string, keys, skip []string
 		return CarryDetail{}, ErrBusy
 	}
 	defer release()
+	if err := c.settle(ctx, id); err != nil {
+		return CarryDetail{}, err
+	}
 	set, st, err := c.Store.Load(id)
 	if err != nil {
 		return CarryDetail{}, err
@@ -1414,6 +1585,14 @@ func (c *Carryover) Delete(ctx context.Context, id string) error {
 	if _, err := c.Store.Meta(id); err != nil {
 		return err
 	}
+	release, ok := c.Gate.Try()
+	if !ok {
+		return ErrBusy
+	}
+	defer release()
+	if err := c.settle(ctx, id); err != nil {
+		return err
+	}
 	st, err := c.Store.State(id)
 	if err != nil {
 		return err
@@ -1421,10 +1600,5 @@ func (c *Carryover) Delete(ctx context.Context, id string) error {
 	if carryRunning(st, nil) {
 		return ErrBusy
 	}
-	release, ok := c.Gate.Try()
-	if !ok {
-		return ErrBusy
-	}
-	defer release()
 	return c.Store.Delete(id)
 }
