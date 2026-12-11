@@ -246,6 +246,13 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			// confirmed gone and the update is marked failed.
 			u.holdRollbackFor(opID, backupID, ran, applied, release.Image, "migration")
 			body += " The update's database changes went in. Togavsu undoes them once that container is gone, and emails you what it did."
+		} else if !st.Known {
+			// The outcome is unknown, so the changes may have gone in. Togavsu can't
+			// tell which ones to undo; going back is the admin's call.
+			body += " Some of the update's database changes may have gone in, and Togavsu can't tell which, so it leaves the database as it is."
+			if backupID != "" {
+				body += " If staff see errors, restore backup " + backupID + ", taken just before the update, in Backups. Togavsu is down while it loads, and changes made since that backup are lost; the safety backup Togavsu takes just before the restore keeps them."
+			}
 		}
 		u.notify(ctx, "Update needs attention: database change container not removed", body)
 		return UpdateResult{Status: "refused", Reason: "migration", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran, Rollback: "cleanup_unreconciled"}, err

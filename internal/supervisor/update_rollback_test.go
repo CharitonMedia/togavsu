@@ -24,6 +24,8 @@ type versionMigrator struct {
 	err     error
 	// stuck reports that the migrate container couldn't be removed afterwards.
 	stuck bool
+	// unknown reports that the migrate container's outcome couldn't be read.
+	unknown bool
 }
 
 func (m versionMigrator) Apply(context.Context, string) (bool, error) {
@@ -33,6 +35,9 @@ func (m versionMigrator) Apply(context.Context, string) (bool, error) {
 func (m versionMigrator) RunMigration(_ context.Context, image, name string, _ func(phase, id string) error) (migrationStatus, error) {
 	*m.order = append(*m.order, "migrate:"+image)
 	st := migrationStatus{Known: true, Ran: len(m.applied) > 0, Applied: m.applied, Name: name}
+	if m.unknown {
+		st = migrationStatus{Name: name, ID: "mig-unknown"}
+	}
 	if m.stuck {
 		st.ID, st.CleanupPending = "mig-stuck", true
 	}
@@ -740,5 +745,35 @@ func TestHeldRollbackWhoseUndoFailsDoesNotRestore(t *testing.T) {
 				t.Fatalf("notes %q", notes)
 			}
 		})
+	}
+}
+
+// When core migrate's outcome can't be read, the changes may or may not have gone
+// in. Togavsu undoes and restores nothing, and the admin email names the
+// pre-update backup to restore.
+func TestUnknownMigrateOutcomeNamesTheBackup(t *testing.T) {
+	var order []string
+	rev := &scriptReverter{order: &order}
+	up, _ := rollbackUpdater(t, &order, nil, rev)
+	restored := false
+	up.Restore = func(context.Context, string) error { restored = true; return nil }
+	up.Migrator = versionMigrator{order: &order, unknown: true, err: ErrMigrationUnknown}
+	got, err := up.Apply(context.Background(), true)
+	if !errors.Is(err, ErrMigrationUnknown) || got.Rollback != "cleanup_unreconciled" || got.MigrationRan {
+		t.Fatalf("got %+v %v", got, err)
+	}
+	notes := mailed(t, up)
+	if len(notes) != 1 || !strings.Contains(notes[0], "may have gone in") || !strings.Contains(notes[0], "restore backup "+got.BackupID) {
+		t.Fatalf("notes %q", notes)
+	}
+	if err := up.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if containsStep(order, "revert:") || restored {
+		t.Fatalf("unknown outcome was undone or restored: order %v restored %v", order, restored)
+	}
+	after, _, _ := up.Journal.Latest(got.BackupID)
+	if after.RollbackPending || !after.terminal() {
+		t.Fatalf("journal %+v", after)
 	}
 }
