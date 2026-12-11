@@ -924,15 +924,9 @@ func (s *Service) cancelOnModuleCharge(ctx context.Context, c AutopayCharge, rea
 	if _, err := s.retireAutopayCalls(ctx, c.InvoiceID); err != nil {
 		return err
 	}
-	call, err := s.waitingCall(ctx, `operation = 'cancel_scheduled' AND charge_id = $1`, c.ID)
+	call, err := s.cancelCall(ctx, c)
 	if err != nil {
 		return err
-	}
-	if call == nil {
-		call = &autopayCall{Module: c.Processor, Operation: opCancelScheduled, AutopayID: c.AutopayID, InvoiceID: c.InvoiceID, ChargeID: c.ID, State: cancelCallState(c)}
-		if err := s.insertCall(ctx, call); err != nil {
-			return err
-		}
 	}
 	var result struct {
 		ScheduledID string `json:"scheduled_id"`
@@ -1032,15 +1026,9 @@ func (s *Service) stopModuleRetries(ctx context.Context, c AutopayCharge, reason
 	if _, err := s.retireAutopayCalls(ctx, c.InvoiceID); err != nil {
 		return err
 	}
-	call, err := s.waitingCall(ctx, `operation = 'cancel_scheduled' AND charge_id = $1`, c.ID)
+	call, err := s.cancelCall(ctx, c)
 	if err != nil {
 		return err
-	}
-	if call == nil {
-		call = &autopayCall{Module: c.Processor, Operation: opCancelScheduled, AutopayID: c.AutopayID, InvoiceID: c.InvoiceID, ChargeID: c.ID, State: cancelCallState(c)}
-		if err := s.insertCall(ctx, call); err != nil {
-			return err
-		}
 	}
 	var result struct {
 		ScheduledID string `json:"scheduled_id"`
@@ -1089,6 +1077,25 @@ func (s *Service) setChargeAttentionIn(t *txn, id domain.ID, code, why string) e
 		return err
 	}
 	return t.diff(AutopayChargeRecord, row.ID, chargeAudit(before), chargeAudit(*row), why)
+}
+
+// cancelCall is the charge's waiting cancel_scheduled call, saved first when none is
+// waiting: the one stored call a sync, a stop and the minute tick send, to LawPay (with
+// the charge's amount and date) or to the charge's module, again with the same request_id
+// until the processor gives a clear answer.
+func (s *Service) cancelCall(ctx context.Context, c AutopayCharge) (*autopayCall, error) {
+	call, err := s.waitingCall(ctx, `operation = 'cancel_scheduled' AND charge_id = $1`, c.ID)
+	if err != nil || call != nil {
+		return call, err
+	}
+	call = &autopayCall{Module: c.Processor, Operation: opCancelScheduled, AutopayID: c.AutopayID, InvoiceID: c.InvoiceID, ChargeID: c.ID, State: cancelCallState(c)}
+	if processorOf(c.Processor) == BuiltinLawPay {
+		call.Module, call.AmountCents, call.ScheduledFor = BuiltinLawPay, c.AmountCents, c.ScheduledFor
+	}
+	if err := s.insertCall(ctx, call); err != nil {
+		return nil, err
+	}
+	return call, nil
 }
 
 // retryAutopayCalls finishes the autopay's schedule_invoice calls that got no answer.

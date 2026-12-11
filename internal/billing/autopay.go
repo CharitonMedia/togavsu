@@ -859,16 +859,9 @@ func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, rea
 	if _, err := s.retireAutopayCalls(ctx, c.InvoiceID); err != nil {
 		return err
 	}
-	call, err := s.waitingCall(ctx, `operation = 'cancel_scheduled' AND charge_id = $1`, c.ID)
+	call, err := s.cancelCall(ctx, c)
 	if err != nil {
 		return err
-	}
-	if call == nil {
-		call = &autopayCall{Module: BuiltinLawPay, Operation: opCancelScheduled, AutopayID: c.AutopayID, InvoiceID: c.InvoiceID, ChargeID: c.ID,
-			AmountCents: c.AmountCents, ScheduledFor: c.ScheduledFor, State: cancelCallState(c)}
-		if err := s.insertCall(ctx, call); err != nil {
-			return err
-		}
 	}
 	g, _, err := s.autopayGateway(ctx)
 	if err != nil {
@@ -2027,10 +2020,12 @@ func (s *Service) withCharges(ctx context.Context, rows []InvoiceAutopay) ([]Inv
 // the caller is told why. A schedule_unknown hold on the autopay refuses the stop (409)
 // until staff mark it checked, since the processor may still run a charge Togavsu can't
 // cancel (stopHeld). A charge the module says already ran is left for its occurrence
-// event. Stopping a stopped autopay changes nothing, except that a failed charge on it
-// the processor may still retry, as one left on an old card or bank account a new one
-// replaced, gets its cancel sent again, and the stop is refused (409) until the processor
-// confirms it (stopStoppedRetries).
+// event. Stopping a stopped autopay answers success only once nothing under it can still
+// collect. A replacement marks the old autopay stopped before its processor confirms the
+// cancels, so a charge still scheduled on the old card or bank account, a schedule call
+// with no answer yet, a schedule_unknown hold, or a failed charge the processor may still
+// retry refuses the stop (409); a scheduled charge with no cancel waiting gets one saved
+// for the minute tick, and a failed charge's cancel is sent again (stopStoppedCharges).
 //
 // Another core may be scheduling an invoice for the autopay while it stops. A schedule
 // claim (claimScheduleCall) takes the autopay's row lock and checks the autopay is active
@@ -2056,7 +2051,7 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 	}
 	ctx = context.WithValue(context.WithoutCancel(ctx), autopayKey{}, true)
 	if a.Status == AutopayStopped {
-		if err := s.stopStoppedRetries(ctx, id); err != nil {
+		if err := s.stopStoppedCharges(ctx, id); err != nil {
 			return InvoiceAutopay{}, err
 		}
 		return s.GetAutopay(ctx, p, id)
@@ -2193,16 +2188,72 @@ func (s *Service) stopCharges(ctx context.Context, a InvoiceAutopay, id domain.I
 	return handled, nil
 }
 
-// stopStoppedRetries is a stop of an autopay that is already stopped, as one a new card or
-// bank account replaced. A failed charge on it that its processor hasn't settled may still
-// be retried on the old source, and the sync that cancels those retries
-// (cancelRetriesNotWanted) may not have had them confirmed yet, so the stop sends that
-// cancel again now with the stop's rules (stopLawPayRetries, stopModuleRetries) and is
-// refused (409) while the processor doesn't confirm it. With nothing left that the
-// processor may retry, it changes nothing.
-func (s *Service) stopStoppedRetries(ctx context.Context, id domain.ID) error {
+// stopStoppedCharges is a stop of an autopay that is already stopped, as one a new card or
+// bank account replaced. The replacement marks the old autopay stopped before its
+// processor confirms the cancels the sync then sends, so the old card or bank account may
+// still hold charges the processor can collect. The stop looks at every one of them and
+// is refused (409) while any can still collect:
+//   - a schedule_unknown hold, whose charge the processor may still hold (staff check it);
+//   - a schedule_invoice call that got no answer yet, which may have made a charge (the
+//     minute tick sends it again, and the sync cancels any charge it made);
+//   - a scheduled charge: one flagged cancel_not_found or cancel_unknown waits for staff,
+//     and any other gets its cancel_scheduled call saved for the minute tick when none is
+//     waiting (cancelCall), the same stored call a sync or a stop sends, for LawPay and a
+//     module alike, so the processor is asked until it confirms;
+//   - a failed charge its processor hasn't settled, whose retries may still collect it:
+//     that cancel is sent again now with the stop's rules (stopLawPayRetries,
+//     stopModuleRetries).
+//
+// The invoice's saved work stays for each one, so the minute tick keeps asking. With
+// nothing left that can collect, it changes nothing and the stop succeeds.
+func (s *Service) stopStoppedCharges(ctx context.Context, id domain.ID) error {
 	s.autopayMu.Lock()
 	defer s.autopayMu.Unlock()
+	var live error
+	keep := func(err error) {
+		if live == nil {
+			live = err
+		}
+	}
+	held, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND attention = $2 ORDER BY scheduled_for, id`, id, attentionScheduleUnknown)
+	if err != nil {
+		return err
+	}
+	for _, c := range held {
+		name := s.autopayProcessorName(ctx, c.Processor)
+		keep(stoppedLive("Togavsu asked " + name + " to schedule the autopay charge of " + dollars(c.AmountCents) + " for invoice " + s.invoiceNumber(ctx, c.InvoiceID) + " on " + c.ScheduledFor +
+			" and never got a clear answer, so " + name + " may still hold that charge and run it. The firm needs to check the scheduled charges in " + name +
+			", cancel that charge there if it is still scheduled, and mark it as checked on this autopay, choosing what " + name + " did."))
+	}
+	call, err := s.waitingCall(ctx, `operation = 'schedule_invoice' AND autopay_id = $1 ORDER BY created_at LIMIT 1`, id)
+	if err != nil {
+		return err
+	}
+	if call != nil {
+		name := s.autopayProcessorName(ctx, call.Module)
+		keep(stoppedLive("Togavsu asked " + name + " to schedule an autopay charge of " + dollars(call.AmountCents) +
+			" for invoice " + s.invoiceNumber(ctx, call.InvoiceID) + " and has no clear answer yet, so " + name + " may hold that charge. Togavsu asks " + name + " again every minute and cancels the charge if it was made. Try again in a few minutes."))
+	}
+	pending, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND status = 'scheduled' ORDER BY scheduled_for, id`, id)
+	if err != nil {
+		return err
+	}
+	for _, c := range pending {
+		name := s.autopayProcessorName(ctx, c.Processor)
+		what := "the autopay charge of " + dollars(c.AmountCents) + " for invoice " + s.invoiceNumber(ctx, c.InvoiceID) + " on " + c.ScheduledFor + " is still scheduled with " + name
+		if c.AttentionCode == attentionCancelNotFound || c.AttentionCode == attentionCancelUnknown {
+			keep(stoppedLive(what + ", so it could still collect it. " + s.chargeAttention(ctx, c)))
+			continue
+		}
+		if _, err := s.cancelCall(ctx, c); err != nil {
+			return err
+		}
+		if err := s.keepSyncWork(ctx, c.InvoiceID); err != nil {
+			return err
+		}
+		keep(stoppedLive(what + ", and " + name + " hasn't confirmed a cancel of it yet, so it could still collect it. Togavsu asks " + name +
+			" again every minute. Try again in a few minutes. If this keeps happening, the firm can check the charge in " + name + "."))
+	}
 	retrying, err := s.queryCharges(ctx, `WHERE autopay_id = $1 AND status = 'failed' AND NOT processor_settled ORDER BY scheduled_for, id`, id)
 	if err != nil {
 		return err
@@ -2222,21 +2273,38 @@ func (s *Service) stopStoppedRetries(ctx context.Context, id domain.ID) error {
 		}
 		// The sync's saved work sends the cancel again on the minute tick until the
 		// processor confirms it.
-		if _, err := s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay_sync (invoice_id, sent, seq, created_at, updated_at) VALUES ($1, false, 1, $2, $2)
-ON CONFLICT (invoice_id) DO NOTHING`, string(c.InvoiceID), s.now()); err != nil {
+		if err := s.keepSyncWork(ctx, c.InvoiceID); err != nil {
 			return err
 		}
-		number := string(c.InvoiceID)
-		if inv, ierr := s.invoice(ctx, c.InvoiceID); ierr == nil {
-			number = inv.Number
-		}
 		name := s.autopayProcessorName(ctx, c.Processor)
-		return &PaymentError{Message: "Autopay is off, but the autopay charge of " + dollars(c.AmountCents) + " for invoice " + number + " failed, and " + name +
+		keep(stoppedLive("the autopay charge of " + dollars(c.AmountCents) + " for invoice " + s.invoiceNumber(ctx, c.InvoiceID) + " failed, and " + name +
 			" didn't confirm a cancel of its own retries of that charge, so it could still collect it. Togavsu asks " + name + " again every minute. Try again in a few minutes. " +
-			"If this keeps happening, the firm can check the charge in " + name + ".",
-			Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
+			"If this keeps happening, the firm can check the charge in " + name + "."))
 	}
-	return nil
+	return live
+}
+
+// stoppedLive refuses (409) a stop of an autopay that is already off because a charge
+// under it can still collect; what says which charge and why.
+func stoppedLive(what string) error {
+	return &PaymentError{Message: "Autopay is off, but " + what, Code: "autopay_cancel_failed", HTTPStatus: http.StatusConflict}
+}
+
+// invoiceNumber is the invoice's number, or its id when it can't be read.
+func (s *Service) invoiceNumber(ctx context.Context, id domain.ID) string {
+	if inv, err := s.invoice(ctx, id); err == nil {
+		return inv.Number
+	}
+	return string(id)
+}
+
+// keepSyncWork saves the invoice's invoice_autopay_sync row, unless one is there, so the
+// minute tick works the invoice until it is settled.
+func (s *Service) keepSyncWork(ctx context.Context, id domain.ID) error {
+	_, err := s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay_sync (invoice_id, sent, seq, created_at, updated_at)
+SELECT $1, EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND status = 'scheduled'), 1, $2, $2
+ON CONFLICT (invoice_id) DO NOTHING`, string(id), s.now())
+	return err
 }
 
 // stopBusy reports, in the stop's transaction that holds the autopay's row lock, whether
