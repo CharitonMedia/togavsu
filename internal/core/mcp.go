@@ -433,14 +433,13 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 	if t.Name == "getInvoicePdf" {
 		inner.Header.Set("Accept", "application/pdf")
 	}
+	var share *shareLimit
 	if t.Name == "downloadFileShareLink" {
 		// Opening a share link uses it up. A file too big for /mcp is refused
-		// before that, so the link still works outside /mcp.
-		if info, err := a.peekFileShare(r.Context(), params.Arguments.Path["share_token"]); err == nil && info.Size > mcpBinaryLimit {
-			toolProblem(w, req.ID, http.StatusRequestEntityTooLarge, "response_too_large",
-				"This file is over the 16 MiB limit for /mcp. The link was not used, so it still works outside /mcp.")
-			return
-		}
+		// in the same transaction that would take the link, so the link still
+		// works outside /mcp.
+		share = &shareLimit{max: mcpBinaryLimit}
+		inner = inner.WithContext(context.WithValue(inner.Context(), shareLimitKey{}, share))
 	}
 	rec := newToolRecorder(t)
 	var requested *byteRange
@@ -459,6 +458,11 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 		rec.digest = sha256.New()
 	}
 	aborted := serveCapped(a.Handler(), rec, inner)
+	if share != nil && share.refused {
+		toolProblem(w, req.ID, http.StatusRequestEntityTooLarge, "response_too_large",
+			"This file is over the 16 MiB limit for /mcp. The link was not used, so it still works outside /mcp.")
+		return
+	}
 	if rec.over {
 		message := "This answer is over the 16 MiB limit for /mcp."
 		if t.takesRange() {

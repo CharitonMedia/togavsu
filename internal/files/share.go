@@ -17,6 +17,10 @@ import (
 // ErrNotShareable means the file is trashed, purged or its current version quarantined.
 var ErrNotShareable = domain.Conflict("This file can't be shared now. It's in the trash, or a scanner quarantined it.")
 
+// ErrShareTooLarge means the version a share link would serve is over the size its
+// caller can carry. The caller rolls back the link's use, so it still works elsewhere.
+var ErrShareTooLarge = errors.New("files: the shared version is over the caller's size limit")
+
 // CheckShareable reports whether p may share file id: p must be able to read it (walls
 // and attorney-only rules apply, and a hidden file is not found), and the file must be
 // live with a current version no scanner quarantined.
@@ -31,11 +35,17 @@ func (s *Service) CheckShareable(ctx context.Context, p domain.Principal, id dom
 // OpenShared opens the current version of file id for a share link made by p. It checks
 // the file again as p, so a file walled, trashed or quarantined since the link was made
 // is refused. The download goes to the audit log and the case timeline as p's, with no
-// trace of the link's address.
-func (s *Service) OpenShared(ctx context.Context, p domain.Principal, id domain.ID) (*Download, error) {
+// trace of the link's address. When fits is set and refuses the version's size, the
+// answer is ErrShareTooLarge.
+func (s *Service) OpenShared(ctx context.Context, p domain.Principal, id domain.ID, fits func(size int64) bool) (*Download, error) {
 	f, v, err := s.shareable(ctx, p, id)
 	if err != nil {
 		return nil, err
+	}
+	// The limit is checked against the version that is served, before it is
+	// opened or its download is logged.
+	if fits != nil && !fits(v.SizeBytes) {
+		return nil, ErrShareTooLarge
 	}
 	body, err := s.open(ctx, versionObject(v))
 	if err != nil {

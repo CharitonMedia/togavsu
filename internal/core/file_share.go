@@ -154,12 +154,22 @@ func (a *App) fileShareDownload(w http.ResponseWriter, r *http.Request) {
 		files.SharedHeaders(w, info)
 		return
 	}
-	dl, err := a.openFileShare(r.Context(), token)
+	limit, _ := r.Context().Value(shareLimitKey{}).(*shareLimit)
+	dl, err := a.openFileShare(r.Context(), token, limit)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	files.ServeShared(w, r, dl)
+}
+
+// shareLimitKey carries a size limit from a caller, such as /mcp, that can't carry
+// a larger file. A larger file is refused and the link stays unused.
+type shareLimitKey struct{}
+
+type shareLimit struct {
+	max     int64
+	refused bool
 }
 
 // shareMaker is who made a link and for which file.
@@ -169,15 +179,52 @@ type shareMaker struct {
 }
 
 // openFileShare takes the link and opens its file as the person or module that made it.
-// The take is one atomic update, so two requests at once can't both get the file.
-func (a *App) openFileShare(ctx context.Context, token string) (*files.Download, error) {
-	m, err := a.findFileShare(ctx, token, true)
+// The take is one atomic update, so two requests at once can't both get the file. The
+// take, the size check and the opening share one transaction, so a file over limit
+// leaves the link unused.
+func (a *App) openFileShare(ctx context.Context, token string, limit *shareLimit) (*files.Download, error) {
+	if len(token) != base64.RawURLEncoding.EncodedLen(shareTokenBytes) || a.docs == nil || a.docs.Files == nil {
+		return nil, domain.NotFound("share link")
+	}
+	var fits func(int64) bool
+	if limit != nil {
+		fits = func(size int64) bool { return size <= limit.max }
+	}
+	var dl *files.Download
+	var openErr error
+	err := audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
+		row, err := a.shareRow(ctx, token, true)
+		if err != nil {
+			return err
+		}
+		// Any refusal after the take still uses up the link, as it always has,
+		// except a file over the caller's limit.
+		p, err := a.sharePrincipal(ctx, domain.ID(row.user), row.module, domain.ActorSource(row.source))
+		if err != nil {
+			openErr = err
+			return nil
+		}
+		dl, openErr = a.docs.Files.OpenShared(ctx, p, domain.ID(row.file), fits)
+		if errors.Is(openErr, files.ErrShareTooLarge) {
+			return openErr
+		}
+		return nil
+	})
 	if err != nil {
+		if dl != nil {
+			_ = dl.Body.Close()
+		}
+		if errors.Is(err, files.ErrShareTooLarge) && limit != nil {
+			limit.refused = true
+			return nil, domain.Conflict("This file is over the size this caller can carry. The link was not used.")
+		}
 		return nil, err
 	}
-	dl, err := a.docs.Files.OpenShared(ctx, m.p, m.file)
-	if err != nil {
-		return nil, shareFileErr(err)
+	switch {
+	case errors.Is(openErr, errShareGone):
+		return nil, openErr
+	case openErr != nil:
+		return nil, shareFileErr(openErr)
 	}
 	return dl, nil
 }
@@ -215,6 +262,22 @@ func (a *App) findFileShare(ctx context.Context, token string, take bool) (share
 	if a.docs == nil || a.docs.Files == nil {
 		return shareMaker{}, domain.NotFound("share link")
 	}
+	row, err := a.shareRow(ctx, token, take)
+	if err != nil {
+		return shareMaker{}, err
+	}
+	p, err := a.sharePrincipal(ctx, domain.ID(row.user), row.module, domain.ActorSource(row.source))
+	if err != nil {
+		return shareMaker{}, err
+	}
+	return shareMaker{file: domain.ID(row.file), p: p}, nil
+}
+
+type shareRowData struct{ file, user, module, source string }
+
+// shareRow finds a live link by its secret, inside the caller's transaction when it
+// has one. take marks the link used in the same statement that finds it.
+func (a *App) shareRow(ctx context.Context, token string, take bool) (shareRowData, error) {
 	hash := sha256.Sum256([]byte(token))
 	now := a.now().UnixMicro()
 	q := `SELECT file_id, created_by, module_id, source FROM core_file_share_links
@@ -223,26 +286,20 @@ WHERE token_hash = $1 AND used_at = 0 AND expires_at > $2`
 		q = `UPDATE core_file_share_links SET used_at = $2
 WHERE token_hash = $1 AND used_at = 0 AND expires_at > $2 RETURNING file_id, created_by, module_id, source`
 	}
-	var fileID, userID, moduleID, source string
-	err := a.Pool.QueryRowContext(ctx, q, hash[:], now).Scan(&fileID, &userID, &moduleID, &source)
+	conn := audit.Conn(ctx, a.Pool)
+	var row shareRowData
+	err := conn.QueryRowContext(ctx, q, hash[:], now).Scan(&row.file, &row.user, &row.module, &row.source)
 	if errors.Is(err, sql.ErrNoRows) {
 		var issued bool
-		if err := a.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core_file_share_links WHERE token_hash = $1)`, hash[:]).Scan(&issued); err != nil {
-			return shareMaker{}, err
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core_file_share_links WHERE token_hash = $1)`, hash[:]).Scan(&issued); err != nil {
+			return row, err
 		}
 		if !issued {
-			return shareMaker{}, domain.NotFound("share link")
+			return row, domain.NotFound("share link")
 		}
-		return shareMaker{}, errShareGone
+		return row, errShareGone
 	}
-	if err != nil {
-		return shareMaker{}, err
-	}
-	p, err := a.sharePrincipal(ctx, domain.ID(userID), moduleID, domain.ActorSource(source))
-	if err != nil {
-		return shareMaker{}, err
-	}
-	return shareMaker{file: domain.ID(fileID), p: p}, nil
+	return row, err
 }
 
 // sharePrincipal rebuilds who made a link, as they stand now: a user who is still

@@ -61,6 +61,10 @@ type chunkMeta struct {
 	LastSHA  string `json:"last_sha256,omitempty"`
 	LastFrom int64  `json:"last_from,omitempty"`
 	Checksum string `json:"checksum,omitempty"`
+	// Unaudited lists received parts whose audit rows may not have
+	// committed. It is saved with the offset, so a part is never counted
+	// on disk without a way to write its row later.
+	Unaudited []string `json:"unaudited,omitempty"`
 }
 
 func (b *backups) upload(w http.ResponseWriter, r *http.Request) {
@@ -399,6 +403,9 @@ func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c up
 		if c.Total != meta.Total {
 			return reply, 0, domain.Invalid("Content-Range", fmt.Sprintf("the total must stay %d, as the first chunk said", meta.Total))
 		}
+		if err := b.auditReceived(ctx, p, &meta); err != nil {
+			return reply, 0, err
+		}
 	}
 	if meta.AuditID == "" {
 		// Older sidecars have no committed offset. The part size was their
@@ -427,21 +434,23 @@ func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c up
 	switch {
 	case c.Start == meta.Offset:
 		// Each accepted part moves the saved offset, so each one is audited.
-		// The row commits with the answer. If the transaction rolls back after
-		// the bytes are written, the same row is saved after it ends, since the
-		// offset has moved either way. A replayed part writes no row.
-		received := fmt.Sprintf("bytes %d to %d of %d", c.Start, c.End, c.Total)
-		if err := b.record(ctx, p, "backup_upload", meta.AuditID, "received", received); err != nil {
+		// The offset and the part's pending row are saved together. The row
+		// commits with the answer. If the transaction rolls back, it is saved
+		// after it ends; if the core stops first, the next request on this
+		// upload, or cleanup, writes it. A replayed part writes no row.
+		if err := writeChunk(part, c, in); err != nil {
 			return reply, 0, err
 		}
-		if err := writeChunk(part, c, in); err != nil {
+		received := fmt.Sprintf("bytes %d to %d of %d", c.Start, c.End, c.Total)
+		meta.Offset, meta.LastFrom, meta.LastSHA = c.End+1, c.Start, c.SHA256
+		meta.Unaudited = append(meta.Unaudited, received)
+		if err := saveChunkMeta(state, meta); err != nil {
 			return reply, 0, err
 		}
 		if n, ok := ctx.Value(uploadNotesKey{}).(*uploadNotes); ok {
 			n.rows = append(n.rows, uploadNote{meta.AuditID, "received", received})
 		}
-		meta.Offset, meta.LastFrom, meta.LastSHA = c.End+1, c.Start, c.SHA256
-		if err := saveChunkMeta(state, meta); err != nil {
+		if err := b.record(ctx, p, "backup_upload", meta.AuditID, "received", received); err != nil {
 			return reply, 0, err
 		}
 	case c.End+1 == meta.Offset && c.Start == meta.LastFrom && c.SHA256 == meta.LastSHA:
@@ -478,6 +487,36 @@ func (b *backups) writeUploadChunk(ctx context.Context, p domain.Principal, c up
 		reply.Checksum = &sum
 	}
 	return reply, status, nil
+}
+
+// auditReceived writes the rows of received parts that an earlier request
+// saved on disk but whose rows never committed. A row this request can see
+// has committed, since this transaction has written none yet, so its note is
+// dropped and the shorter list is saved with the next offset.
+func (b *backups) auditReceived(ctx context.Context, p domain.Principal, meta *chunkMeta) error {
+	if len(meta.Unaudited) == 0 {
+		return nil
+	}
+	rows, err := b.app.Audit.Rows(ctx, audit.RowQuery{Entity: "backup_upload", EntityID: domain.ID(meta.AuditID), Field: "received"})
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		seen[row.NewValue] = true
+	}
+	missing := meta.Unaudited[:0]
+	for _, note := range meta.Unaudited {
+		if seen[note] {
+			continue
+		}
+		if err := b.record(ctx, p, "backup_upload", meta.AuditID, "received", note); err != nil {
+			return err
+		}
+		missing = append(missing, note)
+	}
+	meta.Unaudited = missing
+	return nil
 }
 
 func uploadOffsetConflict(offset int64) error {
@@ -675,6 +714,10 @@ func (b *backups) sweepIdleUpload(ctx context.Context, state string, cutoff time
 	}
 	meta, err := readChunkMeta(state)
 	if err != nil {
+		return err
+	}
+	// Rows for parts already on disk outlast the part itself.
+	if err := b.auditReceived(ctx, systemPrincipal(), &meta); err != nil {
 		return err
 	}
 	if meta.AuditID != "" && meta.Offset == meta.Total {

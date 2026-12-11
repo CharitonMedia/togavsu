@@ -906,3 +906,72 @@ func TestBackupUploadSavesIntentBeforePublishing(t *testing.T) {
 		t.Fatalf("a refused whole upload left its bytes: before %v, after %v", before, after)
 	}
 }
+
+// TestBackupUploadAuditsAPartSavedBeforeACrash stops a part's audit row from
+// committing after its bytes and offset are saved, as when a core stops
+// between the two. The next request on the upload writes the missing row, and
+// every part ends with exactly one row.
+func TestBackupUploadAuditsAPartSavedBeforeACrash(t *testing.T) {
+	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
+	supSrv := httptest.NewServer(sup.handler(t))
+	defer supSrv.Close()
+	app, dsn, _, bot := backupBot(t, supSrv.URL)
+	super, err := db.OpenPostgres(dsn, "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer super.Close()
+	ctx := context.Background()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := super.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(value string) int {
+		t.Helper()
+		var n int
+		if err := super.QueryRowContext(ctx, `SELECT count(*) FROM audit_log WHERE entity = 'backup_upload' AND field = 'received' AND new_value = $1`, value).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	first := sendBackupPart(bot, "", "bytes 0-2/9", "abc")
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first part: %d %s", first.Code, first.Body)
+	}
+	token := str(t, first.JSON, "upload_token")
+	state := filepath.Join(app.backups.uploads, token+".part.json")
+
+	exec(`CREATE FUNCTION test_refuse_received() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.entity = 'backup_upload' AND NEW.field = 'received' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END $$`)
+	exec(`CREATE TRIGGER test_refuse_received BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION test_refuse_received()`)
+	if r := sendBackupPart(bot, token, "bytes 3-5/9", "def"); r.Code == http.StatusOK {
+		t.Fatalf("part with its row refused: %d %s", r.Code, r.Body)
+	}
+	exec(`DROP TRIGGER test_refuse_received ON audit_log`)
+	meta, err := readChunkMeta(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The offset moved on disk, and the part is still listed as unaudited.
+	if meta.Offset != int64(len("abcdef")) || !reflect.DeepEqual(meta.Unaudited, []string{"bytes 3 to 5 of 9"}) {
+		t.Fatalf("saved state after the refused row: offset %d, unaudited %v", meta.Offset, meta.Unaudited)
+	}
+	if n := count("bytes 3 to 5 of 9"); n != 0 {
+		t.Fatalf("refused row committed %d times", n)
+	}
+
+	// Sending the same part again replays the saved offset and writes the row.
+	if r := sendBackupPart(bot, token, "bytes 3-5/9", "def"); r.Code != http.StatusOK || r.JSON["next_offset"] != float64(len("abcdef")) {
+		t.Fatalf("part retry: %d %s", r.Code, r.Body)
+	}
+	if r := sendBackupPart(bot, token, "bytes 6-8/9", "ghi"); r.Code != http.StatusOK || r.JSON["complete"] != true {
+		t.Fatalf("last part: %d %s", r.Code, r.Body)
+	}
+	for _, value := range []string{"bytes 0 to 2 of 9", "bytes 3 to 5 of 9", "bytes 6 to 8 of 9"} {
+		if n := count(value); n != 1 {
+			t.Fatalf("%q has %d rows", value, n)
+		}
+	}
+}
