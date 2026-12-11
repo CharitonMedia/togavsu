@@ -15,8 +15,18 @@ import (
 // the script at each call in turn, and check that the module's files end up
 // either all the backup's or all as they were.
 
-var swapOriginals = map[string]string{"a.txt": "current a", "sub/b.txt": "current b", ".hidden": "current hidden"}
-var swapBackup = map[string]string{"a.txt": "backup a", "x.txt": "backup x"}
+// Module files may carry names like the restore's own; they are the module's and
+// are never taken for restore state.
+var swapOriginals = map[string]string{"a.txt": "current a", "sub/b.txt": "current b", ".hidden": "current hidden",
+	".togavsu-restore-done/keep.txt": "module file", ".togavsu-restore-new": "module file"}
+var swapBackup = map[string]string{"a.txt": "backup a", "x.txt": "backup x", ".togavsu-restore-old/y.txt": "module file in the backup"}
+
+// swapState is the state folder of the import these tests run.
+const swapState = ".togavsu-restore-0123456789abcdef0123456789abcdef"
+
+// swapMoves counts the moves of a full swap: 5 current entries move aside, 3
+// staged ones move in, then the commit move.
+const swapMoves = 9
 
 func swapScriptAt(dir string) string {
 	return strings.Replace(moduleSwapScript, "cd "+ModuleDataMount, "cd '"+dir+"'", 1)
@@ -85,9 +95,22 @@ func swapVolume(t *testing.T) string {
 	t.Helper()
 	vol := filepath.Join(t.TempDir(), "vol")
 	writeTree(t, vol, swapOriginals)
-	stage := filepath.Join(vol, ".togavsu-restore-new", "togavsu-data")
-	writeTree(t, stage, swapBackup)
+	if err := runSwapStep(vol, "", "prepare"); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, filepath.Join(vol, swapState, "new", "togavsu-data"), swapBackup)
 	return vol
+}
+
+// withoutState drops the files inside the import's state folder.
+func withoutState(m map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		if !strings.HasPrefix(k, swapState+"/") {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // fakeMV puts a mv on PATH that runs the real one except at call k, where it
@@ -111,7 +134,7 @@ func fakeMV(t *testing.T, k int, kill bool) string {
 }
 
 func runSwapStep(dir, path, step string) error {
-	cmd := exec.Command("/bin/sh", "-c", swapScriptAt(dir), "module-data", step)
+	cmd := exec.Command("/bin/sh", "-c", swapScriptAt(dir), "module-data", step, swapState)
 	if path != "" {
 		cmd.Env = append(os.Environ(), "PATH="+path+":"+os.Getenv("PATH"))
 	}
@@ -125,9 +148,12 @@ func checkLeftovers(t *testing.T, vol string) {
 		t.Fatal(err)
 	}
 	for _, e := range ents {
-		if strings.HasPrefix(e.Name(), ".togavsu-restore-") {
+		if _, err := os.Stat(filepath.Join(vol, e.Name(), "sig")); strings.HasPrefix(e.Name(), ".togavsu-restore-") && err == nil {
 			t.Fatalf("left %s behind", e.Name())
 		}
+	}
+	if _, err := os.Lstat(filepath.Join(vol, swapState)); err == nil {
+		t.Fatalf("left %s behind", swapState)
 	}
 }
 
@@ -150,16 +176,12 @@ func TestModuleSwapScriptFailedMovePutsCurrentFilesBack(t *testing.T) {
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("no /bin/sh")
 	}
-	// 3 current entries move aside, 2 staged ones move in, then the commit move.
-	for k := 1; k <= 6; k++ {
+	for k := 1; k <= swapMoves; k++ {
 		vol := swapVolume(t)
 		if err := runSwapStep(vol, fakeMV(t, k, false), "swap"); err == nil {
 			t.Fatalf("move %d: swap reported success", k)
 		}
-		got := readTree(t, vol)
-		delete(got, ".togavsu-restore-new/togavsu-data/a.txt")
-		delete(got, ".togavsu-restore-new/togavsu-data/x.txt")
-		if !sameTree(got, swapOriginals) {
+		if got := withoutState(readTree(t, vol)); !sameTree(got, swapOriginals) {
 			t.Fatalf("move %d failed: files %s", k, treeNames(got))
 		}
 		if err := runSwapStep(vol, "", "settle"); err != nil {
@@ -178,7 +200,7 @@ func TestModuleSwapScriptKilledSwapSettlesBack(t *testing.T) {
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("no /bin/sh")
 	}
-	for k := 1; k <= 6; k++ {
+	for k := 1; k <= swapMoves; k++ {
 		vol := swapVolume(t)
 		_ = runSwapStep(vol, fakeMV(t, k, true), "swap")
 		// The settle after a killed swap is itself killed at its first move,
@@ -192,4 +214,41 @@ func TestModuleSwapScriptKilledSwapSettlesBack(t *testing.T) {
 		}
 		checkLeftovers(t, vol)
 	}
+}
+
+// A discard after a failed write removes the stage and the state folder and keeps
+// the module's files, those with restore-like names included.
+func TestModuleSwapScriptDiscardKeepsModuleFiles(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	vol := swapVolume(t)
+	if err := runSwapStep(vol, "", "discard"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTree(t, vol); !sameTree(got, swapOriginals) {
+		t.Fatalf("files %s", treeNames(got))
+	}
+	checkLeftovers(t, vol)
+}
+
+// Restore state a backup caught is dropped from the stage, not moved in where a
+// later settle would take it for a half-done swap.
+func TestModuleSwapScriptDropsCaughtRestoreState(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	vol := swapVolume(t)
+	caught := filepath.Join(vol, swapState, "new", "togavsu-data", ".togavsu-restore-feedfeedfeedfeedfeedfeedfeedfeed")
+	writeTree(t, caught, map[string]string{"sig": moduleStateSig + "\n", "old/a.txt": "stale"})
+	if err := runSwapStep(vol, "", "swap"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runSwapStep(vol, "", "settle"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTree(t, vol); !sameTree(got, swapBackup) {
+		t.Fatalf("files %s", treeNames(got))
+	}
+	checkLeftovers(t, vol)
 }

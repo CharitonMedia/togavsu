@@ -2,6 +2,7 @@ package modules_test
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -265,6 +266,16 @@ func TestPGUninstallNeedsTheModuleFiles(t *testing.T) {
 		t.Fatal("a refused delete removed the module data")
 	}
 	e.rt.StopFail = nil
+	// The supervisor finds a volume the backup has no copy of (the update that
+	// dropped data_dir left it): nothing is deleted, and the backup isn't kept for
+	// a retry.
+	e.rt.RemoveDataFail = fmt.Errorf("synthetic: %w", modules.ErrBackupLacksModuleData)
+	if r := del(withFiles.ID); r.code != http.StatusConflict || !strings.Contains(r.body, "no copy of the module's files") {
+		t.Fatalf("delete went ahead against a backup without the volume: %d %s", r.code, r.body)
+	}
+	if !e.schemaExists("matter-clock") || e.count(`SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND delete_backup_id = ''`) != 1 {
+		t.Fatal("a refused volume delete dropped the schema or kept the backup for a retry")
+	}
 	// The volume can't be removed (a helper still mounts it, say): nothing is
 	// deleted, and the same backup still works on the next try.
 	e.rt.RemoveDataFail = errors.New("synthetic: volume in use")
@@ -275,10 +286,24 @@ func TestPGUninstallNeedsTheModuleFiles(t *testing.T) {
 		t.Fatal("a failed volume removal dropped the schema first")
 	}
 	e.rt.RemoveDataFail = nil
-	if r := del(withFiles.ID); r.code != http.StatusOK {
-		t.Fatalf("a backup with the module's files was refused: %d %s", r.code, r.body)
+	// A delete under way can't turn into a keep: some data may be gone already.
+	keep := e.do("POST", "/api/v1/modules/matter-clock/uninstall", map[string]any{"data": "keep", "confirmation": "matter-clock"}, e.as("admin")...)
+	if keep.code != http.StatusConflict {
+		t.Fatalf("keep during a delete under way: %d %s", keep.code, keep.body)
+	}
+	// The retry finishes against the backup checked before anything was deleted,
+	// without a new one (which couldn't hold files already gone).
+	made := len(e.backups.Made())
+	if r := del(""); r.code != http.StatusOK {
+		t.Fatalf("the retry didn't finish against the checked backup: %d %s", r.code, r.body)
+	}
+	if len(e.backups.Made()) != made {
+		t.Fatal("the retry took a new backup")
 	}
 	if e.schemaExists("matter-clock") || len(e.rt.DataRemoved()) != 1 {
 		t.Fatal("Delete data kept the module's data")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.audit_log WHERE entity = 'module:matter-clock' AND field = 'status' AND reason = $1`, "uninstalled; data deleted after backup "+withFiles.ID); n != 1 {
+		t.Fatalf("audit names the backup %d times", n)
 	}
 }

@@ -44,9 +44,10 @@ type Runtime interface {
 }
 
 // DataRemover deletes a module's data volume. The supervisor client implements it;
-// Uninstall with data=delete calls it after the backup that holds that data.
+// Uninstall with data=delete calls it with the backup that holds that data, and
+// the supervisor keeps a volume that backup has no copy of.
 type DataRemover interface {
-	RemoveData(ctx context.Context, module string) error
+	RemoveData(ctx context.Context, module, backupID string) error
 }
 
 // Backup is one supervisor backup.
@@ -161,6 +162,17 @@ func (s *Supervisor) call(ctx context.Context, method, path string, body, out an
 		if resp.StatusCode == http.StatusNotFound {
 			err = fmt.Errorf("%w: %w", errSupervisorNotFound, err)
 		}
+		var code struct {
+			Error string `json:"error"`
+		}
+		if resp.StatusCode == http.StatusConflict && json.Unmarshal(msg, &code) == nil {
+			switch code.Error {
+			case "operation_in_progress":
+				err = fmt.Errorf("%w: %w", ErrSupervisorBusy, err)
+			case "backup_lacks_module_data":
+				err = fmt.Errorf("%w: %w", ErrBackupLacksModuleData, err)
+			}
+		}
 		return err
 	}
 	if out != nil {
@@ -182,6 +194,15 @@ func (s *Supervisor) Deploy(ctx context.Context, d Deployment) error {
 // errSupervisorNotFound marks a supervisor answer of 404.
 var errSupervisorNotFound = errors.New("not found")
 
+// ErrSupervisorBusy marks a supervisor answer of 409 operation_in_progress: a
+// backup or restore holds the modules, so installs, updates, starts, stops and
+// removals wait.
+var ErrSupervisorBusy = errors.New("a backup or restore is running")
+
+// ErrBackupLacksModuleData marks the supervisor's refusal to delete a module's
+// data volume against a backup with no copy of it.
+var ErrBackupLacksModuleData = errors.New("the backup has no copy of the module's files")
+
 // Stop stops the module container. A module with no container is stopped.
 func (s *Supervisor) Stop(ctx context.Context, module string) error {
 	err := s.call(ctx, http.MethodPost, "/v1/modules/"+url.PathEscape(module)+"/stop", nil, nil)
@@ -198,8 +219,8 @@ func (s *Supervisor) Remove(ctx context.Context, module string) error {
 
 // RemoveData deletes the module's data volume (DELETE /v1/modules/{name}/data);
 // a module that never had one has nothing to remove.
-func (s *Supervisor) RemoveData(ctx context.Context, module string) error {
-	return s.call(ctx, http.MethodDelete, "/v1/modules/"+url.PathEscape(module)+"/data", nil, nil)
+func (s *Supervisor) RemoveData(ctx context.Context, module, backupID string) error {
+	return s.call(ctx, http.MethodDelete, "/v1/modules/"+url.PathEscape(module)+"/data?backup="+url.QueryEscape(backupID), nil, nil)
 }
 
 // BaseURL is the module's address on the stack network.

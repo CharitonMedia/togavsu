@@ -205,13 +205,23 @@ func TestModuleDataBackupRestoreOnDocker(t *testing.T) {
 	if out := docker(t, "volume", "ls", "-q", "--filter", "name="+vol); out != vol {
 		t.Fatalf("removing the container removed the data: %q", out)
 	}
-	if err := client.RemoveData(ctx, "matter-clock"); err != nil {
+	// The supervisor deletes the volume only against a backup that holds a copy of it.
+	withStore := httptest.NewServer(supervisor.NewMux("synthetic-supervisor-token", ops, nil))
+	defer withStore.Close()
+	client.URL = withStore.URL
+	if err := client.RemoveData(ctx, "matter-clock", "no-such-backup"); err == nil {
+		t.Fatal("deleted the module's files against a backup that isn't there")
+	}
+	if out := docker(t, "volume", "ls", "-q", "--filter", "name="+vol); out != vol {
+		t.Fatalf("a refused delete removed the data: %q", out)
+	}
+	if err := client.RemoveData(ctx, "matter-clock", meta.ID); err != nil {
 		t.Fatal(err)
 	}
 	if out := docker(t, "volume", "ls", "-q", "--filter", "name="+vol); out != "" {
 		t.Fatalf("volume left after the data delete: %q", out)
 	}
-	if err := client.RemoveData(ctx, "matter-clock"); err != nil {
+	if err := client.RemoveData(ctx, "matter-clock", meta.ID); err != nil {
 		t.Fatalf("second data delete: %v", err)
 	}
 }

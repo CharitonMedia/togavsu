@@ -723,7 +723,10 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 		}
 		// Module data volumes were checked with the archive; they are spooled here so
 		// they can be written after the swap, once the database they match is live.
-		moduleData := len(payload.ModuleData) > 0 && o.moduleData() != nil
+		// A backup that lists its modules needs a decision for each module installed
+		// since it was taken even when it holds no module files, so that work is
+		// journaled too.
+		moduleData := (len(payload.ModuleData) > 0 || payload.Manifest.ModulesListed) && o.moduleData() != nil
 		if o.moduleData() != nil {
 			if err := o.keepModuleData(rec.ID, payload, safety.ID); err != nil {
 				return err
@@ -802,6 +805,9 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 				}
 				if moduleData {
 					cur.ModuleData = filesPending
+					if len(payload.ModuleData) == 0 {
+						cur.ModuleData = moduleDataListed
+					}
 					cur.ModuleDataSafety = safety.ID
 				}
 			}
@@ -2375,7 +2381,7 @@ func (o *Operations) FileHold() (bool, error) {
 		return true, err
 	}
 	for _, rec := range open {
-		if rec.Files == filesPending || rec.ModuleData == filesPending {
+		if rec.Files == filesPending || rec.ModuleData == filesPending || rec.ModuleData == moduleDataListed {
 			return true, nil
 		}
 	}

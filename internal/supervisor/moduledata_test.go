@@ -548,6 +548,55 @@ func TestRestoreAfterASupervisorRestartSaysModuleFilesWerentPutBack(t *testing.T
 	}
 }
 
+// A backup that lists its modules but holds no module files still journals the
+// restore's module decision, so a supervisor that restarts after the swap keeps a
+// module installed since the backup stopped instead of starting it on a database
+// that predates it.
+func TestRestoreOfAListedBackupWithoutModuleFilesJournalsTheModuleDecision(t *testing.T) {
+	ops, rt, id, order := moduleDataOps(t, map[string][]byte{}, true)
+	rt.vols["intake"] = dataTar(t, map[string]string{"togavsu-data/draft.txt": "installed after the backup"})
+	apply := ops.ApplyDump
+	ops.ApplyDump = func(ctx context.Context, r io.Reader) error {
+		if open, err := ops.Journal.Incomplete(); err != nil || len(open) != 1 || open[0].ModuleData != moduleDataListed {
+			t.Errorf("journal before the swap: %+v %v", open, err)
+		}
+		ops.jobsMu.Lock()
+		ops.moduleSpool = nil
+		ops.jobsMu.Unlock()
+		return apply(ctx, r)
+	}
+	rt.health = errors.New("core not healthy")
+	rec, err := ops.Restore(context.Background(), id)
+	if err == nil || rec.Status != "running" {
+		t.Fatalf("restore %+v %v (order %v)", rec, err, *order)
+	}
+	if item, ok := ops.journalItem(rec.ID); !ok || item.ModuleData != moduleDataListed {
+		t.Fatalf("journal does not hold the module decision: %+v", item)
+	}
+	if hold, err := ops.FileHold(); err != nil || !hold {
+		t.Fatalf("core not held while the module decision waits: %v %v", hold, err)
+	}
+	rt.health = nil
+	next := &Operations{
+		Store: ops.Store, Gate: &Gate{}, Now: ops.Now, Passphrase: ops.Passphrase, ApplyDump: ops.ApplyDump,
+		Runtime: rt, Journal: ops.Journal, Ledger: ops.Ledger, Outbox: ops.Outbox,
+	}
+	if err := next.Recover(context.Background()); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	got, ok := next.Job(rec.ID)
+	if !ok {
+		item, _ := next.journalItem(rec.ID)
+		got = item.Record
+	}
+	if got.Status != "completed" || len(got.ModuleData) != 1 || !strings.Contains(got.ModuleData[0], "stay stopped") || !got.ModuleDataFailed {
+		t.Fatalf("record %+v", got)
+	}
+	if strings.Contains(strings.Join(*order, ","), "release") {
+		t.Fatalf("a module started after the recovery: %v", *order)
+	}
+}
+
 // A core that doesn't come back after the swap leaves the restore pending; the
 // module files still go back, and the modules stay stopped with their restart
 // markers until the next recovery, so none runs on the files from before against

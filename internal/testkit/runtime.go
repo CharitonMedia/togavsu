@@ -41,6 +41,10 @@ type Runtime struct {
 	StopFail error
 	// RemoveDataFail, when set, is RemoveData's error, which then keeps the volume.
 	RemoveDataFail error
+	// DeployBusy is how many coming Deploy calls answer modules.ErrSupervisorBusy, as
+	// the supervisor does while a backup or restore holds the modules. Set it only
+	// while no module call is running.
+	DeployBusy int
 
 	coreURL func() string
 	dsn     string
@@ -90,6 +94,11 @@ func (f *Runtime) OpenDB(role, password string) (*sql.DB, error) {
 // Deploy implements modules.Runtime.
 func (f *Runtime) Deploy(_ context.Context, d modules.Deployment) error {
 	f.mu.Lock()
+	if f.DeployBusy > zero {
+		f.DeployBusy--
+		f.mu.Unlock()
+		return modules.ErrSupervisorBusy
+	}
 	build, ok := f.handlers[d.Module]
 	if !ok {
 		build = f.Default
@@ -144,7 +153,7 @@ func (f *Runtime) Remove(ctx context.Context, module string) error { return f.St
 
 // RemoveData implements modules.DataRemover: it records the module whose data
 // volume an uninstall deleted.
-func (f *Runtime) RemoveData(_ context.Context, module string) error {
+func (f *Runtime) RemoveData(_ context.Context, module, _ string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.RemoveDataFail != nil {

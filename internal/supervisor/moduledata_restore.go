@@ -311,12 +311,15 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	defer done()
 	md := o.moduleData()
 	if !ok {
-		if item.ModuleData != filesPending && item.ModuleData != moduleDataUnconfirmed {
+		if item.ModuleData != filesPending && item.ModuleData != moduleDataUnconfirmed && item.ModuleData != moduleDataListed {
 			return rec
 		}
 		line := "Module files weren't put back because the supervisor restarted during the restore. Restore this backup again to bring them back."
-		if item.ModuleData == moduleDataUnconfirmed {
+		switch item.ModuleData {
+		case moduleDataUnconfirmed:
 			line = "Module files weren't put back because Togavsu couldn't confirm the database swap during the restore. Restore this backup again to bring them back."
+		case moduleDataListed:
+			line = "Modules the restore stopped stay stopped because the supervisor restarted before it checked which were installed after this backup. Restore this backup again, or start each one that the restored database has."
 		}
 		rec.ModuleData = []string{line}
 		rec.ModuleDataFailed = true
@@ -508,4 +511,38 @@ func (o *Operations) recoverModules(ctx context.Context) {
 	if err := r.RecoverModuleData(ctx, keepDown); err != nil {
 		slog.Error("module data recovery", "err", err)
 	}
+}
+
+// backupCoversModuleData confirms that backup holds a copy of module's data volume
+// before the volume is deleted. A module with no volume needs no copy.
+func (o *Operations) backupCoversModuleData(ctx context.Context, md ModuleData, module, backup string) error {
+	vols, err := md.ListModuleVolumes(ctx)
+	if err != nil {
+		return err
+	}
+	has := false
+	for _, v := range vols {
+		if v.Module == module {
+			has = true
+		}
+	}
+	if !has {
+		return nil
+	}
+	if o.Store == nil {
+		return fmt.Errorf("%w: this supervisor keeps no backups", ErrNoModuleCopy)
+	}
+	meta, err := o.Store.lookup(backup)
+	if err != nil {
+		return fmt.Errorf("%w: backup %s: %v", ErrNoModuleCopy, backup, err)
+	}
+	if meta.Source != "" || meta.Deleting {
+		return fmt.Errorf("%w: backup %s isn't a usable backup from this installation", ErrNoModuleCopy, backup)
+	}
+	for _, m := range meta.ModuleData {
+		if m == module {
+			return nil
+		}
+	}
+	return ErrNoModuleCopy
 }

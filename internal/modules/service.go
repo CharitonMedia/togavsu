@@ -15,6 +15,7 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -237,11 +238,14 @@ type modRow struct {
 	// DataQuietSince is when the schema last stopped changing; 0 while the module can
 	// write to it (see migration 1001).
 	DataQuietSince int64
+	// DeleteBackupID is the backup a delete-data uninstall under way checked
+	// (migration 2330).
+	DeleteBackupID string
 	// Price columns store the manifest price (CORE-35); the core never charges them.
 	Price ManifestPrice
 }
 
-const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since, price_amount_cents, price_currency, price_interval, price_note`
+const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since, price_amount_cents, price_currency, price_interval, price_note, delete_backup_id`
 
 func (s *Service) q(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.d.DB) }
 
@@ -250,7 +254,7 @@ func scanMod(sc interface{ Scan(...any) error }) (modRow, error) {
 	var enabled int
 	err := sc.Scan(&r.ID, &r.Name, &r.Version, &r.Status, &enabled, &r.Source, &r.PackageID, &r.PendingPackageID, &r.TokenID,
 		&r.TokenSecret, &r.WebhookSecret, &r.DBRole, &r.DBPassword, &r.SchemaState, &r.LastError, &r.CreatedBy, &r.CreatedAt, &r.DataQuietSince,
-		&r.Price.AmountCents, &r.Price.Currency, &r.Price.Interval, &r.Price.Note)
+		&r.Price.AmountCents, &r.Price.Currency, &r.Price.Interval, &r.Price.Note, &r.DeleteBackupID)
 	r.Enabled = enabled == one
 	return r, err
 }
@@ -273,16 +277,16 @@ func b2i(b bool) int {
 func (s *Service) saveRow(ctx context.Context, r modRow) error {
 	at := s.now().UnixMicro()
 	price := r.Price.normalize()
-	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, version = EXCLUDED.version, status = EXCLUDED.status, enabled = EXCLUDED.enabled,
 source = EXCLUDED.source, package_id = EXCLUDED.package_id, pending_package_id = EXCLUDED.pending_package_id, token_id = EXCLUDED.token_id,
 token_secret = EXCLUDED.token_secret, webhook_secret = EXCLUDED.webhook_secret, db_role = EXCLUDED.db_role, db_password = EXCLUDED.db_password,
 schema_state = EXCLUDED.schema_state, last_error = EXCLUDED.last_error, data_quiet_since = EXCLUDED.data_quiet_since,
 price_amount_cents = EXCLUDED.price_amount_cents, price_currency = EXCLUDED.price_currency, price_interval = EXCLUDED.price_interval,
-price_note = EXCLUDED.price_note, updated_at = EXCLUDED.updated_at`,
+price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, updated_at = EXCLUDED.updated_at`,
 		r.ID, r.Name, r.Version, r.Status, b2i(r.Enabled), r.Source, r.PackageID, r.PendingPackageID, r.TokenID, r.TokenSecret,
 		r.WebhookSecret, r.DBRole, r.DBPassword, r.SchemaState, r.LastError, r.CreatedBy, r.CreatedAt, r.DataQuietSince,
-		price.AmountCents, price.Currency, price.Interval, price.Note, at)
+		price.AmountCents, price.Currency, price.Interval, price.Note, r.DeleteBackupID, at)
 	return err
 }
 
@@ -1079,7 +1083,7 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 	if s.d.Runtime != nil {
 		dep, err := s.deployment(ctx, r, m)
 		if err == nil {
-			err = s.d.Runtime.Deploy(ctx, dep)
+			err = s.deployWhenFree(ctx, dep)
 		}
 		if err != nil {
 			errs = append(errs, "container: "+err.Error())
@@ -1090,6 +1094,31 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 	}
 	r.LastError = strings.Join(errs, "; ")
 	return s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+}
+
+// deployWhenFree starts the module's container, waiting while a backup or restore
+// holds the modules (ErrSupervisorBusy) and trying again once it lets go. Callers have
+// committed the version or install by then, so a request that disconnects doesn't end
+// the wait: stopping early would leave the old container running against the new
+// schema with nobody to start the new one.
+func (s *Service) deployWhenFree(ctx context.Context, dep Deployment) error {
+	ctx = context.WithoutCancel(ctx)
+	pause, err := time.ParseDuration(strconv.Itoa(int(limits().BusyRetryMillis)) + "ms")
+	if err != nil {
+		return err
+	}
+	logged := false
+	for {
+		err := s.d.Runtime.Deploy(ctx, dep)
+		if !errors.Is(err, ErrSupervisorBusy) {
+			return err
+		}
+		if !logged {
+			log.Printf("modules: %s waits to start until the running backup or restore ends", dep.Module)
+			logged = true
+		}
+		time.Sleep(pause)
+	}
 }
 
 func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deployment, error) {
@@ -1708,7 +1737,7 @@ func (s *Service) redeploy(ctx context.Context, r modRow) error {
 	if err != nil {
 		return err
 	}
-	return s.d.Runtime.Deploy(ctx, dep)
+	return s.deployWhenFree(ctx, dep)
 }
 
 // UninstallInput is the API contract's ModuleUninstall.
@@ -1749,7 +1778,14 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		return View{}, domain.Conflict("module " + id + " replaces " + d + "; switch " + d + " back to the core first")
 	}
 	backup := ""
-	if in.Data == "delete" {
+	if r.DeleteBackupID != "" && in.Data != "delete" {
+		return View{}, domain.Conflict("an uninstall that deletes this module's data is under way and may have deleted some of it; finish it with data set to delete")
+	}
+	if in.Data == "delete" && r.Status == StatusUninstalling && r.DeleteBackupID != "" {
+		// A delete that stopped partway: the backup was checked before anything was
+		// deleted, and some of the data may be gone now, so the same backup stands.
+		backup = r.DeleteBackupID
+	} else if in.Data == "delete" {
 		if s.d.Backups == nil {
 			return View{}, domain.Conflict("no backup service is available; data can't be deleted without a backup")
 		}
@@ -1782,6 +1818,9 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	}
 	old := r.Status
 	r.Status = StatusUninstalling
+	// The checked backup is saved before anything is deleted, so a retry after a
+	// partial delete finishes against it.
+	r.DeleteBackupID = backup
 	if err := s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) }); err != nil {
 		return View{}, err
 	}
@@ -1802,7 +1841,16 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	// It goes before the schema: if the volume can't be removed, nothing is deleted
 	// yet, and the uninstall can be tried again against the same backup.
 	if rm, ok := s.d.Runtime.(DataRemover); ok && in.Data == "delete" {
-		if err := rm.RemoveData(ctx, id); err != nil {
+		if err := rm.RemoveData(ctx, id, backup); err != nil {
+			if errors.Is(err, ErrBackupLacksModuleData) {
+				// Nothing was deleted: the backup can't stand behind this delete, so
+				// a retry takes or names another one.
+				r.DeleteBackupID = ""
+				if serr := s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) }); serr != nil {
+					return View{}, serr
+				}
+				return View{}, domain.Conflict("that backup has no copy of the module's files, so its data was kept. Leave the backup empty and Togavsu takes a new one")
+			}
 			return View{}, domain.Conflict("the module's files couldn't be deleted, so its data was kept: " + err.Error() + ". Try the uninstall again")
 		}
 	}
@@ -1821,6 +1869,7 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		}
 	}
 	r.Status, r.Enabled, r.TokenID, r.TokenSecret, r.DBPassword, r.WebhookSecret, r.PendingPackageID = StatusRemoved, false, "", "", "", "", ""
+	r.DeleteBackupID = ""
 	reason := "uninstalled; data kept"
 	if in.Data == "delete" {
 		reason = "uninstalled; data deleted after backup " + backup

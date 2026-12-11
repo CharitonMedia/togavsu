@@ -11,6 +11,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -253,7 +256,7 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && action == "wait":
 			c.state = "exited"
-			if ep, ok := c.body["Entrypoint"].([]any); ok && len(ep) == 5 {
+			if ep, ok := c.body["Entrypoint"].([]any); ok && len(ep) == 6 {
 				step, _ := ep[4].(string)
 				e.steps = append(e.steps, step)
 				if step == e.failStep {
@@ -304,14 +307,36 @@ func (e *fakeEngine) only(t *testing.T, module string) *fakeContainer {
 
 func moduleAPI(t *testing.T, engine *fakeEngine) (*httptest.Server, *bytes.Buffer) {
 	t.Helper()
+	srv, logs, _ := moduleAPIStore(t, engine)
+	return srv, logs
+}
+
+// moduleAPIStore is moduleAPI with the folder of the supervisor's backups.
+func moduleAPIStore(t *testing.T, engine *fakeEngine) (*httptest.Server, *bytes.Buffer, string) {
+	t.Helper()
 	docker := httptest.NewServer(engine)
 	t.Cleanup(docker.Close)
 	rt := &DockerRuntime{Client: docker.Client(), BaseURL: docker.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
 	var logs bytes.Buffer
 	log := slog.New(ScrubHandler{Next: slog.NewTextHandler(&logs, nil)})
-	srv := httptest.NewServer(NewMux("local-token", &Operations{Runtime: rt}, log))
+	store := testStore(t)
+	srv := httptest.NewServer(NewMux("local-token", &Operations{Runtime: rt, Store: store}, log))
 	t.Cleanup(srv.Close)
-	return srv, &logs
+	return srv, &logs, store.Dir
+}
+
+// moduleBackup is the id of a backup record in the store at dir that holds copies
+// of modules' files.
+func moduleBackup(t *testing.T, dir, id string, modules ...string) string {
+	t.Helper()
+	raw, err := json.Marshal(BackupMeta{ID: id, ModuleData: modules})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, id+".json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 func clockDeployment(token string) string {
@@ -523,7 +548,7 @@ func TestModuleDeploymentReplacesLegacyDefaultContainer(t *testing.T) {
 // route removes it.
 func TestModuleDataFolderIsAVolumeThatOutlivesTheContainer(t *testing.T) {
 	engine := newFakeEngine()
-	srv, _ := moduleAPI(t, engine)
+	srv, _, storeDir := moduleAPIStore(t, engine)
 	var dep ModuleDeployment
 	_ = json.Unmarshal([]byte(clockDeployment("tok-synthetic-one")), &dep)
 	dep.DataDir = "/data"
@@ -553,8 +578,23 @@ func TestModuleDataFolderIsAVolumeThatOutlivesTheContainer(t *testing.T) {
 	if len(engine.volumes) != 1 {
 		t.Fatal("removing the container removed the module's data")
 	}
+	// The delete names the backup it relies on, and that backup must hold the
+	// module's files.
+	if res, body := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock/data", ""); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("delete data without a backup %d %s", res.StatusCode, body)
+	}
+	other := moduleBackup(t, storeDir, "20261211T010203Z-0123456789abcdef", "docs")
+	for _, id := range []string{"20261211T010203Z-fedcba9876543210", other} {
+		if res, body := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock/data?backup="+id, ""); res.StatusCode != http.StatusConflict || !strings.Contains(string(body), "backup_lacks_module_data") {
+			t.Fatalf("delete data against backup %s: %d %s", id, res.StatusCode, body)
+		}
+	}
+	if len(engine.volumes) != 1 {
+		t.Fatal("the volume went against a backup without its files")
+	}
+	good := moduleBackup(t, storeDir, "20261211T020304Z-0123456789abcdef", "matter-clock")
 	for i := 0; i < 2; i++ {
-		if res, body := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock/data", ""); res.StatusCode != http.StatusNoContent {
+		if res, body := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock/data?backup="+good, ""); res.StatusCode != http.StatusNoContent {
 			t.Fatalf("delete data %d %s", res.StatusCode, body)
 		}
 	}
@@ -719,7 +759,7 @@ func TestModuleImportKeepsTheFilesWhenTheWriteFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "write module matter-clock volume") {
 		t.Fatalf("import %v", err)
 	}
-	if got := strings.Join(engine.steps, ","); got != "prepare,put:"+moduleStage+",discard" {
+	if got := strings.Join(engine.steps, ","); !regexp.MustCompile(`^prepare,put:` + ModuleDataMount + `/\.togavsu-restore-[0-9a-f]{32}/new,discard$`).MatchString(got) {
 		t.Fatalf("steps %s; the live files must not be touched", got)
 	}
 	if c.state != "running" {
@@ -751,7 +791,7 @@ func TestModuleImportStagesTheCopyBeforeTheSwap(t *testing.T) {
 	if err := rt.ImportModuleVolume(context.Background(), "matter-clock", bytes.NewReader(dataTar(t, map[string]string{"togavsu-data/a": "a"}))); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(engine.steps, ","); got != "prepare,put:"+moduleStage+",swap" {
+	if got := strings.Join(engine.steps, ","); !regexp.MustCompile(`^prepare,put:` + ModuleDataMount + `/\.togavsu-restore-[0-9a-f]{32}/new,swap$`).MatchString(got) {
 		t.Fatalf("steps %s", got)
 	}
 	if c.state != "running" {
@@ -887,7 +927,7 @@ func TestRecoverModuleDataKeepsTheRestartIntentWhenAStartFails(t *testing.T) {
 // Docker can't pause a container it is restarting, so a backup stops it for the
 // copy and starts it with the thaw.
 func TestFreezeModulesStopsARestartingModule(t *testing.T) {
-	rt, _, c := moduleEngine(t)
+	rt, engine, c := moduleEngine(t)
 	c.state = "restarting"
 	thaw, err := rt.FreezeModules(context.Background(), []string{"matter-clock"})
 	if err != nil {
@@ -896,9 +936,31 @@ func TestFreezeModulesStopsARestartingModule(t *testing.T) {
 	if c.state != "exited" {
 		t.Fatalf("state %s during the copy", c.state)
 	}
+	if hs := helpersOf(engine); len(hs) != 1 || hs[0].labels[helperRestart] != c.id {
+		t.Fatalf("no restart marker names the stopped module: %d helpers", len(hs))
+	}
 	thaw()
 	if c.state != "running" {
 		t.Fatalf("state %s after the thaw", c.state)
+	}
+	if len(helpersOf(engine)) != 0 {
+		t.Fatal("the restart marker stayed after the thaw")
+	}
+}
+
+// A supervisor that dies while a backup has a restarting module stopped starts it
+// again at its next start, from the restart marker.
+func TestRecoverModuleDataStartsAModuleABackupStopped(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	c.state = "restarting"
+	if _, err := rt.FreezeModules(context.Background(), []string{"matter-clock"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.RecoverModuleData(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if c.state != "running" || len(helpersOf(engine)) != 0 {
+		t.Fatalf("state %s helpers %d after recovery", c.state, len(helpersOf(engine)))
 	}
 }
 
@@ -1002,7 +1064,7 @@ func TestModuleRoutesAreBusyDuringABackup(t *testing.T) {
 	for _, r := range []struct{ method, path, body string }{
 		{http.MethodPut, "/v1/modules/matter-clock", clockDeployment("synthetic-token")},
 		{http.MethodDelete, "/v1/modules/matter-clock", ""},
-		{http.MethodDelete, "/v1/modules/matter-clock/data", ""},
+		{http.MethodDelete, "/v1/modules/matter-clock/data?backup=20261211T010203Z-0123456789abcdef", ""},
 		{http.MethodPost, "/v1/modules/matter-clock/start", ""},
 		{http.MethodPost, "/v1/modules/matter-clock/stop", ""},
 	} {

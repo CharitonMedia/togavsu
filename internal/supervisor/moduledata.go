@@ -3,6 +3,8 @@ package supervisor
 import (
 	"archive/tar"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -430,19 +432,28 @@ const helperRestart = "togavsu.helper.restart"
 const helperVolume = "togavsu.helper.volume"
 
 func (d *DockerRuntime) FreezeModules(ctx context.Context, modules []string) (func(), error) {
-	var paused, stopped []string
+	var paused []string
+	type restart struct{ module, marker, id string }
+	var stopped []restart
 	var once sync.Once
 	thaw := func() {
 		once.Do(func() {
+			ctx := context.WithoutCancel(ctx)
 			for _, id := range paused {
-				if err := d.call(context.WithoutCancel(ctx), http.MethodPost, dockerAPI+"/containers/"+id+"/unpause", nil, nil); err != nil {
+				if err := d.call(ctx, http.MethodPost, dockerAPI+"/containers/"+id+"/unpause", nil, nil); err != nil {
 					slog.Error("module left paused after a backup", "container", id, "err", err)
 				}
 			}
-			for _, id := range stopped {
-				if err := d.Start(context.WithoutCancel(ctx), id); err != nil && !errors.Is(err, errDockerNotModified) {
-					slog.Error("module left stopped after a backup", "container", id, "err", err)
+			for _, r := range stopped {
+				if r.id != "" {
+					if err := d.Start(ctx, r.id); err != nil && !errors.Is(err, errDockerNotModified) && !errors.Is(err, ErrNotFound) {
+						// The marker keeps the restart intent for the supervisor's next
+						// start (RecoverModuleData).
+						slog.Error("module left stopped after a backup", "module", r.module, "container", r.id, "err", err)
+						continue
+					}
 				}
+				d.removeHelper(ctx, r.marker)
 			}
 		})
 	}
@@ -462,12 +473,25 @@ func (d *DockerRuntime) FreezeModules(ctx context.Context, modules []string) (fu
 			}
 			// Docker can't pause a container it is restarting, so that one is
 			// stopped for the copy and started again with the thaw.
+			// A marker names the container first, so a supervisor that dies before
+			// the thaw starts it again (RecoverModuleData).
 			if c.State == "restarting" {
+				vol, err := d.ensureModuleVolume(ctx, module)
+				if err != nil {
+					thaw()
+					return func() {}, fmt.Errorf("stop module %s: %w", module, err)
+				}
+				marker, err := d.moduleDataHelper(ctx, module, vol, true, nil, map[string]string{helperRestart: c.ID})
+				if err != nil {
+					thaw()
+					return func() {}, fmt.Errorf("stop module %s: %w", module, err)
+				}
+				stopped = append(stopped, restart{module: module, marker: marker})
 				if err := d.Stop(ctx, c.ID); err != nil && !errors.Is(err, errDockerNotModified) {
 					thaw()
 					return func() {}, fmt.Errorf("stop module %s: %w", module, err)
 				}
-				stopped = append(stopped, c.ID)
+				stopped[len(stopped)-1].id = c.ID
 				continue
 			}
 			if err := d.call(ctx, http.MethodPost, dockerAPI+"/containers/"+c.ID+"/pause", nil, nil); err != nil {
@@ -717,7 +741,7 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keepDown bool) er
 		if len(in.restartMarkers) > 0 {
 			// A write a dead supervisor left half done goes back to the files from
 			// before; a module whose volume can't be settled stays stopped.
-			if err := d.runVolumeStep(ctx, module, d.ModuleVolumeName(module), "settle"); err != nil {
+			if err := d.runVolumeStep(ctx, module, d.ModuleVolumeName(module), "settle", ""); err != nil {
 				errs = append(errs, fmt.Errorf("settle module %s files: %w", module, err))
 				slog.Error("module left stopped: its files couldn't be settled", "module", module, "err", err)
 				continue
@@ -887,83 +911,125 @@ func (d *DockerRuntime) ExportModuleVolume(ctx context.Context, v ModuleVolume, 
 }
 
 // moduleSwapScript runs in a helper with the volume at ModuleDataMount; $1 says
-// which step. An import writes the backup's copy into a stage inside the volume
-// first, so a write that fails partway leaves the module's files as they were.
+// which step and $2 names the import's state folder. An import writes the
+// backup's copy into a stage inside the volume first, so a write that fails
+// partway leaves the module's files as they were.
 //
 //   - settle puts back the files of a swap a supervisor that died partway left
 //     half done and removes any stage.
-//   - prepare settles, then makes an empty stage.
+//   - prepare settles, then makes the state folder and an empty stage in it.
 //   - swap moves the current files aside, marks that they are all aside, moves
 //     the staged copy in, and removes what it moved aside. A move that fails puts
 //     the current files back.
+//   - discard removes the stage, and the state folder once nothing is aside.
 //
-// The marker .togavsu-restore-in tells settle and a failed swap which half the
-// swap reached, and holds the folder's owner and mode from before. Without it, the files outside the swap's own entries are current
-// files that weren't moved yet, so putting back only moves the aside ones back.
-// With it, every file outside those entries came from the stage and is removed
-// first; the marker goes before the aside files move back, so a putting back cut
-// short by a crash never removes a current file on its next try.
+// All restore state lives in one folder at the volume's top, named
+// .togavsu-restore- and a random part for each import, and holding the file sig
+// with moduleStateSig, so a module file of a similar name is never taken for it:
+// settle works only on folders carrying the signature, and swap leaves aside
+// everything but its own folder. In it, new is the stage, old holds the current
+// files moved aside, done is old once the swap committed, and the marker in
+// tells settle and a failed swap which half the swap reached, holding the
+// folder's owner and mode from before. Without in, the files outside the state
+// folder are current files that weren't moved yet, so putting back only moves the
+// aside ones back. With it, every file outside the state folder came from the
+// stage and is removed first; in goes before the aside files move back, so a
+// putting back cut short by a crash never removes a current file on its next try.
+// A copy of restore state that a backup caught is dropped from the stage, not
+// moved in.
 const moduleSwapScript = `set -u
 cd ` + ModuleDataMount + ` || exit 1
-new=.togavsu-restore-new old=.togavsu-restore-old done=.togavsu-restore-done in=.togavsu-restore-in
-own() { case "$1" in "$new"|"$old"|"$done"|"$in") return 0;; esac; return 1; }
+sig=` + moduleStateSig + `
+ours() {
+  case "${1##*/}" in .togavsu-restore-*) ;; *) return 1;; esac
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/sig" ] && [ ! -L "$1/sig" ] || return 1
+  read -r s < "$1/sig" && [ "$s" = "$sig" ]
+}
+drop() {
+  rm -rf -- "$1/in" "$1/new" "$1/done" && rm -f -- "$1/sig" && rmdir -- "$1"
+}
 undo() {
-  if [ -e "$in" ]; then
+  if [ -e "$st/in" ]; then
     for f in * .[!.]* ..?*; do
       [ -e "$f" ] || [ -L "$f" ] || continue
-      own "$f" || rm -rf -- "$f" || return 1
+      [ "$f" = "$st" ] || rm -rf -- "$f" || return 1
     done
-    if read -r ug md < "$in"; then chown "$ug" . && chmod "$md" . || return 1; fi
-    rm -f -- "$in" || return 1
+    if read -r ug md < "$st/in"; then chown "$ug" . && chmod "$md" . || return 1; fi
+    rm -f -- "$st/in" || return 1
   fi
-  for f in "$old"/* "$old"/.[!.]* "$old"/..?*; do
+  for f in "$st/old"/* "$st/old"/.[!.]* "$st/old"/..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     mv -- "$f" . || return 1
   done
-  rmdir -- "$old"
+  rmdir -- "$st/old"
 }
 settle() {
-  rm -rf -- "$done" || return 1
-  if [ -d "$old" ]; then undo || return 1; fi
-  rm -f -- "$in" && rm -rf -- "$new"
+  for st in .togavsu-restore-*; do
+    ours "$st" || continue
+    rm -rf -- "$st/done" || return 1
+    if [ -d "$st/old" ]; then undo || return 1; fi
+    drop "$st" || return 1
+  done
 }
+st=${2:-}
+case "$st" in .togavsu-restore-[0-9a-f]*) ;; "") [ "$1" = settle ] || exit 2 ;; *) exit 2 ;; esac
 case "$1" in
 settle)
   settle ;;
 prepare)
-  settle && mkdir -m 700 -- "$new" ;;
+  ( settle ) || exit 1
+  mkdir -m 700 -- "$st" || exit 1
+  { printf '%s\n' "$sig" > "$st/sig" && mkdir -m 700 -- "$st/new"; } || { rm -rf -- "$st"; exit 1; } ;;
 swap)
-  [ -d "$new/togavsu-data" ] && [ ! -e "$old" ] && [ ! -e "$in" ] || exit 1
-  mkdir -m 700 -- "$old" || exit 1
+  ours "$st" && [ -d "$st/new/togavsu-data" ] && [ ! -e "$st/old" ] && [ ! -e "$st/in" ] || exit 1
+  mkdir -m 700 -- "$st/old" || exit 1
   for f in * .[!.]* ..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
-    own "$f" && continue
-    mv -- "$f" "$old/" || { undo; exit 1; }
+    [ "$f" = "$st" ] && continue
+    mv -- "$f" "$st/old/" || { undo; exit 1; }
   done
-  stat -c '%u:%g %a' . > "$in" || { undo; exit 1; }
-  for f in "$new"/togavsu-data/* "$new"/togavsu-data/.[!.]* "$new"/togavsu-data/..?*; do
+  stat -c '%u:%g %a' . > "$st/in" || { undo; exit 1; }
+  for f in "$st/new"/togavsu-data/* "$st/new"/togavsu-data/.[!.]* "$st/new"/togavsu-data/..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
+    if ours "$f"; then rm -rf -- "$f" || { undo; exit 1; }; continue; fi
     mv -- "$f" . || { undo; exit 1; }
   done
-  chown "$(stat -c %u:%g "$new/togavsu-data")" . && chmod "$(stat -c %a "$new/togavsu-data")" . || { undo; exit 1; }
-  mv -- "$old" "$done" || { undo; exit 1; }
-  rm -rf -- "$in" "$new" "$done" ;;
+  chown "$(stat -c %u:%g "$st/new/togavsu-data")" . && chmod "$(stat -c %a "$st/new/togavsu-data")" . || { undo; exit 1; }
+  mv -- "$st/old" "$st/done" || { undo; exit 1; }
+  drop "$st" ;;
 discard)
-  rm -rf -- "$new" ;;
+  ours "$st" || exit 0
+  rm -rf -- "$st/new" || exit 1
+  [ -e "$st/old" ] || drop "$st" ;;
 *) exit 2 ;;
 esac
 `
 
-// moduleStage is where, inside the volume, an import writes the backup's copy.
-const moduleStage = ModuleDataMount + "/.togavsu-restore-new"
+// moduleStateSig is the content of a restore state folder's sig file.
+const moduleStateSig = "togavsu-module-restore-state-1"
 
-func volumeScript(step string) []string {
-	return []string{"/bin/sh", "-c", moduleSwapScript, "module-data", step}
+// newModuleState names a state folder for one import.
+func newModuleState() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return ".togavsu-restore-" + hex.EncodeToString(b), nil
+}
+
+// moduleStage is where, inside the volume, an import with state folder st writes
+// the backup's copy.
+func moduleStage(st string) string {
+	return ModuleDataMount + "/" + st + "/new"
+}
+
+func volumeScript(step, st string) []string {
+	return []string{"/bin/sh", "-c", moduleSwapScript, "module-data", step, st}
 }
 
 // runVolumeStep runs one step of moduleSwapScript in a helper of its own.
-func (d *DockerRuntime) runVolumeStep(ctx context.Context, module, vol, step string) error {
-	helper, err := d.moduleDataHelper(ctx, module, vol, false, volumeScript(step), nil)
+func (d *DockerRuntime) runVolumeStep(ctx context.Context, module, vol, step, st string) error {
+	helper, err := d.moduleDataHelper(ctx, module, vol, false, volumeScript(step, st), nil)
 	if err != nil {
 		return err
 	}
@@ -991,7 +1057,11 @@ func (d *DockerRuntime) ImportModuleVolume(ctx context.Context, module string, r
 	// The helper exists before any module stops and names the ones it will stop,
 	// so a supervisor that dies mid-write starts them again (RecoverModuleData)
 	// once recovery has run the prepare step, which puts back a half-done swap.
-	helper, err := d.moduleDataHelper(ctx, module, vol, false, volumeScript("prepare"),
+	st, err := newModuleState()
+	if err != nil {
+		return err
+	}
+	helper, err := d.moduleDataHelper(ctx, module, vol, false, volumeScript("prepare", st),
 		map[string]string{helperRestart: strings.Join(running, ",")})
 	if err != nil {
 		return err
@@ -1020,15 +1090,15 @@ func (d *DockerRuntime) ImportModuleVolume(ctx context.Context, module string, r
 		uncertain = true
 		return fmt.Errorf("prepare module %s volume: %w", module, err)
 	}
-	if err := d.putArchiveStream(ctx, helper, moduleStage, r); err != nil {
-		if derr := d.runVolumeStep(context.WithoutCancel(ctx), module, vol, "discard"); derr != nil {
+	if err := d.putArchiveStream(ctx, helper, moduleStage(st), r); err != nil {
+		if derr := d.runVolumeStep(context.WithoutCancel(ctx), module, vol, "discard", st); derr != nil {
 			uncertain = true
 		}
 		return fmt.Errorf("write module %s volume: %w", module, err)
 	}
-	if err := d.runVolumeStep(ctx, module, vol, "swap"); err != nil {
+	if err := d.runVolumeStep(ctx, module, vol, "swap", st); err != nil {
 		uncertain = true
-		_ = d.runVolumeStep(context.WithoutCancel(ctx), module, vol, "discard")
+		_ = d.runVolumeStep(context.WithoutCancel(ctx), module, vol, "discard", st)
 		return fmt.Errorf("swap in module %s files: %w", module, err)
 	}
 	return nil

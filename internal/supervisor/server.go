@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -177,11 +178,17 @@ func (h *handlers) deleteModule(w http.ResponseWriter, r *http.Request) {
 }
 
 // deleteModuleData removes the module's data volume. The core calls it only when an
-// uninstall deletes the module's data, after the backup that holds that data.
+// uninstall deletes the module's data, naming the backup the delete relies on
+// (?backup=); a volume that backup holds no copy of is kept.
 func (h *handlers) deleteModuleData(w http.ResponseWriter, r *http.Request) {
 	md, ok := h.ops.Runtime.(ModuleData)
 	if !ok {
 		writeErr(w, ErrNotFound)
+		return
+	}
+	backup := r.URL.Query().Get("backup")
+	if backup == "" {
+		writeErr(w, fmt.Errorf("%w: name the backup that holds the module's files (backup)", ErrBadRequest))
 		return
 	}
 	done, ok := h.changeModules(w)
@@ -189,7 +196,12 @@ func (h *handlers) deleteModuleData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
-	if err := md.RemoveModuleVolume(r.Context(), r.PathValue("name")); err != nil {
+	module := r.PathValue("name")
+	if err := h.ops.backupCoversModuleData(r.Context(), md, module, backup); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := md.RemoveModuleVolume(r.Context(), module); err != nil {
 		writeErr(w, err)
 		return
 	}
