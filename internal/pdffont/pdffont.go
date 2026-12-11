@@ -13,6 +13,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf16"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // The fonts come from scripts/fonts/build_pdf_fonts.py, which pins the Noto sources and
@@ -86,23 +88,40 @@ func Lookup(r rune, bold bool) (f *Font, g uint16, fakeBold, ok bool) {
 }
 
 // Run is a stretch of text drawn in one font. Font is nil for text in the standard font;
-// Text then holds it. Otherwise Glyphs holds the glyph ids and Runes the characters.
+// Text then holds it. Otherwise Glyphs holds the glyph ids, Runes the character each glyph
+// draws, and Source the text each glyph stands for. Source[i] is string(Runes[i]) except
+// where a letter and its combining accents were composed into one character: Source then
+// keeps the letter and accents as written, so copied or searched text reads as written.
 type Run struct {
 	Font     *Font
 	FakeBold bool
 	Text     string
 	Glyphs   []uint16
 	Runes    []rune
+	Source   []string
 }
 
 // Split breaks s into runs: Latin-1 text stays in the standard font, every other character
-// comes from Lookup, and a character no font has becomes "?" in the standard font.
+// comes from Lookup, and a character no font has becomes "?" in the standard font. A letter
+// followed by combining accents that compose into one character (decomposed Vietnamese ằ,
+// or e plus an acute accent) prints as that composed character from the embedded fonts, so
+// the accents sit where they belong.
 // ponytail: ceiling: one glyph per character, left to right, with no shaping, bidi or mark
 // positioning, so Arabic, Hebrew, Devanagari and other scripts that need them print as "?",
-// and combining accents sit at their default offset. Upgrade path: a shaping and bidi pass
-// with fonts for those scripts. Trigger: a firm or client name in one of those scripts.
+// and combining accents that compose into no single character sit at their default offset.
+// Upgrade path: a shaping and bidi pass with fonts for those scripts. Trigger: a firm or
+// client name in one of those scripts.
 func Split(s string, bold bool) []Run {
 	var runs []Run
+	glyph := func(f *Font, g uint16, fake bool, r rune, src string) {
+		if n := len(runs); n > 0 && runs[n-1].Font == f && runs[n-1].FakeBold == fake {
+			runs[n-1].Glyphs = append(runs[n-1].Glyphs, g)
+			runs[n-1].Runes = append(runs[n-1].Runes, r)
+			runs[n-1].Source = append(runs[n-1].Source, src)
+			return
+		}
+		runs = append(runs, Run{Font: f, FakeBold: fake, Glyphs: []uint16{g}, Runes: []rune{r}, Source: []string{src}})
+	}
 	add := func(r rune) {
 		if Standard(r) {
 			if n := len(runs); n > 0 && runs[n-1].Font == nil {
@@ -121,15 +140,26 @@ func Split(s string, bold bool) []Run {
 			runs = append(runs, Run{Text: "?"})
 			return
 		}
-		if n := len(runs); n > 0 && runs[n-1].Font == f && runs[n-1].FakeBold == fake {
-			runs[n-1].Glyphs = append(runs[n-1].Glyphs, g)
-			runs[n-1].Runes = append(runs[n-1].Runes, r)
-			return
-		}
-		runs = append(runs, Run{Font: f, FakeBold: fake, Glyphs: []uint16{g}, Runes: []rune{r}})
+		glyph(f, g, fake, r, string(r))
 	}
-	for _, r := range s {
-		add(r)
+	rs := []rune(s)
+	for i := 0; i < len(rs); {
+		j := i + 1
+		for j < len(rs) && unicode.Is(unicode.Mn, rs[j]) {
+			j++
+		}
+		if j-i > 1 {
+			src := string(rs[i:j])
+			if c := []rune(norm.NFC.String(src)); len(c) == 1 {
+				if f, g, fake, ok := Lookup(c[0], bold); ok {
+					glyph(f, g, fake, c[0], src)
+					i = j
+					continue
+				}
+			}
+		}
+		add(rs[i])
+		i++
 	}
 	return runs
 }
@@ -155,8 +185,8 @@ type Set struct {
 
 type use struct {
 	font  *Font
-	codes map[rune]uint16
-	runes []rune   // runes[c-1] is the character of code c
+	codes map[string]uint16
+	texts []string // texts[c-1] is the text code c stands for
 	gids  []uint16 // gids[c-1] is the glyph of code c
 }
 
@@ -173,19 +203,23 @@ func (s *Set) Use(r Run) (string, string) {
 		}
 	}
 	if u == nil {
-		u = &use{font: r.Font, codes: map[rune]uint16{}}
+		u = &use{font: r.Font, codes: map[string]uint16{}}
 		s.uses = append(s.uses, u)
 		i = len(s.uses) - 1
 	}
 	var b strings.Builder
 	b.WriteByte('<')
 	for j, g := range r.Glyphs {
-		c, ok := u.codes[r.Runes[j]]
+		src := string(r.Runes[j])
+		if j < len(r.Source) {
+			src = r.Source[j]
+		}
+		c, ok := u.codes[src]
 		if !ok {
-			u.runes = append(u.runes, r.Runes[j])
+			u.texts = append(u.texts, src)
 			u.gids = append(u.gids, g)
-			c = uint16(len(u.runes))
-			u.codes[r.Runes[j]] = c
+			c = uint16(len(u.texts))
+			u.codes[src] = c
 		}
 		fmt.Fprintf(&b, "%04X", c)
 	}
@@ -259,7 +293,7 @@ func (s *Set) Objects(first int) ([]Object, string, error) {
 			Object{Dict: fmt.Sprintf("<< /Type /FontDescriptor /FontName /%s /Flags %d /FontBBox [%d %d %d %d] /ItalicAngle 0 /Ascent %d /Descent %d /CapHeight %d /StemV %d /FontFile2 %d 0 R >>",
 				name, flags, f.bbox[0], f.bbox[1], f.bbox[2], f.bbox[3], f.ascent, f.descent, f.capHeight, stem, n+3)},
 			Object{Dict: fmt.Sprintf("/Filter /FlateDecode /Length1 %d", len(sub)), Stream: file},
-			Object{Dict: "", Stream: toUnicode(u.runes)},
+			Object{Dict: "", Stream: toUnicode(u.texts)},
 			Object{Dict: "/Filter /FlateDecode", Stream: cidMapZ},
 		)
 		res = append(res, fmt.Sprintf("/E%d %d 0 R", i+1, n))
@@ -296,20 +330,21 @@ func deflate(data []byte) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// toUnicode is the CMap that maps each code back to its character, so text copied or
-// searched in the PDF reads as written. runes[c-1] is the character of code c.
-func toUnicode(runes []rune) []byte {
+// toUnicode is the CMap that maps each code back to its text, so text copied or searched
+// in the PDF reads as written. texts[c-1] is the text of code c: one character, or a
+// letter and its accents as written when they were composed into one glyph.
+func toUnicode(texts []string) []byte {
 	var b bytes.Buffer
 	b.WriteString("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n" +
 		"/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n" +
 		"/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n" +
 		"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
-	for start := 0; start < len(runes); start += 100 {
-		end := min(start+100, len(runes))
+	for start := 0; start < len(texts); start += 100 {
+		end := min(start+100, len(texts))
 		fmt.Fprintf(&b, "%d beginbfchar\n", end-start)
 		for c := start; c < end; c++ {
 			fmt.Fprintf(&b, "<%04X> <", c+1)
-			for _, u := range utf16.Encode([]rune{runes[c]}) {
+			for _, u := range utf16.Encode([]rune(texts[c])) {
 				fmt.Fprintf(&b, "%04X", u)
 			}
 			b.WriteString(">\n")

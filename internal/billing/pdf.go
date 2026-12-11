@@ -105,7 +105,15 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		page.imageAt(w, h, L.Margin, L.Top-h)
 		y = L.Top - h - L.Gap - L.FirmSize
 	}
-	page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, firm)
+	// The firm block keeps left of the invoice block: a long name or contact line wraps
+	// within that column instead of running under the invoice details.
+	firmWidth := L.HeaderX - L.Gap - L.Margin
+	for i, line := range wrapText(firm, fontBold, L.FirmSize, firmWidth) {
+		if i > 0 {
+			y -= L.FirmSize + 2
+		}
+		page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, line)
+	}
 	y -= L.Line + 2
 	var contact []string
 	for _, key := range []string{"firm.address", "firm.phone", "firm.email", "firm.website"} {
@@ -120,8 +128,10 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		}
 	}
 	for _, line := range contact {
-		page.text(L.Margin, y, fontRegular, L.SmallSize+0.5, mutedColor, line)
-		y -= L.SmallLine
+		for _, part := range wrapText(line, fontRegular, L.SmallSize+0.5, firmWidth) {
+			page.text(L.Margin, y, fontRegular, L.SmallSize+0.5, mutedColor, part)
+			y -= L.SmallLine
+		}
 	}
 
 	// Invoice block, top right.
@@ -405,7 +415,9 @@ func fitPrefix(w string, f pdfFont, size, width float64) int {
 	first := true
 	for i, r := range w {
 		used += textWidth(string(r), f, size)
-		if used > width && !first {
+		// A combining accent stays with the letter before it, so a break never strands one
+		// at the start of a line.
+		if used > width && !first && !unicode.Is(unicode.Mn, r) {
 			return cut
 		}
 		first = false
@@ -422,20 +434,22 @@ func textWidth(s string, f pdfFont, size float64) float64 {
 		widths = fonts.Bold
 	}
 	var units int
-	for _, r := range s {
-		switch {
-		case r >= ' ' && r <= '~':
-			units += widths[r-' ']
-		case r == '·':
-			units += fonts.MiddleDot
-		case unicode.IsControl(r):
-		case pdffont.Standard(r):
-			units += fonts.Other
-		default:
-			if font, g, _, ok := pdffont.Lookup(r, f == fontBold); ok {
-				units += font.Width(g)
-			} else {
-				units += widths['?'-' ']
+	// Measure what text prints: the same runs, so a letter and accents composed into one
+	// glyph measure as that glyph, and a character no font has as its "?".
+	for _, run := range pdffont.Split(s, f == fontBold) {
+		if run.Font != nil {
+			units += run.Width()
+			continue
+		}
+		for _, r := range run.Text {
+			switch {
+			case r >= ' ' && r <= '~':
+				units += widths[r-' ']
+			case r == '·':
+				units += fonts.MiddleDot
+			case unicode.IsControl(r):
+			default:
+				units += fonts.Other
 			}
 		}
 	}

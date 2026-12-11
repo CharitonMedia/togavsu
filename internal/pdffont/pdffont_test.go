@@ -119,7 +119,7 @@ func TestObjects(t *testing.T) {
 	if !strings.HasPrefix(objs[6].Dict, "<< /Type /Font /Subtype /Type0 /BaseFont /") || !strings.Contains(objs[6].Dict, "+NotoSansSC-Regular") {
 		t.Fatalf("second font: %s", objs[6].Dict)
 	}
-	tu := toUnicode([]rune{'\U00020000'})
+	tu := toUnicode([]string{"\U00020000"})
 	if !bytes.Contains(tu, []byte("<0001> <D840DC00>")) {
 		t.Fatalf("surrogate pair: %s", tu)
 	}
@@ -159,4 +159,43 @@ func inflate(t *testing.T, z []byte) []byte {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// A letter and its combining accents that compose into one character print as that
+// character's glyph, the same glyph the precomposed form prints, so the accents sit where
+// they belong. Copying the PDF gives back each form as it was written.
+func TestComposedAccents(t *testing.T) {
+	const pre, dec = "ằ", "ằ" // ằ, and a with breve and grave
+	want, ok := sansRegular().Glyph('ằ')
+	if !ok {
+		t.Fatal("Noto Sans lacks ằ")
+	}
+	for _, s := range []string{pre, dec} {
+		runs := Split(s, false)
+		if len(runs) != 1 || runs[0].Font == nil || len(runs[0].Glyphs) != 1 || runs[0].Glyphs[0] != want || runs[0].Source[0] != s {
+			t.Fatalf("%+q: runs %+v; want one glyph %d", s, runs, want)
+		}
+	}
+	// e plus an acute accent composes to é, which the embedded font prints so the copied
+	// text keeps the two characters; a mark that composes with nothing stays as it was.
+	runs := Split("Née x́", false)
+	if len(runs) != 4 || runs[0].Text != "N" || runs[1].Font == nil || runs[1].Source[0] != "é" ||
+		runs[2].Text != "e x" || runs[3].Font == nil || runs[3].Runes[0] != '́' {
+		t.Fatalf("runs %+v", runs)
+	}
+	var s Set
+	for _, r := range Split(pre+dec, false) {
+		if r.Font != nil {
+			if _, codes := s.Use(r); codes != "<00010002>" {
+				t.Fatalf("codes %s", codes)
+			}
+		}
+	}
+	objs, _, err := s.Objects(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tu := string(objs[4].Stream); !strings.Contains(tu, "<0001> <1EB1>") || !strings.Contains(tu, "<0002> <006103060300>") {
+		t.Fatalf("ToUnicode:\n%s", tu)
+	}
 }

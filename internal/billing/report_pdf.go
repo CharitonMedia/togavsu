@@ -66,7 +66,12 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 		y = L.Top - h - L.Gap - L.FirmSize
 	}
 	if firm != "" {
-		page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, firm)
+		for i, part := range wrapText(firm, fontBold, L.FirmSize, width) {
+			if i > 0 {
+				y -= L.FirmSize + 2
+			}
+			page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, part)
+		}
 		y -= L.Line + L.Gap
 	}
 	for _, part := range wrapText(r.Title, fontBold, L.HeadingSize+4, width) {
@@ -166,6 +171,13 @@ func (s *Service) RenderReportPDF(ctx context.Context, r PlainReport) ([]byte, e
 				header()
 			}
 			for n := range lines {
+				// A row taller than a page keeps going on the next one, under the
+				// section heading and column header again.
+				if y-L.Line < L.BodyBottom {
+					newPage()
+					heading(sec.Heading + " (continued)")
+					header()
+				}
 				for i := range sec.Columns {
 					if n < len(wrapped[i]) {
 						cell(i, y, f, wrapped[i][n])
