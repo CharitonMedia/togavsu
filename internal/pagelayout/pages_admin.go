@@ -23,6 +23,8 @@ const (
 	AdminTabHome       = "home_screen"
 	AdminTabAppearance = "appearance"
 	AdminTabAI         = "ai"
+	AdminTabBackups    = "backups"
+	AdminTabUpdates    = "updates"
 )
 
 // Admin page panels.
@@ -49,6 +51,10 @@ const (
 	AdminPanelRoleLayouts    = "role-layouts"
 	AdminPanelAppearance     = "appearance"
 	AdminPanelAICalls        = "ai-call-log"
+	AdminPanelBackups        = "backup-list"
+	AdminPanelDestinations   = "backup-destinations"
+	AdminPanelRestore        = "backup-restore"
+	AdminPanelUpdates        = "update-history"
 )
 
 // Admin user page panels.
@@ -69,6 +75,7 @@ func AdminLayout() Page {
 			tab(AdminTabUsers, "Users and roles"), tab(AdminTabHome, "Home screen"), tab(AdminTabAppearance, "Appearance"),
 			tab(AdminTabAI, "AI and inference"), tab(AdminTabHelp, "Help"), tab(AdminTabModules, "Modules and marketplace"),
 			tab(AdminTabAPI, "Agents and API"), tab(AdminTabMigration, "Migration import"), tab(AdminTabSystem, "System"),
+			tab(AdminTabBackups, "Backups and logs"), tab(AdminTabUpdates, "Updates"),
 		},
 		Panels: []Panel{
 			panel(AdminPanelUserSeats, "Seats", AdminTabUsers),
@@ -93,6 +100,10 @@ func AdminLayout() Page {
 			panel(AdminPanelSystemSeats, "Seats", AdminTabSystem),
 			panel(AdminPanelProblems, "Problem reports", AdminTabSystem),
 			panel(AdminPanelAudit, "Audit log", AdminTabSystem),
+			panel(AdminPanelBackups, "Backups", AdminTabBackups),
+			panel(AdminPanelDestinations, "Backup destinations", AdminTabBackups),
+			panel(AdminPanelRestore, "Restore a backup", AdminTabBackups),
+			panel(AdminPanelUpdates, "Update history", AdminTabUpdates),
 		},
 	}
 }
