@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -705,8 +707,59 @@ func (d *DockerRuntime) call(ctx context.Context, method, path string, body any,
 	return json.NewDecoder(res.Body).Decode(dest)
 }
 
+// waitExit waits for the migrate-down container to exit and returns its exit
+// status. The undo runs as long as the database work takes, and cutting it short
+// would send the rollback on to restoring the backup, which loses later writes. So
+// this wait has no time limit of its own: only the caller's context ends it.
+func (d *DockerRuntime) waitExit(ctx context.Context, id string) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.base()+dockerAPI+"/containers/"+id+"/wait", nil)
+	if err != nil {
+		return 0, err
+	}
+	client, done := unboundedClient(dockerHTTPClient(d.Client))
+	defer done()
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
+		if res.StatusCode == http.StatusNotFound {
+			return 0, ErrNotFound
+		}
+		return 0, fmt.Errorf("docker %s: %s", res.Status, strings.TrimSpace(string(msg)))
+	}
+	var waited struct {
+		StatusCode int `json:"StatusCode"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&waited); err != nil {
+		return 0, err
+	}
+	return waited.StatusCode, nil
+}
+
+// unboundedClient copies client without its overall and response-header time
+// limits. The copy's transport is closed by done.
+func unboundedClient(client *http.Client) (*http.Client, func()) {
+	cp := *client
+	cp.Timeout = 0
+	t, ok := client.Transport.(*http.Transport)
+	if !ok {
+		return &cp, func() {}
+	}
+	nt := t.Clone()
+	nt.ResponseHeaderTimeout = 0
+	cp.Transport = nt
+	return &cp, nt.CloseIdleConnections
+}
+
 // DockerMigrator runs `migrate` in a short-lived container of the new image.
-// The image must print migrated=true when it applied a migration. The
+// The image must print migrated=true when it applied a migration, with the
+// applied versions and the closing migrate-report=done line. The
 // container gets the database URL the same way the running core does: the
 // image entrypoint reads /appsecrets/database_url and exports
 // TOGAVSU_DATABASE_URL. The supervisor does not put the URL in the container
@@ -720,7 +773,7 @@ func (m DockerMigrator) Apply(ctx context.Context, image string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	st, err := m.RunMigration(ctx, image, name, func(string, string) error { return nil })
+	st, err := m.RunMigration(ctx, image, name, func(string, migrationStatus) error { return nil })
 	if !st.Known {
 		if err == nil {
 			err = ErrMigrationUnknown
@@ -730,20 +783,20 @@ func (m DockerMigrator) Apply(ctx context.Context, image string) (bool, error) {
 	return st.Ran, err
 }
 
-func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, before func(phase, id string) error) (migrationStatus, error) {
+func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, before migrationStep) (migrationStatus, error) {
 	if m.Docker == nil || m.Docker.Client == nil {
 		return migrationStatus{Name: name}, ErrMigratorUnconfigured
 	}
 	if before == nil {
-		before = func(string, string) error { return nil }
+		before = func(string, migrationStatus) error { return nil }
 	}
-	if err := before("migration_intended", ""); err != nil {
+	if err := before("migration_intended", migrationStatus{Name: name}); err != nil {
 		return migrationStatus{Name: name}, err
 	}
 	if err := m.Docker.Pull(ctx, image); err != nil {
 		return migrationStatus{Name: name}, err
 	}
-	id, err := m.createOrFind(ctx, image, name)
+	id, err := m.createOrFind(ctx, image, name, []string{"migrate"})
 	if err != nil {
 		pending, cerr := m.finishMigrationContainer(name)
 		if pending || cerr != nil {
@@ -751,36 +804,79 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 		}
 		return migrationStatus{Name: name}, errors.Join(err, cerr)
 	}
-	if err := before("migration_created", id); err != nil {
+	if err := before("migration_created", migrationStatus{Name: name, ID: id}); err != nil {
 		pending, cerr := m.finishMigrationContainer(id)
 		return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(err, cerr)
 	}
-	if err := before("migration_starting", id); err != nil {
+	if err := before("migration_starting", migrationStatus{Name: name, ID: id}); err != nil {
 		pending, cerr := m.finishMigrationContainer(id)
 		return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(err, cerr)
 	}
-	if err := m.Docker.Start(ctx, id); err != nil {
-		info, ierr := m.Docker.Inspect(ctx, id)
-		if ierr != nil || !info.Running {
-			pending, cerr := m.finishMigrationContainer(id)
-			return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(err, cerr)
-		}
+	if err := m.Docker.Start(ctx, id); err != nil && m.Docker.neverStarted(ctx, id) {
+		pending, cerr := m.finishMigrationContainer(id)
+		return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(err, cerr)
 	}
 	var waited struct {
 		StatusCode int `json:"StatusCode"`
 	}
 	if err := m.Docker.call(ctx, http.MethodPost, dockerAPI+"/containers/"+id+"/wait", nil, &waited); err != nil {
+		// Docker's reply was lost. Once the container is stopped its log is final, so
+		// a complete report there still says which migrations committed.
+		stop, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_ = m.Docker.Stop(stop, id)
+		cancel()
+		logs, lerr := m.logs(context.Background(), id)
+		if lerr != nil {
+			// The log couldn't be read, so the container keeps the report for Recover.
+			return migrationStatus{Name: name, ID: id, CleanupPending: true}, fmt.Errorf("%w: %v; reading its log failed: %v", ErrMigrationUnknown, err, lerr)
+		}
+		if completeMigrateReport(logs) {
+			st := migrationReport(name, id, logs)
+			if rerr := before("migration_reported", st); rerr != nil {
+				// The container keeps the report until the update settles.
+				return st, fmt.Errorf("%w: %v", ErrMigrationNotJournaled, rerr)
+			}
+			pending, cerr := m.finishMigrationContainer(id)
+			st.CleanupPending = pending
+			return st, errors.Join(fmt.Errorf("migrate's exit status was lost: %v", err), cerr)
+		}
 		pending, cerr := m.finishMigrationContainer(id)
 		return migrationStatus{Name: name, ID: id, CleanupPending: pending}, errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, err), cerr)
 	}
 	logs, err := m.logs(ctx, id)
+	st := migrationStatus{Name: name, ID: id}
+	if err != nil {
+		// The report is still in the container, so it stays for Recover to read.
+		st.CleanupPending = true
+		return st, fmt.Errorf("%w: reading migrate's log failed: %v", ErrMigrationUnknown, err)
+	}
+	// core migrate prints its report once its database work is over, also when it
+	// fails. Without a complete report the process stopped partway (it was killed,
+	// or the container died), and some migrations may have committed: the outcome is
+	// unknown. Exit 2 is the exception: the image refused to start before touching
+	// the database (missing admin URL or bad configuration).
+	known := err == nil && (completeMigrateReport(logs) || waited.StatusCode == 2)
+	var reportErr error
+	if known {
+		st = migrationReport(name, id, logs)
+		// The report goes in the journal before the container that holds it is
+		// removed.
+		reportErr = before("migration_reported", st)
+	}
+	if reportErr != nil {
+		// The container keeps the report until the update settles: the caller undoes
+		// the changes from st, and a supervisor that stops first reads the report
+		// from the log saved when the container is removed.
+		return st, fmt.Errorf("%w: %v", ErrMigrationNotJournaled, reportErr)
+	}
 	pending, cerr := m.finishMigrationContainer(id)
-	st := migrationStatus{Name: name, ID: id, CleanupPending: pending}
+	st.CleanupPending = pending
 	if err != nil {
 		return st, errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, err), cerr)
 	}
-	st.Known = true
-	st.Ran = strings.Contains(logs, "migrated=true")
+	if !known {
+		return st, errors.Join(fmt.Errorf("%w: migrate exited %d without reporting its migrations", ErrMigrationUnknown, waited.StatusCode), cerr)
+	}
 	if cerr != nil {
 		return st, cerr
 	}
@@ -790,14 +886,250 @@ func (m DockerMigrator) RunMigration(ctx context.Context, image, name string, be
 	return st, nil
 }
 
-func (m DockerMigrator) createOrFind(ctx context.Context, image, name string) (string, error) {
+// completeMigrateReport reports whether logs hold all of what core migrate prints
+// once its database work is over: migrated=false, or migrated=true with the applied
+// versions and the closing migrate-report=done line. A run stopped between those
+// writes left part of a report, which says nothing certain about what committed.
+func completeMigrateReport(logs string) bool {
+	if strings.Contains(logs, "migrated=false") {
+		return true
+	}
+	return strings.Contains(logs, "migrated=true") && (len(appliedVersions(logs)) > 0 || renumberedLedger(logs)) && strings.Contains(logs, "migrate-report=done")
+}
+
+// migrationReport reads what core migrate printed once its database work was
+// over.
+func migrationReport(name, id, logs string) migrationStatus {
+	return migrationStatus{Name: name, ID: id, Known: true, Ran: strings.Contains(logs, "migrated=true"), Applied: undoableVersions(logs)}
+}
+
+// renumberedLedger reports whether core migrate printed renumbered=true: it moved a
+// migration this install ran under an old number to its new one in the ledger.
+func renumberedLedger(logs string) bool {
+	for _, line := range strings.Split(logs, "\n") {
+		for _, field := range strings.Fields(line) {
+			if field == "renumbered=true" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// undoableVersions is the versions a rollback can undo in place. Undoing them
+// doesn't put back a renumbered ledger, so a run that renumbered gives nil and a
+// rollback restores the backup.
+func undoableVersions(logs string) []int {
+	if renumberedLedger(logs) {
+		return nil
+	}
+	return appliedVersions(logs)
+}
+
+// appliedVersions reads the applied=<v1,v2,...> line core migrate prints when its
+// migrations committed. A missing or unreadable line gives nil: the versions are
+// unknown, so a rollback restores the backup instead of undoing them in place.
+func appliedVersions(logs string) []int {
+	for _, line := range strings.Split(logs, "\n") {
+		var raw string
+		for _, field := range strings.Fields(line) {
+			if v, ok := strings.CutPrefix(field, "applied="); ok {
+				raw = v
+			}
+		}
+		if raw == "" {
+			continue
+		}
+		var out []int
+		for _, part := range strings.Split(raw, ",") {
+			v, err := strconv.Atoi(strings.TrimSpace(part))
+			if err != nil || v < 1 {
+				return nil
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	return nil
+}
+
+// Revert runs `core migrate-down` in a one-shot container of image, which undoes
+// versions with that image's down sections in one transaction. Exit status 3 means
+// one of them has no down section and nothing changed (ErrMigrationNotReversible).
+// The container's output is saved to the log folder like a migration's.
+func (m DockerMigrator) Revert(ctx context.Context, image, name string, versions []int) error {
+	return m.RunRevert(ctx, image, name, versions, nil)
+}
+
+// RunRevert is Revert, calling created with the container's ID once it exists and
+// before it starts, so the caller can journal the ID its saved log is kept under.
+// A failed created removes the container unstarted: nothing changed.
+func (m DockerMigrator) RunRevert(ctx context.Context, image, name string, versions []int, created func(id string) error) error {
+	if m.Docker == nil || m.Docker.Client == nil {
+		return ErrMigratorUnconfigured
+	}
+	if len(versions) == 0 {
+		return nil
+	}
+	list := make([]string, len(versions))
+	for i, v := range versions {
+		list[i] = strconv.Itoa(v)
+	}
+	// left marks a container that may still be there, so the caller keeps its name
+	// for Recover to remove, whatever the undo did.
+	left := func(cerr error) error {
+		if cerr == nil {
+			return nil
+		}
+		return fmt.Errorf("%w: %v", ErrRevertCleanup, cerr)
+	}
+	id, err := m.createOrFind(ctx, image, name, []string{"migrate-down", strings.Join(list, ",")})
+	if err != nil {
+		_, cerr := m.finishMigrationContainer(name)
+		return errors.Join(fmt.Errorf("%w: %v", ErrRevertFailed, err), left(cerr))
+	}
+	if created != nil {
+		if err := created(id); err != nil {
+			_, cerr := m.finishMigrationContainer(id)
+			return errors.Join(fmt.Errorf("%w: journal the undo container: %v", ErrRevertFailed, err), left(cerr))
+		}
+	}
+	if err := m.Docker.Start(ctx, id); err != nil && m.Docker.neverStarted(ctx, id) {
+		_, cerr := m.finishMigrationContainer(id)
+		return errors.Join(fmt.Errorf("%w: %v", ErrRevertFailed, err), left(cerr))
+	}
+	code, werr := m.Docker.waitExit(ctx, id)
+	if werr != nil && !errors.Is(werr, ErrNotFound) && ctx.Err() == nil {
+		// Docker may have lost only its reply while the undo runs on, so ask again.
+		code, werr = m.Docker.waitExit(ctx, id)
+	}
+	if werr != nil {
+		// The exit status is lost. Once the container is stopped its log is final, and
+		// the report in it still says whether the undo committed.
+		stop, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_ = m.Docker.Stop(stop, id)
+		cancel()
+		logs, lerr, cerr := m.finishRevertReport(id, created != nil)
+		if lerr != nil {
+			return errors.Join(fmt.Errorf("%w: migrate-down's exit status was lost (%v) and reading its log failed: %v", ErrMigrationUnknown, werr, lerr), left(cerr))
+		}
+		switch reverted := revertedValue(logs); {
+		case reverted != "" && reverted != "none":
+			return left(cerr)
+		case reverted == "none":
+			return errors.Join(fmt.Errorf("%w: migrate-down's exit status was lost (%v), and its report says it changed nothing", ErrRevertFailed, werr), left(cerr))
+		default:
+			return errors.Join(fmt.Errorf("%w: migrate-down's exit status was lost (%v), and it didn't report whether its undo committed", ErrMigrationUnknown, werr), left(cerr))
+		}
+	}
+	logs, werr, cerr := m.finishRevertReport(id, created != nil)
+	if werr != nil {
+		return errors.Join(fmt.Errorf("%w: %v", ErrMigrationUnknown, werr), left(cerr))
+	}
+	// core migrate-down prints reverted=<versions> the moment its undo commits and
+	// reverted=none when it surely changed nothing. Only those, exit 3 (no down
+	// section) and exit 2 (refused before touching the database) are definite.
+	switch reverted := revertedValue(logs); {
+	case reverted != "" && reverted != "none":
+		// The undo committed. A later error, or a cleanup failure, must not send the
+		// update on to restoring the backup and losing later writes.
+		if code != 0 {
+			return errors.Join(fmt.Errorf("%w: exited %d", ErrRevertAfterCommit, code), left(cerr))
+		}
+		return left(cerr)
+	case code == exitNotReversible:
+		return errors.Join(ErrMigrationNotReversible, left(cerr))
+	case code == 2 || (reverted == "none" && code != 0):
+		return errors.Join(fmt.Errorf("%w: exited %d", ErrRevertFailed, code), left(cerr))
+	default:
+		return errors.Join(fmt.Errorf("%w: migrate-down exited %d without reporting whether its undo committed", ErrMigrationUnknown, code), left(cerr))
+	}
+}
+
+// finishRevertReport reads the final undo report before discarding its container.
+// A failed Docker log request is not evidence that a committed undo failed. Use
+// the saved report too, and keep the container when a known commit could not be
+// saved for restart recovery. Only after bounded read attempts can the result
+// be treated as unknown under the existing rollback policy.
+func (m DockerMigrator) finishRevertReport(id string, journaled bool) (string, error, error) {
+	ctx := context.Background()
+	// Wait has completed, or the caller has attempted a stop after a lost reply.
+	// Confirm the one-shot is stopped before trusting its final report.
+	info, ierr := m.Docker.Inspect(ctx, id)
+	if ierr == nil && info.Running {
+		return "", fmt.Errorf("undo container still running"), fmt.Errorf("undo container still running")
+	}
+	if ierr != nil && !errors.Is(ierr, ErrNotFound) {
+		return "", ierr, ierr
+	}
+	var logs string
+	var readErr error
+	for i := 0; i < unreadableReportTries; i++ {
+		logs, readErr = m.logs(ctx, id)
+		if readErr == nil || errors.Is(readErr, ErrNotFound) {
+			break
+		}
+	}
+	// Saving logs is another independent Docker read. It can recover the report
+	// even if reading the live log failed, and preserves it for Recover.
+	var saved string
+	var saveErr error
+	if m.Docker.LogDir != "" {
+		if ierr == nil {
+			_, saveErr = m.Docker.saveLogs(ctx, id, logLabelMigrate)
+		}
+		saved, _ = m.Docker.SavedLog(id, logLabelMigrate)
+		if revertedValue(saved) != "" && (readErr != nil || revertedValue(logs) == "") {
+			logs, readErr = saved, nil
+		}
+	}
+	if journaled && revertedValue(logs) != "" && revertedValue(logs) != "none" && revertedValue(saved) != revertedValue(logs) {
+		// The supervisor has the commit result, but until it journals it the
+		// container is the only recoverable evidence. Report cleanup separately.
+		return logs, nil, fmt.Errorf("retain committed undo report: %v", saveErr)
+	}
+	return logs, readErr, m.Docker.ConfirmAbsent(ctx, id)
+}
+
+// neverStarted reports, after Docker answered a start with an error, whether the
+// one-shot surely never ran: only a container still in the created state. Docker
+// may have started it and lost the reply, so any other state, or a failed inspect,
+// is read like a normal run: wait for its exit and read its report.
+func (d *DockerRuntime) neverStarted(ctx context.Context, id string) bool {
+	info, err := d.Inspect(ctx, id)
+	return err == nil && info.State == "created"
+}
+
+// revertedValue reads the reverted= line core migrate-down prints: the versions it
+// undid, "none", or "" when there is no such line.
+func revertedValue(logs string) string {
+	value := ""
+	for _, line := range strings.Split(logs, "\n") {
+		for _, field := range strings.Fields(line) {
+			if v, ok := strings.CutPrefix(field, "reverted="); ok && v != "" {
+				value = v
+			}
+		}
+	}
+	return value
+}
+
+// exitNotReversible is core migrate-down's exit status when a migration has no down
+// section.
+const exitNotReversible = 3
+
+func (m DockerMigrator) createOrFind(ctx context.Context, image, name string, cmd []string) (string, error) {
 	env := append([]string{}, m.Docker.coreEnv()...)
 	body := map[string]any{
 		"Image": image,
 		"User":  "65532:65532",
-		"Cmd":   []string{"migrate"},
+		"Cmd":   cmd,
 		"Env":   env,
 		"Tty":   true,
+		// The core image carries togavsu.role=core. A one-shot keeps that label
+		// unless it's replaced, and a restore stops and restarts every container
+		// with it, which could run a leftover migrate or migrate-down again.
+		"Labels": map[string]string{"togavsu.role": "migrate"},
 		"HostConfig": map[string]any{
 			"NetworkMode": m.Docker.Network,
 			"Binds":       MigrateBinds(m.Docker.Volumes),
@@ -836,17 +1168,27 @@ func (m DockerMigrator) finishMigrationContainer(id string) (bool, error) {
 }
 
 func (m DockerMigrator) logs(ctx context.Context, id string) (string, error) {
+	return m.Docker.ContainerLog(ctx, id)
+}
+
+// ContainerLog reads the output of a one-shot made with a TTY, like core migrate's,
+// straight from Docker: up to 1 MB of plain text. A container Docker doesn't have
+// is ErrNotFound.
+func (d *DockerRuntime) ContainerLog(ctx context.Context, id string) (string, error) {
 	ctx, cancel := boundDocker(ctx, dockerWaitLimit)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.Docker.base()+dockerAPI+"/containers/"+id+"/logs?stdout=1&stderr=1", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.base()+dockerAPI+"/containers/"+url.PathEscape(id)+"/logs?stdout=1&stderr=1", nil)
 	if err != nil {
 		return "", err
 	}
-	res, err := dockerHTTPClient(m.Docker.Client).Do(req)
+	res, err := dockerHTTPClient(d.Client).Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return "", ErrNotFound
+	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
 		return "", err
@@ -980,6 +1322,30 @@ func (d *DockerRuntime) writeLogFile(ctx context.Context, id, label string) (str
 		return "", errors.Join(err, os.Remove(path))
 	}
 	return path, nil
+}
+
+// SavedLog returns the newest log SaveLogs kept for container id under label.
+func (d *DockerRuntime) SavedLog(id, label string) (string, error) {
+	if strings.TrimSpace(d.LogDir) == "" || id == "" {
+		return "", ErrNotFound
+	}
+	short := id
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	files, err := filepath.Glob(filepath.Join(d.LogDir, logFileLabel(label)+"-*-"+logFileLabel(short)+".log"))
+	if err != nil {
+		return "", err
+	}
+	if len(files) == 0 {
+		return "", ErrNotFound
+	}
+	sort.Strings(files)
+	raw, err := os.ReadFile(files[len(files)-1])
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
 }
 
 // logFileLabel keeps a container name safe as part of a file name.

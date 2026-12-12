@@ -1254,6 +1254,10 @@ type settingRow struct {
 	Money          string // dollar amount shown after the $ sign
 	Error          string // why the last Save refused this field
 	Shown          string // stored value the form was drawn from; Save writes only what differs from it
+	// OffChoice labels a choice list whose stored value is none of its choices (a blank
+	// saved by a direct database edit). The list shows that label, selected, and posts
+	// the stored value, so a Save of another field on the tab leaves it as it is.
+	OffChoice string
 	// GroupHead heads the first setting of a group inside the tab (CORE-46), with the
 	// page that group's settings work with, if any.
 	GroupHead string

@@ -238,8 +238,12 @@ func TestUISidebar(t *testing.T) {
 	if !strings.Contains(entries(acct), ",invoices,") {
 		t.Fatal("accountant lacks Invoices")
 	}
-	// Live counts: staff outside the wall counts one active matter; the attorney inside counts two.
-	if c := a.json["badges"].(map[string]any)["matters"]; c != float64(1) {
+	// Live counts: staff outside the wall counts one active matter; the attorney inside,
+	// and the admin outside (no wall keeps out a signed-in admin), count two.
+	if c := s.json["badges"].(map[string]any)["matters"]; c != float64(1) {
+		t.Fatalf("staff outside the wall counts %v", c)
+	}
+	if c := a.json["badges"].(map[string]any)["matters"]; c != float64(2) {
 		t.Fatalf("admin outside the wall counts %v", c)
 	}
 	if c := nav(e.atty).json["badges"].(map[string]any)["matters"]; c != float64(2) {

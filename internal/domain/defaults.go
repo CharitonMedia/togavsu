@@ -235,5 +235,13 @@ const (
 	ModuleIMAPSPort          = 993
 )
 
+// Values of mail.smtp_security, how system mail is encrypted. MailSecurityAuto picks
+// implicit TLS on ModuleSMTPSPort (465) and STARTTLS on any other port.
+const (
+	MailSecurityAuto        = "auto"
+	MailSecuritySTARTTLS    = "starttls"
+	MailSecurityImplicitTLS = "implicit_tls"
+)
+
 // ModuleDataDirMaxLen is the longest path a module may name as container.data_dir.
 const ModuleDataDirMaxLen = 200
