@@ -33,6 +33,7 @@ log=$(mktemp)
 # safety test actually ran; a name filter that omits one is a failure.
 # The build tag also compiles the rest of the package. This list is every
 # Test in the integration files, not the sshd and Compose tests.
+# 30 minute limit: docs/decisions/2026-12-12-supervisor-test-time-limit.md.
 if ! go test -tags=integration -count=1 -timeout 30m -v ./internal/supervisor/ -run '^(TestPostgresRestoreReplacesEvolvedSchema|TestUpdateRollbackKeepsWriteAfterSnapshot|TestPostgres17Swap|TestDelayedRenameCannotCommitAfterRecovery|TestInFlightRenameCannotCommitAfterAFailedRestore|TestCommittedRenameSurvivesLostJournal|TestOwnedTempDatabaseSurvivesOnlyWhenVerified|TestUnverifiedAllocationRestartsWriters|TestRolledBackRecoveryKeepsRecreatedFreshDatabase|TestLostCreateAcknowledgmentRecoversWriters|TestSwapIntentBeforePromoteCannotCommitAfterRecovery|TestReplacedCleanupVerifiesIdentity|TestEarlierCleanupFollowsTheNextRestore|TestWrongClusterAbsenceStaysPending|TestDifferentClusterIsRejected|TestRestoreKeepsCoreRoleOwnership|TestRestoreSealsLedgers)($|/)' >"$log" 2>&1; then
   cat "$log" >&2
   rm -f "$log"

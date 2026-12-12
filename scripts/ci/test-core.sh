@@ -61,7 +61,8 @@ tools() {
 # output goes to a file first: a pipe into tee would report tee's status, not go test's.
 full() {
   log=$work/full.log
-  # Supervisor packages stop after 30 minutes (chosen Dec 12), so a hung test fails;
+  # Supervisor packages stop after 30 minutes, so a hung test fails
+  # (docs/decisions/2026-12-12-supervisor-test-time-limit.md);
   # every other package keeps no limit. One listing feeds both groups.
   go list ./... >"$work/packages"
   supervisor=$(grep -e '/internal/supervisor$' -e '/cmd/supervisor$' "$work/packages" || true)

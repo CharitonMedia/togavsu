@@ -2,6 +2,8 @@
 # Run supervisor tests. Uses the repo module when contracts have published
 # go.mod, and a temporary module with the same path until then.
 set -eu
+# Each supervisor go test run stops after 30 minutes, so a hung test fails
+# (docs/decisions/2026-12-12-supervisor-test-time-limit.md).
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 
 compile_arm64_supervisor() {

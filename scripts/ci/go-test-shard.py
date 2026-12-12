@@ -112,7 +112,8 @@ def commands(units, flags):
     return cmds
 
 
-# Supervisor test runs stop after 30 minutes (chosen Dec 12), so a hung test fails
+# Supervisor test runs stop after 30 minutes, so a hung test fails
+# (docs/decisions/2026-12-12-supervisor-test-time-limit.md)
 # instead of holding the runner; every other package keeps no test-time limit.
 SUPERVISOR_PACKAGES = ("/internal/supervisor", "/cmd/supervisor")
 
