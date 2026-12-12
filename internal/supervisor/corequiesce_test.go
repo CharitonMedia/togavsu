@@ -1092,3 +1092,71 @@ func TestBackupCopiesStoppedModuleWithoutAskingItToQuiesce(t *testing.T) {
 		t.Fatalf("stopped module backup: entries=%+v files=%v calls=%v", entries, names, q.callList())
 	}
 }
+
+// A competing restore during an interim resume cancels both pause waves.
+func TestCompetingRestoreCancelsBothPauseWaves(t *testing.T) {
+	resumed := make(chan struct{})
+	var once sync.Once
+	var mu sync.Mutex
+	var pauses []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Action  string   `json:"action"`
+			Modules []string `json:"modules"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad", 400)
+			return
+		}
+		m := req.Modules[0]
+		if req.Action == quiesceAction {
+			mu.Lock()
+			pauses = append(pauses, m)
+			mu.Unlock()
+			if m == "slow" {
+				<-r.Context().Done()
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"modules": []QuiesceResult{{Module: m, State: quiesceQuiet}}})
+			return
+		}
+		once.Do(func() { close(resumed) })
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	store := testStore(t)
+	store.pauseLimit = 30 * time.Second
+	store.Quiesce = CoreQuiesce{Upstream: func() string { return srv.URL }, Token: "synthetic-token"}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result := make(chan map[string]string, 1)
+	go func() {
+		notQuiet, _ := store.quiesceModules(ctx, "synthetic", []string{"docs", "slow"})
+		result <- notQuiet
+	}()
+	select {
+	case <-resumed:
+	case <-ctx.Done():
+		t.Fatal("first-wave resume never started")
+	}
+	store.StopPauseWaits("a restore was requested")
+	select {
+	case notQuiet := <-result:
+		if !strings.Contains(notQuiet["slow"], "restore") || !(strings.Contains(notQuiet["docs"], "interim resume not confirmed") || strings.Contains(notQuiet["docs"], "restore")) {
+			t.Fatalf("incorrect copy status: %+v", notQuiet)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("restore cancellation did not end the second-wave wait")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	count := 0
+	for _, m := range pauses {
+		if m == "docs" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("module was paused again after cancellation: %v", pauses)
+	}
+}

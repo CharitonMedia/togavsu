@@ -3989,7 +3989,7 @@ SCHEMAS = _register(
                 ),
             ],
         },
-        "ManifestContainer": _obj(
+        "ManifestContainer": {**_obj(
             {
                 "image": {"type": "string", "minLength": 1},
                 "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
@@ -4001,7 +4001,7 @@ SCHEMAS = _register(
             },
             ["image", "digest", "port"],
             "The image the supervisor runs, pinned by digest.",
-        ),
+        ), "dependentRequired": {"data_dir": ["quiesce"]}},
         "ManifestPermission": _obj(
             {
                 "scope": {"type": "string", "minLength": 1},

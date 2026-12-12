@@ -341,6 +341,18 @@ func (d *DockerRuntime) SettleModuleStates(ctx context.Context, module string, s
 	if len(running) > 0 {
 		return fmt.Errorf("module %s is running", module)
 	}
+	// Names found in an untrusted module volume are not recovery authority.
+	// Only a supervisor-created Docker marker naming this exact volume and
+	// state folder can authorize the destructive settlement step.
+	recorded, err := d.recordedStates(ctx, module)
+	if err != nil {
+		return err
+	}
+	for _, state := range states {
+		if !validModuleState(state) || !contains(recorded, state) {
+			return fmt.Errorf("module %s has an unverified restore state %q; no files changed", module, state)
+		}
+	}
 	return d.settleStates(ctx, module, states)
 }
 

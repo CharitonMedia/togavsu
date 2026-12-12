@@ -227,7 +227,14 @@ func (s *Store) askPause(ctx context.Context, backup, module string) pauseAnswer
 	a := pauseAnswer{module: module}
 	lctx, cancel := context.WithTimeoutCause(ctx, s.waitLimit(), pauseCalledOff{reason: "it didn't finish within " + pauseLimitText, limit: true})
 	defer cancel()
-	results, err := s.Quiesce.Quiesce(lctx, quiesceAction, backup, []string{module})
+	var results []QuiesceResult
+	err := lctx.Err()
+	if err == nil {
+		results, err = s.Quiesce.Quiesce(lctx, quiesceAction, backup, []string{module})
+	}
+	if err == nil {
+		err = lctx.Err()
+	}
 	if err != nil {
 		var off pauseCalledOff
 		if errors.As(context.Cause(lctx), &off) {
@@ -297,13 +304,16 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 		slog.Warn("backup: modules not asked to finish their work; they are paused as they are", "backup", backup, "err", err)
 		return notQuiet, nil
 	}
+	// One cancellation registration covers both waves and the interim resumes.
+	// A competing operation must not allow a fresh second-wave pause after
+	// it has already called off this backup's waits.
+	wctx, done := s.pauseWaits.add(ctx, backup, "")
+	defer done()
 	answers := make(chan pauseAnswer, len(ask))
 	// askOne asks module once its release (when it had one) is done, so a late
 	// resume never reaches it after the second ask.
 	askOne := func(m string, after <-chan pauseAnswer) {
-		wctx, done := s.pauseWaits.add(ctx, backup, m)
 		go func() {
-			defer done()
 			if after != nil {
 				select {
 				case r := <-after:
@@ -333,7 +343,7 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 			released := make(chan pauseAnswer, 1)
 			again[a.module] = released
 			go func() {
-				left, why, _ := s.tryResume(ctx, backup, []string{a.module})
+				left, why, _ := s.tryResume(wctx, backup, []string{a.module})
 				if len(left) > 0 {
 					released <- pauseAnswer{module: a.module, why: "interim resume not confirmed: " + why[a.module], calledOff: true}
 					return

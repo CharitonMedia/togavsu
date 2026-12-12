@@ -473,7 +473,8 @@ func TestAcceptedRestoreIsPollableAfterDisconnect(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
-		t.Fatal("apply did not start")
+		rec, _ := ops.Job(accepted.ID)
+		t.Fatalf("apply did not start: %+v", rec)
 	}
 	cancel()
 	close(release)

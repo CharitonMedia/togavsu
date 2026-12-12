@@ -591,3 +591,37 @@ func TestCoreAndMigratorSecretMounts(t *testing.T) {
 		t.Fatalf("migrator binds %s", got)
 	}
 }
+
+// A state-shaped directory in a module-owned volume is not a recovery marker.
+func TestBackupSettlementRejectsUnrecordedState(t *testing.T) {
+	st := ".togavsu-restore-" + strings.Repeat("ab", moduleStateBytes)
+	other := ".togavsu-restore-" + strings.Repeat("cd", moduleStateBytes)
+	for _, scenario := range []string{"none", "wrong-state", "wrong-volume"} {
+		t.Run(scenario, func(t *testing.T) {
+			var rt *DockerRuntime
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/v1.44/containers/json" {
+					t.Errorf("unexpected mutating request: %s %s", r.Method, r.URL.Path)
+					http.Error(w, "unexpected", 500)
+					return
+				}
+				if scenario == "none" || !strings.Contains(r.URL.Query().Get("filters"), "togavsu.helper.module=docs") {
+					_, _ = io.WriteString(w, "[]")
+					return
+				}
+				state, volume := st, rt.ModuleVolumeName("docs")
+				if scenario == "wrong-state" {
+					state = other
+				} else {
+					volume = rt.ModuleVolumeName("other")
+				}
+				_ = json.NewEncoder(w).Encode([]map[string]any{{"Id": "synthetic-marker", "State": "exited", "Labels": map[string]string{"togavsu.role": "module-data-helper", helperVolume: volume, helperRestart: "", helperState: state}}})
+			}))
+			defer srv.Close()
+			rt = &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "synthetic_default", ModuleNetwork: "synthetic_modules"}
+			if err := rt.SettleModuleStates(context.Background(), "docs", []string{st}); err == nil || !strings.Contains(err.Error(), "unverified restore state") {
+				t.Fatalf("unexpected result %v", err)
+			}
+		})
+	}
+}

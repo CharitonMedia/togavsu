@@ -98633,7 +98633,12 @@
           "digest",
           "port"
         ],
-        "description": "The image the supervisor runs, pinned by digest."
+        "description": "The image the supervisor runs, pinned by digest.",
+        "dependentRequired": {
+          "data_dir": [
+            "quiesce"
+          ]
+        }
       },
       "ManifestPermission": {
         "type": "object",
