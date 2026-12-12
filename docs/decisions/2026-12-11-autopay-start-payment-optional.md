@@ -6,7 +6,7 @@ Decision owner: Patrick Nolan, product owner.
 
 The `payment.plans.v1` contract keeps the five required operations Patrick approved for payment plans: create_plan, update_method, cancel_plan, schedule_invoice and cancel_scheduled. The sixth operation, start_autopay_payment, which opens the processor's page for the first payment when a client turns autopay on, is optional. A processor module that provides only the five operations still meets the contract: its plans work, and any autopay already running on it keeps running. A firm whose `payments.processor` is such a module doesn't see the autopay offer on the pay page, and a new autopay through it is refused with 409 `autopay_unavailable` before anything is stored. Processor authors don't have to build the sixth operation to meet the contract.
 
-Reviews of PR 196 should treat start_autopay_payment as optional, not as a new requirement on every processor module. The implementation and its documentation arrive with PR 196: there the pay page offers autopay only for built-in LawPay or for a module whose setup also provides start_autopay_payment (`internal/billing/autopay.go`), and `docs/modules/contracts/payment.plans.v1.md` and `docs/payments/autopay.md` describe the same rule. Until PR 196 merges, main's contract document does not mention the optional operation.
+Reviews of PR 196 should treat start_autopay_payment as optional, not as a new requirement on every processor module. PR 196 implements it: the pay page offers autopay only for built-in LawPay or for a module whose setup also provides start_autopay_payment (`internal/billing/autopay.go`), and `docs/modules/contracts/payment.plans.v1.md` and `docs/payments/autopay.md` describe the same rule.
 
 ## Record
 

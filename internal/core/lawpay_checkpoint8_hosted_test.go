@@ -14,7 +14,7 @@ func TestCheckpoint8HostedFieldsAttemptAndErrorLogging(t *testing.T) {
  for(const id of ['pay-error','pay-submit','pay-amount','fee-type','fee-amount','billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year'])element(id);
  elements['pay-submit'].disabled=true;elements['fee-type'].value='standard_consultation';
  const document={getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild(s){if(scenario==='sdk-load')s.onerror();else s.onload();}}};
- const window={crypto,location:{href:'/original'},AffiniPay:{HostedFields:{initializeFields(c,cb){if(scenario==='sdk-init')throw Error('initialize failed');callback=cb;cb({isReady:true});return{async getPaymentToken(){tokenized++;if(scenario==='token')throw Error('token failed');return{id:'token-'+tokenized};}};}}}};
+ const window={crypto,location:{href:'/original'},AffiniPay:{HostedFields:{initializeFields(c,cb){if(scenario==='sdk-init')throw Error('synthetic-sensitive-sdk-value');callback=cb;cb({isReady:true});return{async getPaymentToken(){tokenized++;if(scenario==='token')throw Error('synthetic-sensitive-sdk-value');return{id:'token-'+tokenized};}};}}}};
  async function fetch(path,request){requests.push({path,request});let data={};
   if(path.endsWith('/init')){if(scenario==='init')throw Error('init failed');data={processor:'lawpay',session_token:'session'};}
   else if(path.endsWith('/hosted-fields')){if(scenario==='config')throw Error('config failed');data={processor:'lawpay',public_key:'key',hosted_fields_url:'/sdk',fees:{standard_consultation:17500}};}
@@ -39,8 +39,9 @@ func TestCheckpoint8HostedFieldsAttemptAndErrorLogging(t *testing.T) {
  }
  if(scenario==='success'||(staff&&scenario==='init')){assert.equal(window.location.href,'/success');assert.equal(approved,1);}
  else{
+  assert.ok(!elements['pay-error'].textContent.includes('synthetic-sensitive-sdk-value'),'raw SDK exception exposed');
   const log=requests.find(r=>r.path.endsWith('/client-error'));assert.ok(log,staff+':'+scenario);
-  const body=JSON.parse(log.request.body);assert.equal(body.error_code,code);assert.equal(body.matter_id,'matter');assert.equal(body.page_url,'/original');assert.equal(log.request.headers['X-CSRF-Token'],'csrf');
+  const body=JSON.parse(log.request.body);assert.deepEqual(Object.keys(body).sort(),['error_code','matter_id'],'the report sends only the matter and the code');assert.equal(body.error_code,code);assert.equal(body.matter_id,'matter');assert.equal(log.request.headers['X-CSRF-Token'],'csrf');
  }
 }})().catch(e=>{console.error(e);process.exitCode=1;});`
 	if out, err := exec.Command("node", "-e", harness, payHostedFields).CombinedOutput(); err != nil {

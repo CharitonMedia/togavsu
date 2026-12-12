@@ -228,7 +228,7 @@ A new install opens first-run setup at /setup, which asks for a setup code. Run 
 ## Payments {#admin-payments}
 <!-- tab: payments | path: /admin?tab=payments | where: Administrative > Payments | keywords: LawPay, processor, card, refund, consultation, trust deposit -->
 
-Open **Administrative > Payments** and pick the processor: **LawPay (built in)**, or a payment processor module you've installed and enabled with its payment permissions approved. The choice applies to new payments. With a module picked, built-in LawPay stops charging. Each payment starts in Togavsu, which authorizes that module for that one payment.
+Open **Administrative > Payments** and pick the processor: **LawPay (built in)**, or a payment processor module you've installed and enabled with its payment permissions approved. The choice applies to new payments. With a module picked, built-in LawPay stops charging. Each payment starts in Togavsu, which authorizes that module for that one payment. Invoice autopay is offered with a module only while that module supports plans and autopay and its setup is complete; otherwise the pay page shows no autopay box.
 
 ### Connect LawPay
 1. Enter the LawPay secret key, the Hosted Fields public key, and the LawPay operating and trust accounts. They're stored sealed and always show redacted.
@@ -278,3 +278,6 @@ See [Payment plans](/help/topics/billing-plans) for the flow.
 
 ### Modules and agents read the LawPay public key from the API
 The Hosted Fields public key is available through `GET /api/v1/payments/hosted-fields`, with `payments:read`, and in the core's card window for approved modules. The window checks the module and its staff context or public step. The other pay pages don't carry the key. The LawPay secret key stays sealed. A client, or a module acting for a client, can make that client's payments the way the portal does and nothing more. While a token acts for a client, payment or trust write access still won't let it record any other payment or trust entry.
+
+### Payment plans and autopay
+**Offer invoice autopay** shows the autopay box on the client pay page. It's on by default. Turning it off stops scheduling newly sent invoices; charges already scheduled still run until the client or staff turn that autopay off. **Default autopay limit** is the per-invoice limit the box fills in, $5,000 by default. **Autopay authorization text** is what the client agrees to; {firm_name} becomes your firm's name, and changing it leaves existing autopay as it was. **Apply autopay to the invoice** is off by default, so a paid autopay charge stays a trust deposit until staff apply it. Turn it on to have Togavsu apply each charge to its invoice, with the autopay named in the audit log. Autopay needs built-in LawPay or a payment module that supports plans and autopay. See [Invoice autopay](/help/topics/billing-autopay).

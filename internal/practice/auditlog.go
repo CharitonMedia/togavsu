@@ -15,10 +15,19 @@ var matterScoped = map[string]bool{
 	"conflict_check": true,
 }
 
+// SetAuditMatter connects the audit log to another service's matter-bound records: check
+// names the matter of an audit row's entity, and scoped is false for an entity it does not
+// know. Billing uses it for invoice autopay, its charges and processor initializations.
+func (s *Service) SetAuditMatter(check func(ctx context.Context, entity string, id domain.ID) (matter domain.ID, scoped bool)) {
+	s.recordMatter = check
+}
+
 // AuditLog applies the practice read scope to shared ledger rows, in the given order.
 // A row about a matter the caller cannot read (wall, role) is dropped, as is a row about
-// a contact who exists only on such matters. Attorney-only values are redacted exactly as
-// History redacts them. Rows from other services (settings, users, tokens) pass through.
+// a contact who exists only on such matters. A row SetAuditMatter places on a matter keeps
+// that matter's wall, and is dropped when its matter can't be found. Attorney-only values
+// are redacted exactly as History redacts them. Other rows from other services (settings,
+// users, tokens) pass through.
 func (s *Service) AuditLog(ctx context.Context, p domain.Principal, entries []domain.AuditEntry) []HistoryRow {
 	stored := map[domain.ID]storedAudit{}
 	for _, row := range s.db.Audits() {
@@ -53,6 +62,12 @@ func (s *Service) AuditLog(ctx context.Context, p domain.Principal, entries []do
 				row.ContactID = e.EntityID
 			case matterScoped[e.Entity]:
 				continue
+			case s.recordMatter != nil:
+				m, scoped := s.recordMatter(ctx, e.Entity, e.EntityID)
+				if scoped && m.IsZero() {
+					continue
+				}
+				row.MatterID = m
 			}
 		}
 		// The ledger row is authoritative for the values; practice supplies only the scope.

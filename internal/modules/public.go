@@ -107,7 +107,8 @@ func clientIP(r *http.Request) string {
 }
 
 // ClientIP is clientIP for the rest of the core, such as the address a payment
-// plan's authorization records (PRD 5.5, PLN-03). It trusts the same proxies.
+// plan's authorization records (PRD 5.5, PLN-03) and the address an autopay
+// authorization was given from (PRD 5.7). It trusts the same proxies.
 func ClientIP(r *http.Request) string { return clientIP(r) }
 
 func remoteHost(addr string) string {
