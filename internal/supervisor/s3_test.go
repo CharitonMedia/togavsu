@@ -289,7 +289,11 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer srv.Close()
+	// Release a held upload first, or closing the server waits on its handler.
+	defer func() {
+		release()
+		srv.Close()
+	}()
 	var clock atomic.Int64
 	clock.Store(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC).UnixNano())
 	now := func() time.Time { return time.Unix(0, clock.Load()).UTC() }
@@ -313,7 +317,17 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 		}
 		done <- meta
 	}()
-	<-gotBody
+	select {
+	case <-gotBody:
+	case meta := <-done:
+		// The upload may have reached the server just before the client gave up on it.
+		select {
+		case <-gotBody:
+			done <- meta
+		default:
+			t.Fatalf("backup ended before the upload reached the server: %+v", meta)
+		}
+	}
 	clock.Add(int64(2 * destinationIOTimeout))
 	meta := <-done
 	if len(meta.DestinationErrors) != 1 {
@@ -406,7 +420,11 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer srv.Close()
+	// Release a held upload first, or closing the server waits on its handler.
+	defer func() {
+		release()
+		srv.Close()
+	}()
 	clock := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	s := testStore(t)
 	s.Now = func() time.Time { return clock }
@@ -433,9 +451,18 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 		meta, err := s.Create(context.Background(), reasonManual)
 		done <- result{meta, err}
 	}()
-	<-gotBody
 	var created result
-	created = <-done
+	select {
+	case <-gotBody:
+		created = <-done
+	case created = <-done:
+		// The upload may have reached the server just before the client gave up on it.
+		select {
+		case <-gotBody:
+		default:
+			t.Fatalf("backup ended before the upload reached the server: %+v %v", created.meta, created.err)
+		}
+	}
 	if created.err != nil || len(created.meta.DestinationErrors) != 1 || !strings.Contains(created.meta.DestinationErrors[0], "uncertain") {
 		t.Fatalf("%+v %v", created.meta.DestinationErrors, created.err)
 	}
@@ -1300,7 +1327,11 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer srv.Close()
+	// Release a held sidecar request first, or closing the server waits on its handler.
+	defer func() {
+		release()
+		srv.Close()
+	}()
 	s := testStore(t)
 	s.Book = &DestinationBook{Key: testInstallerKey(), Path: filepath.Join(s.Dir, "destinations.json")}
 	if _, err := s.Book.Put(DestinationSpec{
@@ -1323,7 +1354,13 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 	select {
 	case <-gotSide:
 	case meta := <-done:
-		t.Fatalf("backup ended before the sidecar upload: %+v", meta)
+		// The sidecar request may have reached the server just before the backup gave up on it.
+		select {
+		case <-gotSide:
+			done <- meta
+		default:
+			t.Fatalf("backup ended before the sidecar upload: %+v", meta)
+		}
 	}
 	meta := <-done
 	if len(meta.DestinationErrors) != 1 {

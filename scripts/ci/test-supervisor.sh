@@ -15,7 +15,7 @@ compile_arm64_supervisor() {
     q=qemu-aarch64
   fi
   if [ -n "$q" ]; then
-    "$q" "$out" -test.count=1 -test.timeout 0 -test.run '^TestRenameat2Number$'
+    "$q" "$out" -test.count=1 -test.timeout 30m -test.run '^TestRenameat2Number$'
   else
     echo "arm64 supervisor tests compiled; qemu-aarch64 is absent so the renameat2 syscall was not executed"
   fi
@@ -23,9 +23,9 @@ compile_arm64_supervisor() {
 }
 if [ -f "$root/go.mod" ]; then
   cd "$root"
-  go test -timeout 0 ./internal/supervisor/ ./cmd/supervisor/
-  go test -timeout 0 -race ./internal/supervisor/ ./cmd/supervisor/
-  go test -count=1 -timeout 0 -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
+  go test -timeout 30m ./internal/supervisor/ ./cmd/supervisor/
+  go test -timeout 30m -race ./internal/supervisor/ ./cmd/supervisor/
+  go test -count=1 -timeout 30m -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
   go build -o /dev/null ./cmd/supervisor
   compile_arm64_supervisor
   # The module container path (PUT/DELETE /v1/modules/{name}) on a real engine.
@@ -50,8 +50,8 @@ cp -a "$root/internal/fieldkey" "$work/internal/fieldkey"
 cp -a "$root/internal/domain" "$work/internal/domain"
 printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.27\n' > "$work/go.mod"
 cd "$work"
-go test -timeout 0 ./internal/supervisor/ ./cmd/supervisor/
-go test -timeout 0 -race ./internal/supervisor/ ./cmd/supervisor/
-go test -count=1 -timeout 0 -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
+go test -timeout 30m ./internal/supervisor/ ./cmd/supervisor/
+go test -timeout 30m -race ./internal/supervisor/ ./cmd/supervisor/
+go test -count=1 -timeout 30m -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
 go build -o /dev/null ./cmd/supervisor
 compile_arm64_supervisor
