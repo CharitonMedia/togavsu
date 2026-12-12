@@ -69,7 +69,7 @@ def check_live(caddy):
         port, http_port = free_port(), free_port()
         text = (ROOT / "deploy/caddy/Caddyfile").read_text().replace(
             "admin unix//run/caddy-admin/admin.sock",
-            f"admin off\n skip_install_trust\n http_port {http_port}\n https_port {port}",
+            f"admin off\n debug\n skip_install_trust\n http_port {http_port}\n https_port {port}",
         )
         config = Path(temp) / "Caddyfile"
         config.write_text(text)
@@ -81,10 +81,19 @@ def check_live(caddy):
         try:
             for line in proc.stdout:
                 logs.append(line)
-                if "certificate obtained successfully" in line:
+                # Issuance finishes before CertMagic installs the certificate in
+                # its in-memory cache. A no-SNI handshake in that interval can
+                # fail even though the IP certificate was issued successfully.
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if (event.get("logger") == "tls.cache"
+                        and event.get("msg") == "added certificate to cache"
+                        and "127.0.0.1" in event.get("subjects", [])):
                     break
             else:
-                raise RuntimeError("Caddy exited before obtaining local IP certificate: " + "".join(logs))
+                raise RuntimeError("Caddy exited before caching local IP certificate: " + "".join(logs))
             # The test trusts no host CA and explicitly sends no SNI, like an IP browser.
             ctx = ssl._create_unverified_context()
             with socket.create_connection(("127.0.0.1", port)) as tcp:

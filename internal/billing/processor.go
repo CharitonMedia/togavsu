@@ -451,11 +451,10 @@ func (s *Service) clientPaymentAccess(ctx context.Context, p domain.Principal, m
 // the bound payment. A client's grant runs as a grant-scoped system principal, because a
 // client stays read-only in domain.Decide (CORE-23). The client's current standing (still
 // an active user, still linked to the bound contact, the matter still shared with them as a
-// client and inside any wall) is reported as lost instead of refusing the grant: it only
-// decides whether a new payment may be recorded and whether autopay may turn on. Money the
-// module reports already collected for a client who lost standing is kept once, set aside
-// (setAsideCheckoutIn), so a deactivated client, one taken off the matter, or one walled
-// out never leaves collected funds out of trust.
+// client and inside any wall) is checked for an opened autopay checkout or bound trust
+// deposit. Ordinary grants still require an active user; ordinary operating grants keep
+// their invoice binding. Collected trust funds are set aside, not applied or enrolled,
+// when the eligible client lost standing (setAsideCheckoutIn).
 func (s *Service) processorGrant(ctx context.Context, p domain.Principal, credential string) (ProcessorInit, domain.Principal, bool, error) {
 	if ClientOnly(p) {
 		return ProcessorInit{}, domain.Principal{}, false, domain.Forbidden("client context cannot write generic payments, including with a processor grant")
@@ -523,15 +522,18 @@ func (s *Service) processorGrant(ctx context.Context, p domain.Principal, creden
 	if err := proBonoAccess(dp, row.IsProBono); err != nil {
 		return ProcessorInit{}, domain.Principal{}, false, err
 	}
-	// Preserve ordinary grants' original active-user requirement. Only a checkout
-	// that was opened for autopay may reconcile already collected money after access is lost.
-	if row.Autopay == nil || row.Checkout == nil {
-		if !user.Active {
-			return ProcessorInit{}, domain.Principal{}, false, denied
-		}
-		return row, domain.Principal{Source: domain.SourceSystem, UserID: user.ID, ModuleID: row.ProcessorModuleID, TokenID: p.TokenID}, false, nil
+	// Only an opened autopay checkout can reconcile money after account
+	// deactivation. Preserve the ordinary grant's active-user requirement and
+	// do not strip an ordinary operating payment's authorized invoice.
+	autopayCheckout := row.Autopay != nil && row.Checkout != nil
+	if !autopayCheckout && !user.Active {
+		return ProcessorInit{}, domain.Principal{}, false, denied
 	}
-	lost := !user.Active || s.clientPaymentAccess(ctx, dp, row.MatterID, row.ContactID) != nil
+	// An active client's already-collected, bound plain trust deposit also
+	// needs reconciliation if the contact ceased to be a client of the matter.
+	// It cannot be applied to an invoice and buildPayment still requires a party.
+	trustDeposit := row.Destination == DestTrust && row.InvoiceID.IsZero()
+	lost := (autopayCheckout || trustDeposit) && (!user.Active || s.clientPaymentAccess(ctx, dp, row.MatterID, row.ContactID) != nil)
 	return row, domain.Principal{Source: domain.SourceSystem, UserID: user.ID, ModuleID: row.ProcessorModuleID, TokenID: p.TokenID}, lost, nil
 }
 

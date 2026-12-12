@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -104,13 +105,12 @@ func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domai
 	if len(to) == 0 && len(outside) == 0 {
 		return domain.Conflict("missed-charge recipients unavailable")
 	}
+	var outsideErr error
 	if len(outside) > 0 {
-		if err := s.d.Mail.Send(ctx, Message{To: outside, Subject: "A LawPay charge needs attention", Text: fmt.Sprintf(walledMissedText, s.setting(ctx, "firm.name"))}); err != nil {
-			return err
-		}
+		outsideErr = s.d.Mail.Send(ctx, Message{To: outside, Subject: "A LawPay charge needs attention", Text: fmt.Sprintf(walledMissedText, s.setting(ctx, "firm.name"))})
 	}
 	if len(to) == 0 {
-		return nil
+		return outsideErr
 	}
 	subject, description := "LawPay charge could not be recorded", "LawPay approved this charge, but Togavsu or a module could not record it, and nothing retries it. Before you record anything by hand, compare the transaction in the LawPay console with this client's payments in Togavsu, so the money isn't entered twice."
 	if strings.Contains(account, "No-Go refund") {
@@ -123,5 +123,5 @@ func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domai
 	} else if reference != "" {
 		matterLine = "Intake reference: " + reference + "\n"
 	}
-	return s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s\n%sAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, matterLine, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
+	return errors.Join(outsideErr, s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s\n%sAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, matterLine, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))}))
 }

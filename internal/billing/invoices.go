@@ -928,7 +928,7 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 				return domain.Conflict("An attorney or admin has to approve the draft before it's sent.")
 			}
 		case StatusSent, StatusViewed:
-			if deliver != "email" {
+			if deliver != "email" && !inv.AutopayDeliveryPending {
 				return domain.Conflict("This invoice is already sent.")
 			}
 		default:
@@ -975,7 +975,12 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 		if inv.Status == StatusDraft {
 			inv.Status = StatusSent
 			inv.SentAt = s.now().UnixMicro()
+			inv.AutopayDeliveryPending = deliver == "email"
 			s.settle(&inv)
+		}
+		if deliver == "file" {
+			inv.AutopayDeliveryPending = false
+			t.autopaySent = inv.ID
 		}
 		if err := t.putInvoice(inv); err != nil {
 			return err
@@ -1005,6 +1010,11 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 			}
 			return Invoice{}, mailErr
 		}
+		// Mail acceptance, not the earlier invoice.sent event, authorizes the first
+		// autopay schedule. The delivery marker and queued work commit together.
+		if err := s.confirmInvoiceDelivery(context.WithoutCancel(ctx), p, &out); err != nil {
+			return Invoice{}, err
+		}
 	}
 	// The sent PDF goes to the file store: the attachment's own bytes for an email send.
 	var sentPDF []byte
@@ -1023,6 +1033,37 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 	return out, nil
 }
 
+// confirmInvoiceDelivery makes an accepted email eligible for autopay. A crash before
+// this commit leaves the first email pending and no debit scheduled; staff can resend
+// or explicitly mark it sent. A newer send generation must confirm its own delivery.
+func (s *Service) confirmInvoiceDelivery(ctx context.Context, p domain.Principal, sent *Invoice) error {
+	return s.write(ctx, p, func(t *txn) error {
+		cur, err := s.lockedInvoice(t, sent.ID)
+		if err != nil {
+			return err
+		}
+		if cur.SentAt != sent.SentAt || cur.Status == StatusDraft {
+			return nil
+		}
+		if cur.AutopayDeliveryPending {
+			cur.AutopayDeliveryPending = false
+			if err := t.putInvoice(cur); err != nil {
+				return err
+			}
+			t.audit("invoice", cur.ID, "autopay_delivery_pending", "true", "false", "system mail accepted")
+		}
+		*sent, err = s.invoice(t.ctx, cur.ID)
+		if err != nil {
+			return err
+		}
+		if sent.Open() {
+			t.autopaySent = sent.ID
+			t.mirror[sent.ID] = *sent
+		}
+		return nil
+	})
+}
+
 // undoSend restores the delivery fields a send changed after its mail failed and appends a
 // compensating invoice.send_undone event; the invoice.sent event is never removed. When another
 // write changed the invoice in the meantime it only records the failure.
@@ -1033,12 +1074,13 @@ func (s *Service) undoSend(ctx context.Context, p domain.Principal, before, sent
 			return err
 		}
 		reason := "system mail failed: " + cause.Error()
-		if !cur.UpdatedAt.Equal(sent.UpdatedAt) {
+		if !cur.UpdatedAt.Equal(sent.UpdatedAt) || cur.AutopayDeliveryPending != sent.AutopayDeliveryPending {
 			t.audit("invoice", cur.ID, "deliver", "email", "failed", reason+"; the invoice changed since, so the send stands")
 			return nil
 		}
 		after := cur
 		after.Status, after.SentAt, after.SentTo, after.PaidAt = before.Status, before.SentAt, before.SentTo, before.PaidAt
+		after.AutopayDeliveryPending = before.AutopayDeliveryPending
 		if err := t.putInvoice(after); err != nil {
 			return err
 		}

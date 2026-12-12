@@ -475,6 +475,8 @@ type txn struct {
 	// autopayMatters are the matters whose active autopay t replaced (enrollAutopayIn):
 	// after the commit, write moves their scheduled charges to the new source.
 	autopayMatters []domain.ID
+	// autopaySent is the invoice with confirmed mail or an explicit file delivery.
+	autopaySent domain.ID
 }
 
 // write serializes billing writes, runs fn in one store transaction, appends the audit rows

@@ -620,9 +620,9 @@ func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (boo
 			string(call.InvoiceID), attentionScheduleUnknown, attentionMismatch, attentionConflict).Scan(&decided); err != nil || decided {
 			return err
 		}
-		if !inv.Open() || inv.BalanceDueCents != call.AmountCents || inv.BalanceDueCents > ap.CapCents || autopayStart(inv, today) != call.ScheduledFor {
+		if !inv.Open() || inv.AutopayDeliveryPending || inv.BalanceDueCents != call.AmountCents || inv.BalanceDueCents > ap.CapCents || autopayStart(inv, today) != call.ScheduledFor {
 			changed = true
-			if !inv.Open() {
+			if !inv.Open() || inv.AutopayDeliveryPending {
 				return nil
 			}
 			return s.saveSentSync(t.ctx, call.InvoiceID)

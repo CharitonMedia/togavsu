@@ -314,17 +314,6 @@ func chargeAudit(c AutopayCharge) AutopayCharge {
 	return c
 }
 
-// sentInvoices are the invoices t sent.
-func sentInvoices(t *txn) map[domain.ID]bool {
-	sent := map[domain.ID]bool{}
-	for _, e := range t.events {
-		if e.Action == "invoice.sent" && e.RecordType == "invoice" {
-			sent[e.RecordID] = true
-		}
-	}
-	return sent
-}
-
 // queueAutopaySync saves, in the billing write's own transaction, an invoice_autopay_sync
 // row for each invoice t changed that autopay may need to act on: one with a scheduled
 // charge or a call that got no answer, one with a failed charge whose processor hasn't
@@ -341,7 +330,6 @@ func (s *Service) queueAutopaySync(t *txn) error {
 	if !s.autopayOn() || inAutopay(t.ctx) || len(t.mirror) == 0 {
 		return nil
 	}
-	sent := sentInvoices(t)
 	now := s.now()
 	for id, inv := range t.mirror {
 		if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `INSERT INTO invoice_autopay_sync (invoice_id, sent, seq, created_at, updated_at)
@@ -352,7 +340,7 @@ WHERE EXISTS (SELECT 1 FROM invoice_autopay_charges WHERE invoice_id = $1 AND st
  OR EXISTS (SELECT 1 FROM invoice_autopay_sync WHERE invoice_id = $1)
  OR ($2 AND EXISTS (SELECT 1 FROM invoice_autopay WHERE matter_id = $3 AND status = 'active'))
 ON CONFLICT (invoice_id) DO UPDATE SET sent = invoice_autopay_sync.sent OR EXCLUDED.sent, seq = invoice_autopay_sync.seq + 1, version = nextval('invoice_autopay_sync_version'), updated_at = EXCLUDED.updated_at`,
-			string(id), sent[id], string(inv.MatterID), now); err != nil {
+			string(id), t.autopaySent == id && !inv.AutopayDeliveryPending, string(inv.MatterID), now); err != nil {
 			return err
 		}
 	}
@@ -665,7 +653,7 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 		(*f)(id)
 	}
 	var ap *InvoiceAutopay
-	if inv.Open() {
+	if inv.Open() && !inv.AutopayDeliveryPending {
 		if ap, err = s.matterAutopay(ctx, inv.MatterID); err != nil {
 			return err
 		}
