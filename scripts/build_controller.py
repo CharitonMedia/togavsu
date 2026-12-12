@@ -40,6 +40,7 @@ RUN_ACTIVE = {"CREATING", "RUNNING", "WAITING_FOR_BACKGROUND_WORK"}
 ACTIVE = RUN_ACTIVE | {"ACTIVE"}  # Agent lifecycle ACTIVE is only a conservative busy signal.
 TERMINAL = {"FINISHED", "ERROR", "CANCELLED", "EXPIRED"}  # Cursor v1 Get A Run outcomes.
 REQUIRED = {"Setup checks", "Codex checkpoint"}
+CODEX_RUNNER = "render-1-codex"  # The guarded runner; see docs/build/runner-guard.
 APP_ID = 15368  # GitHub Actions, verified against this repository's check runs.
 LEGACY_REPAIR_HALT = "Three correction cycles exhausted; independent work may continue"
 PROTECTION_HALT = "Branch protection changed or no longer enforces required checkpoints"
@@ -293,7 +294,7 @@ def validate_review(report, context, pr, main, expected_task=None):
         raise ValueError("Review and context must be JSON objects")
     if expected_task is not None and (report.get("task_id") != expected_task or context.get("task_id") != expected_task):
         raise ValueError("Independent review does not cover the expected assignment")
-    if context.get("body") != pr.get("body"):
+    if context.get("body") != pr.get("body") or (context.get("title") or "") != (pr.get("title") or ""):
         raise ReviewSuperseded("PR evidence changed after the reviewed event")
     if expected_task is not None and [label["name"] for label in pr.get("labels", [])
             if label["name"].startswith("togavsu-task:")] != ["togavsu-task:" + expected_task]:
@@ -426,6 +427,15 @@ class Remote:
             raise ReviewSuperseded("Cancelled checkpoint; await the replacement review event")
         if provenance.get("conclusion") != check.get("conclusion"):
             raise ValueError("Check result contradicts the protected workflow result")
+        # A PR can edit its copy of the workflow. Only the Render-1 runner, whose
+        # guard runs a job only when the workflow matches main's, makes a review
+        # trustworthy, so the job must have run there.
+        job_id = re.search(r"/job/(\d+)", check.get("details_url") or "")
+        if not job_id:
+            raise ValueError("Codex review has no job link")
+        job = self.gh("actions/jobs/" + job_id.group(1))
+        if job.get("runner_name") != CODEX_RUNNER:
+            raise ValueError("Codex review did not run on the guarded Render-1 runner")
         artifacts = self.gh("actions/runs/" + run + "/artifacts?per_page=100")
         expected = "codex-review-" + check["head_sha"] + "-attempt-" + str(provenance["run_attempt"])
         found = [a for a in artifacts["artifacts"] if a["name"] == expected and not a["expired"]]
@@ -1595,7 +1605,7 @@ class Controller:
 
     def wait_for_review(self, task, record, pr, reason):
         signature = hashlib.sha256(json.dumps({"head": pr["head"]["sha"], "body": pr.get("body"),
-            "labels": pr.get("labels", [])}, sort_keys=True).encode()).hexdigest()
+            "title": pr.get("title") or "", "labels": pr.get("labels", [])}, sort_keys=True).encode()).hexdigest()
         if record.get("evidence_wait", {}).get("signature") != signature:
             record["evidence_wait"] = {"signature": signature, "since": now()}
         record["waiting"] = reason + "; await fresh matching Codex review"

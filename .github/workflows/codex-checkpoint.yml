@@ -1,9 +1,10 @@
 name: Codex checkpoint
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
   group: codex-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -38,14 +39,50 @@ jobs:
           import json,os,pathlib
           event=json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           task_labels=[x["name"].split(":",1)[1] for x in event["pull_request"].get("labels",[]) if x["name"].startswith("togavsu-task:")]
-          task_id=task_labels[0] if len(task_labels)==1 else "unassigned"
+          if len(task_labels)>1:
+              raise SystemExit("More than one togavsu-task label: "+", ".join(task_labels))
+          if "unassigned" in task_labels:
+              raise SystemExit("togavsu-task:unassigned is reserved for a PR with no task label")
+          task_id=task_labels[0] if task_labels else "unassigned"
+          # A task label must name control or a task in main's tasks.json; an empty or unknown
+          # name would otherwise reach the reviewer with no trusted assignment behind it.
+          known={t["id"] for t in json.loads(pathlib.Path("docs/build/tasks.json").read_text())["tasks"]}|{"control"}
+          if task_labels and task_id not in known:
+              raise SystemExit("The togavsu-task label names no task in main's tasks.json: "+repr(task_id))
           pathlib.Path("review-context.json").write_text(json.dumps({
             "base":os.environ["BASE_SHA"],"head":os.environ["HEAD_SHA"],
             "pr":event["pull_request"]["number"],"task_id":task_id,
+            "title":event["pull_request"].get("title",""),
             "body":event["pull_request"].get("body","")
           }))
           PY
           git -C candidate diff "$BASE_SHA...$HEAD_SHA" > review.diff
+          # The review gate, the controller and their workflows change only under the control task.
+          # The protected list comes from main's controller, not the candidate.
+          python3 -I - <<'PY'
+          import json,pathlib,subprocess,os,sys
+          sys.path.insert(0,"scripts")
+          from build_controller import PROTECTED
+          context=json.loads(pathlib.Path("review-context.json").read_text())
+          # Paths only the control task may change, whatever tasks.json says.
+          prefixes=("docs/build/prompts/","docs/build/runner-guard/","deploy/controller/",".cursor/",".git/",
+                    "docs/build/WORKFLOW.md")
+          gate={".github/workflows/codex-checkpoint.yml",".github/workflows/module-checkpoint.yml",
+                ".github/workflows/lane-agent.yml","AGENTS.md"}|{f for f in PROTECTED if f.startswith(("scripts/","docs/build/"))}
+          # Any other protected file, and any file under .github/ (workflows included, new ones too),
+          # changes only when trusted tasks.json lists it in the labeled task's owned_paths.
+          # A PR with no task owns nothing.
+          tasks=json.loads(pathlib.Path("docs/build/tasks.json").read_text())["tasks"]
+          owned={p for t in tasks if t["id"]==context["task_id"] for p in t.get("owned_paths",[])}-gate
+          # NUL-separated, unquoted paths; no rename pairing, so both sides of a rename are listed.
+          out=subprocess.run(["git","-C","candidate","diff","-z","--name-only","--no-renames",
+                              os.environ["BASE_SHA"]+"..."+os.environ["HEAD_SHA"]],check=True,capture_output=True).stdout
+          changed=[f.decode("utf-8","surrogateescape") for f in out.split(b"\0") if f]
+          hit=sorted(f for f in changed if f==".gitmodules" or f.startswith(prefixes)
+                     or ((f in PROTECTED or f.startswith(".github/")) and f not in owned))
+          if hit and context["task_id"]!="control":
+              raise SystemExit("These files change only with the togavsu-task:control label or, outside the review gate, when tasks.json gives them to this PR's task: "+", ".join(hit))
+          PY
       - name: Prepare review output
         run: mkdir -p "$RUNNER_TEMP/codex-review-output"
       # OpenAI Codex on Patrick's ChatGPT sign-in, which lives on Render-1, so
@@ -69,7 +106,7 @@ jobs:
           release=$(readlink -f "$HOME/.codex/packages/standalone/current")
           codex_bin="$release/bin/codex"
           bwrap_bin="$release/codex-resources/bwrap"
-          test -x "$codex_bin" && test -x "$bwrap_bin" || { echo "Codex is not installed on this runner"; exit 1; }
+          if [ ! -x "$codex_bin" ] || [ ! -x "$bwrap_bin" ]; then echo "Codex is not installed on this runner"; exit 1; fi
           # The Codex permission profile that keeps the reviewer's commands inside the
           # workspace must be the reviewed copy in docs/build/runner-guard, and no MCP
           # server may be switched on. Either check failing stops the job.
@@ -178,7 +215,30 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/check_review.py "$RUNNER_TEMP/codex-review-output/review-result.json" "$BASE_SHA" "$HEAD_SHA" review-context.json
+          GH_TOKEN: ${{ github.token }}
+          API_URL: ${{ github.api_url }}
+          REPO: ${{ github.repository }}
+        run: |
+          # A rerun keeps the event that started it, so check the PR as it is
+          # now: same head and base, and the task labels still name the reviewed task.
+          python3 - <<'PY'
+          import json,os,pathlib,urllib.request
+          context=json.loads(pathlib.Path("review-context.json").read_text())
+          req=urllib.request.Request(f"{os.environ['API_URL']}/repos/{os.environ['REPO']}/pulls/{context['pr']}",
+              headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"})
+          pr=json.load(urllib.request.urlopen(req))
+          if pr["head"]["sha"]!=os.environ["HEAD_SHA"]:
+              raise SystemExit("The PR head moved after this review started")
+          if pr["base"]["sha"]!=os.environ["BASE_SHA"] or pr["base"]["ref"]!="main":
+              raise SystemExit("The PR base moved after this review started")
+          task_labels=[x["name"].split(":",1)[1] for x in pr.get("labels",[]) if x["name"].startswith("togavsu-task:")]
+          live="unassigned" if not task_labels else task_labels[0] if len(task_labels)==1 and task_labels[0]!="unassigned" else None
+          if live!=context["task_id"]:
+              raise SystemExit("The PR's task labels changed after this review started")
+          if (pr.get("title") or "")!=context["title"] or (pr.get("body") or "")!=(context["body"] or ""):
+              raise SystemExit("The PR's title or description changed after this review started")
+          PY
+          python3 scripts/check_review.py "$RUNNER_TEMP/codex-review-output/review-result.json" "$BASE_SHA" "$HEAD_SHA" review-context.json
       - name: Retain review evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

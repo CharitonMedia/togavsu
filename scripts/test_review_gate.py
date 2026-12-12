@@ -1,4 +1,16 @@
+import http.server
+import json
+import re
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import threading
 import unittest
+from pathlib import Path
+
 from check_review import validate
 
 
@@ -24,6 +36,167 @@ class ReviewGateTests(unittest.TestCase):
     def test_rejects_missing_report(self):
         with self.assertRaises(ValueError):
             validate({},self.base,self.head)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = (ROOT / ".github/workflows/codex-checkpoint.yml").read_text()
+
+
+def step_script(name, index=0):
+    """The inline Python of a workflow step, exactly as the workflow runs it."""
+    step = WORKFLOW.split("- name: " + name + "\n", 1)[1].split("\n      - ", 1)[0]
+    body = re.split(r"python3 (?:-I )?- <<'PY'\n", step)[index + 1].split("\n          PY", 1)[0]
+    return textwrap.dedent(body)
+
+
+def labels(*names):
+    return [{"name": n} for n in names]
+
+
+class ReviewContextTests(unittest.TestCase):
+    """Label handling in the workflow's context and live-label steps."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.cwd = Path(self.dir.name)
+        (self.cwd / "docs/build").mkdir(parents=True)
+        (self.cwd / "docs/build/tasks.json").symlink_to(ROOT / "docs" / "build" / "tasks.json")
+
+    def context(self, *names):
+        event = self.cwd / "event.json"
+        event.write_text(json.dumps({"pull_request": {"number": 7, "title": "T", "body": "B", "labels": labels(*names)}}))
+        env = dict(os.environ, GITHUB_EVENT_PATH=str(event), BASE_SHA="a" * 40, HEAD_SHA="b" * 40)
+        run = subprocess.run([sys.executable, "-c", step_script("Prepare exact revision context")],
+                             cwd=self.cwd, env=env, capture_output=True, text=True)
+        if run.returncode:
+            return None
+        return json.loads((self.cwd / "review-context.json").read_text())
+
+    def test_task_id_from_labels(self):
+        self.assertEqual(self.context()["task_id"], "unassigned")
+        self.assertEqual(self.context("bug", "togavsu-task:control")["task_id"], "control")
+        self.assertEqual(self.context()["title"], "T")
+
+    def test_two_task_labels_or_the_reserved_name_fail_closed(self):
+        self.assertIsNone(self.context("togavsu-task:a", "togavsu-task:b"))
+        self.assertIsNone(self.context("togavsu-task:unassigned"))
+
+    def test_an_empty_or_unknown_task_label_fails_closed(self):
+        self.assertIsNone(self.context("togavsu-task:"))
+        self.assertIsNone(self.context("togavsu-task:no-such-task"))
+        self.assertEqual(self.context("togavsu-task:b3-cu3")["task_id"], "b3-cu3")
+
+    def live(self, task_id, head, *names, title="T", text="B", base="a" * 40, ref="main"):
+        body = json.dumps({"head": {"sha": head}, "base": {"sha": base, "ref": ref},
+                           "labels": labels(*names), "title": title, "body": text}).encode()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        (self.cwd / "review-context.json").write_text(json.dumps({"pr": 7, "task_id": task_id, "title": "T", "body": "B"}))
+        env = dict(os.environ, API_URL=f"http://127.0.0.1:{server.server_port}", REPO="o/r",
+                   GH_TOKEN="t", HEAD_SHA="b" * 40, BASE_SHA="a" * 40)
+        env.pop("HTTP_PROXY", None); env.pop("http_proxy", None)
+        env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
+        return subprocess.run([sys.executable, "-c", step_script("Validate independent verdict")],
+                              cwd=self.cwd, env=env, capture_output=True, text=True).returncode
+
+    def test_live_labels_must_still_match_the_reviewed_task(self):
+        self.assertEqual(self.live("unassigned", "b" * 40), 0)
+        self.assertEqual(self.live("control", "b" * 40, "togavsu-task:control"), 0)
+        self.assertNotEqual(self.live("unassigned", "b" * 40, "togavsu-task:control"), 0)
+        self.assertNotEqual(self.live("control", "b" * 40), 0)
+        self.assertNotEqual(self.live("unassigned", "b" * 40, "togavsu-task:a", "togavsu-task:b"), 0)
+        self.assertNotEqual(self.live("unassigned", "b" * 40, "togavsu-task:unassigned"), 0)
+
+    def test_live_head_must_be_the_reviewed_head(self):
+        self.assertNotEqual(self.live("unassigned", "c" * 40), 0)
+
+    def test_live_base_must_be_the_reviewed_base(self):
+        self.assertNotEqual(self.live("unassigned", "b" * 40, base="c" * 40), 0)
+        self.assertNotEqual(self.live("unassigned", "b" * 40, ref="release"), 0)
+
+    def test_live_title_and_description_must_be_the_reviewed_ones(self):
+        self.assertNotEqual(self.live("unassigned", "b" * 40, title="Other"), 0)
+        self.assertNotEqual(self.live("unassigned", "b" * 40, text="Other"), 0)
+
+    def gate(self, task_id, path, renamed_from=None):
+        shutil.rmtree(self.cwd / "candidate", ignore_errors=True)
+        if not (self.cwd / "scripts").exists():
+            (self.cwd / "scripts").symlink_to(ROOT / "scripts")
+        repo = self.cwd / "candidate"
+        git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout.strip()
+        repo.mkdir()
+        git("init", "-q")
+        if renamed_from:
+            (repo / renamed_from).parent.mkdir(parents=True, exist_ok=True)
+            (repo / renamed_from).write_text("same content, so git sees a rename\n" * 20)
+            git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")
+        base = git("rev-parse", "HEAD")
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        if renamed_from:
+            git("mv", renamed_from, path)
+        else:
+            (repo / path).write_text("x")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "head")
+        (self.cwd / "review-context.json").write_text(json.dumps({"task_id": task_id}))
+        env = dict(os.environ, BASE_SHA=base, HEAD_SHA=git("rev-parse", "HEAD"))
+        return subprocess.run([sys.executable, "-c", step_script("Prepare exact revision context", 1)],
+                              cwd=self.cwd, env=env, capture_output=True, text=True).returncode
+
+    def test_gate_files_change_only_under_the_control_task(self):
+        self.assertNotEqual(self.gate("unassigned", ".github/workflows/x.yml"), 0)
+        self.assertNotEqual(self.gate("core-1", "scripts/check_review.py"), 0)
+        self.assertEqual(self.gate("control", "docs/build/prompts/codex-review.md"), 0)
+        self.assertEqual(self.gate("unassigned", "internal/core/app.go"), 0)
+
+    def test_every_protected_controller_file_needs_the_control_task(self):
+        self.assertNotEqual(self.gate("unassigned", "docs/build/AGENTS.md"), 0)
+        self.assertNotEqual(self.gate("unassigned", "scripts/test_review_gate.py"), 0)
+        self.assertNotEqual(self.gate("core-1", "togavsu-core-prd.md"), 0)
+        self.assertEqual(self.gate("control", "docs/build/AGENTS.md"), 0)
+
+    def test_a_labeled_task_may_change_its_workflows_but_not_the_gate(self):
+        self.assertEqual(self.gate("platform", ".github/workflows/product-ci.yml"), 0)
+        self.assertNotEqual(self.gate("alpha-first-run", ".github/workflows/product-ci.yml"), 0)
+        self.assertNotEqual(self.gate("platform", ".github/workflows/brand-new.yml"), 0)
+        self.assertNotEqual(self.gate("platform", ".github/CODEOWNERS"), 0)
+        self.assertNotEqual(self.gate("unassigned", ".github/workflows/product-ci.yml"), 0)
+        self.assertNotEqual(self.gate("platform", ".github/workflows/codex-checkpoint.yml"), 0)
+        self.assertNotEqual(self.gate("platform", ".github/workflows/module-checkpoint.yml"), 0)
+
+    def test_a_task_may_change_a_protected_file_it_owns_but_not_the_gate(self):
+        self.assertEqual(self.gate("alpha-first-run", ".github/workflows/setup-checks.yml"), 0)
+        self.assertNotEqual(self.gate("platform", ".github/workflows/setup-checks.yml"), 0)
+        self.assertNotEqual(self.gate("alpha-first-run", ".github/workflows/codex-checkpoint.yml"), 0)
+        self.assertNotEqual(self.gate("alpha-first-run", "scripts/build_controller.py"), 0)
+
+    def test_runner_guard_and_workflow_doc_need_the_control_task(self):
+        self.assertNotEqual(self.gate("unassigned", "docs/build/runner-guard/job-started.sh"), 0)
+        self.assertNotEqual(self.gate("unassigned", "docs/build/WORKFLOW.md"), 0)
+        self.assertNotEqual(self.gate("platform", "docs/build/WORKFLOW.md"), 0)
+        self.assertEqual(self.gate("control", "docs/build/WORKFLOW.md"), 0)
+        self.assertEqual(self.gate("control", "docs/build/runner-guard/job-started.sh"), 0)
+
+    def test_renaming_a_protected_file_away_needs_the_control_task(self):
+        self.assertNotEqual(self.gate("unassigned", "notes/agents.md", renamed_from="docs/build/AGENTS.md"), 0)
+        self.assertEqual(self.gate("control", "notes/agents.md", renamed_from="docs/build/AGENTS.md"), 0)
+
+    def test_paths_git_would_quote_are_still_checked(self):
+        self.assertNotEqual(self.gate("unassigned", "docs/build/prompts/r\u00e9vision.md"), 0)
+        self.assertNotEqual(self.gate("unassigned", ".github/workflows/a b.yml"), 0)
 
 
 if __name__ == "__main__":
