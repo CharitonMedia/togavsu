@@ -115,7 +115,7 @@ func TestMigrateDownCommand(t *testing.T) {
 		t.Fatalf("first migrate: exit %d stdout %q stderr %q", code, out, errs)
 	}
 	sealed("first migrate")
-	newest, second := all[len(all)-1], all[len(all)-2]
+	newest := all[len(all)-1]
 
 	// Bad version lists exit 2 before touching the database.
 	for _, args := range [][]string{nil, {""}, {"x"}, {"0"}, {"5,-1"}, {"1", "2"}} {
@@ -135,39 +135,59 @@ func TestMigrateDownCommand(t *testing.T) {
 	}
 	sealed("refused migrate-down")
 
-	// Undo the newest migration and note what it created, then the one before it.
-	if code, out, errs := down(strconv.Itoa(newest)); code != 0 || outValue(out, "reverted") != strconv.Itoa(newest) {
-		t.Fatalf("migrate-down %d: exit %d stdout %q stderr %q", newest, code, out, errs)
-	}
-	sealed("migrate-down newest")
+	// Undo the newest migrations until one removes a schema object. Data-only
+	// migrations (such as SMTP setting preservation) are reversible too, but
+	// cannot be made to fail by creating a conflicting schema object.
 	var created []string
-	for _, tbl := range before {
-		if !slices.Contains(coreObjects(t, admin), tbl) {
-			created = append(created, tbl)
+	blockedIndex := len(all) - 1
+	for ; blockedIndex > 1; blockedIndex-- {
+		version := all[blockedIndex]
+		before := coreObjects(t, admin)
+		if code, out, errs := down(strconv.Itoa(version)); code != 0 || outValue(out, "reverted") != strconv.Itoa(version) {
+			t.Fatalf("migrate-down %d: exit %d stdout %q stderr %q", version, code, out, errs)
+		}
+		sealed("migrate-down tail")
+		after := coreObjects(t, admin)
+		for _, object := range before {
+			if !slices.Contains(after, object) {
+				created = append(created, object)
+			}
+		}
+		if len(created) != 0 {
+			break
 		}
 	}
-	if code, out, errs := down(strconv.Itoa(second)); code != 0 || outValue(out, "reverted") != strconv.Itoa(second) {
-		t.Fatalf("migrate-down %d: exit %d stdout %q stderr %q", second, code, out, errs)
-	}
-	sealed("migrate-down second")
-
 	if len(created) == 0 {
-		t.Fatalf("migration %d created no table, column or function to put in the way", newest)
+		t.Fatal("no reversible schema migration to obstruct")
 	}
-	// Something in the way makes the newest migration fail after the one before it
-	// committed: migrate exits 1 and still names the one that went in.
-	block, clear := blocker(created[0])
+	previous := all[blockedIndex-1]
+	if code, out, errs := down(strconv.Itoa(previous)); code != 0 || outValue(out, "reverted") != strconv.Itoa(previous) {
+		t.Fatalf("migrate-down %d: exit %d stdout %q stderr %q", previous, code, out, errs)
+	}
+	sealed("migrate-down predecessor")
+	object := created[0]
+	for _, candidate := range created {
+		if strings.HasPrefix(candidate, "table:") {
+			object = candidate
+			break
+		}
+	}
+	block, clear := blocker(object)
 	if _, err := admin.ExecContext(ctx, block); err != nil {
 		t.Fatalf("%s: %v", block, err)
 	}
 	code, out, errs = migrateNow()
-	if code != 1 || outValue(out, "migrated") != "true" || outValue(out, "applied") != strconv.Itoa(second) {
-		t.Fatalf("migrate with %s in the way: exit %d stdout %q stderr %q", created[0], code, out, errs)
+	if code != 1 || outValue(out, "migrated") != "true" || outValue(out, "applied") != strconv.Itoa(previous) {
+		t.Fatalf("migrate with %s in the way: exit %d stdout %q stderr %q", object, code, out, errs)
 	}
 	if _, err := admin.ExecContext(ctx, clear); err != nil {
 		t.Fatalf("%s: %v", clear, err)
 	}
-	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != strconv.Itoa(newest) {
+	var remaining []string
+	for _, version := range all[blockedIndex:] {
+		remaining = append(remaining, strconv.Itoa(version))
+	}
+	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != strings.Join(remaining, ",") {
 		t.Fatalf("migrate after clearing the way: exit %d stdout %q stderr %q", code, out, errs)
 	}
 	sealed("migrate again")

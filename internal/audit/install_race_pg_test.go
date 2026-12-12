@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/testkit/heldrow"
@@ -125,7 +126,7 @@ func TestPostgresInstallPrivilegesConcurrentFromAbsentRole(t *testing.T) {
 				WHERE datname = ANY($1) AND wait_event_type = 'Lock' AND wait_event = 'transactionid'`, roundNames).Scan(&waiting)
 			return waiting >= n, err
 		}
-		errs, err := heldrow.Run(ctx, n, holder, ready, func(ctx context.Context, i int) error {
+		errs, err := heldrow.Run(ctx, 30*time.Second, 10*time.Millisecond, n, holder, ready, func(ctx context.Context, i int) error {
 			return installPrivileges(ctx, dbs[i], role)
 		})
 		if err != nil {
