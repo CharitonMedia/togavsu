@@ -794,12 +794,34 @@ func TestPLN13PlanHoldsNoSecrets(t *testing.T) {
 		f.staff.must(200, "GET", "/billing/plans/"+id, nil).body,
 		c.must(200, "GET", "/portal/plans/"+id, nil).body,
 		f.staff.must(200, "GET", "/practice/matters/"+matter+"?tab=time", nil).body)
+	// LawPay refuses a schedule, a card change and a cancel with an error answer whose
+	// message repeats the card number, bank account, routing number and both tokens, once
+	// with a code Togavsu doesn't know that carries the card number.
+	other := str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 60000, "installment_count": 2,
+		"interval": "month", "first_on": planDay(2), "destination": "trust"}).json, "id")
+	g.RefuseNext("CreateRecurring", pln13Refusal(http.StatusPaymentRequired, "card_declined"))
+	refused := c.do("POST", "/api/v1/payment-plans/"+other+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
+	if refused.code < http.StatusBadRequest || !strings.Contains(refused.body, "The card or bank account was declined. Nothing was charged or changed.") {
+		t.Fatalf("authorize LawPay refused: %d %s", refused.code, refused.body)
+	}
+	g.RefuseNext("UpdateRecurringMethod", pln13Refusal(http.StatusBadRequest, "card_"+pln13CardNumber))
+	method := c.do("POST", "/api/v1/payment-plans/"+id+"/method", map[string]any{"token_id": fake.BankToken})
+	if method.code < http.StatusBadRequest {
+		t.Fatalf("card change LawPay refused: %d %s", method.code, method.body)
+	}
+	g.RefuseNext("CancelRecurring", pln13Refusal(http.StatusBadRequest, "invalid_request"))
+	cancel := f.staff.do("POST", "/api/v1/payment-plans/"+id+"/cancel", nil)
+	if cancel.code < http.StatusBadRequest || !strings.Contains(cancel.body, "LawPay didn't cancel the plan") {
+		t.Fatalf("cancel LawPay refused: %d %s", cancel.code, cancel.body)
+	}
+	seen = append(seen, refused.body, method.body, cancel.body, f.staff.must(200, "GET", "/billing/plans/"+id, nil).body,
+		f.staff.must(200, "GET", "/billing/plans/"+other, nil).body)
 	f.staff.must(200, "POST", "/api/v1/payment-plans/"+id+"/cancel", nil)
 	for _, m := range f.smtp.messages() {
 		seen = append(seen, m.Data, mailText(t, m))
 	}
 	seen = append(seen, logs.String())
-	secrets := []string{fake.CardToken, "tok_test_secret_new", "synthetic-secret", "4242424242424242"}
+	secrets := []string{fake.CardToken, fake.BankToken, "tok_test_secret_new", "synthetic-secret", "4242424242424242", pln13CardNumber, pln13BankAccount, pln13RoutingNumber}
 	for _, s := range seen {
 		for _, secret := range secrets {
 			if strings.Contains(s, secret) {
@@ -882,9 +904,10 @@ func TestPLN58PlansNeedAProcessorThatRunsThem(t *testing.T) {
 		t.Fatalf("plans with three of five operations %v %q", ok, got)
 	}
 
-	// With all five operations and approved scopes, plans show. The plan's pages load no
+	// With all its operations and approved scopes, plans show. The plan's pages load no
 	// payment fields: the payer enters card or bank details on the module's own page.
-	five := three + "      - name: schedule_invoice\n        path: /contracts/schedule_invoice\n      - name: cancel_scheduled\n        path: /contracts/cancel_scheduled\n"
+	five := three + "      - name: schedule_invoice\n        path: /contracts/schedule_invoice\n      - name: cancel_scheduled\n        path: /contracts/cancel_scheduled\n" +
+		"      - name: start_autopay_payment\n        path: /contracts/start_autopay_payment\n"
 	manifest = strings.Replace(withScope, "id: pay-proc", "id: plan-proc-five", 1) + five
 	x.rt.Handle("plan-proc-five", &processorInbox{})
 	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {

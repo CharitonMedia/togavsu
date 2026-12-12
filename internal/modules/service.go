@@ -1365,6 +1365,31 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	} else if d != "" {
 		return View{}, domain.Conflict("module " + id + " replaces " + d + "; switch " + d + " back to the core first")
 	}
+	// A data-bearing module must drain before it is stopped, otherwise a later
+	// backup of the disabled module could be treated as complete after a torn write.
+	// The same durable preparation used by delete-data uninstall lets recovery
+	// put an enabled module back if the core exits before this disable commits.
+	if err := s.recoverPreparedUninstall(ctx, r); err != nil {
+		return View{}, domain.Conflict("the previous module stop is still being recovered: " + err.Error())
+	}
+	prepared, committed := false, false
+	if r.Enabled && s.keepsData(ctx, r) {
+		undo, err := s.prepareEnabledDelete(ctx, r)
+		if undo != nil {
+			defer func() {
+				if !committed {
+					undo()
+				}
+			}()
+		}
+		if err != nil {
+			return View{}, domain.Conflict("the module could not be confirmed stopped: " + err.Error())
+		}
+		prepared = true
+	}
+	if !r.Enabled && s.keepsData(ctx, r) && r.DataQuietSince == int64(zero) {
+		return View{}, domain.Conflict("the previous stop did not establish a quiet point; enable the module and disable it again")
+	}
 	// The disable and the stop happen under one lease, so a backup never catches
 	// the module disabled with its container still running, and the stop never
 	// waits behind a backup that would start the container again after it.
@@ -1383,6 +1408,11 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 		if err := s.saveRow(ctx, r); err != nil {
 			return err
 		}
+		if prepared {
+			if err := s.setPreparation(ctx, id, ""); err != nil {
+				return err
+			}
+		}
 		if err := s.audit(ctx, p, id, "enabled", "true", "false", ""); err != nil {
 			return err
 		}
@@ -1390,6 +1420,7 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	}); err != nil {
 		return View{}, err
 	}
+	committed = true
 	errs := s.bringDown(ctx, id, false)
 	if len(errs) > 0 {
 		log.Printf("modules: disable %s: %s", id, strings.Join(errs, "; "))
@@ -1830,6 +1861,30 @@ func (s *Service) backupHasFiles(ctx context.Context, r modRow, b Backup) error 
 // again. On success it returns the undo for the stop and the lock, which the caller
 // runs if the uninstall fails before it is saved.
 func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, func(), error) {
+	if r.Enabled && r.Status == StatusInstalled {
+		undo, err := s.prepareEnabledDelete(ctx, r)
+		if err != nil {
+			if undo != nil {
+				undo()
+			}
+			return Backup{}, nil, domain.Conflict("the module could not be made quiet, so its data wasn't deleted: " + err.Error())
+		}
+		b, err := s.d.Backups.Create(ctx, UninstallBackupReason)
+		if err == nil && (b.ID == "" || b.SHA256 == "") {
+			err = errors.New("the backup is incomplete")
+		}
+		if err == nil {
+			err = s.backupHasFiles(ctx, r, b)
+		}
+		if err != nil {
+			undo()
+			return Backup{}, nil, domain.Conflict("the backup failed, so the module data wasn't deleted: " + err.Error())
+		}
+		return b, undo, nil
+	}
+	if s.keepsData(ctx, r) && r.DataQuietSince == int64(zero) {
+		return Backup{}, nil, domain.Conflict("the module's writes have not been confirmed stopped; enable and disable it before deleting its data")
+	}
 	exists, err := s.schemas.SchemaExists(ctx, r.ID)
 	if err != nil {
 		return Backup{}, nil, err
@@ -1965,6 +2020,9 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	} else if d != "" {
 		return View{}, domain.Conflict("module " + id + " replaces " + d + "; switch " + d + " back to the core first")
 	}
+	if err := s.recoverPreparedUninstall(ctx, r); err != nil {
+		return View{}, domain.Conflict("the previous uninstall's recovery is still pending: " + err.Error())
+	}
 	backup := ""
 	// retry is a delete that stopped partway and finishes against the backup it saved.
 	retry := in.Data == "delete" && r.Status == StatusUninstalling && r.DeleteBackupID != ""
@@ -2057,7 +2115,12 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	// The checked backup is saved before anything is deleted, so a retry after a
 	// partial delete finishes against it.
 	r.DeleteBackupID = backup
-	if err := s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) }); err != nil {
+	if err := s.commit(ctx, func(ctx context.Context) error {
+		if err := s.saveRow(ctx, r); err != nil {
+			return err
+		}
+		return s.setPreparation(ctx, r.ID, "")
+	}); err != nil {
 		return View{}, err
 	}
 	saved = true

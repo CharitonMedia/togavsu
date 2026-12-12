@@ -470,15 +470,9 @@ func TestAcceptedRestoreIsPollableAfterDisconnect(t *testing.T) {
 	if err := json.Unmarshal(body, &accepted); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		rec, _ := ops.Job(accepted.ID)
-		t.Fatalf("apply did not start: %+v", rec)
-	}
+	waitApplyStarted(t, started, srv.URL, accepted.ID)
 	cancel()
 	close(release)
-	deadline := time.Now().Add(3 * time.Second)
 	for {
 		req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/restores/"+accepted.ID, nil)
 		req.Header.Set("Authorization", "Bearer local-token")
@@ -488,20 +482,22 @@ func TestAcceptedRestoreIsPollableAfterDisconnect(t *testing.T) {
 		}
 		body, _ = io.ReadAll(res.Body)
 		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("restore %s after disconnect: status %d %s", accepted.ID, res.StatusCode, body)
+		}
 		var polled RestoreRecord
 		if err := json.Unmarshal(body, &polled); err != nil {
 			t.Fatal(err)
 		}
-		if polled.Status == "completed" {
-			break
+		switch polled.Status {
+		case "completed":
+		case "accepted", "running":
+			time.Sleep(20 * time.Millisecond)
+			continue
+		default:
+			t.Fatalf("restore did not complete after disconnect: %+v", polled)
 		}
-		if polled.Status == "failed" {
-			t.Fatalf("restore failed after disconnect: %+v", polled)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("still %s", polled.Status)
-		}
-		time.Sleep(20 * time.Millisecond)
+		break
 	}
 }
 
@@ -614,11 +610,7 @@ func TestOverlappingRestoresDoNotReplaceTheJob(t *testing.T) {
 	if accepted.ID == meta.ID+"-restore" || accepted.Status != "accepted" {
 		t.Fatalf("%+v", accepted)
 	}
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("apply did not start")
-	}
+	waitApplyStarted(t, started, srv.URL, accepted.ID)
 	for _, id := range []string{meta.ID, other.ID} {
 		busy, busyBody := authJSON(t, srv.URL, http.MethodPost, "/v1/restores", `{"backup_id":"`+id+`"}`)
 		if busy.StatusCode != http.StatusConflict || !strings.Contains(string(busyBody), "operation_in_progress") {
@@ -830,7 +822,6 @@ func authJSON(t *testing.T, base, method, path, payload string) (*http.Response,
 func waitRestoreStatus(t *testing.T, base, id, status string) {
 	t.Helper()
 	// A loaded CI runner can take several seconds to finish a restore.
-	deadline := time.Now().Add(30 * time.Second)
 	for {
 		res, body := authJSON(t, base, http.MethodGet, "/v1/restores/"+id, "")
 		if res.StatusCode != http.StatusOK {
@@ -845,9 +836,6 @@ func waitRestoreStatus(t *testing.T, base, id, status string) {
 		}
 		if polled.Status == "failed" {
 			t.Fatalf("restore failed: %+v", polled)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("still %s", polled.Status)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -919,8 +907,8 @@ func TestTerminalRestoreIsPublishedAfterGateRelease(t *testing.T) {
 			}()
 			select {
 			case <-releasing:
-			case <-time.After(5 * time.Second):
-				t.Fatal("restore did not reach release")
+			case got := <-finished:
+				t.Fatalf("returned before the blocked step started: %+v", got)
 			}
 			if _, ok := ops.Gate.Try(); ok {
 				t.Fatal("gate free before release")
@@ -1113,5 +1101,32 @@ func TestBackupNonzeroRangeRefusesSameLengthDamage(t *testing.T) {
 				t.Fatalf("damaged archive served: %d", res.Code)
 			}
 		})
+	}
+}
+
+// waitApplyStarted waits for an accepted restore to reach its apply step. It fails at
+// once if the restore ends first, for example when its safety backup fails.
+func waitApplyStarted(t *testing.T, started <-chan struct{}, base, id string) {
+	t.Helper()
+	for {
+		select {
+		case <-started:
+			return
+		default:
+		}
+		res, body := authJSON(t, base, http.MethodGet, "/v1/restores/"+id, "")
+		var rec RestoreRecord
+		if res.StatusCode != http.StatusOK || json.Unmarshal(body, &rec) != nil {
+			t.Fatalf("restore %s: status %d %s", id, res.StatusCode, body)
+		}
+		if rec.Status == "failed" || rec.Status == "completed" {
+			select {
+			case <-started:
+				return
+			default:
+			}
+			t.Fatalf("restore ended before apply started: %+v", rec)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

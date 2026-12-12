@@ -149,7 +149,7 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if match {
-				out = append(out, map[string]any{"Id": c.id, "Names": []string{"/" + c.name}, "Labels": c.labels, "State": c.state,
+				out = append(out, map[string]any{"Id": c.id, "Names": []string{"/" + c.name}, "Image": c.body["Image"], "Labels": c.labels, "State": c.state,
 					"NetworkSettings": map[string]any{"Networks": c.networks}})
 			}
 		}
@@ -1500,5 +1500,29 @@ func TestStartModuleRefusesUnsettledVolumeSwap(t *testing.T) {
 	}
 	if c.state != "exited" || engine.containers["h1"] == nil {
 		t.Fatal("start changed the container or its recovery marker")
+	}
+}
+
+func TestRecoverPreparedModuleChecksIdentityAndHold(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	dep := ModuleDeployment{Module: "matter-clock", Version: "1", Image: "clock", Digest: "sha256:" + strings.Repeat("a", 64), Port: 8080, Egress: "proxy", DataDir: "/var/lib/clock"}
+	c.body = map[string]any{"Image": ModuleImageRef(dep.Image, dep.Digest)}
+	c.labels["togavsu.module.version"] = dep.Version
+	c.labels[moduleDeploymentLabel] = deploymentFingerprint(dep.Secrets)
+	c.labels["togavsu.module.data_dir"] = dep.DataDir
+	c.state = "exited"
+	ctx := context.Background()
+	other := dep
+	other.Version = "2"
+	if err := rt.RecoverPreparedModule(ctx, other); err == nil || c.state != "exited" {
+		t.Fatal("recovered a mismatched deployment")
+	}
+	engine.containers["h1"] = &fakeContainer{id: "h1", labels: map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": dep.Module, helperVolume: "togavsu_mod_matter-clock_data", helperHeld: "m1"}, state: "created", networks: map[string]any{}}
+	if err := rt.RecoverPreparedModule(ctx, dep); err == nil || c.state != "exited" {
+		t.Fatal("recovered a restore-held deployment")
+	}
+	delete(engine.containers, "h1")
+	if err := rt.RecoverPreparedModule(ctx, dep); err != nil || c.state != "running" {
+		t.Fatalf("recovery: %v, %s", err, c.state)
 	}
 }

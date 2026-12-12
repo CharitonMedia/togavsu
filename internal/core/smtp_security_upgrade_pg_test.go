@@ -170,3 +170,37 @@ func TestPGMigration2350KeepsSTARTTLSOn465(t *testing.T) {
 		}
 	})
 }
+
+// An existing installation already has migration 2350 before autopay ships.
+func TestPGAutopayUpgradeExistingSchema(t *testing.T) {
+	ctx := context.Background()
+	plain, pool, ms, dsn := smtpSecurityUpgradeDB(t)
+	var app string
+	if err := pool.QueryRowContext(ctx, "SELECT current_user").Scan(&app); err != nil {
+		t.Fatal(err)
+	}
+	var before []db.Migration
+	var want []int
+	for _, m := range ms {
+		if m.Version < 2360 {
+			before = append(before, m)
+		} else {
+			want = append(want, m.Version)
+		}
+	}
+	if _, err := db.ApplySealed(ctx, plain, app, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: before}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ApplyReference(ctx, pool, "postgres"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := MigrateSealedVersions(ctx, dsn, testkit.AdminURL(t))
+	slices.Sort(want)
+	if err != nil || len(want) == 0 || !slices.Equal(got, want) {
+		t.Fatalf("autopay upgrade applied %v, expected %v: %v", got, want, err)
+	}
+	got, err = MigrateSealedVersions(ctx, dsn, testkit.AdminURL(t))
+	if err != nil || len(got) != 0 {
+		t.Fatalf("second upgrade applied %v: %v", got, err)
+	}
+}

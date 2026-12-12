@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -42,6 +43,10 @@ type Handler struct {
 	// Matters lists the matters the screens' matter pickers offer. The core sets it to the
 	// practice service; nil leaves each picker a typed matter id box.
 	Matters MatterLister
+	// ClientIP is the address a request came from, stored with a client's autopay
+	// authorization. The core sets it to the module runtime's ClientIP; nil stores the
+	// request's RemoteAddr.
+	ClientIP func(*http.Request) string
 }
 
 // MatterLister lists the matters p can pick, walls checked by practice. *practice.Service
@@ -185,7 +190,11 @@ func (h *Handler) principal(r *http.Request) (domain.Principal, error) {
 func writeErr(w http.ResponseWriter, err error) {
 	var payment *PaymentError
 	if errors.As(err, &payment) {
-		writeJSON(w, payment.HTTPStatus, map[string]any{"code": payment.Code, "message": payment.Message, "error": payment.Message})
+		body := map[string]any{"code": payment.Code, "message": payment.Message, "error": payment.Message}
+		if payment.Details != nil {
+			body["details"] = payment.Details
+		}
+		writeJSON(w, payment.HTTPStatus, body)
 		return
 	}
 	var api *domain.APIError
@@ -240,14 +249,81 @@ type idemRecord struct {
 	Fingerprint string          `json:"fingerprint"`
 	Status      int             `json:"status"`
 	Body        json.RawMessage `json:"body"`
+	// Checkout is the processor initialization an autopay submission made, when its answer
+	// carried a payment module's authorization_url. Body then holds the answer without the
+	// address, and a replay opens the module's page again for that same initialization.
+	Checkout domain.ID `json:"checkout,omitempty"`
+}
+
+// idemClaim is the Idempotency-Key of the request a write runs for, carried in its
+// context so a service can bind the key inside its own transaction (claimIdempotency).
+type idemClaim struct {
+	ID          string
+	Fingerprint string
+}
+
+type idemClaimKey struct{}
+
+// errIdemClaimed is a write whose Idempotency-Key another request already bound; nothing
+// it did committed, and the handler answers with that request's result instead.
+var errIdemClaimed = errors.New("billing: the Idempotency-Key is bound to another request")
+
+// claimIdempotency binds the request's Idempotency-Key, if it has one, to processor
+// initialization row inside t, before any checkout for it opens. The key's row is inserted
+// only when no row holds it (billing_records' primary key), so of two first submissions
+// with one key only one commits an initialization and its grant; the other's transaction
+// rolls back with errIdemClaimed. The stored answer never holds a module page's address.
+func (t *txn) claimIdempotency(row ProcessorInit) error {
+	claim, _ := t.ctx.Value(idemClaimKey{}).(*idemClaim)
+	if claim == nil {
+		return nil
+	}
+	body, err := json.Marshal(ProcessorInitView(row))
+	if err != nil {
+		return err
+	}
+	rec := idemRecord{Fingerprint: claim.Fingerprint, Status: http.StatusCreated, Body: body}
+	if row.Checkout != nil {
+		rec.Checkout = row.ID
+	}
+	if pg, ok := t.s.d.Store.(*Postgres); ok {
+		// Waits on another transaction inserting the same key, then inserts nothing if it
+		// committed.
+		res, err := audit.Conn(t.ctx, pg.pool).ExecContext(t.ctx, `INSERT INTO billing_records (kind, id, body) VALUES ($1, $2, '{}') ON CONFLICT (kind, id) DO NOTHING`, kindIdem, claim.ID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == int64(planZero) {
+			return errIdemClaimed
+		}
+	} else {
+		var held idemRecord
+		if err := t.s.d.Store.Get(t.ctx, kindIdem, claim.ID, &held); err == nil {
+			return errIdemClaimed
+		} else if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return t.s.d.Store.Put(t.ctx, kindIdem, claim.ID, rec)
 }
 
 // write decodes the body into dst and runs fn once per Idempotency-Key: a replay with the same
 // body returns the stored result; another body with that key is a conflict and writes nothing.
-// ponytail: ceiling: the stored result is written after the business commit, so two concurrent
-// first requests with one key can both run. Upgrade path: claim the key inside the write
-// transaction. Trigger: a module or importer that retries in parallel.
 func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Principal, dst any, fn func() (int, any, error)) {
+	h.writeClaimed(w, r, p, dst, func(context.Context) (int, any, error) { return fn() })
+}
+
+// writeClaimed is write with the request's context for fn, which carries the key's claim.
+// A service that binds the key in its own transaction (claimIdempotency) makes concurrent
+// first requests with one key safe; with it, a request that finds the key bound answers
+// with the first request's result, or a conflict while that request is still opening its
+// checkout. ponytail: ceiling: a write whose service doesn't claim the key stores its
+// result after the business commit, so two concurrent first requests with one key can both
+// run. Upgrade path: call claimIdempotency in that write's transaction, as
+// InitiateProcessorPayment does. Trigger: a module or importer that retries in parallel.
+func (h *Handler) writeClaimed(w http.ResponseWriter, r *http.Request, p domain.Principal, dst any, fn func(ctx context.Context) (int, any, error)) {
 	raw, err := readBody(r, dst)
 	if err != nil {
 		writeErr(w, err)
@@ -255,7 +331,7 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 	}
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if key == "" {
-		code, body, err := fn()
+		code, body, err := fn(r.Context())
 		respond(w, code, body, err)
 		return
 	}
@@ -265,24 +341,21 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 	fp := hex.EncodeToString(sumBody[:])
 	var rec idemRecord
 	if err := h.Svc.d.Store.Get(r.Context(), kindIdem, id, &rec); err == nil {
-		if rec.Fingerprint != fp {
-			writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
-			return
-		}
-		w.Header().Set("Idempotent-Replay", "true")
-		if rec.Status == http.StatusNoContent {
-			w.WriteHeader(rec.Status)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(rec.Status)
-		_, _ = w.Write(rec.Body)
+		h.replay(w, r, p, rec, fp)
 		return
 	} else if !errors.Is(err, ErrNotFound) {
 		writeErr(w, err)
 		return
 	}
-	code, body, err := fn()
+	code, body, err := fn(context.WithValue(r.Context(), idemClaimKey{}, &idemClaim{ID: id, Fingerprint: fp}))
+	if errors.Is(err, errIdemClaimed) {
+		if err := h.Svc.d.Store.Get(r.Context(), kindIdem, id, &rec); err != nil {
+			writeErr(w, err)
+			return
+		}
+		h.replay(w, r, p, rec, fp)
+		return
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -297,14 +370,61 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 		writeErr(w, err)
 		return
 	}
-	// A preview must never persist even an idempotency response row.
+	// A preview must never persist even an idempotency response row. An answer carrying a
+	// payment module's authorization_url (payment.plans.v1) keeps the key bound to its
+	// processor initialization, without the address, which is never stored; a replay opens
+	// the module's page again for that initialization. Any other such answer isn't kept.
 	preview, _ := body.(map[string]any)
-	if preview["preview"] != true && code < http.StatusBadRequest {
+	_, moduleURL := preview["authorization_url"]
+	switch {
+	case preview["preview"] == true || code >= http.StatusBadRequest:
+	case moduleURL:
+		if init, ok := preview["id"].(domain.ID); ok && r.URL.Path == "/api/v1/payments/processor-initializations" {
+			kept := map[string]any{}
+			for k, v := range preview {
+				if k != "authorization_url" {
+					kept[k] = v
+				}
+			}
+			if stored, err := json.Marshal(kept); err == nil {
+				_ = h.Svc.d.Store.Put(context.WithoutCancel(r.Context()), kindIdem, id, idemRecord{Fingerprint: fp, Status: code, Body: stored, Checkout: init})
+			}
+		}
+	default:
 		_ = h.Svc.d.Store.Put(context.WithoutCancel(r.Context()), kindIdem, id, idemRecord{Fingerprint: fp, Status: code, Body: enc})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_, _ = w.Write(append(enc, '\n'))
+}
+
+// replay answers a request whose Idempotency-Key is already bound to rec: a conflict for
+// another body, the stored result for the same one, or, for an autopay checkout, the
+// module's page opened again for the same initialization after the caller is checked again.
+func (h *Handler) replay(w http.ResponseWriter, r *http.Request, p domain.Principal, rec idemRecord, fp string) {
+	if rec.Fingerprint != fp {
+		writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
+		return
+	}
+	w.Header().Set("Idempotent-Replay", "true")
+	if !rec.Checkout.IsZero() {
+		row, err := h.Svc.ReopenAutopayCheckout(r.Context(), p, rec.Checkout)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		view := ProcessorInitView(row)
+		view["authorization_url"] = row.AuthorizationURL
+		writeJSON(w, rec.Status, view)
+		return
+	}
+	if rec.Status == http.StatusNoContent {
+		w.WriteHeader(rec.Status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(rec.Status)
+	_, _ = w.Write(rec.Body)
 }
 
 // pageOf slices items by the opaque cursor and limit. The cap is api.max_page_size.
@@ -1169,14 +1289,18 @@ func (h *Handler) getPayment(w http.ResponseWriter, r *http.Request, p domain.Pr
 }
 
 func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	pay, err := h.Svc.Payment(r.Context(), p, domain.ID(r.PathValue("payment_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if pay.Source == BuiltinLawPay {
-		writeErr(w, domain.Forbidden("LawPay payment status is maintained by its payment flow and webhook"))
-		return
+	// A processor grant names its one payment and is checked by UpdateProcessorPaymentStatus,
+	// which also refuses a LawPay payment; the module token alone may not see a walled matter.
+	if r.Header.Get(ProcessorHeader) == "" {
+		pay, err := h.Svc.Payment(r.Context(), p, domain.ID(r.PathValue("payment_id")))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if pay.Source == BuiltinLawPay {
+			writeErr(w, domain.Forbidden("LawPay payment status is maintained by its payment flow and webhook"))
+			return
+		}
 	}
 	var body struct {
 		Status string `json:"status"`

@@ -72,6 +72,12 @@ type DataCapability interface {
 	CheckDataCapability(ctx context.Context) error
 }
 
+// PreparedRecoverer starts the same existing container after an interrupted uninstall.
+// The supervisor checks the restored deployment and its hold markers first.
+type PreparedRecoverer interface {
+	RecoverPrepared(ctx context.Context, d Deployment) error
+}
+
 // DataRemover deletes a module's data volume. The supervisor client implements it;
 // Uninstall with data=delete calls it with the backup that holds that data, and
 // the supervisor keeps a volume that backup has no copy of.
@@ -342,6 +348,11 @@ var ErrBackupLacksModuleData = errors.New("the backup has no copy of the module'
 
 // ErrBackupUnreadable marks a backup the supervisor couldn't open and check.
 var ErrBackupUnreadable = errors.New("the backup can't be read back")
+
+// RecoverPrepared does not override a restore hold or replace a different container.
+func (s *Supervisor) RecoverPrepared(ctx context.Context, d Deployment) error {
+	return s.call(ctx, http.MethodPost, "/v1/modules/"+url.PathEscape(d.Module)+"/recover-prepared", d, nil)
+}
 
 // Stop stops the module container. A module with no container is stopped.
 func (s *Supervisor) Stop(ctx context.Context, module string) error {

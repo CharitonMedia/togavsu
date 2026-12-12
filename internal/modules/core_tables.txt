@@ -65,6 +65,14 @@ help_sections
 home_layouts
 home_working_layouts
 ical_feeds
+invoice_autopay
+invoice_autopay_charges
+invoice_autopay_deposits
+invoice_autopay_grant_payments
+invoice_autopay_module_calls
+invoice_autopay_module_events
+invoice_autopay_sync
+invoice_autopay_transaction_payments
 invoice_lines
 invoices
 mail_outbox

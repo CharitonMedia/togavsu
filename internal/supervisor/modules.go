@@ -290,3 +290,40 @@ func (d *DockerRuntime) putArchive(ctx context.Context, id, path string, archive
 	}
 	return nil
 }
+
+// RecoverPreparedModule reverses an interrupted uninstall only for the same
+// deployment, without clearing a restore hold or settling a volume swap.
+func (d *DockerRuntime) RecoverPreparedModule(ctx context.Context, dep ModuleDeployment) error {
+	if err := dep.Validate(dep.Module); err != nil {
+		return err
+	}
+	held, err := d.HeldModules(ctx)
+	if err != nil {
+		return err
+	}
+	if held[dep.Module] {
+		return fmt.Errorf("%w: module %s is held after a restore", ErrBusy, dep.Module)
+	}
+	states, err := d.recordedStates(ctx, dep.Module)
+	if err != nil {
+		return err
+	}
+	if len(states) != 0 {
+		return fmt.Errorf("%w: unsettled module volume", ErrBusy)
+	}
+	found, err := d.list(ctx, map[string][]string{"label": {"togavsu.module=" + dep.Module}}, false)
+	if err != nil {
+		return err
+	}
+	if len(found) != 1 {
+		return fmt.Errorf("%w: expected one existing deployment of %s", ErrBusy, dep.Module)
+	}
+	c := found[0]
+	if c.Name != ModuleContainerName(dep.Module) || c.Image != ModuleImageRef(dep.Image, dep.Digest) ||
+		c.Labels["togavsu.module.version"] != dep.Version ||
+		c.Labels[moduleDeploymentLabel] != deploymentFingerprint(dep.Secrets) ||
+		c.Labels["togavsu.module.data_dir"] != dep.DataDir {
+		return fmt.Errorf("%w: existing module deployment differs from the recorded deployment", ErrBusy)
+	}
+	return d.Start(ctx, c.ID)
+}

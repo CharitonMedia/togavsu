@@ -66,3 +66,29 @@ func TestPGCanceledUninstallPutsTheModuleBack(t *testing.T) {
 		t.Fatal("a cancel inside the lock left the login off")
 	}
 }
+
+func TestPGPreparedUninstallRecoversAfterRestart(t *testing.T) {
+	e := newEnv(t)
+	e.installWithQuiesce()
+	e.backups.ModuleData = []string{"matter-clock"}
+	e.backups.During = func() {
+		if e.count("SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND uninstall_prepare LIKE 'stop:%'") != 1 {
+			t.Error("stop intent was not durable before backup")
+		}
+	}
+	e.backups.Fail = errors.New("synthetic backup failure")
+	e.rt.DeployFail = errors.New("synthetic recovery interruption")
+	if _, err := e.svc.Uninstall(e.ctx, e.admin, "matter-clock", modules.UninstallInput{Data: "delete", Confirmation: "matter-clock"}); err == nil {
+		t.Fatal("failed backup was accepted")
+	}
+	if e.count("SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND uninstall_prepare LIKE 'stop:%'") != 1 || !e.schemaExists("matter-clock") {
+		t.Fatal("recovery intent or schema was lost")
+	}
+	e.rt.DeployFail = nil
+	if err := e.svc.RecoverPreparedUninstalls(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e.count("SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND uninstall_prepare = '' AND enabled = 1") != 1 || !e.schemaExists("matter-clock") {
+		t.Fatal("recovery did not preserve the enabled module")
+	}
+}

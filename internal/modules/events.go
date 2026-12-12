@@ -1039,6 +1039,9 @@ func (s *Service) Run(ctx context.Context, every time.Duration, logf func(string
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
+		if err := s.RecoverPreparedUninstalls(ctx); err != nil && ctx.Err() == nil {
+			logf("modules: recover interrupted uninstall: %v", err)
+		}
 		if _, err := s.Pump(ctx); err != nil && ctx.Err() == nil {
 			logf("modules: event pump: %v", err)
 		}

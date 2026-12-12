@@ -45,7 +45,7 @@ func (a *App) openPlans() {
 			if err != nil || in == nil {
 				return billing.PlanModule{}
 			}
-			out := billing.PlanModule{Name: in.Manifest.Name, Ready: plansProvider(in)}
+			out := billing.PlanModule{Name: in.Manifest.Name, Ready: plansProvider(in), Checkout: modules.AutopayCheckoutReady(in)}
 			if in.Manifest.PaymentProcessor != nil {
 				out.Destinations = in.Manifest.PaymentProcessor.Destinations
 			}
@@ -69,6 +69,9 @@ func (a *App) openPlans() {
 				return domain.PortalURL(a.portalHost(), "/billing/plans/"+string(plan))
 			}
 			return domain.PortalURL(a.portalHost(), domain.PortalPlanPath(plan))
+		},
+		PayReturnURL: func(context.Context) string {
+			return domain.PortalURL(a.portalHost(), "/portal")
 		},
 		PortalLink: func(_ context.Context, plan domain.ID, method bool) string {
 			path := domain.PortalPlanPath(plan)
@@ -394,7 +397,7 @@ func (a *App) authorizePlanJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.AuthorizeInput
 	id := planID(r)
 	a.planCharge(w, r, "authorizePaymentPlan/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r), r.UserAgent())
+		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r))
 	})
 }
 
@@ -402,7 +405,7 @@ func (a *App) planMethodJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.AuthorizeInput
 	id := planID(r)
 	a.planCharge(w, r, "updatePaymentPlanMethod/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.UpdatePlanMethod(ctx, p, id, in, r.UserAgent())
+		return a.Billing.UpdatePlanMethod(ctx, p, id, in)
 	})
 }
 
@@ -410,6 +413,6 @@ func (a *App) takeInstallmentJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.TakeInstallmentInput
 	id := planID(r)
 	a.planCharge(w, r, "takePaymentPlanInstallment/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.TakeInstallment(ctx, p, id, in, r.UserAgent())
+		return a.Billing.TakeInstallment(ctx, p, id, in)
 	})
 }

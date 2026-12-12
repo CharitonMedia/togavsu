@@ -3,6 +3,7 @@ package modules_test
 import (
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -111,8 +112,8 @@ func TestPGQuiesceInstalledModules(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(actions) != 2 {
-		t.Fatalf("a disabled module was called: %q", actions)
+	if len(actions) != 3 || !strings.Contains(actions[2], `"action":"quiesce"`) {
+		t.Fatalf("disable must drain once, then the disabled module must not be called: %q", actions)
 	}
 }
 

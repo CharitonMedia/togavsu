@@ -166,6 +166,12 @@ func (f *Runtime) Deploy(ctx context.Context, d modules.Deployment) error {
 	return nil
 }
 
+// RecoverPrepared recreates the in-process server, the fake equivalent of starting
+// the existing stopped Docker container again.
+func (f *Runtime) RecoverPrepared(ctx context.Context, d modules.Deployment) error {
+	return f.Deploy(ctx, d)
+}
+
 // Lease implements modules.Leaser: one lease at a time, as the supervisor's lock.
 func (f *Runtime) Lease(ctx context.Context) (context.Context, func(), error) {
 	f.mu.Lock()

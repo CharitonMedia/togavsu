@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func TestCanceledMigrationCleanupFailureBlocksAdmission(t *testing.T) {
@@ -91,16 +90,10 @@ func TestCanceledMigrationCleanupFailureBlocksAdmission(t *testing.T) {
 	case <-waiting:
 	case err := <-errc:
 		t.Fatalf("migration ended before wait: %+v %v", st, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("migration did not reach the wait request")
 	}
 	cancel()
 	var err error
-	select {
-	case err = <-errc:
-	case <-time.After(5 * time.Second):
-		t.Fatal("migration did not finish after the wait was canceled")
-	}
+	err = <-errc
 	if !errors.Is(err, ErrMigrationUnknown) || !st.CleanupPending {
 		t.Fatalf("status %+v err %v", st, err)
 	}

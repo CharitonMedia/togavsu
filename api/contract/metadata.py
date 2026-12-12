@@ -457,6 +457,14 @@ CORE_EXTENSION_EXCLUSIONS = {
         "trust_reconciliation_signoffs",
         "sealed, append-only record of a signed trust reconciliation (batch 3 PRD 7.7 and 7.9). TrustReconciliation is the target.",
     ),
+    "InvoiceAutopay": (
+        "invoice_autopay",
+        "payment authorization working data (batch 3 PRD 5.7 and 5.9). A client's standing autopay authorization; the payments and trust entries it makes are the targets.",
+    ),
+    "AutopayCharge": (
+        "invoice_autopay_charges",
+        "payment authorization working data (batch 3 PRD 5.7 and 5.9). One scheduled charge for an invoice, with LawPay or a payment module; the payment it records is the target.",
+    ),
 }
 # Section 5 records that have no read or list operation of their own, so there is no read to take include=.
 # edit_locks is returned only by acquire and renew. doc_tender_units is internal to a job.
@@ -1022,7 +1030,8 @@ EVENT_EXEMPTIONS = {
     "initPortalPay": "Signs a stateless pay session. The processor module's authorization emits its own event.",
     "chargeOperatingFee": "An outside operating charge. The intake module owns conversion events, or the "
                           "payment transaction emits payment.created.",
-    "logPaymentClientError": "Records a payment error for diagnosis, as far as it can, and nothing else.",
+    "logPaymentClientError": "Records a known payment error code for diagnosis, as far as it can, and nothing else; "
+                             "it stores no text from the browser.",
     "receiveLawPayWebhook": "Logs the raw delivery and updates a known pending payment's status only. It "
                             "never writes the ledger or emits a payment completion event.",
 

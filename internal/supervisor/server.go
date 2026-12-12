@@ -37,6 +37,7 @@ func NewMux(token string, ops *Operations, log *slog.Logger) http.Handler {
 	mux.HandleFunc("DELETE /v1/modules/{name}/data", h.deleteModuleData)
 	mux.HandleFunc("POST /v1/modules/{name}/start", h.module("start"))
 	mux.HandleFunc("POST /v1/modules/{name}/stop", h.module("stop"))
+	mux.HandleFunc("POST /v1/modules/{name}/recover-prepared", h.recoverPreparedModule)
 	mux.HandleFunc("POST /v1/backups", h.postBackup)
 	mux.HandleFunc("GET /v1/backups", h.listBackups)
 	mux.HandleFunc("GET /v1/backups/{id}/archive", h.downloadBackup)
@@ -191,6 +192,38 @@ func (h *handlers) module(action string) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"module": name, "status": action})
 	}
+}
+
+// recoverPreparedModule starts only the exact existing deployment, without overriding
+// a supervisor restore hold. The lifecycle lock covers the validation and start.
+func (h *handlers) recoverPreparedModule(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	rt, ok := h.ops.Runtime.(interface {
+		RecoverPreparedModule(context.Context, ModuleDeployment) error
+	})
+	if !ok {
+		writeErr(w, ErrNotFound)
+		return
+	}
+	var dep ModuleDeployment
+	if err := decode(r, &dep); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := dep.Validate(name); err != nil {
+		writeErr(w, err)
+		return
+	}
+	done, ok := h.changeModules(w, r)
+	if !ok {
+		return
+	}
+	defer done()
+	if err := rt.RecoverPreparedModule(r.Context(), dep); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handlers) moduleRuntime() (ModuleRuntime, bool) {
