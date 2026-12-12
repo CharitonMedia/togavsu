@@ -242,3 +242,6 @@ const (
 	MailSecuritySTARTTLS    = "starttls"
 	MailSecurityImplicitTLS = "implicit_tls"
 )
+
+// ModuleDataDirMaxLen is the longest path a module may name as container.data_dir.
+const ModuleDataDirMaxLen = 200

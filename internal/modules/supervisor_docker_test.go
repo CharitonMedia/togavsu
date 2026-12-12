@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +109,180 @@ func TestModuleContainerOnDocker(t *testing.T) {
 	}
 }
 
+// TestModuleDataBackupRestoreOnDocker is a module's rows and files through one real
+// backup and restore on a real Docker engine and a real Postgres 17: the module
+// declares a data folder, the module user writes files there and the module schema
+// holds a row, a backup takes pg_dump and copies the files into the encrypted archive,
+// the rows and files change, and the restore puts the database back through the
+// clean-database swap and the folder back exactly (hidden files, folders, links and
+// owner included). The module stays stopped until the admin starts it, then answers
+// with the restored rows and files in place. Deleting the data removes the volume.
+// scripts/ci/test-module-container.sh sets the env.
+func TestModuleDataBackupRestoreOnDocker(t *testing.T) {
+	image, digest, network := os.Getenv("TOGAVSU_MODULE_IT_IMAGE"), os.Getenv("TOGAVSU_MODULE_IT_DIGEST"), os.Getenv("TOGAVSU_MODULE_IT_NETWORK")
+	pg := os.Getenv("TOGAVSU_MODULE_IT_POSTGRES")
+	if image == "" || digest == "" || network == "" || pg == "" {
+		t.Skip("TOGAVSU_MODULE_IT_IMAGE, _DIGEST, _NETWORK and _POSTGRES are unset; run scripts/ci/test-module-container.sh")
+	}
+	socket := os.Getenv("DOCKER_SOCKET")
+	if socket == "" {
+		socket = "/var/run/docker.sock"
+	}
+	prefix := "togavsu-it-" + strconv.Itoa(os.Getpid()) + "_mod_"
+	rt := &supervisor.DockerRuntime{Client: supervisor.DockerSocketClient(socket), Network: network, ModuleNetwork: network,
+		ModuleVolumePrefix: prefix, HelperImage: "busybox:1.36"}
+	vol := rt.ModuleVolumeName("matter-clock")
+	sup := httptest.NewServer(supervisor.NewMux("synthetic-supervisor-token", &supervisor.Operations{Runtime: rt}, nil))
+	defer sup.Close()
+	client := &modules.Supervisor{URL: sup.URL, Secret: "synthetic-supervisor-token", ModuleURL: "http://togavsu-mod-%s:%d", Ports: func(string) int { return 8080 }}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	const name = "togavsu-mod-matter-clock"
+	t.Cleanup(func() {
+		_ = client.Remove(context.Background(), "matter-clock")
+		if out, err := exec.Command("docker", "ps", "-aq", "--filter", "label=togavsu.helper.volume="+vol).Output(); err == nil {
+			for _, id := range strings.Fields(string(out)) {
+				_ = exec.Command("docker", "rm", "-f", id).Run()
+			}
+		}
+		_ = exec.Command("docker", "volume", "rm", "-f", vol).Run()
+	})
+	dep := modules.Deployment{Egress: "proxy", Module: "matter-clock", Version: "1.0.0", Image: image, Digest: digest, Port: 8080, DataDir: "/data",
+		Secrets: map[string]string{"togavsu_api_token": "synthetic-token", "togavsu_webhook_secret": "synthetic-webhook", "togavsu_db_role": "mod_matter_clock_it",
+			"togavsu_db_password": "synthetic-db-password", "togavsu_db_schema": "mod_matter_clock"}}
+	if err := client.Deploy(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	probe(t, network, client.BaseURL("matter-clock")+"/healthz")
+	if got := docker(t, "inspect", "--format", "{{range .Mounts}}{{.Name}}:{{.Destination}}{{end}}", name); got != vol+":/data" {
+		t.Fatalf("module mounts %q", got)
+	}
+	// The module user owns the folder, so it can write there.
+	asModule := func(script string) string {
+		return docker(t, "run", "--rm", "--network", "none", "--user", supervisor.ModuleUser, "-v", vol+":/data", "busybox:1.36", "sh", "-c", script)
+	}
+	asModule("echo backed-up > /data/note.txt && mkdir /data/sub && echo hidden > /data/sub/.secret && ln -s note.txt /data/link")
+
+	// pg_dump and psql run inside the Postgres container, which the URLs name from
+	// the inside; the supervisor runs them as it runs the installed binaries.
+	state := t.TempDir()
+	pgDump, psql := pgTool(t, state, pg, "pg_dump"), pgTool(t, state, pg, "psql")
+	const url = "postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable"
+	const admin = "postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/postgres?sslmode=disable"
+	sql := func(q string) string {
+		out, err := exec.Command(psql, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "--dbname", url, "--command", q).CombinedOutput()
+		if err != nil {
+			t.Fatalf("psql %q: %v %s", q, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	sql("DROP SCHEMA IF EXISTS mod_matter_clock CASCADE; CREATE SCHEMA mod_matter_clock; " +
+		"CREATE TABLE mod_matter_clock.notes (id integer PRIMARY KEY, body text); " +
+		"INSERT INTO mod_matter_clock.notes VALUES (1, 'backed-up')")
+	store := &supervisor.Store{Dir: filepath.Join(state, "backups"), Passphrase: "synthetic-passphrase", ModuleData: rt,
+		Dump: supervisor.DumpCommand(pgDump, url)}
+	meta, err := store.Create(ctx, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := docker(t, "inspect", "--format", "{{.State.Status}}", name); st != "running" {
+		t.Fatalf("module %s after the backup copy", st)
+	}
+
+	// After the backup the module changes its rows and files.
+	asModule("echo changed > /data/note.txt && rm -r /data/sub && echo new > /data/after.txt")
+	sql("UPDATE mod_matter_clock.notes SET body = 'changed' WHERE id = 1; INSERT INTO mod_matter_clock.notes VALUES (2, 'after')")
+
+	ops := &supervisor.Operations{Store: store, Gate: &supervisor.Gate{}, Runtime: rt,
+		Passphrase: func() (string, error) { return store.Passphrase, nil },
+		ApplyRestore: func(ctx context.Context, payload supervisor.RestorePayload) error {
+			return supervisor.RestoreIntoCleanDatabase(ctx, psql, admin, url, payload.Dump, payload.Manifest.RecordCounts)
+		},
+		Journal: supervisor.OpenJournal(filepath.Join(state, "journal.jsonl")),
+		Ledger:  supervisor.OpenLedger(filepath.Join(state, "ledger.jsonl")),
+		Outbox:  supervisor.OpenOutbox(filepath.Join(state, "outbox.jsonl"))}
+	rec, err := ops.Restore(ctx, meta.ID)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if strings.Join(rec.ModuleData, "|") != "matter-clock: put back from the backup" {
+		t.Fatalf("module data lines %q", rec.ModuleData)
+	}
+	got := asModule("cat /data/note.txt /data/sub/.secret; readlink /data/link; stat -c %u:%g /data /data/note.txt; ls /data/after.txt 2>&1 || true")
+	want := "backed-up\nhidden\nnote.txt\n65532:65532\n65532:65532\nls: /data/after.txt: No such file or directory"
+	if got != want {
+		t.Fatalf("restored folder:\n%s\nwant:\n%s", got, want)
+	}
+	if rows := sql("SELECT id || ':' || body FROM mod_matter_clock.notes ORDER BY id"); rows != "1:backed-up" {
+		t.Fatalf("restored module rows %q", rows)
+	}
+	// A successfully restored, matching module resumes after file import.
+	if st := docker(t, "inspect", "--format", "{{.State.Status}}", name); st != "running" {
+		t.Fatalf("module %s after restore", st)
+	}
+	if len(rec.ModulesStopped) != 0 {
+		t.Fatalf("modules stopped %q", rec.ModulesStopped)
+	}
+	if marks := docker(t, "ps", "-aq", "--filter", "label=togavsu.helper.volume="+vol); marks != "" {
+		t.Fatalf("helpers after restore %q", marks)
+	}
+	// An admin can also redeploy an enabled module to reconnect it.
+	if err := client.Deploy(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	if st := docker(t, "inspect", "--format", "{{.State.Status}}", name); st != "running" {
+		t.Fatalf("module %s after the admin started it", st)
+	}
+	probe(t, network, client.BaseURL("matter-clock")+"/healthz")
+	if got := asModule("cat /data/note.txt"); got != "backed-up" {
+		t.Fatalf("restored file after the start %q", got)
+	}
+	if rows := sql("SELECT id || ':' || body FROM mod_matter_clock.notes ORDER BY id"); rows != "1:backed-up" {
+		t.Fatalf("module rows after the start %q", rows)
+	}
+	if out := docker(t, "ps", "-aq", "--filter", "label=togavsu.helper.volume="+vol); out != "" {
+		t.Fatalf("helpers left after the admin started the module: %s", out)
+	}
+
+	// Uninstall with data delete: container first, then the volume.
+	if err := client.Remove(ctx, "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	if out := docker(t, "volume", "ls", "-q", "--filter", "name="+vol); out != vol {
+		t.Fatalf("removing the container removed the data: %q", out)
+	}
+	// The supervisor deletes the volume only against a backup that holds a copy of it.
+	withStore := httptest.NewServer(supervisor.NewMux("synthetic-supervisor-token", ops, nil))
+	defer withStore.Close()
+	client.URL = withStore.URL
+	if err := client.RemoveData(ctx, "matter-clock", "no-such-backup"); err == nil {
+		t.Fatal("deleted the module's files against a backup that isn't there")
+	}
+	if out := docker(t, "volume", "ls", "-q", "--filter", "name="+vol); out != vol {
+		t.Fatalf("a refused delete removed the data: %q", out)
+	}
+	if err := client.RemoveData(ctx, "matter-clock", meta.ID); err != nil {
+		t.Fatal(err)
+	}
+	if out := docker(t, "volume", "ls", "-q", "--filter", "name="+vol); out != "" {
+		t.Fatalf("volume left after the data delete: %q", out)
+	}
+	if err := client.RemoveData(ctx, "matter-clock", meta.ID); err != nil {
+		t.Fatalf("second data delete: %v", err)
+	}
+}
+
+// pgTool writes a script in dir that runs name inside the Postgres container pg.
+func pgTool(t *testing.T, dir, pg, name string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	script := "#!/bin/sh\nexec docker exec -i " + pg + " " + name + " \"$@\"\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func docker(t *testing.T, args ...string) string {
 	t.Helper()
 	out, err := exec.Command("docker", args...).CombinedOutput()
@@ -165,7 +341,7 @@ func TestSupervisorClientMatchesSupervisorAPI(t *testing.T) {
 	client := &modules.Supervisor{URL: sup.URL, Secret: "synthetic-supervisor-token"}
 	ctx := context.Background()
 	d := modules.Deployment{Egress: "proxy", Module: "matter-clock", Version: "1.0.0", Image: "ghcr.io/example/matter-clock", Digest: "sha256:" + strings.Repeat("a", 64),
-		Port: 8080, Secrets: map[string]string{"togavsu_api_token": "synthetic", "togavsu_db_schema": "mod_matter_clock"}}
+		Port: 8080, DataDir: "/data", Secrets: map[string]string{"togavsu_api_token": "synthetic", "togavsu_db_schema": "mod_matter_clock"}}
 	if err := client.Deploy(ctx, d); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +354,7 @@ func TestSupervisorClientMatchesSupervisorAPI(t *testing.T) {
 	if got := strings.Join(rec.calls, ","); got != "deploy matter-clock,start matter-clock,stop matter-clock,remove matter-clock" {
 		t.Fatal(got)
 	}
-	if rec.dep.Image != d.Image || rec.dep.Digest != d.Digest || rec.dep.Port != 8080 || rec.dep.Secrets["togavsu_api_token"] != "synthetic" {
+	if rec.dep.Image != d.Image || rec.dep.Digest != d.Digest || rec.dep.Port != 8080 || rec.dep.DataDir != "/data" || rec.dep.Secrets["togavsu_api_token"] != "synthetic" {
 		t.Fatalf("deployment %+v", rec.dep)
 	}
 	// A tag instead of a digest is refused before the runtime.

@@ -2,7 +2,9 @@ package supervisor
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,8 +29,11 @@ func NewMux(token string, ops *Operations, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("POST /v1/updates", h.postUpdate)
 	mux.HandleFunc("GET /v1/updates", h.listUpdates)
+	mux.HandleFunc("POST /v1/modules/lease", h.postLease)
 	mux.HandleFunc("PUT /v1/modules/{name}", h.putModule)
 	mux.HandleFunc("DELETE /v1/modules/{name}", h.deleteModule)
+	mux.HandleFunc("GET /v1/modules/{name}/data", h.getModuleData)
+	mux.HandleFunc("DELETE /v1/modules/{name}/data", h.deleteModuleData)
 	mux.HandleFunc("POST /v1/modules/{name}/start", h.module("start"))
 	mux.HandleFunc("POST /v1/modules/{name}/stop", h.module("stop"))
 	mux.HandleFunc("POST /v1/backups", h.postBackup)
@@ -35,6 +41,9 @@ func NewMux(token string, ops *Operations, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /v1/backups/{id}/archive", h.downloadBackup)
 	mux.HandleFunc("GET /v1/backups/{id}", h.getBackup)
 	mux.HandleFunc("DELETE /v1/backups/{id}", h.deleteBackup)
+	mux.HandleFunc("GET /v1/backups/{id}/check", h.checkBackup)
+	mux.HandleFunc("PUT /v1/backups/{id}/pins/{holder}", h.pinBackup)
+	mux.HandleFunc("DELETE /v1/backups/{id}/pins/{holder}", h.unpinBackup)
 	mux.HandleFunc("POST /v1/backup-destinations", h.postDestination)
 	mux.HandleFunc("GET /v1/backup-destinations", h.listDestinations)
 	mux.HandleFunc("POST /v1/backup-destinations/{id}/test", h.testDestination)
@@ -52,6 +61,9 @@ func NewMux(token string, ops *Operations, log *slog.Logger) http.Handler {
 type handlers struct {
 	ops *Operations
 	log *slog.Logger
+
+	leaseMu sync.Mutex
+	leases  map[string]bool
 }
 
 func (h *handlers) health(w http.ResponseWriter, _ *http.Request) {
@@ -84,6 +96,71 @@ func (h *handlers) listUpdates(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"updates": events})
 }
 
+// leaseHeader names the lease a lifecycle call runs under (postLease).
+const leaseHeader = "X-Togavsu-Lease"
+
+// changeModules takes the module lifecycle lock for one install, removal, start
+// or stop, refusing as busy while a backup or restore works on module volumes. A
+// call that carries a lease the core holds (postLease) runs under that lease.
+func (h *handlers) changeModules(w http.ResponseWriter, r *http.Request) (func(), bool) {
+	if id := r.Header.Get(leaseHeader); id != "" {
+		h.leaseMu.Lock()
+		held := h.leases[id]
+		h.leaseMu.Unlock()
+		if held {
+			return func() {}, true
+		}
+	}
+	c, ok := h.ops.Runtime.(interface{ TryChangeModules() (func(), bool) })
+	if !ok {
+		return func() {}, true
+	}
+	// A backup waiting on a module to finish its work holds the lock; the change
+	// doesn't wait behind it (the core asks again while it is busy).
+	h.ops.Store.StopPauseWaits("an admin changed a module")
+	held, err := takeLocks(modulesAlone(c.TryChangeModules))
+	if err != nil {
+		writeErr(w, err)
+		return nil, false
+	}
+	return held.release, true
+}
+
+// postLease takes the module lifecycle lock for a run of module steps the core
+// makes together (an update's migration, version switch and new container; an
+// uninstall's removals). It answers with the lease, then holds the lock until the
+// core closes the request, so a core that goes away lets go of it too. Calls that
+// carry the lease go ahead under it; no backup or restore starts meanwhile.
+func (h *handlers) postLease(w http.ResponseWriter, r *http.Request) {
+	// A lease is never taken under another one.
+	r.Header.Del(leaseHeader)
+	done, ok := h.changeModules(w, r)
+	if !ok {
+		return
+	}
+	defer done()
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		writeErr(w, err)
+		return
+	}
+	id := hex.EncodeToString(b)
+	h.leaseMu.Lock()
+	if h.leases == nil {
+		h.leases = map[string]bool{}
+	}
+	h.leases[id] = true
+	h.leaseMu.Unlock()
+	defer func() {
+		h.leaseMu.Lock()
+		delete(h.leases, id)
+		h.leaseMu.Unlock()
+	}()
+	writeJSON(w, http.StatusOK, map[string]string{"lease": id})
+	_ = http.NewResponseController(w).Flush()
+	<-r.Context().Done()
+}
+
 func (h *handlers) module(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
@@ -91,6 +168,11 @@ func (h *handlers) module(action string) http.HandlerFunc {
 			writeErr(w, ErrNotFound)
 			return
 		}
+		done, ok := h.changeModules(w, r)
+		if !ok {
+			return
+		}
+		defer done()
 		var err error
 		if action == "start" {
 			err = h.ops.Runtime.StartModule(r.Context(), name)
@@ -128,6 +210,11 @@ func (h *handlers) putModule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	done, ok := h.changeModules(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 	if err := rt.DeployModule(r.Context(), dep); err != nil {
 		writeErr(w, err)
 		return
@@ -141,7 +228,64 @@ func (h *handlers) deleteModule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, ErrNotFound)
 		return
 	}
+	done, ok := h.changeModules(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 	if err := rt.RemoveModule(r.Context(), r.PathValue("name")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteModuleData removes the module's data volume. The core calls it only when an
+// uninstall deletes the module's data, naming the backup the delete relies on
+// (?backup=); a volume that backup holds no copy of is kept.
+// getModuleData checks, without changing anything, that the named backup holds a
+// copy of the module's files a restore can put back, so the core can check before
+// it removes the module's container.
+func (h *handlers) getModuleData(w http.ResponseWriter, r *http.Request) {
+	md, ok := h.ops.Runtime.(ModuleData)
+	if !ok {
+		writeErr(w, ErrNotFound)
+		return
+	}
+	backup := r.URL.Query().Get("backup")
+	if backup == "" {
+		writeErr(w, fmt.Errorf("%w: name the backup that holds the module's files (backup)", ErrBadRequest))
+		return
+	}
+	if err := h.ops.backupCoversModuleData(r.Context(), md, r.PathValue("name"), backup); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) deleteModuleData(w http.ResponseWriter, r *http.Request) {
+	md, ok := h.ops.Runtime.(ModuleData)
+	if !ok {
+		writeErr(w, ErrNotFound)
+		return
+	}
+	backup := r.URL.Query().Get("backup")
+	if backup == "" {
+		writeErr(w, fmt.Errorf("%w: name the backup that holds the module's files (backup)", ErrBadRequest))
+		return
+	}
+	done, ok := h.changeModules(w, r)
+	if !ok {
+		return
+	}
+	defer done()
+	module := r.PathValue("name")
+	if err := h.ops.backupCoversModuleData(r.Context(), md, module, backup); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := md.RemoveModuleVolume(r.Context(), module); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -258,6 +402,40 @@ func (h *handlers) downloadBackup(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) deleteBackup(w http.ResponseWriter, r *http.Request) {
 	if err := h.ops.DeleteBackup(r.Context(), r.PathValue("id")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// checkBackup opens the backup and checks every checksum without changing anything:
+// 204 when a restore could use it, 409 backup_unreadable otherwise.
+func (h *handlers) checkBackup(w http.ResponseWriter, r *http.Request) {
+	if err := h.ops.CheckBackup(r.Context(), r.PathValue("id")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// pinBackup and unpinBackup add and drop a holder's pin. They run under the module
+// lifecycle lock, the core's lease when it sends one, so a pin never changes while a
+// backup delete or retention run reads it.
+func (h *handlers) pinBackup(w http.ResponseWriter, r *http.Request) {
+	h.changePin(w, r, h.ops.PinBackup)
+}
+
+func (h *handlers) unpinBackup(w http.ResponseWriter, r *http.Request) {
+	h.changePin(w, r, h.ops.UnpinBackup)
+}
+
+func (h *handlers) changePin(w http.ResponseWriter, r *http.Request, change func(id, holder string) error) {
+	done, ok := h.changeModules(w, r)
+	if !ok {
+		return
+	}
+	defer done()
+	if err := change(r.PathValue("id"), r.PathValue("holder")); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -541,6 +719,9 @@ type statusWriter struct {
 	http.ResponseWriter
 	status int
 }
+
+// Unwrap lets a long-held answer, such as a lease, flush through the logger.
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 func (s *statusWriter) WriteHeader(code int) {
 	s.status = code

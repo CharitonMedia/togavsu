@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,15 @@ func sampleManifest(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return files[modules.ManifestFile]
+}
+
+// quiesceLine is a manifest's container.quiesce line.
+var quiesceLine = regexp.MustCompile(`(?m)^  quiesce: .*\n`)
+
+// withContainer drops the manifest's quiesce line, if any, and adds lines to its
+// container after the port, so a test sets data_dir and quiesce as it needs.
+func withContainer(manifest, lines string) string {
+	return strings.Replace(quiesceLine.ReplaceAllString(manifest, ""), "  port: 8080\n", "  port: 8080\n"+lines, 1)
 }
 
 func TestSampleManifestParses(t *testing.T) {
@@ -78,20 +88,31 @@ func TestYAMLSubsetRefusals(t *testing.T) {
 }
 
 func TestManifestRefusals(t *testing.T) {
-	base := string(sampleManifest(t))
+	base := quiesceLine.ReplaceAllString(string(sampleManifest(t)), "")
 	cases := map[string]struct{ from, to string }{
 		// AC-011: a widget with no click-through target is refused at install.
-		"widget without target": {"    target:\n      tab: hours\n      params: [matter_id]\n", ""},
-		"target tab undeclared": {"      tab: hours\n      params", "      tab: nowhere\n      params"},
-		"forbidden scope":       {"  - scope: events:read\n", "  - scope: tokens:write\n"},
-		"events need scope":     {"  - scope: events:read\n    reason: Hear about new time entries and matters.\n", ""},
-		"bad id":                {"id: matter-clock", "id: Matter_Clock"},
-		"bad replaces":          {"settings:\n", "replaces: notes\nsettings:\n"},
-		"trust needs flag":      {"settings:\n", "replaces: trust\nsettings:\n"},
-		"unquoted version":      {`version: "1.0.0"`, "version: 1.0"},
-		"no digest":             {"  digest: sha256:", "  digest: md5:"},
-		"page outside module":   {"    path: /widget", "    path: //evil.example/widget"},
-		"unknown record":        {"      record: matter\n      table", "      record: wiki\n      table"},
+		"widget without target":  {"    target:\n      tab: hours\n      params: [matter_id]\n", ""},
+		"target tab undeclared":  {"      tab: hours\n      params", "      tab: nowhere\n      params"},
+		"forbidden scope":        {"  - scope: events:read\n", "  - scope: tokens:write\n"},
+		"events need scope":      {"  - scope: events:read\n    reason: Hear about new time entries and matters.\n", ""},
+		"bad id":                 {"id: matter-clock", "id: Matter_Clock"},
+		"bad replaces":           {"settings:\n", "replaces: notes\nsettings:\n"},
+		"trust needs flag":       {"settings:\n", "replaces: trust\nsettings:\n"},
+		"unquoted version":       {`version: "1.0.0"`, "version: 1.0"},
+		"no digest":              {"  digest: sha256:", "  digest: md5:"},
+		"page outside module":    {"    path: /widget", "    path: //evil.example/widget"},
+		"unknown record":         {"      record: matter\n      table", "      record: wiki\n      table"},
+		"data folder relative":   {"  port: 8080\n", "  port: 8080\n  data_dir: data\n  quiesce: /quiesce\n"},
+		"data folder system":     {"  port: 8080\n", "  port: 8080\n  data_dir: /etc/clock\n  quiesce: /quiesce\n"},
+		"data folder secrets":    {"  port: 8080\n", "  port: 8080\n  data_dir: /run/secrets\n  quiesce: /quiesce\n"},
+		"data folder no quiesce": {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n"},
+		"quiesce relative":       {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: quiesce\n"},
+		"quiesce query":          {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: /quiesce?now=1\n"},
+		"quiesce fragment":       {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: \"/quiesce#x\"\n"},
+		"quiesce dots":           {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: /a/../quiesce\n"},
+		"quiesce space":          {"  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: \"/qui esce\"\n"},
+		"quiesce host":           {"  port: 8080\n", "  port: 8080\n  quiesce: //evil.example/quiesce\n"},
+		"quiesce unclean":        {"  port: 8080\n", "  port: 8080\n  quiesce: /quiesce/\n"},
 	}
 	for name, c := range cases {
 		if !strings.Contains(base, c.from) {
@@ -105,6 +126,36 @@ func TestManifestRefusals(t *testing.T) {
 	ok := strings.Replace(base, "settings:\n", "replaces: trust\nemits: [trust.flag_raised]\nsettings:\n", 1)
 	if _, err := modules.ParseManifest([]byte(ok)); err != nil {
 		t.Fatalf("trust replacement with flag: %v", err)
+	}
+	withData := strings.Replace(base, "  port: 8080\n", "  port: 8080\n  data_dir: /var/lib/clock\n  quiesce: /quiesce\n", 1)
+	if m, err := modules.ParseManifest([]byte(withData)); err != nil || m.Container.DataDir != "/var/lib/clock" || m.Container.Quiesce != "/quiesce" {
+		t.Fatalf("data folder: %+v %v", m.Container, err)
+	}
+	// A module with no data folder may still name a quiesce path.
+	quiesceOnly := strings.Replace(base, "  port: 8080\n", "  port: 8080\n  quiesce: /hooks/quiesce\n", 1)
+	if m, err := modules.ParseManifest([]byte(quiesceOnly)); err != nil || m.Container.Quiesce != "/hooks/quiesce" {
+		t.Fatalf("quiesce without data folder: %+v %v", m.Container, err)
+	}
+}
+
+// TestManifestDataFolderNeedsQuiesce: a backup asks a module with a data folder to
+// finish its writes first, so the manifest must say where.
+func TestManifestDataFolderNeedsQuiesce(t *testing.T) {
+	src := withContainer(string(sampleManifest(t)), "  data_dir: /var/lib/clock\n")
+	_, err := modules.ParseManifest([]byte(src))
+	var api *domain.APIError
+	if !errors.As(err, &api) || api.Field != "container.quiesce" || !strings.Contains(api.Message, "quiesce path") {
+		t.Fatalf("data folder without quiesce: %v", err)
+	}
+	for _, p := range []string{"/quiesce", "/internal/quiesce", "/v1/backup-quiesce", "/a_b.c~d"} {
+		if !modules.ValidQuiescePath(p) {
+			t.Errorf("%s refused", p)
+		}
+	}
+	for _, p := range []string{"", "quiesce", "//host/q", "/a/../b", "/a/./b", "/a//b", "/q/", "/q?x=1", "/q#x", "/q x", "/q%20", "/q\\x"} {
+		if modules.ValidQuiescePath(p) {
+			t.Errorf("%q accepted", p)
+		}
 	}
 }
 
@@ -248,6 +299,10 @@ func TestSupervisorClient(t *testing.T) {
 			return
 		}
 		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.URL.Path == "/v1/modules/gone/stop" {
+			http.Error(w, "no such module container", http.StatusNotFound)
+			return
+		}
 		if r.URL.Path == "/v1/backups" {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"id":"b1","sha256":"abc","bytes":10,"created_at":"2026-11-11T00:00:00Z"}`)
@@ -271,11 +326,15 @@ func TestSupervisorClient(t *testing.T) {
 	if err := s.Stop(ctx, "matter-clock"); err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.Create(ctx, "before deleting module data")
+	// A module with no container is already stopped.
+	if err := s.Stop(ctx, "gone"); err != nil {
+		t.Fatalf("stop with no container: %v", err)
+	}
+	b, err := s.Create(ctx, modules.UninstallBackupReason)
 	if err != nil || b.ID != "b1" || b.SHA256 != "abc" {
 		t.Fatalf("backup: %+v %v", b, err)
 	}
-	want := "PUT /v1/modules/matter-clock,POST /v1/modules/matter-clock/start,POST /v1/modules/matter-clock/stop,POST /v1/backups"
+	want := "PUT /v1/modules/matter-clock,POST /v1/modules/matter-clock/start,POST /v1/modules/matter-clock/stop,POST /v1/modules/gone/stop,POST /v1/backups"
 	if got := strings.Join(calls, ","); got != want {
 		t.Fatalf("calls %s", got)
 	}
@@ -292,5 +351,65 @@ func TestCoreUpdate2GOccupancyUsesCalendarRead(t *testing.T) {
 	raw := strings.Replace(string(sampleManifest(t)), "permissions:\n", "permissions:\n  - scope: calendar:read\n    reason: Synthetic intake scheduling.\n", 1)
 	if _, err := modules.ParseManifest([]byte(raw)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A core updated ahead of its supervisor keeps working: a supervisor without the
+// lease route answers with its router's plain 404 or 405, so the steps go ahead
+// without a lease, and a missing data route reads as a supervisor that needs an
+// update. The supervisor's own JSON 404 is still an error.
+func TestSupervisorFromBeforeLeases(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, http.StatusText(status), status)
+		}))
+		s := &modules.Supervisor{URL: srv.URL, Secret: "local-secret"}
+		ctx := context.Background()
+		leased, release, err := s.Lease(ctx)
+		if err != nil || modules.LeaseID(leased) != "" {
+			t.Fatalf("%d: lease from an older supervisor: %v", status, err)
+		}
+		release()
+		if err := s.RemoveData(ctx, "matter-clock", "b1"); !errors.Is(err, modules.ErrSupervisorTooOld) {
+			t.Fatalf("%d: data delete on an older supervisor: %v", status, err)
+		}
+		if err := s.CheckData(ctx, "matter-clock", "b1"); !errors.Is(err, modules.ErrSupervisorTooOld) {
+			t.Fatalf("%d: data check on an older supervisor: %v", status, err)
+		}
+		srv.Close()
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":"not_found","message":"not found"}`)
+	}))
+	defer srv.Close()
+	s := &modules.Supervisor{URL: srv.URL, Secret: "local-secret"}
+	if _, _, err := s.Lease(context.Background()); err == nil {
+		t.Fatal("a supervisor's own not-found answer granted a lease")
+	}
+	if err := s.RemoveData(context.Background(), "matter-clock", "b1"); err == nil || errors.Is(err, modules.ErrSupervisorTooOld) {
+		t.Fatalf("a supervisor's own not-found answer read as an older supervisor: %v", err)
+	}
+}
+
+// The supervisor's data check names the backup, and its refusal reads as a backup
+// without the module's files.
+func TestSupervisorDataCheck(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.URL.RequestURI()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":"backup_lacks_module_data","message":"the backup has no copy of the module's files"}`)
+	}))
+	defer srv.Close()
+	s := &modules.Supervisor{URL: srv.URL, Secret: "local-secret"}
+	err := s.CheckData(context.Background(), "matter-clock", "20261211T010203Z-0123456789abcdef")
+	if !errors.Is(err, modules.ErrBackupLacksModuleData) {
+		t.Fatalf("refusal: %v", err)
+	}
+	if got != "GET /v1/modules/matter-clock/data?backup=20261211T010203Z-0123456789abcdef" {
+		t.Fatalf("request %q", got)
 	}
 }

@@ -59,6 +59,9 @@ var (
 	ErrProxyUnknown        = errors.New("caddy upstream is not one managed container")
 	ErrShuttingDown        = errors.New("supervisor is shutting down")
 	ErrRecoveryRequired    = errors.New("a restore is waiting for recovery")
+	// ErrNoModuleCopy refuses to delete a module's data volume when the backup the
+	// delete relies on holds no copy of it.
+	ErrNoModuleCopy = errors.New("the backup has no copy of the module's files")
 	// errFilesLost is a committed restore whose spooled file export did not survive
 	// a supervisor restart, so the core never wrote those bytes.
 	errFilesLost              = errors.New("the restore's file export was lost before the core wrote it")
@@ -122,6 +125,14 @@ func PublicCode(err error) (code string, status int) {
 		return "migration_unknown", 409
 	case errors.Is(err, ErrProxyUnknown):
 		return "proxy_unknown", 409
+	case errors.Is(err, ErrNoModuleCopy):
+		return "backup_lacks_module_data", 409
+	case errors.Is(err, ErrPinned):
+		return "backup_pinned", 409
+	case errors.Is(err, ErrBackupUnreadable):
+		return "backup_unreadable", 409
+	case errors.Is(err, errForeignVolume):
+		return "volume_not_module_data", 409
 	default:
 		return "internal", 500
 	}

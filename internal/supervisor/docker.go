@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
@@ -62,6 +63,18 @@ type DockerRuntime struct {
 	// LogDir is the supervisor's log folder (Config.LogDir). When set, a core or module
 	// container's logs are saved there before the supervisor removes it.
 	LogDir string
+	// ModuleVolumePrefix starts each module data volume's name; empty reads
+	// TOGAVSU_MODULE_VOLUME_PREFIX, then DefaultModuleVolumePrefix.
+	ModuleVolumePrefix string
+	// HelperImage runs the short-lived containers that copy module data; empty
+	// reads TOGAVSU_HELPER_IMAGE, then uses the supervisor's own image.
+	HelperImage string
+
+	helperMu       sync.Mutex
+	helperResolved string
+	// lifecycle keeps module installs, removals, starts and stops apart from a
+	// backup's or restore's work on module volumes (ShareModules).
+	lifecycle sync.RWMutex
 }
 
 // CoreEnv is the process environment shared by Compose and by containers
@@ -604,8 +617,28 @@ func (d *DockerRuntime) Remove(ctx context.Context, id string) error {
 	return d.call(ctx, http.MethodDelete, dockerAPI+"/containers/"+id+"?force=1", nil, nil)
 }
 
+// StartModule starts the module's container: the admin's start, which also ends
+// any hold a restore left on the module, so a later backup doesn't record it as
+// stopped on purpose. A mark that can't be removed now goes at the supervisor's
+// next start, since nothing it names is stopped then.
 func (d *DockerRuntime) StartModule(ctx context.Context, name string) error {
-	return d.module(ctx, name, "start")
+	if err := safeModule(name); err != nil {
+		return err
+	}
+	states, err := d.recordedStates(ctx, name)
+	if err != nil {
+		return err
+	}
+	if len(states) > 0 {
+		return fmt.Errorf("%w: module %s has an unsettled volume restore", ErrBusy, name)
+	}
+	if err := d.module(ctx, name, "start"); err != nil {
+		return err
+	}
+	if err := d.clearHeld(ctx, name); err != nil {
+		slog.Warn("module started; its stopped mark stays until the supervisor's next start", "module", name, "err", err)
+	}
+	return nil
 }
 
 func (d *DockerRuntime) StopModule(ctx context.Context, name string) error {

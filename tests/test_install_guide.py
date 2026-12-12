@@ -1,6 +1,6 @@
 """docs/release/INSTALL.md must not describe pending PRD 6 behavior as shipped.
 
-docs/platform/pending.md lists module data volumes in backups and the warning
+docs/platform/pending.md lists the warning
 before a restore starts as not built; the supervisor's admin notices
 stay in its mail outbox (PONYTAIL-DEBT.md). The guide is the firm's operations manual,
 so it must tell a reader plainly that each of those isn't there, without build notes.
@@ -40,7 +40,6 @@ class InstallGuideTest(unittest.TestCase):
     def test_pending_items_are_stated_plainly_in_the_guide(self):
         # Each item still pending in pending.md has a plain sentence in the guide.
         for in_pending, in_guide in (
-            ("Restoring module data volumes", "Module data volumes stay as they are, since no backup holds them."),
             ("The warning before a restore starts is not built", "Togavsu doesn't warn them for you."),
         ):
             self.assertIn(in_pending, self.pending, in_pending)

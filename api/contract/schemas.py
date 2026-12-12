@@ -3696,6 +3696,8 @@ SCHEMAS = _register(
                 "status": _enum(["running", "completed", "failed"]),
                 "interrupts_users": {"type": "boolean", "const": True},
                 "reenter": {"type": "array", "items": {"type": "string"}, "description": "Secrets the admin must enter again, present only when the backup came from another computer and doesn't carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments, or client identifiers sealed with that missing key. Absent when nothing was lost."},
+                "module_data": {"type": "array", "items": {"type": "string"}, "description": "One line per module that keeps its own files: put back from the backup, not put back and why, or kept as it was because the backup has none for it. Absent when no module keeps files."},
+                "modules_stopped": {"type": "array", "items": {"type": "string"}, "description": "The modules the restore left stopped. Each stays stopped until an admin starts it: read its module_data line first, then disable and enable it under Administrative > Modules. Absent when the restore left none stopped."},
             },
             ["status", "interrupts_users"],
             "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place.",
@@ -3987,17 +3989,19 @@ SCHEMAS = _register(
                 ),
             ],
         },
-        "ManifestContainer": _obj(
+        "ManifestContainer": {**_obj(
             {
                 "image": {"type": "string", "minLength": 1},
                 "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
                 "port": {"type": "integer", "minimum": 1, "maximum": 65535},
                 "events": {"type": "string", "description": "Module path that gets signed event webhooks."},
                 "system_mail": {"type": "string", "description": "Module path that gets core system mail. Needs mail:system."},
+                "data_dir": {"type": "string", "pattern": "^/[A-Za-z0-9._/-]{1,199}$", "description": "Folder where the module keeps its own files, such as /data. It gets a volume that stays through updates and goes into every backup. Leave it out if the module keeps everything in its database schema."},
+                "quiesce": {"type": "string", "pattern": "^/[A-Za-z0-9._~/-]{0,199}$", "description": "Module path the core posts to around a backup: {\"action\":\"quiesce\",\"backup\":\"<id>\"} before the data folder is copied, and {\"action\":\"resume\",\"backup\":\"<id>\"} after. The module finishes its writes under way, holds new ones, and answers 2xx once it is quiet. Signed like event webhooks. Required when data_dir is set."},
             },
             ["image", "digest", "port"],
             "The image the supervisor runs, pinned by digest.",
-        ),
+        ), "dependentRequired": {"data_dir": ["quiesce"]}},
         "ManifestPermission": _obj(
             {
                 "scope": {"type": "string", "minLength": 1},

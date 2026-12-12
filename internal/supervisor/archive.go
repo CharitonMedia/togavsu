@@ -40,6 +40,25 @@ type Manifest struct {
 	// still open the secrets and fields sealed with it. Nil for an archive from an
 	// older supervisor or one that had no installation key.
 	FieldKey *ManifestFieldKey `json:"field_key,omitempty"`
+	// ModuleData is one entry per module data volume, each stored as
+	// modules/{module}/data.tar. Empty for an archive from an installation whose
+	// modules keep no files of their own, or from an older supervisor.
+	ModuleData []ManifestModuleData `json:"module_data,omitempty"`
+	// ModuleVersions is the installed version of each module with a data volume,
+	// and of each running module without one, when the backup was taken. ModulesListed says the supervisor that took the
+	// backup recorded them, so a module missing from the list was not installed;
+	// an archive from an older supervisor has neither.
+	ModuleVersions map[string]string `json:"module_versions,omitempty"`
+	ModulesListed  bool              `json:"modules_listed,omitempty"`
+	// ModuleDeployments is the fingerprint of the logins each listed module ran with
+	// when the backup was taken (DeployModule's togavsu.module.deployment label), so
+	// a restore can tell when the module running now has other logins than the
+	// restored records name. Missing for a module deployed before the label existed
+	// and in an archive from an older supervisor.
+	ModuleDeployments map[string]string `json:"module_deployments,omitempty"`
+	// ModulesHeld names the modules a restore had left stopped, with files and rows
+	// that didn't match, when the backup was taken.
+	ModulesHeld []string `json:"modules_held,omitempty"`
 }
 
 // ManifestFieldKey is the field key sealed for the archive: AES-256-GCM under

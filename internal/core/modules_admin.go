@@ -269,6 +269,9 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 		if err != nil {
 			return "", err
 		}
+		if v.LastError != "" {
+			return "", domain.Conflict(v.LastError)
+		}
 		return v.Name + " is enabled.", nil
 	case "disable":
 		v, err := svc.Disable(ctx, p, id)

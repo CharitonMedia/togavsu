@@ -15,6 +15,7 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -98,8 +99,11 @@ type Service struct {
 	// gates bind bot calls to a deployment; a redeploy cuts off the ones not yet answered.
 	gateMu sync.Mutex
 	gates  map[string]*deployGate
-	aiOnce sync.Once
-	aiErr  error
+	// pausedMu guards the latest failed backup resume for each module.
+	pausedMu sync.Mutex
+	paused   map[string]BackupPause
+	aiOnce   sync.Once
+	aiErr    error
 
 	// AIBaseURLs overrides provider endpoints, as doctender.Router.BaseURLs does.
 	AIBaseURLs map[string]string
@@ -244,11 +248,14 @@ type modRow struct {
 	// DataQuietSince is when the schema last stopped changing; 0 while the module can
 	// write to it (see migration 1001).
 	DataQuietSince int64
+	// DeleteBackupID is the backup a delete-data uninstall under way checked
+	// (migration 2380).
+	DeleteBackupID string
 	// Price columns store the manifest price (CORE-35); the core never charges them.
 	Price ManifestPrice
 }
 
-const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since, price_amount_cents, price_currency, price_interval, price_note`
+const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since, price_amount_cents, price_currency, price_interval, price_note, delete_backup_id`
 
 func (s *Service) q(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.d.DB) }
 
@@ -257,7 +264,7 @@ func scanMod(sc interface{ Scan(...any) error }) (modRow, error) {
 	var enabled int
 	err := sc.Scan(&r.ID, &r.Name, &r.Version, &r.Status, &enabled, &r.Source, &r.PackageID, &r.PendingPackageID, &r.TokenID,
 		&r.TokenSecret, &r.WebhookSecret, &r.DBRole, &r.DBPassword, &r.SchemaState, &r.LastError, &r.CreatedBy, &r.CreatedAt, &r.DataQuietSince,
-		&r.Price.AmountCents, &r.Price.Currency, &r.Price.Interval, &r.Price.Note)
+		&r.Price.AmountCents, &r.Price.Currency, &r.Price.Interval, &r.Price.Note, &r.DeleteBackupID)
 	r.Enabled = enabled == one
 	return r, err
 }
@@ -280,16 +287,16 @@ func b2i(b bool) int {
 func (s *Service) saveRow(ctx context.Context, r modRow) error {
 	at := s.now().UnixMicro()
 	price := r.Price.normalize()
-	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, version = EXCLUDED.version, status = EXCLUDED.status, enabled = EXCLUDED.enabled,
 source = EXCLUDED.source, package_id = EXCLUDED.package_id, pending_package_id = EXCLUDED.pending_package_id, token_id = EXCLUDED.token_id,
 token_secret = EXCLUDED.token_secret, webhook_secret = EXCLUDED.webhook_secret, db_role = EXCLUDED.db_role, db_password = EXCLUDED.db_password,
 schema_state = EXCLUDED.schema_state, last_error = EXCLUDED.last_error, data_quiet_since = EXCLUDED.data_quiet_since,
 price_amount_cents = EXCLUDED.price_amount_cents, price_currency = EXCLUDED.price_currency, price_interval = EXCLUDED.price_interval,
-price_note = EXCLUDED.price_note, updated_at = EXCLUDED.updated_at`,
+price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, updated_at = EXCLUDED.updated_at`,
 		r.ID, r.Name, r.Version, r.Status, b2i(r.Enabled), r.Source, r.PackageID, r.PendingPackageID, r.TokenID, r.TokenSecret,
 		r.WebhookSecret, r.DBRole, r.DBPassword, r.SchemaState, r.LastError, r.CreatedBy, r.CreatedAt, r.DataQuietSince,
-		price.AmountCents, price.Currency, price.Interval, price.Note, at)
+		price.AmountCents, price.Currency, price.Interval, price.Note, r.DeleteBackupID, at)
 	return err
 }
 
@@ -456,6 +463,9 @@ type View struct {
 	// LastError is the last failed bring-up (help, widgets, sidebar or container), for
 	// the admin tab; the contract's Module has no field for it.
 	LastError string `json:"-"`
+	// BackupPaused is set while the module's latest resume after a backup failed, so
+	// it still holds its writes; the admin tab flags it.
+	BackupPaused *BackupPause `json:"-"`
 }
 
 func (s *Service) view(ctx context.Context, r modRow) (View, error) {
@@ -465,7 +475,7 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 	}
 	var settingSpecs []SettingSpec
 	v := View{Source: r.Source, ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, LastError: r.LastError,
-		Price: r.Price, PriceDisplay: r.Price.Display()}
+		Price: r.Price, PriceDisplay: r.Price.Display(), BackupPaused: s.backupPause(r.ID)}
 	if r.PackageID != "" {
 		pkg, err := s.loadPackage(ctx, r.PackageID)
 		if err != nil {
@@ -982,6 +992,14 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 	if err != nil {
 		return err
 	}
+	// The schema, its rows and the new container happen under one lease, from the
+	// first provisioning step to the container's start, so a backup never catches a
+	// schema the install committed beside no container, or the container halfway up.
+	ctx, release, err := s.leaseWhenFree(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	existed, err := s.schemas.SchemaExists(ctx, r.ID)
 	if err != nil {
 		return err
@@ -1087,7 +1105,7 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 		s.beginDeploy(r.ID)
 		dep, err := s.deployment(ctx, r, m)
 		if err == nil {
-			err = s.d.Runtime.Deploy(ctx, dep)
+			err = s.deployWhenFree(ctx, dep)
 		}
 		s.deployed(r.ID)
 		s.endDeploy(r.ID)
@@ -1100,6 +1118,65 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 	}
 	r.LastError = strings.Join(errs, "; ")
 	return s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+}
+
+// deployWhenFree starts the module's container, waiting while a backup or restore
+// holds the modules (ErrSupervisorBusy) and trying again once it lets go. Callers have
+// committed the version or install by then, so a request that disconnects doesn't end
+// the wait: stopping early would leave the old container running against the new
+// schema with nobody to start the new one.
+func (s *Service) deployWhenFree(ctx context.Context, dep Deployment) error {
+	ctx = context.WithoutCancel(ctx)
+	return whenFree(dep.Module, "start", func() error { return s.d.Runtime.Deploy(ctx, dep) })
+}
+
+// whenFree runs step, waiting while a backup or restore holds the modules
+// (ErrSupervisorBusy) and running it again once it lets go.
+func whenFree(module, what string, step func() error) error {
+	pause, err := time.ParseDuration(strconv.Itoa(int(limits().BusyRetryMillis)) + "ms")
+	if err != nil {
+		return err
+	}
+	logged := false
+	for {
+		err := step()
+		if !errors.Is(err, ErrSupervisorBusy) {
+			return err
+		}
+		if !logged {
+			log.Printf("modules: %s waits to %s until the running backup or restore ends", module, what)
+			logged = true
+		}
+		time.Sleep(pause)
+	}
+}
+
+// leaseWhenFree takes the supervisor lease for a module change, waiting while a
+// backup or restore runs. Steps run with the returned context go ahead under it,
+// and no backup starts until release, so none catches the change halfway. A
+// runtime without leases has nothing to hold.
+func (s *Service) leaseWhenFree(ctx context.Context, module string) (context.Context, func(), error) {
+	l, ok := s.d.Runtime.(Leaser)
+	if !ok {
+		return ctx, func() {}, nil
+	}
+	var leased context.Context
+	var release func()
+	err := whenFree(module, "change", func() error {
+		var err error
+		leased, release, err = l.Lease(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return leased, release, nil
+}
+
+// stopWhenFree stops the module's container, waiting while a backup or restore
+// holds the modules, so a stop is never skipped because one was running.
+func (s *Service) stopWhenFree(ctx context.Context, module string) error {
+	return whenFree(module, "stop", func() error { return s.d.Runtime.Stop(ctx, module) })
 }
 
 func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deployment, error) {
@@ -1115,7 +1192,7 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 	if err != nil {
 		return Deployment{}, err
 	}
-	return Deployment{Egress: "proxy", Module: r.ID, Version: m.Version, Image: m.Container.Image, Digest: m.Container.Digest, Port: m.Container.Port,
+	return Deployment{Egress: "proxy", Module: r.ID, Version: m.Version, Image: m.Container.Image, Digest: m.Container.Digest, Port: m.Container.Port, DataDir: m.Container.DataDir,
 		Secrets: map[string]string{"togavsu_api_token": token, "togavsu_webhook_secret": webhook, "togavsu_db_role": r.DBRole,
 			"togavsu_db_password": pass, "togavsu_db_schema": SchemaFor(r.ID)}}, nil
 }
@@ -1156,11 +1233,11 @@ func (s *Service) bringDown(ctx context.Context, module string, remove bool) []s
 		}
 	}
 	if s.d.Runtime != nil {
-		if err := s.d.Runtime.Stop(ctx, module); err != nil {
+		if err := s.stopWhenFree(ctx, module); err != nil {
 			errs = append(errs, "container: "+err.Error())
 		}
 		if remove {
-			if err := s.d.Runtime.Remove(ctx, module); err != nil {
+			if err := whenFree(module, "remove", func() error { return s.d.Runtime.Remove(ctx, module) }); err != nil {
 				errs = append(errs, "container: "+err.Error())
 			}
 		}
@@ -1252,6 +1329,14 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	} else if d != "" {
 		return View{}, domain.Conflict("module " + id + " replaces " + d + "; switch " + d + " back to the core first")
 	}
+	// The disable and the stop happen under one lease, so a backup never catches
+	// the module disabled with its container still running, and the stop never
+	// waits behind a backup that would start the container again after it.
+	ctx, release, err := s.leaseWhenFree(ctx, id)
+	if err != nil {
+		return View{}, err
+	}
+	defer release()
 	if r.TokenID != "" {
 		if err := s.d.Tokens.RevokeModuleToken(ctx, p, r.TokenID); err != nil && !isNotFound(err) {
 			return View{}, err
@@ -1269,18 +1354,28 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	}); err != nil {
 		return View{}, err
 	}
-	if errs := s.bringDown(ctx, id, false); len(errs) > 0 {
+	errs := s.bringDown(ctx, id, false)
+	if len(errs) > 0 {
 		log.Printf("modules: disable %s: %s", id, strings.Join(errs, "; "))
 	}
 	// Lock the login so the stopped module can't write; Enable unlocks it with a new
-	// password. From here a backup holds all of the module's data (Delete data, PRD 9.9).
+	// password. From here a backup holds all of the module's data (Delete data, PRD 9.9),
+	// unless the container didn't stop: then it may still write its data folder, so
+	// no earlier backup can stand in for one taken at delete time.
 	if err := s.schemas.Lock(ctx, id); err != nil {
 		log.Printf("modules: disable %s: lock login: %v", id, err)
+	} else if containerFailed(errs) {
+		log.Printf("modules: disable %s: the container may still be running; a delete takes a new backup", id)
 	} else {
 		r.DataQuietSince = s.now().UnixMicro()
 		if err := s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) }); err != nil {
 			return View{}, err
 		}
+	}
+	if containerFailed(errs) {
+		// Disabled reports a stopped module; one whose container may still run and
+		// write its files isn't, so the admin hears it and can disable it again.
+		return View{}, domain.Conflict("module " + id + " is disabled, but its container couldn't be confirmed stopped, so it may still be running. Disable it again")
 	}
 	return s.Get(ctx, p, id)
 }
@@ -1421,6 +1516,14 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 	if err != nil {
 		return UpdateResult{}, err
 	}
+	// The migration, the version switch and the new container happen under one
+	// lease, so a backup never catches the new schema and version beside the old
+	// container's files.
+	ctx, release, err := s.leaseWhenFree(ctx, r.ID)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	defer release()
 	_, err = s.schemas.Migrate(ctx, r.ID, r.DBRole, ms)
 	if !r.Enabled && r.DataQuietSince > int64(zero) {
 		// Migrations change a locked schema too; an earlier backup no longer holds it.
@@ -1628,34 +1731,159 @@ func backupHolds(b Backup, quietSince int64) error {
 	return nil
 }
 
-// freshBackup locks the module's login, so nothing writes between the backup and the
-// drop, and takes a full backup. If the backup fails, the login is unlocked again and
-// the module keeps running.
-func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, error) {
+// keepsData reports whether the module's manifest names a data folder, so it may have
+// a data volume. It says yes when the package can't be read.
+func (s *Service) keepsData(ctx context.Context, r modRow) bool {
+	pkg, err := s.loadPackage(ctx, r.PackageID)
+	return err != nil || pkg.Manifest.Container.DataDir != ""
+}
+
+// containerFailed reports a bringDown error from stopping or removing the container.
+func containerFailed(errs []string) bool {
+	for _, e := range errs {
+		if strings.HasPrefix(e, "container: ") {
+			return true
+		}
+	}
+	return false
+}
+
+// backupHasFiles reports why b can't stand in for a backup of a module that keeps a
+// data folder: the archive must hold a copy of the module's data volume.
+func (s *Service) backupHasFiles(ctx context.Context, r modRow, b Backup) error {
+	pkg, err := s.loadPackage(ctx, r.PackageID)
+	if err != nil {
+		return err
+	}
+	if pkg.Manifest.Container.DataDir == "" {
+		return nil
+	}
+	listed := false
+	for _, m := range b.ModuleData {
+		listed = listed || m == r.ID
+	}
+	if !listed {
+		return errors.New("the backup has no copy of the module's files")
+	}
+	// The record lists the module; the archive itself must be there and open.
+	// Checked now, while nothing has been stopped, dropped or removed.
+	dc, ok := s.d.Runtime.(DataChecker)
+	if !ok {
+		return nil
+	}
+	err = dc.CheckData(ctx, r.ID, b.ID)
+	if errors.Is(err, ErrSupervisorTooOld) || errors.Is(err, errSupervisorNotFound) {
+		// A supervisor without the check still checks at the delete itself.
+		return nil
+	}
+	if errors.Is(err, ErrBackupLacksModuleData) {
+		return errors.New("the backup's copy of the module's files can't be read back")
+	}
+	return err
+}
+
+// freshBackup locks the module's login and stops its container, so nothing writes
+// its rows or its data folder between the backup and the delete, and takes a full
+// backup. If the backup fails, the login is unlocked again and the module starts
+// again. On success it returns the undo for the stop and the lock, which the caller
+// runs if the uninstall fails before it is saved.
+func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, func(), error) {
 	exists, err := s.schemas.SchemaExists(ctx, r.ID)
 	if err != nil {
-		return Backup{}, err
+		return Backup{}, nil, err
 	}
-	locked := false
+	// The undo is set up before the login changes: Lock can turn the login off and
+	// then fail (or be canceled) while it ends the module's sessions.
+	var put putBack
+	undo := s.undoStop(ctx, r, &put)
 	if exists && r.DataQuietSince == int64(zero) {
+		put.locked = true
 		if err := s.schemas.Lock(ctx, r.ID); err != nil {
-			return Backup{}, err
+			undo()
+			return Backup{}, nil, err
 		}
-		locked = true
 	}
-	b, err := s.d.Backups.Create(ctx, "before deleting module "+r.ID+" data")
-	if err == nil && (b.ID == "" || b.SHA256 == "") {
-		err = errors.New("the backup is incomplete")
+	// A disabled module's container is stopped too: a disable whose stop failed may
+	// have left it running. A module with no container is already stopped.
+	if s.d.Runtime != nil {
+		if err = s.stopWhenFree(ctx, r.ID); err != nil {
+			err = fmt.Errorf("stop the module: %w", err)
+		}
+		put.stopped = err == nil
+	}
+	var b Backup
+	if err == nil {
+		b, err = s.d.Backups.Create(ctx, UninstallBackupReason)
+		if err == nil && (b.ID == "" || b.SHA256 == "") {
+			err = errors.New("the backup is incomplete")
+		}
+		if err == nil {
+			err = s.backupHasFiles(ctx, r, b)
+		}
 	}
 	if err != nil {
-		if locked && r.Enabled {
-			if uerr := s.schemas.Unlock(ctx, r.ID); uerr != nil {
-				log.Printf("modules: unlock %s after a failed backup: %v", r.ID, uerr)
+		undo()
+		return Backup{}, nil, domain.Conflict("the backup failed, so the module data wasn't deleted: " + err.Error())
+	}
+	return b, undo, nil
+}
+
+// UninstallBackupReason is the reason the core gives the supervisor for the backup it
+// takes before deleting a module's data. The supervisor takes only its own reasons;
+// manual makes a full backup that is listed and kept like one an admin takes.
+const UninstallBackupReason = "manual"
+
+// putBack is what an uninstall changed before it was saved: the login it locked
+// (or began to lock) and the container it stopped.
+type putBack struct{ locked, stopped bool }
+
+// undoStop returns the step that puts back what put records, for a module that is
+// enabled: it unlocks the login and starts the container. The step reads put when it
+// runs, so it can be set up before the changes it undoes. It runs on a context cut
+// loose from the request, so a canceled request still gets the module back; it has
+// no time limit. A step that fails is logged and emailed to the admins.
+func (s *Service) undoStop(ctx context.Context, r modRow, put *putBack) func() {
+	ctx = context.WithoutCancel(ctx)
+	return func() {
+		if !r.Enabled {
+			return
+		}
+		var failed []string
+		if put.locked {
+			if err := s.schemas.Unlock(ctx, r.ID); err != nil {
+				failed = append(failed, "unlock its database login: "+err.Error())
 			}
 		}
-		return Backup{}, domain.Conflict("the backup failed, so the module data wasn't deleted: " + err.Error())
+		if put.stopped {
+			if err := s.redeploy(ctx, r); err != nil {
+				failed = append(failed, "start its container: "+err.Error())
+			}
+		}
+		if len(failed) == int(zero) {
+			return
+		}
+		log.Printf("modules: put %s back after a stopped uninstall: %s", r.ID, strings.Join(failed, "; "))
+		body := "An uninstall of the module " + r.ID + " stopped before it deleted anything, and Togavsu couldn't put the module back as it was. " +
+			"It couldn't " + strings.Join(failed, ", and couldn't ") + ".\n\n" +
+			"The module stays installed and enabled, but it may not run or reach its data until it is put back. " +
+			"Disable the module and enable it again on the Modules screen, or try the uninstall again."
+		if err := s.tellAdmins(ctx, r.ID, "Module "+r.ID+" needs a hand after a stopped uninstall", body); err != nil {
+			log.Printf("modules: email the admins about %s: %v", r.ID, err)
+		}
 	}
-	return b, nil
+}
+
+// redeploy starts the module's container again from its installed package.
+func (s *Service) redeploy(ctx context.Context, r modRow) error {
+	pkg, err := s.loadPackage(ctx, r.PackageID)
+	if err != nil {
+		return err
+	}
+	dep, err := s.deployment(ctx, r, pkg.Manifest)
+	if err != nil {
+		return err
+	}
+	return s.deployWhenFree(ctx, dep)
 }
 
 // UninstallInput is the API contract's ModuleUninstall.
@@ -1696,7 +1924,25 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		return View{}, domain.Conflict("module " + id + " replaces " + d + "; switch " + d + " back to the core first")
 	}
 	backup := ""
-	if in.Data == "delete" {
+	// retry is a delete that stopped partway and finishes against the backup it saved.
+	retry := in.Data == "delete" && r.Status == StatusUninstalling && r.DeleteBackupID != ""
+	// undo puts back a stop and a login lock made for this uninstall. It runs if the
+	// uninstall fails before it is saved, after the lease below is released.
+	undo := func() {}
+	saved := false
+	defer func() {
+		if !saved {
+			undo()
+		}
+	}()
+	if r.DeleteBackupID != "" && in.Data != "delete" {
+		return View{}, domain.Conflict("an uninstall that deletes this module's data is under way and may have deleted some of it; finish it with data set to delete")
+	}
+	if retry {
+		// A delete that stopped partway: the backup was checked before anything was
+		// deleted, and some of the data may be gone now, so the same backup stands.
+		backup = r.DeleteBackupID
+	} else if in.Data == "delete" {
 		if s.d.Backups == nil {
 			return View{}, domain.Conflict("no backup service is available; data can't be deleted without a backup")
 		}
@@ -1705,24 +1951,74 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			if err == nil {
 				err = backupHolds(b, r.DataQuietSince)
 			}
+			if err == nil {
+				err = s.backupHasFiles(ctx, r, b)
+			}
+			// The backup holds the module's data only if nothing writes it after.
+			if err == nil && s.d.Runtime != nil {
+				if serr := s.stopWhenFree(ctx, id); serr != nil {
+					err = fmt.Errorf("the module's container couldn't be confirmed stopped: %w", serr)
+				} else {
+					undo = s.undoStop(ctx, r, &putBack{stopped: true})
+				}
+			}
 			if err != nil {
 				return View{}, domain.Conflict("that backup can't be used, so the module data wasn't deleted: " + err.Error() +
 					". Leave the backup empty and Togavsu takes a new one")
 			}
 			backup = b.ID
 		} else {
-			b, err := s.freshBackup(ctx, r)
+			b, u, err := s.freshBackup(ctx, r)
 			if err != nil {
 				return View{}, err
 			}
+			undo = u
 			backup = b.ID
+		}
+	}
+	// From here to the end, removing the container, the files and the schema happen
+	// under one lease: no backup or restore starts partway, and the backup the
+	// delete relies on can't be deleted or pruned until the delete is done.
+	ctx, release, err := s.leaseWhenFree(ctx, id)
+	if err != nil {
+		return View{}, err
+	}
+	defer release()
+	if in.Data == "delete" {
+		// The backup is pinned before the record names it, so retention and backup
+		// delete leave it from then until the uninstall is done. Then the whole archive
+		// is read back, on a retry too, before anything is deleted against it.
+		if err := s.pinBackup(ctx, id, backup); err != nil {
+			return View{}, err
+		}
+		if !retry {
+			defer func() {
+				if !saved {
+					s.unpinBackup(ctx, id, backup)
+				}
+			}()
+		}
+		if err := s.checkBackup(ctx, backup); err != nil {
+			if !errors.Is(err, ErrBackupUnreadable) {
+				return View{}, err
+			}
+			if retry {
+				return View{}, domain.Conflict("the backup this delete relies on, " + backup + ", can't be read back, so nothing more was deleted: " + err.Error() +
+					". Some of the module's data may already be gone; restore a backup that holds it to get it back")
+			}
+			return View{}, domain.Conflict("that backup can't be read back, so the module data wasn't deleted: " + err.Error() +
+				". Leave the backup empty and Togavsu takes a new one")
 		}
 	}
 	old := r.Status
 	r.Status = StatusUninstalling
+	// The checked backup is saved before anything is deleted, so a retry after a
+	// partial delete finishes against it.
+	r.DeleteBackupID = backup
 	if err := s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) }); err != nil {
 		return View{}, err
 	}
+	saved = true
 	if r.TokenID != "" {
 		if err := s.d.Tokens.RevokeModuleToken(ctx, p, r.TokenID); err != nil && !isNotFound(err) {
 			return View{}, err
@@ -1730,6 +2026,38 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	}
 	if errs := s.bringDown(ctx, id, true); len(errs) > 0 {
 		log.Printf("modules: uninstall %s: %s", id, strings.Join(errs, "; "))
+		// Data goes only once the container is gone: one that still runs can write
+		// files the backup doesn't hold, and holds the data volume open.
+		if in.Data == "delete" && containerFailed(errs) {
+			return View{}, domain.Conflict("the module's container couldn't be removed, so its data wasn't deleted. Try the uninstall again")
+		}
+	}
+	// The module's data volume, if it had one, is in the same backup as its schema.
+	// It goes before the schema: if the volume can't be removed, nothing is deleted
+	// yet, and the uninstall can be tried again against the same backup.
+	if rm, ok := s.d.Runtime.(DataRemover); ok && in.Data == "delete" {
+		err := rm.RemoveData(ctx, id, backup)
+		if errors.Is(err, ErrSupervisorTooOld) && !s.keepsData(ctx, r) {
+			// No volume to delete, and a supervisor from before module data has
+			// no route for it: the uninstall goes on as it did with it.
+			err = nil
+		}
+		if err != nil {
+			if errors.Is(err, ErrSupervisorTooOld) {
+				return View{}, domain.Conflict("the supervisor needs an update before it can delete this module's files, so its data was kept. Update Togavsu, then try the uninstall again")
+			}
+			if errors.Is(err, ErrBackupLacksModuleData) {
+				// Nothing was deleted: the backup can't stand behind this delete, so
+				// a retry takes or names another one.
+				r.DeleteBackupID = ""
+				if serr := s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) }); serr != nil {
+					return View{}, serr
+				}
+				s.unpinBackup(ctx, id, backup)
+				return View{}, domain.Conflict("that backup has no copy of the module's files, so its data was kept. Leave the backup empty and Togavsu takes a new one")
+			}
+			return View{}, domain.Conflict("the module's files couldn't be deleted, so its data was kept: " + err.Error() + ". Try the uninstall again")
+		}
 	}
 	if exists, err := s.schemas.SchemaExists(ctx, id); err != nil {
 		return View{}, err
@@ -1746,6 +2074,7 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		}
 	}
 	r.Status, r.Enabled, r.TokenID, r.TokenSecret, r.DBPassword, r.WebhookSecret, r.PendingPackageID = StatusRemoved, false, "", "", "", "", ""
+	r.DeleteBackupID = ""
 	reason := "uninstalled; data kept"
 	if in.Data == "delete" {
 		reason = "uninstalled; data deleted after backup " + backup
@@ -1769,6 +2098,9 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		return s.event(ctx, p, "module.removed", id, "Removed "+r.Name+": "+reason, "")
 	}); err != nil {
 		return View{}, err
+	}
+	if in.Data == "delete" {
+		s.unpinBackup(ctx, id, backup)
 	}
 	// The contract's Module.status has no removed value: the response reports the last
 	// contract state, uninstalling, with the module disabled. The record then leaves List
@@ -1920,10 +2252,72 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 	return out, nil
 }
 
+// reclaimSchemas gives the login of each module, installed or with its data kept,
+// back its schema and grants. A restore loads the database as the core's login with no owners or grants, so
+// without this a module would come back unable to read its tables. It also sets each
+// login to what the module's record says (matchLogin). The core does it before it
+// reports healthy; a module a restore stopped stays stopped until an admin starts it.
+func (s *Service) reclaimSchemas(ctx context.Context) error {
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+modCols+` FROM core.modules ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	var mods []modRow
+	for rows.Next() {
+		r, err := scanMod(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		mods = append(mods, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, r := range mods {
+		if err := s.schemas.Reclaim(ctx, r.ID); err != nil {
+			return err
+		}
+		if err := s.matchLogin(ctx, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// matchLogin sets the module's login to what its record says. Logins live outside
+// the database a restore replaces, so after a restore they can disagree with the
+// restored records: an enabled module's login signs in with the password its record
+// holds, and any other module's login can't sign in at all.
+func (s *Service) matchLogin(ctx context.Context, r modRow) error {
+	exists, err := s.schemas.RoleExists(ctx, r.ID)
+	if err != nil || !exists {
+		return err
+	}
+	if !r.Enabled || r.Status != StatusInstalled {
+		return s.schemas.Lock(ctx, r.ID)
+	}
+	if r.DBPassword == "" {
+		return nil
+	}
+	password, err := s.open(r.DBPassword)
+	if err != nil {
+		// A restore without the key that sealed it: the admin enters the module's
+		// keys again (Reenter), and the login stays as it is until then.
+		log.Printf("modules: %s: login left as it is: its password can't be opened: %v", r.ID, err)
+		return nil
+	}
+	return s.schemas.Login(ctx, r.ID, password)
+}
+
 // Start re-registers every enabled module's widgets and sidebar entries when the core
 // starts. Help pages are persistent; the widget catalog and the sidebar are in memory.
 // A demo build registers only the modules it runs (demo.RunsModule).
 func (s *Service) Start(ctx context.Context) error {
+	if err := s.reclaimSchemas(ctx); err != nil {
+		return err
+	}
 	mods, err := s.Enabled(ctx)
 	if err != nil {
 		return err

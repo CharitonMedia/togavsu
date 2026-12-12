@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -52,6 +54,12 @@ type BackupMeta struct {
 	// Source is empty for an archive this installation wrote. An archive
 	// brought in for a restore is "upload" or "destination:<id>".
 	Source string `json:"source,omitempty"`
+	// ModuleData names each module whose data volume the archive holds a copy of,
+	// so the core can tell whether a backup covers a module's files.
+	ModuleData []string `json:"module_data,omitempty"`
+	// Pins names each unfinished uninstall that relies on this backup. A pinned
+	// backup is left by retention and its delete is refused.
+	Pins []string `json:"pins,omitempty"`
 }
 
 // Store writes encrypted backups under Dir.
@@ -68,9 +76,30 @@ type Store struct {
 	// the archive carries sealed with the passphrase. A nil key writes an archive
 	// without one; an error fails the backup.
 	FieldKey func(ctx context.Context) ([]byte, error)
-	Now      func() time.Time
-	Book     *DestinationBook
-	Outbox   *Outbox
+	// ModuleData, when set, copies every module data volume into the archive,
+	// the safety backup a restore takes included. A failure fails the backup.
+	ModuleData ModuleData
+	// Quiesce, when set, asks each module whose volume the backup copies to finish
+	// its in-flight work before the pause, and to resume after the copy, so a row
+	// the module committed is copied with the file that goes with it. A module that
+	// doesn't answer quiet is still paused and copied; the manifest names it.
+	Quiesce ModuleQuiesce
+	// quiesceGate keeps the startup resume off the modules while a backup has
+	// them quiet.
+	quiesceGate quiesceGate
+	// pauseWaits are the pause asks a backup is waiting on (StopPauseWaits).
+	pauseWaits pauseWaits
+	// pauseLimit, when set by tests, replaces the pause limit (pauseLimit const).
+	pauseLimit time.Duration
+	// DumpSnapshot, when set, takes the dump's database snapshot while the modules
+	// are held still and returns the dump that reads from it. The modules run again
+	// once their volumes are copied, before the dump starts, so a paused module that
+	// holds a table lock can't stall pg_dump. release ends the snapshot. Without it,
+	// Dump runs while the modules are held.
+	DumpSnapshot func(ctx context.Context) (dump func(context.Context, io.Writer) error, release func(), err error)
+	Now          func() time.Time
+	Book         *DestinationBook
+	Outbox       *Outbox
 	// MaxImportBytes bounds an uploaded or destination-fetched archive. Zero
 	// uses DefaultMaxImportBytes.
 	MaxImportBytes int64
@@ -82,10 +111,12 @@ type Store struct {
 	// use it to fail one remote delete and then retry.
 	OpenDestination func(DestinationSpec) (Destination, error)
 	mu              sync.Mutex
-	receiptsMu      sync.Mutex
-	receipts        *ReceiptBook
-	scratchMu       sync.Mutex
-	scratchActive   map[string]struct{}
+	// pinMu guards each backup's pin list. It is taken last, after mu.
+	pinMu         sync.Mutex
+	receiptsMu    sync.Mutex
+	receipts      *ReceiptBook
+	scratchMu     sync.Mutex
+	scratchActive map[string]struct{}
 	// failSync, when set by tests, fails the next Sync of that file.
 	// "archive" is the encrypted tar. "checksum" is its sidecar.
 	// Empty means every Sync is attempted.
@@ -125,12 +156,19 @@ func validReason(reason string) bool {
 
 // Create dumps the database, copies file versions once, and encrypts the tar.
 func (s *Store) Create(ctx context.Context, reason string) (BackupMeta, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.createLocked(ctx, reason)
+	// The module lifecycle lock comes before the store and scratch locks (takeLocks):
+	// a module change holding the lifecycle lock (an uninstall reading back the backup
+	// its delete relies on) may need the scratch lock, so a backup never holds either
+	// while it waits for that change to finish.
+	held, err := takeLocks(modulesShared(s.ModuleData), storeLock(s), scratchLock(s))
+	if err != nil {
+		return BackupMeta{}, err
+	}
+	defer held.release()
+	return s.createLocked(ctx, reason, held)
 }
 
-func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, error) {
+func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLocks) (BackupMeta, error) {
 	if !validReason(reason) {
 		return BackupMeta{}, fmt.Errorf("reason %q: %w", reason, ErrBadRequest)
 	}
@@ -144,11 +182,9 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return BackupMeta{}, err
 	}
-	unlock, err := s.lockScratch()
-	if err != nil {
-		return BackupMeta{}, err
-	}
-	defer unlock()
+	unshare := func() { locks.drop(rankModules) }
+	thaw := func() {}
+	defer func() { thaw() }()
 	if err := s.recoverPlaintext(); err != nil {
 		return BackupMeta{}, err
 	}
@@ -167,11 +203,114 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	if err := os.MkdirAll(filepath.Dir(dumpPath), 0o700); err != nil {
 		return BackupMeta{}, err
 	}
+	// Each module with a data volume is held still from before the dump's snapshot
+	// until its volume is copied, so the archive's module files match its module rows.
+	// Module installs, removals, starts and stops wait out the same span, so the
+	// volumes listed are the ones installed when the snapshot is taken.
+	var vols []ModuleVolume
+	var versions, deployments map[string]string
+	var held []string
+	var notQuiet map[string]string
+	if s.ModuleData != nil {
+		vols, err = s.ModuleData.ListModuleVolumes(ctx)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+		mods := make([]string, 0, len(vols))
+		for _, v := range vols {
+			mods = append(mods, v.Module)
+		}
+		// Each module's version goes in the manifest, so a restore can keep a module
+		// stopped whose installed version isn't the one these files came from. A
+		// running module with no data volume is listed too, so a restore starts it
+		// again only if this backup had it running at the version installed then.
+		listed := append([]string(nil), mods...)
+		running, err := s.ModuleData.RunningModules(ctx)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+		for _, m := range running {
+			if !contains(listed, m) {
+				listed = append(listed, m)
+			}
+		}
+		versions, err = s.ModuleData.ModuleVersions(ctx, listed)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+		deployments, err = s.ModuleData.ModuleDeployments(ctx, listed)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+		// A module a restore left stopped goes back stopped when this backup is
+		// restored, since its files and rows didn't match when it was taken.
+		heldNow, err := s.ModuleData.HeldModules(ctx)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+		for m := range heldNow {
+			held = append(held, m)
+		}
+		sort.Strings(held)
+		// The safety backup a restore takes runs with the modules and the core
+		// stopped. Exit alone does not establish a completed row/file write.
+		var asked []string
+		if reason != reasonSafety {
+			// A stopped container cannot answer quiesce. In particular the
+			// uninstall path has already locked its database login and stopped
+			// it before asking for this backup.
+			var active []string
+			for _, m := range mods {
+				if contains(running, m) {
+					active = append(active, m)
+				}
+			}
+			notQuiet, asked = s.quiesceModules(ctx, id, active)
+		} else {
+			notQuiet = map[string]string{}
+			for _, m := range mods {
+				notQuiet[m] = "safety copy taken after container stop without a confirmed module drain"
+			}
+		}
+		resume := func() {
+			s.resumeModules(ctx, id, asked)
+		}
+		unfreeze, err := s.ModuleData.FreezeModules(ctx, mods)
+		if err != nil {
+			resume()
+			return BackupMeta{}, fmt.Errorf("module data: %w", err)
+		}
+		var once sync.Once
+		thaw = func() {
+			once.Do(func() {
+				unfreeze()
+				resume()
+			})
+		}
+	}
+	dump := s.Dump
+	endSnapshot := func() {}
+	defer func() { endSnapshot() }()
+	var moduleData []ManifestModuleData
+	copied := false
+	if len(vols) > 0 && s.DumpSnapshot != nil {
+		snap, release, err := s.DumpSnapshot(ctx)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("database snapshot: %w", err)
+		}
+		dump, endSnapshot = snap, release
+		moduleData, err = s.storeModuleData(ctx, work, vols)
+		if err != nil {
+			return BackupMeta{}, err
+		}
+		copied = true
+		thaw()
+	}
 	dumpFile, err := os.OpenFile(dumpPath, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return BackupMeta{}, err
 	}
-	if err := s.Dump(ctx, dumpFile); err != nil {
+	if err := dump(ctx, dumpFile); err != nil {
 		dumpFile.Close()
 		return BackupMeta{}, err
 	}
@@ -182,6 +321,19 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	if err != nil {
 		return BackupMeta{}, err
 	}
+
+	endSnapshot()
+	endSnapshot = func() {}
+	if s.ModuleData != nil && !copied {
+		moduleData, err = s.storeModuleData(ctx, work, vols)
+		if err != nil {
+			return BackupMeta{}, err
+		}
+	}
+	thaw()
+	// The snapshot dump can still need relation locks after the module
+	// processes thaw. Exclude lifecycle/DDL changes until it completes.
+	unshare()
 
 	var files []ManifestFile
 	seen := map[string]struct{}{}
@@ -226,6 +378,9 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	if err != nil {
 		return BackupMeta{}, err
 	}
+	for i := range moduleData {
+		moduleData[i].NotQuiet = notQuiet[moduleData[i].Module]
+	}
 	man := Manifest{
 		Format:       manifestFormat,
 		ID:           id,
@@ -235,6 +390,13 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 		DumpSHA256:   dumpHash,
 		Files:        files,
 		FileBytes:    fileBytes,
+		ModuleData:   moduleData,
+	}
+	if s.ModuleData != nil {
+		man.ModuleVersions = versions
+		man.ModuleDeployments = deployments
+		man.ModulesListed = true
+		man.ModulesHeld = held
 	}
 	if s.FieldKey != nil {
 		key, err := s.FieldKey(ctx)
@@ -292,6 +454,9 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 	}
 	meta := BackupMeta{ID: id, CreatedAt: now, Reason: reason, SHA256: sum, Bytes: info.Size(),
 		CreatedBy: actorFrom(ctx), Files: fileBytes != nil, FieldKey: man.FieldKey != nil}
+	for _, e := range moduleData {
+		meta.ModuleData = append(meta.ModuleData, e.Module)
+	}
 	if err := s.publishStep("metadata"); err != nil {
 		return BackupMeta{}, err
 	}
@@ -339,6 +504,88 @@ func (s *Store) storeFileBytes(ctx context.Context, work string) (*ManifestFileB
 		return nil, errors.New("the core returned an empty file export")
 	}
 	return &ManifestFileBytes{Name: fileBytesName, SHA256: hex.EncodeToString(h.Sum(nil)), Bytes: cw.n}, nil
+}
+
+// storeModuleData copies each module data volume to modules/{module}/data.tar.
+func (s *Store) storeModuleData(ctx context.Context, work string, vols []ModuleVolume) ([]ManifestModuleData, error) {
+	vols = append([]ModuleVolume(nil), vols...)
+	sort.Slice(vols, func(i, j int) bool { return vols[i].Module < vols[j].Module })
+	var out []ManifestModuleData
+	for _, v := range vols {
+		e, err := s.storeModuleVolume(ctx, work, v)
+		var unfinished unfinishedSwapError
+		if errors.As(err, &unfinished) {
+			// A swap a restore left half done holds some of the module's files aside,
+			// and a restore drops that folder, so it is put back before the copy.
+			settler, ok := s.ModuleData.(moduleStateSettler)
+			if !ok {
+				return nil, fmt.Errorf("module %s data: %w", v.Module, err)
+			}
+			if serr := settler.SettleModuleStates(ctx, v.Module, unfinished.states); serr != nil {
+				return nil, fmt.Errorf("module %s data: %w (putting them back failed: %v)", v.Module, err, serr)
+			}
+			slog.Info("backup: put back module files a restore left moved aside", "module", v.Module, "states", unfinished.states)
+			e, err = s.storeModuleVolume(ctx, work, v)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// storeModuleVolume copies one module data volume to modules/{module}/data.tar,
+// replacing an earlier try's copy.
+func (s *Store) storeModuleVolume(ctx context.Context, work string, v ModuleVolume) (ManifestModuleData, error) {
+	if err := safeModule(v.Module); err != nil {
+		return ManifestModuleData{}, fmt.Errorf("module data %q: %w", v.Module, err)
+	}
+	name := moduleDataName(v.Module)
+	dest := filepath.Join(work, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return ManifestModuleData{}, err
+	}
+	if err := os.Remove(dest); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return ManifestModuleData{}, err
+	}
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return ManifestModuleData{}, err
+	}
+	h := sha256.New()
+	cw := &countWriter{w: io.MultiWriter(f, h)}
+	// The copy passes through the same check a restore applies, so every
+	// archive a backup publishes can put this module's files back. Entries a
+	// restore can't write, such as a named pipe, are left out.
+	pr, pw := io.Pipe()
+	type filtered struct {
+		skipped []string
+		err     error
+	}
+	done := make(chan filtered, 1)
+	go func() {
+		skipped, err := moduleTarFilter(pr, cw)
+		if err == nil {
+			_, err = io.Copy(io.Discard, pr)
+		}
+		pr.CloseWithError(err)
+		done <- filtered{skipped, err}
+	}()
+	exportErr := s.ModuleData.ExportModuleVolume(ctx, v, pw)
+	pw.CloseWithError(exportErr)
+	res := <-done
+	if err := errors.Join(exportErr, res.err); err != nil {
+		f.Close()
+		return ManifestModuleData{}, fmt.Errorf("module %s data: %w", v.Module, err)
+	}
+	if err := f.Close(); err != nil {
+		return ManifestModuleData{}, err
+	}
+	if len(res.skipped) > 0 {
+		slog.Warn("backup: module data entries left out; a restore can't write them", "module", v.Module, "entries", res.skipped)
+	}
+	return ManifestModuleData{Module: v.Module, Name: name, SHA256: hex.EncodeToString(h.Sum(nil)), Bytes: cw.n, Omitted: res.skipped}, nil
 }
 
 type countWriter struct {
@@ -483,8 +730,11 @@ func (s *Store) PutDestination(spec DestinationSpec) (DestinationSpec, error) {
 	if s == nil || s.Book == nil {
 		return DestinationSpec{}, errors.New("destinations are not configured")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	held, err := takeLocks(storeLock(s))
+	if err != nil {
+		return DestinationSpec{}, err
+	}
+	defer held.release()
 	specs, err := s.Book.Specs()
 	if err != nil {
 		return DestinationSpec{}, err
@@ -536,8 +786,11 @@ func (s *Store) DeleteDestination(id string) error {
 	if s == nil || s.Book == nil {
 		return ErrNotFound
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	held, err := takeLocks(storeLock(s))
+	if err != nil {
+		return err
+	}
+	defer held.release()
 	if receipts := s.receiptBook(); receipts != nil {
 		owned, err := receipts.List(id)
 		if err != nil {
@@ -1517,6 +1770,10 @@ func (s *Store) lookup(id string) (BackupMeta, error) {
 	if meta.ID != id || !validID(meta.ID) {
 		return BackupMeta{}, ErrNotFound
 	}
+	meta.Pins, err = s.pinsLocked(id)
+	if err != nil {
+		return BackupMeta{}, err
+	}
 	return meta, nil
 }
 
@@ -1552,28 +1809,46 @@ func (s *Store) List() ([]BackupMeta, error) {
 // failure leaves the metadata in place so the same call can be retried.
 // Retention pruning uses removeLocal so a longer remote retention survives.
 func (s *Store) Delete(ctx context.Context, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	held, err := takeLocks(storeLock(s))
+	if err != nil {
+		return err
+	}
+	defer held.release()
 	return s.deleteLocked(ctx, id)
 }
 
 func (s *Store) deleteLocked(ctx context.Context, id string) error {
-	meta, err := s.lookup(id)
-	if err != nil {
-		return err
-	}
-	meta.Deleting = true
-	path, err := s.contained(id, ".json")
-	if err != nil {
-		return err
-	}
-	if err := writeFileAtomic(path, mustJSON(meta), 0o600); err != nil {
+	if err := s.markDeleting(id); err != nil {
 		return err
 	}
 	if err := s.deleteRemotes(ctx, id); err != nil {
 		return err
 	}
 	return s.removeLocal(id)
+}
+
+// markDeleting refuses a pinned backup, then marks it as deleting, with pinMu held
+// through both so no pin lands between them.
+func (s *Store) markDeleting(id string) error {
+	held, err := takeLocks(pinsLock(s))
+	if err != nil {
+		return err
+	}
+	defer held.release()
+	meta, err := s.lookup(id)
+	if err != nil {
+		return err
+	}
+	if err := s.refusePinned(id); err != nil {
+		return err
+	}
+	meta.Deleting = true
+	meta.Pins = nil
+	path, err := s.contained(id, ".json")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, mustJSON(meta), 0o600)
 }
 
 func matchingReceipt(owned []OwnedObject, destID, name string) (OwnedObject, bool) {
@@ -1791,7 +2066,7 @@ func (s *Store) removeLocal(id string) error {
 	if _, err := s.lookup(id); err != nil {
 		return err
 	}
-	for _, suffix := range []string{".tgbk", ".sha256", ".json"} {
+	for _, suffix := range []string{".tgbk", ".sha256", ".pins", ".json"} {
 		path, err := s.contained(id, suffix)
 		if err != nil {
 			return err
@@ -1806,8 +2081,11 @@ func (s *Store) removeLocal(id string) error {
 // Prune deletes local archives older than retention. It does not touch
 // destination copies; those follow PruneDestinations.
 func (s *Store) Prune(ctx context.Context, retention time.Duration) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	held, err := takeLocks(storeLock(s))
+	if err != nil {
+		return 0, err
+	}
+	defer held.release()
 	return s.pruneLocked(ctx, retention)
 }
 
@@ -1832,13 +2110,30 @@ func (s *Store) pruneLocked(ctx context.Context, retention time.Duration) (int, 
 			if s.remoteRecoveryOpen(meta.ID) {
 				continue
 			}
-			if err := s.removeLocal(meta.ID); err != nil {
+			removed, err := s.removeUnpinned(meta.ID)
+			if err != nil {
 				return n, err
 			}
-			n++
+			if removed {
+				n++
+			}
 		}
 	}
 	return n, nil
+}
+
+// removeUnpinned removes a backup's local files unless something pins it, with
+// pinMu held through both so no pin lands between them.
+func (s *Store) removeUnpinned(id string) (bool, error) {
+	held, err := takeLocks(pinsLock(s))
+	if err != nil {
+		return false, err
+	}
+	defer held.release()
+	if s.pinnedLocked(id) {
+		return false, nil
+	}
+	return true, s.removeLocal(id)
 }
 
 // remoteRecoveryOpen reports a destination receipt that still needs the local
@@ -1866,8 +2161,11 @@ func (s *Store) remoteRecoveryOpen(id string) bool {
 
 // PruneDestinations applies each destination's own retention.
 func (s *Store) PruneDestinations(ctx context.Context) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	held, err := takeLocks(storeLock(s))
+	if err != nil {
+		return 0, err
+	}
+	defer held.release()
 	return s.pruneDestinationsLocked(ctx)
 }
 
@@ -1879,6 +2177,12 @@ func (s *Store) pruneDestinationsLocked(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	specs, err := s.Book.Specs()
+	if err != nil {
+		return 0, err
+	}
+	// A destination copy of a pinned backup stays too: it may be the copy a
+	// restore needs if the local one is lost.
+	pinned, err := s.pinnedIDs()
 	if err != nil {
 		return 0, err
 	}
@@ -1906,6 +2210,9 @@ func (s *Store) pruneDestinationsLocked(ctx context.Context) (int, error) {
 		var stable []OwnedObject
 		for _, obj := range owned {
 			if receiptOpen(obj) {
+				continue
+			}
+			if pinned[strings.TrimSuffix(strings.TrimSuffix(obj.Name, ".tgbk"), ".sha256")] {
 				continue
 			}
 			if strings.HasSuffix(obj.Name, ".tgbk") && s.sidecarUnsettled(book, dest.ID(), strings.TrimSuffix(obj.Name, ".tgbk")) {
@@ -1943,6 +2250,8 @@ type RestorePayload struct {
 	// FieldKey is the firm's field key opened from Manifest.FieldKey, or nil
 	// when the archive does not carry one. It lives only in memory.
 	FieldKey []byte
+	// ModuleData is each module data volume's checked copy, in manifest order.
+	ModuleData []RestoredModuleData
 }
 
 // RestoredFile is one logical file version recovered from the archive.
@@ -2015,10 +2324,11 @@ func (s *Store) openPlain(id, passphrase string) (RestorePayload, func(), error)
 		return fail(err)
 	}
 	defer rc.Close()
-	unlock, err := s.lockScratch()
+	held, err := takeLocks(scratchLock(s))
 	if err != nil {
 		return fail(err)
 	}
+	unlock := held.release
 	if err := s.recoverPlaintext(); err != nil {
 		unlock()
 		return fail(err)
@@ -2121,6 +2431,11 @@ func (s *Store) decryptLocked(rc io.Reader, id, passphrase string) (RestorePaylo
 			return fail(ErrChecksum)
 		}
 	}
+	moduleData, err := checkManifestModuleData(work, man.ModuleData)
+	if err != nil {
+		cleanupWork()
+		return fail(err)
+	}
 	var fieldKey []byte
 	if man.FieldKey != nil {
 		fieldKey, err = openFieldKey(passphrase, id, man.FieldKey)
@@ -2134,7 +2449,7 @@ func (s *Store) decryptLocked(rc io.Reader, id, passphrase string) (RestorePaylo
 		cleanupWork()
 		return fail(err)
 	}
-	payload := RestorePayload{Dump: f, Manifest: man, Files: files, FileBytes: fileBytes, FieldKey: fieldKey}
+	payload := RestorePayload{Dump: f, Manifest: man, Files: files, FileBytes: fileBytes, FieldKey: fieldKey, ModuleData: moduleData}
 	return payload, func() {
 		f.Close()
 		clear(fieldKey)
@@ -2247,11 +2562,11 @@ func (s *Store) RecoverPlaintext() error {
 	if s == nil || s.Dir == "" {
 		return nil
 	}
-	unlock, err := s.lockScratch()
+	held, err := takeLocks(scratchLock(s))
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer held.release()
 	return s.recoverPlaintext()
 }
 

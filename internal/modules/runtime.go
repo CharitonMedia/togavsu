@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +29,9 @@ type Deployment struct {
 	Digest  string            `json:"digest"`
 	Port    int               `json:"port"`
 	Secrets map[string]string `json:"secrets"`
+	// DataDir is the manifest's container.data_dir; the supervisor mounts the
+	// module's data volume there.
+	DataDir string `json:"data_dir,omitempty"`
 }
 
 // Runtime starts and stops module containers through the supervisor.
@@ -37,6 +41,44 @@ type Runtime interface {
 	Remove(ctx context.Context, module string) error
 	// BaseURL is where the core reaches the module's HTTP server inside the stack.
 	BaseURL(module string) string
+}
+
+// Leaser holds the supervisor's module lifecycle lock for a run of steps. The
+// supervisor client implements it: while the lease holds, no backup or restore
+// starts, so a backup never catches a module halfway through a change (the new
+// schema with the old container, say). The returned context carries the lease;
+// lifecycle calls made with it go ahead under the lease. release ends it. Lease
+// answers ErrSupervisorBusy while a backup or restore runs.
+type Leaser interface {
+	Lease(ctx context.Context) (leased context.Context, release func(), err error)
+}
+
+type leaseKey struct{}
+
+// WithLease marks ctx as holding the supervisor lease id.
+func WithLease(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, leaseKey{}, id)
+}
+
+// LeaseID is the supervisor lease ctx holds, or "".
+func LeaseID(ctx context.Context) string {
+	id, _ := ctx.Value(leaseKey{}).(string)
+	return id
+}
+
+// DataRemover deletes a module's data volume. The supervisor client implements it;
+// Uninstall with data=delete calls it with the backup that holds that data, and
+// the supervisor keeps a volume that backup has no copy of.
+type DataRemover interface {
+	RemoveData(ctx context.Context, module, backupID string) error
+}
+
+// DataChecker reads a backup's copy of a module's data volume back without changing
+// anything. Uninstall with data=delete calls it before it stops, drops or removes
+// anything, so a backup the supervisor would refuse at the delete is refused while
+// the module is still whole.
+type DataChecker interface {
+	CheckData(ctx context.Context, module, backupID string) error
 }
 
 // Backup is one supervisor backup.
@@ -49,7 +91,26 @@ type Backup struct {
 	// archive this installation wrote and "upload" or "destination:<id>" otherwise.
 	Deleting bool   `json:"deleting,omitempty"`
 	Source   string `json:"source,omitempty"`
+	// ModuleData names each module whose data volume the archive holds a copy of.
+	ModuleData []string `json:"module_data,omitempty"`
+	// Pins names each unfinished uninstall that relies on the backup.
+	Pins []string `json:"pins,omitempty"`
 }
+
+// BackupKeeper pins the backup an unfinished uninstall relies on, so retention and
+// backup delete leave it, and reads a backup's archive back. *Supervisor implements
+// it; a supervisor from before pins answers ErrSupervisorTooOld.
+type BackupKeeper interface {
+	Pin(ctx context.Context, id, holder string) error
+	Unpin(ctx context.Context, id, holder string) error
+	Check(ctx context.Context, id string) error
+	List(ctx context.Context) ([]Backup, error)
+}
+
+// UninstallPin is the pin holder for module's unfinished uninstall.
+func UninstallPin(module string) string { return uninstallPinPrefix + module }
+
+const uninstallPinPrefix = "uninstall:"
 
 // Backups makes and finds full backups (database with every module schema).
 type Backups interface {
@@ -135,6 +196,9 @@ func (s *Supervisor) call(ctx context.Context, method, path string, body, out an
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+s.Secret)
+	if id := LeaseID(ctx); id != "" {
+		req.Header.Set(leaseHeader, id)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -145,12 +209,91 @@ func (s *Supervisor) call(ctx context.Context, method, path string, body, out an
 	defer resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, limits().ProxyBodyBytes))
-		return fmt.Errorf("modules: supervisor %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
+		err := fmt.Errorf("modules: supervisor %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
+		if resp.StatusCode == http.StatusNotFound {
+			err = fmt.Errorf("%w: %w", errSupervisorNotFound, err)
+		}
+		if routeMissing(resp.StatusCode, msg) {
+			err = fmt.Errorf("%w: %w", ErrSupervisorTooOld, err)
+		}
+		var code struct {
+			Error string `json:"error"`
+		}
+		if resp.StatusCode == http.StatusConflict && json.Unmarshal(msg, &code) == nil {
+			switch code.Error {
+			case "operation_in_progress":
+				err = fmt.Errorf("%w: %w", ErrSupervisorBusy, err)
+			case "backup_lacks_module_data":
+				err = fmt.Errorf("%w: %w", ErrBackupLacksModuleData, err)
+			case "backup_unreadable":
+				err = fmt.Errorf("%w: %w", ErrBackupUnreadable, err)
+			}
+		}
+		return err
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
 	}
 	return nil
+}
+
+// leaseHeader carries the supervisor lease a lifecycle call runs under.
+const leaseHeader = "X-Togavsu-Lease"
+
+// Lease takes the supervisor's module lifecycle lock (POST /v1/modules/lease).
+// The supervisor holds it while the request stays open, so it lets go when
+// release closes the request or when the core goes away.
+func (s *Supervisor) Lease(ctx context.Context) (context.Context, func(), error) {
+	hold, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	req, err := http.NewRequestWithContext(hold, http.MethodPost, strings.TrimRight(s.URL, "/")+"/v1/modules/lease", nil)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.Secret)
+	// The lease lasts as long as the steps it covers; a client time limit would end
+	// it partway.
+	c := *s.client()
+	c.Timeout = time.Duration(zero)
+	resp, err := c.Do(req)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	fail := func(err error) (context.Context, func(), error) {
+		resp.Body.Close()
+		cancel()
+		return nil, nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, limits().ProxyBodyBytes))
+		if routeMissing(resp.StatusCode, msg) {
+			// A supervisor from before leases has no module lock for a backup to
+			// take either, so the steps go ahead as they did with it.
+			resp.Body.Close()
+			cancel()
+			return ctx, func() {}, nil
+		}
+		err := fmt.Errorf("modules: supervisor lease: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+		var code struct {
+			Error string `json:"error"`
+		}
+		if resp.StatusCode == http.StatusConflict && json.Unmarshal(msg, &code) == nil && code.Error == "operation_in_progress" {
+			err = fmt.Errorf("%w: %w", ErrSupervisorBusy, err)
+		}
+		return fail(err)
+	}
+	var got struct {
+		Lease string `json:"lease"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || got.Lease == "" {
+		return fail(fmt.Errorf("modules: supervisor lease: no lease in the answer: %v", err))
+	}
+	release := func() {
+		cancel()
+		resp.Body.Close()
+	}
+	return WithLease(ctx, got.Lease), release, nil
 }
 
 // Deploy hands the supervisor the image, digest and secrets (PUT /v1/modules/{name}
@@ -163,14 +306,61 @@ func (s *Supervisor) Deploy(ctx context.Context, d Deployment) error {
 	return s.call(ctx, http.MethodPost, "/v1/modules/"+url.PathEscape(d.Module)+"/start", nil, nil)
 }
 
-// Stop stops the module container.
+// errSupervisorNotFound marks a supervisor answer of 404.
+var errSupervisorNotFound = errors.New("not found")
+
+// ErrSupervisorBusy marks a supervisor answer of 409 operation_in_progress: a
+// backup or restore holds the modules, so installs, updates, starts, stops and
+// removals wait.
+var ErrSupervisorBusy = errors.New("a backup or restore is running")
+
+// ErrSupervisorTooOld is a call to a route the running supervisor doesn't have yet:
+// the core was updated and the supervisor wasn't.
+var ErrSupervisorTooOld = errors.New("the supervisor needs an update for this step")
+
+// routeMissing reports an answer from a supervisor without the route: its router's
+// plain 404 or 405, not one of the supervisor's JSON errors.
+func routeMissing(status int, body []byte) bool {
+	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+		return false
+	}
+	var code struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal(body, &code) != nil || code.Error == ""
+}
+
+// ErrBackupLacksModuleData marks the supervisor's refusal to delete a module's
+// data volume against a backup with no copy of it.
+var ErrBackupLacksModuleData = errors.New("the backup has no copy of the module's files")
+
+// ErrBackupUnreadable marks a backup the supervisor couldn't open and check.
+var ErrBackupUnreadable = errors.New("the backup can't be read back")
+
+// Stop stops the module container. A module with no container is stopped.
 func (s *Supervisor) Stop(ctx context.Context, module string) error {
-	return s.call(ctx, http.MethodPost, "/v1/modules/"+url.PathEscape(module)+"/stop", nil, nil)
+	err := s.call(ctx, http.MethodPost, "/v1/modules/"+url.PathEscape(module)+"/stop", nil, nil)
+	if errors.Is(err, errSupervisorNotFound) {
+		return nil
+	}
+	return err
 }
 
 // Remove deletes the module container (DELETE /v1/modules/{name}).
 func (s *Supervisor) Remove(ctx context.Context, module string) error {
 	return s.call(ctx, http.MethodDelete, "/v1/modules/"+url.PathEscape(module), nil, nil)
+}
+
+// RemoveData deletes the module's data volume (DELETE /v1/modules/{name}/data);
+// a module that never had one has nothing to remove.
+func (s *Supervisor) RemoveData(ctx context.Context, module, backupID string) error {
+	return s.call(ctx, http.MethodDelete, "/v1/modules/"+url.PathEscape(module)+"/data?backup="+url.QueryEscape(backupID), nil, nil)
+}
+
+// CheckData reads the backup's copy of the module's data volume back (GET
+// /v1/modules/{name}/data); a backup with no readable copy is ErrBackupLacksModuleData.
+func (s *Supervisor) CheckData(ctx context.Context, module, backupID string) error {
+	return s.call(ctx, http.MethodGet, "/v1/modules/"+url.PathEscape(module)+"/data?backup="+url.QueryEscape(backupID), nil, nil)
 }
 
 // BaseURL is the module's address on the stack network.
@@ -194,4 +384,30 @@ func (s *Supervisor) Get(ctx context.Context, id string) (Backup, error) {
 	var b Backup
 	err := s.call(ctx, http.MethodGet, "/v1/backups/"+url.PathEscape(id), nil, &b)
 	return b, err
+}
+
+// Pin keeps the backup out of retention and refuses its delete until holder unpins
+// it (PUT /v1/backups/{id}/pins/{holder}).
+func (s *Supervisor) Pin(ctx context.Context, id, holder string) error {
+	return s.call(ctx, http.MethodPut, "/v1/backups/"+url.PathEscape(id)+"/pins/"+url.PathEscape(holder), nil, nil)
+}
+
+// Unpin drops holder's pin (DELETE /v1/backups/{id}/pins/{holder}).
+func (s *Supervisor) Unpin(ctx context.Context, id, holder string) error {
+	return s.call(ctx, http.MethodDelete, "/v1/backups/"+url.PathEscape(id)+"/pins/"+url.PathEscape(holder), nil, nil)
+}
+
+// Check opens the backup and checks every checksum (GET /v1/backups/{id}/check); a
+// backup a restore couldn't use is ErrBackupUnreadable.
+func (s *Supervisor) Check(ctx context.Context, id string) error {
+	return s.call(ctx, http.MethodGet, "/v1/backups/"+url.PathEscape(id)+"/check", nil, nil)
+}
+
+// List reads every backup on the supervisor's volume (GET /v1/backups).
+func (s *Supervisor) List(ctx context.Context) ([]Backup, error) {
+	var out struct {
+		Backups []Backup `json:"backups"`
+	}
+	err := s.call(ctx, http.MethodGet, "/v1/backups", nil, &out)
+	return out.Backups, err
 }

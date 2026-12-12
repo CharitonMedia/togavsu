@@ -159,6 +159,23 @@ Under **Replaced domains**, a module can take over time and billing, trust, or c
 
 **Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or uses a loopback address such as localhost or 127.0.0.1, keys the marketplace publishes are trusted without being listed. In a Docker install, localhost is the core's own container, not the computer it runs on. The marketplace address is on this tab. So are the links between modules that call each other and the order of module banners on staff pages.
 
+## Reconnect a module {#admin-module-reconnect}
+<!-- where: Administrative > Modules and marketplace | keywords: module paused, paused after a backup, reconnect, can't save, restart module -->
+While a backup runs, Togavsu asks each module that keeps files to pause its saving, and asks it to start again when the backup ends. If a module doesn't answer that second ask, its card under **Installed modules** shows **Paused after a backup** in red, and the module can't save anything. Togavsu keeps asking it, every 30 seconds at most, and emails the admins after five tries.
+
+To reconnect it:
+
+1. Open **Administrative > Modules and marketplace**.
+2. Find the enabled module under **Installed modules** and click **Reconnect**.
+3. The module starts using its saved configuration and can save again.
+4. Reload the page within a minute. The red line goes away once Togavsu reaches the module.
+
+If the line comes back after the next backup, the email to the admins names the reason the module gave. Send that to the module's author.
+
+A module that doesn't answer the first ask within 3 minutes gets no red line. The backup copies its files as they are, the admins get one email, and the next backup asks it again. That copy still restores, but uninstalling the module with its data deleted never relies on it, so take a new backup first. If the email keeps coming, disable and enable the module.
+
+After a restore, a module that was disabled and enabled since the backup was taken has new logins, and the restored records name its old ones. The restore email says so for each such module. Use Reconnect after checking the restored files and version.
+
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
 A release install updates its core each night between 2 and 4 a.m. by default, in the firm's time zone from the Firm tab; a source build never updates itself. If the Firm tab has no time zone, the times are UTC. **Update window start** and **Update window end** move the window, and **Pause automatic updates** stops nightly updates. Togavsu reads these before each scheduled update, so a change needs no restart.
@@ -169,7 +186,7 @@ Before an update runs, Togavsu checks its signature against the Togavsu release 
 
 ## Backups and logs {#admin-backups}
 <!-- tab: backups | path: /admin?tab=backups | where: Administrative > Backups and logs | keywords: nightly backup, retention, destinations, restore, log retention -->
-A backup runs every night at 1:00 a.m. by default, in the firm's time zone from the Firm tab, and before every update. It holds the database, every module's tables included, and the files from every storage backend with backups on. Module data volumes aren't in it. On the 1st of each month by default, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days by default. **Nightly backup time**, **Test restore day**, and **Local backup retention** change those, and Togavsu reads them before each run, so a change needs no restart. **Log retention** removes old files from the supervisor's log folder, 400 days by default. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs there in a dated file, so they last as long as this setting says. If the save fails or takes more than 10 seconds, no file is kept and the removal goes ahead. Logs of containers still running stay in Docker, under the server's own logging settings.
+A backup runs every night at 1:00 a.m. by default, in the firm's time zone from the Firm tab, and before every update. It holds the database, every module's tables included, and the files from every storage backend with backups on. It also holds each module's data folder, and a restore puts those back along with the database. On the 1st of each month by default, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days by default. **Nightly backup time**, **Test restore day**, and **Local backup retention** change those, and Togavsu reads them before each run, so a change needs no restart. **Log retention** removes old files from the supervisor's log folder, 400 days by default. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs there in a dated file, so they last as long as this setting says. If the save fails or takes more than 10 seconds, no file is kept and the removal goes ahead. Logs of containers still running stay in Docker, under the server's own logging settings.
 
 The backup passphrase you set at first run is stored here, encrypted. A restore needs it. Each backup also carries the field encryption key, sealed with the backup passphrase. Togavsu uses that key to encrypt saved secrets such as the mail server password, AI keys, storage logins, module secrets, two-factor secrets, and client identifiers, so a restore on another computer opens them. Anyone holding a backup and its passphrase can read them. A backup made before Togavsu carried the key still restores, but the restore notice lists the secrets to enter again, and users it lists under two-factor set it up again.
 

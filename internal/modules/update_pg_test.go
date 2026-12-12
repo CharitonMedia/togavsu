@@ -124,10 +124,16 @@ func TestPGUpdates(t *testing.T) {
 		f["migrations/0002_target_reviews.sql"] = []byte("ALTER TABLE matter_targets ADD COLUMN reviewed_on TEXT NOT NULL DEFAULT '';")
 		f[modules.ManifestFile] = []byte(strings.Replace(string(f[modules.ManifestFile]), "      title: Matter Clock\n      keywords", "      title: Matter Clock monthly targets\n      keywords", 1))
 	})
+	// A backup holds the modules when the update asks to start the new version; the
+	// update waits for it and then starts the new version.
+	e.rt.DeployBusy = 2
 	r = e.do("POST", "/api/v1/modules/matter-clock/update", good, e.as("admin")...)
 	mod, _ = r.json["module"].(map[string]any)
 	if r.code != http.StatusAccepted || r.json["outcome"] != "updated" || mod["version"] != "1.3.0" {
 		t.Fatalf("good update: %d %s", r.code, r.body)
+	}
+	if e.rt.DeployBusy != 0 || e.count(`SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND last_error = ''`) != 1 {
+		t.Fatalf("the update didn't wait out the backup: %d busy answers left", e.rt.DeployBusy)
 	}
 	if e.count(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'mod_matter_clock' AND table_name = 'matter_targets' AND column_name = 'reviewed_on'`) != 1 {
 		t.Fatal("the update's migration didn't run")

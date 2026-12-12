@@ -53,6 +53,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "b3-integration", Min: 2310, Max: 2319},
 		{Task: "b3-file-records", Min: 2320, Max: 2329},
 		{Task: "smtp-security-upgrade", Min: 2350, Max: 2359},
+		{Task: "module-data-backups", Min: 2380, Max: 2389},
 	}
 }
 

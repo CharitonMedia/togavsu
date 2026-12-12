@@ -7,6 +7,7 @@ Matter Clock shows the hours worked on each of the viewer's matters this month. 
 - `help`: one page under the "Matter Clock" heading for the widget and the tab.
 - `data`: migration `0001_matter_targets.sql` creates `matter_targets` in the module's own schema (`mod_matter_clock`), keyed by `core.matters(id)` with `ON DELETE RESTRICT`. The manifest declares it as the `targets` extension of matters, read with `GET /api/v1/matters/{id}?include=matter-clock.targets`. It also publishes the `monthly_targets` view, which another module reads under `views:matter-clock.monthly_targets:read`.
 - `events`: subscribes to `time_entry.*` and `matter.created`. `/events` checks each webhook signature and records each event once in `received_events`.
+- `container.quiesce`: `/quiesce` answers the core's quiesce and resume calls around a backup with `modulekit.Quiescer`, and every write request waits while the module is quiet. Matter Clock keeps no data folder; it serves the call as a sample.
 
 Core records come only through the core API, using the module's scoped token plus the frame's context token, and the core answers with exactly what that viewer may see. The module's own database login reaches only its own schema.
 

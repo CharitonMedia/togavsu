@@ -378,6 +378,117 @@ signed, ip, err := modulekit.BuildInstallable(priv, files)
 c.Install(signed)
 ```
 
+## Keeping files on disk
+
+A module's container loses anything it writes when the supervisor replaces it, as an
+update does. Keep records in your schema. Firm files (anything a person at the firm or
+a client would open, such as a document, a scan, an attachment or a recording) go
+through the core's Files API (`publishFile`, `files:write`), never into a module folder.
+The core applies matter walls and attorney-only rules to those files, keeps their
+versions and audits who opened them; a module folder has none of that. The data folder
+is for the module's private working state: a cache, an index, a queue, a sync cursor,
+something the module can rebuild or that no one reads directly. Name one folder in the
+manifest:
+
+```yaml
+container:
+  data_dir: /var/lib/my-module
+  quiesce: /quiesce
+```
+
+The supervisor mounts a Docker volume there, owned by the module's user (65532), and keeps
+it across updates and restarts. Every backup copies it, and a restore puts it back after
+the database, so your files and your rows match. The path must be absolute and clean, at
+most 200 characters, and outside the system folders (`/proc`, `/sys`, `/dev`, `/run`,
+`/etc`, `/bin`, `/sbin`, `/lib*`, `/usr`, `/boot`, `/var/run`). Uninstalling with
+`data=delete` removes the volume; `data=keep` leaves it for a reinstall.
+
+During a backup the core first asks the module to go quiet (below), then the supervisor
+pauses the container, takes the database snapshot the dump reads from, copies the
+folder, and lets the container run again before the dump starts; the core then tells the
+module to resume. A restore stops it before its safety backup and writes the folder after the
+database swap, so your files and your rows always come from the same moment. Your
+module resumes after file import when its copy, version and logins match; otherwise it stays stopped until an admin reconnects it.
+
+Keep links inside the folder. A link that points outside it, or a file written through a
+link, is left out of the backup. A restore keeps your module stopped when the installed
+version differs from the backup's, so new code never runs against old files; the admin
+installs the backup's version to run it. A module that was stopped when the backup was
+taken, because an earlier restore couldn't match its files to its rows, stays stopped
+after a restore of that backup too.
+
+### Quiet before a backup
+
+A module that commits a row and then writes the matching file can be paused between the
+two, and a backup taken then holds the row without the file. The quiesce call closes
+that gap. `container.quiesce` is a path on your module, starting with `/`, and every
+module that sets `data_dir` must set it.
+
+Before it pauses the container, the core posts to that path with
+`Content-Type: application/json`, signed like a core event delivery (check it with
+`VerifyWebhookSender` and your webhook secret; the sender is `core`):
+
+```json
+{"action": "quiesce", "backup": "<backup id>"}
+```
+
+On `quiesce`, stop starting new writes to your schema or your data folder. New writes
+wait; they do not fail. Wait until every write already started has finished, then answer
+200 with `{"quiet":true,"backup":"<backup id>"}`. If the request ends first, because the
+core gave up or the connection dropped, go back to normal and answer 503. A `quiesce`
+while already quiet waits for writes in flight again and answers 200.
+
+After the copy the core posts `{"action": "resume", "backup": "<backup id>"}`. Let writes
+run again and answer 200 with `{"quiet":false}`. A `resume` when not quiet also answers
+200. The resume can come late, after the next backup's `quiesce`, so check its backup:
+a `resume` naming a backup other than the one your last `quiesce` named leaves the
+module quiet and answers 200 with `{"quiet":true}`. A `resume` with an empty backup
+always resumes. A supervisor that stops before it resumes a module asks again at its next
+start, naming the same backup, and keeps asking until the module answers. A
+bad signature gets 401; an unknown action or a body that is not JSON gets 400.
+
+The core reads the answer, not only the status. A `quiesce` answered `{"quiet":false}`
+counts as failed. A `resume` answered `{"quiet":true}` counts as failed too, unless it
+names a backup other than the one resumed: that backup quieted the module and resumes it.
+An answer that isn't this JSON counts as failed. An empty 2xx answer counts as done.
+
+Set no time limit on any of this. The supervisor waits up to 3 minutes for a module to
+answer `quiesce`, then ends the request and copies the module's folder as it is. That copy
+is marked not quiet, the admins get one email, and uninstalling with Delete data never
+relies on it. The next backup asks again. A restore, an update, another backup, or an admin
+changing a module ends the request at once.
+
+`modulekit.Quiescer` does all of it:
+
+```go
+q := modulekit.NewQuiescer(webhookSecret)
+q.Path = "/quiesce" // the manifest's container.quiesce
+mux.Handle("POST /quiesce", q.Handler())
+handler := q.Hold(mux) // serve this
+```
+
+`Hold` makes every request other than GET, HEAD and OPTIONS wait while the module is
+quiet, then counts it as a write in flight until its handler returns. Requests to
+`q.Path` pass through. Background work (a worker, a timer, a goroutine a request starts
+that outlives it) wraps each unit of writing in `Begin`:
+
+```go
+done, err := q.Begin(ctx) // waits while quiet; err is ctx.Err() if ctx ends first
+if err != nil {
+	return err
+}
+defer done()
+// write the row, then the file
+```
+
+A write must hold its slot until both the row and the file are written. A request that
+`Hold` already counts must not call `Begin`; it would wait on the quiesce that is waiting
+on it. If your module writes from GET requests, wrap those handlers in `Begin` too.
+
+With this in place, a backup holds a row only with its file: the quiet answer comes only
+after every started write finished, and nothing new starts until the core resumes the
+module. `examples/matter-clock` shows the wiring.
+
 ## Network access
 
 Declare the internet addresses the module uses in `togavsu-module.yaml`:

@@ -136,7 +136,7 @@ The core then logs `module_egress=enabled` at startup and clears the admin notic
 
 ## Backups run every night and before every update
 
-A backup holds the database, every module's tables included, and the file bytes from every storage backend that has backups turned on. Local copies stay on the backup volume for 30 days by default.
+A backup holds the database, every module's tables included, the file bytes from every storage backend that has backups turned on, and the data folder of each module that keeps files on disk. Before the copy, each module is asked to finish the work it has started. A module that hasn't answered within 3 minutes is copied as it is, every admin gets one email naming it, and the next backup asks it again. Local copies stay on the backup volume for 30 days by default.
 
 On the 1st of each month, by default, the supervisor restores the newest backup into a temporary database and compares record counts. Each backup gets a checksum when it's written and again when it's copied. A failed backup or test restore is emailed to every admin, the same as a failed update.
 
@@ -145,8 +145,6 @@ Administrative > Backups and logs sets the backup time, the test-restore day, an
 The same tab has **Back up now**, a **Download** link on each backup, and **Backup destinations**. A destination gets a copy of every automatic backup and keeps its own retention. It can be a local or network path, S3-compatible storage, or SFTP.
 
 **Keep at least one copy off this computer.** A dead disk takes every backup stored on it.
-
-Module data volumes aren't in any backup yet.
 
 Each backup carries the field encryption key, sealed with the backup passphrase. That key locks the firm's saved secrets, such as the mail server password, AI provider keys, storage backend credentials, module secrets, and two-factor sign-in, so a restore on another computer opens them with no extra step.
 
@@ -179,7 +177,11 @@ Through the API:
 
 **Going back to an older core.** A finished upload is saved as `<token>.uploaded.tgbk` in the `backup-uploads` folder of the `core_data` volume (`/var/lib/togavsu-core/backup-uploads` inside the core). An older core, from before uploads were saved this way, reads only `<token>.tgbk`. If you go back to one, rename each `.uploaded.tgbk` file in that folder to `.tgbk` before you restore it, or the older core won't find the upload.
 
-The supervisor checks the file and takes a safety backup of the current state. Then it restores the database and the file bytes and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work. Module data volumes stay as they are, since no backup holds them.
+The supervisor checks the file and takes a safety backup of the current state. Then it restores the database, the file bytes, and each module's data folder, and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work.
+
+The restore's status lists each module's data folder under `module_data`. A module installed after the backup keeps its folder as it is and stays stopped, because the restored database doesn't have it; install it again to use it. A module whose installed version differs from the backup's gets its folder back and stays stopped until you install the backup's version. A module that was disabled and enabled after the backup has new logins, so its line says to reconnect it. If a module's folder can't be put back, the rest of the restore still finishes, the status says which module, and every admin gets an email naming the safety backup that holds the folder from before the restore. Run the restore again once the module is fixed.
+
+Modules whose copies, versions and logins match resume after file import; uncertain modules remain stopped and are listed under `modules_stopped`. Read each reason before starting one. To reconnect an enabled module after correcting the problem, use Reconnect under Administrative > Modules.
 
 To move Togavsu to a new computer, install it there ([Install](#install)), finish first-run setup with a throwaway admin, and restore the latest backup from the old computer. The restored firm's users, settings, and files replace the throwaway setup.
 

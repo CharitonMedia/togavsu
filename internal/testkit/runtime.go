@@ -3,8 +3,10 @@ package testkit
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"time"
 
@@ -36,6 +38,27 @@ type Module struct {
 type Runtime struct {
 	// Default builds the server of a module with no handler of its own.
 	Default func(Module) http.Handler
+	// StopFail, when set, is the error of Stop and Remove, which then leave the
+	// module running. Set it only while no module call is running.
+	StopFail error
+	// RemoveDataFail, when set, is RemoveData's error, which then keeps the volume.
+	RemoveDataFail error
+	// CheckDataFail, when set, is CheckData's error: the backup's copy of the
+	// module's files can't be read back.
+	CheckDataFail error
+	// DeployBusy is how many coming Deploy calls answer modules.ErrSupervisorBusy, as
+	// the supervisor does while a backup or restore holds the modules. Set it only
+	// while no module call is running.
+	DeployBusy int
+	// DeployFail, when set, is Deploy's error, which then starts nothing.
+	DeployFail error
+	// LeaseBusy and StopBusy are how many coming Lease and Stop calls answer
+	// modules.ErrSupervisorBusy. Set them only while no module call is running.
+	LeaseBusy int
+	StopBusy  int
+	// WhileBusy, when set, runs each time Lease answers busy, as if a backup held
+	// the modules then. It runs with the runtime's lock held, so it must not call it.
+	WhileBusy func()
 
 	coreURL func() string
 	dsn     string
@@ -46,7 +69,14 @@ type Runtime struct {
 	deployments []modules.Deployment
 	requests    map[string][]*http.Request
 	stopped     []string
-	dbs         []*sql.DB
+	dataRemoved []string
+	dataChecked []string
+	leases      int
+	held        string
+	// underLease is each lifecycle call, as "step module", made while a lease was
+	// held, marked "!" when the call didn't carry it.
+	underLease []string
+	dbs        []*sql.DB
 }
 
 // NewRuntime is a runtime for the core at coreURL() on the database at dsn (the URL the
@@ -82,8 +112,18 @@ func (f *Runtime) OpenDB(role, password string) (*sql.DB, error) {
 }
 
 // Deploy implements modules.Runtime.
-func (f *Runtime) Deploy(_ context.Context, d modules.Deployment) error {
+func (f *Runtime) Deploy(ctx context.Context, d modules.Deployment) error {
 	f.mu.Lock()
+	if f.DeployBusy > zero {
+		f.DeployBusy--
+		f.mu.Unlock()
+		return modules.ErrSupervisorBusy
+	}
+	f.noteLease(ctx, "deploy", d.Module)
+	if f.DeployFail != nil {
+		f.mu.Unlock()
+		return f.DeployFail
+	}
 	build, ok := f.handlers[d.Module]
 	if !ok {
 		build = f.Default
@@ -118,10 +158,74 @@ func (f *Runtime) Deploy(_ context.Context, d modules.Deployment) error {
 	return nil
 }
 
-// Stop implements modules.Runtime.
-func (f *Runtime) Stop(_ context.Context, module string) error {
+// Lease implements modules.Leaser: one lease at a time, as the supervisor's lock.
+func (f *Runtime) Lease(ctx context.Context) (context.Context, func(), error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.LeaseBusy > zero {
+		f.LeaseBusy--
+		if f.WhileBusy != nil {
+			f.WhileBusy()
+		}
+		return nil, nil, modules.ErrSupervisorBusy
+	}
+	if f.held != "" {
+		return nil, nil, modules.ErrSupervisorBusy
+	}
+	f.leases++
+	id := "lease-" + strconv.Itoa(f.leases)
+	f.held = id
+	var once sync.Once
+	return modules.WithLease(ctx, id), func() {
+		once.Do(func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.held == id {
+				f.held = ""
+			}
+		})
+	}, nil
+}
+
+// noteLease records a lifecycle call made while a lease is held. Callers hold mu.
+func (f *Runtime) noteLease(ctx context.Context, step, module string) {
+	if f.held == "" {
+		return
+	}
+	mark := ""
+	if modules.LeaseID(ctx) != f.held {
+		mark = "!"
+	}
+	f.underLease = append(f.underLease, mark+step+" "+module)
+}
+
+// Leases is how many leases were taken so far.
+func (f *Runtime) Leases() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.leases
+}
+
+// UnderLease is each lifecycle call made while a lease was held, as "step module",
+// starting with "!" when the call didn't carry the lease.
+func (f *Runtime) UnderLease() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.underLease...)
+}
+
+// Stop implements modules.Runtime.
+func (f *Runtime) Stop(ctx context.Context, module string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.StopBusy > zero {
+		f.StopBusy--
+		return modules.ErrSupervisorBusy
+	}
+	f.noteLease(ctx, "stop", module)
+	if f.StopFail != nil {
+		return f.StopFail
+	}
 	f.stopped = append(f.stopped, module)
 	if s := f.servers[module]; s != nil {
 		s.Close()
@@ -132,6 +236,42 @@ func (f *Runtime) Stop(_ context.Context, module string) error {
 
 // Remove implements modules.Runtime.
 func (f *Runtime) Remove(ctx context.Context, module string) error { return f.Stop(ctx, module) }
+
+// RemoveData implements modules.DataRemover: it records the module whose data
+// volume an uninstall deleted.
+func (f *Runtime) RemoveData(ctx context.Context, module, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.noteLease(ctx, "remove-data", module)
+	if f.RemoveDataFail != nil {
+		return f.RemoveDataFail
+	}
+	f.dataRemoved = append(f.dataRemoved, module)
+	return nil
+}
+
+// CheckData implements modules.DataChecker: CheckDataFail, when set, is the
+// supervisor finding the backup's copy unreadable.
+func (f *Runtime) CheckData(ctx context.Context, module, backup string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dataChecked = append(f.dataChecked, module+"@"+backup)
+	return f.CheckDataFail
+}
+
+// DataChecked is every module@backup check so far, in order.
+func (f *Runtime) DataChecked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.dataChecked...)
+}
+
+// DataRemoved is every module whose data volume was deleted so far, in order.
+func (f *Runtime) DataRemoved() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.dataRemoved...)
+}
 
 // BaseURL implements modules.Runtime: the running server's URL, or an address that
 // refuses connections when the module is not running.
@@ -217,9 +357,15 @@ type Backups struct {
 	Fail error
 	// During runs inside Create, before the archive is recorded.
 	During func()
+	// ModuleData, when set, names the modules whose data volumes each new archive
+	// holds a copy of.
+	ModuleData []string
+	// CheckFail, when set, makes Check report every backup unreadable.
+	CheckFail error
 
-	mu   sync.Mutex
-	made []modules.Backup
+	mu      sync.Mutex
+	made    []modules.Backup
+	checked []string
 }
 
 // Add records an archive as if the supervisor held it (an upload, say).
@@ -250,7 +396,8 @@ func (b *Backups) Create(_ context.Context, _ string) (modules.Backup, error) {
 	if err != nil {
 		return modules.Backup{}, err
 	}
-	bk := modules.Backup{ID: string(id), CreatedAt: time.Now().UTC(), SHA256: "synthetic-sha", Bytes: int64(one)}
+	bk := modules.Backup{ID: string(id), CreatedAt: time.Now().UTC(), SHA256: "synthetic-sha", Bytes: int64(one),
+		ModuleData: append([]string(nil), b.ModuleData...)}
 	b.made = append(b.made, bk)
 	return bk, nil
 }
@@ -265,4 +412,70 @@ func (b *Backups) Get(_ context.Context, id string) (modules.Backup, error) {
 		}
 	}
 	return modules.Backup{}, domain.NotFound("backup")
+}
+
+// Pin implements modules.BackupKeeper.
+func (b *Backups) Pin(_ context.Context, id, holder string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i, bk := range b.made {
+		if bk.ID != id {
+			continue
+		}
+		for _, h := range bk.Pins {
+			if h == holder {
+				return nil
+			}
+		}
+		b.made[i].Pins = append(append([]string(nil), bk.Pins...), holder)
+		return nil
+	}
+	return domain.NotFound("backup")
+}
+
+// Unpin implements modules.BackupKeeper.
+func (b *Backups) Unpin(_ context.Context, id, holder string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i, bk := range b.made {
+		if bk.ID != id {
+			continue
+		}
+		var kept []string
+		for _, h := range bk.Pins {
+			if h != holder {
+				kept = append(kept, h)
+			}
+		}
+		b.made[i].Pins = kept
+	}
+	return nil
+}
+
+// Check implements modules.BackupKeeper.
+func (b *Backups) Check(_ context.Context, id string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.checked = append(b.checked, id)
+	if b.CheckFail != nil {
+		return fmt.Errorf("%w: %w", modules.ErrBackupUnreadable, b.CheckFail)
+	}
+	for _, bk := range b.made {
+		if bk.ID == id {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: backup %s not found", modules.ErrBackupUnreadable, id)
+}
+
+// Checked lists every backup Check read back, in order.
+func (b *Backups) Checked() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.checked...)
+}
+
+// List implements modules.BackupKeeper.
+func (b *Backups) List(_ context.Context) ([]modules.Backup, error) {
+	return b.Made(), nil
 }
