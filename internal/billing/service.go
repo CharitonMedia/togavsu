@@ -244,9 +244,10 @@ type Service struct {
 	autopayDB *sql.DB
 	// autopayMu serializes autopay's LawPay calls, so a send, a balance change, the poll
 	// and a stop never act on one scheduled charge at the same time.
-	autopayMu     sync.Mutex
-	autopayPollMu sync.Mutex
-	autopayPolled time.Time
+	checkoutActive sync.Map // non-Postgres checkout attempt locks
+	autopayMu      sync.Mutex
+	autopayPollMu  sync.Mutex
+	autopayPolled  time.Time
 }
 
 // New returns a service.

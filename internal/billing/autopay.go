@@ -625,7 +625,7 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 	// flag stays (cancelledFlagged) and holds the invoice from a new schedule until staff
 	// mark it checked.
 	held := cur != nil && scheduleMayRun(*cur)
-	if cur != nil && (cur.ScheduledFor <= today || cur.AttentionCode != "" && !held) {
+	if cur != nil && cur.AttentionCode != "" && !held {
 		return nil
 	}
 	inv, err := s.invoice(ctx, id)
@@ -672,7 +672,9 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 	}
 	over := ap != nil && inv.BalanceDueCents > ap.CapCents
 	if cur != nil {
-		if ap != nil && !over && cur.AutopayID == ap.ID && cur.AmountCents == inv.BalanceDueCents && cur.ScheduledFor == start {
+		// A due date already reached must not postpone an otherwise unchanged charge.
+		sameDate := cur.ScheduledFor == start || (cur.ScheduledFor <= today && inv.DueOn <= cur.ScheduledFor)
+		if ap != nil && !over && cur.AutopayID == ap.ID && cur.AmountCents == inv.BalanceDueCents && sameDate {
 			return nil
 		}
 		err := s.cancelCharge(ctx, *cur, "Invoice "+inv.Number+" changed before its autopay date")
@@ -893,7 +895,7 @@ func (s *Service) cancelOnLawPayCharge(ctx context.Context, c AutopayCharge, rea
 	// doesn't show it cancelled either, the cancel stays waiting and is sent again.
 	rec, err := g.CancelScheduled(ctx, c.ScheduledID, autopayKeyFor("cancel", c.ScheduledID))
 	if err == nil && !cancelledAt(rec, c.ScheduledID) {
-		err = fmt.Errorf("LawPay answered the cancel of scheduled charge %s with %q in status %q", c.ScheduledID, rec.ID, rec.Status)
+		err = errors.New("LawPay did not confirm cancellation of the requested scheduled charge")
 	}
 	if err != nil {
 		if back, gerr := g.GetScheduled(ctx, c.ScheduledID); gerr == nil && cancelledAt(back, c.ScheduledID) {

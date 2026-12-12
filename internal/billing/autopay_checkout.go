@@ -85,6 +85,33 @@ func (s *Service) lockedCheckoutOpen(t *txn, id domain.ID) error {
 	return nil
 }
 
+// lockCheckoutAttempt excludes live checkout calls without locking the initialization
+// row during provider I/O. A crashed process releases its database transaction and
+// the next replay can resume the durable request ID. Payment callbacks remain free
+// to take their own row locks while the provider is answering.
+func (s *Service) lockCheckoutAttempt(ctx context.Context, id domain.ID) (func(), error) {
+	if pg, ok := s.d.Store.(*Postgres); ok {
+		tx, err := pg.pool.BeginTx(context.WithoutCancel(ctx), nil)
+		if err != nil {
+			return nil, err
+		}
+		var acquired bool
+		err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, "autopay-checkout:"+string(id)).Scan(&acquired)
+		if err != nil || !acquired {
+			_ = tx.Rollback()
+			if err != nil {
+				return nil, err
+			}
+			return nil, errCheckoutInFlight()
+		}
+		return func() { _ = tx.Rollback() }, nil
+	}
+	if _, busy := s.checkoutActive.LoadOrStore(id, true); busy {
+		return nil, errCheckoutInFlight()
+	}
+	return func() { s.checkoutActive.Delete(id) }, nil
+}
+
 // autopayReturnURL is the core page the module sends the client's browser back to.
 func (s *Service) autopayReturnURL(ctx context.Context) (string, error) {
 	link := ""
@@ -145,6 +172,23 @@ func (s *Service) startAutopayCheckout(ctx context.Context, p domain.Principal, 
 	before := row
 	row.Checkout = &ProcessorCheckout{RequestID: before.Checkout.RequestID, Status: checkoutAnswered, SessionID: session.SessionID}
 	if err := s.write(ctx, p, func(t *txn) error {
+		if err := s.lockProcessorInit(t, row.ID); err != nil {
+			return err
+		}
+		var cur ProcessorInit
+		if err := s.d.Store.Get(t.ctx, kindProcessorInit, string(row.ID), &cur); err != nil {
+			return err
+		}
+		if cur.Revoked || cur.Status != "authorized" || !s.now().Before(cur.ExpiresAt) || cur.Checkout == nil || cur.Checkout.Status != checkoutWaiting || cur.Checkout.RequestID != before.Checkout.RequestID {
+			return errCheckoutClosed()
+		}
+		if paid, err := s.checkoutPaymentIn(t, cur.PaymentID); err != nil {
+			return err
+		} else if paid {
+			return errCheckoutPaid()
+		}
+		cur.Checkout = row.Checkout
+		row = cur
 		if err := t.put(kindProcessorInit, row.ID, row); err != nil {
 			return err
 		}
@@ -248,6 +292,11 @@ func (s *Service) ReopenAutopayCheckout(ctx context.Context, p domain.Principal,
 	if f := autopayReopenChecked.Load(); f != nil {
 		(*f)(row.ID)
 	}
+	release, err := s.lockCheckoutAttempt(ctx, row.ID)
+	if err != nil {
+		return ProcessorInit{}, err
+	}
+	defer release()
 	if err := s.write(audit.Detach(context.WithoutCancel(ctx)), p, func(t *txn) error {
 		if err := s.lockProcessorInit(t, row.ID); err != nil {
 			return err
@@ -265,11 +314,14 @@ func (s *Service) ReopenAutopayCheckout(ctx context.Context, p domain.Principal,
 			return errCheckoutPaid()
 		}
 		open := !cur.Revoked && cur.Status == "authorized" && s.now().Before(cur.ExpiresAt)
-		if open && cur.Checkout.Status == checkoutWaiting {
-			return errCheckoutInFlight()
-		}
-		if open && cur.Checkout.Status == checkoutReopening {
-			return domain.Conflict("A replacement payment page is being opened. The earlier payment may still be processed. Check your portal before trying again.")
+		if open && (cur.Checkout.Status == checkoutWaiting || cur.Checkout.Status == checkoutReopening) {
+			if backErr != nil {
+				return backErr
+			}
+			// No live attempt holds the advisory lock. Retry the interrupted call
+			// with its original request ID, not a fresh provider session.
+			row = cur
+			return nil
 		}
 		if !open || cur.Checkout.Status != checkoutAnswered {
 			return errCheckoutClosed()

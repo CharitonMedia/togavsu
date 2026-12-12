@@ -2064,7 +2064,7 @@ func TestAutopayTwoCoresApplicationHoldsTheBalance(t *testing.T) {
 
 // TestAutopayMissedChargeEmailKeepsTheWall: a LawPay autopay charge that can't be
 // recorded emails the missed-charge alert. On a walled matter the attorney on the wall
-// gets the details; the admin outside the wall and the extra address get only the
+// gets the details; the admin gets the full alert and the extra address gets only the
 // walled note.
 func TestAutopayMissedChargeEmailKeepsTheWall(t *testing.T) {
 	r := newAutopayRig(t)
@@ -2087,7 +2087,10 @@ func TestAutopayMissedChargeEmailKeepsTheWall(t *testing.T) {
 	if !mailWith(f.smtp.to(attyEmail), "LawPay charge could not be recorded") {
 		t.Fatal("the attorney on the wall got no missed-charge email")
 	}
-	for _, to := range []string{adminEmail, "books@outside.example"} {
+	if !mailWith(f.smtp.to(adminEmail), "LawPay charge could not be recorded") {
+		t.Fatal("administrator did not receive the full alert")
+	}
+	for _, to := range []string{"books@outside.example"} {
 		got := f.smtp.to(to)
 		if !mailWith(got, "The matter is walled, so this email doesn't name it") {
 			t.Fatalf("%s got no walled note", to)
@@ -2103,7 +2106,7 @@ func TestAutopayMissedChargeEmailKeepsTheWall(t *testing.T) {
 // TestAutopayEnrollmentMissedChargeEmailKeepsTheWall: the client ticks the autopay box
 // on a walled matter, LawPay approves the deposit, and the deposit can't be recorded. The
 // missed-charge email keeps the wall: the lead attorney on the wall gets the client, matter,
-// amount and transaction; the admin outside the wall and the extra address get only the
+// amount and transaction; the admin gets the full alert and the extra address gets only the
 // note that names nothing.
 func TestAutopayEnrollmentMissedChargeEmailKeepsTheWall(t *testing.T) {
 	f, g := pmsCore(t)
@@ -2137,7 +2140,10 @@ func TestAutopayEnrollmentMissedChargeEmailKeepsTheWall(t *testing.T) {
 			t.Fatalf("the lead attorney on the wall was not told %q", want)
 		}
 	}
-	for _, to := range []string{adminEmail, "books@outside.example"} {
+	if !mailWith(f.smtp.to(adminEmail), "LawPay charge could not be recorded") {
+		t.Fatal("administrator did not receive the full alert")
+	}
+	for _, to := range []string{"books@outside.example"} {
 		got := unfold(f.smtp.to(to))
 		if !mailWith(got, "The matter is walled, so this email doesn't name it") {
 			t.Fatalf("%s got no walled note", to)
@@ -2269,6 +2275,31 @@ func TestAutopayFinishesItsWorkAfterACrash(t *testing.T) {
 	r.poll(t)
 	if r.g.RecurringCalls["ScheduleFromCharge"] != 2 {
 		t.Fatalf("a second read scheduled again: %v", r.g.RecurringCalls)
+	}
+}
+
+// Recover a paid invoice's saved sync after its scheduled date arrives, before the
+// provider collects the charge. No cancel had been sent when the core stopped.
+func TestAutopayRecoveryCancelsPaidInvoiceAfterDueDate(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, _ := r.invoice(t, r.matter, 25, 300_00)
+	_, sid, _, _ := r.charge(t, inv)
+	billing.StopAutopaySyncForTest(true)
+	t.Cleanup(func() { billing.StopAutopaySyncForTest(false) })
+	r.payByHand(inv)
+	if r.lawPayCancels(inv, "waiting") != 0 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync WHERE invoice_id=$1`, inv) != 1 {
+		t.Fatal("fixture must have saved work but no cancel call")
+	}
+	if _, err := r.f.app.Pool.Exec(`UPDATE core.invoice_autopay_charges SET scheduled_for='2020-01-01' WHERE invoice_id=$1`, inv); err != nil {
+		t.Fatal(err)
+	}
+	billing.StopAutopaySyncForTest(false)
+	r.poll(t)
+	if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("paid invoice remained scheduled: %s", rec.Status)
+	}
+	if n := r.f.count(`SELECT count(*) FROM core.invoice_autopay_sync WHERE invoice_id=$1`, inv); n != 0 {
+		t.Fatal("completed sync was not removed")
 	}
 }
 

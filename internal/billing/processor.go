@@ -367,6 +367,11 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 			return ProcessorInit{}, err
 		}
 		row.Checkout = &ProcessorCheckout{RequestID: string(request), Status: checkoutWaiting}
+		release, err := s.lockCheckoutAttempt(ctx, row.ID)
+		if err != nil {
+			return ProcessorInit{}, err
+		}
+		defer release()
 	}
 	credential := grantPrefix + string(row.ID) + "." + base64.RawURLEncoding.EncodeToString(secret)
 	capped := in.Destination == DestOperating && !in.InvoiceID.IsZero()

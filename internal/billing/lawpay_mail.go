@@ -19,18 +19,20 @@ func (s *Service) sendMissedChargeEmail(ctx context.Context, contact, matter dom
 }
 
 // sendWalledMissedChargeEmail is sendMissedChargeEmail within the matter's wall. On a
-// walled matter only an admin or responsible attorney on the wall gets the client, matter,
+// walled matter an admin or responsible attorney on the wall gets the client, matter,
 // amount and transaction; everyone else, the extra addresses included, gets
 // walledMissedText. A charge with no matter has no wall.
 func (s *Service) sendWalledMissedChargeEmail(ctx context.Context, contact, matter domain.ID, amount domain.Cents, account, transaction string) {
-	var inside func(domain.ID) bool
+	var inside func(domain.Principal) bool
 	if !matter.IsZero() {
 		walled := true
 		if v, err := s.d.Walls.View(ctx, domain.Principal{}, matter); err == nil {
 			walled = v.Walled
 		}
-		// inside("") is the extra addresses, which are no one's on the wall.
-		inside = func(user domain.ID) bool { return !walled || !user.IsZero() && s.autopayWallOK(ctx, user, matter) }
+		// Extra addresses have no authenticated user or roles.
+		inside = func(user domain.Principal) bool {
+			return !walled || domain.PassesWalls(user) || !user.UserID.IsZero() && s.autopayWallOK(ctx, user.UserID, matter)
+		}
 	}
 	if err := s.missedChargeEmailTo(ctx, contact, matter, "", amount, account, transaction, inside); err != nil {
 		log.Printf("LawPay missed-charge email for transaction %s failed: %v", transaction, err)
@@ -51,8 +53,8 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 
 // missedChargeEmailTo sends the missed-charge email. With inside set, an admin or
 // responsible attorney gets the details only when inside(user) says so, and the extra
-// addresses only when inside("") does; the rest get walledMissedText instead, which names no matter, client or transaction.
-func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domain.ID, reference string, amount domain.Cents, account, transaction string, inside func(domain.ID) bool) error {
+// addresses only when inside(domain.Principal{}) does; the rest get walledMissedText instead, which names no matter, client or transaction.
+func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domain.ID, reference string, amount domain.Cents, account, transaction string, inside func(domain.Principal) bool) error {
 	if s.d.Mail == nil || s.lawpay.Users == nil {
 		return domain.Conflict("system mail or recipients unavailable")
 	}
@@ -93,11 +95,11 @@ func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domai
 	for _, u := range users {
 		roles, _ := domain.ParseRoles(u.Roles)
 		if (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) || u.ID == m.ResponsibleAttorneyID {
-			add(u.Email, inside == nil || inside(u.ID))
+			add(u.Email, inside == nil || inside(domain.Principal{UserID: u.ID, Roles: roles}))
 		}
 	}
 	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
-		add(addr, inside == nil || inside(""))
+		add(addr, inside == nil || inside(domain.Principal{}))
 	}
 	if len(to) == 0 && len(outside) == 0 {
 		return domain.Conflict("missed-charge recipients unavailable")

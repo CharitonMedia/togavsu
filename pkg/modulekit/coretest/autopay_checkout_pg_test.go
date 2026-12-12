@@ -574,3 +574,44 @@ func TestAutopayModuleCheckoutRefusedReplacementKeepsGrant(t *testing.T) {
 		t.Fatal(r.Code, r.Body)
 	}
 }
+
+// A simulated database failure after the provider answers leaves a durable request.
+// The next attempt must reuse that request, not create another payment or grant.
+func TestAutopayModuleCheckoutRecoversInterruptedAnswer(t *testing.T) {
+	for _, reopen := range []bool{false, true} {
+		name := "first"
+		if reopen {
+			name = "replacement"
+		}
+		t.Run(name, func(t *testing.T) {
+			c, pp := planModuleFixture(t)
+			body := autopayCheckoutBody(t, c)
+			key := "synthetic-recover-checkout"
+			path := "/api/v1/payments/processor-initializations"
+			if reopen {
+				if first := c.Client.Do("POST", path, body, "Idempotency-Key", key); first.Code != http.StatusCreated {
+					t.Fatalf("first checkout: %d %s", first.Code, first.Body)
+				}
+			}
+			allow := c.RefuseUpdates("billing_records", "NEW.kind = 'processor_initialization' AND NEW.body::jsonb->'checkout'->>'status' = 'answered'")
+			failed := c.Client.Do("POST", path, body, "Idempotency-Key", key)
+			if failed.Code < 400 {
+				t.Fatalf("final write did not fail: %d", failed.Code)
+			}
+			allow()
+			calls := scheduleCalls(pp, "start_autopay_payment")
+			last := calls[len(calls)-1]
+			replay := c.Client.Do("POST", path, body, "Idempotency-Key", key)
+			if replay.Code != http.StatusCreated || replay.JSON["id"] != last.Input["initialization_id"] || replay.JSON["payment_id"] != last.Input["payment_id"] {
+				t.Fatalf("checkout not recovered: %d %s", replay.Code, replay.Body)
+			}
+			calls = scheduleCalls(pp, "start_autopay_payment")
+			if len(calls) < 2 || calls[len(calls)-1].RequestID != last.RequestID {
+				t.Fatal("recovery allocated a fresh provider request")
+			}
+			if r := pp.Pay(replay, "synthetic-recovered-checkout"); r.Code != http.StatusCreated {
+				t.Fatalf("recovered grant did not record payment: %d %s", r.Code, r.Body)
+			}
+		})
+	}
+}
