@@ -22767,6 +22767,193 @@
       }
     },
     {
+      "name": "list_invoice_autopay",
+      "method": "GET",
+      "path": "/api/v1/invoice-autopay",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "accountant",
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getInvoiceAutopay",
+      "method": "GET",
+      "path": "/api/v1/invoice-autopay/{autopay_id}",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "accountant",
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "stop_invoice_autopay",
+      "method": "POST",
+      "path": "/api/v1/invoice-autopay/{autopay_id}/stop",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "markInvoiceAutopayChargeChecked",
+      "method": "POST",
+      "path": "/api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
       "name": "listPaymentPlans",
       "method": "GET",
       "path": "/api/v1/payment-plans",

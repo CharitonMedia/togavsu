@@ -421,6 +421,12 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery, sweepEve
 			}
 			// CORE-41: the daily invoices.due_soon module events ride the same tick.
 			a.runDueSoon(ctx)
+			// PRD 5.7: invoice autopay reads LawPay every payments.plan_poll_minutes.
+			if a.Billing != nil {
+				if err := a.Billing.PollAutopayIfDue(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("core: invoice autopay: %v", err)
+				}
+			}
 			// Payment plans read LawPay every payments.plan_poll_minutes on the same tick.
 			a.runPlanPoll(ctx)
 		})

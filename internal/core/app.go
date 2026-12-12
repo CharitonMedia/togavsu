@@ -457,6 +457,8 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// The billing and trust screens draw practice's matter pickers.
 	fin.bill.Matters, fin.trustPages.Matters = app.Practice, app.Practice
 	app.Practice.SetPaymentReadable(app.moneyEventReadable)
+	// Autopay audit rows keep their matter's wall in the audit log.
+	app.Practice.SetAuditMatter(app.Billing.AutopayAuditMatter)
 	// CORE-05: absolute links and delivery through the system mail router.
 	app.Trust.FirmDomain = cfg.Domain
 	app.Billing.PortalLink = app.invoicePortalLink

@@ -15,7 +15,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
-var payScreen = template.Must(template.New("pay").Parse(`<link rel="stylesheet" href="/portal/pay/hostedfields.css"><div role="dialog" aria-modal="true" aria-labelledby="pay-heading" class="lawpay-overlay"><div class="lawpay-dialog"><h1 id="pay-heading">{{if .Staff}}Consultation payment{{else}}Deposit to trust{{end}}</h1><p>Enter your card details manually.</p><form id="pay-form" data-return="{{.Return}}" data-staff="{{.Staff}}" data-hosted-fields="{{.Hosted}}" data-matter="{{.Matter}}" data-replenishment="{{.Replenishment}}" data-contact="{{.Contact}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{if .Staff}}<input type="hidden" id="expected-amount" name="expected_amount_cents"><label>Consultation <select id="fee-type"><option value="standard_consultation">Standard</option><option value="emergency_consultation">Emergency</option></select></label><p id="fee-amount"></p>{{else}}<label>Deposit amount (USD) <input id="pay-amount" inputmode="decimal" required></label>{{end}}<label>Name on card <input id="billing-name" required autocomplete="off"></label><label>Email <input id="billing-email" type="email" required autocomplete="off"></label><label>Billing address <input id="billing-address" required autocomplete="off"></label><label>Billing ZIP <input id="billing-postal" required autocomplete="off"></label><label>Card number<div id="card-number" class="lawpay-field"></div></label><label>Expiration month <input id="exp-month" inputmode="numeric" required autocomplete="off"></label><label>Expiration year <input id="exp-year" inputmode="numeric" required autocomplete="off"></label><label>CVV<div id="card-cvv" class="lawpay-field"></div></label><p id="pay-error" role="alert"></p><button id="pay-submit" type="submit" disabled>{{if .Staff}}Pay consultation fee{{else}}Deposit to trust{{end}}</button></form><p>Payments processed securely by LawPay. Your card details never reach our servers.</p><p><a href="{{.Return}}">Close</a> · <a href="/portal/pay/help">Payment help</a></p></div></div>`))
+var payScreen = template.Must(template.New("pay").Parse(`<link rel="stylesheet" href="/portal/pay/hostedfields.css"><div role="dialog" aria-modal="true" aria-labelledby="pay-heading" class="lawpay-overlay"><div class="lawpay-dialog"><h1 id="pay-heading">{{if .Staff}}Consultation payment{{else}}Deposit to trust{{end}}</h1><p id="pay-instructions">{{if .Staff}}Enter your card details manually.{{else}}Enter your card or bank account details.{{end}}</p><form id="pay-form" data-return="{{.Return}}" data-staff="{{.Staff}}" data-hosted-fields="{{.Hosted}}" data-matter="{{.Matter}}" data-replenishment="{{.Replenishment}}" data-contact="{{.Contact}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{if .Staff}}<input type="hidden" id="expected-amount" name="expected_amount_cents"><label>Consultation <select id="fee-type"><option value="standard_consultation">Standard</option><option value="emergency_consultation">Emergency</option></select></label><p id="fee-amount"></p>{{else}}<label>Deposit amount (USD) <input id="pay-amount" inputmode="decimal" required></label>{{end}}{{if not .Staff}}<fieldset id="pay-with"><legend>Pay with</legend><label><input type="radio" name="pay_with" value="card" checked> Card</label><label><input type="radio" name="pay_with" value="bank"> Bank account (ACH)</label></fieldset><fieldset id="pay-card"><legend>Card</legend>{{end}}<label>Name on card <input id="billing-name" required autocomplete="off"></label><label>Email <input id="billing-email" type="email" required autocomplete="off"></label><label>Billing address <input id="billing-address" required autocomplete="off"></label><label>Billing ZIP <input id="billing-postal" required autocomplete="off"></label><label>Card number<div id="card-number" class="lawpay-field"></div></label><label>Expiration month <input id="exp-month" inputmode="numeric" required autocomplete="off"></label><label>Expiration year <input id="exp-year" inputmode="numeric" required autocomplete="off"></label><label>CVV<div id="card-cvv" class="lawpay-field"></div></label>{{if not .Staff}}</fieldset><fieldset id="pay-bank" disabled hidden><legend>Bank account</legend><label>Account holder <select id="bank-holder"><option value="individual">A person</option><option value="business">A business</option></select></label><p id="bank-person"><label>First name <input id="bank-given-name" required autocomplete="off"></label><label>Last name <input id="bank-surname" required autocomplete="off"></label></p><p id="bank-company" hidden><label>Business name <input id="bank-business-name" required disabled autocomplete="off"></label></p><label>Account type <select id="bank-account-type"><option value="checking">Checking</option><option value="savings">Savings</option></select></label><label>Routing number<div id="routing-number" class="lawpay-field"></div></label><label>Bank account number<div id="bank-account-number" class="lawpay-field"></div></label></fieldset>{{end}}{{if not .Staff}}<fieldset id="autopay" hidden><legend>Autopay</legend><label><input type="checkbox" id="autopay-on" name="autopay" value="true"> Pay this matter's future invoices automatically from this card or bank account, up to $<input id="autopay-cap" name="autopay_cap" inputmode="decimal" size="9" aria-label="Autopay limit per invoice in dollars"> per invoice</label><p id="autopay-terms"></p><p class="hint">You can turn off autopay at any time from your client portal.</p></fieldset>{{end}}<p id="pay-error" role="alert"></p><button id="pay-submit" type="submit" disabled>{{if .Staff}}Pay consultation fee{{else}}Deposit to trust{{end}}</button></form><p id="pay-by">Payments processed securely by LawPay. {{if .Staff}}Your card details never reach our servers.{{else}}Your card or bank account details never reach our servers.{{end}}</p><p><a href="{{.Return}}">Close</a> · <a href="/portal/pay/help">Payment help</a></p></div></div>`))
 
 type payScreenView struct {
 	CSRF, Public, Hosted, Matter, Contact, Replenishment, Return string
@@ -150,30 +150,80 @@ func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff 
 	}
 }
 
-// Both screens initialize only card-number and CVV iframe slots. Plain billing
-// fields start empty and are read only when the person submits the form.
+// Both screens initialize the card-number and CVV iframe slots. The client's screen can
+// also take a bank account (ACH) in LawPay's routing and account number slots, as the
+// plan pages do (PRD 5.2); those load when the client picks it. Plain billing fields start
+// empty and are read only when the person submits the form, and the inputs have no name,
+// so only the token reaches Togavsu.
 const payHostedFields = `(function () {
  var form=document.getElementById('pay-form'); if(!form)return;
  var out=document.getElementById('pay-error'),button=document.getElementById('pay-submit');
- var staff=form.getAttribute('data-staff')==='true',fields,ready=false,busy=false,session='',attemptLocked=false,fees={},expectedField=document.getElementById('expected-amount');
+ var staff=form.getAttribute('data-staff')==='true',fields,ready=false,bank=null,api=null,publicKey='',readyBy={card:false,bank:false},cardSet=document.getElementById('pay-card'),bankSet=document.getElementById('pay-bank'),busy=false,session='',attemptLocked=false,fees={},expectedField=document.getElementById('expected-amount'),autopayText='',moduleInit=null,moduleAttempts=new Map();
  function value(id){return document.getElementById(id).value;}
+ function el(id){return document.getElementById(id);}
+ function method(){if(staff||!bankSet)return 'card';var on=form.querySelector('input[name=pay_with]:checked');return on?on.value:'card';}
+ function business(){return value('bank-holder')==='business';}
+ function showMethod(){var m=method();if(bankSet&&!moduleInit){var b=business();cardSet.disabled=cardSet.hidden=m!=='card';bankSet.disabled=bankSet.hidden=m!=='bank';el('bank-person').hidden=b;el('bank-given-name').disabled=el('bank-surname').disabled=b;el('bank-company').hidden=!b;el('bank-business-name').disabled=!b;}
+  ready=readyBy[m];button.disabled=!ready||busy||attemptLocked;}
+ function loadBank(){if(bank||!api||!bankSet)return;try{bank=api.initializeFields({publicKey:publicKey,fields:[{selector:'#routing-number',input:{type:'routing_number'}},{selector:'#bank-account-number',input:{type:'bank_account_number'}}]},function(state){readyBy.bank=state.isReady;showMethod();});}catch(err){report('PAY-104','Payment fields could not be initialized. Please reload the page.');}}
+ function bankDetails(){var extra={account_holder_type:business()?'business':'individual',account_type:value('bank-account-type')};if(business()){extra.name=value('bank-business-name');}else{extra.given_name=value('bank-given-name');extra.surname=value('bank-surname');}return extra;}
  function showFee(){var amount=fees[value('fee-type')];if(expectedField)expectedField.value=amount===undefined?'':String(amount);document.getElementById('fee-amount').textContent=amount?'$'+(amount/100).toFixed(2):'Set the consultation fee in Admin > Payments.';}
- function report(code,detail){out.textContent=detail;fetch('/api/v1/portal/pay/client-error',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value},body:JSON.stringify({matter_id:form.getAttribute('data-matter'),error_code:code,error_message:detail,page_url:window.location.href})}).catch(function(){});}
+ function report(code,detail){out.textContent=detail;return fetch('/api/v1/portal/pay/client-error',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value},body:JSON.stringify({matter_id:form.getAttribute('data-matter'),error_code:code})}).then(function(r){return r.text();}).catch(function(){});}
+ function showAutopay(init){if(init.autopay&&init.autopay.offered){autopayText=init.autopay.authorization_text;document.getElementById('autopay-terms').textContent=autopayText;document.getElementById('autopay-cap').value=(init.autopay.default_cap_cents/100).toFixed(2);document.getElementById('autopay').hidden=false;}}
+ // PRD 5.8: with a processor module that offers autopay (it provides start_autopay_payment),
+ // the card is entered on the module's own page, so the page keeps the amount and the
+ // autopay box and hands the deposit to the module. Any other module handles the payment
+ // on its own, outside this page.
+ function moduleForm(){['pay-with','pay-card','pay-bank'].forEach(function(id){var set=el(id);if(set){set.hidden=true;set.disabled=true;}});['billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year','card-number','card-cvv'].forEach(function(id){var el=document.getElementById(id),label=el&&el.closest('label');if(el)el.required=false;if(label)label.hidden=true;});
+  var instructions=el('pay-instructions');if(instructions)instructions.textContent='Enter your deposit amount and continue to the payment module.';
+  document.getElementById('pay-by').textContent='The firm\'s payment module takes your card or bank details. They never reach our servers.';
+  document.getElementById('pay-amount').value=moduleInit.amount_cents?(moduleInit.amount_cents/100).toFixed(2):'';showAutopay(moduleInit);
+  button.textContent='Continue to payment';ready=true;button.disabled=false;}
+ async function moduleSubmit(){var body={processor_module_id:moduleInit.processor,contact_id:moduleInit.contact_id,matter_id:form.getAttribute('data-matter'),amount_cents:Math.round(Number(value('pay-amount'))*100),destination:'trust',trust_account_id:moduleInit.trust_account_id};
+  if(form.getAttribute('data-replenishment'))body.replenishment_request_id=form.getAttribute('data-replenishment');
+  // payment.plans.v1: the card or bank account is entered only on the module's page
+  // (start_autopay_payment), which opens for a deposit with the autopay box ticked, so the
+  // browser goes to authorization_url at once. This page has no card fields for a module, so
+  // with the box unticked it sends nothing and says so. Until the client gets to the module's
+  // page nothing can be charged, so a refusal leaves the form usable, and an answer with no
+  // https address is never taken as a payment.
+  if(!(autopayText&&document.getElementById('autopay-on').checked)){out.textContent='Nothing was charged. With the firm\'s payment module, this page takes a deposit only with autopay, on the module\'s own page. Tick the autopay box to go there, or contact the firm to pay another way.';return;}
+  body.autopay=true;body.autopay_cap_cents=Math.round(Number(value('autopay-cap'))*100);body.autopay_authorization_text=autopayText;
+  // A retry of the same checkout must use its original key, including after
+  // a lost response or a failed final database write.
+  var identity=JSON.stringify(body),key=moduleAttempts.get(identity);
+  if(!key){key=window.crypto.randomUUID();moduleAttempts.set(identity,key);}
+  var started;try{started=await post('/api/v1/payments/processor-initializations',body,key);}catch(err){
+   // Only a confirmed denial permits a new key. A failed replacement may
+   // leave the original payment grant active, so reuse its key.
+   if(err.code==='checkout_denied'||(err.details&&err.details.checkout_denied===true))moduleAttempts.delete(identity);throw err;}
+  var page=started.authorization_url;
+  ready=false;attemptLocked=true;
+  if(typeof page!=='string'||page.indexOf('https://')!==0){out.textContent='The payment module\'s page didn\'t open, so nothing was charged. Please contact the firm.';return;}
+  out.textContent='Opening the payment module\'s page.';window.location.href=page;}
  function post(path,body,key){var headers={'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value};if(key)headers['Idempotency-Key']=key;return fetch(path,{method:'POST',headers:headers,body:JSON.stringify(body)}).then(async function(res){var data=await res.json();if(!res.ok){var error=new Error(data.error||data.message||'Payment failed');error.code=data.code;error.details=data.details;throw error;}return data;});}
  async function start(){
-  if(!staff){var init=await post('/api/v1/portal/pay/init',{purpose:'trust_deposit',matter_id:form.getAttribute('data-matter'),replenishment_request_id:form.getAttribute('data-replenishment')});if(init.processor!=='lawpay'){out.textContent='The selected payment processor module is handling this payment.';return;}session=init.session_token;document.getElementById('pay-amount').value=init.amount_cents?(init.amount_cents/100).toFixed(2):'';}
+  if(!staff){var init=await post('/api/v1/portal/pay/init',{purpose:'trust_deposit',matter_id:form.getAttribute('data-matter'),replenishment_request_id:form.getAttribute('data-replenishment')});if(init.processor!=='lawpay'){if(init.autopay&&init.autopay.offered){moduleInit=init;moduleForm();return;}out.textContent='The selected payment processor module is handling this payment.';return;}session=init.session_token;document.getElementById('pay-amount').value=init.amount_cents?(init.amount_cents/100).toFixed(2):'';
+   // PRD 5.7: the autopay box shows only when the core offers it, with the firm's own words.
+   showAutopay(init);}
   var config=await fetch('/api/v1/payments/hosted-fields').then(async function(r){var data=await r.json();if(!r.ok)throw new Error(data.error||data.message||'Payment configuration unavailable');return data;});
   if(config.processor!=='lawpay'){out.textContent='This payment is handled by the selected payment module.';return;}
   if(staff){fees=config.fees;if(config.consult_fee_enabled===false)throw new Error('Consultation fees are off in Admin > Payments.');var fee=document.getElementById('fee-type');fee.addEventListener('change',showFee);showFee();}
+  publicKey=config.public_key;
+  if(bankSet){Array.prototype.forEach.call(form.querySelectorAll('input[name=pay_with]'),function(r){r.addEventListener('change',function(){out.textContent='';if(method()==='bank')loadBank();showMethod();});});el('bank-holder').addEventListener('change',showMethod);showMethod();}
   var script=document.createElement('script');script.src=config.hosted_fields_url;
-  script.onload=function(){try{fields=window.AffiniPay.HostedFields.initializeFields({publicKey:config.public_key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){ready=state.isReady;button.disabled=!ready||busy||attemptLocked;});}catch(err){report('PAY-104',err.message);}};
+  script.onload=function(){try{api=window.AffiniPay.HostedFields;fields=api.initializeFields({publicKey:config.public_key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){readyBy.card=state.isReady;showMethod();});if(method()==='bank')loadBank();}catch(err){report('PAY-104','Payment fields could not be initialized. Please reload the page.');}};
   script.onerror=function(){report('PAY-101','Payment SDK failed to load.');};document.head.appendChild(script);
  }
- form.addEventListener('submit',async function(event){event.preventDefault();if(busy||attemptLocked||!ready||!fields)return;busy=true;button.disabled=true;
-  try{var feeType=staff?value('fee-type'):'',expectedAmount=expectedField&&expectedField.value!==''?Number(expectedField.value):undefined;var token=await fields.getPaymentToken({name:value('billing-name'),email:value('billing-email'),address1:value('billing-address'),postal_code:value('billing-postal'),exp_month:value('exp-month'),exp_year:value('exp-year')});
+ form.addEventListener('submit',async function(event){event.preventDefault();
+  if(moduleInit){if(busy||attemptLocked||!ready)return;busy=true;button.disabled=true;try{await moduleSubmit();}catch(err){await report('PAY-105',err.message+(attemptLocked?' Please contact the firm before attempting another payment.':''));}finally{busy=false;button.disabled=!ready||attemptLocked;}return;}
+  var m=method(),use=m==='bank'?bank:fields;
+  if(busy||attemptLocked||!ready||!use)return;busy=true;button.disabled=true;
+  try{var feeType=staff?value('fee-type'):'',expectedAmount=expectedField&&expectedField.value!==''?Number(expectedField.value):undefined;var token=await use.getPaymentToken(m==='bank'?bankDetails():{name:value('billing-name'),email:value('billing-email'),address1:value('billing-address'),postal_code:value('billing-postal'),exp_month:value('exp-month'),exp_year:value('exp-year')});
    var body,path;
    if(staff){path='/api/v1/operating/pay';body={token_id:token.id,fee_type:feeType,expected_amount_cents:expectedAmount,matter_id:form.getAttribute('data-matter'),contact_id:form.getAttribute('data-contact')};}
-   else {path='/api/v1/portal/pay';body={token_id:token.id,session_token:session,amount_cents:Math.round(Number(value('pay-amount'))*100)};}
+   else {path='/api/v1/portal/pay';body={token_id:token.id,session_token:session,amount_cents:Math.round(Number(value('pay-amount'))*100)};
+    if(autopayText&&document.getElementById('autopay-on').checked){body.autopay=true;body.autopay_cap_cents=Math.round(Number(value('autopay-cap'))*100);body.autopay_authorization_text=autopayText;}}
    var key=window.crypto.randomUUID();
    // A lost response can hide a successful charge. Never tokenize or charge again
    // from this attempt, including after subsequent SDK readiness callbacks.
@@ -181,8 +231,9 @@ const payHostedFields = `(function () {
    var result=await post(path,body,key);
    if(result.processor&&result.processor!=='lawpay'){ready=false;out.textContent='This payment is handled by the selected payment module.';return;}
    if(result.ok!==true||!result.payment_id||!result.lawpay_transaction_id||!['COMPLETED','AUTHORIZED','completed'].includes(result.status)){ready=false;throw new Error('Payment was not confirmed. Please contact the firm before attempting another payment.');}
+   if(result.autopay_note){ready=false;out.textContent=result.autopay_note;var back=document.createElement('a');back.href=form.getAttribute('data-return');back.textContent='Back to the portal';out.appendChild(document.createTextNode(' '));out.appendChild(back);return;}
    window.location.href=form.getAttribute('data-return');
-  }catch(err){if(staff&&err.code==='consult_fee_changed'&&err.details&&Number.isInteger(err.details.amount_cents)){fees[feeType]=err.details.amount_cents;showFee();if(err.details.enabled===true){attemptLocked=false;out.textContent='The consultation fee changed. Review the current price and submit again to confirm.';}else{out.textContent='Consultation fees are off in Admin > Payments.';}}else{report('PAY-105',err.message+(attemptLocked?' Please contact the firm before attempting another payment.':''));}}finally{busy=false;button.disabled=!ready||attemptLocked;}
+  }catch(err){if(staff&&err.code==='consult_fee_changed'&&err.details&&Number.isInteger(err.details.amount_cents)){fees[feeType]=err.details.amount_cents;showFee();if(err.details.enabled===true){attemptLocked=false;out.textContent='The consultation fee changed. Review the current price and submit again to confirm.';}else{out.textContent='Consultation fees are off in Admin > Payments.';}}else{report('PAY-105',(attemptLocked?err.message:'Payment details could not be tokenized. Please check the payment fields.')+(attemptLocked?' Please contact the firm before attempting another payment.':''));}}finally{busy=false;button.disabled=!ready||attemptLocked;}
  });
  start().catch(function(err){report('PAY-INIT',err.message);});
 })();`

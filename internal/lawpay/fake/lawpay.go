@@ -55,6 +55,7 @@ type LawPay struct {
 	tokens   map[string]string // charge id to the token it was paid with
 	idem     map[string]idemResult
 	outcome  string
+	refusals map[string][]*adapters.LawPayError // RefuseNext's answers, by call name
 
 	// Calls made, by kind.
 	ChargeCalls, RefundCalls, ReadCalls int
@@ -66,7 +67,7 @@ type LawPay struct {
 // Advance and SetZone control it.
 func NewLawPay() *LawPay {
 	return &LawPay{txs: map[string]adapters.Transaction{}, recs: map[string]*recurring{}, tokens: map[string]string{},
-		idem: map[string]idemResult{}, RecurringCalls: map[string]int{}, now: time.Now().UTC(), zone: time.UTC, outcome: Paid}
+		idem: map[string]idemResult{}, refusals: map[string][]*adapters.LawPayError{}, RecurringCalls: map[string]int{}, now: time.Now().UTC(), zone: time.UTC, outcome: Paid}
 }
 
 // Script queues outcomes for the next calls, in order: "decline" or "network" for a charge,
@@ -78,11 +79,32 @@ func NewLawPay() *LawPay {
 // CreateRecurring, the updates, the cancels and ScheduleFromCharge) takes effect at 8am,
 // then the answer is lost and the caller gets ErrNetwork. A repeat with the same
 // idempotency key then gets the first answer. "list_network" fails only the next
-// ListOccurrences, as if 8am never saw it.
+// ListOccurrences and "cancel_network" only the next CancelScheduled, as if 8am never
+// saw it. "cancel_still_active" and "cancel_other_id" answer the next CancelScheduled
+// without cancelling (see CancelScheduled).
 func (f *LawPay) Script(outcomes ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.next = append(f.next, outcomes...)
+}
+
+// RefuseNext makes the next call named call (a method name, such as Charge,
+// ScheduleFromCharge or CancelScheduled) answer e, as 8am's error answer, and do nothing
+// else. e is used as given: a test puts LawPay's own words, or a code Togavsu doesn't
+// know, in it to check that nothing keeps them (PLN-13). Several queue in order.
+func (f *LawPay) RefuseNext(call string, e *adapters.LawPayError) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refusals[call] = append(f.refusals[call], e)
+}
+
+// refusal takes the next RefuseNext answer for call; the caller holds f.mu.
+func (f *LawPay) refusal(call string) error {
+	for i, e := range f.refusals[call] {
+		f.refusals[call] = f.refusals[call][i+nextIndex:]
+		return e
+	}
+	return nil
 }
 
 func (f *LawPay) take(kinds ...string) string {
@@ -112,6 +134,9 @@ func (f *LawPay) Charge(_ context.Context, r adapters.ChargeRequest) (adapters.T
 	defer f.mu.Unlock()
 	f.ChargeCalls++
 	f.Charges = append(f.Charges, r)
+	if err := f.refusal("Charge"); err != nil {
+		return adapters.Transaction{}, err
+	}
 	if res, ok, err := f.replay("Charge", r.IdempotencyKey, r); ok || err != nil {
 		tx, _ := res.(adapters.Transaction)
 		return tx, err
@@ -151,6 +176,9 @@ func (f *LawPay) Refund(_ context.Context, chargeID string, cents int64) (adapte
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.RefundCalls++
+	if err := f.refusal("Refund"); err != nil {
+		return adapters.Transaction{}, err
+	}
 	switch f.take("refund_fail", "network") {
 	case "refund_fail":
 		return adapters.Transaction{}, &adapters.LawPayError{Message: "The refund could not be processed.", Code: "refund_failed", HTTPStatus: http.StatusUnprocessableEntity}
@@ -172,6 +200,9 @@ func (f *LawPay) Transaction(_ context.Context, id string) (adapters.Transaction
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ReadCalls++
+	if err := f.refusal("Transaction"); err != nil {
+		return adapters.Transaction{}, err
+	}
 	switch f.take("read_network", "read_404") {
 	case "read_network":
 		return adapters.Transaction{}, ErrNetwork

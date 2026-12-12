@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -58,6 +59,9 @@ type TrustPosting struct {
 	// CheckNumber is the check's number when Method is check. Trust requires it on a
 	// refund or withdrawal paid by check (PRD batch 3 section 7.3).
 	CheckNumber string
+	// SetAside marks a processor payment's deposit kept for a client who lost access to the
+	// matter (txn.aside): trust takes it for a contact still on the matter in any role.
+	SetAside bool
 }
 
 // TrustPosted is the trust service's answer: the entry id and its TrustPostResult body.
@@ -108,6 +112,9 @@ type Trust interface {
 	Reverse(ctx context.Context, p domain.Principal, entryID domain.ID, reason string) (TrustPosted, error)
 	// Reversal returns the entry that reverses entryID on the matter, or zero when none does.
 	Reversal(ctx context.Context, matterID, entryID domain.ID) (domain.ID, error)
+	// Lock takes trust's write lock in the transaction ctx carries, until it ends: the lock
+	// every trust refund and reversal takes before it posts.
+	Lock(ctx context.Context) error
 	RequestReplenishment(ctx context.Context, p domain.Principal, in ReplenishmentInput) (TrustPosted, error)
 	Replenishment(ctx context.Context, p domain.Principal, id domain.ID) (TrustReplenishment, error)
 	SatisfyReplenishment(ctx context.Context, p domain.Principal, id domain.ID) (TrustPosted, error)
@@ -233,6 +240,14 @@ type Service struct {
 	// PortalLink is an invoice's client portal address for the invoice email, the same
 	// address GET /api/v1/portal/links returns (CORE-42). Nil or "" leaves the link out.
 	PortalLink func(ctx context.Context, invoice domain.ID) string
+	// autopayDB holds the invoice autopay tables (autopay_store.go); nil turns autopay off.
+	autopayDB *sql.DB
+	// autopayMu serializes autopay's LawPay calls, so a send, a balance change, the poll
+	// and a stop never act on one scheduled charge at the same time.
+	checkoutActive sync.Map // non-Postgres checkout attempt locks
+	autopayMu      sync.Mutex
+	autopayPollMu  sync.Mutex
+	autopayPolled  time.Time
 }
 
 // New returns a service.
@@ -451,6 +466,17 @@ type txn struct {
 	// rollback runs when the transaction fails, for another service's in-memory change
 	// that joined it (a custom field clear) and does not roll back with Postgres.
 	rollback []func(context.Context)
+	// overBalance is set when applyToInvoice refused an amount larger than the balance due.
+	overBalance bool
+	// aside is the processor payment this transaction completes set aside, because the
+	// client who started it lost access to the matter (setAsideCheckoutIn): complete keeps
+	// its money where the processor sent it and applies it to nothing.
+	aside domain.ID
+	// autopayMatters are the matters whose active autopay t replaced (enrollAutopayIn):
+	// after the commit, write moves their scheduled charges to the new source.
+	autopayMatters []domain.ID
+	// autopaySent is the invoice with confirmed mail or an explicit file delivery.
+	autopaySent domain.ID
 }
 
 // write serializes billing writes, runs fn in one store transaction, appends the audit rows
@@ -469,6 +495,15 @@ func (s *Service) write(ctx context.Context, p domain.Principal, fn func(t *txn)
 	if len(t.trust) > 0 && s.d.Trust != nil {
 		s.d.Trust.Committed(context.WithoutCancel(ctx), t.trust...)
 	}
+	// Invoice autopay follows each sent invoice and each balance change (PRD 5.7).
+	s.afterCommit(ctx, t)
+	// A new autopay source moves the matter's scheduled charges; the work committed with
+	// it, so the minute tick finishes it when a crash comes first.
+	for _, matter := range t.autopayMatters {
+		if !autopaySyncStopped.Load() {
+			s.syncMatter(ctx, matter)
+		}
+	}
 	return nil
 }
 
@@ -482,6 +517,9 @@ func (s *Service) commit(ctx context.Context, p domain.Principal, fn func(t *txn
 		return s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 			t.ctx = ctx
 			if err := fn(t); err != nil {
+				return err
+			}
+			if err := s.queueAutopaySync(t); err != nil {
 				return err
 			}
 			for _, e := range t.events {

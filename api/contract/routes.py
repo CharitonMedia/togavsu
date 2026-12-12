@@ -237,6 +237,7 @@ def add_routes(api: Contract) -> None:
     _admin(api)
     _modules(api)
     _payments(api)
+    _invoice_autopay(api)
     _payment_plans(api)
     finalize(api.spec)
 
@@ -2427,7 +2428,19 @@ def _billing(api: Contract) -> None:
             "walled matter the caller can't see is not_found and issues nothing. An operating destination needs "
             "payments:write on the caller and on the module; a trust destination also needs trust:write on both, "
             "checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. "
-            "The processor's later callback needs no iframe or signed-in viewer."
+            "The processor's later callback needs no iframe or signed-in viewer. "
+            "With autopay true (a client trust deposit with the autopay box ticked, on a module with its payment.plans.v1 setup, "
+            "offered only when the module also provides start_autopay_payment, since the pay page has no card fields for a module), "
+            "Togavsu then calls the module's start_autopay_payment and answers with authorization_url, the module's page where "
+            "the client enters the card or bank account; the browser goes there at once. Togavsu never stores, logs or audits that "
+            "address. An Idempotency-Key replay returns the same initialization and payment with a fresh page from the module (409 once the payment is made or the initialization is denied). "
+            "The key is bound in the transaction that stores the initialization, so first submissions sent at the same time with one key make one "
+            "initialization, one grant and one module page; the others get 409 while that page is still opening, and a later replay returns the first. "
+            "A replay checks the caller again as a new submission would: a client walled out of the matter, or no longer a party on it, gets the same "
+            "not_found and no page. If the first checkout is durably denied, 502 module_refused or module_unavailable "
+            "includes details.checkout_denied=true and its grant cannot record a payment. A replay of that denial returns 409 checkout_denied. "
+            "Only those confirmed denials permit a fresh key. If a replacement page cannot be confirmed, 502 module_unavailable "
+            "does not carry that flag; the prior grant may still record a payment, so the original key must be retained."
         ),
         tag="Billing",
         features=["payments"],
@@ -2437,7 +2450,7 @@ def _billing(api: Contract) -> None:
         response="ProcessorInitialization",
         success="201",
         events=["payment.processor_authorized"],
-        error_codes=["forbidden", "scope_denied"],
+        error_codes=["forbidden", "scope_denied", "module_unavailable", "module_refused", "checkout_denied"],
         replaceable="time",
         extra_access={**WALL, "client":"own_matter", "processor_issuance": "payment_processor", "event_read_scopes": ["payments:write"]},
     )
@@ -6715,6 +6728,121 @@ def _report_description(report_id: str) -> str:
     return "Report rows. format=csv returns text/csv with every matching row." + notes.get(report_id, "")
 
 
+def _invoice_autopay(api: Contract) -> None:
+    """Invoice autopay (batch 3 PRD 5.7 and 5.10). A client turns it on with the autopay box on the core pay page;
+    there is no endpoint that turns it on, so neither an agent nor staff can authorize it."""
+    about = (
+        " A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes "
+        "the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay "
+        "charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge "
+        "that module recorded as the payment's reference_number; the autopay and each charge it schedules record that "
+        "processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice "
+        "then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due "
+        "date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't "
+        "scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before "
+        "the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its "
+        "transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu "
+        "never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is "
+        "recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in "
+        "attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank "
+        "account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter "
+        "wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's "
+        "answers not_found."
+    )
+    access = {**WALL, "client": "own", "module_delegation": "delegated_viewer"}
+    api.add(
+        "get",
+        "/api/v1/invoice-autopay",
+        operation_id="list_invoice_autopay",
+        summary="List invoice autopay",
+        description="Lists the autopay authorizations the caller may see, newest first, each with its scheduled, paid, failed and cancelled invoice charges. matter_id and status (active or stopped) narrow the list." + about,
+        tag="Billing",
+        features=["payments"],
+        roles=ANY,
+        scopes=["payments:read"],
+        query=["matter_id", "status"],
+        response_schema=_page("InvoiceAutopay"),
+        paginate=True,
+        extra_access=access,
+    )
+    api.add(
+        "get",
+        "/api/v1/invoice-autopay/{autopay_id}",
+        operation_id="getInvoiceAutopay",
+        summary="Get one invoice autopay",
+        description="Reads one autopay authorization with its invoice charges." + about,
+        tag="Billing",
+        features=["payments"],
+        roles=ANY,
+        scopes=["payments:read"],
+        response="InvoiceAutopay",
+        extra_access=access,
+    )
+    api.add(
+        "post",
+        "/api/v1/invoice-autopay/{autopay_id}/stop",
+        operation_id="stop_invoice_autopay",
+        summary="Turn off invoice autopay",
+        description=(
+            "Turns autopay off. Every charge its processor still holds for it is cancelled first, then the autopay is stopped "
+            "with who stopped it and when. Invoices stay open. A charge a payment module says already ran is left for the "
+            "module's occurrence event to record. If the processor doesn't confirm a cancel, autopay stays on and the answer "
+            "is 502 autopay_cancel_failed; try again. If a charge needs staff to check it with its processor, such as a "
+            "schedule whose outcome stayed unknown (attention_code schedule_unknown), which the processor may still run, the "
+            "answer is 409 autopay_cancel_failed until staff mark it checked, and if the autopay's module can't be reached, 409 "
+            "module_unreachable; autopay stays on. "
+            "Stopping an autopay that is already off returns it unchanged." + about
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=DIRECTORY,
+        scopes=["payments:write"],
+        response="InvoiceAutopay",
+        events=["invoice_autopay.stopped"],
+        extra_responses={"502": {"description": "The processor didn't confirm a cancel. Autopay is still on."},
+                         "409": {"description": "The autopay's payment module can't be reached, or a charge needs staff to check it with the module. Autopay is still on."}},
+        extra_access=access,
+    )
+    api.add(
+        "post",
+        "/api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked",
+        operation_id="markInvoiceAutopayChargeChecked",
+        summary="Mark an autopay charge as checked",
+        description=(
+            "Records that staff checked, with its payment module, a scheduled charge the module couldn't cancel (attention_code "
+            "cancel_not_found or cancel_unknown), a schedule whose outcome was unknown (schedule_unknown) or a charge set aside "
+            "(set_aside). A schedule_unknown charge needs outcome, what the processor did, or the answer is 400 validation on "
+            "field outcome: collected marks the charge paid, and autopay never schedules its invoice again, so a payment staff "
+            "recorded by hand is never charged twice; not_charged lets the invoice be scheduled again. Other flags need no body. "
+            "A charge the module didn't know is marked cancelled; a charge whose fate the "
+            "module couldn't tell stays scheduled and the invoice is compared with it again, so it may be cancelled and "
+            "scheduled anew. Either one for which an earlier report from the module set money aside as a trust deposit on "
+            "the matter is settled as a mismatch whose money was set aside: the module cancels the old schedule first, then "
+            "the charge is marked paid and its invoice isn't scheduled again. "
+            "The module's occurrence event for the charge, when one comes, is still recorded. A charge set "
+            "aside (attention_code set_aside) keeps its status, and the money recorded for it stays a trust deposit; only the "
+            "flag is cleared. A scheduled module charge flagged occurrence_mismatch or transaction_conflict is cancelled with "
+            "its module first: the answer is 409 autopay_cancel_failed, the flag and hold kept, until the module confirms the "
+            "schedule ended. A mismatch whose money was set aside is then marked paid and its invoice isn't scheduled again; "
+            "otherwise the charge is marked cancelled and the invoice may be scheduled anew. When the module answers that the "
+            "schedule already ran (already_charged) and no money is recorded for the charge, the charge is marked paid with "
+            "its flag kept, so its invoice isn't scheduled again, and the answer is 409 autopay_cancel_failed asking staff to "
+            "record the payment and check it again; that next check clears the flag. A LawPay charge flagged amount_unknown "
+            "(LawPay reported it paid without a positive amount, so nothing was posted) is marked paid, since LawPay collected "
+            "it; staff record the money by hand. A charge with nothing to check is "
+            "returned unchanged. Clients can't call it." + about
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=DIRECTORY,
+        scopes=["payments:write"],
+        body="InvoiceAutopayChargeCheck",
+        response="InvoiceAutopay",
+        events=["invoice_autopay.charge_checked"],
+        extra_access={**WALL, "module_delegation": "delegated_viewer"},
+    )
+
+
 def _payments(api: Contract) -> None:
     ident = {"type": "string"}
     def obj(properties, required=()):
@@ -6723,11 +6851,14 @@ def _payments(api: Contract) -> None:
     amount = {"type": "integer", "minimum": 1, "description": "Deposit in cents, bounded by the current Admin > Payments minimum and maximum deposit settings."}
     init = obj({"purpose": {"type":"string","enum":["trust_deposit"]}, "matter_id": ident,
                 "replenishment_request_id": ident, "amount_cents": {"type":"integer","minimum":0,"description":"Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."}}, ["purpose","matter_id"])
-    pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount},["token_id","session_token"])
+    pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount,
+               "autopay":{"type":"boolean","description":"The pay page's autopay box (batch 3 PRD 5.7). True makes this charge the source for the matter's future invoices. Send it only when pay init returned autopay.offered."},
+               "autopay_cap_cents":{"type":"integer","minimum":1,"description":"With autopay: the most autopay charges for one invoice, in cents. An invoice over it isn't charged."},
+               "autopay_authorization_text":{"type":"string","description":"With autopay: the words the client agreed to, exactly as pay init returned them in autopay.authorization_text. Different words get 409 autopay_terms_changed and no charge."}},["token_id","session_token"])
     operations = [
         ("post", "/api/v1/portal/pay/init", "initPortalPay", "Sign a portal trust-deposit session", CLIENT, ["payments:write","trust:write"], init, "200"),
         ("post", "/api/v1/portal/pay", "chargePortalPay", "Charge a portal trust deposit and record it", CLIENT, ["payments:write","trust:write"], pay, "200"),
-        ("post", "/api/v1/portal/pay/client-error", "logPaymentClientError", "Log a client or staff payment error", DIRECTORY, ["payments:write"], obj({"matter_id":{**ident,"description":"Required for staff; payments:write and matter-wall access are checked on this matter."},"error_code":ident,"error_message":ident,"page_url":ident}), "204"),
+        ("post", "/api/v1/portal/pay/client-error", "logPaymentClientError", "Log a client or staff payment error", DIRECTORY, ["payments:write"], obj({"matter_id":{**ident,"description":"Required for staff; payments:write and matter-wall access are checked on this matter."},"error_code":{**ident,"description":"The pay page's error code: PAY-101 (Hosted Fields did not load), PAY-104 (Hosted Fields could not set up), PAY-105 (a submitted payment failed) or PAY-INIT (the page could not start). Any other value is stored as other. No message, address or user agent is taken from the browser; core stores the code with the page it knows, the matter, the caller and the time."},"error_message":{**ident,"description":"Legacy. Older pay pages and portal modules still send it; it is accepted and its value is discarded unread, never stored or logged."},"page_url":{**ident,"description":"Legacy. Older pay pages and portal modules still send it; it is accepted and its value is discarded unread, never stored or logged."}}), "204"),
         ("post", "/api/v1/operating/pay", "chargeOperatingFee", "Charge the consultation fee set on the server", DIRECTORY, ["payments:write"], {"$ref":"#/components/schemas/OperatingChargeWrite"}, "200"),
         ("get", "/api/v1/payments/hosted-fields", "getPaymentHostedFields", "Read Hosted Fields configuration and consultation fees", ANY, ["payments:read"], None, "200"),
         ("get", "/api/v1/invoices/{invoice_id}/payability", "getInvoicePayability", "Read core invoice payability", ANY, ["invoices:read"], None, "200"),

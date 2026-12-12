@@ -19,6 +19,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
 func (a *App) openLawPay(gateway func(string, string) adapters.LawPay, key []byte) {
@@ -129,6 +130,7 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 	})
 	a.payPageRoutes(m)
 	a.moduleCardRoutes(m)
+	a.autopayRoutes(m)
 }
 func (a *App) paymentCaller(r *http.Request, scopes ...string) (domain.Principal, error) {
 	p, err := a.principal(r)
@@ -184,8 +186,9 @@ func (a *App) portalPayJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	in.ClientIP = modules.ClientIP(r)
 	a.idempotentCharge(w, r, p, "chargePortalPay", raw, func(w http.ResponseWriter) {
-		v, err := a.Billing.PortalPay(r.Context(), p, in, r.UserAgent())
+		v, err := a.Billing.PortalPay(r.Context(), p, in)
 		if err != nil {
 			writePaymentError(w, err)
 			return
@@ -199,17 +202,24 @@ func (a *App) paymentClientErrorJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// Only the matter and a code are kept. Older pay pages and portal modules also send
+	// error_message and page_url; they are still accepted so those reports aren't lost,
+	// but their values are discarded unread and never stored or logged. Any other field
+	// is refused, and the user agent is never read, so a report can't carry a typed
+	// number or a Hosted Fields token into the log (PLN-13).
 	var in struct {
-		MatterID     domain.ID `json:"matter_id"`
-		ErrorCode    string    `json:"error_code"`
-		ErrorMessage string    `json:"error_message"`
-		PageURL      string    `json:"page_url"`
+		MatterID  domain.ID `json:"matter_id"`
+		ErrorCode string    `json:"error_code"`
+		// Legacy fields: decoded only so a strict decode accepts them, then dropped.
+		LegacyMessage *string `json:"error_message"`
+		LegacyPage    *string `json:"page_url"`
 	}
 	if err = decodeStrict(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if err = a.Billing.LogPaymentClientError(r.Context(), p, in.MatterID, in.ErrorCode, in.ErrorMessage, r.UserAgent(), in.PageURL); err != nil {
+	in.LegacyMessage, in.LegacyPage = nil, nil
+	if err = a.Billing.LogPaymentClientError(r.Context(), p, in.MatterID, in.ErrorCode); err != nil {
 		writeErr(w, err)
 		return
 	}

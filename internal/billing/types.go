@@ -169,10 +169,12 @@ type Invoice struct {
 	VoidedAt   *time.Time `json:"voided_at,omitempty"`
 	WriteOffs  []WriteOff `json:"write_offs,omitempty"`
 	SentTo     []string   `json:"sent_to,omitempty"`
-	FromDate   string     `json:"from_date,omitempty"`
-	ToDate     string     `json:"to_date,omitempty"`
-	MatterName string     `json:"matter_name"`
-	MatterNum  string     `json:"matter_number"`
+	// AutopayDeliveryPending holds the first email send until the mailer confirms delivery.
+	AutopayDeliveryPending bool   `json:"autopay_delivery_pending,omitempty"`
+	FromDate               string `json:"from_date,omitempty"`
+	ToDate                 string `json:"to_date,omitempty"`
+	MatterName             string `json:"matter_name"`
+	MatterNum              string `json:"matter_number"`
 	// PDFFileID is the invoice_pdf file record holding this invoice's stored PDFs, one
 	// immutable version per distinct rendering; PDFSHA256 is the newest stored version's hash.
 	PDFFileID domain.ID `json:"pdf_file_id,omitempty"`

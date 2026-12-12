@@ -261,3 +261,7 @@ These names extend the same catalog requirement without changing keys or default
 | `payments.plan_authorization_text` | Plan authorization text |
 | `payments.plan_poll_minutes` | Plan check interval |
 | `payments.plan_failure_notify` | Who hears about failed installments |
+| `payments.autopay_enabled` | Offer invoice autopay |
+| `payments.autopay_default_cap_cents` | Default autopay limit |
+| `payments.autopay_authorization_text` | Autopay authorization text |
+| `payments.autopay_apply_to_invoice` | Apply autopay to the invoice |

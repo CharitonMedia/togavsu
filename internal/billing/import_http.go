@@ -1,6 +1,7 @@
 package billing
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -202,13 +203,21 @@ func (h *Handler) initiateProcessor(w http.ResponseWriter, r *http.Request, p do
 		TrustAccountID         *domain.ID    `json:"trust_account_id"`
 		InvoiceID              *domain.ID    `json:"invoice_id"`
 		ReplenishmentRequestID *domain.ID    `json:"replenishment_request_id"`
+		// The pay page's autopay box (batch 3 PRD 5.7 and 5.8), as on the LawPay pay call.
+		Autopay                  bool          `json:"autopay"`
+		AutopayCapCents          *domain.Cents `json:"autopay_cap_cents"`
+		AutopayAuthorizationText string        `json:"autopay_authorization_text"`
 	}
-	h.write(w, r, p, &body, func() (int, any, error) {
+	h.writeClaimed(w, r, p, &body, func(ctx context.Context) (int, any, error) {
 		if body.AmountCents == nil {
 			return 0, nil, domain.Invalid("amount_cents", "is required")
 		}
 		in := ProcessorInput{IsProBono: body.IsProBono, FeeType: body.FeeType, ProcessorModuleID: body.ProcessorModuleID, ContactID: body.ContactID, MatterID: body.MatterID,
-			AmountCents: *body.AmountCents, Destination: body.Destination}
+			AmountCents: *body.AmountCents, Destination: body.Destination, Autopay: body.Autopay, AutopayCapCents: body.AutopayCapCents,
+			AutopayAuthorizationText: body.AutopayAuthorizationText, ClientIP: r.RemoteAddr}
+		if h.ClientIP != nil {
+			in.ClientIP = h.ClientIP(r)
+		}
 		if body.TrustAccountID != nil {
 			in.TrustAccountID = *body.TrustAccountID
 		}
@@ -223,7 +232,13 @@ func (h *Handler) initiateProcessor(w http.ResponseWriter, r *http.Request, p do
 				return 0, nil, err
 			}
 		}
-		row, err := h.Svc.InitiateProcessorPayment(r.Context(), p, in)
-		return http.StatusCreated, ProcessorInitView(row), err
+		row, err := h.Svc.InitiateProcessorPayment(ctx, p, in)
+		view := ProcessorInitView(row)
+		if row.AuthorizationURL != "" {
+			// payment.plans.v1: the module's page for this payment, for the browser alone.
+			// h.write never keeps an answer that carries it.
+			view["authorization_url"] = row.AuthorizationURL
+		}
+		return http.StatusCreated, view, err
 	})
 }

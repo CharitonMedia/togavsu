@@ -536,6 +536,10 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `GET` | `/api/v1/operating/payments/{payment_id}` | `getOperatingIntakePayment` | required:getOperatingIntakePayment | admin, attorney, staff | payments:read |
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
+| payments | `GET` | `/api/v1/invoice-autopay` | `list_invoice_autopay` | required:list_invoice_autopay | admin, attorney, staff, accountant, client | payments:read |
+| payments | `GET` | `/api/v1/invoice-autopay/{autopay_id}` | `getInvoiceAutopay` | required:getInvoiceAutopay | admin, attorney, staff, accountant, client | payments:read |
+| payments | `POST` | `/api/v1/invoice-autopay/{autopay_id}/stop` | `stop_invoice_autopay` | required:stop_invoice_autopay | admin, attorney, staff, client | payments:write |
+| payments | `POST` | `/api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked` | `markInvoiceAutopayChargeChecked` | required:markInvoiceAutopayChargeChecked | admin, attorney, staff, client | payments:write |
 | payment-plans | `GET` | `/api/v1/payment-plans` | `listPaymentPlans` | required:listPaymentPlans | admin, attorney, staff, accountant, client | payments:read |
 | payment-plans | `POST` | `/api/v1/payment-plans` | `createPaymentPlan` | required:createPaymentPlan | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/preview` | `previewPaymentPlan` | required:previewPaymentPlan | admin, attorney, staff | payments:write |
@@ -549,4 +553,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 543.
+Operations: 547.

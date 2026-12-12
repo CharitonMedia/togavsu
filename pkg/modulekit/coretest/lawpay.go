@@ -17,6 +17,7 @@ type LawPay struct {
 	server  *httptest.Server
 	decline bool
 	charges []LawPayCharge
+	sched   lawPaySchedules
 	core    *Core
 	// recurring holds the recurring charges payment plans set up (plans.go).
 	recurring []*LawPayRecurring
@@ -33,7 +34,7 @@ func newLawPay(c *Core) *LawPay {
 	l := &LawPay{core: c}
 	l.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if l.serveRecurring(w, r) {
+		if l.serveScheduled(w, r) || l.serveRecurring(w, r) {
 			return
 		}
 		if r.Method != "POST" || r.URL.Path != "/charges" {

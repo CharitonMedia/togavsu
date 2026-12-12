@@ -14,7 +14,8 @@ import (
 
 // moduleEventDetail fills the ids and amount of an invoices.* module event (CORE-41):
 // the invoice id and its balance due. An invoice that is gone goes out with its id only.
-// payments.plan_* events carry the plan, the installment, the payment and an amount.
+// payments.plan_* events carry the plan, the installment, the payment and an amount;
+// payments.autopay_* events carry their charge's ids and amount.
 func (a *App) moduleEventDetail(ctx context.Context, ev domain.Event) (modules.EventDetail, error) {
 	var d modules.EventDetail
 	if a.Billing == nil {
@@ -24,6 +25,9 @@ func (a *App) moduleEventDetail(ctx context.Context, ev domain.Event) (modules.E
 		plan, occurrence, payment, cents, err := a.Billing.PlanEventDetail(ctx, ev)
 		d.PlanID, d.OccurrenceID, d.PaymentID, d.AmountCents = plan, occurrence, payment, cents
 		return d, err
+	}
+	if ev.RecordType == billing.AutopayChargeRecord {
+		return a.autopayEventDetail(ctx, ev)
 	}
 	if ev.RecordType != "invoice" {
 		return d, nil
@@ -91,4 +95,18 @@ func (a *App) runDueSoon(ctx context.Context) {
 	if _, err := a.PublishInvoicesDueSoon(ctx); err != nil && ctx.Err() == nil {
 		log.Printf("core: invoices due soon: %v", err)
 	}
+}
+
+// autopayEventDetail fills a payments.autopay_* delivery from its charge: the autopay,
+// the invoice, the payment once there is one, and the amount (CORE-41). Never card or
+// bank details.
+func (a *App) autopayEventDetail(ctx context.Context, ev domain.Event) (modules.EventDetail, error) {
+	var d modules.EventDetail
+	c, err := a.Billing.AutopayChargeDetail(ctx, ev.RecordID)
+	if err != nil || c == nil {
+		return d, err
+	}
+	cents := int64(c.AmountCents)
+	d.AutopayID, d.InvoiceID, d.PaymentID, d.AmountCents = string(c.AutopayID), string(c.InvoiceID), string(c.PaymentID), &cents
+	return d, nil
 }

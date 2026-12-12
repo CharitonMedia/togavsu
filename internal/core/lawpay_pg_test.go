@@ -115,7 +115,7 @@ func TestPMSCoreTrustChargeAndFailures(t *testing.T) {
 	if _, err := su.Exec(`ALTER TABLE core.payments DROP CONSTRAINT synthetic_lawpay_failure`); err != nil {
 		t.Fatal(err)
 	}
-	c.must(204, "POST", "/api/v1/portal/pay/client-error", map[string]any{"matter_id": matter, "error_code": "PAY-101", "error_message": "Synthetic SDK failure", "page_url": "/portal/pay"})
+	c.must(204, "POST", "/api/v1/portal/pay/client-error", map[string]any{"matter_id": matter, "error_code": "PAY-101"})
 	if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log'`) != 3 {
 		t.Fatal("browser error not logged")
 	}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,6 +104,12 @@ type PayInit struct {
 	SessionToken string       `json:"session_token,omitempty"`
 	AmountCents  domain.Cents `json:"amount_cents"`
 	Processor    string       `json:"processor"`
+	// Autopay is the autopay box the pay page shows, when it is offered (PRD 5.7).
+	Autopay *AutopayOffer `json:"autopay,omitempty"`
+	// With a processor module, ContactID and TrustAccountID are what the pay page sends
+	// to processor-initializations for this deposit (PRD 5.8).
+	ContactID      domain.ID `json:"contact_id,omitempty"`
+	TrustAccountID domain.ID `json:"trust_account_id,omitempty"`
 }
 
 func (s *Service) depositAmount(ctx context.Context, n domain.Cents, optional bool) error {
@@ -158,7 +165,14 @@ func (s *Service) InitPortalPay(ctx context.Context, p domain.Principal, in PayR
 	}
 	out := PayInit{Processor: s.setting(ctx, "payments.processor"), AmountCents: in.AmountCents}
 	if out.Processor != BuiltinLawPay {
-		return out, s.ValidatePaymentProcessor(ctx, out.Processor)
+		if err := s.ValidatePaymentProcessor(ctx, out.Processor); err != nil {
+			return out, err
+		}
+		out.ContactID, out.TrustAccountID = u.ContactID, domain.ID(s.setting(ctx, "lawpay.core_trust_account"))
+		if offer := s.autopayOfferFor(ctx, out.Processor); offer.Offered {
+			out.Autopay = &offer
+		}
+		return out, nil
 	}
 	st, err := s.lawPaySettings(ctx)
 	if err != nil {
@@ -168,6 +182,9 @@ func (s *Service) InitPortalPay(ctx context.Context, p domain.Principal, in PayR
 		return out, err
 	}
 	out.SessionToken, err = s.signPaySession(PaySession{ContactID: u.ContactID, MatterID: in.MatterID, Destination: DestTrust, Purpose: in.Purpose, AmountCents: in.AmountCents, ReplenishmentRequestID: in.ReplenishmentRequestID, IssuedAt: s.now()})
+	if offer := s.autopayOffer(ctx); offer.Offered {
+		out.Autopay = &offer
+	}
 	return out, err
 }
 func (s *Service) signPaySession(v PaySession) (string, error) {
@@ -207,6 +224,14 @@ type PayInput struct {
 	TokenID      string        `json:"token_id"`
 	SessionToken string        `json:"session_token"`
 	AmountCents  *domain.Cents `json:"amount_cents,omitempty"`
+	// Autopay is the pay page's autopay box: with it ticked, this charge becomes the source
+	// for the matter's future invoices up to AutopayCapCents each, under the words the
+	// client saw (PRD 5.7). The words must match the current setting.
+	Autopay                  bool          `json:"autopay,omitempty"`
+	AutopayCapCents          *domain.Cents `json:"autopay_cap_cents,omitempty"`
+	AutopayAuthorizationText string        `json:"autopay_authorization_text,omitempty"`
+	// ClientIP is the address the request came from, set by the core's handler.
+	ClientIP string `json:"-"`
 }
 type PayResult struct {
 	OK            bool         `json:"ok"`
@@ -215,6 +240,10 @@ type PayResult struct {
 	TransactionID string       `json:"lawpay_transaction_id"`
 	AmountCents   domain.Cents `json:"amount_cents"`
 	Status        string       `json:"status"`
+	// AutopayID is the autopay this payment turned on. AutopayNote says why it didn't
+	// turn on when the payment went through but autopay couldn't be saved.
+	AutopayID   domain.ID `json:"autopay_id,omitempty"`
+	AutopayNote string    `json:"autopay_note,omitempty"`
 }
 
 // PaymentError preserves the PMS error body and its HTTP status, including the
@@ -226,7 +255,7 @@ type PaymentError struct {
 }
 
 func (e *PaymentError) Error() string { return e.Message }
-func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput, userAgent string) (PayResult, error) {
+func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput) (PayResult, error) {
 	if !ClientOnly(p) {
 		return PayResult{}, domain.Forbidden("a portal payment requires a client identity")
 	}
@@ -234,6 +263,8 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 		return PayResult{}, domain.Invalid("token_id", "token_id and session_token required")
 	}
 	if s.setting(ctx, "payments.processor") != BuiltinLawPay {
+		// With a processor module the pay page posts to processor-initializations, which
+		// carries the autopay box too (PRD 5.8).
 		return PayResult{}, domain.Conflict("Use the selected payment processor module")
 	}
 	v, err := s.verifyPaySession(ctx, in.SessionToken)
@@ -263,6 +294,9 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err = s.depositAmount(ctx, amount, false); err != nil {
 		return PayResult{}, err
 	}
+	if err = s.checkAutopayInput(ctx, p, in.autopayAsk(), BuiltinLawPay, v.MatterID, v.ContactID); err != nil {
+		return PayResult{}, err
+	}
 	st, err := s.lawPaySettings(ctx)
 	if err != nil {
 		return PayResult{}, err
@@ -275,11 +309,28 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err != nil {
 		return PayResult{}, err
 	}
+	// The autopay box is saved with the deposit, in its transaction. turnOnAutopay below
+	// runs only when that save failed and the deposit committed without it.
+	var ask *autopayAsk
+	if in.Autopay {
+		a := in.autopayAsk()
+		a.AuthorizedAt = s.now()
+		ask = &a
+	}
 	tx, err := s.gateway(st).Charge(ctx, adapters.ChargeRequest{AccountID: st.trust, TokenID: in.TokenID, AmountCents: int64(amount)})
-	if err = s.chargeError(ctx, tx, err, amount, v.MatterID, userAgent); err != nil {
+	if err = s.chargeError(ctx, tx, err, amount, v.MatterID); err != nil {
 		return PayResult{}, err
 	}
-	return s.recordChargedPayment(ctx, p, v.ContactID, v.MatterID, st.trustID, repl, amount, DestTrust, "trust_deposit", tx, userAgent)
+	res, err := s.recordChargedPayment(ctx, p, v.ContactID, v.MatterID, st.trustID, repl, amount, DestTrust, "trust_deposit", tx, ask)
+	if err != nil || !in.Autopay || !res.AutopayID.IsZero() || paymentStopped.Load() {
+		return res, err
+	}
+	if res.AutopayID, err = s.turnOnAutopay(context.WithoutCancel(ctx), p.UserID, *ask, v.ContactID, v.MatterID,
+		autopaySource{Processor: BuiltinLawPay, ChargeID: res.TransactionID, PaymentID: res.PaymentID}); err != nil {
+		s.logPaymentError(ctx, v.MatterID, "PAY-AUTOPAY-SAVE", "Autopay could not be saved after LawPay charge "+tx.ID+": "+err.Error())
+		res.AutopayNote = "Your payment went through, but autopay couldn't be turned on. Pay again with the box ticked, or contact the firm."
+	}
+	return res, nil
 }
 
 // activePayReplenishment preserves the session's matter/client binding while
@@ -304,35 +355,60 @@ func (s *Service) activePayReplenishment(ctx context.Context, p domain.Principal
 	return id, nil
 }
 
-func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err error, expected domain.Cents, matter domain.ID, ua string) error {
+// knownTxStatus is a LawPay transaction status Togavsu knows, or "unknown", so a status
+// that quotes anything else isn't logged.
+func knownTxStatus(status string) string {
+	switch status {
+	case "COMPLETED", "AUTHORIZED", "SETTLED", "PENDING", "DECLINED", "FAILED", "VOIDED", "REFUNDED", "":
+		return status
+	}
+	return adapters.UnknownCode
+}
+
+// lawPayRefusal logs LawPay's error answer to a charge or a plan's setup and returns the
+// error the browser gets. Only the error's known code (adapters.SafeCode) and its HTTP
+// status are kept, and the browser gets the fixed sentence for that code: LawPay's own
+// words can quote what the client typed or the Hosted Fields token, so they are never
+// logged, stored or shown (PLN-13). refused is what a 4xx answer means for the payment.
+func (s *Service) lawPayRefusal(ctx context.Context, matter domain.ID, lp *adapters.LawPayError, refused string) *PaymentError {
+	code := lp.SafeCode()
+	s.logPaymentError(ctx, matter, "PAY-LP-"+clip(code, domain.LawPayErrorCodeChars), fmt.Sprintf("LawPay answered HTTP %d with error code %s.", lp.HTTPStatus, code))
+	if lp.HTTPStatus >= http.StatusInternalServerError {
+		return &PaymentError{Message: "LawPay had a problem and didn't confirm the payment. Please contact the firm before you try again.", Code: code, HTTPStatus: http.StatusBadGateway}
+	}
+	return &PaymentError{Message: lp.SafeMessage() + " " + refused, Code: code, HTTPStatus: http.StatusUnprocessableEntity}
+}
+
+func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err error, expected domain.Cents, matter domain.ID) error {
 	if err != nil {
 		var lp *adapters.LawPayError
 		if errors.As(err, &lp) {
-			s.logPaymentError(ctx, matter, "PAY-LP-"+clip(lp.Code, domain.LawPayErrorCodeChars), fmt.Sprintf("LawPay %d: %s", lp.HTTPStatus, lp.Message), ua, "")
-			status := http.StatusUnprocessableEntity
-			if lp.HTTPStatus >= http.StatusInternalServerError {
-				status = http.StatusBadGateway
-			}
-			return &PaymentError{Message: lp.Message, Code: lp.Code, HTTPStatus: status}
+			return s.lawPayRefusal(ctx, matter, lp, "No charge was made.")
 		}
-		s.logPaymentError(ctx, matter, "PAY-LP-EXC", err.Error(), ua, "")
+		s.logPaymentError(ctx, matter, "PAY-LP-EXC", err.Error())
 		return &PaymentError{Message: "The payment hit an error. Togavsu couldn't confirm whether the card was charged.", HTTPStatus: http.StatusInternalServerError}
 	}
 	if tx.Status == "DECLINED" || tx.Status == "FAILED" {
-		s.logPaymentError(ctx, matter, "PAY-CHRG-"+clip(tx.Status, domain.LawPayChargeStatusChars), "LawPay charge "+tx.ID+" returned status "+tx.Status, ua, "")
+		s.logPaymentError(ctx, matter, "PAY-CHRG-"+clip(tx.Status, domain.LawPayChargeStatusChars), "LawPay charge "+tx.ID+" returned status "+tx.Status)
 		return &PaymentError{Message: "Card " + strings.ToLower(tx.Status) + ". No charge was made.", Code: "charge_" + strings.ToLower(tx.Status), HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	if tx.ID == "" || tx.Status != "COMPLETED" && tx.Status != "AUTHORIZED" || tx.AmountCents != int64(expected) {
-		s.logPaymentError(ctx, matter, "PAY-CHRG-UNKNOWN", "LawPay did not confirm charge: transaction="+tx.ID+" status="+tx.Status, ua, "")
+		s.logPaymentError(ctx, matter, "PAY-CHRG-UNKNOWN", "LawPay did not confirm charge: transaction="+tx.ID+" status="+knownTxStatus(tx.Status))
 		return &PaymentError{Message: "Payment outcome is not confirmed. Please contact the firm before attempting another payment.", Code: "payment_outcome_unknown", TransactionID: tx.ID, HTTPStatus: http.StatusBadGateway}
 	}
 	return nil
 }
-func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, contact, matter, account, repl domain.ID, amount domain.Cents, dest, fee string, tx adapters.Transaction, ua string) (PayResult, error) {
+
+// recordChargedPayment records a payment LawPay charged. ask, when set, is the autopay
+// box the client ticked: it is saved in the payment's own transaction (enrollWithPayment),
+// so the consent commits with the payment. A failure to save it leaves the payment as it
+// is, with no AutopayID.
+func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, contact, matter, account, repl domain.ID, amount domain.Cents, dest, fee string, tx adapters.Transaction, ask *autopayAsk) (PayResult, error) {
 	// Gateway approval is irreversible here. Finish recording and diagnostics even
 	// when the browser disconnects; retain transaction values without a new deadline.
 	ctx = context.WithoutCancel(ctx)
 	var row Payment
+	var autopayID domain.ID
 	// The client role stays read-only; this write executes the verified payment intent.
 	actor := p
 	if ClientOnly(p) {
@@ -345,7 +421,11 @@ func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, 
 		if err != nil {
 			return err
 		}
-		row, err = s.buildPayment(t.ctx, actor, PaymentInput{ContactID: contact, MatterID: matter, AmountCents: amount, Destination: dest, TrustAccountID: account, Method: "card", Status: PayCompleted, ReferenceNumber: tx.ID, ReplenishmentRequestID: repl})
+		method := "card"
+		if strings.EqualFold(tx.MethodType, "bank") {
+			method = "ach"
+		}
+		row, err = s.buildPayment(t.ctx, actor, PaymentInput{ContactID: contact, MatterID: matter, AmountCents: amount, Destination: dest, TrustAccountID: account, Method: method, Status: PayCompleted, ReferenceNumber: tx.ID, ReplenishmentRequestID: repl})
 		if err != nil {
 			return err
 		}
@@ -356,14 +436,27 @@ func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, 
 		}
 		row.FeeType = fee
 		row.ProcessedAt = &now
-		return s.insertPayment(t, &row)
+		if err := s.insertPayment(t, &row); err != nil {
+			return err
+		}
+		if ask == nil {
+			return nil
+		}
+		var failed error
+		autopayID, failed, err = s.enrollWithPayment(t, p.UserID, *ask, contact, matter, autopaySource{Processor: BuiltinLawPay, ChargeID: tx.ID, PaymentID: row.ID})
+		if failed != nil {
+			log.Printf("autopay: not saved with LawPay charge %s; trying again after the payment commits: %v", tx.ID, failed)
+		}
+		return err
 	})
 	if err != nil {
-		s.logPaymentError(ctx, matter, "PAY-DB-POST", fmt.Sprintf("Post-charge DB write failed for LawPay txn %s amount=%d: %v", tx.ID, amount, err), ua, "")
-		s.sendMissedChargeEmail(ctx, contact, matter, amount, dest, tx.ID)
+		s.logPaymentError(ctx, matter, "PAY-DB-POST", fmt.Sprintf("Post-charge DB write failed for LawPay txn %s amount=%d: %v", tx.ID, amount, err))
+		// The matter's wall holds here too, autopay enrollment or not: someone outside it
+		// gets only the note that names nothing.
+		s.sendWalledMissedChargeEmail(ctx, contact, matter, amount, dest, tx.ID)
 		return PayResult{}, &PaymentError{Message: "Your card was charged but we could not finalize the deposit record. Please contact the firm immediately and reference transaction " + tx.ID, Code: "post_charge_write_failed", TransactionID: tx.ID, HTTPStatus: http.StatusInternalServerError}
 	}
-	return PayResult{OK: true, PaymentID: row.ID, LedgerID: row.TrustEntryID, TransactionID: tx.ID, AmountCents: amount, Status: tx.Status}, nil
+	return PayResult{OK: true, PaymentID: row.ID, LedgerID: row.TrustEntryID, TransactionID: tx.ID, AmountCents: amount, Status: tx.Status, AutopayID: autopayID}, nil
 }
 
 // OperatingFee is the server-authoritative online intake fee. Phone-intake modules
@@ -418,7 +511,7 @@ func (s *Service) ChargeOperatingAmount(ctx context.Context, p domain.Principal,
 		return adapters.Transaction{}, domain.Conflict("LawPay operating account is not configured")
 	}
 	tx, err := s.gateway(st).Charge(ctx, adapters.ChargeRequest{AccountID: st.operating, TokenID: token, AmountCents: int64(amount)})
-	if err = s.chargeError(ctx, tx, err, amount, "", ""); err != nil {
+	if err = s.chargeError(ctx, tx, err, amount, ""); err != nil {
 		return tx, err
 	}
 	tx.AmountCents = int64(amount)
@@ -434,7 +527,7 @@ func (s *Service) ValidateConsultPayment(ctx context.Context, p domain.Principal
 // it. The transaction id comes from CreateOperatingCharge, not from browser card data.
 func (s *Service) RecordConsultPayment(ctx context.Context, p domain.Principal, contact, matter domain.ID, fee string, tx adapters.Transaction) (PayResult, error) {
 	amount := domain.Cents(tx.AmountCents)
-	return s.recordChargedPayment(ctx, p, contact, matter, "", "", amount, DestOperating, fee, tx, "")
+	return s.recordChargedPayment(ctx, p, contact, matter, "", "", amount, DestOperating, fee, tx, nil)
 }
 
 func clip(s string, n int) string {
@@ -445,28 +538,82 @@ func clip(s string, n int) string {
 	return s
 }
 
+// PaymentErrorLog is one entry of the firm's payment error log written by the server.
+// It holds no browser header: no user agent and no referrer. Those are the browser's own
+// text and could carry what was typed, such as a card or bank account number (PLN-13), so
+// logPaymentError takes neither and no caller can pass one.
 type PaymentErrorLog struct {
 	domain.Meta
 	MatterID     domain.ID `json:"matter_id,omitempty"`
 	ErrorCode    string    `json:"error_code"`
 	ErrorMessage string    `json:"error_message"`
-	UserAgent    string    `json:"user_agent"`
-	PageURL      string    `json:"page_url"`
 }
 
-func (s *Service) logPaymentError(ctx context.Context, matter domain.ID, code, message, ua, page string) {
+func (s *Service) logPaymentError(ctx context.Context, matter domain.ID, code, message string) {
 	// Logging is best effort, as in the PMS, and never replaces the payment error.
 	meta, err := s.meta(domain.SystemPrincipal())
 	if err != nil {
 		log.Printf("payment_error_log: %v", err)
 		return
 	}
-	row := PaymentErrorLog{Meta: meta, MatterID: matter, ErrorCode: clip(code, domain.PaymentErrorCodeMaxChars), ErrorMessage: clip(message, domain.PaymentErrorMessageMaxChars), UserAgent: clip(ua, domain.PaymentErrorContextMaxChars), PageURL: clip(page, domain.PaymentErrorContextMaxChars)}
+	row := PaymentErrorLog{Meta: meta, MatterID: matter, ErrorCode: clip(code, domain.PaymentErrorCodeMaxChars), ErrorMessage: clip(message, domain.PaymentErrorMessageMaxChars)}
 	if err = s.d.Store.Put(ctx, "payment_error_log", string(row.ID), row); err != nil {
 		log.Printf("payment_error_log insert failed: %v", err)
 	}
 }
-func (s *Service) LogPaymentClientError(ctx context.Context, p domain.Principal, matter domain.ID, code, message, ua, page string) error {
+
+// PaymentClientErrorCodes are the only codes a payment page reports, as core's pay
+// pages send them (internal/core/lawpay_pages.go): PAY-101 the Hosted Fields script did
+// not load, PAY-104 Hosted Fields could not set up its card or bank fields, PAY-105 a
+// submitted payment failed and PAY-INIT the page could not start. Any other code is
+// stored as PaymentClientErrorOther.
+var PaymentClientErrorCodes = []string{"PAY-101", "PAY-104", "PAY-105", "PAY-INIT"}
+
+// PaymentClientErrorOther is stored for a reported code outside PaymentClientErrorCodes.
+const PaymentClientErrorOther = "other"
+
+// PaymentClientErrorLog is a browser's payment error report. It holds a known code and
+// what the server knows about the report (who sent it and when, in CreatedBy and
+// CreatedAt, the page and the matter) and no text from the browser, so a Hosted Fields
+// error that quotes a typed number or a token can't store it (PLN-13). It shares the
+// payment_error_log kind with the server's own payment errors.
+type PaymentClientErrorLog struct {
+	domain.Meta
+	MatterID  domain.ID `json:"matter_id,omitempty"`
+	ErrorCode string    `json:"error_code"`
+	Page      string    `json:"page"`
+	ModuleID  string    `json:"module_id,omitempty"`
+}
+
+// paymentClientErrorCode returns code when it is a known pay page code, and
+// PaymentClientErrorOther for anything else.
+func paymentClientErrorCode(code string) string {
+	if slices.Contains(PaymentClientErrorCodes, code) {
+		return code
+	}
+	return PaymentClientErrorOther
+}
+
+// paymentClientErrorPage is the page the server knows the report came from: core's
+// client pay page or staff payment page for a signed-in browser, the module for a
+// module call, and the API for any other caller.
+func paymentClientErrorPage(p domain.Principal) string {
+	switch {
+	case p.ModuleID != "":
+		return "module"
+	case !browserSession(p):
+		return "api"
+	case ClientOnly(p):
+		return "/portal/pay"
+	default:
+		return "/billing/take-payment"
+	}
+}
+
+// LogPaymentClientError stores a browser's payment error report: the code, when it is one
+// of PaymentClientErrorCodes (otherwise "other"), and server-derived context. It takes no
+// message, address or user agent from the browser.
+func (s *Service) LogPaymentClientError(ctx context.Context, p domain.Principal, matter domain.ID, code string) error {
 	if p.UserID.IsZero() {
 		return domain.Forbidden("payment identity required")
 	}
@@ -489,10 +636,16 @@ func (s *Service) LogPaymentClientError(ctx context.Context, p domain.Principal,
 			return err
 		}
 	}
-	if code == "" {
-		code = "PAY-UNKNOWN"
+	// Logging is best effort, as in the PMS, and never replaces the payment error.
+	meta, err := s.meta(p)
+	if err != nil {
+		log.Printf("payment_error_log: %v", err)
+		return nil
 	}
-	s.logPaymentError(ctx, matter, code, message, ua, page)
+	row := PaymentClientErrorLog{Meta: meta, MatterID: matter, ErrorCode: paymentClientErrorCode(code), Page: paymentClientErrorPage(p), ModuleID: p.ModuleID}
+	if err = s.d.Store.Put(ctx, "payment_error_log", string(row.ID), row); err != nil {
+		log.Printf("payment_error_log insert failed: %v", err)
+	}
 	return nil
 }
 
@@ -523,6 +676,9 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) error {
 		log.Printf("lawpay_webhook_log insert failed: %v", err)
 		return err
 	}
+	// A notice that names a scheduled autopay charge makes Togavsu read that charge from
+	// LawPay; the notice itself records nothing.
+	defer s.autopayNudge(ctx, raw)
 	if parseErr != nil || transactionID == "unknown" {
 		return nil
 	}

@@ -131,6 +131,8 @@ type page struct {
 	FeeItems     []FeeItem
 	Unbilled     []unbilledSource
 	InterestOn   bool
+	// Autopay is the invoice's scheduled autopay charge ("Autopay on {date}", PRD 5.7).
+	Autopay *AutopayCharge
 	// MarkupOn is billing.expense_markup_enabled. MarkupColumn shows the expense list's
 	// markup column: markup is on, or a listed expense keeps a stored markup.
 	MarkupOn     bool
@@ -439,6 +441,9 @@ func (h *Handler) invoicePage(_ http.ResponseWriter, r *http.Request, p domain.P
 		}
 	}
 	pg.InterestOn = h.Svc.setting(ctx, "billing.late_interest_enabled") == "true"
+	if pg.Autopay, err = h.Svc.InvoiceAutopayCharge(ctx, p, inv.ID); err != nil {
+		return "", err
+	}
 	return "invoice.html", nil
 }
 

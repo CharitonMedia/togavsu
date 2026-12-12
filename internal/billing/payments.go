@@ -285,12 +285,19 @@ func (s *Service) insertPayment(t *txn, row *Payment) error {
 }
 
 // complete applies a payment that just became completed: it reduces the invoice balance or
-// posts the trust deposit. An operating payment may not exceed the balance due.
+// posts the trust deposit. An operating payment may not exceed the balance due. A payment
+// completed set aside (txn.aside) posts its trust deposit in the payer's name and applies
+// to nothing: no invoice and no replenishment request.
 func (s *Service) complete(t *txn, row *Payment) error {
+	aside := !t.aside.IsZero() && t.aside == row.ID
+	if aside {
+		row.InvoiceID, row.ReplenishmentRequestID = "", ""
+	}
 	if row.Destination == DestTrust {
 		posted, err := s.d.Trust.Post(t.ctx, t.p, TrustPosting{
 			EntryType: "deposit", MatterID: row.MatterID, ClientID: row.ContactID, AccountID: row.TrustAccountID,
 			AmountCents: row.AmountCents, Method: row.Method, Description: "Payment " + row.ReferenceNumber, PaymentID: row.ID,
+			SetAside: aside,
 		})
 		if err != nil {
 			return err
@@ -360,13 +367,16 @@ func (s *Service) outsideRoom(t *txn, id domain.ID, amount domain.Cents) (Invoic
 	return inv, owed, max(room, noCents), nil
 }
 
-// applyToInvoice adds amount (negative for a reversal) to the invoice's amount paid.
+// applyToInvoice adds amount (negative for a reversal) to the invoice's amount paid. It
+// reads the invoice under its row lock, so the balance it checks and saves is the one every
+// core process sees.
 func (s *Service) applyToInvoice(t *txn, id domain.ID, amount domain.Cents) error {
-	inv, err := s.invoice(t.ctx, id)
+	inv, err := s.lockedInvoice(t, id)
 	if err != nil {
 		return err
 	}
 	if positive(int64(amount)) && amount > inv.BalanceDueCents {
+		t.overBalance = true
 		return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
 	}
 	before := inv
@@ -392,14 +402,32 @@ func (s *Service) applyToInvoice(t *txn, id domain.ID, amount domain.Cents) erro
 // UpdatePaymentStatus moves a pending payment to completed or failed. The same status writes
 // nothing. Completed, failed and reversed payments do not move here.
 func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, id domain.ID, status string) (Payment, error) {
-	if status != PayPending && status != PayCompleted && status != PayFailed {
-		return Payment{}, domain.Invalid("status", "must be pending, completed, or failed")
-	}
-	if err := viewerless(p); err != nil {
+	if err := statusUpdateAllowed(p, status); err != nil {
 		return Payment{}, err
 	}
 	var out Payment
 	err := s.write(ctx, p, func(t *txn) error {
+		var err error
+		out, _, err = s.updatePaymentStatusIn(t, p, id, status)
+		return err
+	})
+	return out, err
+}
+
+// statusUpdateAllowed checks a status update's status and caller before any read.
+func statusUpdateAllowed(p domain.Principal, status string) error {
+	if status != PayPending && status != PayCompleted && status != PayFailed {
+		return domain.Invalid("status", "must be pending, completed, or failed")
+	}
+	return viewerless(p)
+}
+
+// updatePaymentStatusIn is UpdatePaymentStatus inside t. changed reports whether the
+// status moved; a repeat of the current status changes nothing.
+func (s *Service) updatePaymentStatusIn(t *txn, p domain.Principal, id domain.ID, status string) (Payment, bool, error) {
+	var out Payment
+	changed := false
+	err := func() error {
 		row, err := s.payment(t.ctx, id)
 		if err != nil {
 			return err
@@ -429,7 +457,8 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 		row.Status = status
 		row.UpdatedAt = s.now()
 		if status == PayCompleted {
-			if !row.InvoiceID.IsZero() {
+			// A payment completed set aside is applied to no invoice (complete).
+			if !row.InvoiceID.IsZero() && t.aside != id {
 				inv, err := s.invoice(t.ctx, row.InvoiceID)
 				if err != nil {
 					return err
@@ -445,7 +474,7 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 		if err := t.put(kindPayment, id, row); err != nil {
 			return err
 		}
-		out = row
+		out, changed = row, true
 		if err := t.diff("payment", id, before, row, ""); err != nil {
 			return err
 		}
@@ -454,8 +483,8 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 			action = "payment.completed"
 		}
 		return t.event(action, "payment", id, row.MatterID, "Payment "+status, false)
-	})
-	return out, err
+	}()
+	return out, changed, err
 }
 
 // ReversePayment reverses a completed payment. The payment row keeps its amount; its status
@@ -529,6 +558,19 @@ func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id dom
 // any rest is a second transfer and payment for the invoice's other lines. The fee payment
 // is returned when there is one.
 func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents) (Payment, TrustPosted, error) {
+	return s.applyTrust(ctx, p, invoiceID, client, account, amount, "", nil, nil)
+}
+
+// trustFit decides, in the applying transaction, how much to apply from the invoice as that
+// transaction reads it (after its flat fee is brought in line). Zero applies nothing.
+type trustFit func(t *txn, inv Invoice) (domain.Cents, error)
+
+// applyTrust is ApplyTrust with the transfer's description, when the system applies trust
+// for a reason of its own (autopay), and a step that joins the same transaction. With fit
+// set, the amount is fit's, not amount: an invoice paid down since the caller read it gets
+// a smaller application, and one with nothing left due gets none; after still runs then,
+// with a zero Payment, so the caller's step commits in the same transaction.
+func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents, desc string, fit trustFit, after func(t *txn, applied Payment) error) (Payment, TrustPosted, error) {
 	if err := amountField("amount_cents", amount); err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
@@ -537,8 +579,12 @@ func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID,
 	}
 	var out Payment
 	var posted TrustPosted
+	overBalance := false
 	err := s.write(ctx, p, func(t *txn) error {
-		inv, err := s.invoice(t.ctx, invoiceID)
+		defer func() { overBalance = t.overBalance }()
+		// The row lock holds the invoice from this read to the commit, so fit sizes the
+		// application from a balance no other core can change before it is applied.
+		inv, err := s.lockedInvoice(t, invoiceID)
 		if err != nil {
 			return err
 		}
@@ -548,17 +594,32 @@ func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID,
 		if s.d.Trust == nil {
 			return ErrTrustUnavailable
 		}
-		if !inv.Open() {
-			return domain.Conflict("Trust can be applied only to a sent invoice with a balance due.")
-		}
-		if amount > inv.BalanceDueCents {
-			return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
+		if fit == nil {
+			if !inv.Open() {
+				return domain.Conflict("Trust can be applied only to a sent invoice with a balance due.")
+			}
+			if amount > inv.BalanceDueCents {
+				return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
+			}
 		}
 		if !s.isClient(inv.MatterID, client) {
 			return domain.Invalid("client_id", "Pick a client on this matter.")
 		}
-		if inv, err = s.syncInvoiceFee(t, inv); err != nil {
-			return err
+		if fit == nil || inv.Open() {
+			if inv, err = s.syncInvoiceFee(t, inv); err != nil {
+				return err
+			}
+		}
+		if fit != nil {
+			if amount, err = fit(t, inv); err != nil {
+				return err
+			}
+			if !positive(int64(amount)) {
+				if after != nil {
+					return after(t, Payment{})
+				}
+				return nil
+			}
 		}
 		if !inv.Open() {
 			return domain.Conflict("Invoice " + inv.Number + " has no balance due. Its flat fee was applied on the matter's trust page.")
@@ -581,21 +642,45 @@ func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID,
 				rest -= fee
 			}
 		}
-		if !positive(int64(rest)) {
-			return nil
+		if positive(int64(rest)) {
+			if desc == "" {
+				desc = "Applied to invoice " + inv.Number
+			}
+			other, otherPosted, err := s.transfer(t, inv, client, account, rest, desc, false)
+			if err != nil {
+				return err
+			}
+			if out.ID.IsZero() {
+				out, posted = other, otherPosted
+			}
 		}
-		other, otherPosted, err := s.transfer(t, inv, client, account, rest, "Applied to invoice "+inv.Number, false)
-		if out.ID.IsZero() {
-			out, posted = other, otherPosted
+		if after != nil {
+			return after(t, out)
 		}
-		return err
+		return nil
 	})
+	if err != nil && fit != nil && overBalance {
+		err = &staleFit{err: err}
+	}
 	return out, posted, err
 }
+
+// staleFit is applyTrust's error when fit sized the application and applyToInvoice then
+// found it larger than the balance due: the balance moved after fit read it. The invoice
+// row lock keeps that from happening on Postgres; if it does anyway, the caller sizes the
+// application again on its next try instead of treating it as a refusal.
+type staleFit struct{ err error }
+
+func (e *staleFit) Error() string { return e.err.Error() }
+func (e *staleFit) Unwrap() error { return e.err }
 
 // transfer posts the trust transfer to operating and records the matching payment on inv.
 // matterFee marks the payment as Apply flat fee's transfer for the matter's own fee.
 func (s *Service) transfer(t *txn, inv Invoice, client, account domain.ID, amount domain.Cents, desc string, matterFee bool) (Payment, TrustPosted, error) {
+	// The invoice is locked before trust is, as in every billing write that posts to trust.
+	if err := s.lockInvoice(t, inv.ID); err != nil {
+		return Payment{}, TrustPosted{}, err
+	}
 	meta, err := s.meta(t.p)
 	if err != nil {
 		return Payment{}, TrustPosted{}, err

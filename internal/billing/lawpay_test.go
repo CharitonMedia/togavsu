@@ -63,7 +63,7 @@ func TestPMSLawPayTrustSuccessDeclineAndPostChargeFailure(t *testing.T) {
 				g.Script("decline")
 			}
 			st.fail = scenario == "database_failure"
-			result, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: v.SessionToken, AmountCents: &amount}, "synthetic browser")
+			result, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: v.SessionToken, AmountCents: &amount})
 			if g.ChargeCalls != 1 || g.Charges[0].AccountID != "tr" || g.Charges[0].AmountCents != 12345 || g.Charges[0].Reference != "" {
 				t.Fatalf("charge %+v", g.Charges)
 			}
@@ -98,14 +98,14 @@ func TestPMSPaySessionIdentityExpiryAndDepositBounds(t *testing.T) {
 	_, otherContact := f.matter("Other identity", "hourly", 0, 0)
 	other := f.clientUser(otherContact)
 	amount := domain.Cents(100)
-	if _, err := f.svc.PortalPay(f.ctx, other, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err == nil {
+	if _, err := f.svc.PortalPay(f.ctx, other, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}); err == nil {
 		t.Fatal("identity mismatch charged")
 	}
-	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken + "bad", AmountCents: &amount}, ""); err == nil {
+	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken + "bad", AmountCents: &amount}); err == nil {
 		t.Fatal("tampered signature charged")
 	}
 	for _, n := range []domain.Cents{0, 99, 5000001} {
-		if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &n}, ""); err == nil {
+		if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &n}); err == nil {
 			t.Fatalf("out of range %d charged", n)
 		}
 	}
@@ -113,12 +113,12 @@ func TestPMSPaySessionIdentityExpiryAndDepositBounds(t *testing.T) {
 		t.Fatal("invalid payment contacted processor")
 	}
 	for _, n := range []domain.Cents{100, 5000000} {
-		if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &n}, ""); err != nil {
+		if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &n}); err != nil {
 			t.Fatalf("boundary %d: %v", n, err)
 		}
 	}
 	f.now = f.now.Add(31 * time.Minute)
-	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err == nil {
+	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}); err == nil {
 		t.Fatal("expired session charged")
 	}
 	if _, err := f.svc.InitPortalPay(f.ctx, client, PayRequest{Purpose: "invoice_pay", MatterID: m}); err == nil {
@@ -245,7 +245,7 @@ func TestLawPaySettingsDriveLimitsFeesAndSessionLength(t *testing.T) {
 		if _, err := f.svc.InitPortalPay(f.ctx, client, PayRequest{Purpose: "trust_deposit", MatterID: m, AmountCents: amount}); err == nil {
 			t.Fatal("init accepted outside settings")
 		}
-		if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err == nil {
+		if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}); err == nil {
 			t.Fatal("charge accepted outside settings")
 		}
 	}
@@ -254,7 +254,7 @@ func TestLawPaySettingsDriveLimitsFeesAndSessionLength(t *testing.T) {
 		t.Fatalf("payability %+v %v", v, err)
 	}
 	for _, amount := range []domain.Cents{250, 800} {
-		pay, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, "")
+		pay, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount})
 		if err != nil || pay.AmountCents != amount || g.Charges[len(g.Charges)-1].AmountCents != int64(amount) {
 			t.Fatalf("trust deposit with changed fees: %+v %v, charges=%+v", pay, err, g.Charges)
 		}
@@ -269,13 +269,13 @@ func TestLawPaySettingsDriveLimitsFeesAndSessionLength(t *testing.T) {
 	}
 	f.now = f.now.Add(3 * time.Minute)
 	amount := domain.Cents(250)
-	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err == nil {
+	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}); err == nil {
 		t.Fatal("session outlived configured length")
 	}
 	if _, err := reg.Set(f.ctx, "lawpay.pay_session_minutes", "4", f.admin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err != nil {
+	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}); err != nil {
 		t.Fatal("setting did not apply on next request", err)
 	}
 }
@@ -332,7 +332,7 @@ func TestLawPayMissedChargeEmailRecipientsAndContent(t *testing.T) {
 			if dest == DestTrust {
 				init := pmsInit(t, f, client, m)
 				amount := domain.Cents(12345)
-				_, err = f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, "")
+				_, err = f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount})
 			} else {
 				tx, e := f.svc.CreateOperatingCharge(f.ctx, f.staff, fake.CardToken, "emergency_consultation")
 				if e != nil {
@@ -440,9 +440,23 @@ func TestPortalPayRejectsSignedInvoicePurpose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: token}, "")
+	_, err = f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: token})
 	var paymentError *PaymentError
 	if !errors.As(err, &paymentError) || paymentError.HTTPStatus != 422 || g.ChargeCalls != 0 {
 		t.Fatalf("signed invoice session: %v, calls %d", err, g.ChargeCalls)
+	}
+}
+
+// TestPaymentClientErrorCode: a pay page's known codes are kept; anything else, such as a
+// typed number, a token or text, is stored as "other".
+func TestPaymentClientErrorCode(t *testing.T) {
+	for in, want := range map[string]string{
+		"PAY-101": "PAY-101", "PAY-104": "PAY-104", "PAY-105": "PAY-105", "PAY-INIT": "PAY-INIT",
+		"": "other", "PAY-UNKNOWN": "other", "pay-104": "other", "4242818175753939": "other", fake.CardToken: "other",
+		"PAY-104 Invalid card 4242818175753939": "other",
+	} {
+		if got := paymentClientErrorCode(in); got != want {
+			t.Errorf("paymentClientErrorCode(%q) = %q; want %q", in, got, want)
+		}
 	}
 }

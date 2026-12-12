@@ -806,7 +806,7 @@ func (a *App) phonePlanPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.planCardPost(w, r, false, "Enroll by phone", "authorizePaymentPlan/"+string(id), in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r), r.UserAgent())
+		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r))
 	}, "The plan is set up in LawPay. The authorization is recorded as taken by phone.", back)
 }
 
@@ -843,7 +843,7 @@ func (a *App) takeInstallmentPost(w http.ResponseWriter, r *http.Request) {
 	}
 	in := billing.TakeInstallmentInput{OccurrenceID: r.PostForm.Get("occurrence_id"), TokenID: tok.TokenID}
 	a.planCardPost(w, r, false, "Take a past due installment", "takePaymentPlanInstallment/"+string(id), in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.TakeInstallment(ctx, p, id, in, r.UserAgent())
+		return a.Billing.TakeInstallment(ctx, p, id, in)
 	}, "The installment is paid and counts toward the plan.", back)
 }
 
@@ -915,7 +915,7 @@ func (a *App) portalPlanPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.planCardPost(w, r, true, "Your payment plan", "authorizePaymentPlan/"+string(id), in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r), r.UserAgent())
+		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r))
 	}, "Your payment plan is set up. You'll get an email from the firm if an installment doesn't go through.", back, planLink{"/portal", "Back to the portal"})
 }
 
@@ -955,7 +955,7 @@ func (a *App) portalMethodPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.planCardPost(w, r, true, "Change card", "updatePaymentPlanMethod/"+string(id), in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.UpdatePlanMethod(ctx, p, id, in, r.UserAgent())
+		return a.Billing.UpdatePlanMethod(ctx, p, id, in)
 	}, "Your card or bank account is changed. LawPay uses it for the rest of your installments.", back)
 }
 
