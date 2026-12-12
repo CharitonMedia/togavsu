@@ -243,15 +243,15 @@ func TestS3ObjectKeyPreservesRawPrefix(t *testing.T) {
 // sigV4Signature is an independent HMAC-SHA256 SigV4 implementation.
 // It does not call signS3, canonicalPath, or awsEscape.
 func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
-	old := destinationIOTimeout
-	destinationIOTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { destinationIOTimeout = old })
 	var mu sync.Mutex
 	stored := map[string][]byte{}
 	var puts int
 	hold := make(chan struct{})
 	gotBody := make(chan struct{})
+	committed := make(chan struct{})
+	lostAck := make(chan struct{})
 	var once sync.Once
+	var commitOnce sync.Once
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(hold) }) }
 	t.Cleanup(release)
@@ -287,6 +287,7 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 		mu.Lock()
 		stored[r.URL.Path] = body
 		mu.Unlock()
+		commitOnce.Do(func() { close(committed) })
 		w.WriteHeader(http.StatusOK)
 	}))
 	// Release a held upload first, or closing the server waits on its handler.
@@ -307,7 +308,7 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.OpenDestination = func(spec DestinationSpec) (Destination, error) {
-		return &S3Destination{Spec: spec, HTTP: &http.Client{Timeout: destinationIOTimeout}, Now: now}, nil
+		return &S3Destination{Spec: spec, HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, lost: lostAck}}, Now: now}, nil
 	}
 	done := make(chan BackupMeta, 1)
 	go func() {
@@ -320,15 +321,11 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 	select {
 	case <-gotBody:
 	case meta := <-done:
-		// The upload may have reached the server just before the client gave up on it.
-		select {
-		case <-gotBody:
-			done <- meta
-		default:
-			t.Fatalf("backup ended before the upload reached the server: %+v", meta)
-		}
+		t.Fatalf("backup ended before the upload reached the server: %+v", meta)
 	}
+	// The acknowledgment is lost only after the clock has moved past the upload timeout.
 	clock.Add(int64(2 * destinationIOTimeout))
+	close(lostAck)
 	meta := <-done
 	if len(meta.DestinationErrors) != 1 {
 		t.Fatalf("errors = %v", meta.DestinationErrors)
@@ -355,7 +352,7 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 		t.Fatalf("tombstone lost: %+v %v", owned, err)
 	}
 	release()
-	time.Sleep(50 * time.Millisecond)
+	<-committed
 	specs, err := s.Book.Specs()
 	if err != nil {
 		t.Fatal(err)
@@ -1232,7 +1229,11 @@ func TestHTTPCloseEOFKeepsOwnershipUntilDelayedPublish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-gotBody
+	select {
+	case <-gotBody:
+	default:
+		t.Fatalf("backup ended before the upload reached the server: %+v", meta.DestinationErrors)
+	}
 	if len(meta.DestinationErrors) != 1 || !strings.Contains(meta.DestinationErrors[0], "uncertain") {
 		t.Fatalf("eof was definite: %+v", meta.DestinationErrors)
 	}
@@ -1281,7 +1282,9 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 	var archivePuts, sidePuts int
 	hold := make(chan struct{})
 	gotSide := make(chan struct{})
+	sideCommitted := make(chan struct{})
 	var once sync.Once
+	var commitOnce sync.Once
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(hold) }) }
 	t.Cleanup(release)
@@ -1318,6 +1321,7 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 			mu.Lock()
 			stored[r.URL.Path] = body
 			mu.Unlock()
+			commitOnce.Do(func() { close(sideCommitted) })
 			w.WriteHeader(http.StatusOK)
 			return
 		}
@@ -1402,7 +1406,7 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		t.Fatal("delete succeeded while the sidecar could still publish")
 	}
 	release()
-	time.Sleep(50 * time.Millisecond)
+	<-sideCommitted
 	if err := restarted.reconcileDestination(context.Background(), dest); err != nil {
 		t.Fatal(err)
 	}
@@ -1451,4 +1455,39 @@ func (c cancelOnClose) Close() error {
 	err := c.ReadCloser.Close()
 	c.cancel()
 	return err
+}
+
+// lostAckAfter gives up on a PUT once lost is closed, the way a client that
+// never heard back would. Until then the request waits for the server.
+type lostAckAfter struct {
+	base http.RoundTripper
+	lost <-chan struct{}
+}
+
+func (l lostAckAfter) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodPut {
+		return l.base.RoundTrip(r)
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	type result struct {
+		res *http.Response
+		err error
+	}
+	got := make(chan result, 1)
+	go func() {
+		res, err := l.base.RoundTrip(r.WithContext(ctx))
+		got <- result{res, err}
+	}()
+	select {
+	case g := <-got:
+		if g.err != nil {
+			cancel()
+			return nil, g.err
+		}
+		g.res.Body = cancelOnClose{ReadCloser: g.res.Body, cancel: cancel}
+		return g.res, nil
+	case <-l.lost:
+		cancel()
+		return nil, fmt.Errorf("acknowledgment lost: %w", context.DeadlineExceeded)
+	}
 }
