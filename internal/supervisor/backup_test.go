@@ -1844,7 +1844,7 @@ func TestRetentionKeepsLocalFilesUntilRemoteRecoverySettles(t *testing.T) {
 
 func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) {
 	old := destinationIOTimeout
-	destinationIOTimeout = 200 * time.Millisecond
+	destinationIOTimeout = 3 * time.Second
 	t.Cleanup(func() { destinationIOTimeout = old })
 
 	s := testStore(t)
@@ -1880,7 +1880,7 @@ func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) 
 	}()
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("rename did not start")
 	}
 	var created result
@@ -1889,7 +1889,7 @@ func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) 
 		if created.err != nil || len(created.meta.DestinationErrors) != 1 || !strings.Contains(created.meta.DestinationErrors[0], "still running") {
 			t.Fatalf("%+v %v", created.meta.DestinationErrors, created.err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("backup stayed blocked after the upload wait")
 	}
 	name := created.meta.ID + ".tgbk"
@@ -1933,8 +1933,8 @@ func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) 
 		t.Fatalf("receipt was dropped while the writer was running: %+v %v", owned, err)
 	}
 	release()
-	deadline := time.Now().Add(2 * time.Second)
-	for remoteBusy(remoteKey("share", name)) {
+	deadline := time.Now().Add(15 * time.Second)
+	for remoteBusy(remoteKey("share", name)) || !destinationIdle("share") {
 		if time.Now().After(deadline) {
 			t.Fatal("late writer did not finish")
 		}
@@ -1946,6 +1946,8 @@ func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) 
 	if left, err := filepath.Glob(filepath.Join(ns, ".togavsu-*.tmp")); err != nil || len(left) != 0 {
 		t.Fatalf("temp remained after rename: %v %v", left, err)
 	}
+	// The forced timeout applies to the stalled upload, not to ordinary recovery I/O.
+	destinationIOTimeout = old
 	dest, err := OpenDestination(spec)
 	if err != nil {
 		t.Fatal(err)

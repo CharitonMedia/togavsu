@@ -1016,3 +1016,35 @@ test("module frames hear that Togavsu stopped answering", async () => {
   if (failed) process.exit(1);
   console.log("restore-notice behavioural ok (" + tests.length + " cases)");
 })();
+
+test("confirmed client password changes navigate to the portal with its own CSP", async () => {
+  for (const target of ["/portal", "/portal/signatures/123e4567-e89b-12d3-a456-426614174000"]) {
+    const p = load({ respond: (now, url, init) => isPost(init)
+      ? { status: 204, headers: { "togavsu-location": target } }
+      : { status: 200, body: { state: "none" } } });
+    await p.flush();
+    const f = form(p, { method: "post", action: "/portal/security" });
+    p.doc.dispatch("submit", { target: f });
+    await p.flush();
+    assert.deepStrictEqual(p.assigned, ["https://firm.example" + target]);
+    assert.deepStrictEqual(p.doc.written, []);
+    assert.strictEqual(p.overlay(), null);
+    assert.strictEqual(p.requests.filter(r => isPost(r.init)).length, 1);
+  }
+});
+
+test("an uncertain client password change keeps the form without resubmitting", async () => {
+  const p = load({ respond: (now, url, init) => isPost(init)
+    ? { status: 503, headers: { "togavsu-location": "/portal" } }
+    : { status: 200, body: { state: "none" } } });
+  await p.flush();
+  const f = form(p, { method: "post", action: "/portal/security" });
+  f.fields = [["new_password", "synthetic-password"]];
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.deepStrictEqual(p.assigned, []);
+  assert.deepStrictEqual(p.doc.written, []);
+  assert.deepStrictEqual(f.fields, [["new_password", "synthetic-password"]]);
+  assert.ok(p.overlay());
+  assert.strictEqual(p.requests.filter(r => isPost(r.init)).length, 1);
+});

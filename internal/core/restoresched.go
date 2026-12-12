@@ -283,9 +283,35 @@ func (s *restoreSched) reserve(p *pendingRestore) error {
 	return nil
 }
 
-// arm shows p to every signed-in user and starts its countdown, timed from now so a
-// slow audit write never shortens the warning.
+// arm shows p to every signed-in user and starts its countdown. The answer
+// must be durable before a timer exists; a blocked disk write must not allow
+// the restore to start, even if the original deadline passes.
 func (s *restoreSched) arm(p *pendingRestore) error {
+	return s.armWithAnswer(p, nil)
+}
+
+func (s *restoreSched) armWithAnswer(p *pendingRestore, keep func() error) error {
+	s.mu.Lock()
+	if s.reserved != p || s.closed {
+		if s.reserved == p {
+			s.reserved = nil
+		}
+		s.mu.Unlock()
+		return errShuttingDown
+	}
+	now := s.b.now()
+	p.createdAt, p.startsAt = now, now.Add(time.Duration(p.warning)*time.Minute)
+	s.mu.Unlock()
+
+	// Leave the slot reserved, not visible or armed, while performing disk I/O.
+	// In particular, disarm and notice reads do not wait on this I/O.
+	if keep != nil {
+		if err := keep(); err != nil {
+			s.release(p)
+			return err
+		}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.reserved != p {
@@ -295,10 +321,15 @@ func (s *restoreSched) arm(p *pendingRestore) error {
 	if s.closed {
 		return errShuttingDown
 	}
-	now := s.b.now()
-	p.createdAt, p.startsAt = now, now.Add(time.Duration(p.warning)*time.Minute)
+	// The saved response and the timer must agree. Refuse a slow write rather
+	// than publish a countdown that has lost a whole second of its warning.
+	// The notice rounds up to whole seconds, so sub-second persistence is safe.
+	elapsed := s.b.now().Sub(now)
+	if elapsed < 0 || elapsed >= time.Second {
+		return domain.Conflict("The restore countdown could not be recorded promptly. Set it again.")
+	}
 	s.waiting, s.off = p, nil
-	s.stop = s.after(p.startsAt.Sub(now), func() { s.fire(p) })
+	s.stop = s.after(p.startsAt.Sub(now)-elapsed, func() { s.fire(p) })
 	return nil
 }
 

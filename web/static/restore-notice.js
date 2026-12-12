@@ -483,12 +483,22 @@
   }
   // Read a same-origin redirect destination before replacing the current form.
   // A preflight followed by a second, native GET would reopen the outage race.
-  function receiveRedirect(moved, action, signOut, response) {
+  function receiveRedirect(moved, action, signOut, response, confirmed) {
     var u, here;
     try { here = new URL(window.location.href); u = new URL(moved, action); } catch (e) { return lostAnswer(); }
     if (u.protocol !== "http:" && u.protocol !== "https:") return lostAnswer();
     if (u.origin !== here.origin || signOut) { window.location.assign(moved); return null; }
     if (toSignIn(u.href)) { showSignIn(); return null; }
+    // A successful password change is already committed. Its portal destination
+    // has a per-document CSP nonce and must be loaded as a real navigation.
+    // The password form is not an unsaved draft after this confirmed response.
+    var source = new URL(action, here.href);
+    if (confirmed && source.origin === here.origin && source.pathname === "/portal/security" &&
+        (u.pathname === "/portal" || /^\/portal\/signatures\/[A-Za-z0-9-]+$/.test(u.pathname)) &&
+        !u.search && !u.hash) {
+      window.location.assign(u.href);
+      return null;
+    }
     if (response) return receiveShell(response, u);
     return fetch(u.href, { credentials: "same-origin", redirect: "follow", cache: "no-store", headers: { Accept: "text/html" } }).then(function (r) {
       var final;
@@ -563,7 +573,7 @@
       var moved = (r.headers && r.headers.get && r.headers.get("Togavsu-Location")) || "";
       var signOut = /\/(?:logout|portal\/sign-out)(?:[?#]|$)/.test(action);
       if (moved && r.headers.get("Togavsu-Answer") === "1") return receiveKeptPage(moved);
-      if (moved) return receiveRedirect(moved, action, signOut);
+      if (moved) return receiveRedirect(moved, action, signOut, null, r.status === 204);
       if (r.redirected) return receiveRedirect(r.url, action, signOut, r);
       // A connection that drops while the answer is read leaves the save's outcome
       // unknown, the same as one that drops before Togavsu answers.

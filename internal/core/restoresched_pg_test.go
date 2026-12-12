@@ -1938,3 +1938,71 @@ func TestRestoreLeftForRecoveryBeforeARestartHoldsNobody(t *testing.T) {
 	}
 	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})
 }
+
+// The nightly updater waits for /healthz before switching its proxy. An old
+// supervisor must not activate a core that cannot safely admit restores.
+func TestRestoreUpgradeHealthRequiresCompatibleSupervisor(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.app.requireRestoreLookup = true
+	f.sup.mu.Lock()
+	f.sup.legacyLookup = true
+	f.sup.mu.Unlock()
+	if r := f.admin.do("GET", "/healthz", nil); r.code != http.StatusServiceUnavailable {
+		t.Fatalf("legacy supervisor made candidate ready: %d %s", r.code, r.body)
+	}
+	f.sup.mu.Lock()
+	f.sup.legacyLookup = false
+	f.sup.mu.Unlock()
+	if r := f.admin.do("GET", "/healthz", nil); r.code != http.StatusOK {
+		t.Fatalf("compatible supervisor did not make candidate ready: %d %s", r.code, r.body)
+	}
+	// Once activated, ordinary liveness does not fail on supervisor outages or
+	// a later downgrade. Restore admission still probes the running version.
+	f.sup.mu.Lock()
+	f.sup.legacyLookup = true
+	f.sup.mu.Unlock()
+	if r := f.admin.do("GET", "/healthz", nil); r.code != http.StatusOK {
+		t.Fatalf("activated core lost liveness: %d %s", r.code, r.body)
+	}
+	r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0})
+	if r.code != http.StatusConflict || len(f.sup.asked()) != 0 {
+		t.Fatalf("legacy supervisor admitted a restore: %d %s", r.code, r.body)
+	}
+}
+
+// Exercise the actual scheduling path while the durable response file becomes
+// unwritable after the pending key was already saved.
+func TestRestoreCountdownNeverArmedOnDurableAnswerFailure(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	p := domain.Principal{UserID: domain.ID(f.me), Roles: []domain.Role{domain.RoleAdmin}}
+	body, err := json.Marshal(map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := b.keys.file + ".tmp"
+	did := func(string) (int, any, bool, error) { return 0, nil, false, nil }
+	makeRestore := func(req string) (int, any, error) {
+		r := httptest.NewRequest("POST", "/api/v1/restores", bytes.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		return b.makeRestore(r, p, req, nil)
+	}
+	_, _, err = b.keys.do(context.Background(), b, p, "createRestore", "blocked-answer", body, func(req string) (int, any, error) {
+		if err := os.MkdirAll(filepath.Join(block, "blocked"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return makeRestore(req)
+	}, did)
+	if err == nil || f.count() != 0 || len(f.sup.asked()) != 0 {
+		t.Fatalf("unwritable answer armed a countdown: err %v, timers %d, starts %v", err, f.count(), f.sup.asked())
+	}
+	if n := f.notice(t, f.staff); n["state"] != "none" {
+		t.Fatalf("failed countdown was visible: %v", n)
+	}
+	if err := os.RemoveAll(block); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, err := b.keys.do(context.Background(), b, p, "createRestore", "blocked-answer", body, makeRestore, did); err != nil || status != http.StatusAccepted || f.count() != 1 {
+		t.Fatalf("retry after fixing storage: %d %v, timers %d", status, err, f.count())
+	}
+}

@@ -1459,20 +1459,13 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 				return 0, nil, err
 			}
 		}
-		if err := b.sched.arm(pend); err != nil {
+		if err := b.sched.armWithAnswer(pend, func() error {
+			return b.keys.keep(reqID, http.StatusAccepted, pend.json(), pend.createdAt)
+		}); err != nil {
 			b.dropFormUpload(pend)
 			return 0, nil, err
 		}
-		// A countdown whose Idempotency-Key answer can't be written down is taken back
-		// at once, so a restart can't leave a retry to set a second one.
-		out := pend.json()
-		if err := b.keys.keep(reqID, http.StatusAccepted, out, pend.createdAt); err != nil {
-			log.Printf("backups: restore countdown taken back: its Idempotency-Key answer could not be kept: %v", err)
-			b.sched.withdraw(pend)
-			b.dropFormUpload(pend)
-			return 0, nil, err
-		}
-		return http.StatusAccepted, out, nil
+		return http.StatusAccepted, pend.json(), nil
 	}
 	if err := b.sched.claim(); err != nil {
 		return 0, nil, err

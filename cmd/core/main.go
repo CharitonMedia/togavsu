@@ -210,7 +210,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		return 2
 	}
 	app, err := core.Open(ctx, core.Config{DatabaseURL: cfg.DatabaseURL, Key: cfg.EncryptionKey, Domain: cfg.Domain,
-		SupervisorURL: core.SupervisorURL, SupervisorSecret: cfg.SupervisorSecret, RequireSealed: true})
+		SupervisorURL: core.SupervisorURL, SupervisorSecret: cfg.SupervisorSecret, RequireSealed: true, RequireRestoreLookup: true})
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 1

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -41,5 +42,54 @@ func TestRestoreCloseEndsAStalledStart(t *testing.T) {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("close waited on a stalled restore start")
+	}
+}
+
+// A slow durable-answer write must never expose or start the restore, even
+// when it takes longer than the entire configured warning.
+func TestRestoreArmWaitsForDurableAnswer(t *testing.T) {
+	for _, mode := range []string{"failure", "slow success", "shutdown", "success"} {
+		t.Run(mode, func(t *testing.T) {
+			now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+			b := &backups{now: func() time.Time { return now }}
+			s := newRestoreSched(b)
+			armed := 0
+			s.after = func(d time.Duration, _ func()) func() bool {
+				armed++
+				if d != time.Minute {
+					t.Fatalf("warning duration = %v", d)
+				}
+				return func() bool { return true }
+			}
+			p := &pendingRestore{warning: 1}
+			if err := s.reserve(p); err != nil {
+				t.Fatal(err)
+			}
+			err := s.armWithAnswer(p, func() error {
+				if s.waiting != nil || armed != 0 {
+					t.Fatal("countdown armed before durable answer")
+				}
+				if err := s.vacant(); err == nil {
+					t.Fatal("slot released during answer persistence")
+				}
+				switch mode {
+				case "failure":
+					now = now.Add(2 * time.Minute)
+					return errors.New("synthetic disk failure")
+				case "slow success":
+					now = now.Add(2 * time.Minute)
+				case "shutdown":
+					s.disarm()
+				}
+				return nil
+			})
+			if mode == "success" {
+				if err != nil || armed != 1 || s.waiting != p {
+					t.Fatalf("durable countdown not armed: %v, timers %d", err, armed)
+				}
+			} else if err == nil || armed != 0 || s.waiting != nil || s.reserved != nil {
+				t.Fatalf("unsafe countdown: %v, timers %d, waiting %v, reserved %v", err, armed, s.waiting, s.reserved)
+			}
+		})
 	}
 }
