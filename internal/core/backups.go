@@ -1413,8 +1413,12 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 	if err := b.sched.supervisorBusy(r.Context()); err != nil {
 		return 0, nil, err
 	}
-	if err := b.requireRestoreLookup(r.Context()); err != nil {
-		return 0, nil, err
+	// A core-only update leaves the previous supervisor in place. Preserve its
+	// immediate, unkeyed restore path. Never replay an uncertain submission.
+	if req.warning > 0 || r.Header.Get("Idempotency-Key") != "" {
+		if err := b.requireRestoreLookup(r.Context()); err != nil {
+			return 0, nil, err
+		}
 	}
 	now := b.now()
 	owned, _ := r.Context().Value(formUploadKey{}).(bool)
@@ -1494,8 +1498,10 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 // this database, so the audit row is written first.
 func (b *backups) startRestore(ctx context.Context, p domain.Principal, src restoreSource) (supRestore, error) {
 	// The supervisor may have changed since a countdown was admitted.
-	if err := b.requireRestoreLookup(ctx); err != nil {
-		return supRestore{}, err
+	if actor, _ := ctx.Value(restoreActorKey{}).(restoreActor); !actor.scheduledAt.IsZero() {
+		if err := b.requireRestoreLookup(ctx); err != nil {
+			return supRestore{}, err
+		}
 	}
 	if err := b.syncPassphrase(ctx); err != nil {
 		return supRestore{}, err
@@ -1562,7 +1568,7 @@ func (b *backups) requireRestoreLookup(ctx context.Context) error {
 		return err
 	}
 	if !caps.RequestLookup {
-		return domain.Conflict("Update the supervisor before starting a restore: it cannot confirm the outcome of a restore request.")
+		return domain.Conflict("Update the supervisor for scheduled or keyed restores. For a new emergency restore, set the warning to 0 and omit Idempotency-Key. Never repeat a request with an unknown outcome.")
 	}
 	return nil
 }

@@ -183,7 +183,11 @@ func (s *Service) unsettle(t *txn, row Payment, reversal domain.ID, reason strin
 // the next sync after the invoice is sent credits it.
 func (s *Service) creditFee(t *txn, m domain.Matter, amount domain.Cents) error {
 	inv, billed, err := s.flatFeeInvoice(t.ctx, m.ID)
-	if err != nil || !billed || !inv.Open() {
+	if err != nil || !billed {
+		return err
+	}
+	// Read under the invoice's row lock, so the credit is sized from the balance it changes.
+	if inv, err = s.lockedInvoice(t, inv.ID); err != nil || !inv.Open() {
 		return err
 	}
 	owed, err := s.feeOwed(t.ctx, inv)

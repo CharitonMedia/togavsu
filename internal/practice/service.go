@@ -31,8 +31,10 @@ type Service struct {
 	// moduleOn is the module runtime's installed-and-enabled check (SetModuleCheck).
 	moduleOn        func(ctx context.Context, module string) (bool, error)
 	paymentReadable func(context.Context, domain.Principal, domain.Event) bool
-	fileSearch      func(context.Context, domain.Principal, string, int) ([]SearchHit, error)
-	mailFiling      func(ctx context.Context, p domain.Principal, matter domain.ID) error
+	// recordMatter names the matter of another service's audit row (SetAuditMatter).
+	recordMatter func(ctx context.Context, entity string, id domain.ID) (domain.ID, bool)
+	fileSearch   func(context.Context, domain.Principal, string, int) ([]SearchHit, error)
+	mailFiling   func(ctx context.Context, p domain.Principal, matter domain.ID) error
 	// runningPlans names the matter's active or past due payment plans (SetPlanWarnings).
 	runningPlans func(ctx context.Context, matter domain.ID) ([]string, error)
 }

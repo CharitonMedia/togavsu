@@ -493,6 +493,15 @@
     // has a per-document CSP nonce and must be loaded as a real navigation.
     // The password form is not an unsaved draft after this confirmed response.
     var source = new URL(action, here.href);
+    // A matter overview with module panels has its own frame policy.
+    // Only navigate after the server confirms the same matter's field save.
+    if (confirmed && source.origin === here.origin &&
+        /^\/practice\/matters\/[a-zA-Z0-9-]+$/.test(u.pathname) &&
+        source.pathname === u.pathname + "/field" && u.hash === "#details" &&
+        u.searchParams.get("tab") === "overview" && /^Saved /.test(u.searchParams.get("notice") || "")) {
+      window.location.assign(u.href);
+      return null;
+    }
     if (confirmed && source.origin === here.origin && source.pathname === "/portal/security" &&
         (u.pathname === "/portal" || /^\/portal\/signatures\/[A-Za-z0-9-]+$/.test(u.pathname)) &&
         !u.search && !u.hash) {

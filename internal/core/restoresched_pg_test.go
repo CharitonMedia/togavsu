@@ -1151,7 +1151,11 @@ func TestRestoreRequiresLookupBeforeAdmissionAndCountdownStart(t *testing.T) {
 	f.sup.legacyLookup = true
 	f.sup.mu.Unlock()
 	for _, warning := range []int{0, 1} {
-		r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": warning})
+		var headers []string
+		if warning == 0 {
+			headers = []string{"Idempotency-Key", "legacy-now"}
+		}
+		r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": warning}, headers...)
 		if r.code != http.StatusConflict || len(f.sup.asked()) != 0 {
 			t.Fatalf("legacy supervisor admitted warning %d: %d %s, starts %v", warning, r.code, r.body, f.sup.asked())
 		}
@@ -1940,7 +1944,17 @@ func TestRestoreLeftForRecoveryBeforeARestartHoldsNobody(t *testing.T) {
 }
 
 // A core-only automatic update must remain ready with an older supervisor.
-// Restore admission, unlike readiness, must fail closed until it is upgraded.
+func TestLegacySupervisorImmediateRestore(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.sup.mu.Lock()
+	f.sup.legacyLookup = true
+	f.sup.mu.Unlock()
+	f.admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0})
+	if len(f.sup.asked()) != 1 || f.count() != 0 {
+		t.Fatal("expected one immediate restore without a countdown")
+	}
+}
+
 func TestRestoreUpgradeHealthWithLegacySupervisor(t *testing.T) {
 	f := newCountdownFixture(t)
 	f.sup.mu.Lock()
@@ -1950,7 +1964,11 @@ func TestRestoreUpgradeHealthWithLegacySupervisor(t *testing.T) {
 		t.Fatalf("legacy supervisor prevented core readiness: %d %s", r.code, r.body)
 	}
 	for _, warning := range []int{0, 1} {
-		r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": warning})
+		var headers []string
+		if warning == 0 {
+			headers = []string{"Idempotency-Key", "legacy-now"}
+		}
+		r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": warning}, headers...)
 		if r.code != http.StatusConflict || len(f.sup.asked()) != 0 || f.count() != 0 {
 			t.Fatalf("legacy supervisor admitted a restore: %d %s", r.code, r.body)
 		}

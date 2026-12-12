@@ -129,6 +129,11 @@ type PostInput struct {
 	// EffectiveOn is the date on the check or deposit slip, YYYY-MM-DD. Blank means today
 	// in the firm's time zone.
 	EffectiveOn string `json:"effective_on,omitempty"`
+	// SetAside is billing's deposit of money a payment processor already collected for a
+	// client who lost access to the matter after starting the payment. It may go to a
+	// contact who is still a party on the matter but no longer its client, so the money is
+	// held in the payer's name until staff decide. It is never read from a request body.
+	SetAside bool `json:"-"`
 }
 
 // ReverseInput is the body of a reversal. The reason is required and becomes the

@@ -171,7 +171,7 @@ def check_live(caddy):
         try:
             for line in proc.stdout:
                 logs.append(line)
-                if "certificate obtained successfully" in line:
+                if "added certificate to cache" in line and '"127.0.0.1"' in line:
                     break
             else:
                 raise RuntimeError("Caddy exited before obtaining local IP certificate: " + "".join(logs))
