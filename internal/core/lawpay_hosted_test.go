@@ -136,17 +136,17 @@ func TestCheckpoint7HostedFieldsRequiresConfirmedPayment(t *testing.T) {
 // and the form stays usable.
 func TestPayPageHandsAutopayToTheModule(t *testing.T) {
 	const harness = `const vm=require('node:vm'),assert=require('node:assert/strict');
-(async()=>{for(const scenario of ['opened','refused','bad-address','no-address','unticked']){const elements={},requests=[];let loaded=0;
+(async()=>{for(const scenario of ['opened','retry','refused','bad-address','no-address','unticked']){const elements={},requests=[];let loaded=0;
  function element(id){const label={hidden:false};return elements[id]={id,value:'',checked:false,hidden:false,required:true,disabled:false,textContent:'',handlers:{},label,closest(){return label;},addEventListener(n,f){this.handlers[n]=f;}};}
  const form=element('pay-form');form.elements={csrf:{value:'csrf'}};form.getAttribute=k=>({'data-staff':'false','data-matter':'matter','data-return':'/success'})[k]||'';
  for(const id of ['pay-error','pay-submit','pay-amount','billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year','card-number','card-cvv','pay-by','autopay','autopay-on','autopay-cap','autopay-terms'])element(id);
  elements['pay-submit'].disabled=true;elements['autopay'].hidden=true;
  const document={getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild(){loaded++;}}};
  const window={crypto:require('node:crypto').webcrypto,location:{href:'/original'}};
- async function fetch(path,request){requests.push({path,body:request&&request.body?JSON.parse(request.body):null});let data={},ok=true;
+ async function fetch(path,request){requests.push({path,body:request&&request.body?JSON.parse(request.body):null,key:request&&request.headers&&request.headers['Idempotency-Key']});let data={},ok=true;
   if(path.endsWith('/init'))data={processor:'plans-module',contact_id:'contact',trust_account_id:'trust',amount_cents:0,autopay:{offered:true,authorization_text:'Synthetic terms',default_cap_cents:500000}};
   else if(path==='/api/v1/payments/processor-initializations'){
-   if(scenario==='opened')data={id:'init',autopay:true,authorization_url:'https://plans.synthetic-processor.test/authorize/one'};
+   if(scenario==='opened'||(scenario==='retry'&&requests.filter(r=>r.path===path).length===2))data={id:'init',autopay:true,authorization_url:'https://plans.synthetic-processor.test/authorize/one'};
    else if(scenario==='bad-address')data={id:'init',autopay:true,authorization_url:'http://plans.synthetic-processor.test/authorize/one'};
    else if(scenario==='no-address')data={id:'init',autopay:true};
    else{ok=false;data={code:'module_refused',message:'The module couldn\'t open its payment page. Nothing was charged.'};}}
@@ -164,6 +164,11 @@ func TestPayPageHandsAutopayToTheModule(t *testing.T) {
  assert.equal(sent.length,1,scenario);
  assert.deepEqual(sent[0].body,{processor_module_id:'plans-module',contact_id:'contact',matter_id:'matter',amount_cents:10000,destination:'trust',trust_account_id:'trust',autopay:true,autopay_cap_cents:500000,autopay_authorization_text:'Synthetic terms'});
  assert.ok(!requests.some(r=>r.path==='/api/v1/portal/pay'||r.path==='/api/v1/payments/hosted-fields'));
+ if(scenario==='retry'){assert.equal(window.location.href,'/original');assert.equal(elements['pay-submit'].disabled,false);
+  await form.handlers.submit({preventDefault(){}});
+  const retried=requests.filter(r=>r.path==='/api/v1/payments/processor-initializations');
+  assert.equal(retried.length,2);assert.ok(retried[0].key);assert.equal(retried[1].key,retried[0].key);
+  assert.deepEqual(retried[1].body,retried[0].body);assert.equal(window.location.href,'https://plans.synthetic-processor.test/authorize/one');continue;}
  if(scenario==='opened'){assert.equal(window.location.href,'https://plans.synthetic-processor.test/authorize/one');assert.equal(elements['pay-submit'].disabled,true);continue;}
  assert.equal(window.location.href,'/original',scenario);assert.match(elements['pay-error'].textContent,/[Nn]othing was charged/,scenario);
  if(scenario==='refused'){assert.equal(elements['pay-submit'].disabled,false,'a refusal leaves the form usable');assert.ok(requests.some(r=>r.path==='/api/v1/portal/pay/client-error'));}

@@ -158,7 +158,7 @@ func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff 
 const payHostedFields = `(function () {
  var form=document.getElementById('pay-form'); if(!form)return;
  var out=document.getElementById('pay-error'),button=document.getElementById('pay-submit');
- var staff=form.getAttribute('data-staff')==='true',fields,ready=false,bank=null,api=null,publicKey='',readyBy={card:false,bank:false},cardSet=document.getElementById('pay-card'),bankSet=document.getElementById('pay-bank'),busy=false,session='',attemptLocked=false,fees={},expectedField=document.getElementById('expected-amount'),autopayText='',moduleInit=null;
+ var staff=form.getAttribute('data-staff')==='true',fields,ready=false,bank=null,api=null,publicKey='',readyBy={card:false,bank:false},cardSet=document.getElementById('pay-card'),bankSet=document.getElementById('pay-bank'),busy=false,session='',attemptLocked=false,fees={},expectedField=document.getElementById('expected-amount'),autopayText='',moduleInit=null,moduleAttempts=new Map();
  function value(id){return document.getElementById(id).value;}
  function el(id){return document.getElementById(id);}
  function method(){if(staff||!bankSet)return 'card';var on=form.querySelector('input[name=pay_with]:checked');return on?on.value:'card';}
@@ -188,7 +188,11 @@ const payHostedFields = `(function () {
   // https address is never taken as a payment.
   if(!(autopayText&&document.getElementById('autopay-on').checked)){out.textContent='Nothing was charged. With the firm\'s payment module, this page takes a deposit only with autopay, on the module\'s own page. Tick the autopay box to go there, or contact the firm to pay another way.';return;}
   body.autopay=true;body.autopay_cap_cents=Math.round(Number(value('autopay-cap'))*100);body.autopay_authorization_text=autopayText;
-  var started=await post('/api/v1/payments/processor-initializations',body,window.crypto.randomUUID()),page=started.authorization_url;
+  // A retry of the same checkout must use its original key, including after
+  // a lost response or a failed final database write.
+  var identity=JSON.stringify(body),key=moduleAttempts.get(identity);
+  if(!key){key=window.crypto.randomUUID();moduleAttempts.set(identity,key);}
+  var started=await post('/api/v1/payments/processor-initializations',body,key),page=started.authorization_url;
   ready=false;attemptLocked=true;
   if(typeof page!=='string'||page.indexOf('https://')!==0){out.textContent='The payment module\'s page didn\'t open, so nothing was charged. Please contact the firm.';return;}
   out.textContent='Opening the payment module\'s page.';window.location.href=page;}

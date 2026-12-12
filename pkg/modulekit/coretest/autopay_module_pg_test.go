@@ -776,6 +776,18 @@ func TestAutopayModuleCallsFollowTheirState(t *testing.T) {
 	if ch := autopayCharge(t, c, third, invoice); ch == nil || ch["status"] != "scheduled" {
 		t.Fatalf("first invoice after the second replacement: %v", ch)
 	}
+	// A historical charge from another processor can use the exact same
+	// schedule ID. It must not prevent recovery of this module's abandoned call.
+	if n := c.Count(`WITH a AS (
+		INSERT INTO core.invoice_autopay (id,matter_id,contact_id,client_user_id,source_charge_id,cap_cents,authorization_text,authorized_at,status,created_at,updated_at,processor)
+		SELECT 'synthetic-collision-autopay',matter_id,contact_id,client_user_id,'synthetic-other-card',cap_cents,authorization_text,authorized_at,'stopped',created_at,updated_at,'lawpay'
+		FROM core.invoice_autopay WHERE id = $1 RETURNING *
+	), ch AS (
+		INSERT INTO core.invoice_autopay_charges (id,autopay_id,invoice_id,matter_id,scheduled_id,amount_cents,scheduled_for,status,created_at,updated_at,processor)
+		SELECT 'synthetic-collision-charge',id,'synthetic-other-invoice',matter_id,$2,100,CURRENT_DATE,'cancelled',created_at,updated_at,'lawpay' FROM a RETURNING id
+	) SELECT count(*) FROM ch`, second, orphan.ID); n != 1 {
+		t.Fatal("could not create historical processor-scoped collision")
+	}
 	r, ev := pp.RunScheduledInvoice(orphan.ID, true, "")
 	if r.Code != http.StatusNoContent {
 		t.Fatalf("event for the old call's charge: %d %s", r.Code, r.Body)
@@ -795,7 +807,7 @@ func TestAutopayModuleCallsFollowTheirState(t *testing.T) {
 	if inv := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/invoices/"+next, nil); inv.JSON["balance_due_cents"].(float64) != float64(orphan.AmountCents) {
 		t.Fatalf("the old call's charge was applied to its invoice: %s", inv.Body)
 	}
-	if c.Count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE scheduled_id = $1`, orphan.ID) != 1 {
+	if c.Count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE scheduled_id = $1 AND processor = 'synthetic-plans'`, orphan.ID) != 1 {
 		t.Fatal("the old call's charge was recorded twice")
 	}
 

@@ -104,10 +104,11 @@ func errAutopayModule() error {
 
 // autopayAsk is the pay page's autopay box as a pay request carries it.
 type autopayAsk struct {
-	On       bool
-	CapCents *domain.Cents
-	Text     string
-	IP       string
+	On           bool
+	CapCents     *domain.Cents
+	Text         string
+	IP           string
+	AuthorizedAt time.Time
 }
 
 func (in PayInput) autopayAsk() autopayAsk {
@@ -196,12 +197,30 @@ func (s *Service) enrollAutopayIn(t *txn, client domain.ID, in autopayAsk, conta
 	if err != nil {
 		return "", err
 	}
+	authorizedAt := in.AuthorizedAt
+	if authorizedAt.IsZero() {
+		authorizedAt = now
+	}
 	row := InvoiceAutopay{ID: id, MatterID: matter, ContactID: contact, ClientUserID: client, SourceChargeID: src.ChargeID,
 		SourcePaymentID: src.PaymentID, Processor: processorOf(src.Processor), CapCents: *in.CapCents, AuthorizationText: in.Text,
-		AuthorizedAt: now, AuthorizedIP: in.IP, Status: AutopayActive, CreatedAt: now, UpdatedAt: now}
+		AuthorizedAt: authorizedAt, AuthorizedIP: in.IP, Status: AutopayActive, CreatedAt: now, UpdatedAt: now}
 	olds, err := s.queryAutopay(t.ctx, `WHERE matter_id = $1 AND contact_id = $2 AND status = 'active' FOR UPDATE`, matter, contact)
 	if err != nil {
 		return "", err
+	}
+	// An earlier consent may be completed after a newer checkout. Keep that
+	// consent with its payment, but never reactivate an older source, even if
+	// the newer authorization was subsequently stopped.
+	newer, err := s.queryAutopay(t.ctx, `WHERE matter_id = $1 AND contact_id = $2 AND authorized_at > $3`, matter, contact, authorizedAt)
+	if err != nil {
+		return "", err
+	}
+	if len(newer) > 0 {
+		row.Status, row.StoppedAt, row.StoppedBy = AutopayStopped, &now, client
+		if err := s.insertAutopay(t.ctx, row); err != nil {
+			return "", err
+		}
+		return id, t.created(AutopayRecord, id, autopayAudit(row), "Earlier client consent recorded without replacing newer autopay")
 	}
 	for _, old := range olds {
 		before := old

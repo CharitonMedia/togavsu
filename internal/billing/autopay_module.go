@@ -201,7 +201,7 @@ func (s *Service) autopayFromProcessor(ctx context.Context, grant ProcessorInit,
 		return
 	}
 	capCents := grant.Autopay.CapCents
-	ask := autopayAsk{On: true, CapCents: &capCents, Text: grant.Autopay.AuthorizationText, IP: grant.Autopay.AuthorizedIP}
+	ask := autopayAsk{On: true, CapCents: &capCents, Text: grant.Autopay.AuthorizationText, IP: grant.Autopay.AuthorizedIP, AuthorizedAt: grant.CreatedAt}
 	if _, err := s.turnOnAutopay(ctx, grant.Autopay.ClientUserID, ask, grant.ContactID, grant.MatterID,
 		autopaySource{Processor: grant.ProcessorModuleID, ChargeID: pay.ReferenceNumber, PaymentID: pay.ID}); err != nil {
 		// Another callback for this payment saved its autopay first; this one rolled back
@@ -233,7 +233,7 @@ func (s *Service) autopayFromProcessorIn(t *txn, grant ProcessorInit, pay Paymen
 		return nil
 	}
 	capCents := grant.Autopay.CapCents
-	ask := autopayAsk{On: true, CapCents: &capCents, Text: grant.Autopay.AuthorizationText, IP: grant.Autopay.AuthorizedIP}
+	ask := autopayAsk{On: true, CapCents: &capCents, Text: grant.Autopay.AuthorizationText, IP: grant.Autopay.AuthorizedIP, AuthorizedAt: grant.CreatedAt}
 	_, failed, err := s.enrollWithPayment(t, grant.Autopay.ClientUserID, ask, grant.ContactID, grant.MatterID,
 		autopaySource{Processor: grant.ProcessorModuleID, ChargeID: pay.ReferenceNumber, PaymentID: pay.ID})
 	if failed != nil {
@@ -1248,18 +1248,18 @@ func (s *Service) RecordModuleAutopayOccurrence(ctx context.Context, module, eve
 		return err
 	}
 	if c == nil {
-		other, err := s.queryCharges(ctx, `WHERE scheduled_id = $1 AND processor <> $2`, scheduled, module)
-		if err != nil {
-			return err
-		}
-		if len(other) > 0 {
-			return domain.Forbidden("This scheduled charge isn't recorded with this payment module, so its events aren't accepted.")
-		}
 		adopt, call, err := s.abandonedCharge(ctx, module, in)
 		if err != nil {
 			return err
 		}
 		if adopt == nil {
+			other, err := s.queryCharges(ctx, `WHERE scheduled_id = $1 AND processor <> $2`, scheduled, module)
+			if err != nil {
+				return err
+			}
+			if len(other) > 0 {
+				return domain.Forbidden("This scheduled charge isn't recorded with this payment module, so its events aren't accepted.")
+			}
 			// payment.plans.v1: an event must name a schedule this module made for the core.
 			// One that matches no recorded charge and no saved call is refused, and no
 			// money is recorded from the event alone.

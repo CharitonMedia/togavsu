@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -12,12 +13,13 @@ import (
 // initialization whose client ticked the autopay box: the module records its payment
 // under the grant.
 type consentRig struct {
-	f      *fx
-	pool   *sql.DB
-	grant  ProcessorInit
-	cred   string
-	module domain.Principal
-	ask    ProcessorAutopay
+	f       *fx
+	pool    *sql.DB
+	grant   ProcessorInit
+	cred    string
+	module  domain.Principal
+	ask     ProcessorAutopay
+	capture *grantCapture
 }
 
 func newConsentRig(t *testing.T) *consentRig {
@@ -45,7 +47,7 @@ func newConsentRig(t *testing.T) *consentRig {
 	if err := f.svc.d.Store.Put(f.ctx, kindProcessorInit, string(grant.ID), grant); err != nil {
 		t.Fatal(err)
 	}
-	return &consentRig{f: f, pool: pool, grant: grant, cred: capture.creds[0], ask: ask,
+	return &consentRig{f: f, pool: pool, grant: grant, cred: capture.creds[0], ask: ask, capture: capture,
 		module: domain.Principal{Source: domain.SourceModule, ModuleID: "synthetic-plans"}}
 }
 
@@ -127,4 +129,42 @@ func TestAutopayFromProcessorStatusCommitsWithThePayment(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.consented(t, done)
+}
+
+// A payment authorized first but completed last must never replace the later consent.
+func TestAutopayPendingConsentCannotReplaceNewerAuthorization(t *testing.T) {
+	r := newConsentRig(t)
+	old := r.record(t, PayPending)
+	r.f.now = r.f.now.Add(time.Minute)
+	newGrant, err := r.f.svc.InitiateProcessorPayment(r.f.ctx, r.f.attorney, ProcessorInput{
+		ProcessorModuleID: "synthetic-plans", ContactID: r.grant.ContactID, MatterID: r.grant.MatterID,
+		AmountCents: 75_00, Destination: DestOperating})
+	if err != nil || len(r.capture.creds) != 2 {
+		t.Fatalf("new checkout: %+v %v", newGrant, err)
+	}
+	newAsk := r.ask
+	newAsk.CapCents = 2000_00
+	newGrant.Autopay = &newAsk
+	if err := r.f.svc.d.Store.Put(r.f.ctx, kindProcessorInit, string(newGrant.ID), newGrant); err != nil {
+		t.Fatal(err)
+	}
+	newPay, err := r.f.svc.CreateProcessorPayment(r.f.ctx, r.module, r.capture.creds[1], PaymentInput{
+		ContactID: newGrant.ContactID, MatterID: newGrant.MatterID, AmountCents: 75_00,
+		Destination: DestOperating, Method: "card", Status: PayCompleted, ReferenceNumber: "synthetic-newer-consent"})
+	if err != nil || newPay.Status != PayCompleted {
+		t.Fatalf("new payment: %+v %v", newPay, err)
+	}
+	r.f.now = r.f.now.Add(time.Minute)
+	paid, err := r.f.svc.UpdateProcessorPaymentStatus(r.f.ctx, r.module, r.cred, old.ID, PayCompleted)
+	if err != nil || paid.Status != PayCompleted {
+		t.Fatalf("older payment: %+v %v", paid, err)
+	}
+	rows, err := r.f.svc.queryAutopay(r.f.ctx, `WHERE matter_id = $1 ORDER BY authorized_at`, r.grant.MatterID)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("consents: %+v %v", rows, err)
+	}
+	if rows[0].SourcePaymentID != old.ID || rows[0].Status != AutopayStopped || !rows[0].AuthorizedAt.Equal(r.grant.CreatedAt) ||
+		rows[1].SourcePaymentID != newPay.ID || rows[1].Status != AutopayActive || rows[1].CapCents != newAsk.CapCents || !rows[1].AuthorizedAt.Equal(newGrant.CreatedAt) {
+		t.Fatalf("late completion replaced newer consent: %+v", rows)
+	}
 }

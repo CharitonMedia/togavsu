@@ -309,22 +309,23 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err != nil {
 		return PayResult{}, err
 	}
-	tx, err := s.gateway(st).Charge(ctx, adapters.ChargeRequest{AccountID: st.trust, TokenID: in.TokenID, AmountCents: int64(amount)})
-	if err = s.chargeError(ctx, tx, err, amount, v.MatterID); err != nil {
-		return PayResult{}, err
-	}
 	// The autopay box is saved with the deposit, in its transaction. turnOnAutopay below
 	// runs only when that save failed and the deposit committed without it.
 	var ask *autopayAsk
 	if in.Autopay {
 		a := in.autopayAsk()
+		a.AuthorizedAt = s.now()
 		ask = &a
+	}
+	tx, err := s.gateway(st).Charge(ctx, adapters.ChargeRequest{AccountID: st.trust, TokenID: in.TokenID, AmountCents: int64(amount)})
+	if err = s.chargeError(ctx, tx, err, amount, v.MatterID); err != nil {
+		return PayResult{}, err
 	}
 	res, err := s.recordChargedPayment(ctx, p, v.ContactID, v.MatterID, st.trustID, repl, amount, DestTrust, "trust_deposit", tx, ask)
 	if err != nil || !in.Autopay || !res.AutopayID.IsZero() || paymentStopped.Load() {
 		return res, err
 	}
-	if res.AutopayID, err = s.turnOnAutopay(context.WithoutCancel(ctx), p.UserID, in.autopayAsk(), v.ContactID, v.MatterID,
+	if res.AutopayID, err = s.turnOnAutopay(context.WithoutCancel(ctx), p.UserID, *ask, v.ContactID, v.MatterID,
 		autopaySource{Processor: BuiltinLawPay, ChargeID: res.TransactionID, PaymentID: res.PaymentID}); err != nil {
 		s.logPaymentError(ctx, v.MatterID, "PAY-AUTOPAY-SAVE", "Autopay could not be saved after LawPay charge "+tx.ID+": "+err.Error())
 		res.AutopayNote = "Your payment went through, but autopay couldn't be turned on. Pay again with the box ticked, or contact the firm."
