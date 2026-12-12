@@ -94,6 +94,19 @@ func TestRestoreHoldKeepsUsersOutUntilTheFilesAreBack(t *testing.T) {
 			t.Fatalf("held %s %s = %d, want 503", c.method, c.path, code)
 		}
 	}
+	framePost, err := http.NewRequest("POST", srv.URL+"/m/example/save", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	framePost.Header.Set("Sec-Fetch-Dest", "iframe")
+	frameRes, err := http.DefaultClient.Do(framePost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frameRes.Body.Close()
+	if frameRes.StatusCode != 204 || frameRes.Header.Get("Togavsu-Unavailable") != "held" {
+		t.Fatal(frameRes.Status)
+	}
 	// A browser gets the maintenance page, which says the same and tries again in 5 seconds.
 	page, err := http.NewRequest("GET", srv.URL+"/", nil)
 	if err != nil {

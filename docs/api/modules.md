@@ -155,7 +155,7 @@ Navigation grants no record access; context tokens and matter walls still apply 
 
 Before a restore, the page around a module frame or a staff banner posts `{type: "togavsu:restore.notice", state, starts_at, seconds_left}` into the frame each time it reads the notice. `state` is `none`, `scheduled`, `running`, `called_off`, `finished`, or `unavailable` (Togavsu stopped answering). `seconds_left` is set only while `scheduled`. The admin's reason never reaches a module.
 
-A save in a frame can't be held by the page around it: a native form post that reaches Togavsu as it stops gets the maintenance page in place of the form. Ask first, and save only on `ok: true`:
+Ask before a save and submit only on `ok: true`. If maintenance begins after the check, Core and Caddy answer native iframe POSTs under `/m/` with 204 and `Togavsu-Unavailable`. The browser keeps the populated frame in place. This navigation response does not confirm a save. Check the result after recovery before submitting again. For protection even when the browser loses the entire connection, target a separate sandboxed result frame, keeping the original form mounted until the module confirms the outcome.
 
 ```javascript
 parent.postMessage({type: "togavsu:restore.preflight", request_id: "save-1"}, "*");

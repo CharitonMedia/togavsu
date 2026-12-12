@@ -363,7 +363,8 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 			}
 		}
 		for at, e := range k.seen {
-			if (e.ok || e.orphan) && !e.at.Add(keep).After(now) {
+			// Unresolved requests still need their original supervisor ID, even after response expiry.
+			if e.ok && !e.at.Add(keep).After(now) {
 				delete(k.seen, at)
 				delete(k.unsaved, at)
 			}

@@ -31,15 +31,17 @@ const heldBackup = "20261112T090000Z-0123456789abcdef"
 // countdownSupervisor answers the supervisor routes a countdown restore uses and
 // records each restore the core asks for.
 type countdownSupervisor struct {
-	maxImportBytes int64
-	mu             sync.Mutex
-	restores       []string // backup ids POSTed to /v1/restores, in order
-	refuse         bool     // POST /v1/restores answers 409
-	listErr        bool     // GET /v1/restores answers 500
-	list           []map[string]any
-	listed         int  // GET /v1/restores calls
-	lose           bool // POST /v1/restores takes the restore and lists it, then answers 502
-	noList         bool // GET /v1/restores (the whole list) answers 500
+	reservation        string
+	enforceReservation bool
+	maxImportBytes     int64
+	mu                 sync.Mutex
+	restores           []string // backup ids POSTed to /v1/restores, in order
+	refuse             bool     // POST /v1/restores answers 409
+	listErr            bool     // GET /v1/restores answers 500
+	list               []map[string]any
+	listed             int  // GET /v1/restores calls
+	lose               bool // POST /v1/restores takes the restore and lists it, then answers 502
+	noList             bool // GET /v1/restores (the whole list) answers 500
 	// journalOnly leaves restores out of the whole list, as a ledger that missed
 	// their line does; GET /v1/restores?request= still finds them in the journal.
 	journalOnly  bool
@@ -64,7 +66,25 @@ func (f *countdownSupervisor) handler() http.Handler {
 		defer f.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"hold": false, "request_lookup": !f.legacyLookup, "max_import_bytes": f.maxImportBytes})
 	})
-	mux.HandleFunc("POST /v1/backups/{id}/reservation", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("POST /v1/backups/{id}/reservation", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.enforceReservation {
+			var v struct {
+				Request string
+				Until   time.Time
+			}
+			if json.NewDecoder(r.Body).Decode(&v) != nil || v.Request == "" || (f.reservation != "" && f.reservation != v.Request) {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			f.reservation = v.Request
+			if v.Until.IsZero() {
+				f.reservation = ""
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /v1/backups", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"backups": []any{map[string]any{"id": heldBackup, "sha256": heldSum, "bytes": 4}}})
 	})
@@ -1206,6 +1226,7 @@ func TestRestoreKeyPendingAtARestartIsReconciled(t *testing.T) {
 		t.Fatalf("kept keys: %v %s", err, raw)
 	}
 	saved[0].Pending, saved[0].Status, saved[0].Body = true, 0, nil
+	saved[0].At = saved[0].At.Add(-365 * 24 * time.Hour) // unresolved beyond the normal response lifetime
 	pending, _ := json.Marshal(saved)
 	if err := os.WriteFile(b.keys.file, pending, 0o600); err != nil {
 		t.Fatal(err)
@@ -2229,5 +2250,48 @@ func TestLateCountdownCommitCannotReplayAccepted(t *testing.T) {
 	b.keys = &restoreKeys{file: b.keys.file}
 	if r := post(); r.code != http.StatusAccepted || f.count() != 2 || b.sched.peek() == nil {
 		t.Fatalf("retry replayed a stale response: %d %s", r.code, r.body)
+	}
+}
+
+func TestRestoreShutdownReleasesReservation(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.sup.enforceReservation = true
+	b := f.app.backups
+	body := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 5}
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", body)
+	if f.sup.reservation == "" {
+		t.Fatal("missing reservation")
+	}
+	b.sched.close()
+	b.sched = newRestoreSched(b)
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", body)
+	b.sched.close()
+}
+
+func TestRestoreInterruptedCancellationNeverConfirms(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	body := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK}
+	f.admin.must(202, "POST", "/api/v1/restores", body)
+	cancel := func() int {
+		return f.admin.do("DELETE", "/api/v1/restores/scheduled", nil, "Idempotency-Key", "interrupted").code
+	}
+	if cancel() != 204 {
+		t.Fatal("initial cancellation")
+	}
+	raw, err := os.ReadFile(b.keys.file)
+	var saved []savedKey
+	if err != nil || json.Unmarshal(raw, &saved) != nil || len(saved) != 1 {
+		t.Fatal("missing key")
+	}
+	saved[0].Pending, saved[0].Status = true, 0
+	data, _ := json.Marshal(saved)
+	if err := os.WriteFile(b.keys.file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	b.keys = &restoreKeys{file: b.keys.file}
+	f.admin.must(202, "POST", "/api/v1/restores", body)
+	if cancel() != 409 || b.sched.peek() == nil {
+		t.Fatal("unconfirmed cancellation replay")
 	}
 }

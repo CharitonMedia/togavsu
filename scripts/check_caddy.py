@@ -62,7 +62,10 @@ def check_proxy_and_errors(config, secure):
     assert errors, "https site has no handle_errors routes"
     assert "{http.error.status_code} in [502, 503, 504]" in json.dumps(errors), errors
     answers = static_responses(errors)
-    assert len(answers) == 2, answers
+    assert len(answers) == 3, answers
+    frame = next(answer for answer in answers if answer["paths"] == ["/m/*"])
+    assert frame["status"] == 204 and not frame["body"], frame
+    answers.remove(frame)
     api = next(answer for answer in answers if answer["paths"])
     page = next(answer for answer in answers if not answer["paths"])
     assert sorted(api["paths"]) == ["/api/*", "/mcp*"], api
@@ -188,6 +191,10 @@ def check_live(caddy):
             page = body.decode()
             assert f"<h1>{PAGE_HEADING}</h1>" in page and PAGE_BODY in page, page
             assert '<meta http-equiv="refresh" content="10">' in page, page
+            status, headers, body = fetch(port, "POST /m/example/save HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                                               "Sec-Fetch-Dest: iframe\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            assert status.endswith("204 No Content") and not body, (status, body)
+            assert headers.get("togavsu-unavailable") == "1", headers
             # API and MCP callers get problem JSON they can read.
             for path in ("/api/v1/restore-notice", "/mcp", "/mcp/sse"):
                 status, headers, body = fetch(port, f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/json\r\nConnection: close\r\n\r\n")

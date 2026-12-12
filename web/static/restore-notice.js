@@ -515,10 +515,25 @@
   }
   // Read a same-origin redirect destination before replacing the current form.
   // A preflight followed by a second, native GET would reopen the outage race.
+  // The POST answered with a redirect. A failure reading the next page
+  // must not suggest repeating a write, or assume every redirect means success.
+  function destinationFailed(confirmed) {
+    if (!confirmed) return lostAnswer();
+    if (!overlay) {
+      lastFocus = document.activeElement || null;
+      buildOverlay();
+    }
+    blocking = true;
+    hold(true);
+    overlayMode = "back";
+    outage = false;
+    backButtons(fillOverlay("The next page could not load",
+      "Togavsu answered your submission with a redirect. Keep a copy of what you typed and check the result before submitting again."));
+  }
   function receiveRedirect(moved, action, signOut, response, confirmed) {
     var u, here;
-    try { here = new URL(window.location.href); u = new URL(moved, action); } catch (e) { return lostAnswer(); }
-    if (u.protocol !== "http:" && u.protocol !== "https:") return lostAnswer();
+    try { here = new URL(window.location.href); u = new URL(moved, action); } catch (e) { return destinationFailed(confirmed); }
+    if (u.protocol !== "http:" && u.protocol !== "https:") return destinationFailed(confirmed);
     if (u.origin !== here.origin || signOut) { window.location.assign(moved); return null; }
     if (toSignIn(u.href)) { showSignIn(); return null; }
     // A successful password change is already committed. Its portal destination
@@ -550,16 +565,16 @@
     if (response) return receiveShell(response, u);
     return fetch(u.href, { credentials: "same-origin", redirect: "follow", cache: "no-store", headers: { Accept: "text/html" } }).then(function (r) {
       var final;
-      try { final = new URL(r.url || u.href); } catch (e) { return lostAnswer(); }
-      if (final.origin !== here.origin) return lostAnswer();
+      try { final = new URL(r.url || u.href); } catch (e) { return destinationFailed(confirmed); }
+      if (final.origin !== here.origin) return destinationFailed(confirmed);
       if (toSignIn(final.href)) { showSignIn(); return null; }
-      if (r.status < 200 || r.status >= 400) return lostAnswer();
+      if (r.status < 200 || r.status >= 400) return destinationFailed(confirmed);
       return receiveShell(r, final, confirmed);
-    }, lostAnswer);
+    }, function () { return destinationFailed(confirmed); });
   }
   function receiveShell(r, u, confirmed) {
     var h = r.headers;
-    if (maintenance(r) || r.status >= 500 || !h || !/^text\/html(?:;|$)/i.test(h.get("Content-Type") || "")) return lostAnswer();
+    if (maintenance(r) || r.status >= 500 || !h || !/^text\/html(?:;|$)/i.test(h.get("Content-Type") || "")) return destinationFailed(confirmed);
     // The shell's ordinary pages all have the same CSP. Do not turn a page
     // with a different policy into a document.write under the old policy.
     var policy = h.get("Content-Security-Policy");
@@ -570,24 +585,24 @@
         window.location.assign(u.href);
         return null;
       }
-      return lostAnswer();
+      return destinationFailed(confirmed);
     }
     return r.text().then(function (html) {
       // document.write inherits the old document's policy. Reapply the
       // ordinary shell policy before any replayed resources load.
       var head = /^(\s*<!doctype html>\s*<html(?:\s[^>]*)?>\s*<head>)/i;
-      if (!head.test(html)) return lostAnswer();
+      if (!head.test(html)) return destinationFailed(confirmed);
       html = html.replace(head, function (prefix) {
         return prefix + '<meta http-equiv="Content-Security-Policy" content="' +
           policy.replace("; frame-ancestors 'none'", "") + '">';
       });
-      try { window.history.pushState(null, "", u.href); } catch (e) { return lostAnswer(); }
+      try { window.history.pushState(null, "", u.href); } catch (e) { return destinationFailed(confirmed); }
       stopPage();
       document.open();
       document.write(html);
       document.close();
       window.addEventListener("popstate", function () { window.location.reload(); }, { once: true });
-    }, lostAnswer);
+    }, function () { return destinationFailed(confirmed); });
   }
   function send(f, by) {
     var action = actionOf(f, by);

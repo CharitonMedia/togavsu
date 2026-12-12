@@ -149,6 +149,11 @@ func (a *App) holdGate(next http.Handler) http.Handler {
 		w.Header().Set("Retry-After", "5")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set(unavailableHeader, "held")
+		// 204 cancels a frame navigation without replacing its populated form.
+		if r.Method == http.MethodPost && r.Header.Get("Sec-Fetch-Dest") == "iframe" && strings.HasPrefix(r.URL.Path, "/m/") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		const msg = "Togavsu is finishing a restore and will open when the restored files are back in place."
 		if !strings.Contains(r.Header.Get("Accept"), "text/html") || strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Content-Type", "application/problem+json")

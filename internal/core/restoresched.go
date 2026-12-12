@@ -593,7 +593,8 @@ func (s *restoreSched) disarm() {
 	}
 	s.mu.Lock()
 	s.closed = true
-	if p := s.waiting; p != nil {
+	p := s.waiting
+	if p != nil {
 		if s.stop != nil {
 			s.stop()
 		}
@@ -602,6 +603,8 @@ func (s *restoreSched) disarm() {
 		log.Printf("backups: shutting down drops the restore of %s set for %s; it will not start", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339))
 	}
 	s.mu.Unlock()
+	// Release outside the mutex, before another process schedules this backup.
+	s.b.releaseSource(p)
 }
 
 // wait waits for a start already asking the supervisor, until ctx ends. A start cut
@@ -803,9 +806,9 @@ func (b *backups) cancelScheduled(w http.ResponseWriter, r *http.Request) {
 		b.sched.callOff(p)
 		return http.StatusNoContent, nil, nil
 	}, func(string) (int, any, bool, error) {
-		// A call-off whose process stopped before it answered: the restore it called
-		// off went with that process, and any restore waiting now was set after it.
-		return http.StatusNoContent, nil, true, nil
+		// Only a durable completed answer proves the call-off won the race with the timer.
+		// Never apply an interrupted cancellation to a later countdown.
+		return 0, nil, false, domain.Conflict("The cancellation could not be confirmed. Check the restore history and current schedule.")
 	})
 	if err != nil {
 		writeErr(w, err)

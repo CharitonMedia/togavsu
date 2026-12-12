@@ -590,7 +590,8 @@ test("an ordinary redirect preserves the form if its GET is interrupted", async 
     assert.deepStrictEqual(p.doc.written, []);
     assert.strictEqual(f.fields[0][1], "Keep my text");
     assert.strictEqual(p.requests.filter(r => isPost(r.init)).length, 1);
-    assert.ok(p.overlay());
+    assert.match(p.overlay().textContent, /next page could not load/);
+    assert.doesNotMatch(p.overlay().textContent, /may have saved/);
   }
 });
 

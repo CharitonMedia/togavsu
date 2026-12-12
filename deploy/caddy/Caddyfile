@@ -57,6 +57,15 @@ https://{$TOGAVSU_DOMAIN:localhost} {
 		# Marks Togavsu being down, so the shell keeps a save's page for this answer
 		# and not for a 502 the core sends on purpose (web/static/restore-notice.js).
 		header Togavsu-Unavailable 1
+		# A 204 aborts native frame navigation and leaves the draft intact.
+		@frameSave {
+			method POST
+			path /m/*
+			header Sec-Fetch-Dest iframe
+		}
+		handle @frameSave {
+			respond 204
+		}
 		@api path /api/* /mcp*
 		handle @api {
 			header Content-Type application/problem+json
