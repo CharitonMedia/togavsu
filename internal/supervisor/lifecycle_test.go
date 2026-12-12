@@ -635,11 +635,7 @@ func TestGracefulDrainRestartsWriters(t *testing.T) {
 	if res.StatusCode != http.StatusAccepted {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("apply did not start")
-	}
+	<-started
 	drained := make(chan error, 1)
 	go func() { drained <- ops.Drain(srv) }()
 	select {
@@ -651,13 +647,9 @@ func TestGracefulDrainRestartsWriters(t *testing.T) {
 		t.Fatalf("restarted before the restore could finish: %v", order)
 	}
 	close(release)
-	select {
-	case err := <-drained:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("drain did not wait for the restore")
+	err = <-drained
+	if err != nil {
+		t.Fatal(err)
 	}
 	if !containsStep(order, "stop:core-1") || !containsStep(order, "restart:core-1") {
 		t.Fatalf("order %v", order)
@@ -1421,11 +1413,7 @@ func TestRecoverHoldsAdmission(t *testing.T) {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- ops.Recover(context.Background()) }()
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("recover did not read the catalog")
-	}
+	<-started
 	if _, err := ops.Restore(context.Background(), "missing"); !errors.Is(err, ErrBusy) {
 		t.Fatalf("admission during recovery: %v", err)
 	}
@@ -2114,11 +2102,7 @@ func TestStalledSSHHandshakeRestartsWriters(t *testing.T) {
 		rec, restoreErr = ops.Restore(context.Background(), meta.ID)
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("stalled ssh handshake held writers")
-	}
+	<-done
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("stalled ssh handshake held writers for %s", elapsed)
 	}

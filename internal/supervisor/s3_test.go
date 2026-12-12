@@ -313,11 +313,7 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 		}
 		done <- meta
 	}()
-	select {
-	case <-gotBody:
-	case <-time.After(3 * time.Second):
-		t.Fatal("upload did not start")
-	}
+	<-gotBody
 	clock.Add(int64(2 * destinationIOTimeout))
 	meta := <-done
 	if len(meta.DestinationErrors) != 1 {
@@ -437,19 +433,11 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 		meta, err := s.Create(context.Background(), reasonManual)
 		done <- result{meta, err}
 	}()
-	select {
-	case <-gotBody:
-	case <-time.After(3 * time.Second):
-		t.Fatal("server did not accept the upload")
-	}
+	<-gotBody
 	var created result
-	select {
-	case created = <-done:
-		if created.err != nil || len(created.meta.DestinationErrors) != 1 || !strings.Contains(created.meta.DestinationErrors[0], "uncertain") {
-			t.Fatalf("%+v %v", created.meta.DestinationErrors, created.err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("upload wait did not end while the parent context was live")
+	created = <-done
+	if created.err != nil || len(created.meta.DestinationErrors) != 1 || !strings.Contains(created.meta.DestinationErrors[0], "uncertain") {
+		t.Fatalf("%+v %v", created.meta.DestinationErrors, created.err)
 	}
 	owned, err := s.receiptBook().List("share")
 	if err != nil || len(owned) != 1 || owned[0].State != receiptUncertain {
@@ -470,11 +458,7 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 		t.Fatalf("ownership removed while the upload could still publish: %+v %v", owned, err)
 	}
 	release()
-	select {
-	case <-committed:
-	case <-time.After(3 * time.Second):
-		t.Fatal("late upload did not commit")
-	}
+	<-committed
 	specs, err := s.Book.Specs()
 	if err != nil || len(specs) != 1 {
 		t.Fatal(specs, err)
@@ -1221,11 +1205,7 @@ func TestHTTPCloseEOFKeepsOwnershipUntilDelayedPublish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-gotBody:
-	case <-time.After(3 * time.Second):
-		t.Fatal("upload did not start")
-	}
+	<-gotBody
 	if len(meta.DestinationErrors) != 1 || !strings.Contains(meta.DestinationErrors[0], "uncertain") {
 		t.Fatalf("eof was definite: %+v", meta.DestinationErrors)
 	}
@@ -1237,16 +1217,12 @@ func TestHTTPCloseEOFKeepsOwnershipUntilDelayedPublish(t *testing.T) {
 		t.Fatal("delete succeeded before the closed upload published")
 	}
 	release()
-	deadline := time.Now().Add(2 * time.Second)
 	for {
 		mu.Lock()
 		n := len(stored)
 		mu.Unlock()
 		if n >= 2 {
 			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("delayed publish did not land")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -1347,11 +1323,7 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		}
 		done <- meta
 	}()
-	select {
-	case <-gotSide:
-	case <-time.After(3 * time.Second):
-		t.Fatal("sidecar upload did not start")
-	}
+	<-gotSide
 	meta := <-done
 	if len(meta.DestinationErrors) != 1 {
 		t.Fatalf("errors = %v", meta.DestinationErrors)

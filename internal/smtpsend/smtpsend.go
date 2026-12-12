@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net"
 	"net/smtp"
+	"os"
 	"strconv"
 	"strings"
 
@@ -119,6 +120,11 @@ func Send(ctx context.Context, addr, security string, requireTLS bool, auth smtp
 	}
 	if err != nil && ctx.Err() != nil {
 		return errors.Join(ctx.Err(), err)
+	}
+	// The connection's deadline is ctx's, so a read or write that ran into it means ctx's
+	// time is up, even when ctx's own timer has not fired yet.
+	if _, ok := ctx.Deadline(); ok && errors.Is(err, os.ErrDeadlineExceeded) {
+		return errors.Join(context.DeadlineExceeded, err)
 	}
 	return err
 }
