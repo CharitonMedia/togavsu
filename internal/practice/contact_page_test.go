@@ -468,6 +468,38 @@ func TestContactPageLinksMatterWithRole(t *testing.T) {
 	}
 }
 
+// The synthetic identifier must not be displayed in any format. Complete
+// UUIDs in ordinary form actions and field IDs are not identifier disclosures.
+var fixtureUUID = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+var fixtureSSNLastFour = regexp.MustCompile(`(?i)(?:^|[^0-9a-z]|x+)3333(?:[^0-9a-z]|$)`)
+
+func hasFixtureSSN(page string) bool {
+	page = html.UnescapeString(page)
+	if strings.Contains(page, "111-22-3333") || strings.Contains(page, "111223333") {
+		return true
+	}
+	return fixtureSSNLastFour.MatchString(fixtureUUID.ReplaceAllString(page, ""))
+}
+
+func TestFixtureSSNDetection(t *testing.T) {
+	for _, tc := range []struct {
+		page string
+		leak bool
+	}{
+		{`<form action="/practice/contacts/019b76da-3333-7000-8000-000000003333">`, false},
+		{`<input value="019b76da-3333-7000-8000-000000003333"><span>3333</span>`, true},
+		{`<input value="111-22-3333">`, true},
+		{`<input value="111223333">`, true},
+		{`<span>***-**-3333</span>`, true},
+		{`<span>XXXXX3333</span>`, true},
+		{`<span>On file</span>`, false},
+	} {
+		if got := hasFixtureSSN(tc.page); got != tc.leak {
+			t.Errorf("fixture %q: got %v, want %v", tc.page, got, tc.leak)
+		}
+	}
+}
+
 func TestContactPageKeepsWallsAndIdentifierRights(t *testing.T) {
 	f := newContactFixture(t)
 	ctx := context.Background()
@@ -514,7 +546,7 @@ func TestContactPageKeepsWallsAndIdentifierRights(t *testing.T) {
 	}
 	for _, p := range []domain.Principal{f.attorney, f.admin, f.staff} {
 		page := getHTML(t, f.svc, p, openPath)
-		if strings.Contains(page, "111-22-3333") || regexp.MustCompile(`(?i)(?:^|[^0-9a-f])3333(?:[^0-9a-f]|$)`).MatchString(page) {
+		if hasFixtureSSN(page) {
 			t.Fatalf("%v sees the SSN", p.Roles)
 		}
 	}
