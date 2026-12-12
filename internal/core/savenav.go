@@ -50,14 +50,15 @@ import (
 // user out of any of them, after the page was made, keeps the page from them. This is
 // the one place a kept page is shown, so every page a save keeps is checked here.
 const (
-	saveHeader       = "Togavsu-Save"
-	saveLocation     = "Togavsu-Location"
-	saveAnswerParam  = "togavsu_answer"
-	saveAnswerHeader = "Togavsu-Answer"
-	saveAnswerMax    = 8 << 20
-	saveAnswerTTL    = domain.SavedAnswerTTL     // from the save's answer to the browser's load
-	saveAnswerBack   = domain.SavedAnswerBackTTL // how long a shown answer's address leads back
-	saveAnswerBytes  = 64 << 20                  // all kept answers together
+	saveHeader        = "Togavsu-Save"
+	saveLocation      = "Togavsu-Location"
+	saveAnswerParam   = "togavsu_answer"
+	saveAnswerHeader  = "Togavsu-Answer"
+	saveAnswerMax     = 8 << 20
+	saveAnswerTTL     = domain.SavedAnswerTTL     // from the save's answer to the browser's load
+	saveAnswerBack    = domain.SavedAnswerBackTTL // how long a shown answer's address leads back
+	saveAnswerEntries = domain.SavedAnswerEntries // bound even empty responses and navigation records
+	saveAnswerBytes   = 64 << 20                  // all kept answers together
 )
 
 // answerViewer is who a request is signed in as, the user, the session and its roles,
@@ -99,11 +100,12 @@ type savedAnswer struct {
 // saveAnswers keeps held pages in memory. A restart forgets them; the address
 // then answers as it would without one.
 type saveAnswers struct {
-	mu    sync.Mutex
-	now   func() time.Time
-	byTok map[string]*savedAnswer
-	order []string // oldest first
-	bytes int
+	mu       sync.Mutex
+	now      func() time.Time
+	byTok    map[string]*savedAnswer
+	order    []string // oldest first
+	bytes    int      // body storage
+	metadata int      // conservative allowance for entries, strings, headers and wall maps
 }
 
 func newSaveAnswers() *saveAnswers {
@@ -118,7 +120,50 @@ func sessionOf(r *http.Request) ([32]byte, bool) {
 	return sha256.Sum256([]byte(c.Value)), true
 }
 
+// metadataBytes conservatively accounts for retained strings, map entries and
+// per-entry overhead. The entry limit separately bounds small navigation records.
+func (k *savedAnswer) metadataBytes() int {
+	n := 512 + len(k.path) + len(k.back)
+	for id := range k.readable {
+		n += 128 + len(id)
+	}
+	for name, values := range k.header {
+		n += 128 + len(name)
+		for _, value := range values {
+			n += 32 + len(value)
+		}
+	}
+	return n
+}
+
+// remove and expire are called under mu. A delivered record has a longer TTL
+// than a pending answer, so expiration is not ordered by insertion time.
+func (a *saveAnswers) remove(tok string) {
+	if old := a.byTok[tok]; old != nil {
+		a.bytes -= len(old.body)
+		a.metadata -= old.metadataBytes()
+		delete(a.byTok, tok)
+	}
+}
+
+func (a *saveAnswers) expire(now time.Time) {
+	kept := a.order[:0]
+	for _, tok := range a.order {
+		if old := a.byTok[tok]; old != nil && old.expires.After(now) {
+			kept = append(kept, tok)
+		} else {
+			a.remove(tok)
+		}
+	}
+	clear(a.order[len(kept):])
+	a.order = kept
+}
+
 func (a *saveAnswers) put(ans *savedAnswer) (string, error) {
+	cost := ans.metadataBytes()
+	if cost+len(ans.body) > saveAnswerBytes {
+		return "", errors.New("core: saved answer exceeds cache budget")
+	}
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
@@ -127,22 +172,23 @@ func (a *saveAnswers) put(ans *savedAnswer) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
+	a.expire(now)
+	// Evict the oldest records until both limits admit the new answer.
+	var trim int
+	for i, oldest := range a.order {
+		if len(a.order)-i < saveAnswerEntries && a.bytes+a.metadata+cost+len(ans.body) <= saveAnswerBytes {
+			break
+		}
+		a.remove(oldest)
+		trim = i + 1
+	}
+	clear(a.order[:trim])
+	a.order = a.order[trim:]
 	ans.expires = now.Add(saveAnswerTTL)
 	a.byTok[tok] = ans
 	a.order = append(a.order, tok)
 	a.bytes += len(ans.body)
-	// Drop what has expired, then the oldest while over the total.
-	for i, oldest := range a.order {
-		old := a.byTok[oldest]
-		if old != nil && old.expires.After(now) && a.bytes <= saveAnswerBytes {
-			break
-		}
-		if old != nil {
-			a.bytes -= len(old.body)
-			delete(a.byTok, oldest)
-		}
-		a.order = a.order[i+1:]
-	}
+	a.metadata += cost
 	return tok, nil
 }
 
@@ -151,8 +197,10 @@ func (a *saveAnswers) put(ans *savedAnswer) (string, error) {
 func (a *saveAnswers) take(tok, path string, session [32]byte) (ans *savedAnswer, back string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	now := a.now()
+	a.expire(now)
 	k, ok := a.byTok[tok]
-	if !ok || k.path != path || !k.expires.After(a.now()) || !hmac.Equal(k.session[:], session[:]) {
+	if !ok || k.path != path || !hmac.Equal(k.session[:], session[:]) {
 		return nil, ""
 	}
 	if k.shown {
@@ -160,8 +208,10 @@ func (a *saveAnswers) take(tok, path string, session [32]byte) (ans *savedAnswer
 	}
 	shown := *k
 	a.bytes -= len(k.body)
-	k.body, k.header, k.shown = nil, nil, true
-	k.expires = a.now().Add(saveAnswerBack)
+	a.metadata -= k.metadataBytes()
+	k.body, k.header, k.readable, k.shown = nil, nil, nil, true
+	k.expires = now.Add(saveAnswerBack)
+	a.metadata += k.metadataBytes()
 	return &shown, ""
 }
 

@@ -312,3 +312,62 @@ func TestSaveAnswersStayWithinTheirTotal(t *testing.T) {
 		t.Fatal("the newest is gone")
 	}
 }
+
+// Delivered records retain only navigation metadata, and a long-lived record
+// must not keep expired pending answers alive behind it.
+func TestSaveAnswersBoundMetadataAndExpireOutOfOrder(t *testing.T) {
+	a := newSaveAnswers()
+	now := time.Now()
+	a.now = func() time.Time { return now }
+	var sess [32]byte
+	first, err := a.put(&savedAnswer{session: sess, back: "/form", readable: map[domain.ID]bool{"matter": true}, header: http.Header{"X-Test": {"value"}}, body: []byte("answer")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, _ := a.take(first, "", sess)
+	if shown == nil || !shown.readable["matter"] || a.byTok[first].readable != nil || a.byTok[first].header != nil || a.bytes != 0 {
+		t.Fatal("delivery did not release retained response metadata or preserve the handed-over wall check")
+	}
+	pending, err := a.put(&savedAnswer{session: sess, body: []byte("pending")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(saveAnswerTTL + time.Second)
+	if _, back := a.take(first, "", sess); back != "/form" {
+		t.Fatal("navigation record expired early")
+	}
+	if _, ok := a.byTok[pending]; ok {
+		t.Fatal("expired answer retained behind shown record")
+	}
+	for i := 0; i < saveAnswerEntries+10; i++ {
+		tok, err := a.put(&savedAnswer{session: sess, back: "/form"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ans, _ := a.take(tok, "", sess); ans == nil {
+			t.Fatal("newest answer lost")
+		}
+	}
+	if len(a.byTok) != saveAnswerEntries || len(a.order) != saveAnswerEntries || a.metadata != saveAnswerEntries*(512+len("/form")) {
+		t.Fatalf("unbounded or miscounted navigation records: %d %d %d", len(a.byTok), len(a.order), a.metadata)
+	}
+}
+
+func TestSaveAnswersAccountForLargeMetadata(t *testing.T) {
+	a := newSaveAnswers()
+	large := strings.Repeat("x", saveAnswerBytes/2)
+	first, err := a.put(&savedAnswer{back: large})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := a.put(&savedAnswer{back: large})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.byTok[first] != nil || a.byTok[second] == nil || a.bytes+a.metadata > saveAnswerBytes {
+		t.Fatal("metadata did not count against the cache budget")
+	}
+	if _, err := a.put(&savedAnswer{back: large, path: large}); err == nil {
+		t.Fatal("accepted an individually oversized entry")
+	}
+}

@@ -201,6 +201,48 @@ try {
   });
   const to = await Promise.race([posted, sleep(15000).then(() => "")]);
   check(to === plan.base + "/qc/decide", "a form with a control named action posts to its address (" + to + ")");
+  // 5. Calendar responses use the same shell policy. A successful redirect
+  // must show the event; an iCal link is shown only once and must not be lost.
+  await ap.close();
+  const cp = await actx.newPage();
+  cp.on("pageerror", (e) => pageErrors.push(e.message));
+  await cp.setViewport({ width: 1366, height: 900 });
+  const calendarErrors = [];
+  cp.on("console", msg => { if (msg.type() === "error") calendarErrors.push(msg.text()); });
+  const eventForm = "form[action='/calendar/events']";
+  const cal = await cp.goto(plan.base + "/calendar", { waitUntil: "networkidle0", timeout: 30000 });
+  const shellPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'";
+  check(cal.headers()["content-security-policy"] === shellPolicy, "calendar applies the ordinary shell CSP including base-uri");
+  await cp.$eval(eventForm, f => {
+    f.closest("details").open = true;
+    f.elements.title.value = "Synthetic browser restore event";
+    f.elements.starts_at.value = "2026-12-20T10:00";
+    f.elements.ends_at.value = "2026-12-20T11:00";
+  });
+  await cp.click(eventForm + " button[type=submit]");
+  await cp.waitForFunction(() => location.pathname.startsWith("/calendar/events/") &&
+    document.body.innerText.includes("Synthetic browser restore event"), { timeout: 15000 });
+  check(!(await visible(cp, "#restore-overlay")), "event save redirects without an outage dialog");
+  const qcOut = process.env.TOGAVSU_UI_QC_OUT;
+  const styled = () => cp.evaluate(() => document.styleSheets.length > 0 &&
+    getComputedStyle(document.body).fontFamily !== "Times New Roman" && !!document.body.innerText.trim());
+  check(await styled(), "calendar event response has loaded styles");
+  if (qcOut) await cp.screenshot({ path: path.join(qcOut, "restore-calendar-event.png"), fullPage: true });
+  await cp.goto(plan.base + "/calendar/feeds", { waitUntil: "networkidle0", timeout: 30000 });
+  const feedButton = "form[action='/calendar/feeds'] button[value='me']";
+  await cp.click(feedButton);
+  await cp.waitForSelector("#feed-url", { timeout: 15000 });
+  check(await cp.$eval("#feed-url", el => el.value.length > 20 && el.readOnly), "the one-time iCal feed URL is shown");
+  check(cp.url().includes("togavsu_answer=") && !(await visible(cp, "#restore-overlay")), "feed response is delivered as a saved answer without an outage");
+  check(await styled(), "calendar feed response has loaded styles");
+  // Redact the synthetic credential from retained screenshots only.
+  if (qcOut) {
+    await cp.$eval("#feed-url", el => { el.value = "Synthetic feed URL (redacted)"; });
+    await cp.screenshot({ path: path.join(qcOut, "restore-calendar-feed.png"), fullPage: true });
+  }
+  await cp.goto(plan.base + "/calendar/feeds", { waitUntil: "networkidle0", timeout: 30000 });
+  check((await cp.$("#feed-url")) === null, "the feed credential is not displayed on a later visit");
+  check(calendarErrors.length === 0, "calendar saves have no console errors" + (calendarErrors.length ? ": " + calendarErrors.join("; ") : ""));
   await actx.close();
 } catch (e) {
   check(false, "step failed: " + e.message);

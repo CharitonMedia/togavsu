@@ -252,4 +252,5 @@ const RestoreFileLockPoll = 25 * time.Millisecond
 const (
 	SavedAnswerTTL     = 2 * time.Minute
 	SavedAnswerBackTTL = time.Hour
+	SavedAnswerEntries = 1024 // fixed upper bound on retained navigation and response records
 )
