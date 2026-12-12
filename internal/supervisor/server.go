@@ -338,6 +338,7 @@ func (h *handlers) deleteDestination(w http.ResponseWriter, r *http.Request) {
 // that destination into the local volume under the gate, and validated
 // there before the accepted id is published.
 func (h *handlers) postRestore(w http.ResponseWriter, r *http.Request) {
+	defer h.ops.beginAdmission(r.Header.Get(restoreRequestHeader))()
 	var body struct {
 		BackupID      string `json:"backup_id"`
 		DestinationID string `json:"destination_id"`
@@ -369,6 +370,7 @@ func (h *handlers) postRestore(w http.ResponseWriter, r *http.Request) {
 // import size limit plus room for the multipart framing. Nothing is read
 // from the body until the gate is held.
 func (h *handlers) postRestoreUpload(w http.ResponseWriter, r *http.Request) {
+	defer h.ops.beginAdmission(r.Header.Get(restoreRequestHeader))()
 	r.Body = http.MaxBytesReader(w, r.Body, h.ops.Store.maxImport()+uploadFraming)
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -487,7 +489,7 @@ func (h *handlers) listRestores(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, fmtBad("request"))
 			return
 		}
-		rec, ok, err := h.ops.RestoreByRequest(request)
+		rec, ok, err := h.ops.settledRequest(request)
 		if err != nil {
 			writeErr(w, err)
 			return

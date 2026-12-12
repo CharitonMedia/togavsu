@@ -1727,6 +1727,39 @@ func TestRestoreCountdownChecksAnUploadFirst(t *testing.T) {
 
 // A countdown is never set while its Idempotency-Key answer can't be written down,
 // so a restart can't leave a retry to set a second one.
+func TestRestoreCountdownCrashBeforeArm(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	p := domain.Principal{UserID: domain.ID(f.me)}
+	body := []byte(`{"warning_minutes":1}`)
+	snapshot := filepath.Join(t.TempDir(), "before-arm")
+	did := func(string) (int, any, bool, error) { return 0, nil, false, nil }
+	_, _, err := b.keys.do(context.Background(), b, p, "createRestore", "crash", body, func(req string) (int, any, error) {
+		if err := b.keys.prepareCountdown(req); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(b.keys.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(snapshot, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return http.StatusAccepted, "original", nil
+	}, did)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := &restoreKeys{file: snapshot}
+	asked := false
+	_, out, err := restarted.do(context.Background(), b, p, "createRestore", "crash", body,
+		func(string) (int, any, error) { return http.StatusAccepted, "retry", nil },
+		func(string) (int, any, bool, error) { asked = true; return 0, nil, false, nil })
+	if err != nil || !asked || out != "retry" {
+		t.Fatalf("reconcile=%v result=%v err=%v", asked, out, err)
+	}
+}
+
 func TestRestoreCountdownNotSetWhenItsAnswerCantBeKept(t *testing.T) {
 	f := newCountdownFixture(t)
 	b := f.app.backups
@@ -1737,7 +1770,7 @@ func TestRestoreCountdownNotSetWhenItsAnswerCantBeKept(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(block, "x"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := b.keys.keep(req, http.StatusAccepted, map[string]any{"status": "scheduled"}, b.now()); err == nil {
+		if err := b.keys.prepareCountdown(req); err == nil {
 			t.Fatal("the answer was kept though the file takes no writes")
 		}
 		return 0, nil, errors.New("not kept")
@@ -1757,7 +1790,7 @@ func TestRestoreCountdownNotSetWhenItsAnswerCantBeKept(t *testing.T) {
 	if err != nil || status != http.StatusAccepted || !ran {
 		t.Fatalf("retry after a restart: %d %v ran %v", status, err, ran)
 	}
-	// Through the API, a countdown's answer is on file before the countdown shows.
+	// The API returns only after the armed countdown answer is on file.
 	set := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Kept"}
 	first := f.admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "kept-1")
 	if first.code != http.StatusAccepted {

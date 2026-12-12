@@ -243,6 +243,38 @@ try {
   await cp.goto(plan.base + "/calendar/feeds", { waitUntil: "networkidle0", timeout: 30000 });
   check((await cp.$("#feed-url")) === null, "the feed credential is not displayed on a later visit");
   check(calendarErrors.length === 0, "calendar saves have no console errors" + (calendarErrors.length ? ": " + calendarErrors.join("; ") : ""));
+  // Exercise the browser handoff without requiring the LawCraft binary in
+  // the shell job. The document integration suite covers real DOCX creation.
+  const pleading = "/matters/qc-matter/pleadings";
+  const editor = "/files/qc-pleading/edit";
+  let submissions = 0;
+  await cp.setRequestInterception(true);
+  cp.on("request", req => {
+    const url = new URL(req.url());
+    if (url.pathname === pleading && req.method() === "POST") {
+      submissions++;
+      return req.respond({status: 204, headers: {"Togavsu-Location": editor}});
+    }
+    if (url.pathname === editor) {
+      return req.respond({status: 200, contentType: "text/html",
+        headers: {"Content-Security-Policy": "default-src 'none'"},
+        body: '<!doctype html><html><head></head><body id="qc-editor">Pleading editor</body></html>'});
+    }
+    return req.continue();
+  });
+  await cp.evaluate(action => {
+    const form = document.createElement("form");
+    form.action = action;
+    form.method = "post";
+    const button = document.createElement("button");
+    button.id = "qc-create-pleading";
+    button.textContent = "Create and edit";
+    form.append(button);
+    document.body.append(form);
+  }, pleading);
+  await Promise.all([cp.waitForNavigation({waitUntil: "load"}), cp.click("#qc-create-pleading")]);
+  check(submissions === 1 && new URL(cp.url()).pathname === editor && await visible(cp, "#qc-editor"),
+    "confirmed pleading creation opens the editor under its own policy exactly once");
   await actx.close();
 } catch (e) {
   check(false, "step failed: " + e.message);

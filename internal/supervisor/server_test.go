@@ -1225,6 +1225,13 @@ func TestRestoreListReadsTheJournal(t *testing.T) {
 	if code != http.StatusOK || len(list) != 1 || list[0].ID != running.ID || list[0].Status != "running" {
 		t.Fatalf("lookup by request: %d %+v", code, list)
 	}
+	finish := ops.beginAdmission("req-unknown")
+	second := ops.beginAdmission("req-unknown")
+	finish()
+	if code, _ := get("?request=req-unknown"); code != http.StatusConflict {
+		t.Fatalf("in-flight request reported settled: %d", code)
+	}
+	second()
 	if code, list := get("?request=req-unknown"); code != http.StatusOK || len(list) != 0 {
 		t.Fatalf("unknown request: %d %+v", code, list)
 	}

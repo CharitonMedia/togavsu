@@ -170,6 +170,7 @@ type Operations struct {
 	RecoveryTimeout time.Duration
 	jobs            map[string]RestoreRecord
 	jobsMu          sync.Mutex
+	admitting       map[string]int
 	// held lists restores whose terminal record is not published yet; the
 	// value is that record once it exists.
 	held map[string]*RestoreRecord
@@ -516,6 +517,38 @@ func (o *Operations) LookupRestore(id string) (RestoreRecord, bool, error) {
 		return recordFromEvent(events[i]), true, nil
 	}
 	return RestoreRecord{}, false, nil
+}
+
+// Track the entire HTTP submission, including reading its body before the
+// operation gate is acquired. Duplicate submissions settle independently.
+func (o *Operations) beginAdmission(request string) func() {
+	if request == "" {
+		return func() {}
+	}
+	o.jobsMu.Lock()
+	if o.admitting == nil {
+		o.admitting = make(map[string]int)
+	}
+	o.admitting[request]++
+	o.jobsMu.Unlock()
+	return func() {
+		o.jobsMu.Lock()
+		defer o.jobsMu.Unlock()
+		o.admitting[request]--
+		if o.admitting[request] == 0 {
+			delete(o.admitting, request)
+		}
+	}
+}
+
+func (o *Operations) settledRequest(request string) (RestoreRecord, bool, error) {
+	o.jobsMu.Lock()
+	active := o.admitting[request] > 0
+	o.jobsMu.Unlock()
+	if active {
+		return RestoreRecord{}, false, ErrBusy
+	}
+	return o.RestoreByRequest(request)
 }
 
 // RestoreByRequest finds the restore that a caller's request id admitted, in

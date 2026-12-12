@@ -493,6 +493,13 @@
     // has a per-document CSP nonce and must be loaded as a real navigation.
     // The password form is not an unsaved draft after this confirmed response.
     var source = new URL(action, here.href);
+    // The editor loads a separate policy and runtime after pleading creation.
+    if (confirmed && source.origin === here.origin &&
+        /^\/matters\/[a-zA-Z0-9-]+\/pleadings$/.test(source.pathname) &&
+        /^\/files\/[a-zA-Z0-9-]+\/edit$/.test(u.pathname)) {
+      window.location.assign(u.href);
+      return null;
+    }
     // A matter overview with module panels has its own frame policy.
     // Load the overview as a new document after a confirmed save.
     if (confirmed && source.origin === here.origin &&
