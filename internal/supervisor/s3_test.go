@@ -1249,9 +1249,6 @@ func TestHTTPCloseEOFKeepsOwnershipUntilDelayedPublish(t *testing.T) {
 }
 
 func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
-	old := destinationIOTimeout
-	destinationIOTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { destinationIOTimeout = old })
 	var mu sync.Mutex
 	stored := map[string][]byte{"/backups/other-firm/keep": []byte("keep")}
 	var archivePuts, sidePuts int
@@ -1313,7 +1310,7 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.OpenDestination = func(spec DestinationSpec) (Destination, error) {
-		return &S3Destination{Spec: spec, HTTP: &http.Client{Timeout: destinationIOTimeout}, Now: s.Now}, nil
+		return &S3Destination{Spec: spec, HTTP: &http.Client{Transport: sidecarAckDeadline{base: http.DefaultTransport, d: 200 * time.Millisecond}}, Now: s.Now}, nil
 	}
 	done := make(chan BackupMeta, 1)
 	go func() {
@@ -1323,7 +1320,11 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		}
 		done <- meta
 	}()
-	<-gotSide
+	select {
+	case <-gotSide:
+	case meta := <-done:
+		t.Fatalf("backup ended before the sidecar upload: %+v", meta)
+	}
 	meta := <-done
 	if len(meta.DestinationErrors) != 1 {
 		t.Fatalf("errors = %v", meta.DestinationErrors)
@@ -1381,4 +1382,36 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 	if sideLeft || keep != "keep" || a != 1 || side != 1 {
 		t.Fatalf("sidecar left=%v archivePuts=%d sidePuts=%d other=%q", sideLeft, a, side, keep)
 	}
+}
+
+// sidecarAckDeadline gives up on a sidecar (.sha256) PUT after d, so the test loses that
+// acknowledgement without putting a deadline on the archive upload before it.
+type sidecarAckDeadline struct {
+	base http.RoundTripper
+	d    time.Duration
+}
+
+func (s sidecarAckDeadline) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodPut || !strings.HasSuffix(r.URL.Path, ".sha256") {
+		return s.base.RoundTrip(r)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), s.d)
+	res, err := s.base.RoundTrip(r.WithContext(ctx))
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	res.Body = cancelOnClose{ReadCloser: res.Body, cancel: cancel}
+	return res, nil
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c cancelOnClose) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
 }

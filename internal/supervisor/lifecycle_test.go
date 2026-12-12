@@ -635,7 +635,11 @@ func TestGracefulDrainRestartsWriters(t *testing.T) {
 	if res.StatusCode != http.StatusAccepted {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
-	<-started
+	var accepted RestoreRecord
+	if err := json.Unmarshal(body, &accepted); err != nil {
+		t.Fatal(err)
+	}
+	waitApplyStarted(t, started, "http://"+ln.Addr().String(), accepted.ID)
 	drained := make(chan error, 1)
 	go func() { drained <- ops.Drain(srv) }()
 	select {

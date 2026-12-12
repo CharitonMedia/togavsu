@@ -654,15 +654,11 @@ func TestDeleteWaitsForBlockedCopy(t *testing.T) {
 	case got := <-errc:
 		t.Fatalf("returned before the blocked step started: %+v", got)
 	}
-	var id string
-	for id == "" {
-		all, _ := s.List()
-		if len(all) == 1 {
-			id = all[0].ID
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	all, err := s.List()
+	if err != nil || len(all) != 1 {
+		t.Fatalf("metadata was not published before the copy started: %+v %v", all, err)
 	}
+	id := all[0].ID
 	deleted := make(chan error, 1)
 	go func() { deleted <- s.Delete(context.Background(), id) }()
 	select {

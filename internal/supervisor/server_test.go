@@ -470,7 +470,7 @@ func TestAcceptedRestoreIsPollableAfterDisconnect(t *testing.T) {
 	if err := json.Unmarshal(body, &accepted); err != nil {
 		t.Fatal(err)
 	}
-	<-started
+	waitApplyStarted(t, started, srv.URL, accepted.ID)
 	cancel()
 	close(release)
 	for {
@@ -605,7 +605,7 @@ func TestOverlappingRestoresDoNotReplaceTheJob(t *testing.T) {
 	if accepted.ID == meta.ID+"-restore" || accepted.Status != "accepted" {
 		t.Fatalf("%+v", accepted)
 	}
-	<-started
+	waitApplyStarted(t, started, srv.URL, accepted.ID)
 	for _, id := range []string{meta.ID, other.ID} {
 		busy, busyBody := authJSON(t, srv.URL, http.MethodPost, "/v1/restores", `{"backup_id":"`+id+`"}`)
 		if busy.StatusCode != http.StatusConflict || !strings.Contains(string(busyBody), "operation_in_progress") {
@@ -1096,5 +1096,32 @@ func TestBackupNonzeroRangeRefusesSameLengthDamage(t *testing.T) {
 				t.Fatalf("damaged archive served: %d", res.Code)
 			}
 		})
+	}
+}
+
+// waitApplyStarted waits for an accepted restore to reach its apply step. It fails at
+// once if the restore ends first, for example when its safety backup fails.
+func waitApplyStarted(t *testing.T, started <-chan struct{}, base, id string) {
+	t.Helper()
+	for {
+		select {
+		case <-started:
+			return
+		default:
+		}
+		res, body := authJSON(t, base, http.MethodGet, "/v1/restores/"+id, "")
+		var rec RestoreRecord
+		if res.StatusCode != http.StatusOK || json.Unmarshal(body, &rec) != nil {
+			t.Fatalf("restore %s: status %d %s", id, res.StatusCode, body)
+		}
+		if rec.Status == "failed" || rec.Status == "completed" {
+			select {
+			case <-started:
+				return
+			default:
+			}
+			t.Fatalf("restore ended before apply started: %+v", rec)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
