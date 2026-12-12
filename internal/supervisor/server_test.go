@@ -482,17 +482,22 @@ func TestAcceptedRestoreIsPollableAfterDisconnect(t *testing.T) {
 		}
 		body, _ = io.ReadAll(res.Body)
 		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("restore %s after disconnect: status %d %s", accepted.ID, res.StatusCode, body)
+		}
 		var polled RestoreRecord
 		if err := json.Unmarshal(body, &polled); err != nil {
 			t.Fatal(err)
 		}
-		if polled.Status == "completed" {
-			break
+		switch polled.Status {
+		case "completed":
+		case "accepted", "running":
+			time.Sleep(20 * time.Millisecond)
+			continue
+		default:
+			t.Fatalf("restore did not complete after disconnect: %+v", polled)
 		}
-		if polled.Status == "failed" {
-			t.Fatalf("restore failed after disconnect: %+v", polled)
-		}
-		time.Sleep(20 * time.Millisecond)
+		break
 	}
 }
 

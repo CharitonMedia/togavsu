@@ -6,8 +6,6 @@ import socket
 import ssl
 import subprocess
 import tempfile
-import threading
-import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -66,38 +64,16 @@ def free_port():
         return listener.getsockname()[1]
 
 
-def tls_connect(port, ctx):
-    tcp = socket.create_connection(("127.0.0.1", port))
-    try:
-        return ctx.wrap_socket(tcp, server_hostname=None)
-    except BaseException:
-        tcp.close()
-        raise
-
-
-def tls_connect_first(proc, port, ctx):
-    """Open the first no-SNI connection, waiting while Caddy loads its certificate.
-
-    Caddy logs "certificate obtained successfully" a moment before it serves the
-    certificate; a handshake in that gap gets a TLS internal_error alert. Only that
-    alert is retried, and only while Caddy is running. Any other TLS error fails at
-    once, and so does every later handshake.
-    """
-    while True:
-        try:
-            return tls_connect(port, ctx)
-        except ssl.SSLError as err:
-            if "TLSV1_ALERT_INTERNAL_ERROR" not in str(err) or proc.poll() is not None:
-                raise
-            time.sleep(0.2)
-
-
 def check_live(caddy):
     with tempfile.TemporaryDirectory(prefix="togavsu-edge-") as temp:
         port, http_port = free_port(), free_port()
         text = (ROOT / "deploy/caddy/Caddyfile").read_text().replace(
             "admin unix//run/caddy-admin/admin.sock",
-            f"admin off\n skip_install_trust\n http_port {http_port}\n https_port {port}",
+            # The extra debug log reports when the certificate enters Caddy's cache: Caddy
+            # logs "certificate obtained successfully" just before that, and a no-SNI
+            # handshake in between gets a TLS internal_error alert.
+            f"admin off\n skip_install_trust\n http_port {http_port}\n https_port {port}\n"
+            " log cert_ready {\n  level DEBUG\n  include tls.cache\n }",
         )
         config = Path(temp) / "Caddyfile"
         config.write_text(text)
@@ -106,40 +82,35 @@ def check_live(caddy):
         proc = subprocess.Popen([caddy, "run", "--config", str(config), "--adapter", "caddyfile"],
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         logs = []
-        drain = None
         try:
             for line in proc.stdout:
                 logs.append(line)
-                if "certificate obtained successfully" in line:
+                if "added certificate to cache" in line and '"127.0.0.1"' in line:
                     break
             else:
-                raise RuntimeError("Caddy exited before obtaining local IP certificate: " + "".join(logs))
-            # Keep reading Caddy's log so retried handshakes cannot fill the pipe and stall it.
-            drain = threading.Thread(target=lambda: logs.extend(proc.stdout), daemon=True)
-            drain.start()
+                raise RuntimeError("Caddy exited before loading its local IP certificate: " + "".join(logs))
             # The test trusts no host CA and explicitly sends no SNI, like an IP browser.
             ctx = ssl._create_unverified_context()
-            with tls_connect_first(proc, port, ctx) as tls:
-                tls.sendall(b'GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
-                response = b""
-                while part := tls.recv(65536):
-                    response += part
-                assert b"200 OK" in response and response.endswith(b"ok"), response
+            with socket.create_connection(("127.0.0.1", port)) as tcp:
+                with ctx.wrap_socket(tcp, server_hostname=None) as tls:
+                    tls.sendall(b'GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
+                    response = b""
+                    while part := tls.recv(65536):
+                        response += part
+                    assert b"200 OK" in response and response.endswith(b"ok"), response
             sentinel = "SETUP-QUERY-MUST-NOT-LOG"
-            with tls_connect(port, ctx) as tls:
-                tls.sendall((f"GET /setup?keep=yes&code={sentinel} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                             f"Referer: https://127.0.0.1/setup?code={sentinel}\r\nConnection: close\r\n\r\n").encode())
-                response = b""
-                while part := tls.recv(65536):
-                    response += part
-                assert b"502 Bad Gateway" in response, response
+            with socket.create_connection(("127.0.0.1", port)) as tcp:
+                with ctx.wrap_socket(tcp, server_hostname=None) as tls:
+                    tls.sendall((f"GET /setup?keep=yes&code={sentinel} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                                 f"Referer: https://127.0.0.1/setup?code={sentinel}\r\nConnection: close\r\n\r\n").encode())
+                    response = b""
+                    while part := tls.recv(65536):
+                        response += part
+                    assert b"502 Bad Gateway" in response, response
         finally:
             proc.terminate()
-            proc.wait()
-            if drain is None:
-                logs.append(proc.stdout.read())
-            else:
-                drain.join()
+            tail, _ = proc.communicate()
+            logs.append(tail)
         assert sentinel not in "".join(logs), "Setup code leaked into Caddy runtime logs: " + "".join(logs)
         assert "keep=yes" not in "".join(logs), "Setup query string appeared in proxy error log"
         assert '"uri":"/setup"' in "".join(logs), "Proxy error path did not log the setup path"

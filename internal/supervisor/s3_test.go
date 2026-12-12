@@ -282,7 +282,15 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		puts++
+		n := puts
 		mu.Unlock()
+		if n > 1 {
+			// Only the first upload is held. A repeat would wait on the same latch
+			// until the test released it, so report it now and answer at once.
+			t.Errorf("unexpected repeated upload of %s", r.URL.Path)
+			http.Error(w, "repeated upload", http.StatusInternalServerError)
+			return
+		}
 		once.Do(func() { close(gotBody) })
 		<-hold
 		mu.Lock()
@@ -394,7 +402,15 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 			body, _ := io.ReadAll(r.Body)
 			mu.Lock()
 			puts++
+			n := puts
 			mu.Unlock()
+			if n > 1 {
+				// Only the first upload is held. A repeat would wait on the same latch
+				// until the test released it, so report it now and answer at once.
+				t.Errorf("unexpected repeated upload of %s", r.URL.Path)
+				http.Error(w, "repeated upload", http.StatusInternalServerError)
+				return
+			}
 			bodyOnce.Do(func() { close(gotBody) })
 			<-hold
 			mu.Lock()
@@ -1317,7 +1333,15 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		if strings.HasSuffix(r.URL.Path, ".sha256") {
 			mu.Lock()
 			sidePuts++
+			n := sidePuts
 			mu.Unlock()
+			if n > 1 {
+				// Only the first upload is held. A repeat would wait on the same latch
+				// until the test released it, so report it now and answer at once.
+				t.Errorf("unexpected repeated upload of %s", r.URL.Path)
+				http.Error(w, "repeated upload", http.StatusInternalServerError)
+				return
+			}
 			once.Do(func() { close(gotSide) })
 			<-hold
 			mu.Lock()
