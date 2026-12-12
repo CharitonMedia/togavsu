@@ -260,6 +260,7 @@ func TestExtensionsScreens(t *testing.T) {
 		{"01-admin-modules-tab", "admin", "/admin?tab=modules&q=matter", 0},
 		{"02-admin-home-module-alerts", "admin", "/", 1500},
 		{"03-matter-screen-module-panel", "staff", "/practice/matters/" + open, 0},
+		{"03b-matter-lifecycle", "attorney", "/practice/matters/" + open, 0},
 		{"04-module-home-tab", "staff", "/modules/matter-clock/tabs/hours", 1000},
 		{"05-module-matter-tab", "attorney", "/modules/matter-clock/tabs/matter?matter_id=" + open, 1000},
 		{"06-help-module-guide", "staff", "/help", 0},

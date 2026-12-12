@@ -57,6 +57,19 @@ try {
         throw new Error("Matter edit did not reach the saved overview");
       }
     }
+    if (step.name === "03b-matter-lifecycle") {
+      const navigate = async selector => {
+        await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.click(selector)]);
+      };
+      await page.waitForSelector("iframe.module-frame", {visible: true});
+      await navigate("#act-close");
+      await navigate('form[action$="/close"] button[type="submit"]');
+      await page.waitForSelector("iframe.module-frame", {visible: true});
+      await page.type("#reopen-reason", "Synthetic QC reopening");
+      await navigate("form.reopen button");
+      await page.waitForSelector("#act-close", {visible: true});
+      await page.waitForSelector("iframe.module-frame", {visible: true});
+    }
     await page.screenshot({ path: path.join(outDir, step.name + ".png"), fullPage: true });
     results.push(rec);
     await context.close();

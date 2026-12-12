@@ -494,11 +494,11 @@
     // The password form is not an unsaved draft after this confirmed response.
     var source = new URL(action, here.href);
     // A matter overview with module panels has its own frame policy.
-    // Only navigate after the server confirms the same matter's field save.
+    // Load the overview as a new document after a confirmed save.
     if (confirmed && source.origin === here.origin &&
         /^\/practice\/matters\/[a-zA-Z0-9-]+$/.test(u.pathname) &&
-        source.pathname === u.pathname + "/field" && u.hash === "#details" &&
-        u.searchParams.get("tab") === "overview" && /^Saved /.test(u.searchParams.get("notice") || "")) {
+        (source.pathname === u.pathname || source.pathname.indexOf(u.pathname + "/") === 0 ||
+         source.pathname === "/practice/matters")) {
       window.location.assign(u.href);
       return null;
     }

@@ -109,6 +109,10 @@ func (f *countdownSupervisor) handler() http.Handler {
 			}
 		}
 		f.restores = append(f.restores, body["backup_id"])
+		if f.refuse && f.legacyLookup {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "operation_in_progress", "message": "backup running"})
+			return
+		}
 		if f.refuse {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "conflict", "message": "a restore is already running"})
 			return
@@ -1944,6 +1948,22 @@ func TestRestoreLeftForRecoveryBeforeARestartHoldsNobody(t *testing.T) {
 }
 
 // A core-only automatic update must remain ready with an older supervisor.
+func TestLegacySupervisorBusyThenAvailable(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.sup.mu.Lock()
+	f.sup.legacyLookup, f.sup.refuse = true, true
+	f.sup.mu.Unlock()
+	body := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0}
+	f.admin.must(http.StatusConflict, "POST", "/api/v1/restores", body)
+	f.sup.mu.Lock()
+	f.sup.refuse = false
+	f.sup.mu.Unlock()
+	f.admin.must(http.StatusCreated, "POST", "/api/v1/restores", body)
+	if len(f.sup.asked()) != 2 {
+		t.Fatal("expected one refusal and one admission")
+	}
+}
+
 func TestLegacySupervisorImmediateRestore(t *testing.T) {
 	f := newCountdownFixture(t)
 	f.sup.mu.Lock()

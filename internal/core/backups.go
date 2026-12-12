@@ -1481,6 +1481,14 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 	rec, err := b.startRestore(withRestoreRequest(r.Context(), reqID), p, req.src)
 	var un errUnsettled
 	if errors.As(err, &un) {
+		// An unkeyed request has a fresh ID, so the gate refusal cannot
+		// belong to a replay racing a previously accepted submission.
+		var refusal *supError
+		if r.Header.Get("Idempotency-Key") == "" && errors.As(un.err, &refusal) &&
+			refusal.Status == http.StatusConflict && refusal.Code == "operation_in_progress" {
+			b.sched.started(nil, "")
+			return 0, nil, refusal
+		}
 		// The supervisor may be restoring: hold the slot as running until it says.
 		b.sched.unsureStart(pend)
 		return 0, nil, err
