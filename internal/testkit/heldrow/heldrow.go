@@ -20,15 +20,15 @@ type Holder interface {
 // and joins the workers. Both callbacks must honor the supplied context. A
 // missed lock state is a test failure, not an unbounded busy loop. Cancellation
 // releases the holder and joins workers before the caller cleans up fixtures.
-func Run(parent context.Context, n int, holder Holder, ready func(context.Context) (bool, error), work func(context.Context, int) error) ([]error, error) {
-	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+func Run(parent context.Context, timeout, interval time.Duration, n int, holder Holder, ready func(context.Context) (bool, error), work func(context.Context, int) error) ([]error, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	errs := make([]error, n)
 	exited := make(chan int, n)
 	for i := range n {
 		go func() { errs[i] = work(ctx, i); exited <- i }()
 	}
-	left := 0
+	var left int
 	wait := func() {
 		for ; left < n; left++ {
 			<-exited
@@ -40,7 +40,7 @@ func Run(parent context.Context, n int, holder Holder, ready func(context.Contex
 		wait()
 		return errs, err
 	}
-	tick := time.NewTicker(10 * time.Millisecond)
+	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
 		select {

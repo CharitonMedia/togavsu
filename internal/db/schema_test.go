@@ -486,7 +486,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2373: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -505,7 +505,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	}
 }
 
-// The autopay block (2360-2373) ships in internal/db/migrations, so a program or package
+// The autopay block (2360-2371) ships in internal/db/migrations, so a program or package
 // test that applies db.Embedded() alone, with no billing tables, gets every autopay table,
 // the attention codes 2363 and 2370 add, the one-autopay-per-source-payment index 2366 adds,
 // the event's deposit column 2367 adds, the grant payment table and one-charge-per-payment
@@ -604,9 +604,9 @@ func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
 
 // TestAutopayTransactionBackfill: a database upgraded from before the processor
 // transaction claims (2371) holds payments, autopay deposits and paid autopay charges with
-// no claim rows. 2373 fills a claim for each transaction they recorded, trusting a deposit
+// no claim rows. 2371 fills a claim for each transaction they recorded, trusting a deposit
 // first, then a paid charge, then a payment (completed before any other, then the oldest),
-// keeps a claim already there, and gives none to a payment with no source or reference.
+// gives none to a payment with no source or reference.
 func TestAutopayTransactionBackfill(t *testing.T) {
 	ctx := context.Background()
 	plain := openPostgres(t, "")
@@ -618,7 +618,7 @@ func TestAutopayTransactionBackfill(t *testing.T) {
 	sort.Slice(ms, func(i, j int) bool { return ms[i].Version < ms[j].Version })
 	var before []Migration
 	for _, m := range ms {
-		if m.Version <= 2371 {
+		if m.Version < 2371 {
 			before = append(before, m)
 		}
 	}
@@ -663,9 +663,6 @@ func TestAutopayTransactionBackfill(t *testing.T) {
 		VALUES ('ap', 'm', 'c', 'u', 'src', 100, 'I authorize', now(), 'active', now(), now())`)
 	exec(`INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, scheduled_for, status, lawpay_transaction_id, payment_id, created_at, updated_at)
 		VALUES ('ch', 'ap', 'inv', 'm', 'sch', 400, '2026-12-11', 'paid', 'tx-charge', 'pay-charge', now(), now())`)
-	// A claim already made stays.
-	pay("pay-later", "mod", "tx-claimed", "completed")
-	exec(`INSERT INTO invoice_autopay_transaction_payments (processor, transaction_id, payment_id, created_at) VALUES ('mod', 'tx-claimed', 'pay-first', now())`)
 	// No source or no reference: no transaction.
 	pay("pay-manual", "", "1042", "completed")
 	pay("pay-noref", "mod", "", "completed")
@@ -690,9 +687,9 @@ func TestAutopayTransactionBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{"mod/tx-plan": "pay-plan", "mod-2/tx-grant": "pay-grant", "mod/tx-dup": "pay-b-completed",
-		"mod/tx-dep": "pay-dep", "lawpay/tx-charge": "pay-charge", "mod/tx-claimed": "pay-first"}
+		"mod/tx-dep": "pay-dep", "lawpay/tx-charge": "pay-charge"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("claims after 2373:\n got %v\nwant %v", got, want)
+		t.Fatalf("claims after 2371:\n got %v\nwant %v", got, want)
 	}
 }
 
@@ -1031,7 +1028,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2373}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {

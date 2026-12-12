@@ -2437,9 +2437,10 @@ def _billing(api: Contract) -> None:
             "The key is bound in the transaction that stores the initialization, so first submissions sent at the same time with one key make one "
             "initialization, one grant and one module page; the others get 409 while that page is still opening, and a later replay returns the first. "
             "A replay checks the caller again as a new submission would: a client walled out of the matter, or no longer a party on it, gets the same "
-            "not_found and no page. When the module refuses or gives no answer, the "
-            "answer is 502 module_refused or module_unavailable, nothing is charged, and the initialization is denied so its grant "
-            "can't record a payment."
+            "not_found and no page. If the first checkout is durably denied, 502 module_refused or module_unavailable "
+            "includes details.checkout_denied=true and its grant cannot record a payment. A replay of that denial returns 409 checkout_denied. "
+            "Only those confirmed denials permit a fresh key. If a replacement page cannot be confirmed, 502 module_unavailable "
+            "does not carry that flag; the prior grant may still record a payment, so the original key must be retained."
         ),
         tag="Billing",
         features=["payments"],
@@ -2449,7 +2450,7 @@ def _billing(api: Contract) -> None:
         response="ProcessorInitialization",
         success="201",
         events=["payment.processor_authorized"],
-        error_codes=["forbidden", "scope_denied", "module_unavailable", "module_refused"],
+        error_codes=["forbidden", "scope_denied", "module_unavailable", "module_refused", "checkout_denied"],
         replaceable="time",
         extra_access={**WALL, "client":"own_matter", "processor_issuance": "payment_processor", "event_read_scopes": ["payments:write"]},
     )

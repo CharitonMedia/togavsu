@@ -186,12 +186,22 @@ func (s *Service) turnOnAutopay(ctx context.Context, client domain.ID, in autopa
 	return id, nil
 }
 
+// lockAutopayConsent serializes enrollment and explicit withdrawal for a payer/matter
+// across core processes, including when no active consent row exists.
+func (s *Service) lockAutopayConsent(t *txn, matter, contact domain.ID) error {
+	_, err := s.apConn(t.ctx).ExecContext(t.ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "autopay-consent:"+string(matter)+":"+string(contact))
+	return err
+}
+
 // enrollAutopayIn saves, in t, the autopay client asked for with src: the cap, the words
 // they agreed to, when and from where. An earlier autopay for the same client and matter
 // stops, and the work of moving its scheduled charges to the new source commits with it;
 // write runs that work after the commit (t.autopayMatters) and the minute tick finishes
 // what a crash leaves.
 func (s *Service) enrollAutopayIn(t *txn, client domain.ID, in autopayAsk, contact, matter domain.ID, src autopaySource) (domain.ID, error) {
+	if err := s.lockAutopayConsent(t, matter, contact); err != nil {
+		return "", err
+	}
 	now := s.now()
 	id, err := s.d.NewID()
 	if err != nil {
@@ -211,7 +221,7 @@ func (s *Service) enrollAutopayIn(t *txn, client domain.ID, in autopayAsk, conta
 	// An earlier consent may be completed after a newer checkout. Keep that
 	// consent with its payment, but never reactivate an older source, even if
 	// the newer authorization was subsequently stopped.
-	newer, err := s.queryAutopay(t.ctx, `WHERE matter_id = $1 AND contact_id = $2 AND authorized_at > $3`, matter, contact, authorizedAt)
+	newer, err := s.queryAutopay(t.ctx, `WHERE matter_id = $1 AND contact_id = $2 AND (authorized_at > $3 OR (explicitly_stopped AND stopped_at >= $3))`, matter, contact, authorizedAt)
 	if err != nil {
 		return "", err
 	}
@@ -220,7 +230,7 @@ func (s *Service) enrollAutopayIn(t *txn, client domain.ID, in autopayAsk, conta
 		if err := s.insertAutopay(t.ctx, row); err != nil {
 			return "", err
 		}
-		return id, t.created(AutopayRecord, id, autopayAudit(row), "Earlier client consent recorded without replacing newer autopay")
+		return id, t.created(AutopayRecord, id, autopayAudit(row), "Earlier client consent recorded without superseding newer consent or explicit stop")
 	}
 	for _, old := range olds {
 		before := old
@@ -2208,6 +2218,9 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 		busy := false
 		err = s.write(ctx, actor, func(t *txn) error {
 			busy = false
+			if err := s.lockAutopayConsent(t, a.MatterID, a.ContactID); err != nil {
+				return err
+			}
 			row, err := s.autopayRow(t.ctx, id, true)
 			if err != nil {
 				return err
@@ -2225,6 +2238,9 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 				row.StoppedBy = p.UserID
 			}
 			if err := s.updateAutopay(t.ctx, row); err != nil {
+				return err
+			}
+			if _, err := s.apConn(t.ctx).ExecContext(t.ctx, `UPDATE invoice_autopay SET explicitly_stopped = true WHERE id = $1`, row.ID); err != nil {
 				return err
 			}
 			if err := t.diff(AutopayRecord, row.ID, autopayAudit(before), autopayAudit(row), "Autopay turned off"); err != nil {
@@ -2646,7 +2662,15 @@ func (s *Service) autopayMissedEmail(ctx context.Context, ap InvoiceAutopay, amo
 // autopayWallOK reports whether user may be told about matter in an autopay email. On a
 // walled matter only people on the wall may; an error counts as outside it.
 func (s *Service) autopayWallOK(ctx context.Context, user, matter domain.ID) bool {
-	v, err := s.d.Walls.View(ctx, domain.Principal{UserID: user}, matter)
+	u, err := s.d.Practice.User(ctx, user)
+	if err != nil || !u.Active {
+		return false
+	}
+	roles, err := domain.ParseRoles(u.Roles)
+	if err != nil {
+		return false
+	}
+	v, err := s.d.Walls.View(ctx, domain.Principal{UserID: user, Roles: roles}, matter)
 	return err == nil && (!v.Walled || v.Allows)
 }
 

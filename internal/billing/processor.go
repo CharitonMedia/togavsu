@@ -523,6 +523,14 @@ func (s *Service) processorGrant(ctx context.Context, p domain.Principal, creden
 	if err := proBonoAccess(dp, row.IsProBono); err != nil {
 		return ProcessorInit{}, domain.Principal{}, false, err
 	}
+	// Preserve ordinary grants' original active-user requirement. Only a checkout
+	// that was opened for autopay may reconcile already collected money after access is lost.
+	if row.Autopay == nil || row.Checkout == nil {
+		if !user.Active {
+			return ProcessorInit{}, domain.Principal{}, false, denied
+		}
+		return row, domain.Principal{Source: domain.SourceSystem, UserID: user.ID, ModuleID: row.ProcessorModuleID, TokenID: p.TokenID}, false, nil
+	}
 	lost := !user.Active || s.clientPaymentAccess(ctx, dp, row.MatterID, row.ContactID) != nil
 	return row, domain.Principal{Source: domain.SourceSystem, UserID: user.ID, ModuleID: row.ProcessorModuleID, TokenID: p.TokenID}, lost, nil
 }
@@ -754,7 +762,7 @@ func (e *transactionTaken) Error() string {
 // *transactionTaken, and the caller records nothing and rolls back.
 //
 // A database from before the claim table can hold a payment for the transaction with no
-// claim row: migration 2373 fills the rows it can find, and this check covers any it
+// claim row: migration 2371 fills the rows it can find, and this check covers any it
 // missed. When the transaction has no row yet, the claim takes the transaction's lock
 // (lockProcessorTransaction) and reads the payments the processor already recorded with
 // the transaction as their reference (autopayPaymentsByReference). One that isn't payment

@@ -124,12 +124,13 @@ func (s *Service) autopayReturnURL(ctx context.Context) (string, error) {
 	return link, nil
 }
 
-// checkoutError is the plain answer when the module's page couldn't be opened.
+// checkoutError follows a committed first-checkout denial. The structured flag
+// lets the browser discard the key only when the earlier grant cannot be used.
 func checkoutError(name, code string) error {
 	if code == "" {
-		return &PaymentError{Message: name + " didn't answer, so its payment page couldn't open. Nothing was charged. Try again in a few minutes.", Code: "module_unavailable", HTTPStatus: http.StatusBadGateway}
+		return &PaymentError{Message: name + " didn't answer, so its payment page couldn't open. Nothing was charged. Try again in a few minutes.", Code: "module_unavailable", HTTPStatus: http.StatusBadGateway, Details: map[string]any{"checkout_denied": true}}
 	}
-	return &PaymentError{Message: name + " couldn't open its payment page (" + code + "). Nothing was charged. Please contact the firm.", Code: "module_refused", HTTPStatus: http.StatusBadGateway}
+	return &PaymentError{Message: name + " couldn't open its payment page (" + code + "). Nothing was charged. Please contact the firm.", Code: "module_refused", HTTPStatus: http.StatusBadGateway, Details: map[string]any{"checkout_denied": true}}
 }
 
 // startAutopayCheckout calls start_autopay_payment for row on its module and returns row
@@ -322,6 +323,10 @@ func (s *Service) ReopenAutopayCheckout(ctx context.Context, p domain.Principal,
 			// with its original request ID, not a fresh provider session.
 			row = cur
 			return nil
+		}
+		if cur.Status == processorDenied && cur.Revoked && (cur.Checkout.Status == checkoutRefused || cur.Checkout.Status == checkoutNoAnswer) {
+			// Only a durably denied first checkout is safe to replace with a fresh key.
+			return &PaymentError{Message: "The previous payment page was denied and nothing was charged. Try again.", Code: "checkout_denied", HTTPStatus: http.StatusConflict}
 		}
 		if !open || cur.Checkout.Status != checkoutAnswered {
 			return errCheckoutClosed()

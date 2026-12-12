@@ -168,3 +168,84 @@ func TestAutopayPendingConsentCannotReplaceNewerAuthorization(t *testing.T) {
 		t.Fatalf("late completion replaced newer consent: %+v", rows)
 	}
 }
+
+// A payment authorized before a successful explicit withdrawal cannot turn autopay back on.
+func TestAutopayPendingConsentCannotUndoExplicitStop(t *testing.T) {
+	r := newConsentRig(t)
+	first := r.record(t, PayCompleted)
+	r.consented(t, first)
+	rows, err := r.f.svc.queryAutopay(r.f.ctx, `WHERE matter_id = $1`, r.grant.MatterID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("first consent: %+v %v", rows, err)
+	}
+	r.f.now = r.f.now.Add(time.Minute)
+	grant, err := r.f.svc.InitiateProcessorPayment(r.f.ctx, r.f.attorney, ProcessorInput{ProcessorModuleID: "synthetic-plans", ContactID: r.grant.ContactID, MatterID: r.grant.MatterID, AmountCents: 75_00, Destination: DestOperating})
+	if err != nil || len(r.capture.creds) != 2 {
+		t.Fatalf("replacement: %+v %v", grant, err)
+	}
+	grant.Autopay = &r.ask
+	if err := r.f.svc.d.Store.Put(r.f.ctx, kindProcessorInit, string(grant.ID), grant); err != nil {
+		t.Fatal(err)
+	}
+	payment, err := r.f.svc.CreateProcessorPayment(r.f.ctx, r.module, r.capture.creds[1], PaymentInput{ContactID: grant.ContactID, MatterID: grant.MatterID, AmountCents: 75_00, Destination: DestOperating, Method: "card", Status: PayPending, ReferenceNumber: "synthetic-pending-replacement"})
+	if err != nil || payment.Status != PayPending {
+		t.Fatalf("pending: %+v %v", payment, err)
+	}
+	r.f.now = r.f.now.Add(time.Minute)
+	client := person(r.ask.ClientUserID, domain.RoleClient)
+	if stopped, err := r.f.svc.StopAutopay(r.f.ctx, client, rows[0].ID); err != nil || stopped.Status != AutopayStopped {
+		t.Fatalf("stop: %+v %v", stopped, err)
+	}
+	r.f.now = r.f.now.Add(time.Minute)
+	if completed, err := r.f.svc.UpdateProcessorPaymentStatus(r.f.ctx, r.module, r.capture.creds[1], payment.ID, PayCompleted); err != nil || completed.Status != PayCompleted {
+		t.Fatalf("completion: %+v %v", completed, err)
+	}
+	rows, err = r.f.svc.queryAutopay(r.f.ctx, `WHERE matter_id = $1 ORDER BY authorized_at`, r.grant.MatterID)
+	if err != nil || len(rows) != 2 || rows[0].Status != AutopayStopped || rows[1].Status != AutopayStopped {
+		t.Fatalf("pending consent undid stop: %+v %v", rows, err)
+	}
+	// A genuinely new authorization after the stop may enroll.
+	r.f.now = r.f.now.Add(time.Minute)
+	cap := r.ask.CapCents
+	id, err := r.f.svc.turnOnAutopay(r.f.ctx, r.ask.ClientUserID, autopayAsk{On: true, CapCents: &cap, Text: r.ask.AuthorizationText, AuthorizedAt: r.f.now}, r.grant.ContactID, r.grant.MatterID, autopaySource{ChargeID: "synthetic-fresh-consent", Processor: "synthetic-plans"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := r.f.svc.autopayRow(r.f.ctx, id, false)
+	if err != nil || fresh.Status != AutopayActive {
+		t.Fatalf("fresh authorization: %+v %v", fresh, err)
+	}
+}
+
+func TestOrdinaryProcessorGrantRejectsDeactivatedClient(t *testing.T) {
+	r := newConsentRig(t)
+	client, err := r.f.pm.User(r.f.ctx, r.ask.ClientUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Active = false
+	if err := r.f.pm.PutUser(r.f.ctx, client); err != nil {
+		t.Fatal(err)
+	}
+	r.grant.AuthorizedBy = client.ID
+	r.grant.Autopay = nil
+	if err := r.f.svc.d.Store.Put(r.f.ctx, kindProcessorInit, string(r.grant.ID), r.grant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.f.svc.CreateProcessorPayment(r.f.ctx, r.module, r.cred, PaymentInput{ContactID: r.grant.ContactID, MatterID: r.grant.MatterID, AmountCents: 50_00, Destination: DestOperating, Method: "card", Status: PayCompleted, ReferenceNumber: "synthetic-deactivated"}); err == nil {
+		t.Fatal("ordinary grant accepted a payment for a deactivated client")
+	}
+}
+
+func TestAutopayWallAllowsCurrentAdministrator(t *testing.T) {
+	r := newConsentRig(t)
+	if err := r.f.ps.SetWall(r.f.ctx, domain.SystemPrincipal(), r.grant.MatterID, []domain.ID{r.f.attorney.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	if !r.f.svc.autopayWallOK(r.f.ctx, r.f.admin.UserID, r.grant.MatterID) {
+		t.Fatal("admin omitted from wall could not receive autopay mail")
+	}
+	if r.f.svc.autopayWallOK(r.f.ctx, r.f.staff.UserID, r.grant.MatterID) {
+		t.Fatal("staff outside the wall could receive autopay mail")
+	}
+}

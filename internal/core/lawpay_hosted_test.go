@@ -136,38 +136,45 @@ func TestCheckpoint7HostedFieldsRequiresConfirmedPayment(t *testing.T) {
 // and the form stays usable.
 func TestPayPageHandsAutopayToTheModule(t *testing.T) {
 	const harness = `const vm=require('node:vm'),assert=require('node:assert/strict');
-(async()=>{for(const scenario of ['opened','retry','refused','bad-address','no-address','unticked']){const elements={},requests=[];let loaded=0;
+(async()=>{for(const scenario of ['opened','retry','denied-retry','denied-replay','denied-unavailable','replacement-uncertain','refused','bad-address','no-address','unticked']){const elements={},requests=[];let loaded=0,reportsRead=0;
  function element(id){const label={hidden:false};return elements[id]={id,value:'',checked:false,hidden:false,required:true,disabled:false,textContent:'',handlers:{},label,closest(){return label;},addEventListener(n,f){this.handlers[n]=f;}};}
  const form=element('pay-form');form.elements={csrf:{value:'csrf'}};form.getAttribute=k=>({'data-staff':'false','data-matter':'matter','data-return':'/success'})[k]||'';
- for(const id of ['pay-error','pay-submit','pay-amount','billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year','card-number','card-cvv','pay-by','autopay','autopay-on','autopay-cap','autopay-terms'])element(id);
+ for(const id of ['pay-error','pay-submit','pay-amount','billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year','card-number','card-cvv','pay-card','pay-bank','pay-with','pay-instructions','pay-by','autopay','autopay-on','autopay-cap','autopay-terms'])element(id);
  elements['pay-submit'].disabled=true;elements['autopay'].hidden=true;
  const document={getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild(){loaded++;}}};
  const window={crypto:require('node:crypto').webcrypto,location:{href:'/original'}};
  async function fetch(path,request){requests.push({path,body:request&&request.body?JSON.parse(request.body):null,key:request&&request.headers&&request.headers['Idempotency-Key']});let data={},ok=true;
   if(path.endsWith('/init'))data={processor:'plans-module',contact_id:'contact',trust_account_id:'trust',amount_cents:0,autopay:{offered:true,authorization_text:'Synthetic terms',default_cap_cents:500000}};
   else if(path==='/api/v1/payments/processor-initializations'){
-   if(scenario==='opened'||(scenario==='retry'&&requests.filter(r=>r.path===path).length===2))data={id:'init',autopay:true,authorization_url:'https://plans.synthetic-processor.test/authorize/one'};
+   const attempt=requests.filter(r=>r.path===path).length;
+   if(scenario==='opened'||(['retry','denied-retry','denied-replay','denied-unavailable'].includes(scenario)&&attempt===2)||(scenario==='replacement-uncertain'&&attempt===3))data={id:'init',autopay:true,authorization_url:'https://plans.synthetic-processor.test/authorize/one'};
+   else if(scenario==='retry'||(scenario==='replacement-uncertain'&&attempt===1))throw new Error('connection lost');
+   else if(scenario==='replacement-uncertain'){ok=false;data={code:'module_unavailable',message:'The earlier payment may still be processed.'};}
+   else if(scenario==='denied-unavailable'){ok=false;data={code:'module_unavailable',details:{checkout_denied:true},message:'Nothing was charged.'};}
+   else if(scenario==='denied-replay'){ok=false;data={code:'checkout_denied',message:'The previous checkout was denied.'};}
    else if(scenario==='bad-address')data={id:'init',autopay:true,authorization_url:'http://plans.synthetic-processor.test/authorize/one'};
    else if(scenario==='no-address')data={id:'init',autopay:true};
-   else{ok=false;data={code:'module_refused',message:'The module couldn\'t open its payment page. Nothing was charged.'};}}
-  return{ok,async json(){return data;}};
+   else{ok=false;data={code:'module_refused',details:{checkout_denied:true},message:'The module couldn\'t open its payment page. Nothing was charged.'};}}
+  return{ok,async json(){return data;},async text(){if(path.endsWith('/client-error')){assert.equal(elements['pay-submit'].disabled,true,'report must finish before retry');reportsRead++;}return '';}};
  }
  vm.runInNewContext(process.argv[1],{window,document,fetch});await new Promise(setImmediate);
  assert.equal(loaded,0);assert.equal(elements['autopay'].hidden,false);assert.equal(elements['autopay-terms'].textContent,'Synthetic terms');
- assert.equal(elements['autopay-cap'].value,'5000.00');assert.equal(elements['card-number'].label.hidden,true);assert.equal(elements['billing-name'].required,false);
+ assert.equal(elements['autopay-cap'].value,'5000.00');assert.equal(elements['card-number'].label.hidden,true);assert.equal(elements['billing-name'].required,false);assert.equal(elements['pay-card'].hidden,true);assert.equal(elements['pay-bank'].hidden,true);assert.equal(elements['pay-card'].disabled,true);
  assert.equal(elements['pay-submit'].disabled,false);
  elements['pay-amount'].value='100.00';elements['autopay-on'].checked=scenario!=='unticked';
  await form.handlers.submit({preventDefault(){}});
  const sent=requests.filter(r=>r.path==='/api/v1/payments/processor-initializations');
+ assert.equal(reportsRead,requests.filter(r=>r.path.endsWith('/client-error')).length,'consume the report response');
  assert.doesNotMatch(elements['pay-error'].textContent,/has your payment/,scenario);
  if(scenario==='unticked'){assert.equal(sent.length,0);assert.equal(window.location.href,'/original');assert.match(elements['pay-error'].textContent,/Nothing was charged.*Tick the autopay box/);assert.equal(elements['pay-submit'].disabled,false,'an unticked box leaves the form usable');continue;}
  assert.equal(sent.length,1,scenario);
  assert.deepEqual(sent[0].body,{processor_module_id:'plans-module',contact_id:'contact',matter_id:'matter',amount_cents:10000,destination:'trust',trust_account_id:'trust',autopay:true,autopay_cap_cents:500000,autopay_authorization_text:'Synthetic terms'});
  assert.ok(!requests.some(r=>r.path==='/api/v1/portal/pay'||r.path==='/api/v1/payments/hosted-fields'));
- if(scenario==='retry'){assert.equal(window.location.href,'/original');assert.equal(elements['pay-submit'].disabled,false);
+ if(['retry','denied-retry','denied-replay','denied-unavailable','replacement-uncertain'].includes(scenario)){assert.equal(window.location.href,'/original');assert.equal(elements['pay-submit'].disabled,false);
   await form.handlers.submit({preventDefault(){}});
+  if(scenario==='replacement-uncertain'){assert.equal(window.location.href,'/original');await form.handlers.submit({preventDefault(){}});}
   const retried=requests.filter(r=>r.path==='/api/v1/payments/processor-initializations');
-  assert.equal(retried.length,2);assert.ok(retried[0].key);assert.equal(retried[1].key,retried[0].key);
+  assert.equal(retried.length,scenario==='replacement-uncertain'?3:2);assert.ok(retried[0].key);if(scenario==='retry'||scenario==='replacement-uncertain'){for(const r of retried)assert.equal(r.key,retried[0].key);}else assert.notEqual(retried[1].key,retried[0].key);
   assert.deepEqual(retried[1].body,retried[0].body);assert.equal(window.location.href,'https://plans.synthetic-processor.test/authorize/one');continue;}
  if(scenario==='opened'){assert.equal(window.location.href,'https://plans.synthetic-processor.test/authorize/one');assert.equal(elements['pay-submit'].disabled,true);continue;}
  assert.equal(window.location.href,'/original',scenario);assert.match(elements['pay-error'].textContent,/[Nn]othing was charged/,scenario);

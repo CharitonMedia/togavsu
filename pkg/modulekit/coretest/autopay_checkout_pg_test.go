@@ -160,13 +160,23 @@ func TestAutopayModuleCheckoutFails(t *testing.T) {
 	for _, tc := range cases {
 		tc.set()
 		before := len(scheduleCalls(pp, "start_autopay_payment"))
-		r := c.Client.Do("POST", "/api/v1/payments/processor-initializations", autopayCheckoutBody(t, c))
+		body := autopayCheckoutBody(t, c)
+		key := "synthetic-denied-" + tc.code + "-" + tc.name
+		r := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", key)
 		calls := scheduleCalls(pp, "start_autopay_payment")
 		if r.Code != tc.status || r.JSON["code"] != tc.code || r.JSON["authorization_url"] != nil || !strings.Contains(r.JSON["message"].(string), "Nothing was charged") {
 			t.Fatalf("%s: %d %s", tc.name, r.Code, r.Body)
 		}
 		if len(calls) != before+1 {
 			t.Fatalf("%s: start_autopay_payment calls %d, want %d", tc.name, len(calls), before+1)
+		}
+		details, _ := r.JSON["details"].(map[string]any)
+		if details["checkout_denied"] != true {
+			t.Fatalf("%s: missing durable denial: %s", tc.name, r.Body)
+		}
+		replay := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", key)
+		if replay.Code != http.StatusConflict || replay.JSON["code"] != "checkout_denied" || len(scheduleCalls(pp, "start_autopay_payment")) != before+1 {
+			t.Fatalf("%s: denied replay: %d %s", tc.name, replay.Code, replay.Body)
 		}
 		in := calls[len(calls)-1].Input
 		payment := in["payment_id"].(string)
@@ -567,7 +577,8 @@ func TestAutopayModuleCheckoutRefusedReplacementKeepsGrant(t *testing.T) {
 	}
 	pp.FailNext("start_autopay_payment", "invalid_input")
 	again := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", key)
-	if again.Code != http.StatusBadGateway || strings.Contains(again.Body, "Nothing was charged") || again.JSON["authorization_url"] != nil {
+	details, _ := again.JSON["details"].(map[string]any)
+	if again.Code != http.StatusBadGateway || again.JSON["code"] != "module_unavailable" || details["checkout_denied"] == true || strings.Contains(again.Body, "Nothing was charged") || again.JSON["authorization_url"] != nil {
 		t.Fatal(again.Code, again.Body)
 	}
 	if r := checkoutPayment(c, pp, first, "completed", "synthetic-previous-page-charge"); r.Code != http.StatusCreated {

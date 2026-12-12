@@ -156,13 +156,22 @@ func TestMigrateDownCommand(t *testing.T) {
 	}
 	// Something in the way makes the newest migration fail after the one before it
 	// committed: migrate exits 1 and still names the one that went in.
-	block, clear := blocker(created[0])
+	// Prefer a table when the migration removed the table and all its columns.
+	// Adding a column to a table that no longer exists cannot establish the blocker.
+	object := created[0]
+	for _, candidate := range created {
+		if strings.HasPrefix(candidate, "table:") {
+			object = candidate
+			break
+		}
+	}
+	block, clear := blocker(object)
 	if _, err := admin.ExecContext(ctx, block); err != nil {
 		t.Fatalf("%s: %v", block, err)
 	}
 	code, out, errs = migrateNow()
 	if code != 1 || outValue(out, "migrated") != "true" || outValue(out, "applied") != strconv.Itoa(second) {
-		t.Fatalf("migrate with %s in the way: exit %d stdout %q stderr %q", created[0], code, out, errs)
+		t.Fatalf("migrate with %s in the way: exit %d stdout %q stderr %q", object, code, out, errs)
 	}
 	if _, err := admin.ExecContext(ctx, clear); err != nil {
 		t.Fatalf("%s: %v", clear, err)

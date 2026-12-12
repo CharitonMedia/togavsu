@@ -17,6 +17,7 @@ CREATE TABLE invoice_autopay (
   status TEXT NOT NULL CHECK (status IN ('active', 'stopped')),
   stopped_at TIMESTAMPTZ,
   stopped_by TEXT NOT NULL DEFAULT '',
+  explicitly_stopped BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL
 );
