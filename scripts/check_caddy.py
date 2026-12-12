@@ -6,6 +6,8 @@ import socket
 import ssl
 import subprocess
 import tempfile
+import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -64,6 +66,24 @@ def free_port():
         return listener.getsockname()[1]
 
 
+def tls_connect(proc, port, ctx):
+    """Open a TLS connection without SNI, retrying while Caddy is still loading its certificate.
+
+    Caddy logs "certificate obtained successfully" a moment before the certificate is
+    served; a handshake in that gap gets a TLS internal_error alert. Retry until the
+    handshake succeeds, and stop only if Caddy itself exits.
+    """
+    while True:
+        tcp = socket.create_connection(("127.0.0.1", port))
+        try:
+            return ctx.wrap_socket(tcp, server_hostname=None)
+        except ssl.SSLError:
+            tcp.close()
+            if proc.poll() is not None:
+                raise
+            time.sleep(0.2)
+
+
 def check_live(caddy):
     with tempfile.TemporaryDirectory(prefix="togavsu-edge-") as temp:
         port, http_port = free_port(), free_port()
@@ -78,6 +98,7 @@ def check_live(caddy):
         proc = subprocess.Popen([caddy, "run", "--config", str(config), "--adapter", "caddyfile"],
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         logs = []
+        drain = None
         try:
             for line in proc.stdout:
                 logs.append(line)
@@ -85,28 +106,32 @@ def check_live(caddy):
                     break
             else:
                 raise RuntimeError("Caddy exited before obtaining local IP certificate: " + "".join(logs))
+            # Keep reading Caddy's log so retried handshakes cannot fill the pipe and stall it.
+            drain = threading.Thread(target=lambda: logs.extend(proc.stdout), daemon=True)
+            drain.start()
             # The test trusts no host CA and explicitly sends no SNI, like an IP browser.
             ctx = ssl._create_unverified_context()
-            with socket.create_connection(("127.0.0.1", port)) as tcp:
-                with ctx.wrap_socket(tcp, server_hostname=None) as tls:
-                    tls.sendall(b'GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
-                    response = b""
-                    while part := tls.recv(65536):
-                        response += part
-                    assert b"200 OK" in response and response.endswith(b"ok"), response
+            with tls_connect(proc, port, ctx) as tls:
+                tls.sendall(b'GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
+                response = b""
+                while part := tls.recv(65536):
+                    response += part
+                assert b"200 OK" in response and response.endswith(b"ok"), response
             sentinel = "SETUP-QUERY-MUST-NOT-LOG"
-            with socket.create_connection(("127.0.0.1", port)) as tcp:
-                with ctx.wrap_socket(tcp, server_hostname=None) as tls:
-                    tls.sendall((f"GET /setup?keep=yes&code={sentinel} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                                 f"Referer: https://127.0.0.1/setup?code={sentinel}\r\nConnection: close\r\n\r\n").encode())
-                    response = b""
-                    while part := tls.recv(65536):
-                        response += part
-                    assert b"502 Bad Gateway" in response, response
+            with tls_connect(proc, port, ctx) as tls:
+                tls.sendall((f"GET /setup?keep=yes&code={sentinel} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                             f"Referer: https://127.0.0.1/setup?code={sentinel}\r\nConnection: close\r\n\r\n").encode())
+                response = b""
+                while part := tls.recv(65536):
+                    response += part
+                assert b"502 Bad Gateway" in response, response
         finally:
             proc.terminate()
-            tail, _ = proc.communicate()
-            logs.append(tail)
+            proc.wait()
+            if drain is None:
+                logs.append(proc.stdout.read())
+            else:
+                drain.join()
         assert sentinel not in "".join(logs), "Setup code leaked into Caddy runtime logs: " + "".join(logs)
         assert "keep=yes" not in "".join(logs), "Setup query string appeared in proxy error log"
         assert '"uri":"/setup"' in "".join(logs), "Proxy error path did not log the setup path"

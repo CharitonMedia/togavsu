@@ -61,7 +61,9 @@ tools() {
 # output goes to a file first: a pipe into tee would report tee's status, not go test's.
 full() {
   log=$work/full.log
-  if ! go test -count=1 -timeout 0 $(go list ./...) >"$log" 2>&1; then
+  # Supervisor packages stop after 30 minutes (Patrick, Dec 12), so a hung test fails.
+  if ! { go test -count=1 -timeout 0 $(go list ./... | grep -v -e '/internal/supervisor$' -e '/cmd/supervisor$') &&
+    go test -count=1 -timeout 30m $(go list ./... | grep -e '/internal/supervisor$' -e '/cmd/supervisor$'); } >"$log" 2>&1; then
     cat "$log"
     echo "core tests failed" >&2
     exit 1

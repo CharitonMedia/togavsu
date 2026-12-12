@@ -379,6 +379,7 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 	var puts int
 	hold := make(chan struct{})
 	gotBody := make(chan struct{})
+	lostAck := make(chan struct{})
 	committed := make(chan struct{})
 	var bodyOnce sync.Once
 	var commitOnce sync.Once
@@ -435,7 +436,7 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 	s.OpenDestination = func(spec DestinationSpec) (Destination, error) {
 		return &S3Destination{
 			Spec: spec,
-			HTTP: &http.Client{Timeout: 200 * time.Millisecond},
+			HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, lost: lostAck}},
 			Now:  func() time.Time { return clock },
 		}, nil
 	}
@@ -451,15 +452,12 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 	var created result
 	select {
 	case <-gotBody:
-		created = <-done
 	case created = <-done:
-		// The upload may have reached the server just before the client gave up on it.
-		select {
-		case <-gotBody:
-		default:
-			t.Fatalf("backup ended before the upload reached the server: %+v %v", created.meta, created.err)
-		}
+		t.Fatalf("backup ended before the upload reached the server: %+v %v", created.meta, created.err)
 	}
+	// The acknowledgment is lost only once the server holds the upload.
+	close(lostAck)
+	created = <-done
 	if created.err != nil || len(created.meta.DestinationErrors) != 1 || !strings.Contains(created.meta.DestinationErrors[0], "uncertain") {
 		t.Fatalf("%+v %v", created.meta.DestinationErrors, created.err)
 	}
@@ -1282,6 +1280,7 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 	var archivePuts, sidePuts int
 	hold := make(chan struct{})
 	gotSide := make(chan struct{})
+	lostAck := make(chan struct{})
 	sideCommitted := make(chan struct{})
 	var once sync.Once
 	var commitOnce sync.Once
@@ -1345,7 +1344,7 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.OpenDestination = func(spec DestinationSpec) (Destination, error) {
-		return &S3Destination{Spec: spec, HTTP: &http.Client{Transport: sidecarAckDeadline{base: http.DefaultTransport, d: 200 * time.Millisecond}}, Now: s.Now}, nil
+		return &S3Destination{Spec: spec, HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, lost: lostAck}}, Now: s.Now}, nil
 	}
 	done := make(chan BackupMeta, 1)
 	go func() {
@@ -1358,14 +1357,10 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 	select {
 	case <-gotSide:
 	case meta := <-done:
-		// The sidecar request may have reached the server just before the backup gave up on it.
-		select {
-		case <-gotSide:
-			done <- meta
-		default:
-			t.Fatalf("backup ended before the sidecar upload: %+v", meta)
-		}
+		t.Fatalf("backup ended before the sidecar upload: %+v", meta)
 	}
+	// The sidecar's acknowledgment is lost only once the server holds the request.
+	close(lostAck)
 	meta := <-done
 	if len(meta.DestinationErrors) != 1 {
 		t.Fatalf("errors = %v", meta.DestinationErrors)
@@ -1423,27 +1418,6 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 	if sideLeft || keep != "keep" || a != 1 || side != 1 {
 		t.Fatalf("sidecar left=%v archivePuts=%d sidePuts=%d other=%q", sideLeft, a, side, keep)
 	}
-}
-
-// sidecarAckDeadline gives up on a sidecar (.sha256) PUT after d, so the test loses that
-// acknowledgement without putting a deadline on the archive upload before it.
-type sidecarAckDeadline struct {
-	base http.RoundTripper
-	d    time.Duration
-}
-
-func (s sidecarAckDeadline) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Method != http.MethodPut || !strings.HasSuffix(r.URL.Path, ".sha256") {
-		return s.base.RoundTrip(r)
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), s.d)
-	res, err := s.base.RoundTrip(r.WithContext(ctx))
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	res.Body = cancelOnClose{ReadCloser: res.Body, cancel: cancel}
-	return res, nil
 }
 
 type cancelOnClose struct {
