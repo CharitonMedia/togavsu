@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -119,6 +120,15 @@ func (h *restoreHold) close() {
 	})
 }
 
+// unavailableHeader marks an answer that means Togavsu is down for a restore or an
+// update, as Caddy's maintenance page does (deploy/caddy/Caddyfile). The shell keeps
+// a save's page only for these, so a 502 a handler sends on purpose, like a payment
+// whose outcome is unknown, still reaches the person who sent it. The hold sends
+// "held": it refused the request before any handler ran, so a save sent into it did
+// not happen. Caddy sends "1", which can follow a save the core made before the
+// connection broke.
+const unavailableHeader = "Togavsu-Unavailable"
+
 // holdGate answers every request with 503 restore_in_progress while the hold
 // stands, except the health check (the supervisor waits on it before writing the
 // bytes) and the file import from the supervisor itself.
@@ -138,6 +148,7 @@ func (a *App) holdGate(next http.Handler) http.Handler {
 		}
 		w.Header().Set("Retry-After", "5")
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set(unavailableHeader, "held")
 		const msg = "Togavsu is finishing a restore and will open when the restored files are back in place."
 		if !strings.Contains(r.Header.Get("Accept"), "text/html") || strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Content-Type", "application/problem+json")
@@ -147,6 +158,18 @@ func (a *App) holdGate(next http.Handler) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = io.WriteString(w, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>Togavsu</title><p>`+msg+`</p>`)
+		_, _ = io.WriteString(w, maintenancePage("5", "Togavsu is finishing a restore", msg))
 	})
+}
+
+// maintenanceCSS is the layout Caddy's maintenance page uses (deploy/caddy/Caddyfile,
+// handle_errors), so a user sees one page whether the proxy or the held core answers.
+const maintenanceCSS = `body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;background:#f4f4f5;color:#18181b}main{max-width:32rem;margin:1rem;padding:2rem;background:#fff;border-radius:.75rem;box-shadow:0 1px 3px rgba(0,0,0,.12)}h1{font-size:1.4rem;margin:0 0 .75rem}p{margin:0;line-height:1.5}`
+
+// maintenancePage is a whole page that reloads itself every refresh seconds. Its
+// words are the core's own constants, never request data.
+func maintenancePage(refresh, heading, body string) string {
+	return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
+		`<meta http-equiv="refresh" content="` + html.EscapeString(refresh) + `"><title>Togavsu</title><style>` + maintenanceCSS + `</style>` +
+		`<main><h1>` + html.EscapeString(heading) + `</h1><p>` + html.EscapeString(body) + `</p></main>`
 }

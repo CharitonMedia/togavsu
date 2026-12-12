@@ -164,18 +164,31 @@ An older supervisor sends the whole backup for every part. When that happens, th
 | Download a backup as one encrypted file | `GET /api/v1/backups/{backup_id}/download` | `backups:admin` |
 | Add a backup destination | `POST /api/v1/backup-destinations` | `backups:admin` |
 | Restore a backup | the steps below | `backups:admin` |
+| Call off a restore waiting on its countdown | `DELETE /api/v1/restores/scheduled` | `backups:admin` |
 
 ## Restore a backup
 
-A restore interrupts everyone. Tell staff before you start; Togavsu doesn't warn them for you.
+A restore stops work for everyone while it runs. Togavsu warns every signed-in user first with a countdown, so they can save what they're working on.
 
-In the dashboard, open Administrative > Backups and logs > **Restore a backup**. Pick a backup on this server or choose a downloaded backup file, enter the backup passphrase, tick the box, and click **Restore**.
+In the dashboard, open Administrative > Backups and logs > **Restore a backup**. Pick a backup on this server or choose a downloaded backup file, set how many minutes to warn signed-in users (0 starts it at once), add a reason they see if you like, enter the backup passphrase, tick the box, and click **Restore**.
 
 Through the API:
 
 1. Find the backup. `GET /api/v1/backups` lists the ones this install holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`. The answer holds an `upload_token`. A large file can go in parts, each with a `Content-Range` header; the restore takes the token once `complete` is `true`.
-2. Start the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase.
-3. Follow it with `GET /api/v1/restores/{restore_id}`.
+2. Set the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase. Add `reason`, up to 300 characters, to tell staff why; they see it with the countdown. The answer is 202 with `status` `scheduled` and `starts_at`, the time the restore starts.
+3. Until then, `GET /api/v1/restores/scheduled` shows the waiting restore and its `seconds_left`. `DELETE /api/v1/restores/scheduled` calls it off, and staff see that it was called off.
+4. At `starts_at`, Togavsu starts the restore as the admin who set it. It's the newest one in `GET /api/v1/restores`; follow it with `GET /api/v1/restores/{restore_id}`.
+
+The countdown lasts `backups.restore_warning_minutes` minutes, 10 by default. Change it with **Restore warning** under Administrative > Backups and logs, or send `warning_minutes` (0 to 240) with one restore. `warning_minutes` 0 skips the countdown and starts the restore at once, for an emergency; the answer is then 201 with the restore's `id`. A wrong passphrase or a bad source is refused before anything is set, so a refused request never starts a countdown. Only one restore can wait at a time. Another one answers `conflict` until the waiting one starts or you call it off.
+
+What staff see:
+
+- A banner on every page with the countdown, the reason, and the date of the backup Togavsu goes back to. In the last minute it tells them to save now.
+- While the restore runs, a box over the page they're on. What they typed stays on the page under it, and nothing on it tries to save until Togavsu is back. Then the box offers **Reload page** and **Close**.
+- Anyone who loads a page while the core is stopped gets a page saying Togavsu isn't answering, which tries again every 10 seconds. API and `/mcp` callers get 503 `unavailable` with `Retry-After: 10`.
+- After it finishes, a notice for 24 hours says when Togavsu was restored and from which backup, or that the restore didn't finish.
+
+The countdown lives only in the running core. If the core restarts during the countdown, for an update or a server restart, the waiting restore is dropped and nothing starts later on its own. The core's log notes it. Set the restore again if you still need it.
 
 **Going back to an older core.** A finished upload is saved as `<token>.uploaded.tgbk` in the `backup-uploads` folder of the `core_data` volume (`/var/lib/togavsu-core/backup-uploads` inside the core). An older core, from before uploads were saved this way, reads only `<token>.tgbk`. If you go back to one, rename each `.uploaded.tgbk` file in that folder to `.tgbk` before you restore it, or the older core won't find the upload.
 

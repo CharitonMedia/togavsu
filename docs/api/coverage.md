@@ -479,6 +479,9 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | restores | `GET` | `/api/v1/restores` | `listRestore` | required:listRestore | admin | backups:admin |
 | restores | `POST` | `/api/v1/restores` | `createRestore` | required:createRestore | admin | backups:admin |
 | restores | `GET` | `/api/v1/restores/{restore_id}` | `getRestore` | required:getRestore | admin | backups:admin |
+| restores | `GET` | `/api/v1/restores/scheduled` | `getScheduledRestore` | required:getScheduledRestore | admin | backups:admin |
+| restores | `DELETE` | `/api/v1/restores/scheduled` | `cancelScheduledRestore` | required:cancelScheduledRestore | admin | backups:admin |
+| restores | `GET` | `/api/v1/restore-notice` | `getRestoreNotice` | required:getRestoreNotice | admin, attorney, staff, accountant, client | profile:read |
 | backups, restores | `POST` | `/api/v1/backup-uploads` | `createBackupUpload` | required:createBackupUpload | admin | backups:admin |
 | updates | `GET` | `/api/v1/updates` | `listUpdates` | required:listUpdates | admin | updates:admin |
 | updates | `POST` | `/api/v1/updates` | `startUpdate` | required:startUpdate | admin | updates:admin |
@@ -549,4 +552,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 543.
+Operations: 546.

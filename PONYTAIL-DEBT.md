@@ -16,10 +16,6 @@ ponytail: ceiling: The trailer points at a Standard encrypt dictionary. The stre
 
 ponytail: ceiling: problem identity is the exact normalized finding text, so a reviewer that rewords one unresolved defect on each head gets a fresh per-problem budget every time; only the per-assignment correction volume bounds it (attention at 10, corrections held at 30 by default). Upgrade path: match findings by file plus a stable defect key the review schema requires, or a similarity check against prior findings for the same assignment. trigger: an assignment reaches `stalled.kind=correction_ceiling` and its recent findings name the same file and defect in different words.
 
-## internal/core/backups_admin.go restore warning delay
-
-ponytail: ceiling: the Backups tab's Restore form sends no warning delay and never shows the scheduled notice, because POST /api/v1/restores starts every restore at once. Upgrade path: set `restoreDelayField` to the API's delay field and `restoreDelays` to its choices; the form, the request and the notice are already wired. trigger: POST /api/v1/restores takes a warning delay and answers "scheduled".
-
 ## Platform ceilings
 
 1. `internal/supervisor/ledger.go` — each schedule tick rereads the ledger. Ceiling: linear scan. Upgrade: keep a rebuilt tail offset beside the ledger. Trigger: a tick's scan exceeds 50ms or the file passes 50k events.

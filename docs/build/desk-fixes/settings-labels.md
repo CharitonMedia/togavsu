@@ -152,6 +152,7 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | backups.log_retention_days | Log retention |
 | backups.unfinished_upload_hours | Unfinished upload cleanup |
 | backups.passphrase | Backup passphrase |
+| backups.restore_warning_minutes | Restore warning |
 | api.page_size | API page size |
 | api.max_page_size | API maximum page size |
 | api.idempotency_retention_hours | Idempotency key retention |

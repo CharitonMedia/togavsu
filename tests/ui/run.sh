@@ -1,6 +1,7 @@
 #!/bin/sh
 # UI visual QC (WORKFLOW.md, PRD 12): opens every shell screen and admin tab as each role
-# (TestUIVisualQC, internal/dashboard/compose/qc/ui-qc.mjs) and the module screens
+# (TestUIVisualQC, internal/dashboard/compose/qc/ui-qc.mjs), a restore outage on a typed
+# form (TestRestoreOutageInBrowser, qc/restore-outage.mjs) and the module screens
 # (TestExtensionsScreens, scripts/ci/documents-qc.mjs) in headless Chrome on seeded
 # synthetic data. A page fails on an unexpected status, a console or page error, a failed
 # request or a CSP violation. The documents screens run in scripts/ci/test-core-image-cases.sh,
@@ -55,7 +56,7 @@ mkdir -p "$shell" "$modules"
 log=$work/ui-qc.log
 status=0
 TOGAVSU_UI_QC_OUT=$shell TOGAVSU_UI_QC_NODE_MODULES=$mods \
-  go test -count=1 -timeout 20m -v -run '^TestUIVisualQC$' ./internal/dashboard/compose/ >"$log" 2>&1 || status=1
+  go test -count=1 -timeout 20m -v -run '^(TestUIVisualQC|TestRestoreOutageInBrowser)$' ./internal/dashboard/compose/ >"$log" 2>&1 || status=1
 TOGAVSU_QC_DIR=$modules PUPPETEER_CORE=$mods/puppeteer-core \
   go test -count=1 -timeout 20m -v -run '^TestExtensionsScreens$' ./internal/core/ >>"$log" 2>&1 || status=1
 cat "$log"
@@ -68,7 +69,7 @@ if grep -E -- '--- SKIP' "$log"; then
   echo "a UI QC case was skipped" >&2
   exit 1
 fi
-for name in TestUIVisualQC TestExtensionsScreens; do
+for name in TestUIVisualQC TestRestoreOutageInBrowser TestExtensionsScreens; do
   grep -q -- "--- PASS: $name " "$log" || { echo "$name did not pass" >&2; exit 1; }
 done
 n=$(find "$shell" -name '*.png' | wc -l)

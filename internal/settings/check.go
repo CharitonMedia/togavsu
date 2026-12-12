@@ -551,13 +551,39 @@ func fixedSite(path, fn string) bool {
 		// the row lock uses 0/1 for persistent completion and two required settings.
 		return fn == "newSetupCode" || fn == "matchesSetupCode" || fn == "lockSetupCode" || fn == "setupWithCode"
 	case strings.HasSuffix(slash, "internal/core/backups.go"):
-		// Private passphrase file mode, range offsets, positive page size and
-		// retention, TCP port bounds, and the constant-time comparison result.
+		// Private file modes for the passphrase and uploaded archives, a page size of at
+		// least one, a positive retention, the TCP port range, the length of an upload
+		// token, subtle.ConstantTimeCompare's 1 for equal and the 300-character cap on a
+		// restore's reason, and the minute a form upload's mark allows for the gap
+		// between writing it and arming the countdown. None is a firm setting; the
+		// firm's backup tunables are backups.* settings the supervisor reads, and a
+		// restore's warning range is backups.restore_warning_minutes' own.
 		switch fn {
-		case "syncPassphrase", "page", "download", "apply", "createRestore", "supervisor":
+		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "makeRestore", "restoreRequest", "supervisor", "formUploadDeadline":
 			return true
 		}
 		return false
+	case strings.HasSuffix(slash, "internal/core/restoresched.go"):
+		// How the restore notice reads around the countdown: called off for ten minutes,
+		// finished for a day, the supervisor read once a minute (its newest restore, and
+		// the running one by its id), the bound on a start that runs outside any request,
+		// a backup id's 16-character time prefix, the audit entity's 32-character token
+		// prefix, whole-second rounding, the warning's minutes as a duration and a
+		// countdown given back with no time left starting at once, and the bound on the
+		// audit row for a restore that did not start and on asking what an unsure start
+		// did. The countdown itself
+		// is backups.restore_warning_minutes.
+		switch fn {
+		case "restoreStartTimeout", "calledOffFor", "finishedFor", "noticeCacheFor", "entity", "backupMadeAt",
+			"secondsLeft", "fire", "didNotStart", "newest", "track", "confirm", "arm", "resume":
+			return true
+		}
+		return false
+	case strings.HasSuffix(slash, "internal/core/restoreidem.go"):
+		// Private modes for the file that keeps the restore Idempotency-Key answers and
+		// its folder and lock, and one keyed request at a time. How long an answer is
+		// kept is api.idempotency_retention_hours.
+		return fn == "save" || fn == "lockFile" || fn == "runSlot"
 	case strings.HasSuffix(slash, "internal/core/backup_upload.go"):
 		// Private files and the byte counts and zero offset in Content-Range.
 		switch fn {

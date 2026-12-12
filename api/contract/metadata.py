@@ -1008,6 +1008,10 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
+    "cancelScheduledRestore": (
+        "Writes an audit row only. The restore never started, so nothing changed in the firm's records; "
+        "getRestoreNotice shows users that it was called off."
+    ),
     "saveCalendarAccount": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
     "deleteCalendarAccount": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
     "saveCalendarLink": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",

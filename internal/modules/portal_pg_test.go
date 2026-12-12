@@ -36,6 +36,11 @@ func TestPGClientPortalFrames(t *testing.T) {
 	if !strings.Contains(r.body, "/m/matter-clock/client/home?context=") {
 		t.Fatalf("src: %s", r.body)
 	}
+	assertRestoreNotice(t, r, "client tab")
+	// The same page inside another page's frame is a panel: no second notice.
+	if r := e.do("GET", "/portal/matter-clock/home", nil, append(e.as("client"), "Sec-Fetch-Dest", "iframe")...); strings.Contains(r.body, "restore-notice") {
+		t.Fatalf("framed client tab carries the notice: %s", r.body)
+	}
 	// Declared params pass through; undeclared ones do not (no matter claim needed).
 	r = e.do("GET", "/portal/matter-clock/pay?invoice_id=inv-1&secret=x&return_to=/portal", nil, e.as("client")...)
 	if r.code != http.StatusOK || strings.Contains(r.body, "secret=") || !strings.Contains(r.body, "invoice_id=") {
@@ -71,5 +76,22 @@ func TestPGClientPortalEmptyState(t *testing.T) {
 	r := e.do("GET", "/portal", nil, e.as("client")...)
 	if r.code != http.StatusOK || !strings.Contains(r.body, "isn't set up yet") {
 		t.Fatalf("empty: %d %s", r.code, r.body)
+	}
+	assertRestoreNotice(t, r, "empty portal")
+}
+
+// assertRestoreNotice checks a client portal page carries the restore notice: its box,
+// its script with the page's CSP nonce, and a policy that lets it poll.
+func assertRestoreNotice(t *testing.T, r resp, what string) {
+	t.Helper()
+	csp := r.csp
+	nonce := ""
+	if i := strings.Index(csp, "'nonce-"); i >= 0 {
+		nonce = strings.SplitN(csp[i+len("'nonce-"):], "'", 2)[0]
+	}
+	if nonce == "" || !strings.Contains(csp, "connect-src 'self'") ||
+		!strings.Contains(r.body, `<script src="/ui/static/restore-notice.js" nonce="`+nonce+`" defer></script>`) ||
+		!strings.Contains(r.body, `id="restore-notice"`) {
+		t.Fatalf("%s: no restore notice (CSP %q): %s", what, csp, r.body)
 	}
 }

@@ -46,4 +46,25 @@ https://{$TOGAVSU_DOMAIN:localhost} {
 	handle {
 		reverse_proxy {$CORE_UPSTREAM:core:8080}
 	}
+	# When the core can't be reached (stopped for a restore or an update, or
+	# still starting), answer with a maintenance page instead of a bare 502.
+	# The core's own 503 answers are upstream responses, not proxy errors, so
+	# they still pass through. Keep exactly one reverse_proxy in this file: the
+	# supervisor rewrites only that upstream's dial and keeps the rest.
+	handle_errors 502 503 504 {
+		header Retry-After 10
+		header Cache-Control no-store
+		# Marks Togavsu being down, so the shell keeps a save's page for this answer
+		# and not for a 502 the core sends on purpose (web/static/restore-notice.js).
+		header Togavsu-Unavailable 1
+		@api path /api/* /mcp*
+		handle @api {
+			header Content-Type application/problem+json
+			respond `{"code":"unavailable","message":"Togavsu isn't answering right now. Try again in a few seconds."}` 503
+		}
+		handle {
+			header Content-Type "text/html; charset=utf-8"
+			respond `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="10"><title>Togavsu</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;background:#f4f4f5;color:#18181b}main{max-width:32rem;margin:1rem;padding:2rem;background:#fff;border-radius:.75rem;box-shadow:0 1px 3px rgba(0,0,0,.12)}h1{font-size:1.4rem;margin:0 0 .75rem}p{margin:0;line-height:1.5}</style><main><h1>Togavsu isn't answering right now</h1><p>If an admin started a restore or an update, Togavsu comes back on its own when it's done. This page tries again every 10 seconds.</p></main>` 503
+		}
+	}
 }

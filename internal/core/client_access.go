@@ -30,7 +30,8 @@ func (a *App) passwordChangeGate(next http.Handler) http.Handler {
 		path := r.URL.Path
 		if path == "/api/v1/me/password" || path == "/api/v1/auth/logout" ||
 			path == "/portal/security" || path == "/portal/security/totp" || path == "/portal/security/totp/confirm" ||
-			path == "/portal/sign-out" || passwordChangeStatic(path) {
+			path == "/portal/sign-out" || passwordChangeStatic(path) ||
+			(r.Method == http.MethodGet && passivePath(path)) {
 			next.ServeHTTP(w, r)
 			return
 		}

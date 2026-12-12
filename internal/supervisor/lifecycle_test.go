@@ -2145,3 +2145,31 @@ func noticeBody(t *testing.T, box *Outbox) string {
 	}
 	return b.String()
 }
+
+// A journal that fails both the running record and the failure record still leaves
+// memory saying the restore failed, with no writer stopped, so the core doesn't
+// hold its notice up behind a restore that never began.
+func TestUnwritableJournalPublishesAFailedRestore(t *testing.T) {
+	journal := OpenJournal(filepath.Join(t.TempDir(), "restore-journal.jsonl"))
+	rec := RestoreRecord{ID: "restore-unwritable", BackupID: "backup", Status: "admitted", Started: time.Now().UTC()}
+	if err := journal.Put(journalRecord{Record: rec, Phase: "admitted"}); err != nil {
+		t.Fatal(err)
+	}
+	journal.failRemaining = 2
+	var order []string
+	ops := &Operations{
+		Gate: &Gate{}, Journal: journal,
+		Runtime: &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "core-1"}}, states: map[string]string{"core-1": "running"}},
+	}
+	done, err := ops.executeRestore(rec)
+	if err == nil || done.Status != "failed" {
+		t.Fatalf("executeRestore = %+v, %v", done, err)
+	}
+	if containsStep(order, "stop:core-1") {
+		t.Fatalf("stopped a writer with no journal: %v", order)
+	}
+	got, ok, err := ops.LookupRestore(rec.ID)
+	if err != nil || !ok || got.Status != "failed" || got.Finished.IsZero() || got.Error == "" {
+		t.Fatalf("published %+v %v %v", got, ok, err)
+	}
+}

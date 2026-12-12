@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -384,12 +385,50 @@ func (h *handlers) postRestoreUpload(w http.ResponseWriter, r *http.Request) {
 	h.startRestore(w, r, "", src)
 }
 
+// restoreRequestHeader carries the caller's id for one restore request. The
+// core sends it so it can ask again after losing an answer, or after its own
+// restart, without starting a second restore.
+const restoreRequestHeader = "Togavsu-Request-Id"
+
+// restoreByHeader names the core user who asked for the restore, and
+// restoreScheduledHeader when that user set its countdown. The supervisor keeps
+// both in the restore record, since the restore replaces the core's audit rows.
+const (
+	restoreByHeader        = "Togavsu-Restore-By"
+	restoreScheduledHeader = "Togavsu-Restore-Scheduled-At"
+)
+
+var restoreRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
 // uploadFraming is the body allowance above the archive bound for part
 // headers, boundaries, and the checksum part.
 const uploadFraming = 64 << 10
 
 func (h *handlers) startRestore(w http.ResponseWriter, r *http.Request, backupID string, src *restoreSource) {
-	rec, release, err := h.ops.admitRestoreFrom(r.Context(), backupID, src)
+	request := r.Header.Get(restoreRequestHeader)
+	if request != "" && !restoreRequestID.MatchString(request) {
+		writeErr(w, fmtBad(restoreRequestHeader))
+		return
+	}
+	ask := RestoreAsk{ID: request, By: r.Header.Get(restoreByHeader)}
+	if ask.By != "" && !restoreRequestID.MatchString(ask.By) {
+		writeErr(w, fmtBad(restoreByHeader))
+		return
+	}
+	if at := r.Header.Get(restoreScheduledHeader); at != "" {
+		t, err := time.Parse(time.RFC3339Nano, at)
+		if err != nil {
+			writeErr(w, fmtBad(restoreScheduledHeader))
+			return
+		}
+		ask.ScheduledAt = t
+	}
+	rec, release, err := h.ops.admitRequested(r.Context(), backupID, src, ask)
+	if err == nil && release == nil {
+		// A repeat of a request that already admitted this restore.
+		writeJSON(w, http.StatusAccepted, rec)
+		return
+	}
 	if err != nil {
 		if rec.ID != "" {
 			writeAPI(w, err, rec, nil)
@@ -437,9 +476,29 @@ func (h *handlers) getRestore(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rec)
 }
 
-// listRestores is the latest record of every restore in the ledger, newest
-// first.
-func (h *handlers) listRestores(w http.ResponseWriter, _ *http.Request) {
+// listRestores is the latest record of every restore in the ledger, memory or
+// journal, newest first. With ?request=<id> it is the one restore that request id admitted, found
+// in memory, the journal, or the ledger, so a restore still running whose ledger
+// line was never written is found too; none answers an empty list.
+func (h *handlers) listRestores(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("request") {
+		request := r.URL.Query().Get("request")
+		if !restoreRequestID.MatchString(request) {
+			writeErr(w, fmtBad("request"))
+			return
+		}
+		rec, ok, err := h.ops.RestoreByRequest(request)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		out := []RestoreRecord{}
+		if ok {
+			out = append(out, rec)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"restores": out})
+		return
+	}
 	events, err := h.events("restore")
 	if err != nil {
 		writeErr(w, err)
@@ -462,6 +521,17 @@ func (h *handlers) listRestores(w http.ResponseWriter, _ *http.Request) {
 			rec = recordFromEvent(events[i])
 		}
 		out = append(out, rec)
+	}
+	// A restore whose ledger line was never written is still listed, from memory or
+	// the journal, so a core that restarted sees it running or finished.
+	more, err := h.ops.UnledgeredRestores(seen)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if len(more) > 0 {
+		out = append(out, more...)
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Started.After(out[j].Started) })
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"restores": out})
 }

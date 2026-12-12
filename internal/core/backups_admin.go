@@ -9,9 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -33,18 +31,9 @@ type backupsAdmin struct {
 }
 
 // restoreDelayField is the POST /api/v1/restores field that sets how long signed-in
-// users are warned before a restore starts, and restoreDelays are the choices in
-// minutes, 0 starting at once. Both stay empty until the restore API takes a delay;
-// until then the Restore form sends none and says the restore starts at once.
-//
-// ponytail: ceiling: the Restore form sends no warning delay and never shows the
-// scheduled notice, because POST /api/v1/restores starts every restore at once.
-// Upgrade path: set restoreDelayField to the API's field and restoreDelays to its
-// choices. trigger: POST /api/v1/restores takes a warning delay and answers "scheduled".
-var (
-	restoreDelayField string
-	restoreDelays     []int
-)
+// users are warned before a restore starts. The form offers the range of
+// backups.restore_warning_minutes, 0 starting at once, and fills in the firm's setting.
+const restoreDelayField = "warning_minutes"
 
 // call runs one API call through the API's own handler, as MCP does, as the person
 // behind r: their session cookie, or bearer token, and the CSRF token their form
@@ -150,7 +139,12 @@ func parseTime(s string) time.Time {
 
 // Backups is the Backups tab: the backups, the destinations and the restores.
 func (a *backupsAdmin) Backups(r *http.Request, p domain.Principal) (*dashboard.BackupsPanel, error) {
-	v := &dashboard.BackupsPanel{Warn: restoreDelayField != "", DelayField: restoreDelayField, Delays: restoreDelays}
+	def, err := a.app.intSetting(r.Context(), "backups.restore_warning_minutes")
+	if err != nil {
+		return nil, err
+	}
+	rng := restoreWarning()
+	v := &dashboard.BackupsPanel{Warn: true, DelayField: restoreDelayField, DefaultDelay: def, DelayMin: int(rng.Min), DelayMax: int(rng.Max)}
 	var backups apiList[struct {
 		ID                string   `json:"id"`
 		CreatedAt         string   `json:"created_at"`
@@ -199,6 +193,29 @@ func (a *backupsAdmin) Backups(r *http.Request, p domain.Principal) (*dashboard.
 		return nil, err
 	} else if msg != "" && v.Error == "" {
 		v.Error = msg
+	}
+	var waiting struct {
+		StartsAt  string  `json:"starts_at"`
+		CreatedAt string  `json:"created_at"`
+		BackupID  *string `json:"backup_id"`
+		Reason    string  `json:"reason"`
+	}
+	err = a.call(r, http.MethodGet, "/api/v1/restores/scheduled", "", nil, &waiting)
+	var api *domain.APIError
+	switch {
+	case err == nil:
+		v.Waiting = &dashboard.WaitingRestore{StartsAt: parseTime(waiting.StartsAt), SetAt: waiting.CreatedAt, Reason: waiting.Reason}
+		if waiting.BackupID != nil {
+			v.Waiting.BackupID = *waiting.BackupID
+		}
+	case errors.As(err, &api) && api.Code == domain.CodeNotFound:
+		// None waits.
+	default:
+		if msg, err := shown(err); err != nil {
+			return nil, err
+		} else if v.Error == "" {
+			v.Error = msg
+		}
 	}
 	for _, rs := range restores.Data { // the API lists them newest first
 		row := dashboard.RestoreRow{ID: rs.ID, CreatedAt: parseTime(rs.CreatedAt), Status: rs.Status, Error: rs.Error, Reenter: rs.Reenter, ModuleData: rs.ModuleData}
@@ -286,6 +303,16 @@ func (a *backupsAdmin) Act(r *http.Request, p domain.Principal, action string) (
 		return got.Name + " passed the test. Togavsu wrote a test file there, read it back and deleted it.", nil
 	case "backups/restore":
 		return a.restore(r)
+	case "backups/cancel-restore":
+		// The restore this page showed, so a page left open never calls off a newer one.
+		path := "/api/v1/restores/scheduled"
+		if at := r.PostFormValue("set_at"); at != "" {
+			path += "?" + url.Values{"created_at": {at}}.Encode()
+		}
+		if err := a.call(r, http.MethodDelete, path, "", nil, nil); err != nil {
+			return "", err
+		}
+		return "Restore called off. Everyone signed in sees that it won't happen.", nil
 	case "updates/update-now":
 		if err := a.call(r, http.MethodPost, "/api/v1/updates", "application/json", strings.NewReader("{}"), nil); err != nil {
 			return "", err
@@ -406,7 +433,7 @@ func (a *backupsAdmin) restore(r *http.Request) (_ string, err error) {
 		}
 		r = withCSRF(r, fields["csrf"])
 	} else {
-		for _, k := range []string{"confirm", "passphrase", "backup_id", "delay"} {
+		for _, k := range []string{"confirm", "passphrase", "backup_id", "delay", "reason"} {
 			fields[k] = r.FormValue(k)
 		}
 	}
@@ -418,12 +445,16 @@ func (a *backupsAdmin) restore(r *http.Request) (_ string, err error) {
 		return "", domain.Invalid("passphrase", "Enter the backup passphrase.")
 	}
 	in := map[string]any{"passphrase": pass}
-	if restoreDelayField != "" {
-		minutes, err := strconv.Atoi(fields["delay"])
+	// No delay sent leaves the warning to the firm's setting.
+	if d := strings.TrimSpace(fields["delay"]); d != "" {
+		minutes, err := strconv.Atoi(d)
 		if err != nil {
-			return "", domain.Invalid("delay", "Pick how long to warn signed-in users.")
+			return "", domain.Invalid("delay", "Enter how many minutes to warn signed-in users, 0 to start at once.")
 		}
 		in[restoreDelayField] = minutes
+	}
+	if reason := strings.TrimSpace(fields["reason"]); reason != "" {
+		in["reason"] = reason
 	}
 	switch backup := fields["backup_id"]; {
 	case backup != "" && token != "":
@@ -439,6 +470,9 @@ func (a *backupsAdmin) restore(r *http.Request) (_ string, err error) {
 	var rec struct {
 		Status string `json:"status"`
 	}
+	// The form's upload token is private to it, so a restore that waits and then never
+	// starts removes the archive itself.
+	r = r.WithContext(context.WithValue(r.Context(), formUploadKey{}, true))
 	if err := a.call(r, http.MethodPost, "/api/v1/restores", "application/json", bytes.NewReader(body), &rec); err != nil {
 		return "", err
 	}
@@ -464,11 +498,7 @@ func (a *backupsAdmin) dropUpload(token string) {
 	if !uploadToken.MatchString(token) || a.app.backups == nil {
 		return
 	}
-	base := filepath.Join(a.app.backups.uploads, token)
-	_ = os.Remove(base + uploadedArchiveSuffix)
-	_ = os.Remove(base + publishingArchiveSuffix)
-	_ = os.Remove(base + ".id")
-	_ = os.Remove(base + ".part.json")
+	a.app.backups.removeUpload(token)
 }
 
 // upload sends an archive the admin chose to POST /api/v1/backup-uploads, named by its

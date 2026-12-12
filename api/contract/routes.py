@@ -5544,11 +5544,78 @@ def _admin(api: Contract) -> None:
         events={"created": "restore.started"},
     )
     api.spec["paths"]["/api/v1/restores"]["post"]["description"] = (
-        "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: "
-        "backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin "
-        "downloaded. A body with neither source is validation_failed."
+        "Starts a restore. By default every signed-in user first gets a countdown, set by "
+        "backups.restore_warning_minutes, and the answer is 202 with status scheduled and starts_at; Togavsu "
+        "starts the restore at that time. warning_minutes 0 starts it at once and answers 201. The body needs "
+        "passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an "
+        "archive the admin downloaded. A body with neither source is validation_failed. Only one restore can wait "
+        "or run at a time; another is conflict until the first is called off or finishes. A repeated "
+        "Idempotency-Key with the same body returns the first answer and sets or starts nothing, also after the "
+        "core restarts; the same key with another body is "
+        "idempotency_conflict."
     )
-    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed"]
+    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed", "idempotency_conflict"]
+    api.spec["paths"]["/api/v1/restores"]["post"]["responses"]["202"] = {
+        "description": "Scheduled. The restore starts at starts_at.",
+        "headers": {"X-Request-Id": {"$ref": "#/components/headers/RequestId"}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScheduledRestore"}}},
+    }
+    api.add(
+        "get",
+        "/api/v1/restores/scheduled",
+        operation_id="getScheduledRestore",
+        summary="Read the waiting restore",
+        description="The restore waiting on its countdown. not_found when none waits.",
+        tag="Backups",
+        features=["restores"],
+        roles=ADMIN,
+        scopes=["backups:admin"],
+        response="ScheduledRestore",
+        writes=False,
+        extra_access={"matter_wall": False, "client": "deny"},
+    )
+    api.add(
+        "delete",
+        "/api/v1/restores/scheduled",
+        operation_id="cancelScheduledRestore",
+        summary="Call off the waiting restore",
+        description=(
+            "Calls off the restore waiting on its countdown. Users see that it was called off. "
+            "not_found when none waits. With created_at, it calls off only the restore set at that time; when "
+            "another restore waits instead, it is conflict and nothing is called off. The call-off takes effect once "
+            "the audit log records it; a call-off the log can't record leaves the countdown running. A repeated "
+            "Idempotency-Key returns the first 204 and calls off nothing, so a retry never calls off a restore set "
+            "after the first call."
+        ),
+        error_codes=["not_found", "conflict", "validation_failed", "idempotency_conflict"],
+        extra_parameters=[{"name": "created_at", "in": "query", "required": False, "schema": {"type": "string", "format": "date-time"},
+                           "description": "The waiting restore's created_at, as getScheduledRestore gives it."}],
+        tag="Backups",
+        features=["restores"],
+        roles=ADMIN,
+        scopes=["backups:admin"],
+        success="204",
+        response_content={},
+        extra_access={"matter_wall": False, "client": "deny"},
+    )
+    api.add(
+        "get",
+        "/api/v1/restore-notice",
+        operation_id="getRestoreNotice",
+        summary="Restore notice",
+        description=(
+            "What every signed-in user should see about a restore: a countdown, a restore running now, one called "
+            "off in the last 10 minutes, or one that finished in the last 24 hours. A client gets no reason, only "
+            "the countdown. Reading it doesn't count as activity, so it doesn't keep a session from timing out."
+        ),
+        tag="Backups",
+        features=["restores"],
+        roles=ANY,
+        scopes=["profile:read"],
+        response="RestoreNotice",
+        writes=False,
+        extra_access=OWN,
+    )
     # Backup and restore ids are the supervisor's names, not UUIDs.
     for path, item in api.spec["paths"].items():
         for name, pattern in (("backup_id", "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"), ("restore_id", "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$")):

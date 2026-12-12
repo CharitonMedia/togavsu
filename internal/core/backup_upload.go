@@ -988,7 +988,7 @@ func (b *backups) publishUpload(ctx context.Context, p domain.Principal, base st
 			return "", io.ErrUnexpectedEOF
 		}
 		if meta.Checksum == "" {
-			meta.Checksum, err = fileSHA(part)
+			meta.Checksum, err = fileSHA(ctx, part)
 			if err != nil {
 				return "", err
 			}

@@ -344,7 +344,13 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 // caller the shell does not serve (a client, or no session) gets the plain document.
 func (h *Handler) Frame(w http.ResponseWriter, r *http.Request, pg frame.Page) {
 	p, err := h.Principal(r)
-	if err != nil || staff(p) != nil {
+	if err != nil {
+		frame.Bare(w, pg)
+		return
+	}
+	if staff(p) != nil {
+		// A signed-in client: no shell, but the restore countdown still shows.
+		pg.RestoreNotice = true
 		frame.Bare(w, pg)
 		return
 	}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -1477,6 +1478,9 @@ func (s *Store) OpenArchive(id string) (*os.File, BackupMeta, error) {
 		return nil, BackupMeta{}, err
 	}
 	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, BackupMeta{}, ErrNotFound
+	}
 	if err != nil {
 		return nil, BackupMeta{}, err
 	}
@@ -2073,7 +2077,12 @@ func (s *Store) decryptLocked(rc io.Reader, id, passphrase string) (RestorePaylo
 		cleanupWork()
 		return fail(untarErr)
 	}
-	raw, err := os.ReadFile(filepath.Join(work, "manifest.json"))
+	mpath := filepath.Join(work, "manifest.json")
+	if fi, err := os.Lstat(mpath); err != nil || fi.Size() > maxManifestBytes {
+		cleanupWork()
+		return fail(ErrArchive)
+	}
+	raw, err := os.ReadFile(mpath)
 	if err != nil {
 		cleanupWork()
 		return fail(ErrArchive)
@@ -2083,51 +2092,30 @@ func (s *Store) decryptLocked(rc io.Reader, id, passphrase string) (RestorePaylo
 		cleanupWork()
 		return fail(ErrArchive)
 	}
-	if man.Format != manifestFormat || man.ID != id {
-		cleanupWork()
-		return fail(ErrArchive)
-	}
 	dumpPath := filepath.Join(work, "db", "dump.sql")
-	sum, err := hashFile(dumpPath)
-	if err != nil || sum != man.DumpSHA256 {
+	fieldKey, err := checkManifest(man, id, passphrase, func(name string) (archiveEntry, error) {
+		p := filepath.Join(work, filepath.FromSlash(name))
+		info, err := os.Lstat(p)
+		if err != nil {
+			return archiveEntry{}, err
+		}
+		e := archiveEntry{size: info.Size(), regular: info.Mode().IsRegular()}
+		if e.regular {
+			e.sha, err = hashFile(p)
+		}
+		return e, err
+	})
+	if err != nil {
 		cleanupWork()
-		return fail(ErrChecksum)
+		return fail(err)
 	}
 	var files []RestoredFile
 	for _, file := range man.Files {
-		blob := filepath.Join(work, "files", file.SHA256)
-		got, err := hashFile(blob)
-		if err != nil || got != file.SHA256 {
-			cleanupWork()
-			return fail(ErrChecksum)
-		}
-		files = append(files, RestoredFile{Name: file.Name, SHA256: file.SHA256, Path: blob})
+		files = append(files, RestoredFile{Name: file.Name, SHA256: file.SHA256, Path: filepath.Join(work, "files", file.SHA256)})
 	}
 	var fileBytes string
-	if fb := man.FileBytes; fb != nil {
-		if fb.Name != fileBytesName {
-			cleanupWork()
-			return fail(ErrArchive)
-		}
+	if man.FileBytes != nil {
 		fileBytes = filepath.Join(work, filepath.FromSlash(fileBytesName))
-		info, err := os.Lstat(fileBytes)
-		if err != nil || !info.Mode().IsRegular() || info.Size() != fb.Bytes {
-			cleanupWork()
-			return fail(ErrChecksum)
-		}
-		got, err := hashFile(fileBytes)
-		if err != nil || got != fb.SHA256 {
-			cleanupWork()
-			return fail(ErrChecksum)
-		}
-	}
-	var fieldKey []byte
-	if man.FieldKey != nil {
-		fieldKey, err = openFieldKey(passphrase, id, man.FieldKey)
-		if err != nil {
-			cleanupWork()
-			return fail(err)
-		}
 	}
 	f, err := os.Open(dumpPath)
 	if err != nil {

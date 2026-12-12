@@ -119,6 +119,23 @@ type RestoreRecord struct {
 	// from another computer without its field key, so what was sealed with that
 	// key does not open here. Empty when nothing was lost.
 	Reenter []string `json:"reenter,omitempty"`
+	// Request is the caller's id for the request that admitted this restore. A
+	// repeat of that request gets this record back and starts nothing, so a
+	// caller that lost the answer can ask again without a second restore.
+	Request string `json:"request,omitempty"`
+	// RequestedBy is the core user who asked for the restore, and ScheduledAt when
+	// that user set its countdown (zero for a restore started at once). The core's
+	// audit rows for both are replaced by the restore; this record keeps them.
+	RequestedBy string    `json:"requested_by,omitempty"`
+	ScheduledAt time.Time `json:"scheduled_at,omitzero"`
+}
+
+// RestoreAsk is a caller's restore request: its id (see RestoreRecord.Request),
+// who asked, and when a countdown for it was set.
+type RestoreAsk struct {
+	ID          string
+	By          string
+	ScheduledAt time.Time
 }
 
 // Catalog reads live database names. An error means the catalog was not
@@ -501,9 +518,96 @@ func (o *Operations) LookupRestore(id string) (RestoreRecord, bool, error) {
 	return RestoreRecord{}, false, nil
 }
 
+// RestoreByRequest finds the restore that a caller's request id admitted, in
+// memory or in the ledger. A failed admission carries no request id, so it is
+// never found here: that request restored nothing.
+func (o *Operations) RestoreByRequest(request string) (RestoreRecord, bool, error) {
+	if request == "" {
+		return RestoreRecord{}, false, nil
+	}
+	o.jobsMu.Lock()
+	for _, rec := range o.jobs {
+		if rec.Request == request {
+			o.jobsMu.Unlock()
+			return rec, true, nil
+		}
+	}
+	for _, rec := range o.held {
+		if rec != nil && rec.Request == request {
+			got := *rec
+			o.jobsMu.Unlock()
+			return got, true, nil
+		}
+	}
+	o.jobsMu.Unlock()
+	// The journal commits the id with the accepted record; the ledger may have
+	// missed its line, so the journal is asked first.
+	if o.Journal != nil {
+		got, ok, err := o.Journal.ByRequest(request)
+		if err != nil {
+			return RestoreRecord{}, false, err
+		}
+		if ok {
+			return got.Record, true, nil
+		}
+	}
+	if o.Ledger == nil {
+		return RestoreRecord{}, false, nil
+	}
+	events, err := o.Ledger.List("restore")
+	if err != nil {
+		return RestoreRecord{}, false, err
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Fields["request"] != request {
+			continue
+		}
+		rec, ok, err := o.LookupRestore(events[i].Fields["id"])
+		if err != nil {
+			return RestoreRecord{}, false, err
+		}
+		if !ok {
+			rec = recordFromEvent(events[i])
+		}
+		return rec, true, nil
+	}
+	return RestoreRecord{}, false, nil
+}
+
+// UnledgeredRestores returns the restores in memory or the journal that have no
+// line in the ledger, as when a ledger append failed while the restore ran.
+func (o *Operations) UnledgeredRestores(ledgered map[string]bool) ([]RestoreRecord, error) {
+	out := []RestoreRecord{}
+	seen := map[string]bool{}
+	o.jobsMu.Lock()
+	for id, rec := range o.jobs {
+		if !ledgered[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, rec)
+		}
+	}
+	o.jobsMu.Unlock()
+	if o.Journal != nil {
+		all, err := o.Journal.All()
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range all {
+			id := rec.Record.ID
+			if id == "" || ledgered[id] || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, rec.Record)
+		}
+	}
+	return out, nil
+}
+
 func recordFromEvent(ev Event) RestoreRecord {
 	rec := RestoreRecord{
 		ID:       ev.Fields["id"],
+		Request:  ev.Fields["request"],
 		BackupID: ev.Fields["backup_id"],
 		Status:   ev.Fields["status"],
 		Error:    ev.Fields["error"],
@@ -521,6 +625,8 @@ func recordFromEvent(ev Event) RestoreRecord {
 		rec.Started = ev.Time
 	}
 	rec.Finished, _ = time.Parse(time.RFC3339Nano, ev.Fields["finished"])
+	rec.RequestedBy = ev.Fields["requested_by"]
+	rec.ScheduledAt, _ = time.Parse(time.RFC3339Nano, ev.Fields["scheduled_at"])
 	return rec
 }
 
@@ -560,6 +666,18 @@ type restoreSource struct {
 // decrypt and checksum work before it publishes the archive. A nil src
 // validates an archive already on the local volume.
 func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src *restoreSource) (RestoreRecord, func(), error) {
+	return o.admitRequested(ctx, backupID, src, RestoreAsk{})
+}
+
+// admitRequested is admitRestoreFrom for a caller's request id. When a restore
+// that id admitted is already on record, it returns that record with a nil
+// release and a nil error, and starts nothing. The id is checked again under
+// the gate, so a repeat that races its first request finds the first's record.
+func (o *Operations) admitRequested(ctx context.Context, backupID string, src *restoreSource, ask RestoreAsk) (RestoreRecord, func(), error) {
+	request := ask.ID
+	if rec, ok, err := o.RestoreByRequest(request); err != nil || ok {
+		return rec, nil, err
+	}
 	source := ""
 	if src != nil {
 		source = src.Origin
@@ -574,6 +692,10 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 	if o.shutting.Load() {
 		release()
 		return RestoreRecord{}, nil, ErrShuttingDown
+	}
+	if rec, ok, err := o.RestoreByRequest(request); err != nil || ok {
+		release()
+		return rec, nil, err
 	}
 	if err := o.admit(ctx); err != nil {
 		release()
@@ -605,9 +727,9 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 		rec, ferr := o.failedRestore(backupID, source, err)
 		return rec, nil, ferr
 	}
-	if len(man.Files) > 0 || (man.FileBytes != nil && o.RestoreFiles == nil) {
+	if aerr := AdmitManifest(man, o.RestoreFiles != nil); aerr != nil {
 		release()
-		rec, ferr := o.failedRestore(backupID, source, ErrFileRestoreUnsupported)
+		rec, ferr := o.failedRestore(backupID, source, aerr)
 		return rec, nil, ferr
 	}
 	if err := ctx.Err(); err != nil {
@@ -624,7 +746,8 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 		release()
 		return RestoreRecord{}, nil, err
 	}
-	rec := RestoreRecord{ID: opID, BackupID: backupID, Source: source, Status: "accepted", Started: o.now().UTC()}
+	rec := RestoreRecord{ID: opID, BackupID: backupID, Source: source, Status: "accepted", Started: o.now().UTC(), Request: request,
+		RequestedBy: ask.By, ScheduledAt: ask.ScheduledAt.UTC()}
 	if _, err := o.persist(rec, phaseAccepted, nil); err != nil {
 		release()
 		return RestoreRecord{}, nil, err
@@ -634,6 +757,17 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 		release()
 		o.active.Done()
 	}, nil
+}
+
+// AdmitManifest is the refusal a checked archive meets before a restore is
+// admitted: an archive with per-file entries (an older layout) is never restored,
+// and one with a file export needs a file restorer (restoresFiles). The core runs it
+// before a countdown with restoresFiles true, the way the supervisor is wired.
+func AdmitManifest(man Manifest, restoresFiles bool) error {
+	if len(man.Files) > 0 || (man.FileBytes != nil && !restoresFiles) {
+		return ErrFileRestoreUnsupported
+	}
+	return nil
 }
 
 func (o *Operations) failedRestore(backupID, source string, cause error) (RestoreRecord, error) {
@@ -2153,9 +2287,18 @@ func (o *Operations) markFailed(rec RestoreRecord, err error) (RestoreRecord, er
 	return o.persist(rec, phaseFailed, nil)
 }
 
+// finish ends a restore that stopped no writer. When the journal can't take the
+// failure either, memory still says it failed: nothing was stopped or changed,
+// and a record left running would hold the core's notice up while it is healthy.
+// The journal's earlier record is recovered at the next start.
 func (o *Operations) finish(rec RestoreRecord, err error) RestoreRecord {
 	saved, perr := o.markFailed(rec, err)
 	if perr != nil {
+		rec.Status = "failed"
+		if rec.Error == "" {
+			rec.Error, _ = PublicCode(err)
+		}
+		rec.Finished = o.now().UTC()
 		o.PutJob(rec)
 		return rec
 	}
@@ -2183,6 +2326,15 @@ func (o *Operations) recordRestore(rec RestoreRecord) {
 	}
 	if rec.Source != "" {
 		fields["source"] = rec.Source
+	}
+	if rec.Request != "" {
+		fields["request"] = rec.Request
+	}
+	if rec.RequestedBy != "" {
+		fields["requested_by"] = rec.RequestedBy
+	}
+	if !rec.ScheduledAt.IsZero() {
+		fields["scheduled_at"] = rec.ScheduledAt.UTC().Format(time.RFC3339Nano)
 	}
 	if len(rec.Reenter) > 0 {
 		fields["reenter"] = strings.Join(rec.Reenter, "\n")

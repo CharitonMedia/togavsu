@@ -177,7 +177,7 @@ The backup passphrase you set at first run is stored here, encrypted. A restore 
 
 **Backup destinations** lists the places that get a copy of every automatic backup: a folder on the server, a network folder mounted on it, S3 storage, or an SFTP server. Each keeps copies for its own number of days. Togavsu tests a new destination as soon as you add it, and **Test** checks one again later.
 
-**Restore a backup** replaces everything in Togavsu with a backup on this server or a downloaded backup file. It asks for the backup passphrase and a ticked box before it starts. Togavsu makes a safety backup of the current state first. Tokens with the `backups:admin` scope do all of this through `/api/v1/backups`, `/api/v1/backup-destinations`, `/api/v1/backup-uploads` and `/api/v1/restores`.
+**Restore a backup** replaces everything in Togavsu with a backup on this server or a downloaded backup file. It asks for the backup passphrase and a ticked box, and how long to warn everyone signed in: they see a countdown and your reason so they can save their work. **Restore warning** sets the minutes filled in, 10 unless you change it. Togavsu makes a safety backup of the current state first. Tokens with the `backups:admin` scope do all of this through `/api/v1/backups`, `/api/v1/backup-destinations`, `/api/v1/backup-uploads` and `/api/v1/restores`.
 
 Keep at least one destination off this computer.
 

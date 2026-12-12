@@ -132,7 +132,8 @@ func TestBackupsAndUpdatesTabs(t *testing.T) {
 		t.Fatalf("Past restores is not newest first: newer at %d, older at %d", newer, older)
 	}
 	for _, want := range []string{"Back up now", "/api/v1/backups/" + held + "/download", "Backup destinations", "Restore a backup",
-		`action="/admin/backups/restore"`, `enctype="multipart/form-data"`, `name="passphrase"`, `name="confirm"`} {
+		`action="/admin/backups/restore"`, `enctype="multipart/form-data"`, `name="passphrase"`, `name="confirm"`,
+		`name="delay"`, `max="240"`, `value="10"`, `name="reason"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("Backups tab has no %q", want)
 		}
@@ -245,8 +246,55 @@ func TestBackupsAndUpdatesTabs(t *testing.T) {
 		t.Fatal("a refused restore reached the supervisor")
 	}
 	sup.mu.Unlock()
+	// A warning delay sets the restore instead of starting it: the supervisor isn't
+	// asked yet, and staff see the reason. Calling it off clears the way. The held
+	// backup's archive passes the restore checks first.
+	sup.mu.Lock()
+	sup.archive = testArchive(t, held, "synthetic-backup-passphrase", testDumpSum)
+	sup.mu.Unlock()
 	n, e = formOutcome(t, admin.do("POST", "/admin/backups/restore", url.Values{"csrf": {admin.csrf}, "backup_id": {held},
-		"passphrase": {"synthetic-backup-passphrase"}, "confirm": {"yes"}}))
+		"passphrase": {"synthetic-backup-passphrase"}, "confirm": {"yes"}, "delay": {"5"}, "reason": {"Rolling back a bad import"}}))
+	if e != "" || !strings.Contains(n, "Restore scheduled") {
+		t.Fatalf("restore with a warning: %q %q", n, e)
+	}
+	sup.mu.Lock()
+	if sup.restoredFrom != "" {
+		t.Fatal("a restore with a warning reached the supervisor before its countdown")
+	}
+	sup.mu.Unlock()
+	waiting := admin.do("GET", "/api/v1/restores/scheduled", nil)
+	if waiting.code != http.StatusOK || !strings.Contains(string(waiting.body), "Rolling back a bad import") || !strings.Contains(string(waiting.body), `"warning_minutes":5`) {
+		t.Fatalf("waiting restore: %d %s", waiting.code, waiting.body)
+	}
+	// The tab shows the waiting restore with Call off in place of the restore form,
+	// which would be refused while one waits.
+	page = admin.must(http.StatusOK, "GET", "/admin?tab=backups", nil).body
+	for _, want := range []string{`id="restore-waiting"`, "Reason staff see: Rolling back a bad import", `action="/admin/backups/cancel-restore"`,
+		"Call off the restore", "<code>" + held + "</code>"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("waiting restore on the tab: missing %q", want)
+		}
+	}
+	if strings.Contains(page, `id="restore-backup"`) {
+		t.Fatal("the restore form shows while a restore waits")
+	}
+	n, e = formOutcome(t, admin.do("POST", "/admin/backups/cancel-restore", url.Values{"csrf": {admin.csrf}}))
+	if e != "" || !strings.Contains(n, "Restore called off") {
+		t.Fatalf("call off: %q %q", n, e)
+	}
+	if r := admin.do("GET", "/api/v1/restores/scheduled", nil); r.code != http.StatusNotFound {
+		t.Fatalf("the restore still waits after Call off: %d %s", r.code, r.body)
+	}
+	_, e = formOutcome(t, admin.do("POST", "/admin/backups/cancel-restore", url.Values{"csrf": {admin.csrf}}))
+	if e == "" {
+		t.Fatal("Call off with nothing waiting reported success")
+	}
+	page = admin.must(http.StatusOK, "GET", "/admin?tab=backups", nil).body
+	if strings.Contains(page, `id="restore-waiting"`) || !strings.Contains(page, `id="restore-backup"`) {
+		t.Fatal("the tab still shows a waiting restore after Call off")
+	}
+	n, e = formOutcome(t, admin.do("POST", "/admin/backups/restore", url.Values{"csrf": {admin.csrf}, "backup_id": {held},
+		"passphrase": {"synthetic-backup-passphrase"}, "confirm": {"yes"}, "delay": {"0"}}))
 	if e != "" || !strings.Contains(n, "Restore started") {
 		t.Fatalf("restore: %q %q", n, e)
 	}
@@ -264,10 +312,11 @@ func TestBackupsAndUpdatesTabs(t *testing.T) {
 	if !strings.Contains(e, "passphrase") {
 		t.Fatalf("upload with a wrong passphrase: %q", e)
 	}
-	if left, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*")); len(left) != 0 {
+	// The folder also keeps the restore audit rows; those are no upload.
+	if left, _ := filepath.Glob(filepath.Join(app.backups.uploads, "*")); len(left) != 1 || filepath.Base(left[0]) != restoreAuditFile {
 		t.Fatalf("a refused restore left its upload: %v", left)
 	}
-	n, e = formOutcome(t, restoreUpload(t, admin, url.Values{"passphrase": {"synthetic-backup-passphrase"}, "confirm": {"yes"}}, other+".tgbk", []byte("FOREIGN")))
+	n, e = formOutcome(t, restoreUpload(t, admin, url.Values{"passphrase": {"synthetic-backup-passphrase"}, "confirm": {"yes"}, "delay": {"0"}}, other+".tgbk", []byte("FOREIGN")))
 	if e != "" || !strings.Contains(n, "Restore started") {
 		t.Fatalf("restore from a file: %q %q", n, e)
 	}

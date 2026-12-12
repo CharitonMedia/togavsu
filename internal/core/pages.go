@@ -24,12 +24,13 @@ var pages = template.Must(template.New("core").Funcs(template.FuncMap{
 }).Parse(`
 {{define "top"}}<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · Togavsu</title><link rel="stylesheet" href="/practice/static/practice.css">
+<title>{{.Title}} · Togavsu</title>{{if .Notice}}<link rel="stylesheet" href="/ui/static/app.css">
+<script src="/ui/static/restore-notice.js" defer></script>{{end}}<link rel="stylesheet" href="/practice/static/practice.css">
 <style>nav.tabs{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0 0 16px}nav.tabs a[aria-current]{font-weight:700;text-decoration:none}
 td form{display:inline-block;margin:0 6px 4px 0}ul.card{padding-left:2.2em}header.bar form button{margin-left:12px}</style></head>
 <body><header class="bar"><a class="brand" href="/">Togavsu</a>{{if .Nav}}<nav><a href="/practice/matters">Matters</a><a href="/practice/contacts">Contacts</a><a href="/admin/settings">Settings</a>
 <form method="post" action="/logout" style="display:inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form></nav>{{end}}</header>
-<main><h1>{{.Title}}</h1>{{if .Error}}<p class="warn" role="alert">{{.Error}}</p>{{end}}{{end}}
+<main>{{if .Notice}}<div class="restore-notice" id="restore-notice" role="status" aria-live="polite" hidden></div>{{end}}<h1>{{.Title}}</h1>{{if .Error}}<p class="warn" role="alert">{{.Error}}</p>{{end}}{{end}}
 {{define "bottom"}}</main></body></html>{{end}}
 
 {{define "setup"}}{{template "top" .}}
@@ -164,6 +165,8 @@ type view struct {
 	DemoPrompt       string
 	DemoRolesPrompt  string
 	PasswordOptional bool
+	// Notice shows the restore notice on a signed-in page outside the shell.
+	Notice bool
 }
 
 func render(w http.ResponseWriter, code int, name string, v view) {
@@ -334,7 +337,7 @@ func (a *App) logoutPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	render(w, http.StatusOK, "logout", view{Title: "Sign out", CSRF: csrfOf(r)})
+	render(w, http.StatusOK, "logout", view{Title: "Sign out", CSRF: csrfOf(r), Notice: true})
 }
 
 func (a *App) logoutPost(w http.ResponseWriter, r *http.Request) {
@@ -372,7 +375,7 @@ func (a *App) settingsView(r *http.Request, errText string) (view, error) {
 			})
 		}
 	}
-	return view{Title: "Settings", Nav: true, CSRF: csrfOf(r), Error: errText, Tabs: tabs, Tab: tab, Settings: rows}, nil
+	return view{Title: "Settings", Nav: true, CSRF: csrfOf(r), Error: errText, Tabs: tabs, Tab: tab, Settings: rows, Notice: true}, nil
 }
 
 type coreSettingRow struct {
