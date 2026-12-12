@@ -474,14 +474,19 @@ func TestContactPageLinksMatterWithRole(t *testing.T) {
 // before any check. Each is replaced with a space so that digits next to an
 // identifier still count as a disclosure.
 var fixtureUUID = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
-var fixtureSSNLastFour = regexp.MustCompile(`(?i)(?:^|[^0-9a-z]|x+)3333(?:[^0-9a-z]|$)`)
 
+// fixtureToken matches long hex values such as CSRF tokens, which can hold
+// 3333 by chance.
+var fixtureToken = regexp.MustCompile(`(?i)[0-9a-f]{16,}`)
+
+// hasFixtureSSN reports whether a rendered page shows the fixture SSN or its
+// last four digits anywhere outside generated IDs and tokens.
 func hasFixtureSSN(page string) bool {
 	page = fixtureUUID.ReplaceAllString(html.UnescapeString(page), " ")
 	if strings.Contains(page, "111-22-3333") || strings.Contains(page, "111223333") {
 		return true
 	}
-	return fixtureSSNLastFour.MatchString(page)
+	return strings.Contains(fixtureToken.ReplaceAllString(page, " "), "3333")
 }
 
 func TestFixtureSSNDetection(t *testing.T) {
@@ -499,6 +504,10 @@ func TestFixtureSSNDetection(t *testing.T) {
 		{`<input value="111223333">`, true},
 		{`<span>***-**-3333</span>`, true},
 		{`<span>XXXXX3333</span>`, true},
+		{`<span>SSN3333</span>`, true},
+		{`<label>SSN</label>3333`, true},
+		{`<input name="ssn_ein" value="ssn3333x">`, true},
+		{`<input type="hidden" name="csrf" value="9f2c41d07b3333a8e6f15c2d9e0b7a4c">`, false},
 		{`<span>On file</span>`, false},
 	} {
 		if got := hasFixtureSSN(tc.page); got != tc.leak {
