@@ -2093,3 +2093,44 @@ func TestRestoreCountdownNeverArmedOnDurableAnswerFailure(t *testing.T) {
 		t.Fatalf("retry after fixing storage: %d %v, timers %d", status, err, f.count())
 	}
 }
+
+func TestRestoreReplaySkipsArchiveValidation(t *testing.T) {
+	f := newCountdownFixture(t)
+	body := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}
+	post := func() resp { return f.admin.do("POST", "/api/v1/restores", body, "Idempotency-Key", "no-read") }
+	first := post()
+	if first.code != http.StatusAccepted {
+		t.Fatal(first.body)
+	}
+	asked := make(chan struct{}, 4)
+	f.sup.mu.Lock()
+	f.sup.archiveAsked = asked
+	f.sup.mu.Unlock()
+	if r := post(); r.code != first.code || r.body != first.body {
+		t.Fatal(r.body)
+	}
+	body["warning_minutes"] = 2
+	if r := post(); r.code != http.StatusConflict {
+		t.Fatal(r.body)
+	}
+	if len(asked) != 0 {
+		t.Fatal("replay or conflict revalidated the archive")
+	}
+}
+
+func TestLegacyRestoreHistoryRequiresFreshTerminalMatch(t *testing.T) {
+	f := newCountdownFixture(t)
+	p := &pendingRestore{unkeyed: true, createdAt: f.clk.now(), src: restoreSource{backup: heldBackup}}
+	f.sup.mu.Lock()
+	f.sup.legacyLookup = true
+	f.sup.mu.Unlock()
+	if _, ok, err := f.app.backups.lookupSubmission(context.Background(), "legacy", p); ok || err == nil {
+		t.Fatal("empty history was conclusive")
+	}
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{{"backup_id": heldBackup, "id": "restore-20261112T090200Z-00000000000000bb", "status": "completed", "started": p.createdAt.Add(time.Minute), "finished": p.createdAt.Add(2 * time.Minute)}}
+	f.sup.mu.Unlock()
+	if _, ok, err := f.app.backups.lookupSubmission(context.Background(), "legacy", p); !ok || err != nil {
+		t.Fatalf("completed history: %v %v", ok, err)
+	}
+}

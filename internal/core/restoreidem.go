@@ -233,6 +233,8 @@ type restoreKeyed struct {
 // request id that run sent. known is false when it did nothing that lasts, so the
 // request runs again under the same id; an error leaves the key unsettled for the
 // next try.
+var errRestoreNeedsCheck = errors.New("restore needs archive validation")
+
 type restoreDid func(req string) (status int, out any, known bool, err error)
 
 // errUnsettled marks a write whose outcome isn't known: the supervisor may have
@@ -375,6 +377,12 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 				k.mu.Unlock()
 				return status, out, nil
 			}
+			if fn == nil {
+				e.orphan = true
+				close(e.done)
+				k.mu.Unlock()
+				return 0, nil, errRestoreNeedsCheck
+			}
 			if e.req == "" {
 				e.req = newRequestID()
 			}
@@ -392,6 +400,10 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 			return status, out, err
 		}
 		if !found {
+			if fn == nil {
+				k.mu.Unlock()
+				return 0, nil, errRestoreNeedsCheck
+			}
 			e = &restoreKeyed{hash: hash, req: newRequestID(), done: make(chan struct{}), at: now}
 			k.seen[id] = e
 			if serr := k.save(); serr != nil {

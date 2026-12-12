@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -1306,17 +1307,8 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	// A keyed restore checks its archive before it waits its turn among keyed writes,
-	// so a keyed call-off never waits behind a slow archive check. It checks even
-	// while another restore is pending, since that one may end before its turn.
-	var pre *sourceCheck
-	if r.Header.Get("Idempotency-Key") != "" {
-		pre = b.precheck(r, raw)
-	}
-	status, out, err := b.keys.do(r.Context(), b, p, "createRestore", r.Header.Get("Idempotency-Key"), raw, func(req string) (int, any, error) {
-		r.Body = io.NopCloser(bytes.NewReader(raw))
-		return b.makeRestore(r, p, req, pre)
-	}, func(req string) (int, any, bool, error) {
+	key := r.Header.Get("Idempotency-Key")
+	did := func(req string) (int, any, bool, error) {
 		// The earlier run's answer was lost: its process stopped, maybe because the
 		// restore it started restarted it, or the supervisor's reply never came. Only
 		// a restore the supervisor took under that run's own request id is its answer.
@@ -1327,7 +1319,27 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 		}
 		b.sched.adopt(p, rec)
 		return http.StatusCreated, restoreJSON(rec, string(p.UserID)), true, nil
-	})
+	}
+	var pre *sourceCheck
+	if key != "" {
+		// Check durable responses, conflicts and interrupted starts before
+		// touching the archive. Release both locks during validation so that
+		// a call-off can proceed. The committing pass rechecks under lock.
+		status, out, err := b.keys.do(r.Context(), b, p, "createRestore", key, raw, nil, did)
+		if !errors.Is(err, errRestoreNeedsCheck) {
+			if err != nil {
+				restoreFail(w, err)
+			} else {
+				writeJSON(w, status, out)
+			}
+			return
+		}
+		pre = b.precheck(r, raw)
+	}
+	status, out, err := b.keys.do(r.Context(), b, p, "createRestore", key, raw, func(req string) (int, any, error) {
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		return b.makeRestore(r, p, req, pre)
+	}, did)
 	if err != nil {
 		restoreFail(w, err)
 		return
@@ -1492,6 +1504,7 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 			return 0, nil, refusal
 		}
 		// The supervisor may be restoring: hold the slot as running until it says.
+		pend.unkeyed = r.Header.Get("Idempotency-Key") == ""
 		b.sched.unsureStart(pend)
 		if r.Header.Get("Idempotency-Key") == "" {
 			return 0, nil, &supError{Status: http.StatusBadGateway, Code: "restore_outcome_unknown",
@@ -1559,6 +1572,11 @@ func (b *backups) startRestore(ctx context.Context, p domain.Principal, src rest
 // admitUnsure tells whether a failed restore POST may still have started a restore:
 // anything but the supervisor's own refusal of the request as written.
 func admitUnsure(err error) bool {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		// No connection was established, so the supervisor never saw the POST.
+		return false
+	}
 	var se *supError
 	if errors.As(err, &se) {
 		switch se.Status {
@@ -1592,6 +1610,10 @@ func (b *backups) requireRestoreLookup(ctx context.Context) error {
 // restore still running whose ledger line was never written is found. A negative
 // answer is authoritative only when the supervisor explicitly echoes the lookup.
 func (b *backups) restoreByRequest(ctx context.Context, req string) (supRestore, bool, error) {
+	return b.lookupSubmission(ctx, req, nil)
+}
+
+func (b *backups) lookupSubmission(ctx context.Context, req string, pending *pendingRestore) (supRestore, bool, error) {
 	if req == "" {
 		return supRestore{}, false, nil
 	}
@@ -1608,6 +1630,22 @@ func (b *backups) restoreByRequest(ctx context.Context, req string) (supRestore,
 		}
 	}
 	if got.RequestLookup != req {
+		// An older supervisor has no request IDs. Only reconcile an unkeyed
+		// immediate start with a matching, newly completed restore. Never
+		// infer non-admission from an empty legacy history or replay a POST.
+		if pending != nil && pending.unkeyed && pending.warning == 0 {
+			id := pending.src.backup
+			if id == "" {
+				id = pending.src.madeOf
+			}
+			for _, item := range got.Restores {
+				if id != "" && item.BackupID == id && item.ID != "" && item.Request == "" &&
+					item.Started.After(pending.createdAt) && !item.Finished.Before(item.Started) &&
+					(item.Status == "completed" || item.Status == "failed") {
+					return item, true, nil
+				}
+			}
+		}
 		return supRestore{}, false, domain.Conflict("The supervisor could not confirm the outcome of this restore request. Update the supervisor before reconciling the restore; do not start it again while its outcome is unknown.")
 	}
 	return supRestore{}, false, nil

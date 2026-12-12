@@ -78,7 +78,8 @@ type pendingRestore struct {
 	// reqID is the request id the restore's Idempotency-Key keeps. The countdown
 	// sends it when it starts the restore, so a retry after the core restarts finds
 	// that restore instead of setting another.
-	reqID string
+	reqID   string
+	unkeyed bool
 }
 
 func (p *pendingRestore) json() map[string]any {
@@ -231,7 +232,7 @@ func (s *restoreSched) confirm(ctx context.Context) {
 	// runs out leaves the start unsure and asks again next time.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	rec, found, err := s.b.restoreByRequest(ctx, p.reqID)
+	rec, found, err := s.b.lookupSubmission(ctx, p.reqID, p)
 	if err != nil {
 		return
 	}

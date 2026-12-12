@@ -608,6 +608,20 @@ test("an ordinary redirect reads and displays its destination without another GE
   assert.strictEqual(p.requests.filter(r => r.url.includes("error=Invalid")).length, 1);
 });
 
+test("confirmed Files layout saves navigate to the destination policy", async () => {
+  const target = "/practice/matters/abc/files";
+  const p = load({ respond: (now, url, init) => isPost(init)
+    ? {status: 204, headers: {"togavsu-location": target}}
+    : url.endsWith(target) ? {status: 200, headers: {"content-type": "text/html", "content-security-policy": "default-src 'self'"}, text: "files"}
+    : {status: 200, body: {state: "none"}} });
+  await p.flush();
+  p.doc.dispatch("submit", {target: form(p, {method: "post", action: target + "/layout"})});
+  await p.flush();
+  assert.deepStrictEqual(p.assigned, ["https://firm.example" + target]);
+  assert.strictEqual(p.overlay(), null);
+  assert.deepStrictEqual(p.doc.written, []);
+});
+
 test("a save that sends staff to the payment provider goes there, as a native submit would", async () => {
   // The card authorization answers 303 to another site; Togavsu hands that back as an
   // address, because the shell's fetch can't follow a redirect off the site.

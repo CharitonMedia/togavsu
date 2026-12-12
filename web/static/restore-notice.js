@@ -538,16 +538,24 @@
       if (final.origin !== here.origin) return lostAnswer();
       if (toSignIn(final.href)) { showSignIn(); return null; }
       if (r.status < 200 || r.status >= 400) return lostAnswer();
-      return receiveShell(r, final);
+      return receiveShell(r, final, confirmed);
     }, lostAnswer);
   }
-  function receiveShell(r, u) {
+  function receiveShell(r, u, confirmed) {
     var h = r.headers;
     if (maintenance(r) || r.status >= 500 || !h || !/^text\/html(?:;|$)/i.test(h.get("Content-Type") || "")) return lostAnswer();
     // The shell's ordinary pages all have the same CSP. Do not turn a page
     // with a different policy into a document.write under the old policy.
     var policy = h.get("Content-Security-Policy");
-    if (policy !== "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'") return lostAnswer();
+    if (policy !== "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'") {
+      // A confirmed redirect may lead to a Files tab, editor, module or
+      // another page that must install its own document policy.
+      if (confirmed && policy && r.status === 200) {
+        window.location.assign(u.href);
+        return null;
+      }
+      return lostAnswer();
+    }
     return r.text().then(function (html) {
       // document.write inherits the old document's policy. Reapply the
       // ordinary shell policy before any replayed resources load.

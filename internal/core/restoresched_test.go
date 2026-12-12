@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"net"
 	"testing"
 	"time"
 )
@@ -91,5 +92,14 @@ func TestRestoreArmWaitsForDurableAnswer(t *testing.T) {
 				t.Fatalf("unsafe countdown: %v, timers %d, waiting %v, reserved %v", err, armed, s.waiting, s.reserved)
 			}
 		})
+	}
+}
+
+func TestRestoreDialFailureIsNotAnUncertainSubmission(t *testing.T) {
+	if admitUnsure(&net.OpError{Op: "dial", Err: errors.New("refused")}) {
+		t.Fatal("dial failure held the restore slot")
+	}
+	if !admitUnsure(&net.OpError{Op: "read", Err: errors.New("lost response")}) {
+		t.Fatal("read failure released the slot")
 	}
 }
