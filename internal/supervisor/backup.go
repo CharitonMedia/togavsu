@@ -183,7 +183,7 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 		return BackupMeta{}, err
 	}
 	unshare := func() { locks.drop(rankModules) }
-	thaw := unshare
+	thaw := func() {}
 	defer func() { thaw() }()
 	if err := s.recoverPlaintext(); err != nil {
 		return BackupMeta{}, err
@@ -256,7 +256,16 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 		// stopped. Exit alone does not establish a completed row/file write.
 		var asked []string
 		if reason != reasonSafety {
-			notQuiet, asked = s.quiesceModules(ctx, id, mods)
+			// A stopped container cannot answer quiesce. In particular the
+			// uninstall path has already locked its database login and stopped
+			// it before asking for this backup.
+			var active []string
+			for _, m := range mods {
+				if contains(running, m) {
+					active = append(active, m)
+				}
+			}
+			notQuiet, asked = s.quiesceModules(ctx, id, active)
 		} else {
 			notQuiet = map[string]string{}
 			for _, m := range mods {
@@ -276,7 +285,6 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 			once.Do(func() {
 				unfreeze()
 				resume()
-				unshare()
 			})
 		}
 	}
@@ -323,6 +331,9 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 		}
 	}
 	thaw()
+	// The snapshot dump can still need relation locks after the module
+	// processes thaw. Exclude lifecycle/DDL changes until it completes.
+	unshare()
 
 	var files []ManifestFile
 	seen := map[string]struct{}{}

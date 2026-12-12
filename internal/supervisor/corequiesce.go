@@ -451,9 +451,9 @@ func (s *Store) resumeUntilDone(ctx context.Context, backup string, mods []strin
 		if all {
 			s.quiesceGate.mu.Lock()
 			if len(s.quiesceGate.open) == 0 {
-				_, _, answered := s.tryResume(ctx, backup, mods)
+				left, _, answered := s.tryResume(ctx, backup, mods)
 				s.quiesceGate.mu.Unlock()
-				if answered {
+				if answered && len(left) == 0 {
 					return
 				}
 			} else {

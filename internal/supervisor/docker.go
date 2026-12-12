@@ -622,6 +622,16 @@ func (d *DockerRuntime) Remove(ctx context.Context, id string) error {
 // stopped on purpose. A mark that can't be removed now goes at the supervisor's
 // next start, since nothing it names is stopped then.
 func (d *DockerRuntime) StartModule(ctx context.Context, name string) error {
+	if err := safeModule(name); err != nil {
+		return err
+	}
+	states, err := d.recordedStates(ctx, name)
+	if err != nil {
+		return err
+	}
+	if len(states) > 0 {
+		return fmt.Errorf("%w: module %s has an unsettled volume restore", ErrBusy, name)
+	}
 	if err := d.module(ctx, name, "start"); err != nil {
 		return err
 	}

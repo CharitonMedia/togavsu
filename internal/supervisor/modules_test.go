@@ -1490,3 +1490,15 @@ func TestStartModuleEndsARestoreHold(t *testing.T) {
 		t.Fatalf("held after the start %v %v", held, err)
 	}
 }
+
+func TestStartModuleRefusesUnsettledVolumeSwap(t *testing.T) {
+	rt, engine, c := moduleEngine(t)
+	c.state = "exited"
+	engine.containers["h1"] = restartMarker("h1", "matter-clock", "m1")
+	if err := rt.StartModule(context.Background(), "matter-clock"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("start with unsettled volume: %v", err)
+	}
+	if c.state != "exited" || engine.containers["h1"] == nil {
+		t.Fatal("start changed the container or its recovery marker")
+	}
+}

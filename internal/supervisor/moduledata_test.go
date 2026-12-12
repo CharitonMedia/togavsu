@@ -48,6 +48,7 @@ type dataRuntime struct {
 	failList error
 	// databaseOnly are running modules with no data volume.
 	databaseOnly []string
+	stopped      map[string]bool
 	// resumed is what the release was told to start again.
 	resumed map[string]bool
 	// settledTo is each module's volume once a half-done swap is put back;
@@ -74,7 +75,7 @@ func (r *dataRuntime) RunningModules(context.Context) ([]string, error) {
 	defer r.mu.Unlock()
 	out := append([]string(nil), r.databaseOnly...)
 	for m := range r.vols {
-		if r.versions == nil || r.versions[m] != "" {
+		if !r.stopped[m] && (r.versions == nil || r.versions[m] != "") {
 			out = append(out, m)
 		}
 	}
@@ -832,6 +833,12 @@ func TestBackupTakesTheDumpSnapshotWhileModulesAreStill(t *testing.T) {
 		note("snapshot")
 		return func(ctx context.Context, w io.Writer) error {
 			note("dump")
+			rt.mu.Lock()
+			shared := rt.shared
+			rt.mu.Unlock()
+			if shared == 0 {
+				t.Error("module lifecycle lock released before the snapshot dump")
+			}
 			return dump(ctx, w)
 		}, func() { note("end") }, nil
 	}

@@ -21,6 +21,10 @@ import (
 func TestDockerStartAndMissingHealth(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("filters"), "togavsu.helper.module=clock") {
+			_, _ = io.WriteString(w, "[]")
+			return
+		}
 		if !strings.Contains(r.URL.Query().Get("filters"), "togavsu.module=clock") {
 			http.Error(w, "filter", 400)
 			return

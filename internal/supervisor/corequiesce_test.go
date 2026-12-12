@@ -31,7 +31,8 @@ type fakeQuiesce struct {
 	// callErr fails every call with this error.
 	callErr error
 	// resumeErrs fails this many resume calls before one goes through.
-	resumeErrs int
+	resumeErrs     int
+	resumeFailures int
 	// resumeHold, when set, holds every resume call until it is closed.
 	resumeHold chan struct{}
 	// hang lists modules that take the pause and never answer: a quiesce call for one
@@ -80,6 +81,10 @@ func (f *fakeQuiesce) Quiesce(ctx context.Context, action, backup string, module
 		f.onQuiesce()
 	}
 	var out []QuiesceResult
+	if action == resumeAction && len(modules) == 0 && f.resumeFailures > 0 {
+		f.resumeFailures--
+		return []QuiesceResult{{Module: "docs", State: "failed", Error: "module answered 503"}}, nil
+	}
 	for _, m := range modules {
 		switch {
 		case action == resumeAction && f.hang[m]:
@@ -1049,4 +1054,41 @@ func TestIntermediateResumeTimeoutDoesNotHoldBackup(t *testing.T) {
 		t.Fatalf("uncertain copy %+v", entries["docs"])
 	}
 	waitFor(t, "resume retry", func() bool { mu.Lock(); defer mu.Unlock(); return resumed >= 2 })
+}
+
+func TestFallbackStartupResumeRetriesFailedModuleAnswer(t *testing.T) {
+	store := testStore(t)
+	store.quiesceGate.firstWait = time.Millisecond
+	if err := os.WriteFile(store.quiesceRecordPath(), []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	q := &fakeQuiesce{resumeFailures: 2}
+	store.Quiesce = q
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	store.ResumeModules(ctx)
+	if got := strings.Join(q.callList(), "|"); got != "resume:|resume:|resume:" {
+		t.Fatalf("calls %s", got)
+	}
+}
+
+// An uninstall has already stopped the container and locked its login before
+// requesting its backup. A core record that still says enabled cannot make
+// that stopped container answer a network request.
+func TestBackupCopiesStoppedModuleWithoutAskingItToQuiesce(t *testing.T) {
+	store := testStore(t)
+	store.ModuleData = &dataRuntime{
+		vols:    map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a.txt": "a"})},
+		stopped: map[string]bool{"docs": true},
+	}
+	q := &fakeQuiesce{fail: map[string]string{"docs": "connection refused"}}
+	store.Quiesce = q
+	meta, err := store.Create(context.Background(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, names, _ := backupModuleData(t, store, meta.ID)
+	if len(names["docs"]) == 0 || entries["docs"].NotQuiet != "" || len(q.callList()) != 0 {
+		t.Fatalf("stopped module backup: entries=%+v files=%v calls=%v", entries, names, q.callList())
+	}
 }
