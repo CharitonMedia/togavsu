@@ -281,14 +281,15 @@ try {
     title.id = "qc-pleading-title";
     title.value = "Motion to Continue";
     form.append(title, button);
-    document.body.append(form);
+    document.querySelector("main").prepend(form);
   }, pleading);
-  await cp.click("#qc-create-pleading");
+  const submitPleading = () => cp.$eval("#qc-create-pleading", button => button.form.requestSubmit(button));
+  await submitPleading();
   await cp.waitForSelector(".pleading-error");
   check(await cp.$eval(".pleading-error", el => el.textContent.includes("firm address")) &&
     await cp.$eval("#qc-pleading-title", el => el.value === "Motion to Continue") && !(await visible(cp, "#restore-overlay")),
     "a refused pleading shows validation without losing the form");
-  await Promise.all([cp.waitForNavigation({waitUntil: "load"}), cp.click("#qc-create-pleading")]);
+  await Promise.all([cp.waitForNavigation({waitUntil: "load"}), submitPleading()]);
   check(submissions === 2 && new URL(cp.url()).pathname === editor && await visible(cp, "#qc-editor"),
     "confirmed pleading creation opens the editor under its own policy exactly once");
   await actx.close();
