@@ -137,7 +137,7 @@ func TestPMSWebhookLogsEveryPayloadAndNeverPostsTrust(t *testing.T) {
 			if err := f.st.Put(f.ctx, kindPayment, string(pay.ID), pay); err != nil {
 				t.Fatal(err)
 			}
-			body := []byte(`{"transaction_id":"known","status":"` + status + `","extra":"preserve me"}`)
+			body := []byte(`{"transaction_id":"known","status":"` + status + `","card_number":"4111111111111111","token":"synthetic-token","extra":"drop me"}`)
 			f.svc.LawPayWebhook(f.ctx, body)
 			f.svc.LawPayWebhook(f.ctx, body)
 			f.svc.LawPayWebhook(f.ctx, []byte(`{"id":"unknown-refund","type":"REFUND","status":"COMPLETED"}`))
@@ -156,8 +156,19 @@ func TestPMSWebhookLogsEveryPayloadAndNeverPostsTrust(t *testing.T) {
 			if status == "FAILED" || status == "DECLINED" || status == "VOIDED" {
 				want = PayFailed
 			}
-			if got.Status != want || got.WebhookPayload != string(body) {
+			if got.Status != want || got.WebhookPayload != webhookReceipt("known", "unknown", status) {
 				t.Fatalf("status/payload %+v", got)
+			}
+			logs, err := f.st.List(f.ctx, "lawpay_webhook_log")
+			if err != nil || len(logs) != 4 {
+				t.Fatalf("webhook log: %d %v", len(logs), err)
+			}
+			for _, row := range logs {
+				for _, secret := range []string{"4111111111111111", "synthetic-token", "drop me", "not-json"} {
+					if strings.Contains(string(row), secret) {
+						t.Fatalf("webhook log stored %q: %s", secret, row)
+					}
+				}
 			}
 			if _, err = f.svc.UpdatePaymentStatus(f.ctx, f.admin, pay.ID, PayCompleted); err == nil {
 				t.Fatal("generic endpoint changed LawPay status")

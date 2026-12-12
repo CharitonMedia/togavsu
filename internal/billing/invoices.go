@@ -1036,6 +1036,8 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 // confirmInvoiceDelivery makes an accepted email eligible for autopay. A crash before
 // this commit leaves the first email pending and no debit scheduled; staff can resend
 // or explicitly mark it sent. A newer send generation must confirm its own delivery.
+// Only the first confirmed delivery queues autopay: resending an invoice whose delivery
+// was already confirmed, perhaps before the client enrolled, schedules nothing.
 func (s *Service) confirmInvoiceDelivery(ctx context.Context, p domain.Principal, sent *Invoice) error {
 	return s.write(ctx, p, func(t *txn) error {
 		cur, err := s.lockedInvoice(t, sent.ID)
@@ -1045,7 +1047,8 @@ func (s *Service) confirmInvoiceDelivery(ctx context.Context, p domain.Principal
 		if cur.SentAt != sent.SentAt || cur.Status == StatusDraft {
 			return nil
 		}
-		if cur.AutopayDeliveryPending {
+		first := cur.AutopayDeliveryPending
+		if first {
 			cur.AutopayDeliveryPending = false
 			if err := t.putInvoice(cur); err != nil {
 				return err
@@ -1056,7 +1059,7 @@ func (s *Service) confirmInvoiceDelivery(ctx context.Context, p domain.Principal
 		if err != nil {
 			return err
 		}
-		if sent.Open() {
+		if first && sent.Open() {
 			t.autopaySent = sent.ID
 			t.mirror[sent.ID] = *sent
 		}

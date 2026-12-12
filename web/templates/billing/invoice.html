@@ -34,6 +34,12 @@
   <form class="inline" method="post" action="/billing/invoices/{{$inv.ID}}/send">{{template "csrf" .CSRF}}<input type="hidden" name="deliver" value="file"><button type="submit">Mark sent (download)</button></form>
   {{end}}
 </div>
+{{else if and .Invoice.AutopayDeliveryPending (or (eq .Invoice.Status "sent") (eq .Invoice.Status "viewed"))}}
+<p class="notice">The mail server hasn't confirmed this invoice's email, so autopay won't charge it yet. Send it again by email, or mark it sent if you delivered it another way.</p>
+{{if .CanApprove}}<div class="actions">
+  <form class="inline" method="post" action="/billing/invoices/{{$inv.ID}}/send">{{template "csrf" .CSRF}}<input type="hidden" name="deliver" value="email"><button type="submit">Send by email</button></form>
+  <form class="inline" method="post" action="/billing/invoices/{{$inv.ID}}/send">{{template "csrf" .CSRF}}<input type="hidden" name="deliver" value="file"><button type="submit">Mark sent (download)</button></form>
+</div>{{end}}
 {{end}}
 {{end}}
 

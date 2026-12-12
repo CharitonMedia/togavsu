@@ -659,19 +659,23 @@ type LawPayWebhookLog struct {
 
 // LawPayWebhook logs every delivery, then changes only a known payment's pending
 // status and payload. Terminal rows are untouched. It never calls the gateway or writes the trust ledger.
+// The log and the payment keep only the notice's transaction id, event and status
+// (webhookReceipt), never its whole body, so card or bank details or a token in a
+// notice are never stored (PLN-13).
 func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) error {
 	var body map[string]any
 	parseErr := json.Unmarshal(raw, &body)
 	transactionID, event, status := webhookFields(body)
 	if parseErr != nil {
-		transactionID, event = "malformed_json", "malformed_json"
+		transactionID, event, status = "malformed_json", "malformed_json", ""
 	}
 	meta, err := s.meta(domain.SystemPrincipal())
 	if err != nil {
 		log.Printf("lawpay webhook: %v", err)
 		return err
 	}
-	receipt := LawPayWebhookLog{Meta: meta, TransactionID: transactionID, EventType: event, Payload: string(raw)}
+	kept := webhookReceipt(transactionID, event, status)
+	receipt := LawPayWebhookLog{Meta: meta, TransactionID: transactionID, EventType: event, Payload: kept}
 	if err = s.d.Store.Put(ctx, "lawpay_webhook_log", string(meta.ID), receipt); err != nil {
 		log.Printf("lawpay_webhook_log insert failed: %v", err)
 		return err
@@ -695,7 +699,7 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) error {
 			if err = t.put("lawpay_webhook_log", receipt.ID, receipt); err != nil {
 				return err
 			}
-			pay.WebhookPayload = string(raw)
+			pay.WebhookPayload = kept
 			switch status {
 			case "COMPLETED", "AUTHORIZED", "SETTLED", "completed", "authorized", "settled":
 				pay.Status = PayCompleted
@@ -714,6 +718,18 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) error {
 	}
 	return err
 }
+
+// webhookReceipt is the allowlisted record of a LawPay notice: its transaction id,
+// event and status, and nothing else from the body.
+func webhookReceipt(transactionID, event, status string) string {
+	b, _ := json.Marshal(struct {
+		TransactionID string `json:"transaction_id"`
+		Event         string `json:"event"`
+		Status        string `json:"status,omitempty"`
+	}{transactionID, event, status})
+	return string(b)
+}
+
 func webhookFields(p map[string]any) (string, string, string) {
 	nested := func(m map[string]any, k string) map[string]any { v, _ := m[k].(map[string]any); return v }
 	first := func(v ...any) string {

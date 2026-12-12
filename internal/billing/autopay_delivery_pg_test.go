@@ -85,6 +85,43 @@ func TestAutopayWaitsForConfirmedInvoiceDelivery(t *testing.T) {
 	}
 }
 
+// An invoice whose email was accepted before the client enrolled in autopay was never
+// covered by that consent, so resending it after enrollment schedules no debit.
+func TestAutopayIgnoresResendOfInvoiceDeliveredBeforeEnrollment(t *testing.T) {
+	r := newConsentRig(t)
+	f := r.f
+	mod := &creditRaceModule{amount: map[string]int64{}, cancelled: map[string]bool{}}
+	f.svc.plans.CallProvider = mod.call
+	f.svc.d.Mail = deliveryTestMailer(func(context.Context, Message) error { return nil })
+	f.logTime(f.attorney, r.grant.MatterID, "2026-06-10", 10, nil)
+	invs, err := f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{MatterID: r.grant.MatterID})
+	if err != nil || len(invs) != 1 {
+		t.Fatalf("draft: %+v %v", invs, err)
+	}
+	id := invs[0].ID
+	if _, err := f.svc.ApproveInvoice(f.ctx, f.attorney, id); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := f.svc.SendInvoice(f.ctx, f.attorney, id, "email"); err != nil || row.AutopayDeliveryPending || !row.Open() {
+		t.Fatalf("delivery before enrollment: %+v %v", row, err)
+	}
+	r.record(t, PayCompleted)
+	if rows, err := f.svc.queryAutopay(f.ctx, `WHERE matter_id = $1 AND status = 'active'`, r.grant.MatterID); err != nil || len(rows) != 1 {
+		t.Fatalf("enrollment: %+v %v", rows, err)
+	}
+	row, err := f.svc.SendInvoice(f.ctx, f.attorney, id, "email")
+	if err != nil || row.AutopayDeliveryPending || !row.Open() {
+		t.Fatalf("resend after enrollment: %+v %v", row, err)
+	}
+	if err := f.svc.PollAutopay(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	charge, err := f.svc.scheduledCharge(f.ctx, id)
+	if err != nil || charge != nil || mod.next != 0 {
+		t.Fatalf("resend of a pre-enrollment invoice scheduled a debit: %+v %v; calls %d", charge, err, mod.next)
+	}
+}
+
 func TestWalledMissedChargeNoticesSurviveOutsideRecipientFailure(t *testing.T) {
 	f, _, _, matter, contact, _ := pmsFixture(t)
 	roles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})

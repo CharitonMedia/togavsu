@@ -158,11 +158,11 @@ func TestPMSCoreWebhookLogsAndOnlyUpdatesKnownPayments(t *testing.T) {
 	p := testkit.Caller(t, f.app.Identity, f.staff.kit()).Principal
 	for _, test := range []struct{ id, status, want string }{{"complete", "COMPLETED", "completed"}, {"fail", "FAILED", "failed"}, {"attach", "PENDING", "pending"}} {
 		pay := pmsPendingPayment(t, f, matter, contact, test.id)
-		body := []byte(`{"data":{"id":"` + test.id + `","status":"` + test.status + `"}}`)
+		body := []byte(`{"data":{"id":"` + test.id + `","status":"` + test.status + `","card":{"number":"4111111111111111"}}}`)
 		hookPMS(t, f, body)
 		hookPMS(t, f, body)
 		row, err := f.app.Billing.Payment(ctx, p, pay.ID)
-		if err != nil || row.Status != test.want || row.WebhookPayload != string(body) {
+		if err != nil || row.Status != test.want || row.WebhookPayload != `{"transaction_id":"`+test.id+`","event":"unknown","status":"`+test.status+`"}` {
 			t.Fatalf("%+v %v", row, err)
 		}
 	}
