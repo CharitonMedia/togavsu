@@ -2751,7 +2751,8 @@ async function maskedRepeatingRowThroughHandler(url) {
   });
   await b.advance(1000);
   assert.deepEqual(replayStatuses, [503]);
-  assert.deepEqual(b.queue().map(({ body }) => body), b.liveCalls);
+  assert.deepEqual(b.queue().map(({ body }) => body), b.liveCalls.map(storedBody));
+  assert.equal(new URLSearchParams(b.queue()[0].body).get("csrf"), "", "persisted draft must not retain CSRF credentials");
   assert.equal((await b.api.heldDrafts()).length, 0);
   const unknown = b.configureRequest(form, { ...row, "kids[0].masked.__unknown": ["0", "1"] });
   await b.sendRequest(unknown);
@@ -2760,6 +2761,7 @@ async function maskedRepeatingRowThroughHandler(url) {
   assert.deepEqual(replayStatuses, [503, 204, 204]);
   assert.equal(b.calls.length, 3);
   assert.equal(b.calls[1], b.calls[0]);
+  assert.ok(b.calls.every(body => new URLSearchParams(body).get("csrf") === "csrf"), "replay must restore the live CSRF credential");
   assert.equal(new URLSearchParams(b.calls[0]).get("kids[0].masked"), "__clear__");
   assert.equal(new URLSearchParams(b.calls[2]).getAll("kids[0].masked.__unknown").at(-1), "1");
   assert.deepEqual(b.queue(), []);

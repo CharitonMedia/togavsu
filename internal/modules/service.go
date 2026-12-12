@@ -719,6 +719,24 @@ func (s *Service) InstallFromMarketplace(ctx context.Context, p domain.Principal
 	return s.install(ctx, p, v)
 }
 
+// requireDataCapability refuses data-bearing packages before any schema or version change.
+func (s *Service) requireDataCapability(ctx context.Context, m Manifest) error {
+	if m.Container.DataDir == "" {
+		return nil
+	}
+	checker, ok := s.d.Runtime.(DataCapability)
+	if !ok {
+		return domain.Conflict(ErrSupervisorTooOld.Error())
+	}
+	if err := checker.CheckDataCapability(ctx); err != nil {
+		if errors.Is(err, ErrSupervisorTooOld) {
+			return domain.Conflict(ErrSupervisorTooOld.Error())
+		}
+		return err
+	}
+	return nil
+}
+
 // install records a verified package awaiting the admin's permission decisions.
 func (s *Service) install(ctx context.Context, p domain.Principal, v marketplace.Verified) (View, error) {
 	source, raw := v.Source, v.Package
@@ -732,6 +750,9 @@ func (s *Service) install(ctx context.Context, p domain.Principal, v marketplace
 		return View{}, err
 	}
 	m := pkg.Manifest
+	if err := s.requireDataCapability(ctx, m); err != nil {
+		return View{}, err
+	}
 	if err := s.assertClientHomeFree(ctx, m.ID, m.ClientHome); err != nil {
 		return View{}, err
 	}
@@ -931,6 +952,18 @@ func (s *Service) decidePermissions(ctx context.Context, p domain.Principal, id 
 		}
 		return View{}, refuse(CodeDeclined, "required permission "+declinedRequired+" was declined; the install is cancelled")
 	}
+	// Recheck at approval: the package may have been waiting while the supervisor changed.
+	pid := r.PackageID
+	if pendingUpdate {
+		pid = r.PendingPackageID
+	}
+	candidate, err := s.loadPackage(ctx, pid)
+	if err != nil {
+		return View{}, err
+	}
+	if err := s.requireDataCapability(ctx, candidate.Manifest); err != nil {
+		return View{}, err
+	}
 	if err := s.commit(ctx, func(ctx context.Context) error {
 		for _, c := range changes {
 			if err := s.putPermission(ctx, p, id, c.scope, c.required, c.to); err != nil {
@@ -1000,6 +1033,9 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 		return err
 	}
 	defer release()
+	if err := s.requireDataCapability(ctx, pkg.Manifest); err != nil {
+		return err
+	}
 	existed, err := s.schemas.SchemaExists(ctx, r.ID)
 	if err != nil {
 		return err
@@ -1445,6 +1481,9 @@ func (s *Service) update(ctx context.Context, p domain.Principal, id string, v m
 	if err := s.checkSystemMailUnique(ctx, m); err != nil {
 		return UpdateResult{}, err
 	}
+	if err := s.requireDataCapability(ctx, m); err != nil {
+		return UpdateResult{}, err
+	}
 	if err := s.schemas.CheckHistory(ctx, id, ms); err != nil {
 		return UpdateResult{}, refuse(CodeMigration, err.Error())
 	}
@@ -1524,6 +1563,9 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 		return UpdateResult{}, err
 	}
 	defer release()
+	if err := s.requireDataCapability(ctx, pkg.Manifest); err != nil {
+		return UpdateResult{}, err
+	}
 	_, err = s.schemas.Migrate(ctx, r.ID, r.DBRole, ms)
 	if !r.Enabled && r.DataQuietSince > int64(zero) {
 		// Migrations change a locked schema too; an earlier backup no longer holds it.

@@ -66,6 +66,12 @@ func LeaseID(ctx context.Context) string {
 	return id
 }
 
+// DataCapability checks the running supervisor, not the version of the core client.
+// A core-only update must not migrate a module to a data mount the supervisor cannot deploy.
+type DataCapability interface {
+	CheckDataCapability(ctx context.Context) error
+}
+
 // DataRemover deletes a module's data volume. The supervisor client implements it;
 // Uninstall with data=delete calls it with the backup that holds that data, and
 // the supervisor keeps a volume that backup has no copy of.
@@ -355,6 +361,20 @@ func (s *Supervisor) Remove(ctx context.Context, module string) error {
 // a module that never had one has nothing to remove.
 func (s *Supervisor) RemoveData(ctx context.Context, module, backupID string) error {
 	return s.call(ctx, http.MethodDelete, "/v1/modules/"+url.PathEscape(module)+"/data?backup="+url.QueryEscape(backupID), nil, nil)
+}
+
+// CheckDataCapability fails closed if the older supervisor lacks the route or capability.
+func (s *Supervisor) CheckDataCapability(ctx context.Context) error {
+	var caps struct {
+		DataDir bool `json:"data_dir"`
+	}
+	if err := s.call(ctx, http.MethodGet, "/v1/modules/capabilities", nil, &caps); err != nil {
+		return err
+	}
+	if !caps.DataDir {
+		return ErrSupervisorTooOld
+	}
+	return nil
 }
 
 // CheckData reads the backup's copy of the module's data volume back (GET

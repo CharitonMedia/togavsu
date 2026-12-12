@@ -217,3 +217,33 @@ func mustReq(t *testing.T, secret string) *http.Request {
 	r.Header.Set("Authorization", "Bearer "+secret)
 	return r
 }
+
+// A core-only upgrade must not migrate a module onto a mount its supervisor lacks.
+func TestPGUpdateDataDirNeedsSupervisorCapability(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	raw := e.build(func(f map[string][]byte) {
+		withVersion(f, "1.1.0")
+		f[modules.ManifestFile] = []byte(withContainer(string(f[modules.ManifestFile]), "  data_dir: /var/lib/clock\n  quiesce: /quiesce\n"))
+		f["migrations/0002_new.sql"] = []byte("CREATE TABLE extra_target (id TEXT PRIMARY KEY);")
+	})
+	e.rt.DataCapabilityFail = modules.ErrSupervisorTooOld
+	r := e.do("POST", "/api/v1/modules/matter-clock/update", raw, e.as("admin")...)
+	if r.code != http.StatusConflict {
+		t.Fatalf("old supervisor: %d %s", r.code, r.body)
+	}
+	if e.count(`SELECT COUNT(*) FROM core.schema_migrations WHERE owner = 'mod_matter_clock' AND version = 2`) != 0 {
+		t.Fatal("migration ran on old supervisor")
+	}
+	if e.rt.Last("matter-clock").Version != "1.0.0" {
+		t.Fatal("old deployment changed")
+	}
+	e.rt.DataCapabilityFail = nil
+	r = e.do("POST", "/api/v1/modules/matter-clock/update", raw, e.as("admin")...)
+	if r.code != http.StatusAccepted || r.json["outcome"] != "updated" {
+		t.Fatalf("compatible supervisor: %d %s", r.code, r.body)
+	}
+	if e.rt.Last("matter-clock").DataDir != "/var/lib/clock" {
+		t.Fatal("new deployment lacks data mount")
+	}
+}

@@ -232,25 +232,48 @@ func TestModuleSwapScriptDiscardKeepsModuleFiles(t *testing.T) {
 	checkLeftovers(t, vol)
 }
 
-// Restore state a backup caught is dropped from the stage, not moved in where a
-// later settle would take it for a half-done swap.
-func TestModuleSwapScriptDropsCaughtRestoreState(t *testing.T) {
-	if _, err := os.Stat("/bin/sh"); err != nil {
-		t.Skip("no /bin/sh")
-	}
+// A name and public signature alone cannot distinguish module files from state.
+func TestModuleSwapScriptPreservesArchivedLookalike(t *testing.T) {
 	vol := swapVolume(t)
-	caught := filepath.Join(vol, swapState, "new", "togavsu-data", ".togavsu-restore-feedfeedfeedfeedfeedfeedfeedfeed")
-	writeTree(t, caught, map[string]string{"sig": moduleStateSig + "\n", "old/a.txt": "stale"})
+	name := ".togavsu-restore-feedfeedfeedfeedfeedfeedfeedfeed"
+	caught := filepath.Join(vol, swapState, "new", "togavsu-data", name)
+	files := map[string]string{"sig": moduleStateSig + "\n", "old/a.txt": "module-owned data"}
+	writeTree(t, caught, files)
 	if err := runSwapStep(vol, "", "swap"); err != nil {
 		t.Fatal(err)
 	}
 	if err := runSwapStep(vol, "", "settle"); err != nil {
 		t.Fatal(err)
 	}
-	if got := readTree(t, vol); !sameTree(got, swapBackup) {
+	expected := map[string]string{}
+	for k, v := range swapBackup {
+		expected[k] = v
+	}
+	for k, v := range files {
+		expected[filepath.Join(name, k)] = v
+	}
+	if got := readTree(t, vol); !sameTree(got, expected) {
 		t.Fatalf("files %s", treeNames(got))
 	}
-	checkLeftovers(t, vol)
+}
+
+// A backup containing the exact randomly chosen import folder cannot overwrite
+// active restore metadata. Fail before moving any existing module files.
+func TestModuleSwapScriptRejectsImportNameCollision(t *testing.T) {
+	vol := swapVolume(t)
+	writeTree(t, filepath.Join(vol, swapState, "new", "togavsu-data", swapState), map[string]string{"payload": "keep"})
+	if err := runSwapStep(vol, "", "swap"); err == nil {
+		t.Fatal("accepted import folder collision")
+	}
+	if got := withoutState(readTree(t, vol)); !sameTree(got, swapOriginals) {
+		t.Fatalf("changed originals: %s", treeNames(got))
+	}
+	if err := runSwapStep(vol, "", "discard"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTree(t, vol); !sameTree(got, swapOriginals) {
+		t.Fatalf("changed originals: %s", treeNames(got))
+	}
 }
 
 // A folder the module made that looks like restore state, signature and all, is

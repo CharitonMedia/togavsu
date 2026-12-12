@@ -3,12 +3,16 @@ package modulekit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
 // Quiesce actions the core posts to a module's container.quiesce path before and after
@@ -57,9 +61,15 @@ type Quiescer struct {
 	mu     sync.Mutex
 	quiet  bool
 	// backup is the backup the module is quiet for, when the call named one.
-	backup   string
-	inflight int
-	changed  chan struct{}
+	backup string
+	// Completed named backups are never allowed to acquire another hold in this
+	// process, including when their resume arrived before the original pause.
+	// Only authenticated core requests can add one entry per backup.
+	resumed map[string]struct{}
+	// A recovery resume without a name also fences earlier signed requests.
+	resumeBefore int64
+	inflight     int
+	changed      chan struct{}
 }
 
 // NewQuiescer returns a Quiescer that checks calls with the module's webhook secret,
@@ -115,13 +125,25 @@ func (q *Quiescer) Begin(ctx context.Context) (done func(), err error) {
 // Quiesce stops new writes and waits for every write in flight to finish. If ctx ends
 // first, the module goes back to normal and Quiesce returns ctx.Err().
 func (q *Quiescer) Quiesce(ctx context.Context) error {
-	return q.quiesceFor(ctx, "")
+	return q.quiesceFor(ctx, "", int64(zero))
 }
 
 // quiesceFor is Quiesce for the named backup. A later resume naming another backup
 // leaves the module quiet.
-func (q *Quiescer) quiesceFor(ctx context.Context, backup string) error {
+func (q *Quiescer) quiesceFor(ctx context.Context, backup string, signedAt int64) error {
 	q.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		q.mu.Unlock()
+		return err
+	}
+	if _, finished := q.resumed[backup]; finished || (signedAt != int64(zero) && signedAt <= q.resumeBefore) {
+		q.mu.Unlock()
+		return errors.New("backup was already resumed")
+	}
+	if q.quiet && q.backup != backup {
+		q.mu.Unlock()
+		return errors.New("another backup is holding writes")
+	}
 	q.backup = backup
 	if !q.quiet {
 		q.quiet = true
@@ -133,10 +155,19 @@ func (q *Quiescer) quiesceFor(ctx context.Context, backup string) error {
 		select {
 		case <-ch:
 		case <-ctx.Done():
-			q.resumeFor(backup)
+			q.resumeFor(backup, int64(zero))
 			return ctx.Err()
 		}
 		q.mu.Lock()
+		if !q.quiet || q.backup != backup {
+			q.mu.Unlock()
+			return errors.New("backup hold ended before writes drained")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		q.mu.Unlock()
+		q.resumeFor(backup, int64(zero))
+		return err
 	}
 	q.mu.Unlock()
 	return nil
@@ -144,7 +175,7 @@ func (q *Quiescer) quiesceFor(ctx context.Context, backup string) error {
 
 // Resume lets held and new writes run again. Resuming when not quiet does nothing.
 func (q *Quiescer) Resume() {
-	q.resumeFor("")
+	q.resumeFor("", int64(zero))
 }
 
 // resumeFor resumes the module unless it is quiet for a backup other than the one
@@ -152,9 +183,27 @@ func (q *Quiescer) Resume() {
 // backup copies the module's files. An empty name resumes whatever the module is
 // quiet for. It reports whether the module is quiet after the call, and for which
 // backup.
-func (q *Quiescer) resumeFor(backup string) (bool, string) {
+func (q *Quiescer) resumeFor(backup string, signedAt int64) (bool, string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	// Remember the named resume even when no hold was acquired yet. A delayed
+	// pause for that backup must fail rather than freeze a module indefinitely.
+	if backup != "" {
+		if q.resumed == nil {
+			q.resumed = make(map[string]struct{})
+		}
+		q.resumed[backup] = struct{}{}
+	} else {
+		if signedAt > q.resumeBefore {
+			q.resumeBefore = signedAt
+		}
+		if q.backup != "" {
+			if q.resumed == nil {
+				q.resumed = make(map[string]struct{})
+			}
+			q.resumed[q.backup] = struct{}{}
+		}
+	}
 	if q.quiet && backup != "" && q.backup != "" && backup != q.backup {
 		return true, q.backup
 	}
@@ -202,15 +251,23 @@ func (q *Quiescer) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad quiesce request", http.StatusBadRequest)
 		return
 	}
+	// VerifyWebhookSender above authenticated the canonical timestamp in the
+	// signature; use that timestamp, not an unsigned body field.
+	stamp, _, _ := strings.Cut(strings.TrimPrefix(r.Header.Get(modules.SignatureHeader), "t="), ",v1=")
+	signedAt, err := strconv.Atoi(stamp)
+	if err != nil || signedAt <= zero {
+		http.Error(w, "bad signature timestamp", http.StatusUnauthorized)
+		return
+	}
 	switch req.Action {
 	case QuiesceAction:
-		if err := q.quiesceFor(r.Context(), req.Backup); err != nil {
+		if err := q.quiesceFor(r.Context(), req.Backup, int64(signedAt)); err != nil {
 			answer(w, http.StatusServiceUnavailable, false, "")
 			return
 		}
 		answer(w, http.StatusOK, true, req.Backup)
 	case ResumeAction:
-		quiet, backup := q.resumeFor(req.Backup)
+		quiet, backup := q.resumeFor(req.Backup, int64(signedAt))
 		answer(w, http.StatusOK, quiet, backup)
 	default:
 		http.Error(w, "unknown quiesce action", http.StatusBadRequest)

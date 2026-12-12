@@ -327,3 +327,84 @@ func TestQuiesceIgnoresAResumeForAnotherBackup(t *testing.T) {
 		t.Fatalf("resume naming no backup %d %v", code, quiet)
 	}
 }
+
+// An already-canceled request to an idle module must never leave a write hold.
+func TestQuiesceAlreadyCanceledWhileIdle(t *testing.T) {
+	m := newWriteModule()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := quiesceRequest(t, ctx, "http://module/quiesce", quiesceSecret, modulekit.QuiesceAction, nil)
+	rec := httptest.NewRecorder()
+	m.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || m.q.Quiet() {
+		t.Fatalf("canceled idle quiesce: status=%d quiet=%v", rec.Code, m.q.Quiet())
+	}
+	done, err := m.q.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
+}
+
+// Resume may arrive before a delayed pause. Neither a named resume nor a
+// recovery resume without a name may leave a later-delivered old hold behind.
+func TestQuiesceFencesDelayedPause(t *testing.T) {
+	for _, resume := range []string{"bk-1", ""} {
+		t.Run("resume="+resume, func(t *testing.T) {
+			m := newWriteModule()
+			at := time.Now().Truncate(time.Second)
+			sign := func(secret string, _ time.Time, body []byte) http.Header {
+				return modulekit.SignCoreWebhookHeaders(secret, at, body)
+			}
+			call := func(action, backup string, signer func(string, time.Time, []byte) http.Header) int {
+				rec := httptest.NewRecorder()
+				m.handler.ServeHTTP(rec, quiesceRequestFor(t, context.Background(), "http://module/quiesce", quiesceSecret, action, backup, signer))
+				return rec.Code
+			}
+			if code := call(modulekit.ResumeAction, resume, sign); code != http.StatusOK {
+				t.Fatalf("resume status %d", code)
+			}
+			if code := call(modulekit.QuiesceAction, "bk-1", sign); code != http.StatusServiceUnavailable || m.q.Quiet() {
+				t.Fatalf("late pause: status=%d quiet=%v", code, m.q.Quiet())
+			}
+			newSign := func(secret string, _ time.Time, body []byte) http.Header {
+				return modulekit.SignCoreWebhookHeaders(secret, at.Add(time.Second), body)
+			}
+			if code := call(modulekit.QuiesceAction, "bk-2", newSign); code != http.StatusOK || !m.q.Quiet() {
+				t.Fatalf("new backup: status=%d quiet=%v", code, m.q.Quiet())
+			}
+			if code := call(modulekit.QuiesceAction, "bk-1", sign); code != http.StatusServiceUnavailable || !m.q.Quiet() {
+				t.Fatalf("late pause during next backup: status=%d quiet=%v", code, m.q.Quiet())
+			}
+			if code := call(modulekit.ResumeAction, "bk-2", newSign); code != http.StatusOK || m.q.Quiet() {
+				t.Fatalf("new backup resume: status=%d quiet=%v", code, m.q.Quiet())
+			}
+		})
+	}
+}
+
+func TestQuiesceCannotAcknowledgeAfterResumeWhileDraining(t *testing.T) {
+	m := newWriteModule()
+	done, err := m.q.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	pause := httptest.NewRecorder()
+	finished := make(chan struct{})
+	go func() {
+		m.handler.ServeHTTP(pause, quiesceRequest(t, context.Background(), "http://module/quiesce", quiesceSecret, modulekit.QuiesceAction, nil))
+		close(finished)
+	}()
+	pending(t, finished, "quiesce with work in flight")
+	if !m.q.Quiet() {
+		t.Fatal("pause did not acquire the hold")
+	}
+	resume := httptest.NewRecorder()
+	m.handler.ServeHTTP(resume, quiesceRequest(t, context.Background(), "http://module/quiesce", quiesceSecret, modulekit.ResumeAction, nil))
+	done()
+	<-finished
+	if resume.Code != http.StatusOK || pause.Code != http.StatusServiceUnavailable || m.q.Quiet() {
+		t.Fatalf("resume=%d pause=%d quiet=%v", resume.Code, pause.Code, m.q.Quiet())
+	}
+}

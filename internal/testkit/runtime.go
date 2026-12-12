@@ -46,6 +46,8 @@ type Runtime struct {
 	// CheckDataFail, when set, is CheckData's error: the backup's copy of the
 	// module's files can't be read back.
 	CheckDataFail error
+	// DataCapabilityFail simulates an older or unavailable supervisor.
+	DataCapabilityFail error
 	// DeployBusy is how many coming Deploy calls answer modules.ErrSupervisorBusy, as
 	// the supervisor does while a backup or restore holds the modules. Set it only
 	// while no module call is running.
@@ -109,6 +111,12 @@ func (f *Runtime) OpenDB(role, password string) (*sql.DB, error) {
 	f.dbs = append(f.dbs, d)
 	f.mu.Unlock()
 	return d, nil
+}
+
+func (f *Runtime) CheckDataCapability(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.DataCapabilityFail
 }
 
 // Deploy implements modules.Runtime.

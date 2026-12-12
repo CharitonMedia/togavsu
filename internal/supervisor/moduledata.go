@@ -1191,8 +1191,9 @@ func (d *DockerRuntime) ExportModuleVolume(ctx context.Context, v ModuleVolume, 
 // putting back only moves the aside ones back. With it, every file outside the
 // state folder came from the stage and is removed first; in goes before the
 // aside files move back, so a putting back cut short by a crash never removes a
-// current file on its next try. A copy of restore state that a backup caught is
-// dropped from the stage, not moved in.
+// current file on its next try. Archived entries are module data, even if their
+// names and contents resemble restore state; only trusted supervisor markers
+// identify state for settlement. A collision with this import name fails closed.
 const moduleSwapScript = `set -u
 cd ` + ModuleDataMount + ` || exit 1
 sig=` + moduleStateSig + `
@@ -1232,6 +1233,7 @@ prepare)
   { printf '%s\n' "$sig" > "$st/sig" && mkdir -m 700 -- "$st/new"; } || { rm -rf -- "$st"; exit 1; } ;;
 swap)
   ours "$st" && [ -d "$st/new/togavsu-data" ] && [ ! -e "$st/old" ] && [ ! -e "$st/in" ] || exit 1
+  [ ! -e "$st/new/togavsu-data/$st" ] && [ ! -L "$st/new/togavsu-data/$st" ] || exit 1
   mkdir -m 700 -- "$st/old" || exit 1
   for f in * .[!.]* ..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
@@ -1241,7 +1243,6 @@ swap)
   stat -c '%u:%g %a' . > "$st/in" || { undo; exit 1; }
   for f in "$st/new"/togavsu-data/* "$st/new"/togavsu-data/.[!.]* "$st/new"/togavsu-data/..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
-    if ours "$f"; then rm -rf -- "$f" || { undo; exit 1; }; continue; fi
     mv -- "$f" . || { undo; exit 1; }
   done
   chown "$(stat -c %u:%g "$st/new/togavsu-data")" . && chmod "$(stat -c %a "$st/new/togavsu-data")" . || { undo; exit 1; }

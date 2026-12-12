@@ -28,6 +28,8 @@ The core image serves the product on port 8080 and defines a Docker health check
 
 `POST /v1/modules/{name}/start` and `/stop`. `{name}` matches `[a-z0-9][a-z0-9-]{0,62}`. The supervisor starts or stops the container labeled `togavsu.module=<name>`. It does not create module containers; the modules assignment owns that. While a backup or restore runs, these routes and the module deploy and delete routes answer 409 `operation_in_progress`.
 
+`GET /v1/modules/capabilities` returns `{"data_dir":true}` on a supervisor that supports module data mounts. The core checks this before provisioning or migrating a data-bearing module; a missing route or capability requires a supervisor update.
+
 `GET /v1/modules/{name}/data?backup={id}` reads the named backup's copy of the module's data volume back and changes nothing. It answers 204 when the copy is there and opens, and 409 `backup_lacks_module_data` otherwise. The core calls it before an uninstall with `data=delete` stops, drops or removes anything.
 
 `GET /v1/backups/{id}/check` opens the backup with the passphrase from the secret file and checks its manifest and every checksum, the copies of module files included, without changing anything. It answers 204 when a restore could use the backup, and 409 `backup_unreadable` when the backup is gone, comes from an upload or a destination, or doesn't open or pass its checks.

@@ -27,6 +27,7 @@ func NewMux(token string, ops *Operations, log *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	h := &handlers{ops: ops, log: log}
 	mux.HandleFunc("GET /health", h.health)
+	mux.HandleFunc("GET /v1/modules/capabilities", h.moduleCapabilities)
 	mux.HandleFunc("POST /v1/updates", h.postUpdate)
 	mux.HandleFunc("GET /v1/updates", h.listUpdates)
 	mux.HandleFunc("POST /v1/modules/lease", h.postLease)
@@ -68,6 +69,11 @@ type handlers struct {
 
 func (h *handlers) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// moduleCapabilities advertises support before a core-only update applies a module migration.
+func (h *handlers) moduleCapabilities(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"data_dir": true})
 }
 
 func (h *handlers) postUpdate(w http.ResponseWriter, r *http.Request) {

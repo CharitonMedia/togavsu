@@ -413,3 +413,31 @@ func TestSupervisorDataCheck(t *testing.T) {
 		t.Fatalf("request %q", got)
 	}
 }
+
+func TestSupervisorDataCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		supported  bool
+	}{
+		{"old", "404 page not found", http.StatusNotFound, false},
+		{"absent", `{}`, http.StatusOK, false},
+		{"supported", `{"data_dir":true}`, http.StatusOK, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/v1/modules/capabilities" || r.Header.Get("Authorization") != "Bearer synthetic" {
+					t.Errorf("bad capability request")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			s := &modules.Supervisor{URL: srv.URL, Secret: "synthetic"}
+			err := s.CheckDataCapability(context.Background())
+			if tc.supported && err != nil || !tc.supported && !errors.Is(err, modules.ErrSupervisorTooOld) {
+				t.Fatalf("capability: %v", err)
+			}
+		})
+	}
+}
