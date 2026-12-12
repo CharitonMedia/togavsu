@@ -570,7 +570,7 @@
       var final;
       try { final = new URL(r.url || u.href); } catch (e) { return destinationFailed(confirmed); }
       if (final.origin !== here.origin) return destinationFailed(confirmed);
-      if (toSignIn(final.href)) { showSignIn(); return null; }
+      if (toSignIn(final.href)) { if (confirmed) return destinationFailed(true); showSignIn(); return null; }
       if (r.status < 200 || r.status >= 400) return destinationFailed(confirmed);
       return receiveShell(r, final, confirmed);
     }, function () { return destinationFailed(confirmed); });

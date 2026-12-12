@@ -182,3 +182,41 @@ func TestRestoreShutdownWhileAuditLockHeld(t *testing.T) {
 		t.Fatalf("retry after lock released: %v", err)
 	}
 }
+
+type transientRestoreAuditStore struct {
+	*audit.Memory
+	fail bool
+}
+
+func (s *transientRestoreAuditStore) Append(ctx context.Context, row domain.AuditEntry) error {
+	if s.fail {
+		s.fail = false
+		return errors.New("temporary database failure")
+	}
+	return s.Memory.Append(ctx, row)
+}
+
+func TestRestoreAuditRetriesAllRowsAfterTransientFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	b := &backups{app: &App{Audit: newAuditService(t, audit.NewMemory(), time.Now())}, uploads: t.TempDir()}
+	admin := domain.Principal{UserID: domain.ID("01900000-0000-7000-8000-0000000000a1"), Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+	for _, field := range []string{"scheduled", "cancelled"} {
+		if err := b.recordRestore(ctx, admin, "backup-1", field, "backup backup-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := &transientRestoreAuditStore{Memory: audit.NewMemory(), fail: true}
+	svc, err := audit.New(store, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.app.Audit = svc
+	if _, err := b.recoverRestoreAudit(ctx); err == nil {
+		t.Fatal("expected transient failure")
+	}
+	b.retryRestoreAudit(ctx, time.Millisecond)
+	if rows, err := store.Rows(ctx, audit.RowQuery{Entity: "restore"}); err != nil || len(rows) != 2 {
+		t.Fatalf("recovered %d rows: %v", len(rows), err)
+	}
+}

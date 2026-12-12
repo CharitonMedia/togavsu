@@ -576,7 +576,7 @@ test("a checked POST is sent by fetch and follows Togavsu's redirect", async () 
 });
 
 test("an ordinary redirect preserves the form if its GET is interrupted", async () => {
-  for (const destination of ["network", { status: 503, headers: { "togavsu-unavailable": "1" } }, { status: 502 }, { status: 200, headers: { "content-type": "text/html", "content-security-policy": keptPolicy }, text: "drop" }]) {
+  for (const destination of [{ status: 200, url: "https://firm.example/login" }, "network", { status: 503, headers: { "togavsu-unavailable": "1" } }, { status: 502 }, { status: 200, headers: { "content-type": "text/html", "content-security-policy": keptPolicy }, text: "drop" }]) {
     const p = load({ respond: (now, url, init) => isPost(init)
       ? { status: 204, headers: { "togavsu-location": "/matters/1?error=Invalid" } }
       : url.includes("error=Invalid") ? destination : { status: 200, body: { state: "none" } } });

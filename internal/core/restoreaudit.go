@@ -181,7 +181,7 @@ func (b *backups) appendRestoreLine(ctx context.Context, line []byte) error {
 // recoverRestoreAudit puts back every kept restore row the audit log lacks: the rows a
 // restore dropped with the database it replaced. A row the log has is left alone, so
 // it runs at every start. A line that doesn't read is skipped and logged; one that
-// can't be put back now is tried again at the next start.
+// can't be put back now is retried by the background worker.
 func (b *backups) recoverRestoreAudit(ctx context.Context) (int, error) {
 	if b.app.Audit == nil {
 		return 0, nil
@@ -248,6 +248,25 @@ func restoreFileLock(ctx context.Context, f *os.File, mode int) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+		}
+	}
+}
+
+func (b *backups) retryRestoreAudit(ctx context.Context, delay time.Duration) {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			if _, err := b.recoverRestoreAudit(ctx); err == nil {
+				return
+			} else if ctx.Err() == nil {
+				log.Printf("core: restore audit recovery will retry: %v", err)
+			}
+			delay = min(2*delay, time.Minute)
+			timer.Reset(delay)
 		}
 	}
 }

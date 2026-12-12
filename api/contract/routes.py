@@ -5567,7 +5567,11 @@ def _admin(api: Contract) -> None:
         "core restarts; the same key with another body is "
         "idempotency_conflict."
     )
-    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed", "idempotency_conflict"]
+    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed", "idempotency_conflict", "restore_outcome_unknown"]
+    api.spec["paths"]["/api/v1/restores"]["post"]["responses"]["502"] = {
+        "description": "restore_outcome_unknown means the restore may have started. Check history. Reconcile a keyed request only with the original Idempotency-Key and body. Do not repeat an unkeyed request while the outcome is unknown.",
+        "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}},
+    }
     api.spec["paths"]["/api/v1/restores"]["post"]["responses"]["202"] = {
         "description": "Scheduled. The restore starts at starts_at.",
         "headers": {"X-Request-Id": {"$ref": "#/components/headers/RequestId"}},

@@ -69363,6 +69363,16 @@
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           },
+          "502": {
+            "description": "restore_outcome_unknown means the restore may have started. Check history. Reconcile a keyed request only with the original Idempotency-Key and body. Do not repeat an unkeyed request while the outcome is unknown.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "202": {
             "description": "Scheduled. The restore starts at starts_at.",
             "headers": {
@@ -69442,7 +69452,8 @@
         },
         "x-togavsu-error-codes": [
           "validation_failed",
-          "idempotency_conflict"
+          "idempotency_conflict",
+          "restore_outcome_unknown"
         ]
       }
     },

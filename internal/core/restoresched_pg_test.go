@@ -1725,6 +1725,13 @@ func TestRestoreCountdownChecksAnUploadFirst(t *testing.T) {
 	}
 	archive := func(id, pass, sum string) []byte { return testArchive(t, id, pass, sum) }
 	dumpSum := testDumpSum
+	conflict := upload(archive(heldBackup, f.passOK, dumpSum))
+	if err := os.WriteFile(filepath.Join(f.app.backups.uploads, conflict+".id"), []byte(heldBackup), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if r := admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": conflict, "passphrase": f.passOK, "warning_minutes": 5}); r.code != 409 || f.count() != 0 {
+		t.Fatalf("conflicting upload %d %s", r.code, r.body)
+	}
 	good := archive("20261001T080000Z-0123456789abcdef", f.passOK, dumpSum)
 	damaged := append([]byte(nil), good...)
 	damaged[len(damaged)-10] ^= 0xff
@@ -2293,5 +2300,17 @@ func TestRestoreInterruptedCancellationNeverConfirms(t *testing.T) {
 	f.admin.must(202, "POST", "/api/v1/restores", body)
 	if cancel() != 409 || b.sched.peek() == nil {
 		t.Fatal("unconfirmed cancellation replay")
+	}
+}
+
+func TestRestoreStaleDeferredDeleteCannotEraseReconciledKey(t *testing.T) {
+	now := time.Now()
+	for _, result := range []*restoreKeyed{nil, {req: "old"}} {
+		accepted := &restoreKeyed{req: "same", hash: "body", at: now, ok: true, status: 202}
+		k := restoreKeys{seen: map[string]*restoreKeyed{"key": accepted}, unsaved: map[string]deferredRestore{"key": {req: "same", hash: "body", at: now, result: result}}}
+		k.overlay()
+		if k.seen["key"] != accepted || len(k.unsaved) != 0 {
+			t.Fatal("overwrote another process's accepted response")
+		}
 	}
 }

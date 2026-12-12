@@ -1319,6 +1319,11 @@ func (b *backups) uploadIdentity(ctx context.Context, token string) (id string, 
 	}
 	raw, rerr := os.ReadFile(filepath.Join(b.uploads, token+".id"))
 	if name := strings.TrimSpace(string(raw)); rerr == nil && backupID.MatchString(name) {
+		for _, m := range list.Backups {
+			if m.ID == name {
+				return "", false, domain.Conflict("A different archive already occupies this backup ID. Check the stored backup before scheduling a restore.")
+			}
+		}
 		return name, false, nil
 	}
 	return "", false, domain.Invalid("backup_id", "this installation does not hold the archive; upload it again with backup_id set to its file name")

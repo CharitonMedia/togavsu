@@ -24,7 +24,9 @@ class RestoreWarningContractTest(unittest.TestCase):
         self.assertEqual(write["properties"]["reason"]["maxLength"], 300)
         create = self._op("post", "/api/v1/restores")
         self.assertEqual(create["operationId"], "createRestore")
-        for code in ("201", "202", "409"):
+        self.assertIn("restore_outcome_unknown", create["x-togavsu-error-codes"])
+        self.assertIn("original Idempotency-Key", create["responses"]["502"]["description"])
+        for code in ("201", "202", "409", "502"):
             self.assertIn(code, create["responses"])
         self.assertEqual(
             create["responses"]["202"]["content"]["application/json"]["schema"]["$ref"],

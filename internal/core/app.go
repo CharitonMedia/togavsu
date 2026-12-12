@@ -168,13 +168,15 @@ type App struct {
 	stopMail        context.CancelFunc
 
 	// CORE-30: per-operation service-call rate counters (modules.service_call_limit.*).
-	svcHitMu sync.Mutex
-	svcHits  map[string][]time.Time
-	mailDone chan struct{}
-	docs     *documents
-	stopDocs context.CancelFunc
-	docsDone chan struct{}
-	hold     *restoreHold
+	svcHitMu          sync.Mutex
+	svcHits           map[string][]time.Time
+	mailDone          chan struct{}
+	docs              *documents
+	stopAuditRecovery context.CancelFunc
+	auditRecoveryDone chan struct{}
+	stopDocs          context.CancelFunc
+	docsDone          chan struct{}
+	hold              *restoreHold
 	// bgMu orders starting the background workers against Close; bgClosed is set
 	// by Close so a hold released during shutdown starts nothing.
 	bgMu     sync.Mutex
@@ -643,7 +645,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 			// A restore swapped the database for a backup's: the restore audit rows
 			// written after that backup go back in before anything else runs.
 			if n, err := app.backups.recoverRestoreAudit(context.Background()); err != nil {
-				log.Printf("core: restore audit rows were not all put back: %v", err)
+				log.Printf("core: retrying incomplete restore audit recovery: %v", err)
+				retryCtx, stop := context.WithCancel(context.Background())
+				app.stopAuditRecovery, app.auditRecoveryDone = stop, make(chan struct{})
+				go func() {
+					defer close(app.auditRecoveryDone)
+					app.backups.retryRestoreAudit(retryCtx, 5*time.Second)
+				}()
 			} else if n > 0 {
 				log.Printf("core: put back %d restore audit rows a restore dropped", n)
 			}
@@ -703,6 +711,10 @@ func (a *App) Close() error {
 	a.bgMu.Lock()
 	a.bgClosed = true
 	a.bgMu.Unlock()
+	if a.stopAuditRecovery != nil {
+		a.stopAuditRecovery()
+		<-a.auditRecoveryDone
+	}
 	if a.stopDocs != nil {
 		a.stopDocs()
 		<-a.docsDone

@@ -42,7 +42,14 @@ type restoreKeys struct {
 	// unsaved holds the keys whose last change the file may not have, nil for one
 	// taken out. Each load lays them over what the file holds, so a retry in this
 	// process gets the first answer even when writing it down failed.
-	unsaved map[string]*restoreKeyed
+	unsaved map[string]deferredRestore
+}
+
+// Only the durable pending intent that preceded this failed write may be replaced.
+type deferredRestore struct {
+	req, hash string
+	at        time.Time
+	result    *restoreKeyed
 }
 
 // runSlot is the one place a keyed request runs in this process.
@@ -141,7 +148,13 @@ func (k *restoreKeys) overlay() {
 	if len(k.unsaved) == 0 {
 		return
 	}
-	for id, e := range k.unsaved {
+	for id, change := range k.unsaved {
+		current := k.seen[id]
+		if current == nil || current.ok || current.req != change.req || current.hash != change.hash || !current.at.Equal(change.at) {
+			delete(k.unsaved, id)
+			continue
+		}
+		e := change.result
 		if e == nil {
 			delete(k.seen, id)
 		} else {
@@ -324,6 +337,7 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 			close(e.done)
 			return nil
 		}
+		change := deferredRestore{req: e.req, hash: e.hash, at: e.at}
 		var un errUnsettled
 		switch {
 		case errors.As(err, &un):
@@ -341,13 +355,12 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 		if serr := k.save(); serr != nil {
 			log.Printf("backups: restore Idempotency-Key %q was not kept past a restart: %v", key, serr)
 			if k.unsaved == nil {
-				k.unsaved = map[string]*restoreKeyed{}
+				k.unsaved = map[string]deferredRestore{}
 			}
 			if _, kept := k.seen[id]; kept {
-				k.unsaved[id] = e
-			} else {
-				k.unsaved[id] = nil
+				change.result = e
 			}
+			k.unsaved[id] = change
 		}
 		close(e.done)
 		return err
