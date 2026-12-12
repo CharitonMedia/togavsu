@@ -475,26 +475,45 @@ func TestContactPageLinksMatterWithRole(t *testing.T) {
 // identifier still count as a disclosure.
 var fixtureUUID = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 
-// fixtureCSRF finds the page's CSRF token, a random generated value that can
-// hold 3333 or the compact SSN by chance.
-var fixtureCSRF = regexp.MustCompile(`name="csrf(?:-token)?" (?:value|content)="([^"]*)"`)
-
 // hasFixtureSSN reports whether a rendered page shows the fixture SSN, its
-// compact form or its last four anywhere once generated record IDs and the
-// CSRF token are removed.
-func hasFixtureSSN(page string) bool {
+// compact form or its last four anywhere once record UUIDs and the request's
+// own CSRF token are removed. token is the value the server set in the CSRF
+// cookie for this response, never a value read from the page, so an SSN
+// rendered into a field labeled csrf is still caught.
+func hasFixtureSSN(page, token string) bool {
 	page = html.UnescapeString(page)
-	for _, m := range fixtureCSRF.FindAllStringSubmatch(page, -1) {
-		if m[1] != "" {
-			page = strings.ReplaceAll(page, m[1], " ")
-		}
+	if token != "" {
+		page = strings.ReplaceAll(page, token, " ")
 	}
 	page = fixtureUUID.ReplaceAllString(page, " ")
 	// The full and compact SSN both end in 3333, so this covers all three.
 	return strings.Contains(page, "3333")
 }
 
+// getHTMLWithCSRF renders path for p and returns the page with the CSRF token
+// the server issued in the response cookie.
+func getHTMLWithCSRF(t *testing.T, svc *Service, p domain.Principal, path string) (string, string) {
+	t.Helper()
+	h := testHandler(t, svc)
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, authReq(http.MethodGet, path, nil, p))
+	if res.Code != http.StatusOK {
+		t.Fatalf("%s %d %s", path, res.Code, res.Body.String())
+	}
+	var token string
+	for _, cookie := range res.Result().Cookies() {
+		if cookie.Name == csrfCookie {
+			token = cookie.Value
+		}
+	}
+	if token == "" {
+		t.Fatal("csrf cookie missing")
+	}
+	return res.Body.String(), token
+}
+
 func TestFixtureSSNDetection(t *testing.T) {
+	const token = "9f2c4111122333307b3a8e6f15c2d9e0"
 	for _, tc := range []struct {
 		page string
 		leak bool
@@ -512,13 +531,14 @@ func TestFixtureSSNDetection(t *testing.T) {
 		{`<span>SSN3333</span>`, true},
 		{`<label>SSN</label>3333`, true},
 		{`<input name="ssn_ein" value="ssn3333x">`, true},
-		{`<input type="hidden" name="csrf" value="9f2c41d07b3333a8e6f15c2d9e0b7a4c">`, false},
-		{`<meta name="csrf-token" content="9f2c4111122333307b3a8e6f15c2d9e0"><input type="hidden" name="csrf" value="9f2c4111122333307b3a8e6f15c2d9e0">`, false},
-		{`<input type="hidden" name="csrf" value="9f2c41d07b1a8e6f15c2d9e0b7a4c5d6"><span>0000000000003333</span>`, true},
+		{`<meta name="csrf-token" content="` + token + `"><input type="hidden" name="csrf" value="` + token + `">`, false},
+		{`<input type="hidden" name="csrf" value="` + token + `"><span>0000000000003333</span>`, true},
+		{`<input type="hidden" name="csrf" value="111223333">`, true},
+		{`<input type="hidden" name="csrf" value="9f2c41d07b3333a8e6f15c2d9e0b7a4c">`, true},
 		{`<span>00000000000000003333</span>`, true},
 		{`<span>On file</span>`, false},
 	} {
-		if got := hasFixtureSSN(tc.page); got != tc.leak {
+		if got := hasFixtureSSN(tc.page, token); got != tc.leak {
 			t.Errorf("fixture %q: got %v, want %v", tc.page, got, tc.leak)
 		}
 	}
@@ -569,8 +589,8 @@ func TestContactPageKeepsWallsAndIdentifierRights(t *testing.T) {
 		t.Fatalf("attorney set %d %s", code, location)
 	}
 	for _, p := range []domain.Principal{f.attorney, f.admin, f.staff} {
-		page := getHTML(t, f.svc, p, openPath)
-		if hasFixtureSSN(page) {
+		page, token := getHTMLWithCSRF(t, f.svc, p, openPath)
+		if hasFixtureSSN(page, token) {
 			t.Fatalf("%v sees the SSN", p.Roles)
 		}
 	}
