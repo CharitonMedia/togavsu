@@ -243,15 +243,16 @@ func TestS3ObjectKeyPreservesRawPrefix(t *testing.T) {
 // sigV4Signature is an independent HMAC-SHA256 SigV4 implementation.
 // It does not call signS3, canonicalPath, or awsEscape.
 func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
-	old := destinationIOTimeout
-	destinationIOTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { destinationIOTimeout = old })
 	var mu sync.Mutex
 	stored := map[string][]byte{}
 	var puts int
 	hold := make(chan struct{})
 	gotBody := make(chan struct{})
+	committed := make(chan struct{})
+	lostAck := make(chan struct{})
+	var ackTaken atomic.Bool
 	var once sync.Once
+	var commitOnce sync.Once
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(hold) }) }
 	t.Cleanup(release)
@@ -281,15 +282,28 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		puts++
+		n := puts
 		mu.Unlock()
+		if n > 1 {
+			// Only the first upload is held. A repeat would wait on the same latch
+			// until the test released it, so report it now and answer at once.
+			t.Errorf("unexpected repeated upload of %s", r.URL.Path)
+			http.Error(w, "repeated upload", http.StatusInternalServerError)
+			return
+		}
 		once.Do(func() { close(gotBody) })
 		<-hold
 		mu.Lock()
 		stored[r.URL.Path] = body
 		mu.Unlock()
+		commitOnce.Do(func() { close(committed) })
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer srv.Close()
+	// Release a held upload first, or closing the server waits on its handler.
+	defer func() {
+		release()
+		srv.Close()
+	}()
 	var clock atomic.Int64
 	clock.Store(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC).UnixNano())
 	now := func() time.Time { return time.Unix(0, clock.Load()).UTC() }
@@ -303,7 +317,7 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.OpenDestination = func(spec DestinationSpec) (Destination, error) {
-		return &S3Destination{Spec: spec, HTTP: &http.Client{Timeout: destinationIOTimeout}, Now: now}, nil
+		return &S3Destination{Spec: spec, HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, suffix: ".tgbk", lost: lostAck, taken: &ackTaken}}, Now: now}, nil
 	}
 	done := make(chan BackupMeta, 1)
 	go func() {
@@ -315,10 +329,12 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 	}()
 	select {
 	case <-gotBody:
-	case <-time.After(3 * time.Second):
-		t.Fatal("upload did not start")
+	case meta := <-done:
+		t.Fatalf("backup ended before the upload reached the server: %+v", meta)
 	}
+	// The acknowledgment is lost only after the clock has moved past the upload timeout.
 	clock.Add(int64(2 * destinationIOTimeout))
+	close(lostAck)
 	meta := <-done
 	if len(meta.DestinationErrors) != 1 {
 		t.Fatalf("errors = %v", meta.DestinationErrors)
@@ -345,7 +361,7 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 		t.Fatalf("tombstone lost: %+v %v", owned, err)
 	}
 	release()
-	time.Sleep(50 * time.Millisecond)
+	<-committed
 	specs, err := s.Book.Specs()
 	if err != nil {
 		t.Fatal(err)
@@ -372,6 +388,8 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 	var puts int
 	hold := make(chan struct{})
 	gotBody := make(chan struct{})
+	lostAck := make(chan struct{})
+	var ackTaken atomic.Bool
 	committed := make(chan struct{})
 	var bodyOnce sync.Once
 	var commitOnce sync.Once
@@ -384,7 +402,15 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 			body, _ := io.ReadAll(r.Body)
 			mu.Lock()
 			puts++
+			n := puts
 			mu.Unlock()
+			if n > 1 {
+				// Only the first upload is held. A repeat would wait on the same latch
+				// until the test released it, so report it now and answer at once.
+				t.Errorf("unexpected repeated upload of %s", r.URL.Path)
+				http.Error(w, "repeated upload", http.StatusInternalServerError)
+				return
+			}
 			bodyOnce.Do(func() { close(gotBody) })
 			<-hold
 			mu.Lock()
@@ -410,7 +436,11 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer srv.Close()
+	// Release a held upload first, or closing the server waits on its handler.
+	defer func() {
+		release()
+		srv.Close()
+	}()
 	clock := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	s := testStore(t)
 	s.Now = func() time.Time { return clock }
@@ -424,7 +454,7 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 	s.OpenDestination = func(spec DestinationSpec) (Destination, error) {
 		return &S3Destination{
 			Spec: spec,
-			HTTP: &http.Client{Timeout: 200 * time.Millisecond},
+			HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, suffix: ".tgbk", lost: lostAck, taken: &ackTaken}},
 			Now:  func() time.Time { return clock },
 		}, nil
 	}
@@ -437,19 +467,17 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 		meta, err := s.Create(context.Background(), reasonManual)
 		done <- result{meta, err}
 	}()
-	select {
-	case <-gotBody:
-	case <-time.After(3 * time.Second):
-		t.Fatal("server did not accept the upload")
-	}
 	var created result
 	select {
+	case <-gotBody:
 	case created = <-done:
-		if created.err != nil || len(created.meta.DestinationErrors) != 1 || !strings.Contains(created.meta.DestinationErrors[0], "uncertain") {
-			t.Fatalf("%+v %v", created.meta.DestinationErrors, created.err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("upload wait did not end while the parent context was live")
+		t.Fatalf("backup ended before the upload reached the server: %+v %v", created.meta, created.err)
+	}
+	// The acknowledgment is lost only once the server holds the upload.
+	close(lostAck)
+	created = <-done
+	if created.err != nil || len(created.meta.DestinationErrors) != 1 || !strings.Contains(created.meta.DestinationErrors[0], "uncertain") {
+		t.Fatalf("%+v %v", created.meta.DestinationErrors, created.err)
 	}
 	owned, err := s.receiptBook().List("share")
 	if err != nil || len(owned) != 1 || owned[0].State != receiptUncertain {
@@ -470,11 +498,7 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 		t.Fatalf("ownership removed while the upload could still publish: %+v %v", owned, err)
 	}
 	release()
-	select {
-	case <-committed:
-	case <-time.After(3 * time.Second):
-		t.Fatal("late upload did not commit")
-	}
+	<-committed
 	specs, err := s.Book.Specs()
 	if err != nil || len(specs) != 1 {
 		t.Fatal(specs, err)
@@ -1223,8 +1247,8 @@ func TestHTTPCloseEOFKeepsOwnershipUntilDelayedPublish(t *testing.T) {
 	}
 	select {
 	case <-gotBody:
-	case <-time.After(3 * time.Second):
-		t.Fatal("upload did not start")
+	default:
+		t.Fatalf("backup ended before the upload reached the server: %+v", meta.DestinationErrors)
 	}
 	if len(meta.DestinationErrors) != 1 || !strings.Contains(meta.DestinationErrors[0], "uncertain") {
 		t.Fatalf("eof was definite: %+v", meta.DestinationErrors)
@@ -1237,16 +1261,12 @@ func TestHTTPCloseEOFKeepsOwnershipUntilDelayedPublish(t *testing.T) {
 		t.Fatal("delete succeeded before the closed upload published")
 	}
 	release()
-	deadline := time.Now().Add(2 * time.Second)
 	for {
 		mu.Lock()
 		n := len(stored)
 		mu.Unlock()
 		if n >= 2 {
 			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("delayed publish did not land")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -1273,15 +1293,16 @@ func TestHTTPCloseEOFKeepsOwnershipUntilDelayedPublish(t *testing.T) {
 }
 
 func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
-	old := destinationIOTimeout
-	destinationIOTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { destinationIOTimeout = old })
 	var mu sync.Mutex
 	stored := map[string][]byte{"/backups/other-firm/keep": []byte("keep")}
 	var archivePuts, sidePuts int
 	hold := make(chan struct{})
 	gotSide := make(chan struct{})
+	lostAck := make(chan struct{})
+	var ackTaken atomic.Bool
+	sideCommitted := make(chan struct{})
 	var once sync.Once
+	var commitOnce sync.Once
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(hold) }) }
 	t.Cleanup(release)
@@ -1312,12 +1333,21 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		if strings.HasSuffix(r.URL.Path, ".sha256") {
 			mu.Lock()
 			sidePuts++
+			n := sidePuts
 			mu.Unlock()
+			if n > 1 {
+				// Only the first upload is held. A repeat would wait on the same latch
+				// until the test released it, so report it now and answer at once.
+				t.Errorf("unexpected repeated upload of %s", r.URL.Path)
+				http.Error(w, "repeated upload", http.StatusInternalServerError)
+				return
+			}
 			once.Do(func() { close(gotSide) })
 			<-hold
 			mu.Lock()
 			stored[r.URL.Path] = body
 			mu.Unlock()
+			commitOnce.Do(func() { close(sideCommitted) })
 			w.WriteHeader(http.StatusOK)
 			return
 		}
@@ -1327,7 +1357,11 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer srv.Close()
+	// Release a held sidecar request first, or closing the server waits on its handler.
+	defer func() {
+		release()
+		srv.Close()
+	}()
 	s := testStore(t)
 	s.Book = &DestinationBook{Key: testInstallerKey(), Path: filepath.Join(s.Dir, "destinations.json")}
 	if _, err := s.Book.Put(DestinationSpec{
@@ -1337,7 +1371,7 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.OpenDestination = func(spec DestinationSpec) (Destination, error) {
-		return &S3Destination{Spec: spec, HTTP: &http.Client{Timeout: destinationIOTimeout}, Now: s.Now}, nil
+		return &S3Destination{Spec: spec, HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, suffix: ".sha256", lost: lostAck, taken: &ackTaken}}, Now: s.Now}, nil
 	}
 	done := make(chan BackupMeta, 1)
 	go func() {
@@ -1349,9 +1383,11 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 	}()
 	select {
 	case <-gotSide:
-	case <-time.After(3 * time.Second):
-		t.Fatal("sidecar upload did not start")
+	case meta := <-done:
+		t.Fatalf("backup ended before the sidecar upload: %+v", meta)
 	}
+	// The sidecar's acknowledgment is lost only once the server holds the request.
+	close(lostAck)
 	meta := <-done
 	if len(meta.DestinationErrors) != 1 {
 		t.Fatalf("errors = %v", meta.DestinationErrors)
@@ -1392,7 +1428,7 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		t.Fatal("delete succeeded while the sidecar could still publish")
 	}
 	release()
-	time.Sleep(50 * time.Millisecond)
+	<-sideCommitted
 	if err := restarted.reconcileDestination(context.Background(), dest); err != nil {
 		t.Fatal(err)
 	}
@@ -1408,5 +1444,56 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 	mu.Unlock()
 	if sideLeft || keep != "keep" || a != 1 || side != 1 {
 		t.Fatalf("sidecar left=%v archivePuts=%d sidePuts=%d other=%q", sideLeft, a, side, keep)
+	}
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c cancelOnClose) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
+}
+
+// lostAckAfter gives up on the first PUT of the object whose name ends in
+// suffix once lost is closed, the way a client that never heard back would.
+// Until then that request waits for the server. Every other request, a
+// retried PUT of the same object included, goes to the server unchanged, so
+// the handler's counts see it.
+type lostAckAfter struct {
+	base   http.RoundTripper
+	suffix string
+	lost   <-chan struct{}
+	taken  *atomic.Bool
+}
+
+func (l lostAckAfter) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodPut || !strings.HasSuffix(r.URL.Path, l.suffix) || !l.taken.CompareAndSwap(false, true) {
+		return l.base.RoundTrip(r)
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	type result struct {
+		res *http.Response
+		err error
+	}
+	got := make(chan result, 1)
+	go func() {
+		res, err := l.base.RoundTrip(r.WithContext(ctx))
+		got <- result{res, err}
+	}()
+	select {
+	case g := <-got:
+		if g.err != nil {
+			cancel()
+			return nil, g.err
+		}
+		g.res.Body = cancelOnClose{ReadCloser: g.res.Body, cancel: cancel}
+		return g.res, nil
+	case <-l.lost:
+		cancel()
+		return nil, fmt.Errorf("acknowledgment lost: %w", context.DeadlineExceeded)
 	}
 }
