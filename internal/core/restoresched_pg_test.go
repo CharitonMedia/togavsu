@@ -42,6 +42,7 @@ type countdownSupervisor struct {
 	// journalOnly leaves restores out of the whole list, as a ledger that missed
 	// their line does; GET /v1/restores?request= still finds them in the journal.
 	journalOnly  bool
+	refusalCode  string
 	legacyLookup bool          // ignores the request filter and cannot confirm a negative lookup
 	byRequest    []string      // the request ids asked for with ?request=
 	stall        chan struct{} // GET /v1/restores waits on it before answering
@@ -109,6 +110,10 @@ func (f *countdownSupervisor) handler() http.Handler {
 			}
 		}
 		f.restores = append(f.restores, body["backup_id"])
+		if f.refusalCode != "" {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": f.refusalCode, "message": "refused"})
+			return
+		}
 		if f.refuse && f.legacyLookup {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "operation_in_progress", "message": "backup running"})
 			return
@@ -1990,10 +1995,30 @@ func TestLegacySupervisorBusyThenAvailable(t *testing.T) {
 	f.admin.must(http.StatusConflict, "POST", "/api/v1/restores", body)
 	f.sup.mu.Lock()
 	f.sup.refuse = false
+	f.sup.refusalCode = "file_restore_unsupported"
+	f.sup.mu.Unlock()
+	f.admin.must(http.StatusConflict, "POST", "/api/v1/restores", body)
+	f.sup.mu.Lock()
+	f.sup.refusalCode = ""
 	f.sup.mu.Unlock()
 	f.admin.must(http.StatusCreated, "POST", "/api/v1/restores", body)
-	if len(f.sup.asked()) != 2 {
-		t.Fatal("expected one refusal and one admission")
+	if len(f.sup.asked()) != 3 {
+		t.Fatal("expected two refusals and one admission")
+	}
+}
+
+func TestLostDashboardRestoreAnswerDoesNotInviteRetry(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.sup.mu.Lock()
+	f.sup.lose, f.sup.noList = true, true
+	f.sup.mu.Unlock()
+	r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0})
+	rec := httptest.NewRecorder()
+	rec.WriteHeader(r.code)
+	rec.Body.WriteString(r.body)
+	err := apiFailure(rec)
+	if r.code != http.StatusBadGateway || !strings.Contains(err.Error(), "Check restore history") || strings.Contains(err.Error(), "Try again") || len(f.sup.asked()) != 1 {
+		t.Fatalf("uncertain restore: %d %s %v", r.code, r.body, err)
 	}
 }
 

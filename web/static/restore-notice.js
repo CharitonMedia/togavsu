@@ -469,7 +469,7 @@
   // current form. Never follow a redirect to a bare form, login, or maintenance
   // page: none is the answer to the POST. A response without the replay marker
   // is not the saved answer, even if it is a successful HTML GET.
-  function receiveKeptPage(moved) {
+  function receiveKeptPage(moved, form, action) {
     var u, here;
     try {
       here = new URL(window.location.href);
@@ -478,6 +478,22 @@
     if (u.origin !== here.origin || !u.searchParams.has("togavsu_answer")) return lostAnswer();
     return fetch(u.href, { credentials: "same-origin", redirect: "manual", cache: "no-store", headers: { Accept: "text/html" } }).then(function (r) {
       if (r.redirected || !r.headers || r.headers.get("Togavsu-Answer") !== "1") return lostAnswer();
+      // A refused pleading carries the editor policy. Only copy the plain
+      // validation message, leaving the populated form and its policy intact.
+      if (r.status === 400 && /^\/matters\/[a-zA-Z0-9-]+\/pleadings$/.test(new URL(action, here.href).pathname)) {
+        return r.text().then(function (html) {
+          var answer = new DOMParser().parseFromString(html, "text/html");
+          var reason = answer.querySelector('p.error[role="alert"]');
+          var message = form.querySelector(".pleading-error");
+          if (!message) {
+            message = el("p", "", "error pleading-error");
+            message.setAttribute("role", "alert");
+            form.prepend(message);
+          }
+          message.textContent = reason ? reason.textContent : "The pleading was not created. Check the form and firm details.";
+          message.scrollIntoView({ block: "nearest" });
+        }, lostAnswer);
+      }
       return receiveShell(r, u);
     }, lostAnswer);
   }
@@ -588,7 +604,7 @@
       // follow one to another site, like a payment provider's card page.
       var moved = (r.headers && r.headers.get && r.headers.get("Togavsu-Location")) || "";
       var signOut = /\/(?:logout|portal\/sign-out)(?:[?#]|$)/.test(action);
-      if (moved && r.headers.get("Togavsu-Answer") === "1") return receiveKeptPage(moved);
+      if (moved && r.headers.get("Togavsu-Answer") === "1") return receiveKeptPage(moved, f, action);
       if (moved) return receiveRedirect(moved, action, signOut, null, r.status === 204);
       if (r.redirected) return receiveRedirect(r.url, action, signOut, r);
       // A connection that drops while the answer is read leaves the save's outcome

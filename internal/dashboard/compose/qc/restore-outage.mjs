@@ -253,7 +253,15 @@ try {
     const url = new URL(req.url());
     if (url.pathname === pleading && req.method() === "POST") {
       submissions++;
+      if (submissions === 1) {
+        return req.respond({status: 204, headers: {"Togavsu-Answer": "1", "Togavsu-Location": pleading + "?togavsu_answer=qc"}});
+      }
       return req.respond({status: 204, headers: {"Togavsu-Location": editor}});
+    }
+    if (url.pathname === pleading && url.searchParams.has("togavsu_answer")) {
+      return req.respond({status: 400, contentType: "text/html",
+        headers: {"Togavsu-Answer": "1", "Content-Security-Policy": "default-src 'none'"},
+        body: '<p class="error" role="alert">A pleading needs the firm address.</p>'});
     }
     if (url.pathname === editor) {
       return req.respond({status: 200, contentType: "text/html",
@@ -269,11 +277,19 @@ try {
     const button = document.createElement("button");
     button.id = "qc-create-pleading";
     button.textContent = "Create and edit";
-    form.append(button);
+    const title = document.createElement("input");
+    title.id = "qc-pleading-title";
+    title.value = "Motion to Continue";
+    form.append(title, button);
     document.body.append(form);
   }, pleading);
+  await cp.click("#qc-create-pleading");
+  await cp.waitForSelector(".pleading-error");
+  check(await cp.$eval(".pleading-error", el => el.textContent.includes("firm address")) &&
+    await cp.$eval("#qc-pleading-title", el => el.value === "Motion to Continue") && !(await visible(cp, "#restore-overlay")),
+    "a refused pleading shows validation without losing the form");
   await Promise.all([cp.waitForNavigation({waitUntil: "load"}), cp.click("#qc-create-pleading")]);
-  check(submissions === 1 && new URL(cp.url()).pathname === editor && await visible(cp, "#qc-editor"),
+  check(submissions === 2 && new URL(cp.url()).pathname === editor && await visible(cp, "#qc-editor"),
     "confirmed pleading creation opens the editor under its own policy exactly once");
   await actx.close();
 } catch (e) {

@@ -1382,6 +1382,8 @@ func (b *backups) checkSource(ctx context.Context, req restoreRequest) error {
 	return nil
 }
 
+const unknownRestoreMessage = "The restore may have started. Check restore history before submitting another restore. Do not repeat it while the outcome is unknown."
+
 // restoreFail writes a restore write's error: a field the body got wrong, or fail's.
 func restoreFail(w http.ResponseWriter, err error) {
 	var fe fieldError
@@ -1485,12 +1487,16 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 		// belong to a replay racing a previously accepted submission.
 		var refusal *supError
 		if r.Header.Get("Idempotency-Key") == "" && errors.As(un.err, &refusal) &&
-			refusal.Status == http.StatusConflict && refusal.Code == "operation_in_progress" {
+			(refusal.Status == http.StatusConflict || refusal.Status == http.StatusRequestEntityTooLarge) && refusal.Code != "" {
 			b.sched.started(nil, "")
 			return 0, nil, refusal
 		}
 		// The supervisor may be restoring: hold the slot as running until it says.
 		b.sched.unsureStart(pend)
+		if r.Header.Get("Idempotency-Key") == "" {
+			return 0, nil, &supError{Status: http.StatusBadGateway, Code: "restore_outcome_unknown",
+				Message: unknownRestoreMessage}
+		}
 		return 0, nil, err
 	}
 	if err != nil {

@@ -81,6 +81,9 @@ func apiFailure(rec *httptest.ResponseRecorder) error {
 	var e domain.APIError
 	_ = json.Unmarshal(rec.Body.Bytes(), &e)
 	switch {
+	case e.Code == "restore_outcome_unknown":
+		// The operation may have committed even though the answer was lost.
+		e.Message = unknownRestoreMessage
 	case e.Code == "not_configured":
 		e.Message = "Backups and updates need the supervisor, and this install doesn't have one set up."
 	case e.Code == "supervisor_unavailable" || e.Code == "supervisor_error" || rec.Code == http.StatusBadGateway:
