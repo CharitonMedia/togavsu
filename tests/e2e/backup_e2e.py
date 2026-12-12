@@ -650,7 +650,7 @@ def step_restore(base, path, archive):
     if (got["state"] != "scheduled" or got["reason"] != REASON or ts(got["starts_at"]) != ts(sched["starts_at"])
             or not isinstance(got["seconds_left"], int) or not 0 < got["seconds_left"] <= 60):
         fail("notice while the restore waits: %s" % got)
-    if got.get("backup_made_at") is not None and ts(got["backup_made_at"]) != backup_time(state["backup"]["id"]):
+    if not got.get("backup_made_at") or ts(got["backup_made_at"]) != backup_time(state["backup"]["id"]):
         fail("notice names the wrong backup time: %s (backup %s)" % (got, state["backup"]["id"]))
     page_path, html = staff_page(c)
     if 'id="restore-notice"' not in html or "/ui/static/restore-notice.js" not in html:
@@ -667,10 +667,10 @@ def step_restore(base, path, archive):
     # At starts_at the core starts it. Find it in the supervisor's list: the second
     # admin's session works until the database is swapped, the original admin's
     # token after. While the core is down Caddy answers 503, never a bare 502.
-    time.sleep(max(0, waiting["seconds_left"]) + 1)
+    time.sleep(max(0, waiting["seconds_left"] - 1))
     rec, seen = None, {}
     end = time.time() + 300
-    while rec is None and time.time() < end:
+    while (rec is None or "503 unavailable" not in seen) and time.time() < end:
         for caller, bearer in ((c, None), (Client(base), state["admin_token"])):
             try:
                 status, doc, out = jcall(caller, "GET", "/api/v1/restores", None, bearer)
@@ -691,12 +691,14 @@ def step_restore(base, path, archive):
                 status, got, _ = jcall(c, "GET", "/api/v1/restore-notice")
                 if status == 200 and got["state"] == "called_off" and ts(got["starts_at"]) == ts(sched["starts_at"]):
                     fail("the countdown ended but the restore did not start: %s" % got)
-        if rec is None:
-            time.sleep(2)
+        if rec and rec.get("status") in ("completed", "failed"):
+            break
+        time.sleep(0.25)
     if rec is None:
         fail("no restore started after the countdown ended; answers seen: %s" % seen)
-    if "503 unavailable" in seen:
-        print("PASS: while the core was down, API calls got 503 unavailable from Caddy (%d times)" % seen["503 unavailable"])
+    if "503 unavailable" not in seen:
+        fail("did not observe proxy maintenance during restore: %s" % seen)
+    print("PASS: while the core was down, API calls got 503 unavailable from Caddy (%d times)" % seen["503 unavailable"])
     print("PASS: restore %s started when the countdown ended; answers seen while it started: %s" % (rec["id"], seen))
     wait_restore(base, state, rec)
     # With no held copy to fall back to, the supervisor took the upload in: it now holds

@@ -374,3 +374,15 @@ func TestSaveAnswersAccountForLargeMetadata(t *testing.T) {
 		t.Fatal("accepted an individually oversized entry")
 	}
 }
+
+func TestMissingSaveAnswerReturnsToLocalPage(t *testing.T) {
+	h := saveNavigationWith(newSaveAnswers(), nil, http.NotFoundHandler())
+	for _, path := range []string{"//example.invalid/page", "/%2Fexample.invalid/page", "/%5Cexample.invalid/page"} {
+		r := httptest.NewRequest(http.MethodGet, "https://firm.example"+path+"?togavsu_answer=missing", nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if got := w.Header().Get("Location"); got != "/" {
+			t.Fatalf("unexpected fallback %q", got)
+		}
+	}
+}

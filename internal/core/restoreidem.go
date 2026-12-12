@@ -155,7 +155,9 @@ func (k *restoreKeys) overlay() {
 
 // save writes every key to the file, whole, through a temporary file so a crash
 // mid-write leaves the last full set. Callers hold mu.
-func (k *restoreKeys) save() error {
+func (k *restoreKeys) save() error { return k.saveChecked(nil) }
+
+func (k *restoreKeys) saveChecked(beforeRename func() error) error {
 	if k.file == "" {
 		return nil
 	}
@@ -178,7 +180,7 @@ func (k *restoreKeys) save() error {
 	if err := os.MkdirAll(filepath.Dir(k.file), fs.ModePerm&0o700); err != nil {
 		return err
 	}
-	if err := writeDurable(k.file, raw); err != nil {
+	if err := writeDurable(k.file, raw, beforeRename); err != nil {
 		return err
 	}
 	k.unsaved = nil
@@ -189,7 +191,7 @@ func (k *restoreKeys) save() error {
 // is synced before it is renamed into place, and the folder after. A pending key must
 // be on disk before its restore goes to the supervisor, or a crash could lose the
 // request id and a retry could send the restore again under a new one.
-func writeDurable(path string, raw []byte) error {
+func writeDurable(path string, raw []byte, beforeRename func() error) error {
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, fs.ModePerm&0o600)
 	if err != nil {
@@ -205,6 +207,12 @@ func writeDurable(path string, raw []byte) error {
 	}
 	if err := f.Close(); err != nil {
 		return err
+	}
+	if beforeRename != nil {
+		if err := beforeRename(); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return err
@@ -460,7 +468,7 @@ func (k *restoreKeys) prepareCountdown(req string) error {
 
 // commitCountdown runs with the timer installed but inhibited. A failed
 // write leaves only an intent, never an acknowledged or runnable countdown.
-func (k *restoreKeys) commitCountdown(p *pendingRestore) error {
+func (k *restoreKeys) commitCountdown(p *pendingRestore, beforeRename func() error) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	for _, e := range k.seen {
@@ -469,7 +477,7 @@ func (k *restoreKeys) commitCountdown(p *pendingRestore) error {
 		}
 		before := *e
 		e.ok, e.status, e.body, e.at = true, http.StatusAccepted, p.json(), p.createdAt
-		if err := k.save(); err != nil {
+		if err := k.saveChecked(beforeRename); err != nil {
 			*e = before
 			return err
 		}

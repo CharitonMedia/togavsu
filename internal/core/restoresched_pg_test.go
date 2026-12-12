@@ -64,6 +64,7 @@ func (f *countdownSupervisor) handler() http.Handler {
 		defer f.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"hold": false, "request_lookup": !f.legacyLookup, "max_import_bytes": f.maxImportBytes})
 	})
+	mux.HandleFunc("POST /v1/backups/{id}/reservation", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /v1/backups", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"backups": []any{map[string]any{"id": heldBackup, "sha256": heldSum, "bytes": 4}}})
 	})
@@ -2203,8 +2204,30 @@ func TestReconciledUploadConsumedAfterRestart(t *testing.T) {
 	f.sup.list = []map[string]any{{"request": request, "id": "restore-20261112T090200Z-00000000000000bb", "backup_id": heldBackup, "status": "running", "started": f.clk.now()}}
 	f.sup.mu.Unlock()
 	b.keys = &restoreKeys{file: b.keys.file}
-	f.admin.must(http.StatusCreated, "POST", "/api/v1/restores", body, "Idempotency-Key", "upload-restart")
+	if r := f.admin.do("POST", "/api/v1/restores", body, "Idempotency-Key", "upload-restart"); r.code != http.StatusCreated {
+		t.Fatalf("reconcile upload: %d %s", r.code, r.body)
+	}
 	if _, err := os.Stat(archive); !errors.Is(err, os.ErrNotExist) || len(f.sup.asked()) != 0 {
 		t.Fatalf("recovered upload still reusable or repeated: %v", err)
+	}
+}
+
+func TestLateCountdownCommitCannotReplayAccepted(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	after := b.sched.after
+	b.sched.after = func(d time.Duration, fire func()) func() bool {
+		f.clk.advance(2 * time.Second)
+		return after(d, fire)
+	}
+	body := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}
+	post := func() resp { return f.admin.do("POST", "/api/v1/restores", body, "Idempotency-Key", "late-commit") }
+	if r := post(); r.code != http.StatusConflict || b.sched.peek() != nil {
+		t.Fatalf("late write: %d %s", r.code, r.body)
+	}
+	b.sched.after = after
+	b.keys = &restoreKeys{file: b.keys.file}
+	if r := post(); r.code != http.StatusAccepted || f.count() != 2 || b.sched.peek() == nil {
+		t.Fatalf("retry replayed a stale response: %d %s", r.code, r.body)
 	}
 }

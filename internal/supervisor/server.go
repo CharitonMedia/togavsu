@@ -36,6 +36,7 @@ func NewMux(token string, ops *Operations, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /v1/backups/{id}/archive", h.downloadBackup)
 	mux.HandleFunc("GET /v1/backups/{id}", h.getBackup)
 	mux.HandleFunc("DELETE /v1/backups/{id}", h.deleteBackup)
+	mux.HandleFunc("POST /v1/backups/{id}/reservation", h.reserveRestore)
 	mux.HandleFunc("POST /v1/backup-destinations", h.postDestination)
 	mux.HandleFunc("GET /v1/backup-destinations", h.listDestinations)
 	mux.HandleFunc("POST /v1/backup-destinations/{id}/test", h.testDestination)
@@ -255,6 +256,22 @@ func (h *handlers) downloadBackup(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.CopyN(w, f, length); err != nil {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+func (h *handlers) reserveRestore(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Request string    `json:"request"`
+		Until   time.Time `json:"until"`
+	}
+	if err := decode(r, &in); err != nil || !restoreRequestID.MatchString(in.Request) {
+		writeErr(w, fmtBad("reservation"))
+		return
+	}
+	if err := h.ops.Store.reserveRestore(r.PathValue("id"), in.Request, in.Until); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handlers) deleteBackup(w http.ResponseWriter, r *http.Request) {

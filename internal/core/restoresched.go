@@ -68,6 +68,7 @@ func backupMadeAt(id string) any {
 
 // pendingRestore is one restore set to start after its countdown.
 type pendingRestore struct {
+	pinned    string
 	src       restoreSource
 	formOwned bool // the dashboard's form uploaded src and nothing else can reuse it
 	by        domain.Principal
@@ -336,18 +337,31 @@ func (s *restoreSched) arm(p *pendingRestore, keep func() error) error {
 	if keep != nil && s.b.keys != nil && p.reqID != "" {
 		s.reserved = p
 		s.mu.Unlock()
-		err := s.b.keys.commitCountdown(p)
-		s.mu.Lock()
+		// Check shutdown and elapsed time after syncing the temporary file,
+		// before the rename that commits the response. Keep the scheduling
+		// lock through publication so shutdown cannot invalidate a commit.
+		locked := false
+		err := s.b.keys.commitCountdown(p, func() error {
+			s.mu.Lock()
+			locked = true
+			if s.closed {
+				return errShuttingDown
+			}
+			if elapsed := s.b.now().Sub(now); elapsed < 0 || elapsed >= time.Second {
+				return domain.Conflict("The restore countdown could not be recorded promptly. Set it again.")
+			}
+			return nil
+		})
+		if !locked {
+			s.mu.Lock()
+		}
 		s.reserved = nil
-		if err != nil || s.closed || s.b.now().Sub(now) >= time.Second {
+		if err != nil || s.closed {
 			stop()
 			if err != nil {
 				return err
 			}
-			if s.closed {
-				return errShuttingDown
-			}
-			return domain.Conflict("The restore countdown could not be recorded promptly. Set it again.")
+			return errShuttingDown
 		}
 	}
 	s.waiting, s.off, s.stop = p, nil, stop
@@ -490,6 +504,7 @@ func (s *restoreSched) callOff(p *pendingRestore) {
 		s.off = &calledOff{p: p, outcome: "cancelled", at: s.b.now()}
 	}
 	s.mu.Unlock()
+	s.b.releaseSource(p)
 	s.b.dropFormUpload(p)
 }
 
@@ -516,6 +531,7 @@ func (s *restoreSched) fire(p *pendingRestore) {
 	s.inflight.Add(1)
 	s.mu.Unlock()
 	defer s.inflight.Done()
+	defer s.b.releaseSource(p)
 
 	ctx, cancel := context.WithTimeout(s.quitCtx(), restoreStartTimeout())
 	defer cancel()

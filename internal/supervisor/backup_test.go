@@ -211,6 +211,35 @@ func TestBackupFileDedupAndBadHash(t *testing.T) {
 	}
 }
 
+func TestCountdownReservationProtectsLocalArchive(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	meta, err := s.Create(ctx, reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := meta.CreatedAt.Add(48 * time.Hour)
+	s.Now = func() time.Time { return now }
+	if err := s.reserveRestore(meta.ID, "scheduled", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reserveRestore(meta.ID, "previous", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, meta.ID); !errors.Is(err, ErrBusy) {
+		t.Fatalf("reserved deletion: %v", err)
+	}
+	if n, err := s.Prune(ctx, time.Hour); n != 0 || err != nil {
+		t.Fatalf("reserved pruning: %d %v", n, err)
+	}
+	if err := s.reserveRestore(meta.ID, "scheduled", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Prune(ctx, time.Hour); n != 1 || err != nil {
+		t.Fatalf("released pruning: %d %v", n, err)
+	}
+}
+
 func TestBackupPruneAndDelete(t *testing.T) {
 	s := testStore(t)
 	old, err := s.Create(context.Background(), reasonManual)

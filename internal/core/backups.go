@@ -133,6 +133,21 @@ func (b *backups) removeUpload(token string) {
 	}
 }
 
+func (b *backups) reserveSource(ctx context.Context, p *pendingRestore, until time.Time) error {
+	return b.call(ctx, http.MethodPost, "/v1/backups/"+p.pinned+"/reservation", "application/json", jsonBody(map[string]any{"request": p.reqID, "until": until}), nil)
+}
+
+func (b *backups) releaseSource(p *pendingRestore) {
+	if p == nil || p.pinned == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), noticeCacheFor())
+	defer cancel()
+	if err := b.reserveSource(ctx, p, time.Time{}); err != nil {
+		log.Printf("backups: reservation will expire automatically: %v", err)
+	}
+}
+
 // dropFormUpload removes the archive the dashboard form uploaded for p, once p will
 // never start. An API upload token stays, so its caller can use it again.
 func (b *backups) dropFormUpload(p *pendingRestore) {
@@ -1501,9 +1516,21 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 				return 0, nil, err
 			}
 		}
+		if req.src.backup != "" || req.held {
+			pend.pinned = req.src.madeOf
+			if pend.reqID == "" {
+				pend.reqID = newRequestID()
+			}
+			until := b.now().Add(time.Duration(req.warning)*time.Minute + restoreStartTimeout())
+			if err := b.reserveSource(r.Context(), pend, until); err != nil {
+				b.sched.release(pend)
+				return 0, nil, err
+			}
+		}
 		if err := b.sched.arm(pend, func() error {
 			return b.keys.prepareCountdown(reqID)
 		}); err != nil {
+			b.releaseSource(pend)
 			b.dropFormUpload(pend)
 			return 0, nil, err
 		}

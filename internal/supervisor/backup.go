@@ -37,13 +37,15 @@ type FileBlob struct {
 // BackupMeta describes an encrypted archive on the local backup volume.
 // Record counts stay inside the encrypted Manifest.
 type BackupMeta struct {
-	ID                string    `json:"id"`
-	CreatedAt         time.Time `json:"created_at"`
-	Reason            string    `json:"reason"`
-	SHA256            string    `json:"sha256"`
-	Bytes             int64     `json:"bytes"`
-	DestinationErrors []string  `json:"destination_errors,omitempty"`
-	Deleting          bool      `json:"deleting,omitempty"`
+	Reservation       string     `json:"restore_reservation,omitempty"`
+	ReservedUntil     *time.Time `json:"restore_reserved_until,omitempty"`
+	ID                string     `json:"id"`
+	CreatedAt         time.Time  `json:"created_at"`
+	Reason            string     `json:"reason"`
+	SHA256            string     `json:"sha256"`
+	Bytes             int64      `json:"bytes"`
+	DestinationErrors []string   `json:"destination_errors,omitempty"`
+	Deleting          bool       `json:"deleting,omitempty"`
 	// CreatedBy is the core user who asked for the backup; empty is System.
 	CreatedBy string `json:"created_by,omitempty"`
 	// Files reports whether the archive carries the core's file bytes.
@@ -1561,10 +1563,50 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	return s.deleteLocked(ctx, id)
 }
 
+// reserveRestore serializes countdown reservations with local deletion and
+// retention. A matching release cannot cancel a newer reservation.
+func (s *Store) reserveRestore(id, request string, until time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	meta, err := s.lookup(id)
+	if err != nil {
+		return err
+	}
+	if meta.Deleting {
+		return ErrBusy
+	}
+	if until.IsZero() {
+		if meta.Reservation != request {
+			return nil
+		}
+		meta.Reservation, meta.ReservedUntil = "", nil
+	} else {
+		if !until.After(s.now()) {
+			return ErrBadRequest
+		}
+		if meta.Reservation != request && meta.reserved(s.now()) {
+			return ErrBusy
+		}
+		meta.Reservation, meta.ReservedUntil = request, &until
+	}
+	path, err := s.contained(id, ".json")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, mustJSON(meta), 0600)
+}
+
+func (m BackupMeta) reserved(now time.Time) bool {
+	return m.ReservedUntil != nil && now.Before(*m.ReservedUntil)
+}
+
 func (s *Store) deleteLocked(ctx context.Context, id string) error {
 	meta, err := s.lookup(id)
 	if err != nil {
 		return err
+	}
+	if meta.reserved(s.now()) {
+		return ErrBusy
 	}
 	meta.Deleting = true
 	path, err := s.contained(id, ".json")
@@ -1833,7 +1875,7 @@ func (s *Store) pruneLocked(ctx context.Context, retention time.Duration) (int, 
 			continue
 		}
 		if meta.CreatedAt.Before(cutoff) {
-			if s.remoteRecoveryOpen(meta.ID) {
+			if meta.reserved(s.now()) || s.remoteRecoveryOpen(meta.ID) {
 				continue
 			}
 			if err := s.removeLocal(meta.ID); err != nil {

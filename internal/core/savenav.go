@@ -286,7 +286,11 @@ func saveNavigationWith(answers *saveAnswers, owner answerOwner, next http.Handl
 			q.Del(saveAnswerParam)
 			u := *r.URL
 			u.RawQuery = q.Encode()
-			http.Redirect(w, r, u.RequestURI(), http.StatusSeeOther)
+			target := u.RequestURI()
+			if !strings.HasPrefix(target, "/") || strings.HasPrefix(u.Path, "//") || strings.Contains(u.Path, "\\") {
+				target = "/"
+			}
+			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
 		}
 		if r.Method != http.MethodPost || r.Header.Get(saveHeader) != "1" {

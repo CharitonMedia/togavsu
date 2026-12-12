@@ -56,6 +56,7 @@ func (f *fakeSupervisor) handler(t *testing.T) http.Handler {
 		m["created_by"] = body["created_by"]
 		writeJSON(w, http.StatusCreated, m)
 	})
+	mux.HandleFunc("POST /v1/backups/{id}/reservation", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /v1/backups", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"backups": []any{meta}})
 	})
