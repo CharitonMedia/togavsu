@@ -174,6 +174,9 @@
       drawPlain("called_off|" + n.outcome + "|" + n.starts_at, n.outcome === "did_not_start"
         ? "The Togavsu restore set for " + at + " didn't start. Keep working. An admin has the details."
         : "The Togavsu restore set for " + at + " was called off. Keep working.", false);
+    } else if (state === "recovery_pending") {
+      drawPlain("recovery_pending|" + n.restore_id,
+        "You can keep working. The restore result is still pending. Ask an admin before repeating anything you saved.", false);
     } else if (state === "finished") {
       var id = n.restore_id || "";
       // A closed banner still tells module frames the restore finished.
@@ -728,6 +731,18 @@
     });
   }, false);
   document.addEventListener("htmx:beforeRequest", blocked);
+  // An htmx write can commit before its success event reaches the browser.
+  // Watch the actual request, even if its originating element is detached.
+  document.addEventListener("htmx:beforeSend", function (e) {
+    var d = e.detail || {}, xhr = d.xhr;
+    if (!xhr || !d.requestConfig || !/^(post|put|patch|delete)$/i.test(d.requestConfig.verb)) return;
+    xhr.addEventListener("loadend", function () {
+      if (xhr.status === 0) return lostAnswer();
+      if (xhr.status !== 502 && xhr.status !== 503 && xhr.status !== 504) return;
+      if (xhr.getResponseHeader("Togavsu-Unavailable") === "held") return notSaved();
+      if (xhr.getResponseHeader("Togavsu-Save-Response") !== "1") lostAnswer();
+    }, { once: true });
+  });
   document.addEventListener("keydown", function (e) {
     if (!overlay) return;
     if (e.key === "Escape") {

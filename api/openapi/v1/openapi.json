@@ -98770,9 +98770,10 @@
               "scheduled",
               "running",
               "called_off",
-              "finished"
+              "finished",
+              "recovery_pending"
             ],
-            "description": "scheduled: a restore is waiting on its countdown. running: its start time has passed and Togavsu is starting it. called_off: an admin called it off, or it didn't start, in the last 10 minutes. finished: the newest restore completed or failed in the last 24 hours."
+            "description": "scheduled: a restore is waiting on its countdown. running: its start time has passed and Togavsu is starting it. called_off: an admin called it off, or it didn't start, in the last 10 minutes. finished: the newest restore completed or failed in the last 24 hours. recovery_pending: staff can work while the supervisor reconciles the outcome."
           },
           "starts_at": {
             "anyOf": [

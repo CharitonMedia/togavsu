@@ -1437,6 +1437,11 @@ const unknownRestoreMessage = "The restore may have started. Check restore histo
 
 // restoreFail writes a restore write's error: a field the body got wrong, or fail's.
 func restoreFail(w http.ResponseWriter, err error) {
+	var un errUnsettled
+	if errors.As(err, &un) {
+		problem(w, http.StatusBadGateway, "restore_outcome_unknown", "The restore may already be underway. Check restore history. To reconcile, repeat the same request with the original Idempotency-Key (idempotency_key in MCP). Do not use another key.")
+		return
+	}
 	var fe fieldError
 	if errors.As(err, &fe) {
 		writeProblem(w, http.StatusUnprocessableEntity, fe.api)

@@ -972,6 +972,29 @@ test("a handler that stops the checked submit stops the save too", async () => {
   assert.ok(!p.requests.some((r) => isPost(r.init)), "nothing was sent");
 });
 
+test("a pending recovery is visible without preventing work", async () => {
+  const p = load({ respond: () => ({ status: 200, body: { state: "recovery_pending", restore_id: "r" } }) });
+  await p.flush();
+  assert.match(p.lines().join(" "), /restore result is still pending/);
+  assert.ok(!p.overlay() && !p.doc.dispatch("htmx:beforeRequest").defaultPrevented);
+});
+
+test("an interrupted htmx write warns against repeating a possible commit", async () => {
+  for (const status of [0, 502, 503, 504, 204, 422]) {
+    const p = load({ respond: () => ({ status: 200, body: { state: "none" } }) });
+    await p.flush();
+    let end;
+    const xhr = { status, getResponseHeader: () => null, addEventListener(type, fn) { if (type === "loadend") end = fn; } };
+    p.doc.dispatch("htmx:beforeSend", { detail: { xhr, requestConfig: { verb: "get" } } });
+    assert.ok(!end);
+    p.doc.dispatch("htmx:beforeSend", { detail: { xhr, requestConfig: { verb: "post" } } });
+    end();
+    await p.flush();
+    if (status === 204 || status === 422) assert.ok(!p.overlay());
+    else assert.match(p.overlay().textContent, /may have saved/);
+  }
+});
+
 test("htmx forms and forms for another window skip the check", async () => {
   const p = load();
   await p.flush();

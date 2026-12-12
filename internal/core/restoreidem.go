@@ -328,7 +328,7 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 		switch {
 		case errors.As(err, &un):
 			// The supervisor may have taken it: keep the key and its request id.
-			e.orphan, e.at, err = true, b.now(), un.err
+			e.orphan, e.at = true, b.now()
 		case err != nil:
 			delete(k.seen, id)
 		default:

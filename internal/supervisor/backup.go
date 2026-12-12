@@ -37,15 +37,16 @@ type FileBlob struct {
 // BackupMeta describes an encrypted archive on the local backup volume.
 // Record counts stay inside the encrypted Manifest.
 type BackupMeta struct {
-	Reservation       string     `json:"restore_reservation,omitempty"`
-	ReservedUntil     *time.Time `json:"restore_reserved_until,omitempty"`
-	ID                string     `json:"id"`
-	CreatedAt         time.Time  `json:"created_at"`
-	Reason            string     `json:"reason"`
-	SHA256            string     `json:"sha256"`
-	Bytes             int64      `json:"bytes"`
-	DestinationErrors []string   `json:"destination_errors,omitempty"`
-	Deleting          bool       `json:"deleting,omitempty"`
+	Reservations      map[string]time.Time `json:"restore_reservations,omitempty"`
+	Reservation       string               `json:"restore_reservation,omitempty"`
+	ReservedUntil     *time.Time           `json:"restore_reserved_until,omitempty"`
+	ID                string               `json:"id"`
+	CreatedAt         time.Time            `json:"created_at"`
+	Reason            string               `json:"reason"`
+	SHA256            string               `json:"sha256"`
+	Bytes             int64                `json:"bytes"`
+	DestinationErrors []string             `json:"destination_errors,omitempty"`
+	Deleting          bool                 `json:"deleting,omitempty"`
 	// CreatedBy is the core user who asked for the backup; empty is System.
 	CreatedBy string `json:"created_by,omitempty"`
 	// Files reports whether the archive carries the core's file bytes.
@@ -1575,19 +1576,29 @@ func (s *Store) reserveRestore(id, request string, until time.Time) error {
 	if meta.Deleting {
 		return ErrBusy
 	}
-	if until.IsZero() {
-		if meta.Reservation != request {
-			return nil
-		}
+	// A reservation protects against deletion, not another admission.
+	// A new Core may reschedule immediately after a crash. Independent
+	// expiries also protect a still-live owner from a late release.
+	now := s.now()
+	if meta.Reservations == nil {
+		meta.Reservations = make(map[string]time.Time)
+	}
+	if meta.ReservedUntil != nil && meta.Reservation != "" {
+		meta.Reservations[meta.Reservation] = *meta.ReservedUntil
 		meta.Reservation, meta.ReservedUntil = "", nil
+	}
+	for owner, end := range meta.Reservations {
+		if !end.After(now) {
+			delete(meta.Reservations, owner)
+		}
+	}
+	if until.IsZero() {
+		delete(meta.Reservations, request)
 	} else {
-		if !until.After(s.now()) {
+		if !until.After(now) {
 			return ErrBadRequest
 		}
-		if meta.Reservation != request && meta.reserved(s.now()) {
-			return ErrBusy
-		}
-		meta.Reservation, meta.ReservedUntil = request, &until
+		meta.Reservations[request] = until
 	}
 	path, err := s.contained(id, ".json")
 	if err != nil {
@@ -1597,6 +1608,11 @@ func (s *Store) reserveRestore(id, request string, until time.Time) error {
 }
 
 func (m BackupMeta) reserved(now time.Time) bool {
+	for _, end := range m.Reservations {
+		if now.Before(end) {
+			return true
+		}
+	}
 	return m.ReservedUntil != nil && now.Before(*m.ReservedUntil)
 }
 

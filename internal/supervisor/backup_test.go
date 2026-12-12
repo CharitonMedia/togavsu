@@ -220,6 +220,10 @@ func TestCountdownReservationProtectsLocalArchive(t *testing.T) {
 	}
 	now := meta.CreatedAt.Add(48 * time.Hour)
 	s.Now = func() time.Time { return now }
+	// The previous Core died without releasing its reservation.
+	if err := s.reserveRestore(meta.ID, "previous", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.reserveRestore(meta.ID, "scheduled", now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}

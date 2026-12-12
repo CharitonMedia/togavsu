@@ -83,7 +83,7 @@ class RestoreWarningContractTest(unittest.TestCase):
         self.assertNotEqual(access["client"], "deny")
         self.assertIn("doesn't keep a session from timing out", notice["description"])
         schema = self.schemas["RestoreNotice"]
-        self.assertEqual(schema["properties"]["state"]["enum"], ["none", "scheduled", "running", "called_off", "finished"])
+        self.assertEqual(schema["properties"]["state"]["enum"], ["none", "scheduled", "running", "called_off", "finished", "recovery_pending"])
         validator = Draft202012Validator(schema)
         validator.validate({
             "state": "none", "starts_at": None, "seconds_left": None, "reason": "",

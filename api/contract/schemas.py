@@ -3784,7 +3784,7 @@ SCHEMAS = _register(
         ),
         "RestoreNotice": _obj(
             {
-                "state": _enum(["none", "scheduled", "running", "called_off", "finished"], "scheduled: a restore is waiting on its countdown. running: its start time has passed and Togavsu is starting it. called_off: an admin called it off, or it didn't start, in the last 10 minutes. finished: the newest restore completed or failed in the last 24 hours."),
+                "state": _enum(["none", "scheduled", "running", "called_off", "finished", "recovery_pending"], "scheduled: a restore is waiting on its countdown. running: its start time has passed and Togavsu is starting it. called_off: an admin called it off, or it didn't start, in the last 10 minutes. finished: the newest restore completed or failed in the last 24 hours. recovery_pending: staff can work while the supervisor reconciles the outcome."),
                 "starts_at": _null(_dt("When the restore starts or started. Set for scheduled, running, and called_off.")),
                 "seconds_left": _null({"type": "integer", "minimum": 0, "description": "Seconds until the restore starts, counted by the server. Set only for scheduled."}),
                 "reason": {"type": "string", "description": "The admin's reason, for the firm's people. Empty when there is none, and always empty for a client, who sees only the countdown."},

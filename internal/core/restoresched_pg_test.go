@@ -1328,7 +1328,7 @@ func TestRestoreAnswerLostIsAskedNotRepeated(t *testing.T) {
 		"started": "2026-11-12T09:02:00Z", "finished": "2026-11-12T09:03:00Z", "request": f.sup.reqIDs[0]}}
 	f.sup.noList = true
 	f.sup.mu.Unlock()
-	if r := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "lost-2"); r.code < 500 {
+	if r := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "lost-2"); r.code != 502 || !strings.Contains(r.body, "restore_outcome_unknown") || !strings.Contains(r.body, "original Idempotency-Key") {
 		t.Fatalf("a restore with no answer and no list: %d %s", r.code, r.body)
 	}
 	// It may be running, so no other restore can be set; with no word from the
@@ -1995,7 +1995,7 @@ func TestRestoreLeftForRecoveryHoldsNobody(t *testing.T) {
 		"started": f.clk.now().UTC().Add(-time.Minute)}}
 	f.sup.mu.Unlock()
 	f.clk.advance(noticeCacheFor() + time.Second)
-	if n := f.notice(t, f.staff); n["state"] == "running" {
+	if n := f.notice(t, f.staff); n["state"] != "recovery_pending" {
 		t.Fatalf("a restore left for recovery reads as running: %v", n)
 	}
 	before := len(f.sup.asked())
@@ -2012,7 +2012,7 @@ func TestRestoreLeftForRecoveryBeforeARestartHoldsNobody(t *testing.T) {
 	f.sup.list = []map[string]any{{"id": "restore-20261112T090200Z-00000000000000cc", "backup_id": heldBackup, "status": "running",
 		"recovery": "journal_unpersisted", "started": "2026-11-12T09:02:00Z"}}
 	f.sup.mu.Unlock()
-	if n := f.notice(t, f.staff); n["state"] != "none" {
+	if n := f.notice(t, f.staff); n["state"] != "recovery_pending" {
 		t.Fatalf("a restore left for recovery shows %v", n)
 	}
 	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})

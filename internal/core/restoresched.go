@@ -729,6 +729,12 @@ func (s *restoreSched) notice(ctx context.Context) map[string]any {
 		out["restore_id"] = rec.ID
 		return out
 	}
+	if leftForRecovery(rec) {
+		out["state"] = "recovery_pending"
+		out["restore_id"] = rec.ID
+		out["backup_made_at"] = backupMadeAt(rec.BackupID)
+		return out
+	}
 	if rec == nil || (rec.Status != "completed" && rec.Status != "failed") || rec.Finished.IsZero() || now.Sub(rec.Finished) >= finishedFor() {
 		return out
 	}
