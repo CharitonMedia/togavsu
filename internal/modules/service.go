@@ -1373,38 +1373,45 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 		return View{}, domain.Conflict("the previous module stop is still being recovered: " + err.Error())
 	}
 	prepared, committed := false, false
-	if r.Enabled && s.keepsData(ctx, r) {
-		undo, err := s.prepareEnabledDelete(ctx, r)
-		if undo != nil {
-			defer func() {
-				if !committed {
-					undo()
-				}
-			}()
+	var undo func()
+	defer func() {
+		if !committed && undo != nil {
+			undo()
 		}
-		if err != nil {
-			return View{}, domain.Conflict("the module could not be confirmed stopped: " + err.Error())
-		}
-		prepared = true
-	}
-	if !r.Enabled && s.keepsData(ctx, r) && r.DataQuietSince == int64(zero) {
-		return View{}, domain.Conflict("the previous stop did not establish a quiet point; enable the module and disable it again")
-	}
-	// The disable and the stop happen under one lease, so a backup never catches
-	// the module disabled with its container still running, and the stop never
-	// waits behind a backup that would start the container again after it.
+	}()
+	// Keep the lease across the drain, stop and commit. A restore between
+	// those steps could replace the module record or restart its container.
 	ctx, release, err := s.leaseWhenFree(ctx, id)
 	if err != nil {
 		return View{}, err
 	}
 	defer release()
-	if r.TokenID != "" {
-		if err := s.d.Tokens.RevokeModuleToken(ctx, p, r.TokenID); err != nil && !isNotFound(err) {
-			return View{}, err
-		}
+	current, err := s.row(ctx, id)
+	if err != nil {
+		return View{}, err
 	}
+	if current != r {
+		return View{}, domain.Conflict("the module changed while waiting to stop it; try again")
+	}
+	if r.Enabled && s.keepsData(ctx, r) {
+		undo, err = s.prepareEnabledDelete(ctx, r)
+		if err != nil {
+			return View{}, domain.Conflict("the module could not be confirmed stopped: " + err.Error())
+		}
+		prepared = true
+		r.DataQuietSince = s.now().UnixMicro()
+	}
+	if !r.Enabled && s.keepsData(ctx, r) && r.DataQuietSince == int64(zero) {
+		return View{}, domain.Conflict("the previous stop did not establish a quiet point; enable the module and disable it again")
+	}
+	token := r.TokenID
 	r.Status, r.Enabled, r.TokenID, r.TokenSecret = StatusDisabled, false, "", ""
 	if err := s.commit(ctx, func(ctx context.Context) error {
+		if token != "" {
+			if err := s.d.Tokens.RevokeModuleToken(ctx, p, token); err != nil && !isNotFound(err) {
+				return err
+			}
+		}
 		if err := s.saveRow(ctx, r); err != nil {
 			return err
 		}
@@ -1429,7 +1436,10 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	// password. From here a backup holds all of the module's data (Delete data, PRD 9.9),
 	// unless the container didn't stop: then it may still write its data folder, so
 	// no earlier backup can stand in for one taken at delete time.
-	if err := s.schemas.Lock(ctx, id); err != nil {
+	if prepared {
+		// The login and container are already stopped, and the quiet point and
+		// disabled state were saved together.
+	} else if err := s.schemas.Lock(ctx, id); err != nil {
 		log.Printf("modules: disable %s: lock login: %v", id, err)
 	} else if containerFailed(errs) {
 		log.Printf("modules: disable %s: the container may still be running; a delete takes a new backup", id)
@@ -1862,7 +1872,12 @@ func (s *Service) backupHasFiles(ctx context.Context, r modRow, b Backup) error 
 // runs if the uninstall fails before it is saved.
 func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, func(), error) {
 	if r.Enabled && r.Status == StatusInstalled {
-		undo, err := s.prepareEnabledDelete(ctx, r)
+		leased, release, err := s.leaseWhenFree(ctx, r.ID)
+		if err != nil {
+			return Backup{}, nil, err
+		}
+		undo, err := s.prepareEnabledDelete(leased, r)
+		release()
 		if err != nil {
 			if undo != nil {
 				undo()
@@ -1872,9 +1887,6 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, func(), er
 		b, err := s.d.Backups.Create(ctx, UninstallBackupReason)
 		if err == nil && (b.ID == "" || b.SHA256 == "") {
 			err = errors.New("the backup is incomplete")
-		}
-		if err == nil {
-			err = s.backupHasFiles(ctx, r, b)
 		}
 		if err != nil {
 			undo()
@@ -1913,9 +1925,6 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, func(), er
 		b, err = s.d.Backups.Create(ctx, UninstallBackupReason)
 		if err == nil && (b.ID == "" || b.SHA256 == "") {
 			err = errors.New("the backup is incomplete")
-		}
-		if err == nil {
-			err = s.backupHasFiles(ctx, r, b)
 		}
 	}
 	if err != nil {
@@ -2024,6 +2033,8 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		return View{}, domain.Conflict("the previous uninstall's recovery is still pending: " + err.Error())
 	}
 	backup := ""
+	var checked Backup
+	named := false
 	// retry is a delete that stopped partway and finishes against the backup it saved.
 	retry := in.Data == "delete" && r.Status == StatusUninstalling && r.DeleteBackupID != ""
 	// undo puts back a stop and a login lock made for this uninstall. It runs if the
@@ -2051,29 +2062,18 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			if err == nil {
 				err = backupHolds(b, r.DataQuietSince)
 			}
-			if err == nil {
-				err = s.backupHasFiles(ctx, r, b)
-			}
-			// The backup holds the module's data only if nothing writes it after.
-			if err == nil && s.d.Runtime != nil {
-				if serr := s.stopWhenFree(ctx, id); serr != nil {
-					err = fmt.Errorf("the module's container couldn't be confirmed stopped: %w", serr)
-				} else {
-					undo = s.undoStop(ctx, r, &putBack{stopped: true})
-				}
-			}
 			if err != nil {
 				return View{}, domain.Conflict("that backup can't be used, so the module data wasn't deleted: " + err.Error() +
 					". Leave the backup empty and Togavsu takes a new one")
 			}
-			backup = b.ID
+			backup, checked, named = b.ID, b, true
 		} else {
 			b, u, err := s.freshBackup(ctx, r)
 			if err != nil {
 				return View{}, err
 			}
 			undo = u
-			backup = b.ID
+			backup, checked = b.ID, b
 		}
 	}
 	// From here to the end, removing the container, the files and the schema happen
@@ -2085,6 +2085,26 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	}
 	defer release()
 	if in.Data == "delete" {
+		current, err := s.row(ctx, id)
+		if err != nil {
+			return View{}, err
+		}
+		if current != r {
+			return View{}, domain.Conflict("the module changed while waiting to delete its data; try again")
+		}
+		if !retry {
+			// A restore can invalidate a backup before we get this lease.
+			// Verify the copy under the lease before removing the container.
+			if err := s.backupHasFiles(ctx, r, checked); err != nil {
+				return View{}, domain.Conflict("the backup can't be used, so the module data wasn't deleted: " + err.Error())
+			}
+		}
+		if named && s.d.Runtime != nil {
+			if err := s.stopWhenFree(ctx, id); err != nil {
+				return View{}, domain.Conflict("the module's container couldn't be confirmed stopped: " + err.Error())
+			}
+			undo = s.undoStop(ctx, r, &putBack{stopped: true})
+		}
 		// The backup is pinned before the record names it, so retention and backup
 		// delete leave it from then until the uninstall is done. Then the whole archive
 		// is read back, on a retry too, before anything is deleted against it.

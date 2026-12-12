@@ -38,6 +38,8 @@ type fakeQuiesce struct {
 	// hang lists modules that take the pause and never answer: a quiesce call for one
 	// returns only when its context ends, and a resume fails.
 	hang map[string]bool
+	// fence mirrors the SDK's rule that a resumed hold ID cannot pause again.
+	fence map[string]bool
 }
 
 func (f *fakeQuiesce) Quiesce(ctx context.Context, action, backup string, modules []string) ([]QuiesceResult, error) {
@@ -86,11 +88,17 @@ func (f *fakeQuiesce) Quiesce(ctx context.Context, action, backup string, module
 		return []QuiesceResult{{Module: "docs", State: "failed", Error: "module answered 503"}}, nil
 	}
 	for _, m := range modules {
+		key := backup + "/" + m
 		switch {
 		case action == resumeAction && f.hang[m]:
 			out = append(out, QuiesceResult{Module: m, State: "failed", Error: "module answered 503 Service Unavailable"})
 		case action == resumeAction:
+			if f.fence != nil {
+				f.fence[key] = true
+			}
 			out = append(out, QuiesceResult{Module: m, State: "resumed"})
+		case f.fence[key]:
+			out = append(out, QuiesceResult{Module: m, State: "failed", Error: "backup was already resumed"})
 		case f.fail[m] != "":
 			out = append(out, QuiesceResult{Module: m, State: "failed", Error: f.fail[m]})
 		default:
@@ -120,7 +128,7 @@ func TestBackupQuiescesModulesBeforeThePauseAndResumesAfter(t *testing.T) {
 		return dump(ctx, w)
 	}
 	store.ModuleData = rt
-	store.Quiesce = &fakeQuiesce{rt: rt}
+	store.Quiesce = &fakeQuiesce{rt: rt, fence: map[string]bool{}}
 	if _, err := store.Create(context.Background(), reasonManual); err != nil {
 		t.Fatal(err)
 	}
@@ -131,10 +139,17 @@ func TestBackupQuiescesModulesBeforeThePauseAndResumesAfter(t *testing.T) {
 	}
 	// The module that answers first is let go while the other finishes, then asked
 	// again; both hold their writes from the pause to the copy and are resumed after.
-	waitFor(t, "the resume", func() bool { return slices.Contains(events(), "resume:docs,intake") })
+	// Each wave has a distinct hold ID; the last resume for each module must
+	// occur after thaw, regardless of which wave answered first.
+	resumedAfterThaw := func() bool {
+		got := events()
+		thaw := slices.Index(got, "thaw")
+		return thaw >= 0 && slices.Contains(got[thaw+1:], "resume:docs") && slices.Contains(got[thaw+1:], "resume:intake")
+	}
+	waitFor(t, "both post-thaw resumes", resumedAfterThaw)
 	got := events()
 	freeze := slices.Index(got, "freeze:docs,intake")
-	if freeze < 0 || strings.Join(got[freeze:], "|") != "freeze:docs,intake|dump|export:docs|export:intake|thaw|resume:docs,intake" {
+	if freeze < 0 || len(got) != freeze+7 || strings.Join(got[freeze:freeze+5], "|") != "freeze:docs,intake|dump|export:docs|export:intake|thaw" {
 		t.Fatalf("events %v", got)
 	}
 	for _, m := range []string{"docs", "intake"} {
@@ -798,7 +813,7 @@ func hangingOps(t *testing.T) (*Operations, *Store, *fakeQuiesce, *dataRuntime) 
 		"stuck":  dataTar(t, map[string]string{"togavsu-data/c.txt": "c"}),
 	}}
 	store.ModuleData = rt
-	q := &fakeQuiesce{rt: rt, hang: map[string]bool{"stuck": true}}
+	q := &fakeQuiesce{rt: rt, hang: map[string]bool{"stuck": true}, fence: map[string]bool{}}
 	store.Quiesce = q
 	store.Outbox = OpenOutbox(filepath.Join(t.TempDir(), MailOutboxFile))
 	ops := &Operations{Store: store, Gate: &Gate{ScheduledWait: 20 * time.Second}, Passphrase: func() (string, error) { return store.Passphrase, nil }}
@@ -877,8 +892,8 @@ func TestAModuleThatNeverAnswersIsCopiedAsItIsOnceTheLimitRunsOut(t *testing.T) 
 }
 
 // Another backup started while one waits on a module that never answers calls the
-// wait off at once: the first finishes for every other module, with that one marked
-// not quiet, and the second asks the module again.
+// wait off at once. Modules already released for the second wave also lack a
+// confirmed drain at copy time. The next backup can still drain them under new IDs.
 func TestAnotherBackupCallsOffAWaitOnAModule(t *testing.T) {
 	ops, store, q, _ := hangingOps(t)
 	store.pauseLimit = 2 * time.Second
@@ -901,11 +916,13 @@ func TestAnotherBackupCallsOffAWaitOnAModule(t *testing.T) {
 		t.Fatal(r.err)
 	}
 	entries, _, _ := backupModuleData(t, store, r.meta.ID)
-	if entries["docs"].NotQuiet != "" || entries["intake"].NotQuiet != "" || !strings.Contains(entries["stuck"].NotQuiet, "another backup started") {
-		t.Fatalf("nightly entries %+v", entries)
+	for _, m := range []string{"docs", "intake", "stuck"} {
+		if !strings.Contains(entries[m].NotQuiet, "another backup started") {
+			t.Fatalf("nightly entry for %s: %+v", m, entries[m])
+		}
 	}
 	entries, _, _ = backupModuleData(t, store, next.ID)
-	if entries["docs"].NotQuiet != "" || !strings.Contains(entries["stuck"].NotQuiet, "didn't finish within 3 minutes") {
+	if entries["docs"].NotQuiet != "" || entries["intake"].NotQuiet != "" || !strings.Contains(entries["stuck"].NotQuiet, "didn't finish within 3 minutes") {
 		t.Fatalf("next entries %+v", entries)
 	}
 	if n := countCalls(q, "quiesce:stuck"); n != 2 {

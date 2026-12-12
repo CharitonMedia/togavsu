@@ -139,6 +139,25 @@ func (s *Store) markResumed(backup string, mods []string) error {
 	})
 }
 
+// moveQuiesce records the next hold after the first one was released, before
+// sending the next request. Restart recovery uses the ID of the actual hold.
+func (s *Store) moveQuiesce(from, to, module string) error {
+	found := false
+	err := s.changeQuiesceRecord(func(entries []quiesceEntry) []quiesceEntry {
+		for i := range entries {
+			if entries[i].Backup == from && entries[i].Module == module {
+				found = true
+				entries[i].Backup = to
+			}
+		}
+		return entries
+	})
+	if err == nil && !found {
+		return errors.New("previous module hold is missing from the recovery record")
+	}
+	return err
+}
+
 // markMailed notes that the admins were told module hasn't woken after backup, so a
 // restarted supervisor doesn't tell them again. It reports whether they had been
 // told already.

@@ -254,7 +254,7 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 		sort.Strings(held)
 		// The safety backup a restore takes runs with the modules and the core
 		// stopped. Exit alone does not establish a completed row/file write.
-		var asked []string
+		var holds map[string][]string
 		if reason != reasonSafety {
 			// A stopped container cannot answer quiesce. In particular the
 			// uninstall path has already locked its database login and stopped
@@ -265,7 +265,7 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 					active = append(active, m)
 				}
 			}
-			notQuiet, asked = s.quiesceModules(ctx, id, active)
+			notQuiet, holds = s.quiesceModules(ctx, id, active)
 		} else {
 			notQuiet = map[string]string{}
 			for _, m := range mods {
@@ -273,7 +273,9 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 			}
 		}
 		resume := func() {
-			s.resumeModules(ctx, id, asked)
+			for hold, mods := range holds {
+				s.resumeModules(ctx, hold, mods)
+			}
 		}
 		unfreeze, err := s.ModuleData.FreezeModules(ctx, mods)
 		if err != nil {

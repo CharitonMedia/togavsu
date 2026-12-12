@@ -204,10 +204,10 @@ func (s *Store) StopPauseWaits(reason string) {
 // pauseAnswer is one module's answer to its pause ask.
 type pauseAnswer struct {
 	module string
-	// quiet is set when the module holds its writes; skipped when the core didn't
-	// ask it (not running, so nothing in flight).
-	quiet, skipped bool
-	why            string
+	hold   string
+	// quiet is set when the module confirms it holds its writes.
+	quiet bool
+	why   string
 	// calledOff is set when the limit or a stop ended the ask before the module
 	// answered.
 	calledOff bool
@@ -224,7 +224,7 @@ func (s *Store) waitLimit() time.Duration {
 // askPause asks the core to quiesce one module and reads its answer. It waits up to
 // the pause limit; a stop can end the wait sooner.
 func (s *Store) askPause(ctx context.Context, backup, module string) pauseAnswer {
-	a := pauseAnswer{module: module}
+	a := pauseAnswer{module: module, hold: backup}
 	lctx, cancel := context.WithTimeoutCause(ctx, s.waitLimit(), pauseCalledOff{reason: "it didn't finish within " + pauseLimitText, limit: true})
 	defer cancel()
 	var results []QuiesceResult
@@ -257,7 +257,7 @@ func (s *Store) askPause(ctx context.Context, backup, module string) pauseAnswer
 		case quiesceQuiet:
 			a.quiet = true
 		case quiesceSkip:
-			a.skipped = true
+			a.why = "the core skipped a module with a running container"
 		default:
 			a.why = Scrub(r.Error)
 			if a.why == "" {
@@ -285,15 +285,18 @@ func (s *Store) askPause(ctx context.Context, backup, module string) pauseAnswer
 //
 // Before it asks, it records the modules in the quiesce record, so a supervisor that
 // stops before the resume wakes them on its next start; if the record can't be
-// written, it doesn't ask. A module the core skipped (not running) has nothing in
-// flight. A failed call leaves that module not quiet; the backup still pauses it and
-// goes on.
-func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string) (map[string]string, []string) {
+// written, it doesn't ask. A skipped or failed call leaves a running module not
+// quiet; the backup still pauses it and goes on.
+func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string) (map[string]string, map[string][]string) {
 	notQuiet := map[string]string{}
 	if s.Quiesce == nil || len(mods) == 0 {
 		return notQuiet, nil
 	}
 	ask := append([]string(nil), mods...)
+	// Register before writing the recovery record so competing operations can
+	// cancel the waits even while that write is in progress.
+	wctx, done := s.pauseWaits.add(ctx, backup, "")
+	defer done()
 	s.quiesceGate.opened(backup)
 	if err := s.markQuiesced(backup, ask); err != nil {
 		s.quiesceGate.closed(backup)
@@ -307,13 +310,16 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 	// One cancellation registration covers both waves and the interim resumes.
 	// A competing operation must not allow a fresh second-wave pause after
 	// it has already called off this backup's waits.
-	wctx, done := s.pauseWaits.add(ctx, backup, "")
-	defer done()
+	// The SDK fences any later pause bearing a resumed ID. Give the copy wave
+	// its own ID so it can drain again without accepting delayed first-wave calls.
+	copyHold := backup + copyHoldSuffix
+	holds := map[string][]string{}
 	answers := make(chan pauseAnswer, len(ask))
 	// askOne asks module once its release (when it had one) is done, so a late
 	// resume never reaches it after the second ask.
 	askOne := func(m string, after <-chan pauseAnswer) {
 		go func() {
+			hold := backup
 			if after != nil {
 				select {
 				case r := <-after:
@@ -325,8 +331,15 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 					answers <- s.askPause(wctx, backup, m)
 					return
 				}
+				if wctx.Err() == nil {
+					if err := s.moveQuiesce(backup, copyHold, m); err != nil {
+						answers <- pauseAnswer{module: m, hold: backup, why: "couldn't record the second pause: " + Scrub(err.Error())}
+						return
+					}
+					hold = copyHold
+				}
 			}
-			answers <- s.askPause(wctx, backup, m)
+			answers <- s.askPause(wctx, hold, m)
 		}()
 	}
 	for _, m := range ask {
@@ -345,21 +358,24 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 			go func() {
 				left, why, _ := s.tryResume(wctx, backup, []string{a.module})
 				if len(left) > 0 {
-					released <- pauseAnswer{module: a.module, why: "interim resume not confirmed: " + why[a.module], calledOff: true}
+					released <- pauseAnswer{module: a.module, hold: backup, why: "interim resume not confirmed: " + why[a.module], calledOff: true}
 					return
 				}
 				released <- pauseAnswer{module: a.module, quiet: true}
 			}()
-		case a.quiet, a.skipped:
 		default:
-			notQuiet[a.module] = a.why
-			slog.Warn("backup: module didn't finish its work before the copy", "backup", backup, "module", a.module, "err", a.why)
-			if a.calledOff {
-				s.mailPauseUnanswered(ctx, backup, a.module, a.why)
+			holds[a.hold] = append(holds[a.hold], a.module)
+			if !a.quiet {
+				notQuiet[a.module] = a.why
+				slog.Warn("backup: module didn't finish its work before the copy", "backup", backup, "module", a.module, "err", a.why)
+				if a.calledOff {
+					s.mailPauseUnanswered(ctx, a.hold, a.module, a.why)
+				}
 			}
 		}
 		if out == 0 && len(again) > 0 {
 			firstRound = false
+			s.quiesceGate.opened(copyHold)
 			for m, released := range again {
 				askOne(m, released)
 			}
@@ -367,8 +383,15 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 			again = map[string]chan pauseAnswer{}
 		}
 	}
-	return notQuiet, ask
+	for _, hold := range []string{backup, copyHold} {
+		if len(holds[hold]) == 0 {
+			s.quiesceGate.closed(hold)
+		}
+	}
+	return notQuiet, holds
 }
+
+const copyHoldSuffix = ":copy"
 
 // mailPauseUnanswered tells the admins, once for module and backup, that the backup
 // copied the module as it was because it didn't answer the pause.
@@ -383,7 +406,7 @@ func (s *Store) mailPauseUnanswered(ctx context.Context, backup, module, why str
 	if already {
 		return
 	}
-	body := fmt.Sprintf("Backup %s asked the %s module to finish its work and hold its writes. The module didn't answer, and the backup went on without it: %s.", backup, module, why)
+	body := fmt.Sprintf("Backup %s asked the %s module to finish its work and hold its writes. The module didn't answer, and the backup went on without it: %s.", strings.TrimSuffix(backup, copyHoldSuffix), module, why)
 	body += " The backup copied the module's data folder as it was and marked that copy not quiet. The other modules were backed up as usual."
 	body += " A not-quiet copy can be restored, but it is never used to clear the module's data when the module is uninstalled."
 	body += "\n\nThe next backup asks the module again. If this keeps happening, disable the module and enable it again to restart it."
@@ -551,7 +574,7 @@ func (s *Store) mailStillQuiet(ctx context.Context, backup, module, why string) 
 		return
 	}
 	since := s.quiescedEntries(backup)[module].Since
-	body := fmt.Sprintf("Backup %s asked the %s module to finish its work and hold its writes", backup, module)
+	body := fmt.Sprintf("Backup %s asked the %s module to finish its work and hold its writes", strings.TrimSuffix(backup, copyHoldSuffix), module)
 	if !since.IsZero() {
 		body += " at " + since.Format(time.RFC1123)
 	}

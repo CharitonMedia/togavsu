@@ -115,8 +115,8 @@ func TestModuleContainerOnDocker(t *testing.T) {
 // holds a row, a backup takes pg_dump and copies the files into the encrypted archive,
 // the rows and files change, and the restore puts the database back through the
 // clean-database swap and the folder back exactly (hidden files, folders, links and
-// owner included). The module stays stopped until the admin starts it, then answers
-// with the restored rows and files in place. Deleting the data removes the volume.
+// owner included). The matching module resumes on its own, and reconnect preserves
+// the restored files. Deleting the data removes the volume.
 // scripts/ci/test-module-container.sh sets the env.
 func TestModuleDataBackupRestoreOnDocker(t *testing.T) {
 	image, digest, network := os.Getenv("TOGAVSU_MODULE_IT_IMAGE"), os.Getenv("TOGAVSU_MODULE_IT_DIGEST"), os.Getenv("TOGAVSU_MODULE_IT_NETWORK")
@@ -223,6 +223,7 @@ func TestModuleDataBackupRestoreOnDocker(t *testing.T) {
 	if len(rec.ModulesStopped) != 0 {
 		t.Fatalf("modules stopped %q", rec.ModulesStopped)
 	}
+	probe(t, network, client.BaseURL("matter-clock")+"/healthz")
 	if marks := docker(t, "ps", "-aq", "--filter", "label=togavsu.helper.volume="+vol); marks != "" {
 		t.Fatalf("helpers after restore %q", marks)
 	}

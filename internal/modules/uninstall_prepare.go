@@ -28,22 +28,24 @@ func (s *Service) setPreparation(ctx context.Context, id, state string) error {
 // drainForDelete asks the installed module to acknowledge its write hold before
 // the database sessions or container can be stopped.
 func (s *Service) drainForDelete(ctx context.Context, id, op string) error {
-	results, err := s.Quiesce(ctx, QuiesceActionQuiesce, op, []string{id})
+	targets := []string{id}
+	results, err := s.Quiesce(ctx, QuiesceActionQuiesce, op, targets)
 	if err != nil {
 		return err
 	}
-	if len(results) != 1 || results[0].State != QuiesceQuiet {
+	if len(results) != len(targets) || results[0].Module != id || results[0].State != QuiesceQuiet {
 		return fmt.Errorf("module %s did not confirm its writes had drained: %v", id, results)
 	}
 	return nil
 }
 
 func (s *Service) resumePreparation(ctx context.Context, id, op string) error {
-	results, err := s.Quiesce(ctx, QuiesceActionResume, op, []string{id})
+	targets := []string{id}
+	results, err := s.Quiesce(ctx, QuiesceActionResume, op, targets)
 	if err != nil {
 		return err
 	}
-	if len(results) != 1 || results[0].State != QuiesceResumed {
+	if len(results) != len(targets) || results[0].Module != id || results[0].State != QuiesceResumed {
 		return fmt.Errorf("module %s did not confirm that its write hold ended: %v", id, results)
 	}
 	return nil
@@ -153,15 +155,10 @@ func (s *Service) RecoverPreparedUninstalls(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// prepareEnabledDelete takes the lease before the pause so a competing backup
-// cannot resume it between the drain and the stop. Release the lease before
-// calling the supervisor's full-backup operation.
+// prepareEnabledDelete runs under the lease so a competing backup cannot resume
+// the module between the drain and the stop. Its caller releases the lease before
+// calling the supervisor's full-backup operation or running the returned undo.
 func (s *Service) prepareEnabledDelete(ctx context.Context, r modRow) (func(), error) {
-	ctx, release, err := s.leaseWhenFree(ctx, r.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
 	id, err := domain.NewID()
 	if err != nil {
 		return nil, err
@@ -172,7 +169,11 @@ func (s *Service) prepareEnabledDelete(ctx context.Context, r modRow) (func(), e
 	}
 	undo := func() {
 		recoveryCtx := context.WithoutCancel(ctx)
-		if err := s.recoverPreparedUninstall(recoveryCtx, r); err != nil {
+		current, err := s.row(recoveryCtx, r.ID)
+		if err == nil {
+			err = s.recoverPreparedUninstall(recoveryCtx, current)
+		}
+		if err != nil {
 			log.Printf("modules: recover interrupted uninstall of %s: %v", r.ID, err)
 			body := "An uninstall of the module " + r.ID + " stopped before it deleted anything, and Togavsu couldn't put the module back as it was: " + err.Error() + ". Its recovery intent is saved; it will retry after the running maintenance ends."
 			if err := s.tellAdmins(recoveryCtx, r.ID, "Module "+r.ID+" needs a hand after a stopped uninstall", body); err != nil {

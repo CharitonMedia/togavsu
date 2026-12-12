@@ -329,6 +329,8 @@ func postQuiesce(ctx context.Context, c *http.Client, t quiesceTarget, action, b
 	switch {
 	case action == QuiesceActionQuiesce && !*a.Quiet:
 		return "", errors.New("the module answered that it isn't holding its writes")
+	case action == QuiesceActionQuiesce && a.Backup != "" && a.Backup != backup:
+		return "", errors.New("the module answered that a different backup holds its writes")
 	case action == QuiesceActionResume && *a.Quiet:
 		if a.Backup != "" && backup != "" && a.Backup != backup {
 			return QuiesceSkipped, nil

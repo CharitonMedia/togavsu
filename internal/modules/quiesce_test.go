@@ -277,6 +277,7 @@ func TestQuiesceReadsTheModulesAnswer(t *testing.T) {
 		name, action, answer, state, err string
 	}{
 		{"quiet", modules.QuiesceActionQuiesce, `{"quiet":true,"backup":"bk1"}`, modules.QuiesceQuiet, ""},
+		{"quiet for stale hold", modules.QuiesceActionQuiesce, `{"quiet":true,"backup":"bk2"}`, modules.QuiesceFailed, "a different backup holds"},
 		{"empty", modules.QuiesceActionQuiesce, ``, modules.QuiesceQuiet, ""},
 		{"no quiet field", modules.QuiesceActionQuiesce, `{}`, modules.QuiesceQuiet, ""},
 		{"not quiet", modules.QuiesceActionQuiesce, `{"quiet":false}`, modules.QuiesceFailed, "isn't holding its writes"},
