@@ -475,18 +475,23 @@ func TestContactPageLinksMatterWithRole(t *testing.T) {
 // identifier still count as a disclosure.
 var fixtureUUID = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 
-// fixtureToken matches long hex values such as CSRF tokens, which can hold
-// 3333 by chance.
-var fixtureToken = regexp.MustCompile(`(?i)[0-9a-f]{16,}`)
+// fixtureCSRF finds the page's CSRF token, a random generated value that can
+// hold 3333 or the compact SSN by chance.
+var fixtureCSRF = regexp.MustCompile(`name="csrf(?:-token)?" (?:value|content)="([^"]*)"`)
 
-// hasFixtureSSN reports whether a rendered page shows the fixture SSN or its
-// last four digits anywhere outside generated IDs and tokens.
+// hasFixtureSSN reports whether a rendered page shows the fixture SSN, its
+// compact form or its last four anywhere once generated record IDs and the
+// CSRF token are removed.
 func hasFixtureSSN(page string) bool {
-	page = fixtureUUID.ReplaceAllString(html.UnescapeString(page), " ")
-	if strings.Contains(page, "111-22-3333") || strings.Contains(page, "111223333") {
-		return true
+	page = html.UnescapeString(page)
+	for _, m := range fixtureCSRF.FindAllStringSubmatch(page, -1) {
+		if m[1] != "" {
+			page = strings.ReplaceAll(page, m[1], " ")
+		}
 	}
-	return strings.Contains(fixtureToken.ReplaceAllString(page, " "), "3333")
+	page = fixtureUUID.ReplaceAllString(page, " ")
+	// The full and compact SSN both end in 3333, so this covers all three.
+	return strings.Contains(page, "3333")
 }
 
 func TestFixtureSSNDetection(t *testing.T) {
@@ -508,6 +513,9 @@ func TestFixtureSSNDetection(t *testing.T) {
 		{`<label>SSN</label>3333`, true},
 		{`<input name="ssn_ein" value="ssn3333x">`, true},
 		{`<input type="hidden" name="csrf" value="9f2c41d07b3333a8e6f15c2d9e0b7a4c">`, false},
+		{`<meta name="csrf-token" content="9f2c4111122333307b3a8e6f15c2d9e0"><input type="hidden" name="csrf" value="9f2c4111122333307b3a8e6f15c2d9e0">`, false},
+		{`<input type="hidden" name="csrf" value="9f2c41d07b1a8e6f15c2d9e0b7a4c5d6"><span>0000000000003333</span>`, true},
+		{`<span>00000000000000003333</span>`, true},
 		{`<span>On file</span>`, false},
 	} {
 		if got := hasFixtureSSN(tc.page); got != tc.leak {
