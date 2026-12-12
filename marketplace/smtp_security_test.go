@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -175,7 +176,9 @@ func TestOutboxStalledImplicitTLSRecordsRetryAndContinues(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err = e.m.mailTick(ctx, 200*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+	// The connection's deadline is the send context's, so the read that hits it can
+	// return a net timeout a moment before the context reports its own deadline.
+	if err = e.m.mailTick(ctx, 200*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("expected stalled handshake deadline: %v", err)
 	}
 	select {
