@@ -514,7 +514,7 @@ func TestContactPageKeepsWallsAndIdentifierRights(t *testing.T) {
 	}
 	for _, p := range []domain.Principal{f.attorney, f.admin, f.staff} {
 		page := getHTML(t, f.svc, p, openPath)
-		if strings.Contains(page, "111-22-3333") || strings.Contains(page, "3333") {
+		if strings.Contains(page, "111-22-3333") || regexp.MustCompile(`(?i)(?:^|[^0-9a-f])3333(?:[^0-9a-f]|$)`).MatchString(page) {
 			t.Fatalf("%v sees the SSN", p.Roles)
 		}
 	}

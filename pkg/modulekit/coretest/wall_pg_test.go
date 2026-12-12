@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,12 +24,27 @@ func TestWallLiftsAndRewalls(t *testing.T) {
 		for user, status := range map[*coretest.User]int{c.Admin: admin, c.Attorney: attorney, c.Staff: staff} {
 			user.Must(status, "GET", path, nil)
 		}
-		ids := make([]any, len(members))
+		ids := make([]string, len(members))
 		for i, user := range members {
 			ids[i] = user.ID
 		}
-		if got := wallReader.Must(http.StatusOK, "GET", path+"/wall", nil).JSON["user_ids"]; !reflect.DeepEqual(got, ids) {
-			t.Fatalf("wall members: got %v, want %v", got, ids)
+		got, ok := wallReader.Must(http.StatusOK, "GET", path+"/wall", nil).JSON["user_ids"].([]any)
+		if !ok {
+			t.Fatal("wall user_ids is not an array")
+		}
+		actual := make([]string, len(got))
+		for i, id := range got {
+			var ok bool
+			actual[i], ok = id.(string)
+			if !ok {
+				t.Fatalf("wall member is not a string: %v", id)
+			}
+		}
+		// Membership is a set, not an insertion-ordered list.
+		slices.Sort(ids)
+		slices.Sort(actual)
+		if !slices.Equal(actual, ids) {
+			t.Fatalf("wall members: got %v, want %v", actual, ids)
 		}
 		if got := wallRoles(t, c); !reflect.DeepEqual(got, roles) {
 			t.Fatalf("Wall changed roles: got %v, want %v", got, roles)
