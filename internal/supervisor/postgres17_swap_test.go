@@ -588,7 +588,7 @@ func TestDelayedRenameCannotCommitAfterRecovery(t *testing.T) {
 	if err := os.WriteFile(release, []byte("go\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := <-errc
+	err = <-errc
 	if err == nil {
 		t.Fatal("late rename committed")
 	}
@@ -1115,7 +1115,7 @@ func TestSwapIntentBeforePromoteCannotCommitAfterRecovery(t *testing.T) {
 	if err := os.WriteFile(release, []byte("go\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := <-errc
+	err = <-errc
 	if err == nil {
 		t.Fatal("late promote committed the rename")
 	}

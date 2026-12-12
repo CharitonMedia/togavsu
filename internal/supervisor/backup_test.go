@@ -336,7 +336,11 @@ func TestDestinationRelocationKeepsTheCopyLocation(t *testing.T) {
 		_, err := s.Create(context.Background(), reasonManual)
 		created <- err
 	}()
-	<-started
+	select {
+	case <-started:
+	case got := <-created:
+		t.Fatalf("returned before the blocked step started: %+v", got)
+	}
 	if s.mu.TryLock() {
 		s.mu.Unlock()
 		t.Fatal("store lock was not held while the copy was blocked")
@@ -645,7 +649,11 @@ func TestDeleteWaitsForBlockedCopy(t *testing.T) {
 		_, err := s.Create(context.Background(), reasonManual)
 		errc <- err
 	}()
-	<-started
+	select {
+	case <-started:
+	case got := <-errc:
+		t.Fatalf("returned before the blocked step started: %+v", got)
+	}
 	var id string
 	for id == "" {
 		all, _ := s.List()
@@ -2064,7 +2072,11 @@ func TestDestinationRemovalKeepsTheOwnedLocation(t *testing.T) {
 		_, err := s.Create(context.Background(), reasonManual)
 		errc <- err
 	}()
-	<-started
+	select {
+	case <-started:
+	case got := <-errc:
+		t.Fatalf("returned before the blocked step started: %+v", got)
+	}
 	removed := make(chan error, 1)
 	go func() { removed <- s.DeleteDestination("share") }()
 	select {

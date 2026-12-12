@@ -900,7 +900,11 @@ func TestTerminalRestoreIsPublishedAfterGateRelease(t *testing.T) {
 				})
 				finished <- done
 			}()
-			<-releasing
+			select {
+			case <-releasing:
+			case got := <-finished:
+				t.Fatalf("returned before the blocked step started: %+v", got)
+			}
 			if _, ok := ops.Gate.Try(); ok {
 				t.Fatal("gate free before release")
 			}

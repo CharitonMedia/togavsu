@@ -1413,7 +1413,11 @@ func TestRecoverHoldsAdmission(t *testing.T) {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- ops.Recover(context.Background()) }()
-	<-started
+	select {
+	case <-started:
+	case got := <-errc:
+		t.Fatalf("returned before the blocked step started: %+v", got)
+	}
 	if _, err := ops.Restore(context.Background(), "missing"); !errors.Is(err, ErrBusy) {
 		t.Fatalf("admission during recovery: %v", err)
 	}
