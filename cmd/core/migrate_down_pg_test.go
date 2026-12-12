@@ -151,18 +151,42 @@ func TestMigrateDownCommand(t *testing.T) {
 	}
 	sealed("migrate-down second")
 
-	if len(created) == 0 {
-		t.Fatalf("migration %d created no table, column or function to put in the way", newest)
-	}
 	// Something in the way makes the newest migration fail after the one before it
 	// committed: migrate exits 1 and still names the one that went in.
-	block, clear := blocker(created[0])
+	// The SMTP upgrade inserts a setting and audit row, not a schema object.
+	// Force its real INSERT to fail with a colliding primary key, on a legacy
+	// port-465 fixture where the new setting would otherwise be created.
+	const smtpUpgrade = 2350
+	var object, block, clear string
+	if len(created) == 0 && newest == smtpUpgrade {
+		if _, err := admin.ExecContext(ctx, `INSERT INTO core.settings
+			(id, created_at, updated_at, created_by, key, value)
+			VALUES ('smtp-port-fixture', 1, 1, '019b76da-a800-7000-8000-000000000001', 'mail.smtp_port', '465')`); err != nil {
+			t.Fatal(err)
+		}
+		object = "mail.smtp_security.2350 primary key"
+		block = `INSERT INTO core.settings (id, created_at, updated_at, created_by, key, value)
+			VALUES ('mail.smtp_security.2350', 1, 1, '019b76da-a800-7000-8000-000000000001', 'synthetic.blocker', 'block')`
+		clear = `DELETE FROM core.settings WHERE id = 'mail.smtp_security.2350' AND key = 'synthetic.blocker'`
+	} else {
+		if len(created) == 0 {
+			t.Fatalf("migration %d created no table, column or function to put in the way", newest)
+		}
+		object = created[0]
+		for _, candidate := range created {
+			if strings.HasPrefix(candidate, "table:") {
+				object = candidate
+				break
+			}
+		}
+		block, clear = blocker(object)
+	}
 	if _, err := admin.ExecContext(ctx, block); err != nil {
 		t.Fatalf("%s: %v", block, err)
 	}
 	code, out, errs = migrateNow()
 	if code != 1 || outValue(out, "migrated") != "true" || outValue(out, "applied") != strconv.Itoa(second) {
-		t.Fatalf("migrate with %s in the way: exit %d stdout %q stderr %q", created[0], code, out, errs)
+		t.Fatalf("migrate with %s in the way: exit %d stdout %q stderr %q", object, code, out, errs)
 	}
 	if _, err := admin.ExecContext(ctx, clear); err != nil {
 		t.Fatalf("%s: %v", clear, err)
@@ -171,6 +195,16 @@ func TestMigrateDownCommand(t *testing.T) {
 		t.Fatalf("migrate after clearing the way: exit %d stdout %q stderr %q", code, out, errs)
 	}
 	sealed("migrate again")
+	if newest == smtpUpgrade {
+		var value string
+		var audits int
+		if err := admin.QueryRowContext(ctx, `SELECT value FROM core.settings WHERE key = 'mail.smtp_security'`).Scan(&value); err != nil || value != "starttls" {
+			t.Fatalf("SMTP upgrade retry: value=%q err=%v", value, err)
+		}
+		if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM core.audit_log WHERE entity = 'setting' AND entity_id = 'mail.smtp_security' AND reason LIKE 'migration 2350:%'`).Scan(&audits); err != nil || audits != 1 {
+			t.Fatalf("SMTP upgrade audit: count=%d err=%v", audits, err)
+		}
+	}
 
 	// Undoing the migrations from the one that created an append-only table (2300, the
 	// trust reconciliation sign-offs) to the newest drops that table. That is a good

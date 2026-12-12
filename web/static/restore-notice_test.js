@@ -557,7 +557,7 @@ const isPost = (init) => init && init.method === "POST";
 
 test("a checked POST is sent by fetch and follows Togavsu's redirect", async () => {
   const p = load({ respond: (now, url, init) => (isPost(init)
-    ? { status: 200, redirected: true, url: "https://firm.example/matters/1?notice=Saved", headers: { "content-type": "text/html" }, text: "<p>ok</p>" }
+    ? { status: 200, redirected: true, url: "https://firm.example/matters/1?notice=Saved", headers: { "content-type": "text/html", "content-security-policy": keptPolicy }, text: "<!doctype html><html><head></head><body>ok</body></html>" }
     : { status: 200, body: { state: "none" } }) });
   await p.flush();
   const f = form(p, { method: "post", action: "/matters/1/notes" });
@@ -570,7 +570,42 @@ test("a checked POST is sent by fetch and follows Togavsu's redirect", async () 
   assert.strictEqual(post.url, "https://firm.example/matters/1/notes");
   assert.strictEqual(String(post.init.body), "csrf=t&note=Called+the+client");
   assert.strictEqual(f.navigated, 0, "the page never left on its own");
-  assert.deepStrictEqual(p.assigned, ["https://firm.example/matters/1?notice=Saved"]);
+  assert.deepStrictEqual(p.assigned, []);
+  assert.deepStrictEqual(p.pushed, ["https://firm.example/matters/1?notice=Saved"]);
+  assert.ok(p.doc.written.some(x => x.includes("<body>ok</body>")));
+});
+
+test("an ordinary redirect preserves the form if its GET is interrupted", async () => {
+  for (const destination of ["network", { status: 503, headers: { "togavsu-unavailable": "1" } }, { status: 502 }, { status: 200, headers: { "content-type": "text/html", "content-security-policy": keptPolicy }, text: "drop" }]) {
+    const p = load({ respond: (now, url, init) => isPost(init)
+      ? { status: 204, headers: { "togavsu-location": "/matters/1?error=Invalid" } }
+      : url.includes("error=Invalid") ? destination : { status: 200, body: { state: "none" } } });
+    await p.flush();
+    const f = form(p, { method: "post", action: "/matters/1/notes" });
+    f.fields = [["note", "Keep my text"]];
+    p.doc.dispatch("submit", { target: f });
+    await p.flush();
+    assert.deepStrictEqual(p.pushed, []);
+    assert.deepStrictEqual(p.assigned, []);
+    assert.deepStrictEqual(p.doc.written, []);
+    assert.strictEqual(f.fields[0][1], "Keep my text");
+    assert.strictEqual(p.requests.filter(r => isPost(r.init)).length, 1);
+    assert.ok(p.overlay());
+  }
+});
+
+test("an ordinary redirect reads and displays its destination without another GET", async () => {
+  const p = load({ respond: (now, url, init) => isPost(init)
+    ? { status: 204, headers: { "togavsu-location": "/matters/1?error=Invalid" } }
+    : url.includes("error=Invalid") ? { status: 200, headers: { "content-type": "text/html", "content-security-policy": keptPolicy }, text: "<!doctype html><html><head></head><body>Validation error</body></html>" } : { status: 200, body: { state: "none" } } });
+  await p.flush();
+  const f = form(p, { method: "post", action: "/matters/1/notes" });
+  p.doc.dispatch("submit", { target: f });
+  await p.flush();
+  assert.deepStrictEqual(p.assigned, []);
+  assert.deepStrictEqual(p.pushed, ["https://firm.example/matters/1?error=Invalid"]);
+  assert.ok(p.doc.written.some(x => x.includes("Validation error")));
+  assert.strictEqual(p.requests.filter(r => r.url.includes("error=Invalid")).length, 1);
 });
 
 test("a save that sends staff to the payment provider goes there, as a native submit would", async () => {
@@ -605,9 +640,11 @@ test("pressing save again while the save is still on its way sends it once", asy
   for (let i = 0; i < 3; i++) assert.ok(p.doc.dispatch("submit", { target: f }).defaultPrevented, "press " + i + " held");
   await p.flush();
   assert.strictEqual(p.requests.filter((r) => isPost(r.init)).length, 1, "no second save while the first is out");
-  answer({ status: 200, redirected: true, url: "https://firm.example/matters/1?notice=Saved", headers: { "content-type": "text/html" }, text: "<p>ok</p>" });
+  answer({ status: 200, redirected: true, url: "https://firm.example/matters/1?notice=Saved", headers: { "content-type": "text/html", "content-security-policy": keptPolicy }, text: "<!doctype html><html><head></head><body>ok</body></html>" });
   await p.flush();
-  assert.deepStrictEqual(p.assigned, ["https://firm.example/matters/1?notice=Saved"]);
+  assert.deepStrictEqual(p.assigned, []);
+  assert.deepStrictEqual(p.pushed, ["https://firm.example/matters/1?notice=Saved"]);
+  assert.ok(p.doc.written.some(x => x.includes("<body>ok</body>")));
   p.doc.dispatch("submit", { target: f });
   await p.flush();
   assert.strictEqual(p.requests.filter((r) => isPost(r.init)).length, 2, "a later press saves again");
@@ -701,7 +738,7 @@ test("a save the core's restore hold refuses says it didn't save", async () => {
 test("a payment whose outcome is unknown shows its own 502 page", async () => {
   // Not Togavsu being down: the handler's answer tells the payer what to do.
   const p = load({ respond: (now, url, init) => (isPost(init)
-    ? { status: 502, headers: { "content-type": "text/html; charset=utf-8" }, text: "<p>Contact the firm before you try again</p>" }
+    ? { status: 502, headers: { "content-type": "text/html; charset=utf-8", "togavsu-save-response": "1" }, text: "<p>Contact the firm before you try again</p>" }
     : { status: 200, body: { state: "none" } }) });
   await p.flush();
   const f = form(p, { method: "post", action: "/portal/plans/9/authorize" });
@@ -709,6 +746,25 @@ test("a payment whose outcome is unknown shows its own 502 page", async () => {
   await p.flush();
   assert.deepStrictEqual(p.doc.written, ["open", "<p>Contact the firm before you try again</p>", "close"]);
   assert.strictEqual(p.overlay(), null, "no outage box");
+});
+
+test("a legacy proxy gateway error preserves the form and never resends", async () => {
+  for (const status of [502, 503, 504]) {
+    const p = load({ respond: (now, url, init) => (isPost(init)
+      ? { status, headers: { "content-type": "text/html" }, text: "<h1>Gateway error</h1>" }
+      : { status: 200, body: { state: "none" } }) });
+    await p.flush();
+    const f = form(p, { method: "post" });
+    f.fields = [["note", "Keep this draft"]];
+    p.doc.dispatch("submit", { target: f });
+    await p.flush();
+    assert.deepStrictEqual(p.doc.written, []);
+    assert.deepStrictEqual(p.assigned, []);
+    assert.ok(p.overlay() && /may have saved/.test(p.overlay().textContent));
+    await p.advance(10000);
+    assert.strictEqual(p.requests.filter((r) => isPost(r.init)).length, 1);
+    assert.deepStrictEqual(f.fields, [["note", "Keep this draft"]]);
+  }
 });
 
 test("a save that gets no answer at all keeps the page", async () => {
@@ -760,6 +816,7 @@ test("a form's own 401 page shows; a 401 error asks to sign in", async () => {
 test("a save posts to the form's action even when a control is named action", async () => {
   const p = load({ respond: (now, url, init) => (isPost(init)
     ? { status: 204, headers: { "togavsu-location": "/doctender/items/7" } }
+    : url.endsWith("/doctender/items/7") ? { status: 200, headers: { "content-type": "text/html", "content-security-policy": keptPolicy }, text: "<!doctype html><html><head></head><body>ok</body></html>" }
     : { status: 200, body: { state: "none" } }) });
   await p.flush();
   const f = form(p, { method: "post", action: "/doctender/items/7/decide" });

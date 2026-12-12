@@ -770,7 +770,7 @@ func TestBackupUploadRestorableOnlyOnceAudited(t *testing.T) {
 	last := func() testkit.Resp { return sendBackupPart(bot, token, "bytes 3-5/6", "def") }
 	restore := func(want int) {
 		t.Helper()
-		bot.must(want, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
+		bot.must(want, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	}
 
 	// A real filesystem error during rename must leave the complete part
@@ -909,7 +909,7 @@ func TestBackupUploadFinishedNameOnlyAfterCommit(t *testing.T) {
 	if data, err := os.ReadFile(base + publishingArchiveSuffix); err != nil || string(data) != "abcdef" {
 		t.Fatalf("archive under its interim name: %q, %v", data, err)
 	}
-	bot.must(http.StatusUnprocessableEntity, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
+	bot.must(http.StatusUnprocessableEntity, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	// Cleanup before the cutoff keeps the upload, so it can be sent again.
 	app.backups.sweepHourly(ctx)
 	if !exists(base+publishingArchiveSuffix) || exists(base+uploadedArchiveSuffix) {
@@ -973,7 +973,7 @@ func TestBackupUploadFinishedNameOnlyAfterCommit(t *testing.T) {
 		t.Fatal("cleanup did not finish the rename of a committed upload")
 	}
 	interrupt()
-	bot.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
+	bot.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	sup.mu.Lock()
 	defer sup.mu.Unlock()
 	if sup.uploadBody != "abcdef" {

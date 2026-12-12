@@ -3,9 +3,9 @@ package core
 import (
 	"bufio"
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -55,9 +55,9 @@ const (
 	saveAnswerParam  = "togavsu_answer"
 	saveAnswerHeader = "Togavsu-Answer"
 	saveAnswerMax    = 8 << 20
-	saveAnswerTTL    = 2 * time.Minute // from the save's answer to the browser's load
-	saveAnswerBack   = time.Hour       // how long a shown answer's address leads back
-	saveAnswerBytes  = 64 << 20        // all kept answers together
+	saveAnswerTTL    = domain.SavedAnswerTTL     // from the save's answer to the browser's load
+	saveAnswerBack   = domain.SavedAnswerBackTTL // how long a shown answer's address leads back
+	saveAnswerBytes  = 64 << 20                  // all kept answers together
 )
 
 // answerViewer is who a request is signed in as, the user, the session and its roles,
@@ -132,16 +132,16 @@ func (a *saveAnswers) put(ans *savedAnswer) (string, error) {
 	a.order = append(a.order, tok)
 	a.bytes += len(ans.body)
 	// Drop what has expired, then the oldest while over the total.
-	for len(a.order) > 0 {
-		old := a.byTok[a.order[0]]
+	for i, oldest := range a.order {
+		old := a.byTok[oldest]
 		if old != nil && old.expires.After(now) && a.bytes <= saveAnswerBytes {
 			break
 		}
 		if old != nil {
 			a.bytes -= len(old.body)
-			delete(a.byTok, a.order[0])
+			delete(a.byTok, oldest)
 		}
-		a.order = a.order[1:]
+		a.order = a.order[i+1:]
 	}
 	return tok, nil
 }
@@ -152,7 +152,7 @@ func (a *saveAnswers) take(tok, path string, session [32]byte) (ans *savedAnswer
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	k, ok := a.byTok[tok]
-	if !ok || k.path != path || !k.expires.After(a.now()) || subtle.ConstantTimeCompare(k.session[:], session[:]) != 1 {
+	if !ok || k.path != path || !k.expires.After(a.now()) || !hmac.Equal(k.session[:], session[:]) {
 		return nil, ""
 	}
 	if k.shown {
@@ -193,7 +193,8 @@ func ownerKey(owner answerOwner, r *http.Request) ([32]byte, answerViewer, bool)
 	}
 	// Asked as a page load: a save's own request is a write and carries its form.
 	get := r.Clone(r.Context())
-	get.Method, get.Body, get.ContentLength = http.MethodGet, http.NoBody, 0
+	var emptyLength int64
+	get.Method, get.Body, get.ContentLength = http.MethodGet, http.NoBody, emptyLength
 	get.Header = r.Header.Clone()
 	get.Header.Del("Content-Type")
 	v, ok := owner(get)
@@ -286,6 +287,14 @@ func (s *saveWriter) WriteHeader(code int) {
 		return
 	}
 	s.wrote = true
+	// A handler's own gateway error can carry important payment instructions.
+	// Distinguish that response from a legacy proxy's unmarked gateway error.
+	switch code {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		if s.Header().Get("Togavsu-Unavailable") == "" {
+			s.Header().Set("Togavsu-Save-Response", "1")
+		}
+	}
 	if code >= http.StatusMultipleChoices && code < http.StatusBadRequest && code != http.StatusNotModified {
 		if loc := s.Header().Get("Location"); loc != "" {
 			h := s.Header()

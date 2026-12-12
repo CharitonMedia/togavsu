@@ -460,7 +460,7 @@ func (h *handlers) restoreHold(w http.ResponseWriter, _ *http.Request) {
 	if err != nil {
 		h.log.Warn("restore hold: journal unreadable", "error", Scrub(err.Error()))
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"hold": hold})
+	writeJSON(w, http.StatusOK, map[string]bool{"hold": hold, "request_lookup": true})
 }
 
 func (h *handlers) getRestore(w http.ResponseWriter, r *http.Request) {
@@ -496,7 +496,7 @@ func (h *handlers) listRestores(w http.ResponseWriter, r *http.Request) {
 		if ok {
 			out = append(out, rec)
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"restores": out})
+		writeJSON(w, http.StatusOK, map[string]any{"restores": out, "request_lookup": request})
 		return
 	}
 	events, err := h.events("restore")

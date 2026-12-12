@@ -477,32 +477,50 @@
     } catch (e) { return lostAnswer(); }
     if (u.origin !== here.origin || !u.searchParams.has("togavsu_answer")) return lostAnswer();
     return fetch(u.href, { credentials: "same-origin", redirect: "manual", cache: "no-store", headers: { Accept: "text/html" } }).then(function (r) {
-      var h = r.headers;
-      if (r.redirected || maintenance(r) || !h || h.get("Togavsu-Answer") !== "1" || !/^text\/html(?:;|$)/i.test(h.get("Content-Type") || "")) return lostAnswer();
-      // The shell's ordinary pages all have the same CSP. Do not turn a page
-      // with a different policy into a document.write under the old policy.
-      var policy = h.get("Content-Security-Policy");
-      if (policy !== "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'") return lostAnswer();
-      return r.text().then(function (html) {
-        // document.write inherits the old document's policy, not the fetched
-        // response's headers. Reapply the ordinary shell policy before any
-        // replayed resources load (frame-ancestors is enforced by the old
-        // shell's response header and is not supported in a meta policy).
-        var head = /^(\s*<!doctype html>\s*<html(?:\s[^>]*)?>\s*<head>)/i;
-        if (!head.test(html)) return lostAnswer();
-        html = html.replace(head, function (prefix) {
-          return prefix + '<meta http-equiv="Content-Security-Policy" content="' +
-            policy.replace("; frame-ancestors 'none'", "") + '">';
-        });
-        // Only now is the original form safe to replace. A failed body read
-        // leaves it untouched. Back to a previous entry reloads that URL.
-        try { window.history.pushState(null, "", u.href); } catch (e) { return lostAnswer(); }
-        stopPage();
-        document.open();
-        document.write(html);
-        document.close();
-        window.addEventListener("popstate", function () { window.location.reload(); }, { once: true });
-      }, lostAnswer);
+      if (r.redirected || !r.headers || r.headers.get("Togavsu-Answer") !== "1") return lostAnswer();
+      return receiveShell(r, u);
+    }, lostAnswer);
+  }
+  // Read a same-origin redirect destination before replacing the current form.
+  // A preflight followed by a second, native GET would reopen the outage race.
+  function receiveRedirect(moved, action, signOut, response) {
+    var u, here;
+    try { here = new URL(window.location.href); u = new URL(moved, action); } catch (e) { return lostAnswer(); }
+    if (u.protocol !== "http:" && u.protocol !== "https:") return lostAnswer();
+    if (u.origin !== here.origin || signOut) { window.location.assign(moved); return null; }
+    if (toSignIn(u.href)) { showSignIn(); return null; }
+    if (response) return receiveShell(response, u);
+    return fetch(u.href, { credentials: "same-origin", redirect: "follow", cache: "no-store", headers: { Accept: "text/html" } }).then(function (r) {
+      var final;
+      try { final = new URL(r.url || u.href); } catch (e) { return lostAnswer(); }
+      if (final.origin !== here.origin) return lostAnswer();
+      if (toSignIn(final.href)) { showSignIn(); return null; }
+      if (r.status < 200 || r.status >= 400) return lostAnswer();
+      return receiveShell(r, final);
+    }, lostAnswer);
+  }
+  function receiveShell(r, u) {
+    var h = r.headers;
+    if (maintenance(r) || r.status >= 500 || !h || !/^text\/html(?:;|$)/i.test(h.get("Content-Type") || "")) return lostAnswer();
+    // The shell's ordinary pages all have the same CSP. Do not turn a page
+    // with a different policy into a document.write under the old policy.
+    var policy = h.get("Content-Security-Policy");
+    if (policy !== "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'") return lostAnswer();
+    return r.text().then(function (html) {
+      // document.write inherits the old document's policy. Reapply the
+      // ordinary shell policy before any replayed resources load.
+      var head = /^(\s*<!doctype html>\s*<html(?:\s[^>]*)?>\s*<head>)/i;
+      if (!head.test(html)) return lostAnswer();
+      html = html.replace(head, function (prefix) {
+        return prefix + '<meta http-equiv="Content-Security-Policy" content="' +
+          policy.replace("; frame-ancestors 'none'", "") + '">';
+      });
+      try { window.history.pushState(null, "", u.href); } catch (e) { return lostAnswer(); }
+      stopPage();
+      document.open();
+      document.write(html);
+      document.close();
+      window.addEventListener("popstate", function () { window.location.reload(); }, { once: true });
     }, lostAnswer);
   }
   function send(f, by) {
@@ -529,6 +547,11 @@
       // saved. Caddy's maintenance answer can also come when the core dropped the
       // connection after saving, so that one may have saved.
       if (maintenance(r)) return r.headers.get("Togavsu-Unavailable") === "held" ? notSaved(r) : lostAnswer();
+      // An older Caddy configuration can return a bare gateway error. Only an
+      // explicit core response identifies the handler's own error. Otherwise
+      // the save outcome is unknown and the populated form must stay put.
+      if ((r.status === 502 || r.status === 503 || r.status === 504) &&
+          (!r.headers || r.headers.get("Togavsu-Save-Response") !== "1")) return lostAnswer();
       // A sign-in that ended answers 401 with an error, not a page. A form's own 401
       // page, like a portal password change with the wrong current password, is its
       // answer and shows as a native submit would.
@@ -538,10 +561,10 @@
       // redirect comes back as an address (core savenav.go), since a fetch can't
       // follow one to another site, like a payment provider's card page.
       var moved = (r.headers && r.headers.get && r.headers.get("Togavsu-Location")) || "";
-      if (moved && toSignIn(moved) && !/\/(?:logout|portal\/sign-out)(?:[?#]|$)/.test(action)) { showSignIn(); return null; }
+      var signOut = /\/(?:logout|portal\/sign-out)(?:[?#]|$)/.test(action);
       if (moved && r.headers.get("Togavsu-Answer") === "1") return receiveKeptPage(moved);
-      if (moved) { window.location.assign(moved); return null; }
-      if (r.redirected) { window.location.assign(r.url); return null; }
+      if (moved) return receiveRedirect(moved, action, signOut);
+      if (r.redirected) return receiveRedirect(r.url, action, signOut, r);
       // A connection that drops while the answer is read leaves the save's outcome
       // unknown, the same as one that drops before Togavsu answers.
       var unread = function () { return lostAnswer(); };

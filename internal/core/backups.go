@@ -1354,7 +1354,8 @@ func (b *backups) precheck(r *http.Request, raw []byte) *sourceCheck {
 	r2 := r.Clone(r.Context())
 	r2.Body = io.NopCloser(bytes.NewReader(raw))
 	req, err := b.restoreRequest(r2)
-	if err != nil || req.warning == 0 {
+	var immediate int // zero warning means the restore starts immediately
+	if err != nil || req.warning == immediate {
 		return nil
 	}
 	return &sourceCheck{src: req.src, held: req.held, err: b.checkSource(r.Context(), req)}
@@ -1410,6 +1411,9 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 	}
 	b.sched.settle(r.Context())
 	if err := b.sched.supervisorBusy(r.Context()); err != nil {
+		return 0, nil, err
+	}
+	if err := b.requireRestoreLookup(r.Context()); err != nil {
 		return 0, nil, err
 	}
 	now := b.now()
@@ -1496,6 +1500,10 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 // restore takes, and the one a countdown takes when it ends. The restore replaces
 // this database, so the audit row is written first.
 func (b *backups) startRestore(ctx context.Context, p domain.Principal, src restoreSource) (supRestore, error) {
+	// The supervisor may have changed since a countdown was admitted.
+	if err := b.requireRestoreLookup(ctx); err != nil {
+		return supRestore{}, err
+	}
 	if err := b.syncPassphrase(ctx); err != nil {
 		return supRestore{}, err
 	}
@@ -1550,16 +1558,33 @@ func admitUnsure(err error) bool {
 	return !errors.As(err, &fe) && !errors.As(err, &ae)
 }
 
+// requireRestoreLookup verifies the running supervisor before admitting a new
+// restore. An old supervisor can ignore the request ID and cannot safely
+// reconcile an uncertain POST. Merely having a new core is not sufficient.
+func (b *backups) requireRestoreLookup(ctx context.Context) error {
+	var caps struct {
+		RequestLookup bool `json:"request_lookup"`
+	}
+	if err := b.call(ctx, http.MethodGet, "/v1/restores/hold", "", nil, &caps); err != nil {
+		return err
+	}
+	if !caps.RequestLookup {
+		return domain.Conflict("Update the supervisor before starting a restore: it cannot confirm the outcome of a restore request.")
+	}
+	return nil
+}
+
 // restoreByRequest finds the restore the supervisor took under request id req. The
 // supervisor looks it up in memory and its journal as well as its ledger, so a
-// restore still running whose ledger line was never written is found. A supervisor
-// that ignores ?request= answers its whole list, which is filtered here.
+// restore still running whose ledger line was never written is found. A negative
+// answer is authoritative only when the supervisor explicitly echoes the lookup.
 func (b *backups) restoreByRequest(ctx context.Context, req string) (supRestore, bool, error) {
 	if req == "" {
 		return supRestore{}, false, nil
 	}
 	var got struct {
-		Restores []supRestore `json:"restores"`
+		Restores      []supRestore `json:"restores"`
+		RequestLookup string       `json:"request_lookup"`
 	}
 	if err := b.call(ctx, http.MethodGet, "/v1/restores?request="+url.QueryEscape(req), "", nil, &got); err != nil {
 		return supRestore{}, false, err
@@ -1568,6 +1593,9 @@ func (b *backups) restoreByRequest(ctx context.Context, req string) (supRestore,
 		if rec.Request == req {
 			return rec, true, nil
 		}
+	}
+	if got.RequestLookup != req {
+		return supRestore{}, false, domain.Conflict("The supervisor could not confirm the outcome of this restore request. Update the supervisor before reconciling the restore; do not start it again while its outcome is unknown.")
 	}
 	return supRestore{}, false, nil
 }

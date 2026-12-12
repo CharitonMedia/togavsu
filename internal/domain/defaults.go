@@ -242,3 +242,14 @@ const (
 	MailSecuritySTARTTLS    = "starttls"
 	MailSecurityImplicitTLS = "implicit_tls"
 )
+
+// Restore-file lock polling is an internal cancellation granularity, not a firm setting.
+const RestoreFileLockPoll = 25 * time.Millisecond
+
+// SavedAnswerTTL limits how long a session's sensitive POST response is kept in
+// memory. SavedAnswerBackTTL limits its body-free navigation tombstone. These
+// are fixed security/lifecycle bounds, not firm-configurable retention policy.
+const (
+	SavedAnswerTTL     = 2 * time.Minute
+	SavedAnswerBackTTL = time.Hour
+)

@@ -64,10 +64,14 @@ try {
   await page.waitForFunction(() => !document.getElementById("restore-overlay"), { timeout: 45000 });
   check(true, "the box goes away when Togavsu answers again");
   check((await page.$eval("#pf-phone", (el) => el.value)) === plan.phone, "the typed phone is still there after the box goes");
-  await Promise.all([
-    page.waitForNavigation({ waitUntil: "networkidle0", timeout: 30000 }),
-    page.click("form[action='/me/profile'] button[type=submit]"),
-  ]);
+  {
+    const old = await page.$("#pf-phone");
+    await Promise.all([
+      page.waitForFunction(el => !el.isConnected && document.readyState === "complete" && location.search.includes("notice=") && document.querySelector("#pf-phone") && document.body.innerText.includes("Saved your profile."), { timeout: 30000 }, old),
+      page.click("form[action='/me/profile'] button[type=submit]"),
+    ]);
+    await old.dispose();
+  }
   check((await page.$eval("#pf-phone", (el) => el.value)) === plan.phone, "pressing Save again saves the phone");
 
   // 2. Togavsu stops between the check and the save: the save itself gets the
@@ -89,11 +93,52 @@ try {
   await buttons[buttons.length - 1].click(); // Close
   await page.waitForFunction(() => !document.getElementById("restore-overlay"), { timeout: 5000 });
   check((await page.$eval("#pf-phone", (el) => el.value)) === plan.phone2, "the typed phone is still there after Close");
-  await Promise.all([
-    page.waitForNavigation({ waitUntil: "networkidle0", timeout: 30000 }),
-    page.click("form[action='/me/profile'] button[type=submit]"),
-  ]);
+  {
+    const old = await page.$("#pf-phone");
+    await Promise.all([
+      page.waitForFunction(el => !el.isConnected && document.readyState === "complete" && location.search.includes("notice=") && document.querySelector("#pf-phone") && document.body.innerText.includes("Saved your profile."), { timeout: 30000 }, old),
+      page.click("form[action='/me/profile'] button[type=submit]"),
+    ]);
+    await old.dispose();
+  }
   check((await page.$eval("#pf-phone", (el) => el.value)) === plan.phone2, "pressing Save again saves the second phone");
+  // The previous Caddyfile sends an unmarked 502. The response must never
+  // overwrite the populated form or automatically replay the save.
+  await page.click("#pf-phone", { clickCount: 3 });
+  await page.keyboard.type(plan.phone);
+  const legacyAddress = page.url();
+  let legacyPosts = 0;
+  const countLegacy = (rq) => { if (rq.method() === "POST") legacyPosts++; };
+  page.on("request", countLegacy);
+  await mode("legacy-save");
+  await page.click("form[action='/me/profile'] button[type=submit]");
+  await page.waitForSelector("#restore-overlay", { timeout: 10000 });
+  check(page.url() === legacyAddress && (await page.$eval("#pf-phone", (el) => el.value)) === plan.phone,
+    "a legacy proxy's bare 502 preserves the typed profile");
+  await mode("up");
+  await page.waitForSelector("#restore-overlay .restore-actions button", { timeout: 45000 });
+  check(legacyPosts === 1, "a bare 502 never automatically replays a save");
+  page.off("request", countLegacy);
+  await page.click("#restore-overlay .restore-actions button:last-child");
+  await page.waitForFunction(() => !document.getElementById("restore-overlay"), { timeout: 5000 });
+
+  // A rejected save redirects to the profile with a validation error. Interrupt
+  // only that GET, after the POST was handled, to exercise the actual race.
+  await page.$eval("#pf-name", el => { el.value = "   "; });
+  const beforeRedirect = page.url();
+  let redirectPosts = 0, redirectGets = 0;
+  page.on("request", rq => {
+    if (rq.method() === "POST") redirectPosts++;
+    if (rq.method() === "GET" && new URL(rq.url()).searchParams.has("error")) redirectGets++;
+  });
+  await mode("redirect");
+  await page.click("form[action='/me/profile'] button[type=submit]");
+  await page.waitForSelector("#restore-overlay", { timeout: 10000 });
+  check(page.url() === beforeRedirect && (await page.$eval("#pf-name", el => el.value)) === "   " && (await page.$eval("#pf-phone", el => el.value)) === plan.phone,
+    "an interrupted validation redirect keeps all unsaved profile fields");
+  await mode("up");
+  await page.waitForSelector("#restore-overlay .restore-actions button", { timeout: 45000 });
+  check(redirectPosts === 1 && redirectGets === 1, "interrupted redirect does not replay either request");
   await ctx.close();
 
   // 3. A save answered with a page of its own, here the column mapping step.

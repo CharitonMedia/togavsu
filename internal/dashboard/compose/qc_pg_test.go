@@ -359,7 +359,7 @@ func TestRestoreOutageInBrowser(t *testing.T) {
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/__qc/mode" {
 			to := r.URL.Query().Get("to")
-			if to != "up" && to != "down" && to != "save" && to != "answer" {
+			if to != "up" && to != "down" && to != "save" && to != "answer" && to != "legacy-save" && to != "redirect" {
 				http.Error(w, "unknown mode", http.StatusBadRequest)
 				return
 			}
@@ -372,8 +372,14 @@ func TestRestoreOutageInBrowser(t *testing.T) {
 		mu.Lock()
 		m := mode
 		mu.Unlock()
+		if m == "legacy-save" && r.Method == http.MethodPost {
+			// A host whose proxy has not yet received the maintenance-page config.
+			http.Error(w, "Bad Gateway", http.StatusBadGateway)
+			return
+		}
 		if m == "down" || (m == "save" && r.Method != http.MethodGet && r.Method != http.MethodHead) ||
-			(m == "answer" && r.Method == http.MethodGet && r.URL.Query().Has("togavsu_answer")) {
+			(m == "answer" && r.Method == http.MethodGet && r.URL.Query().Has("togavsu_answer")) ||
+			(m == "redirect" && r.Method == http.MethodGet && r.URL.Path == "/me/profile" && r.URL.Query().Has("error")) {
 			// The Caddyfile's handle_errors answer for a 502/503/504 from the core.
 			w.Header().Set("Togavsu-Unavailable", "1")
 			w.Header().Set("Retry-After", "10")

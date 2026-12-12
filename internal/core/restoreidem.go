@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -63,27 +64,18 @@ func (k *restoreKeys) lockFile(ctx context.Context) (func(), error) {
 	if k.file == "" {
 		return func() {}, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(k.file), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(k.file), fs.ModePerm&0o700); err != nil {
 		return nil, err
 	}
 	f, err := os.OpenFile(k.file+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	got := make(chan error, 1)
-	go func() { got <- syscall.Flock(int(f.Fd()), syscall.LOCK_EX) }()
-	select {
-	case err := <-got:
-		if err != nil {
-			f.Close()
-			return nil, err
-		}
-		return func() { f.Close() }, nil
-	case <-ctx.Done():
-		// Closing the file lets the lock go once the wait ends.
-		go func() { <-got; f.Close() }()
-		return nil, ctx.Err()
+	if err := restoreFileLock(ctx, f, syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
 	}
+	return func() { f.Close() }, nil
 }
 
 // restoreKeysFile is the answers' file in the uploads folder. It is no upload token,
@@ -183,7 +175,7 @@ func (k *restoreKeys) save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(k.file), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(k.file), fs.ModePerm&0o700); err != nil {
 		return err
 	}
 	if err := writeDurable(k.file, raw); err != nil {
@@ -199,7 +191,7 @@ func (k *restoreKeys) save() error {
 // request id and a retry could send the restore again under a new one.
 func writeDurable(path string, raw []byte) error {
 	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, fs.ModePerm&0o600)
 	if err != nil {
 		return err
 	}

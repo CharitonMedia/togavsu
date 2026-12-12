@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -131,5 +132,53 @@ func TestNoRestoreStartsWhileItsHistoryCopyIsOwed(t *testing.T) {
 	rows, _ := after.Rows(ctx, audit.RowQuery{Entity: "restore"})
 	if len(rows) != 2 || rows[0].Field != "cancelled" || rows[1].Field != "started" {
 		t.Fatalf("kept rows: %+v", rows)
+	}
+}
+
+// A shutdown while another core holds the durable audit file must not hang the
+// countdown worker. The start is refused, and no new start row is recorded.
+func TestRestoreShutdownWhileAuditLockHeld(t *testing.T) {
+	ctx := context.Background()
+	store := audit.NewMemory()
+	b := &backups{app: &App{Audit: newAuditService(t, store, time.Now())}, uploads: t.TempDir()}
+	held, err := os.OpenFile(b.restoreAuditPath(), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	s := &restoreSched{}
+	admin := domain.Principal{UserID: domain.ID("01900000-0000-7000-8000-0000000000a1"), Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+	entered := make(chan struct{})
+	result := make(chan error, 1)
+	s.inflight.Add(1)
+	go func() {
+		defer s.inflight.Done()
+		close(entered)
+		result <- b.recordRestoreStart(s.quitCtx(), admin, "backup-1", "backup backup-1")
+	}()
+	<-entered
+	deadline, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { s.wait(deadline); s.close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown blocked on the audit file lock")
+	}
+	if err := <-result; !errors.Is(err, errRestoreAuditCopy) {
+		t.Fatalf("restore start: %v", err)
+	}
+	if rows, err := store.Rows(ctx, audit.RowQuery{Entity: "restore"}); err != nil || len(rows) != 0 {
+		t.Fatalf("restore rows: %v %v", rows, err)
+	}
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.recordRestoreStart(ctx, admin, "backup-1", "backup backup-1"); err != nil {
+		t.Fatalf("retry after lock released: %v", err)
 	}
 }

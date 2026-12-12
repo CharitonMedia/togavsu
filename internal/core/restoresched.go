@@ -261,7 +261,7 @@ func (s *restoreSched) confirm(ctx context.Context) {
 func (s *restoreSched) didNotStart(p *pendingRestore, err error) {
 	s.b.dropFormUpload(p)
 	log.Printf("backups: the restore of %s set for %s did not start: %v", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339), err)
-	actx, acancel := context.WithTimeout(context.Background(), 30*time.Second)
+	actx, acancel := context.WithTimeout(s.quitCtx(), 30*time.Second)
 	defer acancel()
 	if aerr := s.b.recordRestore(actx, p.by, p.src.entity(), "did_not_start", err.Error()); aerr != nil {
 		log.Printf("backups: the restore that did not start was not audited: %v", aerr)

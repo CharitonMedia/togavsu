@@ -1096,6 +1096,7 @@ func (b *backups) uploadReady(ctx context.Context, base string) (bool, error) {
 func (b *backups) sweepHourly(ctx context.Context) {
 	b.sweepChunks(ctx)
 	b.sweepLegacyCopies(ctx)
+	b.sweepFormUploads()
 }
 
 func (b *backups) sweepChunks(ctx context.Context) {

@@ -252,6 +252,9 @@ func TestSaveNavigationPassesOtherAnswers(t *testing.T) {
 		body string
 	}{
 		"server error": {http.StatusInternalServerError, map[string]string{"Content-Type": "text/html"}, "<p>broke</p>"},
+		"handler 502":  {http.StatusBadGateway, map[string]string{"Content-Type": "text/html"}, "<p>Contact the firm</p>"},
+		"handler 503":  {http.StatusServiceUnavailable, map[string]string{"Content-Type": "text/html"}, "<p>Contact the firm</p>"},
+		"handler 504":  {http.StatusGatewayTimeout, map[string]string{"Content-Type": "text/html"}, "<p>Contact the firm</p>"},
 		"restore hold": {http.StatusServiceUnavailable, map[string]string{"Content-Type": "text/html", "Togavsu-Unavailable": "held"}, "<p>held</p>"},
 		"held 4xx":     {http.StatusConflict, map[string]string{"Content-Type": "text/html", "Togavsu-Unavailable": "held"}, "<p>held</p>"},
 		"file":         {http.StatusOK, map[string]string{"Content-Type": "text/html", "Content-Disposition": "attachment; filename=a.html"}, "<p>file</p>"},
@@ -278,6 +281,10 @@ func TestSaveNavigationPassesOtherAnswers(t *testing.T) {
 		h.ServeHTTP(w, r)
 		if w.Code != c.code || w.Body.String() != c.body || w.Header().Get(saveLocation) != "" {
 			t.Fatalf("%s: %d %v (%d bytes)", name, w.Code, w.Header(), w.Body.Len())
+		}
+		marked := w.Header().Get("Togavsu-Save-Response") == "1"
+		if marked != strings.HasPrefix(name, "handler ") {
+			t.Fatalf("%s: unexpected save response marker: %v", name, w.Header())
 		}
 	}
 }

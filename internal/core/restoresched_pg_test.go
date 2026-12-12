@@ -41,13 +41,14 @@ type countdownSupervisor struct {
 	noList   bool // GET /v1/restores (the whole list) answers 500
 	// journalOnly leaves restores out of the whole list, as a ledger that missed
 	// their line does; GET /v1/restores?request= still finds them in the journal.
-	journalOnly bool
-	byRequest   []string      // the request ids asked for with ?request=
-	stall       chan struct{} // GET /v1/restores waits on it before answering
-	reqIDs      []string
-	askedBy     []string // Togavsu-Restore-By and Togavsu-Restore-Scheduled-At of each POST, joined by "|"
-	archive     []byte   // GET /v1/backups/{heldBackup}/archive; nil answers 404
-	damaged     bool     // the archive route answers 422 invalid_backup, as a stored file off its checksum does
+	journalOnly  bool
+	legacyLookup bool          // ignores the request filter and cannot confirm a negative lookup
+	byRequest    []string      // the request ids asked for with ?request=
+	stall        chan struct{} // GET /v1/restores waits on it before answering
+	reqIDs       []string
+	askedBy      []string // Togavsu-Restore-By and Togavsu-Restore-Scheduled-At of each POST, joined by "|"
+	archive      []byte   // GET /v1/backups/{heldBackup}/archive; nil answers 404
+	damaged      bool     // the archive route answers 422 invalid_backup, as a stored file off its checksum does
 	// archiveStall, when set, holds the archive route until it is closed; archiveAsked
 	// is told each time the route starts.
 	archiveStall chan struct{}
@@ -57,7 +58,9 @@ type countdownSupervisor struct {
 func (f *countdownSupervisor) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/restores/hold", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{"hold": false})
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]bool{"hold": false, "request_lookup": !f.legacyLookup})
 	})
 	mux.HandleFunc("GET /v1/backups", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"backups": []any{map[string]any{"id": heldBackup, "sha256": heldSum, "bytes": 4}}})
@@ -157,7 +160,7 @@ func (f *countdownSupervisor) handler() http.Handler {
 		if list == nil {
 			list = []map[string]any{}
 		}
-		if q := r.URL.Query(); q.Has("request") {
+		if q := r.URL.Query(); q.Has("request") && !f.legacyLookup {
 			f.byRequest = append(f.byRequest, q.Get("request"))
 			var found []map[string]any
 			for _, rec := range list {
@@ -172,7 +175,11 @@ func (f *countdownSupervisor) handler() http.Handler {
 		if list == nil {
 			list = []map[string]any{}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"restores": list})
+		answer := map[string]any{"restores": list}
+		if request := r.URL.Query().Get("request"); request != "" && !f.legacyLookup {
+			answer["request_lookup"] = request
+		}
+		writeJSON(w, http.StatusOK, answer)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+supSecret {
@@ -867,13 +874,13 @@ func TestFormUploadRemovedWhenRestoreWontStart(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(b.uploads, liveTok+formUploadMark), []byte(due), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b.sweepFormUploads()
+	b.sweepHourly(context.Background())
 	if !there(liveTok) {
 		t.Fatal("a starting core removed the archive of a restore another core still holds")
 	}
 	f.clk.advance(5*time.Minute + restoreStartTimeout() + 2*time.Minute)
-	// The next restore request sweeps too, with no restart.
-	f.admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": "not-a-token", "passphrase": f.passOK})
+	// The hourly sweep must remove expired form uploads without a restart or new restore request.
+	b.sweepHourly(context.Background())
 	if there(liveTok) {
 		t.Fatal("an archive whose restore can no longer start stayed")
 	}
@@ -1138,6 +1145,33 @@ func TestRestoreNoticeOverMCPIsPassive(t *testing.T) {
 // A key whose process stopped before it kept the answer is asked about, not run again
 // blindly: a restore the supervisor started since is that request's answer, and with
 // none the request runs again.
+func TestRestoreRequiresLookupBeforeAdmissionAndCountdownStart(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.sup.mu.Lock()
+	f.sup.legacyLookup = true
+	f.sup.mu.Unlock()
+	for _, warning := range []int{0, 1} {
+		r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": warning})
+		if r.code != http.StatusConflict || len(f.sup.asked()) != 0 {
+			t.Fatalf("legacy supervisor admitted warning %d: %d %s, starts %v", warning, r.code, r.body, f.sup.asked())
+		}
+	}
+	f.sup.mu.Lock()
+	f.sup.legacyLookup = false
+	f.sup.mu.Unlock()
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})
+	f.sup.mu.Lock()
+	f.sup.legacyLookup = true
+	f.sup.mu.Unlock()
+	f.last(t).fire()
+	if len(f.sup.asked()) != 0 {
+		t.Fatalf("countdown started against a downgraded supervisor: %v", f.sup.asked())
+	}
+	if n := f.notice(t, f.staff); n["outcome"] != "did_not_start" {
+		t.Fatalf("countdown did not record failure: %v", n)
+	}
+}
+
 func TestRestoreKeyPendingAtARestartIsReconciled(t *testing.T) {
 	f := newCountdownFixture(t)
 	b := f.app.backups
@@ -1175,6 +1209,21 @@ func TestRestoreKeyPendingAtARestartIsReconciled(t *testing.T) {
 	}
 	b.keys = &restoreKeys{file: b.keys.file}
 	b.sched = newRestoreSched(b) // the restart drops what the old process held
+	// An older supervisor may have accepted this restore without retaining its request ID.
+	// Its empty/unfiltered response is not evidence that the restore never started.
+	f.sup.mu.Lock()
+	confirmed := f.sup.list
+	f.sup.list = nil
+	f.sup.legacyLookup = true
+	f.sup.mu.Unlock()
+	legacy := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "now-1")
+	if legacy.code != http.StatusConflict || len(f.sup.asked()) != 1 {
+		t.Fatalf("legacy lookup allowed a retry: %d %s, starts %v", legacy.code, legacy.body, f.sup.asked())
+	}
+	f.sup.mu.Lock()
+	f.sup.list = confirmed
+	f.sup.legacyLookup = false
+	f.sup.mu.Unlock()
 	again := f.admin.do("POST", "/api/v1/restores", now, "Idempotency-Key", "now-1")
 	if again.code != http.StatusCreated || again.json["id"] != "restore-20261112T090200Z-00000000000000bb" {
 		t.Fatalf("retry after the restart: %d %s", again.code, again.body)

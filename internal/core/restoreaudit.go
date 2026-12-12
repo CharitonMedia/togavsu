@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -38,7 +39,7 @@ func (b *backups) recordRestore(ctx context.Context, p domain.Principal, id, fie
 	if err != nil {
 		return err
 	}
-	if err := b.keepRestoreRow(row); err != nil {
+	if err := b.keepRestoreRow(ctx, row); err != nil {
 		log.Printf("backups: the restore audit row %s (%s) was recorded, but its copy for after a restore was not kept yet; no restore starts until it is: %v", row.ID, field, err)
 	}
 	return nil
@@ -61,15 +62,15 @@ func (b *backups) reconcileRestoreAudit(ctx context.Context) error {
 		return err
 	}
 	path := b.restoreAuditPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), fs.ModePerm&0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, fs.ModePerm&0o600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := restoreFileLock(ctx, f, syscall.LOCK_EX); err != nil {
 		return err
 	}
 	seen := make(map[domain.ID]bool)
@@ -121,7 +122,7 @@ func (b *backups) recordRestoreStart(ctx context.Context, p domain.Principal, id
 	if err != nil {
 		return err
 	}
-	if err := b.keepRestoreRow(row); err != nil {
+	if err := b.keepRestoreRow(ctx, row); err != nil {
 		log.Printf("backups: the restore start %s was recorded, but its copy was not kept; the restore does not start: %v", row.ID, err)
 		return errRestoreAuditCopy
 	}
@@ -129,29 +130,29 @@ func (b *backups) recordRestoreStart(ctx context.Context, p domain.Principal, id
 }
 
 // keepRestoreRow appends row to the copy file and syncs it.
-func (b *backups) keepRestoreRow(row domain.AuditEntry) error {
+func (b *backups) keepRestoreRow(ctx context.Context, row domain.AuditEntry) error {
 	line, err := json.Marshal(row)
 	if err != nil {
 		return err
 	}
-	return b.appendRestoreLine(line)
+	return b.appendRestoreLine(ctx, line)
 }
 
 // appendRestoreLine appends line, or a bare newline when line is nil, to the copy
 // file and syncs it. The file is locked while it is written, so two cores sharing
 // the folder during an update never interleave.
-func (b *backups) appendRestoreLine(line []byte) error {
+func (b *backups) appendRestoreLine(ctx context.Context, line []byte) error {
 	path := b.restoreAuditPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), fs.ModePerm&0o700); err != nil {
 		return err
 	}
 	_, statErr := os.Stat(path)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fs.ModePerm&0o600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := restoreFileLock(ctx, f, syscall.LOCK_EX); err != nil {
 		return err
 	}
 	// The leading newline ends a line torn by a crash mid-write, so this row reads.
@@ -193,13 +194,15 @@ func (b *backups) recoverRestoreAudit(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
+	if err := restoreFileLock(ctx, f, syscall.LOCK_SH); err != nil {
 		return 0, err
 	}
-	put := 0
+	var put int
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
-	for n := 1; sc.Scan(); n++ {
+	var n int
+	for sc.Scan() {
+		n++
 		raw := bytes.TrimSpace(sc.Bytes())
 		if len(raw) == 0 {
 			continue
@@ -219,4 +222,32 @@ func (b *backups) recoverRestoreAudit(ctx context.Context) (int, error) {
 		}
 	}
 	return put, sc.Err()
+}
+
+// restoreFileLock tries a nonblocking flock so a contended audit or request file
+// cannot strand a restore worker during shutdown. Closing f releases the lock.
+func restoreFileLock(ctx context.Context, f *os.File, mode int) error {
+	ticker := time.NewTicker(domain.RestoreFileLockPoll)
+	defer ticker.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB)
+		if err == nil {
+			if err := ctx.Err(); err != nil {
+				_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+				return err
+			}
+			return nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
