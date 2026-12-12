@@ -3,6 +3,7 @@ package core
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -242,7 +243,7 @@ func ownerKey(owner answerOwner, r *http.Request) ([32]byte, answerViewer, bool)
 		return [32]byte{}, answerViewer{}, false
 	}
 	// Asked as a page load: a save's own request is a write and carries its form.
-	get := r.Clone(r.Context())
+	get := r.Clone(context.WithValue(r.Context(), passiveCallKey{}, true))
 	var emptyLength int64
 	get.Method, get.Body, get.ContentLength = http.MethodGet, http.NoBody, emptyLength
 	get.Header = r.Header.Clone()

@@ -749,6 +749,19 @@ test("a save the core's restore hold refuses says it didn't save", async () => {
   assert.ok(!/may have saved/.test(p.overlay().textContent), "the hold refused it, so it didn't save");
 });
 
+test("direct module error pages stay in a sandboxed frame", async () => {
+  const p = load({respond: (now, url, init) => isPost(init)
+    ? {status: 500, headers: {"content-type": "text/html", "content-security-policy": "sandbox"}, text: "<p>Save refused</p>"}
+    : {status: 200, body: {state: "none"}}});
+  await p.flush();
+  p.doc.dispatch("submit", {target: form(p, {method: "post", action: "/billing/timer"})});
+  await p.flush();
+  assert.deepStrictEqual(p.doc.written, []);
+  const frame = p.doc.body.getElementsByTagName("iframe")[0];
+  assert.strictEqual(frame.getAttribute("sandbox"), "");
+  assert.ok(frame.srcdoc.includes("Save refused"));
+});
+
 test("a payment whose outcome is unknown shows its own 502 page", async () => {
   // Not Togavsu being down: the handler's answer tells the payer what to do.
   const p = load({ respond: (now, url, init) => (isPost(init)

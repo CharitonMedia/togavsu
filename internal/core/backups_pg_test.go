@@ -39,7 +39,7 @@ type fakeSupervisor struct {
 func (f *fakeSupervisor) handler(t *testing.T) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/restores/hold", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{"hold": false, "request_lookup": true})
+		writeJSON(w, http.StatusOK, map[string]any{"hold": false, "request_lookup": true, "max_import_bytes": int64(1 << 30)})
 	})
 	meta := map[string]any{"id": "20261112T090000Z-0123456789abcdef", "created_at": "2026-11-12T09:00:00Z", "reason": "manual",
 		"sha256": heldSum, "bytes": 4, "files": true}

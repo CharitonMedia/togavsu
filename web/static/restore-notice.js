@@ -14,6 +14,7 @@
     if (new URL(window.location.href).searchParams.has("togavsu_answer")) window.location.reload();
   });
 
+  var shellPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'";
   var URL_NOTICE = "/api/v1/restore-notice";
   var CLOSED_KEY = "togavsu.restoreNoticeClosed";
   var EVERY = 30000, SCHEDULED_EVERY = 10000, DOWN_EVERY = 5000, URGENT = 60, EARLY_GRACE = 5;
@@ -547,7 +548,7 @@
     // The shell's ordinary pages all have the same CSP. Do not turn a page
     // with a different policy into a document.write under the old policy.
     var policy = h.get("Content-Security-Policy");
-    if (policy !== "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'") {
+    if (policy !== shellPolicy) {
       // A confirmed redirect may lead to a Files tab, editor, module or
       // another page that must install its own document policy.
       if (confirmed && policy && r.status === 200) {
@@ -622,6 +623,20 @@
       if (/^\s*attachment/i.test(disposition)) return r.blob().then(function (b) { saveFile(b, disposition); }, unread);
       var type = (r.headers && r.headers.get && r.headers.get("Content-Type")) || "";
       return r.text().then(function (t) {
+        // A direct error page can belong to a replacement module. Its
+        // markup must never run in the signed-in shell's origin.
+        var policy = r.headers && r.headers.get("Content-Security-Policy");
+        if (/html/i.test(type) && policy && policy !== shellPolicy) {
+          var frame = el("iframe");
+          frame.setAttribute("sandbox", "");
+          frame.setAttribute("title", "Save response");
+          frame.setAttribute("referrerpolicy", "no-referrer");
+          frame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; base-uri &apos;none&apos;; form-action &apos;none&apos;">' + t;
+          document.body.textContent = "";
+          document.body.appendChild(frame);
+          stopPage();
+          return;
+        }
         stopPage();
         // Togavsu keeps a page answer for its own load (Togavsu-Location above), so
         // what reaches here is an error page or one too big to keep, shown in place.

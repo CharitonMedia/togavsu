@@ -462,7 +462,11 @@ func (h *handlers) restoreHold(w http.ResponseWriter, _ *http.Request) {
 	if err != nil {
 		h.log.Warn("restore hold: journal unreadable", "error", Scrub(err.Error()))
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"hold": hold, "request_lookup": true})
+	limit := DefaultMaxImportBytes
+	if h.ops.Store != nil {
+		limit = h.ops.Store.maxImport()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"hold": hold, "request_lookup": true, "max_import_bytes": limit})
 }
 
 func (h *handlers) getRestore(w http.ResponseWriter, r *http.Request) {

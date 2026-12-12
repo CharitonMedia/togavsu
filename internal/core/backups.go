@@ -1210,6 +1210,22 @@ func (b *backups) checkUpload(ctx context.Context, token, id string) error {
 		return err
 	}
 	defer f.Close()
+	var caps struct {
+		MaxImportBytes *int64 `json:"max_import_bytes"`
+	}
+	if err := b.call(ctx, http.MethodGet, "/v1/restores/hold", "", nil, &caps); err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if caps.MaxImportBytes == nil {
+		return domain.Conflict("Update the supervisor before scheduling an upload so its restore size limit can be verified.")
+	}
+	if info.Size() > *caps.MaxImportBytes {
+		return domain.Invalid("upload_token", "this archive exceeds the supervisor's restore size limit")
+	}
 	man, err := supervisor.CheckArchive(ctxReader{ctx, f}, id, pass)
 	if cerr := ctx.Err(); cerr != nil {
 		return cerr
@@ -1633,7 +1649,7 @@ func (b *backups) lookupSubmission(ctx context.Context, req string, pending *pen
 		// An older supervisor has no request IDs. Only reconcile an unkeyed
 		// immediate start with a matching, newly completed restore. Never
 		// infer non-admission from an empty legacy history or replay a POST.
-		if pending != nil && pending.unkeyed && pending.warning == 0 {
+		if pending != nil && pending.unkeyed {
 			id := pending.src.backup
 			if id == "" {
 				id = pending.src.madeOf

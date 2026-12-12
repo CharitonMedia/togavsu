@@ -67,6 +67,9 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 	// What each user can read now; a wall change takes a matter out.
 	reads := map[string]map[domain.ID]bool{"sess-1": {"matter-1": true, "matter-2": true}, "sess-2": {}}
 	owner := func(r *http.Request) (answerViewer, bool) {
+		if !passiveRead(r) {
+			t.Error("ownership check extends session lifetime")
+		}
 		if r.Method != http.MethodGet || r.Body != http.NoBody && r.ContentLength != 0 {
 			t.Errorf("owner asked as %s with a body", r.Method)
 		}

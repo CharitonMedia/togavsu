@@ -31,14 +31,15 @@ const heldBackup = "20261112T090000Z-0123456789abcdef"
 // countdownSupervisor answers the supervisor routes a countdown restore uses and
 // records each restore the core asks for.
 type countdownSupervisor struct {
-	mu       sync.Mutex
-	restores []string // backup ids POSTed to /v1/restores, in order
-	refuse   bool     // POST /v1/restores answers 409
-	listErr  bool     // GET /v1/restores answers 500
-	list     []map[string]any
-	listed   int  // GET /v1/restores calls
-	lose     bool // POST /v1/restores takes the restore and lists it, then answers 502
-	noList   bool // GET /v1/restores (the whole list) answers 500
+	maxImportBytes int64
+	mu             sync.Mutex
+	restores       []string // backup ids POSTed to /v1/restores, in order
+	refuse         bool     // POST /v1/restores answers 409
+	listErr        bool     // GET /v1/restores answers 500
+	list           []map[string]any
+	listed         int  // GET /v1/restores calls
+	lose           bool // POST /v1/restores takes the restore and lists it, then answers 502
+	noList         bool // GET /v1/restores (the whole list) answers 500
 	// journalOnly leaves restores out of the whole list, as a ledger that missed
 	// their line does; GET /v1/restores?request= still finds them in the journal.
 	journalOnly  bool
@@ -61,7 +62,7 @@ func (f *countdownSupervisor) handler() http.Handler {
 	mux.HandleFunc("GET /v1/restores/hold", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]bool{"hold": false, "request_lookup": !f.legacyLookup})
+		writeJSON(w, http.StatusOK, map[string]any{"hold": false, "request_lookup": !f.legacyLookup, "max_import_bytes": f.maxImportBytes})
 	})
 	mux.HandleFunc("GET /v1/backups", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"backups": []any{map[string]any{"id": heldBackup, "sha256": heldSum, "bytes": 4}}})
@@ -228,7 +229,7 @@ type countdownFixture struct {
 
 func newCountdownFixture(t *testing.T) *countdownFixture {
 	t.Helper()
-	f := &countdownFixture{sup: &countdownSupervisor{}, clk: newTestClock(), passOK: "synthetic-backup-passphrase"}
+	f := &countdownFixture{sup: &countdownSupervisor{maxImportBytes: supervisor.DefaultMaxImportBytes}, clk: newTestClock(), passOK: "synthetic-backup-passphrase"}
 	f.sup.archive = testArchive(t, heldBackup, f.passOK, testDumpSum)
 	supSrv := httptest.NewServer(f.sup.handler())
 	t.Cleanup(supSrv.Close)
@@ -1724,6 +1725,16 @@ func TestRestoreCountdownChecksAnUploadFirst(t *testing.T) {
 	if f.count() != 0 {
 		t.Fatal("an upload that can't be restored was scheduled")
 	}
+	f.sup.mu.Lock()
+	f.sup.maxImportBytes = int64(len(good) - 1)
+	f.sup.mu.Unlock()
+	admin.must(http.StatusBadRequest, "POST", "/api/v1/restores", map[string]any{"upload_token": upload(good), "passphrase": f.passOK, "warning_minutes": 5})
+	if f.count() != 0 {
+		t.Fatal("oversized archive armed a countdown")
+	}
+	f.sup.mu.Lock()
+	f.sup.maxImportBytes = int64(len(good))
+	f.sup.mu.Unlock()
 	admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"upload_token": upload(good), "passphrase": f.passOK, "warning_minutes": 5})
 	if f.count() != 1 {
 		t.Fatalf("a good upload armed %d countdowns", f.count())
