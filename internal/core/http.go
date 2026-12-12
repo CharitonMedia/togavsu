@@ -186,21 +186,6 @@ func (a *App) health(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unavailable", "version": Version, "demo": demo.Enabled})
 		return
 	}
-	// The old updater waits for the candidate's health before switching the
-	// proxy. Do not report a healthy candidate if it would strand restores
-	// against a legacy supervisor. Check once per process, not on every
-	// liveness probe: subsequent supervisor outages should not take down
-	// a previously compatible core. Restore admission still checks afresh.
-	if a.requireRestoreLookup && !demo.Enabled && !a.restoreLookupReady.Load() {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		err := a.backups.requireRestoreLookup(ctx)
-		cancel()
-		if err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unavailable", "version": Version, "demo": demo.Enabled})
-			return
-		}
-		a.restoreLookupReady.Store(true)
-	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": Version, "demo": demo.Enabled})
 }
 

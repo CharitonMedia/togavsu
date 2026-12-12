@@ -769,7 +769,7 @@ func TestRestoreSlotHeldUntilArmed(t *testing.T) {
 		t.Fatalf("second restore while one is reserved: %d %s", r.code, r.body)
 	}
 	f.clk.advance(30 * time.Second)
-	if err := s.arm(p); err != nil {
+	if err := s.arm(p, nil); err != nil {
 		t.Fatal(err)
 	}
 	if a := f.last(t); a.d != 2*time.Minute {
@@ -829,7 +829,7 @@ func TestFormUploadRemovedWhenRestoreWontStart(t *testing.T) {
 		if err := b.sched.reserve(p); err != nil {
 			t.Fatal(err)
 		}
-		if err := b.sched.arm(p); err != nil {
+		if err := b.sched.arm(p, nil); err != nil {
 			t.Fatal(err)
 		}
 		callOffNow(t, b.sched)
@@ -850,7 +850,7 @@ func TestFormUploadRemovedWhenRestoreWontStart(t *testing.T) {
 	if err := b.sched.reserve(p); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.sched.arm(p); err != nil {
+	if err := b.sched.arm(p, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.clk.advance(time.Minute)
@@ -1771,7 +1771,7 @@ func TestRestoreWithdrawnAndRefusedEarly(t *testing.T) {
 	if err := s.reserve(p); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.arm(p); err != nil {
+	if err := s.arm(p, nil); err != nil {
 		t.Fatal(err)
 	}
 	if r := f.admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": "not-even-a-token", "passphrase": "wrong", "warning_minutes": 1}); r.code != http.StatusConflict {
@@ -1939,35 +1939,26 @@ func TestRestoreLeftForRecoveryBeforeARestartHoldsNobody(t *testing.T) {
 	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})
 }
 
-// The nightly updater waits for /healthz before switching its proxy. An old
-// supervisor must not activate a core that cannot safely admit restores.
-func TestRestoreUpgradeHealthRequiresCompatibleSupervisor(t *testing.T) {
+// A core-only automatic update must remain ready with an older supervisor.
+// Restore admission, unlike readiness, must fail closed until it is upgraded.
+func TestRestoreUpgradeHealthWithLegacySupervisor(t *testing.T) {
 	f := newCountdownFixture(t)
-	f.app.requireRestoreLookup = true
 	f.sup.mu.Lock()
 	f.sup.legacyLookup = true
 	f.sup.mu.Unlock()
-	if r := f.admin.do("GET", "/healthz", nil); r.code != http.StatusServiceUnavailable {
-		t.Fatalf("legacy supervisor made candidate ready: %d %s", r.code, r.body)
+	if r := f.admin.do("GET", "/healthz", nil); r.code != http.StatusOK {
+		t.Fatalf("legacy supervisor prevented core readiness: %d %s", r.code, r.body)
+	}
+	for _, warning := range []int{0, 1} {
+		r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": warning})
+		if r.code != http.StatusConflict || len(f.sup.asked()) != 0 || f.count() != 0 {
+			t.Fatalf("legacy supervisor admitted a restore: %d %s", r.code, r.body)
+		}
 	}
 	f.sup.mu.Lock()
 	f.sup.legacyLookup = false
 	f.sup.mu.Unlock()
-	if r := f.admin.do("GET", "/healthz", nil); r.code != http.StatusOK {
-		t.Fatalf("compatible supervisor did not make candidate ready: %d %s", r.code, r.body)
-	}
-	// Once activated, ordinary liveness does not fail on supervisor outages or
-	// a later downgrade. Restore admission still probes the running version.
-	f.sup.mu.Lock()
-	f.sup.legacyLookup = true
-	f.sup.mu.Unlock()
-	if r := f.admin.do("GET", "/healthz", nil); r.code != http.StatusOK {
-		t.Fatalf("activated core lost liveness: %d %s", r.code, r.body)
-	}
-	r := f.admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0})
-	if r.code != http.StatusConflict || len(f.sup.asked()) != 0 {
-		t.Fatalf("legacy supervisor admitted a restore: %d %s", r.code, r.body)
-	}
+	f.admin.must(http.StatusAccepted, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1})
 }
 
 // Exercise the actual scheduling path while the durable response file becomes

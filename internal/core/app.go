@@ -91,10 +91,6 @@ type Config struct {
 	// to db.LedgerOwner (db.VerifySealed), before it migrates or serves anything. The
 	// serving core (cmd/core) sets it; only core migrate, as the superuser, can seal.
 	RequireSealed bool
-	// RequireRestoreLookup gates initial readiness of the serving image on a
-	// supervisor that can reconcile restore request IDs. Test-only in-process
-	// applications need not have a supervisor; cmd/core always enables it.
-	RequireRestoreLookup bool
 	// BackupPassphraseFile is where the core writes the backup passphrase for the
 	// supervisor. Empty is PassphraseFile when that file exists, else none.
 	BackupPassphraseFile string
@@ -147,13 +143,11 @@ type App struct {
 	// providerURLs is Config.ProviderURLs, for the AI tab's Provider check.
 	providerURLs map[string]string
 
-	ext                  *extensions
-	backups              *backups
-	requireRestoreLookup bool
-	restoreLookupReady   atomic.Bool
-	handler              http.Handler
-	ledger               *audit.Postgres
-	tools                []tool
+	ext     *extensions
+	backups *backups
+	handler http.Handler
+	ledger  *audit.Postgres
+	tools   []tool
 	// modTools caches each enabled module's MCP tools, read from its openapi.json.
 	modTools moduleToolCache
 	practice http.Handler
@@ -520,7 +514,6 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	app.providerURLs = cfg.ProviderURLs
 	app.backups = newBackups(app, cfg, dataDir, now)
-	app.requireRestoreLookup = cfg.RequireRestoreLookup
 	app.routes()
 	files := cfg.HelpFiles
 	if files == nil {

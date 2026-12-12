@@ -1459,7 +1459,7 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 				return 0, nil, err
 			}
 		}
-		if err := b.sched.armWithAnswer(pend, func() error {
+		if err := b.sched.arm(pend, func() error {
 			return b.keys.keep(reqID, http.StatusAccepted, pend.json(), pend.createdAt)
 		}); err != nil {
 			b.dropFormUpload(pend)

@@ -286,11 +286,7 @@ func (s *restoreSched) reserve(p *pendingRestore) error {
 // arm shows p to every signed-in user and starts its countdown. The answer
 // must be durable before a timer exists; a blocked disk write must not allow
 // the restore to start, even if the original deadline passes.
-func (s *restoreSched) arm(p *pendingRestore) error {
-	return s.armWithAnswer(p, nil)
-}
-
-func (s *restoreSched) armWithAnswer(p *pendingRestore, keep func() error) error {
+func (s *restoreSched) arm(p *pendingRestore, keep func() error) error {
 	s.mu.Lock()
 	if s.reserved != p || s.closed {
 		if s.reserved == p {
@@ -324,9 +320,12 @@ func (s *restoreSched) armWithAnswer(p *pendingRestore, keep func() error) error
 	// The saved response and the timer must agree. Refuse a slow write rather
 	// than publish a countdown that has lost a whole second of its warning.
 	// The notice rounds up to whole seconds, so sub-second persistence is safe.
-	elapsed := s.b.now().Sub(now)
-	if elapsed < 0 || elapsed >= time.Second {
-		return domain.Conflict("The restore countdown could not be recorded promptly. Set it again.")
+	var elapsed time.Duration
+	if keep != nil {
+		elapsed = s.b.now().Sub(now)
+		if elapsed < 0 || elapsed >= time.Second {
+			return domain.Conflict("The restore countdown could not be recorded promptly. Set it again.")
+		}
 	}
 	s.waiting, s.off = p, nil
 	s.stop = s.after(p.startsAt.Sub(now)-elapsed, func() { s.fire(p) })

@@ -52,27 +52,31 @@ export TOGAVSU_TEST_DATABASE_URL CI=1
 
 shell=$work/shell
 modules=$work/modules
-mkdir -p "$shell" "$modules"
+calendar=$work/calendar
+mkdir -p "$shell" "$modules" "$calendar"
 log=$work/ui-qc.log
 status=0
 TOGAVSU_UI_QC_OUT=$shell TOGAVSU_UI_QC_NODE_MODULES=$mods \
   go test -count=1 -timeout 20m -v -run '^(TestUIVisualQC|TestRestoreOutageInBrowser)$' ./internal/dashboard/compose/ >"$log" 2>&1 || status=1
 TOGAVSU_QC_DIR=$modules PUPPETEER_CORE=$mods/puppeteer-core \
   go test -count=1 -timeout 20m -v -run '^TestExtensionsScreens$' ./internal/core/ >>"$log" 2>&1 || status=1
+TOGAVSU_QC_DIR=$calendar PUPPETEER_CORE=$mods/puppeteer-core \
+  go test -count=1 -timeout 20m -v -run '^TestCalendarSyncSaveBrowser$' ./internal/core/ >>"$log" 2>&1 || status=1
 cat "$log"
 if [ -n "${TOGAVSU_UI_QC_ARTIFACTS:-}" ]; then
   mkdir -p "$TOGAVSU_UI_QC_ARTIFACTS"
-  cp -R "$shell" "$modules" "$log" "$TOGAVSU_UI_QC_ARTIFACTS"/
+  cp -R "$shell" "$modules" "$calendar" "$log" "$TOGAVSU_UI_QC_ARTIFACTS"/
 fi
 [ "$status" -eq 0 ] || { echo "UI QC failed" >&2; exit 1; }
 if grep -E -- '--- SKIP' "$log"; then
   echo "a UI QC case was skipped" >&2
   exit 1
 fi
-for name in TestUIVisualQC TestRestoreOutageInBrowser TestExtensionsScreens; do
+for name in TestUIVisualQC TestRestoreOutageInBrowser TestExtensionsScreens TestCalendarSyncSaveBrowser; do
   grep -q -- "--- PASS: $name " "$log" || { echo "$name did not pass" >&2; exit 1; }
 done
 n=$(find "$shell" -name '*.png' | wc -l)
 [ "$n" -gt 0 ] || { echo "the shell QC saved no screenshots" >&2; exit 1; }
 test -s "$modules/qc.json" || { echo "the module QC wrote no qc.json" >&2; exit 1; }
+test -s "$calendar/calendar-save-qc.json" || { echo "the calendar QC wrote no evidence" >&2; exit 1; }
 echo "UI QC passed: $n shell screenshots, $(find "$modules" -name '*.png' | wc -l) module screenshots"

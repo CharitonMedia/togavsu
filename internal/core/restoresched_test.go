@@ -65,7 +65,7 @@ func TestRestoreArmWaitsForDurableAnswer(t *testing.T) {
 			if err := s.reserve(p); err != nil {
 				t.Fatal(err)
 			}
-			err := s.armWithAnswer(p, func() error {
+			err := s.arm(p, func() error {
 				if s.waiting != nil || armed != 0 {
 					t.Fatal("countdown armed before durable answer")
 				}
