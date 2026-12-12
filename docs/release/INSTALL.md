@@ -150,7 +150,9 @@ Each backup carries the field encryption key, sealed with the backup passphrase.
 
 ## Backup and update jobs through the API
 
-Each of these has a screen under Administrative, and an agent or script can do the same through the API. Make a token under Administrative > Agents and API with the scope listed. Send it in an `Authorization: Bearer <token>` header, to `https://<your address>` plus the path shown. The update and backup calls also work over `/mcp`, except downloading or uploading a backup file; those two need the REST routes.
+Each of these has a screen under Administrative, and an agent or script can do the same through the API. Make a token under Administrative > Agents and API with the scope listed. Send it in an `Authorization: Bearer <token>` header, to `https://<your address>` plus the path shown. The update and backup calls also work over `/mcp`, downloading and uploading a backup file included. Over `/mcp` the file moves in parts: download with a `Range` header and upload with `Content-Range` (see [docs/api/mcp.md](../api/mcp.md#raw-files)).
+
+An older supervisor sends the whole backup for every part. When that happens, the core saves one copy of the backup and sends each part from that copy, so the server needs free disk space as big as the backup. The core deletes the copy after it sends the last part. Big backups download faster after you update the supervisor with the steps under Module network limits on existing installs.
 
 | Job | Call | Scope |
 |---|---|---|
@@ -169,15 +171,17 @@ In the dashboard, open Administrative > Backups and logs > **Restore a backup**.
 
 Through the API:
 
-1. Find the backup. `GET /api/v1/backups` lists the ones this install holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`. The answer holds an `upload_token`.
+1. Find the backup. `GET /api/v1/backups` lists the ones this install holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`. The answer holds an `upload_token`. A large file can go in parts, each with a `Content-Range` header; the restore takes the token once `complete` is `true`.
 2. Start the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase.
 3. Follow it with `GET /api/v1/restores/{restore_id}`.
 
+**Going back to an older core.** A finished upload is saved as `<token>.uploaded.tgbk` in the `backup-uploads` folder of the `core_data` volume (`/var/lib/togavsu-core/backup-uploads` inside the core). An older core, from before uploads were saved this way, reads only `<token>.tgbk`. If you go back to one, rename each `.uploaded.tgbk` file in that folder to `.tgbk` before you restore it, or the older core won't find the upload.
+
 The supervisor checks the file and takes a safety backup of the current state. Then it restores the database, the file bytes, and each module's data folder, and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work.
 
-The restore's status lists each module's data folder under `module_data`. A module installed after the backup keeps its folder as it is and stays stopped, because the restored database doesn't have it; install it again to use it. A module whose installed version differs from the backup's gets its folder back and stays stopped until you install the backup's version. A module that was disabled and enabled after the backup has new logins, so its line says to disable and enable it again to reconnect it. If a module's folder can't be put back, the rest of the restore still finishes, the status says which module, and every admin gets an email naming the safety backup that holds the folder from before the restore. Run the restore again once the module is fixed.
+The restore's status lists each module's data folder under `module_data`. A module installed after the backup keeps its folder as it is and stays stopped, because the restored database doesn't have it; install it again to use it. A module whose installed version differs from the backup's gets its folder back and stays stopped until you install the backup's version. A module that was disabled and enabled after the backup has new logins, so its line says to reconnect it. If a module's folder can't be put back, the rest of the restore still finishes, the status says which module, and every admin gets an email naming the safety backup that holds the folder from before the restore. Run the restore again once the module is fixed.
 
-Every module the restore stopped stays stopped after it, until you start it. The status lists them under `modules_stopped`, and every admin gets an email that names them, with each module's line. Read a module's line before you start it; a line with a reason says what to fix first. To start one, open Administrative > Modules, disable it, then enable it.
+Modules whose copies, versions and logins match resume after file import; uncertain modules remain stopped and are listed under `modules_stopped`. Read each reason before starting one. To reconnect an enabled module after correcting the problem, use Reconnect under Administrative > Modules.
 
 To move Togavsu to a new computer, install it there ([Install](#install)), finish first-run setup with a throwaway admin, and restore the latest backup from the old computer. The restored firm's users, settings, and files replace the throwaway setup.
 

@@ -75,6 +75,8 @@ type journalRecord struct {
 	// the step runs. The supervisor's next start settles every folder whose step
 	// isn't done or settled.
 	ModuleSteps map[string]ModuleStep `json:"module_steps,omitempty"`
+	// ModuleReplayed names the volumes whose import actually succeeded.
+	ModuleReplayed []string `json:"module_replayed,omitempty"`
 	// ModuleVolumesAdded names each module whose data volume this restore creates,
 	// saved before the write that creates it. The safety backup has no copy of
 	// such a volume, so a rollback to it removes the volume (RemoveModuleVolumes).

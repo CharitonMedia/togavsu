@@ -30,6 +30,9 @@ type keptModuleData struct {
 	// installedDeployments the fingerprint of its logins then.
 	installed            map[string]string
 	installedDeployments map[string]string
+	runningBefore        map[string]bool
+	ready                map[string]bool
+	warned               bool
 	// listed, versions: the backup's record of the modules installed when it was
 	// taken (Manifest.ModulesListed, ModuleVersions).
 	listed   bool
@@ -108,7 +111,7 @@ func loginsChanged(backed string) string {
 	if backed != "" {
 		why = "it was set up again with new logins after this backup was taken, so the restored records name its old ones."
 	}
-	return why + " Disable it and enable it again under Administrative > Modules and marketplace to reconnect it."
+	return why + " Use Reconnect under Administrative > Modules and marketplace after checking the files."
 }
 
 // finish runs the release with outcome and rest, then ends the restore's share of
@@ -170,6 +173,9 @@ func (o *Operations) releaseModulesAfter(rec RestoreRecord, end databaseOnlyEnd)
 	var lines []string
 	switch end {
 	case databaseOnlyChecked:
+		for m := range p.k.ready {
+			outcome[m] = HoldResume
+		}
 		mismatch := p.k.databaseOnlyMismatch()
 		for _, m := range p.k.databaseOnly {
 			if why, bad := mismatch[m]; bad {
@@ -185,8 +191,14 @@ func (o *Operations) releaseModulesAfter(rec RestoreRecord, end databaseOnlyEnd)
 		}
 	}
 	err := p.k.finish(context.Background(), outcome, HoldKeep)
-	if err == nil && len(lines) == 0 {
-		return rec
+	if err == nil && end == databaseOnlyChecked {
+		var stillStopped []string
+		for _, m := range rec.ModulesStopped {
+			if !p.k.ready[m] {
+				stillStopped = append(stillStopped, m)
+			}
+		}
+		rec.ModulesStopped = stillStopped
 	}
 	rec.ModuleData = append(append([]string(nil), rec.ModuleData...), lines...)
 	for m, o := range outcome {
@@ -200,7 +212,7 @@ func (o *Operations) releaseModulesAfter(rec RestoreRecord, end databaseOnlyEnd)
 		rec.ModuleData = append(rec.ModuleData, "not marked stopped after the restore, though they stay stopped: "+Scrub(err.Error()))
 		rec.ModuleDataFailed = true
 	}
-	o.noteModuleData(rec, p.k.safety, err != nil || len(lines) > 0, false)
+	o.noteModuleData(rec, p.k.safety, rec.ModuleDataFailed || err != nil || len(lines) > 0, p.k.warned)
 	return rec
 }
 
@@ -223,8 +235,10 @@ func (o *Operations) leaveModulesWaiting(id string) {
 	p, ok := o.moduleWaiting[id]
 	delete(o.moduleWaiting, id)
 	o.jobsMu.Unlock()
-	if ok && p.k.unshare != nil {
-		p.k.unshare()
+	if ok {
+		if err := p.k.finish(context.Background(), p.k.databaseOnlyAs(HoldKeep, nil), HoldKeep); err != nil {
+			slog.Error("restore: pending modules not marked stopped", "restore", id, "err", err)
+		}
 	}
 }
 
@@ -269,8 +283,17 @@ func (o *Operations) holdModules(ctx context.Context, id string) error {
 	for _, m := range modules {
 		withVolume[m] = true
 	}
+	runningBefore := map[string]bool{}
+	heldBefore, err := md.HeldModules(ctx)
+	if err != nil {
+		unshare()
+		return fmt.Errorf("module data: %w", err)
+	}
 	var databaseOnly []string
 	for _, m := range running {
+		if !heldBefore[m] {
+			runningBefore[m] = true
+		}
 		if !withVolume[m] {
 			databaseOnly = append(databaseOnly, m)
 		}
@@ -307,6 +330,7 @@ func (o *Operations) holdModules(ctx context.Context, id string) error {
 		databaseOnlyDeployments: databaseOnlyDeployments,
 		installed:               installed,
 		installedDeployments:    installedDeployments,
+		runningBefore:           runningBefore,
 		unshare:                 unshare,
 		release:                 release,
 	}
@@ -512,6 +536,8 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	// the backup's files and rows came from, also gets the reason on its line, since
 	// starting it as it is would run it against rows its files or code don't match.
 	down := map[string]bool{}
+	var replayed []string
+	kept.ready = map[string]bool{}
 	// A volume this restore may create goes to its record before the write that
 	// creates it, so a rollback to the safety backup, which has no copy of it,
 	// removes it. When the volumes can't be listed every module written is
@@ -553,6 +579,7 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 			slog.Error("restore: module data not put back", "restore", rec.ID, "module", e.Module, "err", err)
 			continue
 		}
+		replayed = append(replayed, e.Module)
 		slog.Info("restore: module data put back", "restore", rec.ID, "module", e.Module)
 		have, backed := kept.installed[e.Module], kept.versions[e.Module]
 		var line string
@@ -603,6 +630,9 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 			}
 			line += fmt.Sprintf(" The backup left out %d %s a restore can't write back, so %s: %s", len(e.Omitted), plural(len(e.Omitted), "entry", "entries"), plural(len(e.Omitted), "it isn't there", "they aren't there"), Scrub(omittedList(e.Omitted)))
 			slog.Warn("restore: module data entries the backup left out aren't put back", "restore", rec.ID, "module", e.Module, "entries", e.Omitted)
+		}
+		if kept.runningBefore[e.Module] && kept.listed && have != "" && backed == have && kept.deployments[e.Module] != "" && kept.deployments[e.Module] == kept.installedDeployments[e.Module] && !kept.heldAtBackup[e.Module] && e.NotQuiet == "" && len(e.Omitted) == 0 {
+			kept.ready[e.Module] = true
 		}
 		lines = append(lines, line)
 	}
@@ -673,12 +703,17 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 		// The database-only modules stay held until the restore is done
 		// (releaseModulesAfterFiles): the core hasn't checked the restored database
 		// yet, and a rollback could still drop what they write.
-		if err := kept.release(context.WithoutCancel(ctx), kept.databaseOnlyAs(HoldLeave, nil), HoldKeep); err != nil {
+		leave := map[string]HoldOutcome{}
+		for m := range kept.ready {
+			leave[m] = HoldLeave
+		}
+		if err := kept.release(context.WithoutCancel(ctx), kept.databaseOnlyAs(HoldLeave, leave), HoldKeep); err != nil {
 			failed = true
 			lines = append(lines, "not marked stopped after the restore, though they stay stopped: "+Scrub(err.Error()))
 			slog.Error("restore: modules not marked stopped", "restore", rec.ID, "err", err)
 		}
 	}
+	kept.warned = warned
 	o.waitForFiles(rec.ID, kept)
 	rec.ModuleData = lines
 	rec.ModulesStopped = rec.ModulesStopped[:0]
@@ -691,10 +726,15 @@ func (o *Operations) importModuleData(rec RestoreRecord) RestoreRecord {
 	if phase == "" {
 		phase = phaseApplied
 	}
-	if saved, err := o.persist(rec, phase, clearModuleData); err == nil {
+	if saved, err := o.persist(rec, phase, func(cur *journalRecord) { clearModuleData(cur); cur.ModuleReplayed = replayed }); err == nil {
 		rec = saved
+	} else {
+		// Unjournaled replay is not enough evidence to start a writer.
+		kept.ready = nil
+		o.waitForFiles(rec.ID, kept)
+		rec.ModuleDataFailed = true
+		rec.ModuleData = append(rec.ModuleData, "Could not record the completed module imports; modules stay stopped.")
 	}
-	o.noteModuleData(rec, kept.safety, failed, warned)
 	return rec
 }
 
@@ -725,7 +765,7 @@ func (o *Operations) noteModuleData(rec RestoreRecord, safety string, failed, wa
 		body += " Some modules need attention."
 	}
 	if len(rec.ModulesStopped) > 0 {
-		body += "\n\nThese modules stay stopped until you start them: " + strings.Join(rec.ModulesStopped, ", ") + ". Check each line below first. To start one, open Administrative > Modules, disable it, then enable it."
+		body += "\n\nThese modules stay stopped until you start them: " + strings.Join(rec.ModulesStopped, ", ") + ". Check each line below first. To reconnect an enabled module after correcting the problem, open Administrative > Modules and use Reconnect."
 	}
 	if len(rec.ModuleData) > 0 {
 		body += "\n\n" + strings.Join(rec.ModuleData, "\n")
@@ -923,7 +963,7 @@ func (o *Operations) backupCoversModuleData(ctx context.Context, md ModuleData, 
 	// the module leaves this backup without what a delete would remove, whatever the
 	// module's restored record says about when its data last changed. A restore of
 	// this backup puts back what it holds.
-	if after, err := o.restoreSince(meta.CreatedAt, backup); err != nil {
+	if after, err := o.restoreSince(meta.CreatedAt, backup, module); err != nil {
 		return fmt.Errorf("%w: can't tell whether a restore replaced the module's files after backup %s: %v", ErrNoModuleCopy, backup, err)
 	} else if after != "" {
 		return fmt.Errorf("%w: restore %s replaced the module's files after backup %s was taken; take a new backup first", ErrNoModuleCopy, after, backup)
@@ -987,7 +1027,7 @@ func plural(n int, one, many string) string {
 // backup holds, at or after t, the time backup was taken: one that hasn't finished,
 // or, among the ones that finished after t with their swap committed, the latest,
 // unless it put back backup itself. Empty when there is none.
-func (o *Operations) restoreSince(t time.Time, backup string) (string, error) {
+func (o *Operations) restoreSince(t time.Time, backup, module string) (string, error) {
 	if o.Journal == nil {
 		return "", nil
 	}
@@ -1018,7 +1058,10 @@ func (o *Operations) restoreSince(t time.Time, backup string) (string, error) {
 			latest, latestFrom, latestAt = id, item.Record.BackupID, at
 		}
 	}
-	if latest == "" || latestFrom == backup {
+	if latest == "" {
+		return "", nil
+	}
+	if latestFrom == backup && all[latest].Record.Status == "completed" && contains(all[latest].ModuleReplayed, module) {
 		return "", nil
 	}
 	return latest, nil

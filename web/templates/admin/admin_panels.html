@@ -173,7 +173,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{if eq .Source "marketplace"}}<form method="post" action="/admin/modules/report" class="form-grid module-report"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}">
 <label for="report-{{.ID}}">Reason for reporting</label><textarea id="report-{{.ID}}" name="reason" required></textarea><div><button type="submit">Report this module</button></div></form>{{end}}
 <div class="actions">
-{{if .Enabled}}<form method="post" action="/admin/modules/disable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Disable</button></form>
+{{if .Enabled}}<form method="post" action="/admin/modules/enable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Reconnect</button></form><form method="post" action="/admin/modules/disable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Disable</button></form>
 {{else}}<form method="post" action="/admin/modules/enable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Enable</button></form>{{end}}
 </div>
 {{if .Settings}}<form method="post" action="/admin/modules/settings" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><h4>Settings</h4>

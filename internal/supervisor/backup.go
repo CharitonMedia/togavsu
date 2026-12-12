@@ -253,10 +253,15 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 		}
 		sort.Strings(held)
 		// The safety backup a restore takes runs with the modules and the core
-		// stopped, so nothing is in flight to finish.
+		// stopped. Exit alone does not establish a completed row/file write.
 		var asked []string
 		if reason != reasonSafety {
 			notQuiet, asked = s.quiesceModules(ctx, id, mods)
+		} else {
+			notQuiet = map[string]string{}
+			for _, m := range mods {
+				notQuiet[m] = "safety copy taken after container stop without a confirmed module drain"
+			}
 		}
 		resume := func() {
 			s.resumeModules(ctx, id, asked)
@@ -1695,6 +1700,16 @@ func (s *Store) observedUncertainCleanup(ctx context.Context, dest Destination, 
 
 // Open verifies the sidecar checksum and returns the encrypted bytes.
 func (s *Store) Open(id string) (io.ReadCloser, BackupMeta, error) {
+	f, meta, err := s.OpenArchive(id)
+	if err != nil {
+		return nil, BackupMeta{}, err
+	}
+	return f, meta, nil
+}
+
+// OpenArchive checks the complete encrypted archive against the recorded SHA-256
+// before returning the same open, seekable file to a whole or ranged download.
+func (s *Store) OpenArchive(id string) (*os.File, BackupMeta, error) {
 	meta, err := s.lookup(id)
 	if err != nil {
 		return nil, BackupMeta{}, err
@@ -1703,16 +1718,24 @@ func (s *Store) Open(id string) (io.ReadCloser, BackupMeta, error) {
 	if err != nil {
 		return nil, BackupMeta{}, err
 	}
-	sum, err := hashFile(path)
-	if err != nil {
-		return nil, BackupMeta{}, err
-	}
-	if sum != meta.SHA256 {
-		return nil, BackupMeta{}, ErrChecksum
-	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, BackupMeta{}, err
+	}
+	{
+		// Check the same open file the handler will send.
+		h := sha256.New()
+		if _, err = io.Copy(h, f); err == nil {
+			if hex.EncodeToString(h.Sum(nil)) != meta.SHA256 {
+				err = ErrChecksum
+			} else {
+				_, err = f.Seek(0, io.SeekStart)
+			}
+		}
+		if err != nil {
+			_ = f.Close()
+			return nil, BackupMeta{}, err
+		}
 	}
 	return f, meta, nil
 }

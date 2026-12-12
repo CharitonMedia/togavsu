@@ -418,12 +418,12 @@ func TestRestorePutsModuleDataBackWithTheDatabase(t *testing.T) {
 	if strings.Join(rec.ModuleData, "|") != strings.Join(want, "|") {
 		t.Fatalf("module data lines %q", rec.ModuleData)
 	}
-	// Both stay stopped until an admin starts them, and the record names them.
-	if !rt.keptStopped["intake"] || !rt.keptStopped["docs"] || len(rt.settled) != 0 || strings.Join(rec.ModulesStopped, ",") != "docs,intake" {
+	// Only the unmatched module stays stopped; the verified module resumes.
+	if !rt.keptStopped["intake"] || rt.keptStopped["docs"] || !rt.resumed["docs"] || strings.Join(rec.ModulesStopped, ",") != "intake" {
 		t.Fatalf("kept stopped %v settled %v record %v", rt.keptStopped, rt.settled, rec.ModulesStopped)
 	}
 	notes, _ := ops.Outbox.List()
-	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" || !strings.Contains(notes[len(notes)-1].Body, "These modules stay stopped until you start them: docs, intake.") {
+	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" || !strings.Contains(notes[len(notes)-1].Body, "These modules stay stopped until you start them: intake.") {
 		t.Fatalf("notices %+v", notes)
 	}
 	// Both modules stop before the safety backup copies them.
@@ -495,8 +495,8 @@ func TestRestoreReportsAModuleWhoseFilesDidNotGoBack(t *testing.T) {
 	if !strings.Contains(lines, "docs: not put back, and stopped: volume busy") || !strings.Contains(lines, "intake: put back from the backup") {
 		t.Fatalf("lines %q", rec.ModuleData)
 	}
-	if !rt.keptStopped["docs"] || !rt.keptStopped["intake"] {
-		t.Fatalf("left down %v; want both", rt.keptStopped)
+	if !rt.keptStopped["docs"] || rt.keptStopped["intake"] || !rt.resumed["intake"] {
+		t.Fatalf("failed docs must stay stopped, matching intake resume: %v %v", rt.keptStopped, rt.resumed)
 	}
 	notes, _ := ops.Outbox.List()
 	if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" || !strings.Contains(notes[len(notes)-1].Body, "taken just before this restore") {
@@ -590,8 +590,8 @@ func TestRestoreNamesAModuleWhoseCopyCantGoBack(t *testing.T) {
 			if s := strings.Join(*order, ","); !strings.Contains(s, "hold:docs") || strings.Index(s, "hold:docs") > strings.Index(s, "dump") {
 				t.Fatalf("module not held through the swap: %v", s)
 			}
-			if !rt.keptStopped["docs"] || !rt.keptStopped["intake"] {
-				t.Fatalf("left down %v; want both", rt.keptStopped)
+			if !rt.keptStopped["docs"] || rt.keptStopped["intake"] || !rt.resumed["intake"] {
+				t.Fatalf("failed docs must stay stopped, matching intake resume: %v %v", rt.keptStopped, rt.resumed)
 			}
 			notes, _ := ops.Outbox.List()
 			if len(notes) == 0 || notes[len(notes)-1].Subject != "Restore needs attention: module files" {
@@ -1304,5 +1304,27 @@ func TestRestoreSaysHowToReconnectAModuleWithNewLogins(t *testing.T) {
 	}
 	if got := strings.Join(rec.ModuleData, "\n"); !strings.Contains(got, "docs: put back from the backup. It may not connect as it is: it was set up again with new logins") {
 		t.Fatalf("line %q", got)
+	}
+}
+
+// A restore can swap the database while failing to import just one volume.
+// The archive's ID alone never authorizes deleting that volume.
+func TestFailedReplayOfSameBackupDoesNotAuthorizeModuleDeletion(t *testing.T) {
+	ctx := context.Background()
+	ops, rt, id, _ := moduleDataOps(t, map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "old"}), "intake": dataTar(t, map[string]string{"togavsu-data/b": "old"})}, true)
+	ops.ApplyDump = func(ctx context.Context, _ io.Reader) error {
+		return recordSwapCommitted(ctx, "origdb", "freshdb", "replaceddb")
+	}
+	rt.vols["docs"] = dataTar(t, map[string]string{"togavsu-data/a": "new unsaved files"})
+	rt.failIn = map[string]error{"docs": errors.New("volume busy")}
+	rec, err := ops.Restore(ctx, id)
+	if err != nil || rec.Status != "completed" {
+		t.Fatalf("restore %+v %v", rec, err)
+	}
+	if err := ops.backupCoversModuleData(ctx, rt, "docs", id); !errors.Is(err, ErrNoModuleCopy) {
+		t.Fatalf("failed replay authorized deletion: %v", err)
+	}
+	if err := ops.backupCoversModuleData(ctx, rt, "intake", id); err != nil {
+		t.Fatalf("verified specific volume was refused: %v", err)
 	}
 }

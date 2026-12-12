@@ -3706,11 +3706,13 @@ SCHEMAS = _register(
         "BackupUpload": _obj(
             {
                 "upload_token": {"type": "string"},
-                "checksum": {"type": "string"},
-                "bytes": {"type": "integer", "minimum": 0},
+                "checksum": _null({"type": "string", "description": "SHA-256 of the whole archive. null until the last part is in."}),
+                "bytes": {"type": "integer", "minimum": 0, "description": "Bytes stored so far."},
+                "next_offset": {"type": "integer", "minimum": 0, "description": "Where the next part starts. Equals bytes."},
+                "complete": {"type": "boolean", "description": "true once the whole archive is in. Only a complete upload restores."},
             },
-            ["upload_token", "checksum", "bytes"],
-            "Returned when an admin uploads a backup archive. Pass upload_token to createRestore as the restore source; the upload alone restores nothing.",
+            ["upload_token", "checksum", "bytes", "next_offset", "complete"],
+            "Returned when an admin uploads a backup archive, whole or one part at a time. Pass upload_token to createRestore as the restore source once complete is true; the upload alone restores nothing.",
         ),
         "RestoreWrite": _obj(
             {

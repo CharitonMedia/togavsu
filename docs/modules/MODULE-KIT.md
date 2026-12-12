@@ -408,7 +408,7 @@ pauses the container, takes the database snapshot the dump reads from, copies th
 folder, and lets the container run again before the dump starts; the core then tells the
 module to resume. A restore stops it before its safety backup and writes the folder after the
 database swap, so your files and your rows always come from the same moment. Your
-module then stays stopped until an admin starts it.
+module resumes after file import when its copy, version and logins match; otherwise it stays stopped until an admin reconnects it.
 
 Keep links inside the folder. A link that points outside it, or a file written through a
 link, is left out of the backup. A restore keeps your module stopped when the installed

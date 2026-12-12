@@ -140,6 +140,17 @@ func TestPGCalendarReplacement(t *testing.T) {
 	}
 	// The contract list (listDomainHandlers) reports every replaceable domain.
 	handlers(t, e, map[string]string{"time": "", "trust": "", "calendar": "calendar-plus"})
+	// The existing enable route also reconnects an already enabled replacement,
+	// without disabling its domain or rotating the restored credentials.
+	before := e.rt.Last("calendar-plus")
+	if r := e.do("POST", "/api/v1/modules/calendar-plus/enable", nil, e.as("admin")...); r.code != http.StatusOK {
+		t.Fatalf("reconnect replacement: %d %s", r.code, r.body)
+	}
+	after := e.rt.Last("calendar-plus")
+	if before.Secrets["togavsu_api_token"] != after.Secrets["togavsu_api_token"] || before.Secrets["togavsu_db_password"] != after.Secrets["togavsu_db_password"] {
+		t.Fatal("reconnect rotated restored credentials")
+	}
+	handlers(t, e, map[string]string{"time": "", "trust": "", "calendar": "calendar-plus"})
 	// Next request, no restart: API and screens go to the module.
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/api/v1/calendar-events"}, {"POST", "/api/v1/calendar-events"}, {"GET", "/api/v1/deadlines"}, {"GET", "/calendar"}, {"GET", "/calendar/deadlines"},

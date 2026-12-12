@@ -2141,6 +2141,7 @@ func (o *Operations) persist(rec RestoreRecord, phase string, mutate func(*journ
 			cur.ModuleData = prev.ModuleData
 			cur.ModuleDataSafety = prev.ModuleDataSafety
 			cur.ModuleSteps = prev.ModuleSteps
+			cur.ModuleReplayed = prev.ModuleReplayed
 			cur.ModuleVolumesAdded = prev.ModuleVolumesAdded
 			cur.RemoveModuleVolumes = prev.RemoveModuleVolumes
 		}

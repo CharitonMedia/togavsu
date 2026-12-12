@@ -54,7 +54,11 @@ func (f *fakeQuiesce) Quiesce(ctx context.Context, action, backup string, module
 		return nil, ctx.Err()
 	}
 	if action == resumeAction && f.resumeHold != nil {
-		<-f.resumeHold
+		select {
+		case <-f.resumeHold:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -251,8 +255,13 @@ func TestSafetyBackupDoesntQuiesce(t *testing.T) {
 	store.ModuleData = &dataRuntime{vols: map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a.txt": "a"})}}
 	q := &fakeQuiesce{}
 	store.Quiesce = q
-	if _, err := store.Create(context.Background(), reasonSafety); err != nil {
+	meta, err := store.Create(context.Background(), reasonSafety)
+	if err != nil {
 		t.Fatal(err)
+	}
+	entries, _, _ := backupModuleData(t, store, meta.ID)
+	if !strings.Contains(entries["docs"].NotQuiet, "without a confirmed module drain") {
+		t.Fatalf("safety copy falsely described as quiet: %+v", entries["docs"])
 	}
 	if calls := q.callList(); len(calls) != 0 {
 		t.Fatalf("the safety backup called the stopped core: %v", calls)
@@ -627,13 +636,13 @@ func TestRestoreStopsADatabaseOnlyModuleAndStartsItAgain(t *testing.T) {
 	if !containsEvent(rt, "hold:docs,ledger") {
 		t.Fatalf("events %v", rt.events)
 	}
-	if got := strings.Join(*order, " "); !strings.Contains(got, "health resume:ledger") {
+	if got := strings.Join(*order, " "); strings.Index(got, "health") < 0 || strings.Index(got, "resume:ledger") < strings.Index(got, "health") {
 		t.Fatalf("the database-only module started before the core was back: %s", got)
 	}
-	if !rt.resumed["ledger"] || rt.keptStopped["ledger"] || !rt.keptStopped["docs"] {
+	if !rt.resumed["ledger"] || rt.keptStopped["ledger"] || rt.keptStopped["docs"] || !rt.resumed["docs"] {
 		t.Fatalf("resumed %v kept %v", rt.resumed, rt.keptStopped)
 	}
-	if strings.Join(rec.ModulesStopped, ",") != "docs" || strings.Contains(strings.Join(rec.ModuleData, "\n"), "ledger") {
+	if len(rec.ModulesStopped) != 0 || strings.Contains(strings.Join(rec.ModuleData, "\n"), "ledger") {
 		t.Fatalf("record %+v", rec)
 	}
 }
@@ -684,7 +693,7 @@ func TestRestoreKeepsADatabaseOnlyModuleTheBackupDidntRunStopped(t *testing.T) {
 			if !contains(rec.ModulesStopped, "ledger") || !strings.Contains(strings.Join(rec.ModuleData, "\n"), "ledger: stopped:") {
 				t.Fatalf("record %+v", rec)
 			}
-			if strings.Contains(name, "logins") && !strings.Contains(strings.Join(rec.ModuleData, "\n"), "Disable it and enable it again") {
+			if strings.Contains(name, "logins") && !strings.Contains(strings.Join(rec.ModuleData, "\n"), "Use Reconnect") {
 				t.Fatalf("the line doesn't say how to reconnect it: %+v", rec.ModuleData)
 			}
 			notes, _ := ops.Outbox.List()
@@ -981,4 +990,63 @@ func TestDisablingAModuleCallsOffABackupsWaitOnIt(t *testing.T) {
 	if err := <-nightly; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A connected core that never answers the intermediate resume cannot prevent
+// completion of the backup, or leave its uncertain copy described as quiet.
+func TestIntermediateResumeTimeoutDoesNotHoldBackup(t *testing.T) {
+	started := make(chan struct{})
+	var once sync.Once
+	var mu sync.Mutex
+	resumed := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Action  string   `json:"action"`
+			Modules []string `json:"modules"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad", 400)
+			return
+		}
+		state := quiesceQuiet
+		if req.Action == resumeAction {
+			mu.Lock()
+			resumed++
+			n := resumed
+			mu.Unlock()
+			if n == 1 {
+				once.Do(func() { close(started) })
+				<-r.Context().Done()
+				return
+			}
+			state = "resumed"
+		} else if len(req.Modules) == 1 && req.Modules[0] == "slow" {
+			select {
+			case <-started:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		var out []QuiesceResult
+		for _, m := range req.Modules {
+			out = append(out, QuiesceResult{Module: m, State: state})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"modules": out})
+	}))
+	defer srv.Close()
+	store := testStore(t)
+	store.pauseLimit = 100 * time.Millisecond
+	store.Quiesce = CoreQuiesce{Upstream: func() string { return srv.URL }, Token: "synthetic-token"}
+	store.ModuleData = &dataRuntime{vols: map[string][]byte{"docs": dataTar(t, map[string]string{"togavsu-data/a": "a"}), "slow": dataTar(t, map[string]string{"togavsu-data/b": "b"})}}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	meta, err := store.Create(ctx, reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, _, _ := backupModuleData(t, store, meta.ID)
+	if !strings.Contains(entries["docs"].NotQuiet, "interim resume not confirmed") {
+		t.Fatalf("uncertain copy %+v", entries["docs"])
+	}
+	waitFor(t, "resume retry", func() bool { mu.Lock(); defer mu.Unlock(); return resumed >= 2 })
 }

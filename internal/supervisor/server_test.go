@@ -95,6 +95,41 @@ func TestAPIAuthBackupAndRedaction(t *testing.T) {
 	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/octet-stream" {
 		t.Fatalf("download %d %s", res.StatusCode, res.Header.Get("Content-Type"))
 	}
+	whole, err := io.ReadAll(res.Body)
+	if err != nil || res.ContentLength != int64(len(whole)) || res.ContentLength != meta.Bytes {
+		t.Fatalf("whole download length %d, received %d, %v", res.ContentLength, len(whole), err)
+	}
+	// A Range header reads one part of the archive; the parts join to the whole.
+	ranged := func(rg string) (int, string, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/backups/"+meta.ID+"/archive", nil)
+		req.Header.Set("Authorization", "Bearer local-token")
+		req.Header.Set("Range", rg)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, res.Header.Get("Content-Range"), body
+	}
+	mid := len(whole) / 2
+	code, cr, head := ranged(fmt.Sprintf("bytes=0-%d", mid-1))
+	if code != http.StatusPartialContent || cr != fmt.Sprintf("bytes 0-%d/%d", mid-1, len(whole)) {
+		t.Fatalf("first range %d %q", code, cr)
+	}
+	code, cr, tail := ranged(fmt.Sprintf("bytes=%d-", mid))
+	if code != http.StatusPartialContent || cr != fmt.Sprintf("bytes %d-%d/%d", mid, len(whole)-1, len(whole)) || !bytes.Equal(append(head, tail...), whole) {
+		t.Fatalf("second range %d %q, parts join to %d of %d bytes", code, cr, len(head)+len(tail), len(whole))
+	}
+	if code, cr, _ := ranged(fmt.Sprintf("bytes=%d-", len(whole))); code != http.StatusRequestedRangeNotSatisfiable || cr != fmt.Sprintf("bytes */%d", len(whole)) {
+		t.Fatalf("range past the end %d %q", code, cr)
+	}
+	for _, bad := range []string{"bytes=0-1,4-5", "bytes=-5", "bytes=9-2", "items=0-1"} {
+		if code, _, _ := ranged(bad); code != http.StatusBadRequest {
+			t.Fatalf("Range %q answered %d", bad, code)
+		}
+	}
 
 	spec := `{"id":"share","kind":"s3","endpoint":"http://127.0.0.1:9","region":"us-east-1","bucket":"b","access_key":"AKIA","secret_key":"super-secret-value"}`
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/backup-destinations", strings.NewReader(spec))
@@ -971,5 +1006,111 @@ func TestRestoreAdmittedAtReleaseKeepsEarlierRecord(t *testing.T) {
 	defer cancel()
 	if err := ops.Wait(ctx); err != nil {
 		t.Fatalf("Wait after both restores: %v", err)
+	}
+}
+
+func TestBackupDownloadAbortsOnShortFile(t *testing.T) {
+	for _, rg := range []string{"", "bytes=1-"} {
+		t.Run("range="+rg, func(t *testing.T) {
+			store := testStore(t)
+			meta, err := store.Create(context.Background(), reasonManual)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mux := NewMux("local-token", &Operations{Store: store}, nil)
+			aborted := make(chan any, 1)
+			truncated := make(chan error, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer func() {
+					v := recover()
+					aborted <- v
+					if v != nil {
+						panic(v)
+					}
+				}()
+				mux.ServeHTTP(truncateOnArchiveHeader{w, func() {
+					truncated <- os.Truncate(filepath.Join(store.Dir, meta.ID+".tgbk"), meta.Bytes/2)
+				}}, r)
+			}))
+			defer srv.Close()
+
+			req, err := http.NewRequest(http.MethodGet, srv.URL+"/v1/backups/"+meta.ID+"/archive", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer local-token")
+			wantCode, wantSize := http.StatusOK, meta.Bytes
+			if rg != "" {
+				req.Header.Set("Range", rg)
+				wantCode, wantSize = http.StatusPartialContent, meta.Bytes-1
+			}
+			res, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != wantCode || res.ContentLength != wantSize {
+				t.Fatalf("status %d, Content-Length %d", res.StatusCode, res.ContentLength)
+			}
+			data, err := io.ReadAll(res.Body)
+			if err == nil || int64(len(data)) >= wantSize {
+				t.Fatalf("short file looked complete: %d bytes, %v", len(data), err)
+			}
+			if err := <-truncated; err != nil {
+				t.Fatal(err)
+			}
+			if v := <-aborted; v != http.ErrAbortHandler {
+				t.Fatalf("handler abort: %v", v)
+			}
+		})
+	}
+}
+
+type truncateOnArchiveHeader struct {
+	http.ResponseWriter
+	truncate func()
+}
+
+func (w truncateOnArchiveHeader) WriteHeader(code int) {
+	w.ResponseWriter.WriteHeader(code)
+	w.ResponseWriter.(http.Flusher).Flush()
+	w.truncate()
+}
+
+func TestBackupNonzeroRangeRefusesSameLengthDamage(t *testing.T) {
+	for _, warm := range []bool{false, true} {
+		t.Run(fmt.Sprint(warm), func(t *testing.T) {
+			store := testStore(t)
+			meta, err := store.Create(context.Background(), reasonManual)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mux := NewMux("local-token", &Operations{Store: store}, nil)
+			get := func(rangeHeader string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodGet, "/v1/backups/"+meta.ID+"/archive", nil)
+				req.Header.Set("Authorization", "Bearer local-token")
+				req.Header.Set("Range", rangeHeader)
+				res := httptest.NewRecorder()
+				mux.ServeHTTP(res, req)
+				return res
+			}
+			if warm {
+				if res := get("bytes=0-1"); res.Code != http.StatusPartialContent {
+					t.Fatalf("initial range: %d", res.Code)
+				}
+			}
+			path := filepath.Join(store.Dir, meta.ID+".tgbk")
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw[len(raw)-1] ^= 0xff
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if res := get("bytes=1-2"); res.Code < 400 || res.Header().Get("Content-Range") != "" {
+				t.Fatalf("damaged archive served: %d", res.Code)
+			}
+		})
 	}
 }

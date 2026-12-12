@@ -9,14 +9,20 @@ STATE_FILE and prints "PASS: ..." only after its assertions ran.
   denied              the staff session and token get 403 on every backup route
   hashes OUT          SHA-256 of every file version and rendition, downloaded via the API
   destinations        add network path and S3 destinations and test them
-  backup NET S3 OUT   back up, download to OUT, compare with the destination copies
+  backup NET S3 OUT   back up, download to OUT over REST and again in parts over /mcp,
+                      compare with the destination copies
   mcp                 the backup tools are offered on /mcp to an admin token
-  resetup             first-run on the wiped install with the same backup passphrase
-  restore ARCHIVE     upload the downloaded archive and restore from it
+  resetup             first-run on the wiped install with the same backup passphrase,
+                      and an admin token for the restore bot
+  restore ARCHIVE     upload ARCHIVE whole over REST and check the receipt, upload the
+                      archive downloaded over /mcp in parts over /mcp, delete the
+                      supervisor's held copy of that archive, restore from the upload
+                      through /mcp, and check the supervisor imported the uploaded bytes
   signin              the original admin signs in again (password and TOTP)
 
 Synthetic data only. The local Caddy CA is not trusted, so TLS is not verified.
 """
+import base64
 import hashlib
 import json
 import os
@@ -84,6 +90,121 @@ def must(c, want, method, path, body=None, bearer=None):
     if status != want:
         fail("%s %s: want %d, got %d: %s" % (method, path, want, status, out[:400]))
     return doc
+
+
+def mcp_call(c, bearer, name, arguments):
+    """One tools/call on /mcp; returns (is_error, structuredContent)."""
+    status, doc, out = jcall(c, "POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                "params": {"name": name, "arguments": arguments}}, bearer)
+    if status != 200 or not doc or "result" not in doc:
+        fail("mcp %s: %d %s" % (name, status, out[:300]))
+    result = doc["result"]
+    return result.get("isError") is True, result.get("structuredContent") or {}
+
+
+# Over /mcp an answer carries at most 16 MiB and a request at most 4 MiB, so a
+# backup moves in parts: 8 MiB down and 2 MiB up, as docs/api/mcp.md says. Each
+# part is also at most a third of the archive, so even a small archive moves in
+# several parts.
+MCP_DOWNLOAD_PART = 8 << 20
+MCP_UPLOAD_PART = 2 << 20
+
+
+def part_size(total, most):
+    return max(1, min(most, (total + 2) // 3))
+
+
+def mcp_download_backup(c, bearer, backup_id):
+    """Download a backup archive in ranges through downloadBackup; returns its bytes."""
+    is_err, meta = mcp_call(c, bearer, "getBackup", {"path": {"backup_id": backup_id}})
+    if is_err or not meta.get("checksum") or not meta.get("bytes"):
+        fail("mcp getBackup %s: %s" % (backup_id, meta))
+    total = int(meta["bytes"])
+    size = part_size(total, MCP_DOWNLOAD_PART)
+    parts = []
+    off = 0
+    while off < total:
+        last = min(off + size, total) - 1
+        is_err, out = mcp_call(c, bearer, "downloadBackup",
+                               {"path": {"backup_id": backup_id}, "headers": {"Range": "bytes=%d-%d" % (off, last)}})
+        if is_err or out.get("content_range") != "bytes %d-%d/%d" % (off, last, total) or out.get("total_bytes") != total:
+            fail("mcp downloadBackup bytes %d-%d of %d: %s" % (off, last, total, {k: v for k, v in out.items() if k != "body_base64"}))
+        chunk = base64.b64decode(out.get("body_base64") or "")
+        if len(chunk) != last - off + 1 or out.get("bytes") != len(chunk):
+            fail("mcp downloadBackup bytes %d-%d sent %d bytes" % (off, last, len(chunk)))
+        parts.append(chunk)
+        off = last + 1
+    if len(parts) < 2:
+        fail("mcp download of %d bytes took %d part" % (total, len(parts)))
+    is_err, out = mcp_call(c, bearer, "downloadBackup", {"path": {"backup_id": backup_id}, "headers": {"Range": "bytes=%d-" % total}})
+    if not is_err or out.get("status") != 416 or out.get("code") != "range_not_satisfiable":
+        fail("mcp downloadBackup past the end: %s" % out)
+    body = b"".join(parts)
+    if hashlib.sha256(body).hexdigest() != meta["checksum"]:
+        fail("archive downloaded over /mcp does not match getBackup's checksum")
+    return body, len(parts)
+
+
+def mcp_upload_backup(c, bearer, backup_id, body):
+    """Upload an archive in parts through createBackupUpload; returns the last answer."""
+    total = len(body)
+    size = part_size(total, MCP_UPLOAD_PART)
+    token, off, n, answer = None, 0, 0, None
+    while off < total:
+        last = min(off + size, total) - 1
+        args = {"query": {"upload_token": token} if token else {"backup_id": backup_id},
+                "idempotency_key": "e2e-restore-part-%d" % n,
+                "headers": {"Content-Range": "bytes %d-%d/%d" % (off, last, total)},
+                "body_base64": base64.b64encode(body[off:last + 1]).decode()}
+        is_err, answer = mcp_call(c, bearer, "createBackupUpload", args)
+        done = last + 1 == total
+        if is_err or answer.get("next_offset") != last + 1 or answer.get("complete") is not done:
+            fail("mcp createBackupUpload bytes %d-%d of %d: %s" % (off, last, total, answer))
+        if token is None:
+            token = answer.get("upload_token")
+            if not token:
+                fail("mcp createBackupUpload gave no upload_token: %s" % answer)
+            # A retry with the same key, range and bytes replays the first answer.
+            is_err, again = mcp_call(c, bearer, "createBackupUpload", args)
+            if is_err or again != answer:
+                fail("mcp createBackupUpload retry of the first part: %s, want %s" % (again, answer))
+        elif answer.get("upload_token") != token:
+            fail("mcp createBackupUpload part %d moved to upload %s" % (n, answer.get("upload_token")))
+        off, n = last + 1, n + 1
+    if n < 2:
+        fail("mcp upload of %d bytes took %d part" % (total, n))
+    if answer.get("checksum") != hashlib.sha256(body).hexdigest() or answer.get("bytes") != total:
+        fail("mcp upload receipt does not match the archive: %s" % answer)
+    return answer, n
+
+
+def held_with_checksum(c, bearer, checksum):
+    """The backups the supervisor holds whose SHA-256 is checksum, read over /mcp and REST."""
+    is_err, out = mcp_call(c, bearer, "listBackup", {})
+    if is_err or not isinstance(out.get("data"), list):
+        fail("mcp listBackup: %s" % out)
+    over_mcp = sorted(b["id"] for b in out["data"] if b.get("checksum") == checksum)
+    over_rest = sorted(b["id"] for b in must(c, 200, "GET", "/api/v1/backups", bearer=bearer)["data"]
+                       if b.get("checksum") == checksum)
+    if over_mcp != over_rest:
+        fail("listBackup over /mcp gives %s and over REST %s for sha256 %s" % (over_mcp, over_rest, checksum))
+    return over_mcp
+
+
+def drop_held_archive(c, bearer, checksum):
+    """Delete every held backup with this SHA-256, so a restore of an upload with the
+    same bytes cannot fall back to the supervisor's copy; returns how many it deleted."""
+    held = held_with_checksum(c, bearer, checksum)
+    for backup_id in held:
+        is_err, out = mcp_call(c, bearer, "deleteBackup", {"path": {"backup_id": backup_id},
+                                                           "idempotency_key": "e2e-drop-held-" + backup_id})
+        if is_err:
+            fail("mcp deleteBackup %s: %s" % (backup_id, out))
+    left = held_with_checksum(c, bearer, checksum)
+    if left:
+        fail("the supervisor still holds %s with the upload's sha256 %s; createRestore would restore that copy "
+             "by id and never import the bytes sent over /mcp" % (left, checksum))
+    return len(held)
 
 
 def client(base, state, who="admin"):
@@ -308,6 +429,14 @@ def step_backup(base, path, netpath_host, s3_host, out_dir):
     if local != b["checksum"] or len(body) != b.get("bytes", len(body)):
         fail("downloaded archive sha256 %s (%d bytes), backup says %s (%s bytes)" % (local, len(body), b["checksum"], b.get("bytes")))
     print("PASS: backup %s downloaded to the admin's computer (%d bytes, sha256 matches)" % (b["id"], len(body)))
+    # A bot downloads the same encrypted archive in parts over /mcp.
+    parts_body, parts = mcp_download_backup(Client(base), state["admin_token"], b["id"])
+    if parts_body != body:
+        fail("the archive downloaded in parts over /mcp differs from the REST download")
+    mcp_archive = os.path.join(out_dir, b["id"] + ".mcp.tgbk")
+    with open(mcp_archive, "wb") as f:
+        f.write(parts_body)
+    print("PASS: backup %s downloaded over /mcp in %d parts; it matches the REST download byte for byte" % (b["id"], parts))
     # The supervisor writes the network path as root with private modes; open it up for
     # this host-side check (a throwaway root container, the same image the stack uses).
     subprocess.run([os.environ.get("DOCKER", "docker"), "run", "--rm", "-v", os.path.abspath(netpath_host) + ":/n",
@@ -324,6 +453,7 @@ def step_backup(base, path, netpath_host, s3_host, out_dir):
         print("PASS: %s copy %s matches the download" % (label, os.path.relpath(hits[0], root)))
     state["backup"] = b
     state["archive"] = archive
+    state["mcp_archive"] = mcp_archive
     save(path, state)
 
 
@@ -366,7 +496,9 @@ def step_resetup(base, path):
     status, doc, _ = jcall(c, "GET", "/api/v1/matters")
     if status != 200 or (doc or {}).get("data"):
         fail("the wiped install still lists matters: %d %s" % (status, doc))
+    tok = must(c, 201, "POST", "/api/v1/api-tokens", {"name": "restore bot", "scopes": ["backups:admin"]})
     state["second"] = {"cookies": c.cookies, "csrf": c.csrf}
+    state["second_token"] = tok["secret"]
     save(path, state)
     print("PASS: wiped install has no matters; first-run done again with the same backup passphrase")
 
@@ -395,21 +527,56 @@ def step_restore(base, path, archive):
         return wait_restore(base, state, rec)
     with open(archive, "rb") as f:
         body = f.read()
+    # A whole archive over REST, as the restore form sends it, with a key: a
+    # retry replays the receipt.
     upload_path = "/api/v1/backup-uploads?" + urllib.parse.urlencode({"backup_id": state["backup"]["id"]})
-    status, out = raw(c, "POST", upload_path, body, {"Content-Type": "application/octet-stream"}, timeout=600)
-    if status != 201:
-        fail("upload archive: %d %s" % (status, out[:300]))
-    up = json.loads(out)
+    receipts = []
+    for _ in range(2):
+        status, out = raw(c, "POST", upload_path, body, {"Content-Type": "application/octet-stream",
+                                                         "Idempotency-Key": "e2e-restore-whole"}, timeout=600)
+        if status != 201:
+            fail("upload archive: %d %s" % (status, out[:300]))
+        receipts.append(json.loads(out))
+    up = receipts[0]
     if up["checksum"] != hashlib.sha256(body).hexdigest() or up["bytes"] != len(body):
         fail("upload receipt does not match the archive: %s" % up)
-    status, doc, out = jcall(c, "POST", "/api/v1/restores", {"upload_token": up["upload_token"], "passphrase": "wrong-passphrase"})
-    if status != 422 or (doc or {}).get("code") != "validation_failed":
-        fail("restore with a wrong passphrase answered %d: %s" % (status, out[:200]))
-    rec = must(c, 201, "POST", "/api/v1/restores", {"upload_token": up["upload_token"], "passphrase": PASSPHRASE})
-    if rec.get("interrupts_users") is not True:
-        fail("restore record: %s" % rec)
-    print("PASS: archive uploaded (sha256 matches) and restore %s started; a wrong passphrase was refused" % rec["id"])
+    if receipts[1] != up:
+        fail("a keyed retry of the whole upload gave %s, want %s" % (receipts[1], up))
+    print("PASS: archive uploaded whole over REST (sha256 matches); a keyed retry replayed the receipt")
+    # The restore bot uploads the archive it downloaded over /mcp, in parts over
+    # /mcp, and the supervisor restores from that upload.
+    with open(state["mcp_archive"], "rb") as f:
+        parts_body = f.read()
+    if parts_body != body:
+        fail("the archive downloaded over /mcp differs from the one downloaded over REST")
+    bot, bearer = Client(base), state["second_token"]
+    up, parts = mcp_upload_backup(bot, bearer, state["backup"]["id"], parts_body)
+    print("PASS: archive uploaded over /mcp in %d parts (sha256 matches); a retry of a part replayed its answer" % parts)
+    # The core restores an upload whose SHA-256 matches a backup the supervisor holds
+    # from the supervisor's copy, by id, and never sends the uploaded bytes. The wipe
+    # left the supervisor's backup volume alone, so it still holds this archive. Delete
+    # it, so the restore has to import the bytes that came in over /mcp.
+    checksum = up["checksum"]
+    dropped = drop_held_archive(bot, bearer, checksum)
+    print("PASS: deleted %d held backup(s) with the upload's sha256 over /mcp; the supervisor holds none now" % dropped)
+    is_err, out = mcp_call(bot, bearer, "createRestore", {"body": {"upload_token": up["upload_token"], "passphrase": "wrong-passphrase"}})
+    if not is_err or out.get("status") != 422 or out.get("code") != "validation_failed":
+        fail("mcp restore with a wrong passphrase answered %s" % out)
+    is_err, rec = mcp_call(bot, bearer, "createRestore", {"body": {"upload_token": up["upload_token"], "passphrase": PASSPHRASE}})
+    if is_err or rec.get("interrupts_users") is not True or not rec.get("id"):
+        fail("mcp restore record: %s" % rec)
+    print("PASS: restore %s started over /mcp from the upload sent in parts; a wrong passphrase was refused" % rec["id"])
     wait_restore(base, state, rec)
+    # With no held copy to fall back to, the supervisor took the upload in: it now holds
+    # the archive under its backup id, marked imported, with the uploaded bytes' SHA-256.
+    if rec.get("backup_id") != state["backup"]["id"]:
+        fail("restore %s names backup %s, want %s" % (rec["id"], rec.get("backup_id"), state["backup"]["id"]))
+    held = [b for b in must(Client(base), 200, "GET", "/api/v1/backups", bearer=state["admin_token"])["data"]
+            if b.get("checksum") == checksum]
+    if [(b["id"], b.get("kind"), b.get("bytes")) for b in held] != [(state["backup"]["id"], "imported", len(parts_body))]:
+        fail("after the restore the supervisor holds %s with sha256 %s, want only %s imported from the upload"
+             % (held, checksum, state["backup"]["id"]))
+    print("PASS: the supervisor imported the archive sent over /mcp (%s, kind imported, sha256 matches)" % state["backup"]["id"])
 
 
 def wait_restore(base, state, rec):

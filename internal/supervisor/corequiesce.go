@@ -300,13 +300,17 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 	answers := make(chan pauseAnswer, len(ask))
 	// askOne asks module once its release (when it had one) is done, so a late
 	// resume never reaches it after the second ask.
-	askOne := func(m string, after <-chan struct{}) {
+	askOne := func(m string, after <-chan pauseAnswer) {
 		wctx, done := s.pauseWaits.add(ctx, backup, m)
 		go func() {
 			defer done()
 			if after != nil {
 				select {
-				case <-after:
+				case r := <-after:
+					if !r.quiet {
+						answers <- r
+						return
+					}
 				case <-wctx.Done():
 					answers <- s.askPause(wctx, backup, m)
 					return
@@ -320,19 +324,21 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 	}
 	out := len(ask)
 	firstRound := true
-	again := map[string]chan struct{}{}
+	again := map[string]chan pauseAnswer{}
 	for out > 0 {
 		a := <-answers
 		out--
 		switch {
 		case a.quiet && firstRound && out > 0:
-			released := make(chan struct{})
+			released := make(chan pauseAnswer, 1)
 			again[a.module] = released
 			go func() {
-				defer close(released)
-				if _, err := s.Quiesce.Quiesce(ctx, resumeAction, backup, []string{a.module}); err != nil {
-					slog.Warn("backup: a module that finished its work wasn't let go while another finishes; it stays paused", "backup", backup, "module", a.module, "err", err)
+				left, why, _ := s.tryResume(ctx, backup, []string{a.module})
+				if len(left) > 0 {
+					released <- pauseAnswer{module: a.module, why: "interim resume not confirmed: " + why[a.module], calledOff: true}
+					return
 				}
+				released <- pauseAnswer{module: a.module, quiet: true}
 			}()
 		case a.quiet, a.skipped:
 		default:
@@ -348,7 +354,7 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 				askOne(m, released)
 			}
 			out = len(again)
-			again = map[string]chan struct{}{}
+			again = map[string]chan pauseAnswer{}
 		}
 	}
 	return notQuiet, ask
@@ -488,7 +494,9 @@ func (s *Store) resumeUntilDone(ctx context.Context, backup string, mods []strin
 // answer is still to resume.
 func (s *Store) tryResume(ctx context.Context, backup string, mods []string) ([]string, map[string]string, bool) {
 	why := map[string]string{}
-	results, err := s.Quiesce.Quiesce(ctx, resumeAction, backup, mods)
+	resumeCtx, cancel := context.WithTimeout(ctx, s.waitLimit())
+	defer cancel()
+	results, err := s.Quiesce.Quiesce(resumeCtx, resumeAction, backup, mods)
 	if err != nil {
 		slog.Warn("modules not resumed yet; trying again", "backup", backup, "err", err)
 		for _, m := range mods {

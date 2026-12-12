@@ -464,8 +464,11 @@ func (a *backupsAdmin) dropUpload(token string) {
 	if !uploadToken.MatchString(token) || a.app.backups == nil {
 		return
 	}
-	_ = os.Remove(filepath.Join(a.app.backups.uploads, token+".tgbk"))
-	_ = os.Remove(filepath.Join(a.app.backups.uploads, token+".id"))
+	base := filepath.Join(a.app.backups.uploads, token)
+	_ = os.Remove(base + uploadedArchiveSuffix)
+	_ = os.Remove(base + publishingArchiveSuffix)
+	_ = os.Remove(base + ".id")
+	_ = os.Remove(base + ".part.json")
 }
 
 // upload sends an archive the admin chose to POST /api/v1/backup-uploads, named by its

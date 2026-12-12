@@ -216,19 +216,17 @@ func TestModuleDataBackupRestoreOnDocker(t *testing.T) {
 	if rows := sql("SELECT id || ':' || body FROM mod_matter_clock.notes ORDER BY id"); rows != "1:backed-up" {
 		t.Fatalf("restored module rows %q", rows)
 	}
-	// The module the restore touched stays stopped until the admin starts it,
-	// behind one held marker and no copy helpers.
-	if st := docker(t, "inspect", "--format", "{{.State.Status}}", name); st != "exited" {
-		t.Fatalf("module %s after the restore", st)
+	// A successfully restored, matching module resumes after file import.
+	if st := docker(t, "inspect", "--format", "{{.State.Status}}", name); st != "running" {
+		t.Fatalf("module %s after restore", st)
 	}
-	if strings.Join(rec.ModulesStopped, ",") != "matter-clock" {
+	if len(rec.ModulesStopped) != 0 {
 		t.Fatalf("modules stopped %q", rec.ModulesStopped)
 	}
-	marks := docker(t, "ps", "-aq", "--filter", "label=togavsu.helper.volume="+vol)
-	if held := docker(t, "ps", "-aq", "--filter", "label=togavsu.helper.volume="+vol, "--filter", "label=togavsu.helper.held"); marks == "" || held != marks || strings.Contains(marks, "\n") {
-		t.Fatalf("helpers after the restore %q, held markers %q", marks, held)
+	if marks := docker(t, "ps", "-aq", "--filter", "label=togavsu.helper.volume="+vol); marks != "" {
+		t.Fatalf("helpers after restore %q", marks)
 	}
-	// The admin starts it again (disable, then enable: deploy and start).
+	// An admin can also redeploy an enabled module to reconnect it.
 	if err := client.Deploy(ctx, dep); err != nil {
 		t.Fatal(err)
 	}

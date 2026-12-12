@@ -166,15 +166,15 @@ While a backup runs, Togavsu asks each module that keeps files to pause its savi
 To reconnect it:
 
 1. Open **Administrative > Modules and marketplace**.
-2. Find the module under **Installed modules** and click **Disable**.
-3. Click **Enable**. The module starts fresh and can save again.
+2. Find the enabled module under **Installed modules** and click **Reconnect**.
+3. The module starts using its saved configuration and can save again.
 4. Reload the page within a minute. The red line goes away once Togavsu reaches the module.
 
 If the line comes back after the next backup, the email to the admins names the reason the module gave. Send that to the module's author.
 
 A module that doesn't answer the first ask within 3 minutes gets no red line. The backup copies its files as they are, the admins get one email, and the next backup asks it again. That copy still restores, but uninstalling the module with its data deleted never relies on it, so take a new backup first. If the email keeps coming, disable and enable the module.
 
-After a restore, a module that was disabled and enabled since the backup was taken has new logins, and the restored records name its old ones. The restore email says so for each such module. Disable and enable it to reconnect it.
+After a restore, a module that was disabled and enabled since the backup was taken has new logins, and the restored records name its old ones. The restore email says so for each such module. Use Reconnect after checking the restored files and version.
 
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
