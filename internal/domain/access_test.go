@@ -20,7 +20,12 @@ func TestDecide(t *testing.T) {
 	}{
 		{"anon", Principal{}, AccessInput{Resource: ResMatter, Action: ActionRead}, Decision{Reason: ReasonUnauthenticated}},
 		{"admin settings", principal(RoleAdmin), AccessInput{Resource: ResSettings, Action: ActionWrite}, Decision{Allow: true}},
-		{"admin off wall", principal(RoleAdmin), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
+		// Patrick, Dec 11 2026: "An admin can't admin if they are walled out."
+		{"admin off wall", principal(RoleAdmin), AccessInput{Resource: ResMatter, Action: ActionWrite, MatterID: matter, Walled: true}, Decision{Allow: true}},
+		{"admin and staff off wall", principal(RoleStaff, RoleAdmin), AccessInput{Resource: ResFile, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Allow: true}},
+		{"attorney off wall", principal(RoleAttorney), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
+		{"client off wall", principal(RoleClient), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true, ClientMatter: true, SharedWithClient: true}, Decision{Reason: ReasonMatterWall}},
+		{"accountant off wall", principal(RoleAccountant), AccessInput{Resource: ResInvoice, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
 		{"admin on wall", principal(RoleAdmin), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true, WallAllows: true}, Decision{Allow: true}},
 		{"staff walled", principal(RoleStaff), AccessInput{Resource: ResFile, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
 		{"attorney withdraw", principal(RoleAttorney), AccessInput{Resource: ResTrust, Action: ActionTrustWithdraw, MatterID: matter}, Decision{Allow: true}},

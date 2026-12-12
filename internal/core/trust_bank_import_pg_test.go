@@ -122,7 +122,7 @@ func TestTrustBankImportBrowserForm(t *testing.T) {
 	if g := serve("GET", kept, nil, "", ""); g.Code != http.StatusSeeOther {
 		t.Fatalf("signed out: %d %s", g.Code, g.Body.String())
 	}
-	if g := serve("GET", kept, nil, "", session); g.Code != http.StatusOK || !strings.Contains(g.Body.String(), "Pick which column holds each value") {
+	if g := serve("GET", kept, nil, "", session); g.Code != http.StatusOK || g.Header().Get(saveAnswerHeader) != "1" || g.Header().Get("Content-Security-Policy") == "" || !strings.Contains(g.Body.String(), "Pick which column holds each value") {
 		t.Fatalf("kept mapping step: %d %s", g.Code, g.Body.String())
 	}
 	// Shown once: a reload leaves the page it was, and reads nothing again.

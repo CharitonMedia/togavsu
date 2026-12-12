@@ -100,7 +100,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{range .Calls}}<tr id="call-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{.Task}}</td><td>{{.Provider}}</td><td><code>{{.Model}}</code></td><td>{{.TokensIn}}</td><td>{{.TokensOut}}</td><td>{{if .FellBack}}Used the secondary provider{{else}}No{{end}}</td><td>{{.Requester}}</td></tr>{{end}}</tbody></table>
 {{else}}<p class="hint">No AI calls match.</p>{{end}}
 {{if .Older}}<p><a href="{{.Older}}">Older calls</a></p>{{end}}
-<p class="muted">Calls on walled matters you're not on are left out. The API has the same log at /api/v1/ai/calls.</p>
+<p class="muted">No wall keeps an admin out, so calls on walled matters are listed too. The API has the same log at /api/v1/ai/calls.</p>
 {{end}}
 {{else if eq $id "help-sections"}}
 {{range .Help}}<div class="help-admin-section"><h3>{{.Title}} <span class="muted">order {{.SortOrder}}</span></h3>
@@ -376,7 +376,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{range .Walls}}<tr id="w-{{.MatterID}}"><td>{{.Number}} {{.Name}}</td><td>{{.Members}}</td><td>{{if .OnWall}}On the wall{{else}}Not on the wall{{end}}</td>
 <td>{{if .OnWall}}<form method="post" action="/admin/users/{{$id}}/walls/{{.MatterID}}/remove" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove from wall</button></form>
 {{else}}<form method="post" action="/admin/users/{{$id}}/walls" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="matter_id" value="{{.MatterID}}"><button type="submit">Add to wall</button></form>{{end}}</td></tr>{{end}}</tbody></table>
-{{else}}<p class="hint">No walled matters you can see.</p>{{end}}
+{{else}}<p class="hint">No walled matters.</p>{{end}}
 <p class="muted">A wall limits a matter to the people on it. Start a wall from the matter itself. This page only adds this user to a wall or takes them off one. You can't take the last person off, because an empty wall opens the matter.</p>
 {{else if eq $id "user-deactivate"}}{{$u := .Row.User}}
 {{if not $u.Active}}<p>This user is deactivated. They can't sign in and their API tokens don't work.</p>

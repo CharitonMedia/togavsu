@@ -122,10 +122,42 @@ for (const pg of plan.pages) {
           out.push(`control unreachable horizontally: ${el.tagName}#${el.id || el.name || ""} at right=${r.right.toFixed(0)} vw=${vw}`);
           break;
         }
-        // Must be reachable by vertical scroll within the document.
+        // A fixed-height dashboard widget has its own vertical scrollbar. Its
+        // unscrolled descendants can be below the document's scrollHeight but
+        // still reachable. Exercise the scroll and verify the control can be
+        // hit, rather than assuming its initial document coordinate is final.
         if (r.bottom + window.scrollY > doc.scrollHeight + 1) {
-          out.push(`control below document: ${el.tagName}#${el.id || ""}`);
-          break;
+          const scrolls = [];
+          let nested = false;
+          for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+            scrolls.push([parent, parent.scrollLeft, parent.scrollTop]);
+            if (/^(auto|scroll)$/.test(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight && parent !== document.scrollingElement) nested = true;
+          }
+          const sx = window.scrollX, sy = window.scrollY;
+          let reachable = false;
+          if (nested) {
+            try {
+              el.scrollIntoView({block: "center", inline: "nearest", behavior: "instant"});
+              const visible = el.getBoundingClientRect();
+              const x = (Math.max(0, visible.left) + Math.min(vw, visible.right)) / 2;
+              const y = (Math.max(0, visible.top) + Math.min(vh, visible.bottom)) / 2;
+              const hit = document.elementFromPoint(x, y);
+              const userScrollable = scrolls.every(([parent, left, top]) => {
+                if (parent === document.scrollingElement) return true;
+                const style = getComputedStyle(parent);
+                return (parent.scrollLeft === left || /^(auto|scroll)$/.test(style.overflowX)) &&
+                  (parent.scrollTop === top || /^(auto|scroll)$/.test(style.overflowY));
+              });
+              reachable = userScrollable && !!hit && (hit === el || el.contains(hit));
+            } finally {
+              for (const [parent, left, top] of scrolls) parent.scrollTo({left, top, behavior: "instant"});
+              window.scrollTo({left: sx, top: sy, behavior: "instant"});
+            }
+          }
+          if (!reachable) {
+            out.push(`control below document and unreachable: ${el.tagName}#${el.id || ""}`);
+            break;
+          }
         }
         void vh;
       }

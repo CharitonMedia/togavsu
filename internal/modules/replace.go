@@ -286,18 +286,19 @@ func (s *Service) Router(principal Principal, next http.Handler) http.Handler {
 // proxy forwards to the module, stripping the core's credentials. strip removes a path
 // prefix (the /m/{id} frame prefix); token, when set, is sent as the context header.
 func (s *Service) proxy(module, strip, token string) http.Handler {
+	// Only frames can expose responses to opaque origins. Domain replacements
+	// can carry a viewer context token from the staff session.
+	allowOpaqueCORS := strip != ""
 	target, err := url.Parse(s.d.Runtime.BaseURL(module))
 	if err != nil {
-		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if allowOpaqueCORS {
+				applyOpaqueOriginCORS(w.Header(), r)
+			}
 			http.Error(w, "module address is invalid", http.StatusBadGateway)
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Opaque-origin CORS only on /m/ (strip set). Replacement routes (strip == "")
-		// mint a viewer context token from the staff session cookie; answering
-		// Access-Control-Allow-Origin: null with credentials would let any sandboxed
-		// frame (other modules, banners, /p/) read those viewer-scoped responses.
-		allowOpaqueCORS := strip != ""
 		if allowOpaqueCORS && answerOpaqueOriginCORS(w, r) {
 			return
 		}
@@ -342,8 +343,10 @@ func (s *Service) proxy(module, strip, token string) http.Handler {
 				if strip != "" {
 					resp.Header.Set("Cache-Control", "no-store")
 					resp.Header.Del("Expires")
-					resp.Header.Del("ETag")
-					resp.Header.Del("Last-Modified")
+					if !keepsValidators(r.Context()) {
+						resp.Header.Del("ETag")
+						resp.Header.Del("Last-Modified")
+					}
 				}
 				if strip != "" || strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
 					// CORE-09: the header lists every capability a staff or client frame may
@@ -356,13 +359,48 @@ func (s *Service) proxy(module, strip, token string) http.Handler {
 				}
 				return nil
 			},
-			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			ErrorHandler: func(w http.ResponseWriter, in *http.Request, err error) {
+				if pe, ok := in.Context().Value(proxyErrorKey{}).(*ProxyError); ok {
+					pe.Err = err
+				}
 				log.Printf("modules: proxy to %s: %v", module, err)
+				if allowOpaqueCORS {
+					applyOpaqueOriginCORS(w.Header(), r)
+				}
 				http.Error(w, "module "+module+" is not answering", http.StatusBadGateway)
 			},
 		}
 		rp.ServeHTTP(w, r)
 	})
+}
+
+type proxyErrorKey struct{}
+
+// ProxyError is why the module proxy got no answer from the module, for a caller in
+// the core that has to tell a module that never got the request from one that may
+// have done the work before its connection dropped.
+type ProxyError struct{ Err error }
+
+// WithProxyError returns a context whose module proxy records its failure in pe.
+func WithProxyError(ctx context.Context) (context.Context, *ProxyError) {
+	pe := &ProxyError{}
+	return context.WithValue(ctx, proxyErrorKey{}, pe), pe
+}
+
+type keepValidatorsKey struct{}
+
+// WithValidators returns a context whose /m/ proxy keeps the module's ETag and
+// Last-Modified answer headers, which it otherwise strips. Only the core sets it,
+// for a bot's tool call that needs them to send If-Match or If-Unmodified-Since
+// later; no header or cookie a browser or module sends can turn it on, so a screen
+// answer is always stripped.
+func WithValidators(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keepValidatorsKey{}, true)
+}
+
+func keepsValidators(ctx context.Context) bool {
+	keep, _ := ctx.Value(keepValidatorsKey{}).(bool)
+	return keep
 }
 
 // FrameSessionCSRFHeader supplies authenticated /m/ GETs with the current

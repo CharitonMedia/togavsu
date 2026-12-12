@@ -74,11 +74,12 @@ try {
   // maintenance answer, so the page can't tell whether it saved.
   await page.click("#pf-phone", { clickCount: 3 });
   await page.keyboard.type(plan.phone2);
+  const beforeSecondSave = page.url();
   await mode("save");
   await page.click("form[action='/me/profile'] button[type=submit]");
   await page.waitForSelector("#restore-overlay", { timeout: 10000 });
   await sleep(500);
-  check(page.url() === profile, "the page stays put when the save itself gets no answer (" + page.url() + ")");
+  check(page.url() === beforeSecondSave, "the page stays put when the save itself gets no answer (" + page.url() + ")");
   check((await page.$eval("#pf-phone", (el) => el.value)) === plan.phone2, "the typed phone survives a save that got no answer");
   check(await visible(page, "#restore-overlay .restore-blocked"), "the box says to check before sending it again");
   await mode("up");
@@ -99,24 +100,42 @@ try {
   const actx = await browser.createBrowserContext();
   const ap = await actx.newPage();
   ap.on("pageerror", (e) => pageErrors.push(e.message));
+
   await ap.setViewport({ width: 1366, height: 900 });
   await ap.setCookie(...plan.admin_cookies.map((c) => ({ name: c.name, value: c.value, domain: base.hostname, path: "/", httpOnly: true })));
   const bank = plan.base + "/trust/bank";
   const upload = "form[action='/trust/bank/" + plan.account + "/import']";
   await ap.goto(bank, { waitUntil: "networkidle0", timeout: 30000 });
+  // Let the actual core accept a multipart POST, then fail only the GET of
+  // its saved answer. The chosen file must survive in the existing form.
+  await (await ap.$(upload + " input[type=file]")).uploadFile(plan.csv);
+  await mode("answer");
+  let sent = 0;
+  const countPost = (rq) => { if (rq.method() === "POST") sent++; };
+  ap.on("request", countPost);
+  await ap.click(upload + " button[type=submit]");
+  await ap.waitForSelector("#restore-overlay", { timeout: 15000 });
+  check(ap.url() === bank, "the failed saved-answer GET leaves the upload form at its original address");
+  check(await ap.$eval(upload + " input[type=file]", (el) => el.files.length === 1 && el.files[0].name === "nov.csv"), "the multipart file selection survives the failed answer GET");
+  check(sent === 1, "the saved-answer failure never reposts the upload");
+  ap.off("request", countPost);
+  await mode("up");
+  await ap.goto(bank, { waitUntil: "networkidle0", timeout: 30000 });
   const file = await ap.$(upload + " input[type=file]");
   await file.uploadFile(plan.csv);
-  await Promise.all([
-    ap.waitForNavigation({ waitUntil: "networkidle0", timeout: 30000 }),
-    ap.click(upload + " button[type=submit]"),
-  ]);
+  await ap.click(upload + " button[type=submit]");
   const mapping = () => ap.evaluate(() => document.body.innerText.includes("Pick which column holds each value"));
+  await ap.waitForFunction(() => document.body.innerText.includes("Pick which column holds each value"), { timeout: 15000 });
   const answered = ap.url();
   check(answered.startsWith(plan.base + "/trust/bank/" + plan.account + "/import?") && answered.includes("togavsu_answer="), "the mapping step opens at its own address (" + answered + ")");
   check(await mapping(), "the mapping step shows");
   await ap.goBack({ waitUntil: "networkidle0", timeout: 30000 });
   check(ap.url() === bank && (await ap.$(upload)) !== null, "Back returns to the upload form (" + ap.url() + ")");
   await ap.goForward({ waitUntil: "networkidle0", timeout: 30000 });
+  await ap.waitForFunction((bank, answered, upload) =>
+    (location.href === bank && document.querySelector(upload)) ||
+    (location.href === answered && document.body.innerText.includes("Pick which column holds each value")),
+    { timeout: 15000 }, bank, answered, upload);
   // Chrome may keep the shown page in memory for Forward; otherwise the address leads
   // back to the upload. Either way it is never a page that can't load.
   const kept = ap.url() === answered && (await mapping());

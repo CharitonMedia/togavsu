@@ -98,6 +98,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | matters, matter-glance, include-extensions | `POST` | `/api/v1/matters/{matter_id}/archive` | `archiveMatter` | required:archiveMatter | admin, attorney, staff | matters:write |
 | matters, matter-glance, include-extensions, edit-history | `GET` | `/api/v1/matters/{matter_id}/history` | `historyMatter` | required:historyMatter | admin, attorney, staff, client | matters:read |
 | matters, matter-glance, include-extensions, bulk | `POST` | `/api/v1/matters:bulk` | `bulkMatter` | required:bulkMatter | admin, attorney, staff | matters:write |
+| matters | `GET` | `/api/v1/matters/lookup` | `lookupMatters` | required:lookupMatters | admin, attorney, staff | matters:read |
 | matter-close | `GET` | `/api/v1/matters/{matter_id}/close-preview` | `previewMatterClose` | required:previewMatterClose | admin, attorney, staff | matters:read |
 | matter-close | `POST` | `/api/v1/matters/{matter_id}/close` | `closeMatter` | required:closeMatter | admin, attorney, staff | matters:write |
 | matter-reopen | `POST` | `/api/v1/matters/{matter_id}/reopen` | `reopenMatter` | required:reopenMatter | admin, attorney | matters:write |
@@ -551,4 +552,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 545.
+Operations: 546.

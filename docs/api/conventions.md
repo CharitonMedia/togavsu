@@ -36,7 +36,7 @@ Two-factor reset returns a single-use enrollment token. The old secret stays act
 
 Roles are admin, attorney, staff, accountant, and client. The service layer checks them on every call, HTTP and MCP alike.
 
-A matter wall hides the matter from anyone off the wall, admins included. Walls are checked one matter at a time. For an off-wall caller:
+A matter wall hides the matter from anyone off the wall except an admin. No wall keeps an admin out, on the wall or not ([decision](../decisions/2026-12-11-admins-pass-walls.md)). A module's own token has no user and stays outside every wall. Walls are checked one matter at a time. For an off-wall caller who isn't an admin:
 
 - A direct read returns `not_found`, the same body as a missing row.
 - Lists, search, widgets, reports, notifications, and sidebar badge counts leave the matter out. Badge counts drop it before counting. Module event delivery is under [Events](#events).
@@ -44,7 +44,7 @@ A matter wall hides the matter from anyone off the wall, admins included. Walls 
 - A write that names the matter returns `not_found` before anything happens. That includes an AI call (no provider call, no log row) and a matter-scoped storage move (no bytes copied).
 - A conflict record with no matter isn't walled and stays visible.
 
-Replacing a wall's membership runs the same check first. An off-wall admin, or a module acting for one, can't clear the wall or add themselves; the wall stays as it was and no event goes out. An open matter with no wall can get its first one.
+Replacing a wall's membership is admin-only, and any admin may do it, on the wall or not. An open matter with no wall can get its first one.
 
 `x-togavsu-access.access_inherits` marks the operations that take their access from another record, and names it:
 
@@ -223,6 +223,8 @@ A quarantined version needs confirmation: `confirm=true` on the query for a vers
 
 `createBackupUpload` takes an encrypted archive, including one from `downloadBackup`, and returns `upload_token`. `createRestore` needs `passphrase` and either `backup_id` or that token.
 
+Both move the archive in parts too. `downloadBackup` reads one byte range when the request has a `Range` header, such as `bytes=0-8388607`, and answers 206 with `Content-Range`. Every range verifies the complete archive checksum before returning bytes. A range that starts past the end is 416, code `range_not_satisfiable`. `createBackupUpload` takes one part per request when it has `Content-Range: bytes start-end/total`. The first part starts at 0 and answers 201 with `upload_token`. Each later part sends that token as the `upload_token` query parameter and starts at `next_offset`; it answers 200. A later part that starts anywhere else is `conflict`, and nothing is written. The answer has `complete: true` and `checksum` after the last byte. Until then `createRestore` refuses the token. Each download, whole or ranged, writes a `downloaded` row to the audit log; each part of an upload that moves the saved offset writes a `received` row, and an upload writes its `uploaded` row when it's complete.
+
 `createRestore` checks the whole body before it schedules anything, so a bad request never waits. Before a countdown is set, the archive must pass the checks the restore itself applies: it decrypts with the installation's passphrase from end to end, and its manifest names the backup and matches the dump and file checksums. A damaged or foreign upload is 400 on `upload_token`; a stored backup whose file is missing or fails is 400 on `backup_id`. With `warning_minutes` above 0, or left out while the setting `backups.restore_warning_minutes` is above 0, it answers 202 with `status` `scheduled`, `starts_at`, `warning_minutes`, and `reason`, and no `id`; the supervisor's id exists only once the restore starts. `warning_minutes` 0 starts the restore at once and answers 201. While one restore waits, another `createRestore` is 409 `conflict`. `getScheduledRestore` reads the waiting restore with `seconds_left`, and `cancelScheduledRestore` calls it off with 204; both are `not_found` when none waits. The schedule lives in the running core, so a core restart drops a waiting restore and never starts one on its own.
 
 `getRestoreNotice` is open to every signed-in role. It reports `state` `none`, `scheduled`, `running`, `called_off` (for 10 minutes), or `finished` (for 24 hours), with the countdown in `seconds_left` counted by the server. Reading it doesn't count as activity, so polling it doesn't keep a session from timing out.
@@ -231,7 +233,7 @@ A quarantined version needs confirmation: `confirm=true` on the query for a vers
 
 ### Invoice drafts
 
-A draft takes exactly one selector: `matter_id`, `matter_ids`, or `from_date` with `to_date`. A date range covers only the matters the caller may bill; a walled matter is left out, for admins too. Naming a matter the caller can't see returns `not_found` and drafts nothing. No selector, two selectors, or a reversed range returns `validation`.
+A draft takes exactly one selector: `matter_id`, `matter_ids`, or `from_date` with `to_date`. A date range covers only the matters the caller may bill; a walled matter is left out unless the caller is on its wall or is an admin. Naming a matter the caller can't see returns `not_found` and drafts nothing. No selector, two selectors, or a reversed range returns `validation`.
 
 `updateInvoiceDraft` changes lines, fee-item selection, line descriptions, line amounts, and the adjustment. The invoice must be `draft`.
 
@@ -310,7 +312,7 @@ The core checks scope and walls again when a queued event comes due. If the modu
 
 The body carries `id`, `action`, `record_type`, `record_id`, `matter_id` when there is one, `occurred_at`, and `module`; read the record through the API, where access applies. `trust.flag_raised` adds the balance fields under [Below-zero flag](#below-zero-flag). The OpenAPI document also says an attorney-only conflict record holds a delivery back; the running core makes no such check.
 
-Delivery history, `GET /api/v1/webhook-deliveries`, is admin-only and pages newest first. It leaves out a delivery about a matter the admin is walled from and any core event the module couldn't read now.
+Delivery history, `GET /api/v1/webhook-deliveries`, is admin-only and pages newest first. It leaves out a delivery about a matter the admin can't read (a missing one; no wall keeps an admin out) and any core event the module couldn't read now.
 
 Failed deliveries retry on `api.webhook_attempts` over `api.webhook_window_hours` (8 attempts over 24 hours by default).
 

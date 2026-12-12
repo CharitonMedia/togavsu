@@ -256,6 +256,28 @@ func (j *Journal) All() ([]journalRecord, error) {
 	return out, nil
 }
 
+// UpdateRestore returns the newest restore a failed update ran for backupID. Each
+// update takes its pre-update backup under its own ID, so a match belongs to that
+// update.
+func (j *Journal) UpdateRestore(backupID string) (RestoreRecord, bool, error) {
+	all, err := j.read()
+	if err != nil {
+		return RestoreRecord{}, false, err
+	}
+	var newest RestoreRecord
+	found := false
+	for _, rec := range all {
+		r := rec.Record
+		if r.Source != RestoreSourceUpdate || r.BackupID != backupID {
+			continue
+		}
+		if !found || r.Started.After(newest.Started) {
+			newest, found = r, true
+		}
+	}
+	return newest, found, nil
+}
+
 func (j *Journal) Incomplete() ([]journalRecord, error) {
 	all, err := j.read()
 	if err != nil {

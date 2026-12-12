@@ -107,10 +107,10 @@ func (e *env) notificationRows(user domain.ID, kind string) int {
 	return n
 }
 
-// Codex checkpoint 2, P2 notify.go: a below-zero post on a walled matter still emails a
-// walled-out admin (PRD 8.4 and 8.17: the email cannot be turned off) but without the
-// matter's number, name, amounts or flag link, and gives them no in-app notification.
-// The extra address is not on any wall and gets the same redacted notice.
+// Codex checkpoint 2, P2 notify.go: a below-zero post on a walled matter still emails
+// everyone the flag goes to (PRD 8.4 and 8.17: the email cannot be turned off). No wall
+// keeps out a signed-in admin, so the admin off the wall gets the details and the in-app
+// notification. The extra address is not on any wall and gets the redacted notice.
 func TestPGWalledFlagEmailOmitsMatter(t *testing.T) {
 	e := newEnv(t)
 	if _, err := e.reg.Set(e.ctx, "trust.flag_email_extra", "bookkeeper@example.test", e.admin); err != nil {
@@ -132,49 +132,35 @@ func TestPGWalledFlagEmailOmitsMatter(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("mail %+v", mail)
 	}
-	full := got["avery.attorney@example.test"]
-	if !strings.Contains(full.Body, "2026-0001") || !strings.Contains(full.Subject, "Client v. Synthetic") {
-		t.Fatalf("the attorney on the wall lost the details: %+v", full)
-	}
-	for _, addr := range []string{"ada.admin@example.test", "bookkeeper@example.test"} {
-		m, ok := got[addr]
-		if !ok {
-			t.Fatalf("%s got no below-zero email", addr)
-		}
-		for _, leak := range []string{"2026-0001", "Client v. Synthetic", "25.00", "/trust/flags/", string(e.matter.ID)} {
-			if strings.Contains(m.Subject+m.Body, leak) {
-				t.Fatalf("%s email leaks %q: %+v", addr, leak, m)
-			}
-		}
-		if !strings.Contains(m.Body, "not blocked") {
-			t.Fatalf("redacted body %q", m.Body)
+	for _, addr := range []string{"avery.attorney@example.test", "ada.admin@example.test"} {
+		full := got[addr]
+		if !strings.Contains(full.Body, "2026-0001") || !strings.Contains(full.Subject, "Client v. Synthetic") {
+			t.Fatalf("%s lost the details: %+v", addr, full)
 		}
 	}
-	if n := e.notificationRows(e.admin.UserID, NotifyTrustFlag); n != 0 {
-		t.Fatalf("walled-out admin got %d notification rows", n)
+	m, ok := got["bookkeeper@example.test"]
+	if !ok {
+		t.Fatal("the extra address got no below-zero email")
+	}
+	for _, leak := range []string{"2026-0001", "Client v. Synthetic", "25.00", "/trust/flags/", string(e.matter.ID)} {
+		if strings.Contains(m.Subject+m.Body, leak) {
+			t.Fatalf("extra address email leaks %q: %+v", leak, m)
+		}
+	}
+	if !strings.Contains(m.Body, "not blocked") {
+		t.Fatalf("redacted body %q", m.Body)
+	}
+	if n := e.notificationRows(e.admin.UserID, NotifyTrustFlag); n != 1 {
+		t.Fatalf("admin off the wall got %d notification rows", n)
 	}
 	if n, _ := e.svc.UnreadCount(e.ctx, e.attorney); n != 1 {
 		t.Fatalf("attorney unread %d", n)
 	}
-	// An admin on the wall gets the details and the notification again.
-	e.wall(e.matter.ID, e.attorney.UserID, e.admin.UserID)
-	r = e.post(e.attorney, e.in(TypeWithdrawal, 100))
-	mail, _ = e.svc.Outbox(e.ctx, r.Flags[0].ID)
-	for _, m := range mail {
-		if strings.EqualFold(m.To, "ada.admin@example.test") && !strings.Contains(m.Body, "2026-0001") {
-			t.Fatalf("admin on the wall got the redacted email: %+v", m)
-		}
-		if strings.EqualFold(m.To, "bookkeeper@example.test") && strings.Contains(m.Body, "2026-0001") {
-			t.Fatalf("extra address got a walled matter's details: %+v", m)
-		}
-	}
-	if n := e.notificationRows(e.admin.UserID, NotifyTrustFlag); n != 1 {
-		t.Fatalf("admin on the wall notification rows %d", n)
-	}
 }
 
 // A responsible attorney walled off their own matter gets the redacted email and no
-// notification; the attorney on the wall who posted is not a flag recipient.
+// notification; the admin off the wall gets the details; the attorney on the wall who
+// posted is not a flag recipient.
 func TestPGWalledOutResponsibleAttorneyRedacted(t *testing.T) {
 	e := newEnv(t)
 	e.wall(e.matter.ID, e.other.UserID)
@@ -185,8 +171,10 @@ func TestPGWalledOutResponsibleAttorneyRedacted(t *testing.T) {
 	}
 	var sawAttorney bool
 	for _, m := range mail {
-		if strings.Contains(m.Body, "2026-0001") {
-			t.Fatalf("walled-out recipient %s got details", m.To)
+		// No wall keeps out a signed-in admin; the walled-out attorney gets no details.
+		admin := strings.EqualFold(m.To, "ada.admin@example.test")
+		if strings.Contains(m.Body, "2026-0001") != admin {
+			t.Fatalf("recipient %s details: %v", m.To, !admin)
 		}
 		sawAttorney = sawAttorney || strings.EqualFold(m.To, "avery.attorney@example.test")
 	}

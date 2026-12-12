@@ -5,11 +5,13 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -188,17 +190,71 @@ func (h *handlers) getBackup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, meta)
 }
 
+// archiveRange is the one Range form GET /v1/backups/{id}/archive reads:
+// bytes=start-end or bytes=start-, a single range.
+var archiveRange = regexp.MustCompile(`^bytes=([0-9]{1,19})-([0-9]{0,19})$`)
+
 func (h *handlers) downloadBackup(w http.ResponseWriter, r *http.Request) {
-	rc, meta, err := h.ops.Store.Open(r.PathValue("id"))
+	rg := r.Header.Get("Range")
+	var m []string
+	var start, end int64
+	if rg != "" {
+		m = archiveRange.FindStringSubmatch(rg)
+		var err1, err2 error
+		if m != nil {
+			start, err1 = strconv.ParseInt(m[1], 10, 64)
+			end = -1
+			if m[2] != "" {
+				end, err2 = strconv.ParseInt(m[2], 10, 64)
+			}
+		}
+		if m == nil || err1 != nil || err2 != nil || (m[2] != "" && end < start) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_range", "message": "Range must be bytes=start-end or bytes=start-"})
+			return
+		}
+	}
+	// Verify the complete archive for every request, including a nonzero range.
+	f, meta, err := h.ops.Store.OpenArchive(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	defer rc.Close()
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	size := st.Size()
+	if size != meta.Bytes {
+		writeErr(w, ErrChecksum)
+		return
+	}
+	status, length := http.StatusOK, size
+	if m != nil {
+		if start >= size {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+			writeJSON(w, http.StatusRequestedRangeNotSatisfiable, map[string]any{"error": "range_not_satisfiable",
+				"message": fmt.Sprintf("the archive has %d bytes", size)})
+			return
+		}
+		if end < 0 || end >= size {
+			end = size - 1
+		}
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			writeErr(w, err)
+			return
+		}
+		status, length = http.StatusPartialContent, end-start+1
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", "attachment; filename=\""+meta.ID+".tgbk\"")
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
+	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
+	w.WriteHeader(status)
+	if _, err := io.CopyN(w, f, length); err != nil {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (h *handlers) deleteBackup(w http.ResponseWriter, r *http.Request) {

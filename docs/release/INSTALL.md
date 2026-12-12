@@ -63,7 +63,7 @@ Setup then offers two-factor sign-in. Skip it, or scan the QR code with an authe
 
 Open Help & Training > Getting started > Admin next. It walks through every admin tab. Do these two first:
 
-- Administrative > Notifications and mail. Until SMTP is set, Togavsu can't email trust flags, reminders, invoices, password resets, or the failure notices described below. Togavsu sends over STARTTLS, usually on port 587. It doesn't support implicit TLS on port 465.
+- Administrative > Notifications and mail. Until SMTP is set, Togavsu can't email trust flags, reminders, invoices, password resets, or the failure notices described below. Togavsu sends over STARTTLS, usually on port 587, or implicit TLS on port 465. Mail encryption (`mail.smtp_security`) picks by port on its default, auto.
 - Administrative > AI and inference. Doc Tender reads no files until this tab has a key for Anthropic, OpenAI, or an OpenAI-compatible endpoint, or the address of a local model picked as the primary provider. Files still come in and wait.
 
 ## Certificates
@@ -87,7 +87,11 @@ In a load test, an update with no database change swapped cores with zero failed
 
 If the signature check, a migration, or the health check fails, the update stops. The old version keeps running. Every admin gets an email about the failure once mail is set up; until then, the notice waits in the supervisor's outbox (`mail-outbox.jsonl` in the `mail_outbox` volume).
 
-**A failed migration isn't undone for you.** The supervisor keeps every change made after its pre-update backup. It doesn't replay that backup. If a migration fails, restore the pre-update backup yourself (see Restore a backup). Togavsu can't roll back a failed migration on its own.
+A failed update puts the database back by itself when the new core never started. This needs the supervisor from this release or later. The nightly update replaces only the core, so update the supervisor once with the steps under Module network limits on existing installs, below; an older supervisor leaves a failed update's database changes in place. A release's database changes go in one at a time. If one of them fails, or the new core won't start, the supervisor undoes the changes that went in, using each change's down step. It writes down which changes went in as soon as they do, and keeps the container that ran them until that list is written down, so a supervisor that stops partway through an update still knows what to undo when it starts again. If it can't write the list down, it undoes the changes right then. If it stopped before writing the list, or lost Docker's answer while the changes ran, it reads the list from that container's saved log when it starts again. The old core keeps serving the whole time, and anything staff saved during the update stays. If the container that ran the changes can't be removed, the supervisor waits until it's gone, then undoes them, and emails the admin each time. If that delayed undo fails, the supervisor restores the pre-update backup.
+
+Once the new core starts, the supervisor stops undoing. A core that has started can save data in its startup work and background jobs before Caddy sends it a single request. So when an update fails after that point (the new core fails its health check, Caddy won't switch to it, or the supervisor can't confirm where Caddy sends requests), the old core keeps serving, the database changes stay in place, and the admin gets an email naming the backup to restore. Going back is the admin's call, because restoring that backup removes anything saved since. Togavsu never deletes work staff saved.
+
+The supervisor restores the pre-update backup instead when a change has no down step, when the undo fails or Docker shows it never ran, or when it can't tell whether the undo finished or which of the update's changes went in (Postgres can drop its answer to a change that did go in). Before the new core starts, a failed update never stays half done. If the undo finishes and a check right after it reports an error, the changes still count as undone, so the supervisor restores nothing and the email says what the check reported. A restore stops Togavsu while the backup loads, and anything saved after the backup is gone from the live database. The supervisor takes a safety backup just before the restore, so that work is still in Backups. The admin email says which of the two happened. If the supervisor has no pre-update backup to fall back on, the email says the changes are still in place and tells the admin which backup to restore.
 
 Administrative > Updates sets the window and has **Pause automatic updates**. The supervisor reads them before each scheduled update, in the firm's time zone, so a change needs no restart. The same tab has **Update now** and the update history. An update an admin starts runs right away, even outside the window or while updates are paused. Nothing else updates outside the window.
 
@@ -148,7 +152,9 @@ Each backup carries the field encryption key, sealed with the backup passphrase.
 
 ## Backup and update jobs through the API
 
-Each of these has a screen under Administrative, and an agent or script can do the same through the API. Make a token under Administrative > Agents and API with the scope listed. Send it in an `Authorization: Bearer <token>` header, to `https://<your address>` plus the path shown. The update and backup calls also work over `/mcp`, except downloading or uploading a backup file; those two need the REST routes.
+Each of these has a screen under Administrative, and an agent or script can do the same through the API. Make a token under Administrative > Agents and API with the scope listed. Send it in an `Authorization: Bearer <token>` header, to `https://<your address>` plus the path shown. The update and backup calls also work over `/mcp`, downloading and uploading a backup file included. Over `/mcp` the file moves in parts: download with a `Range` header and upload with `Content-Range` (see [docs/api/mcp.md](../api/mcp.md#raw-files)).
+
+An older supervisor sends the whole backup for every part. When that happens, the core saves one copy of the backup and sends each part from that copy, so the server needs free disk space as big as the backup. The core deletes the copy after it sends the last part. Big backups download faster after you update the supervisor with the steps under Module network limits on existing installs.
 
 | Job | Call | Scope |
 |---|---|---|
@@ -168,7 +174,7 @@ In the dashboard, open Administrative > Backups and logs > **Restore a backup**.
 
 Through the API:
 
-1. Find the backup. `GET /api/v1/backups` lists the ones this install holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`. The answer holds an `upload_token`.
+1. Find the backup. `GET /api/v1/backups` lists the ones this install holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`. The answer holds an `upload_token`. A large file can go in parts, each with a `Content-Range` header; the restore takes the token once `complete` is `true`.
 2. Set the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase. Add `reason`, up to 300 characters, to tell staff why; they see it with the countdown. The answer is 202 with `status` `scheduled` and `starts_at`, the time the restore starts.
 3. Until then, `GET /api/v1/restores/scheduled` shows the waiting restore and its `seconds_left`. `DELETE /api/v1/restores/scheduled` calls it off, and staff see that it was called off.
 4. At `starts_at`, Togavsu starts the restore as the admin who set it. It's the newest one in `GET /api/v1/restores`; follow it with `GET /api/v1/restores/{restore_id}`.
@@ -183,6 +189,8 @@ What staff see:
 - After it finishes, a notice for 24 hours says when Togavsu was restored and from which backup, or that the restore didn't finish.
 
 The countdown lives only in the running core. If the core restarts during the countdown, for an update or a server restart, the waiting restore is dropped and nothing starts later on its own. The core's log notes it. Set the restore again if you still need it.
+
+**Going back to an older core.** A finished upload is saved as `<token>.uploaded.tgbk` in the `backup-uploads` folder of the `core_data` volume (`/var/lib/togavsu-core/backup-uploads` inside the core). An older core, from before uploads were saved this way, reads only `<token>.tgbk`. If you go back to one, rename each `.uploaded.tgbk` file in that folder to `.tgbk` before you restore it, or the older core won't find the upload.
 
 The supervisor checks the file and takes a safety backup of the current state. Then it restores the database and the file bytes and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work. Module data volumes stay as they are, since no backup holds them.
 

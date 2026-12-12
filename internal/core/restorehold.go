@@ -85,7 +85,7 @@ func (h *restoreHold) watch(poll time.Duration, open func()) {
 }
 
 func (h *restoreHold) ask(ctx context.Context) (bool, error) {
-	res, err := h.b.send(ctx, http.MethodGet, "/v1/restores/hold", "", nil)
+	res, err := h.b.send(ctx, http.MethodGet, "/v1/restores/hold", "", nil, nil)
 	if err != nil {
 		return true, err
 	}

@@ -353,7 +353,8 @@ func (s *Service) ReopenMatter(ctx context.Context, p domain.Principal, id domai
 }
 
 // SetWall replaces the users allowed into a matter. An empty list removes the wall.
-// Only an admin allowed through the current wall may change it.
+// Any admin may change it: no wall keeps an admin out (domain.PassesWalls), and no
+// other role may write settings.
 func (s *Service) SetWall(ctx context.Context, p domain.Principal, matter domain.ID, users []domain.ID) (err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()

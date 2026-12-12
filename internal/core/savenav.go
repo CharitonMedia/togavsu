@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 )
 
@@ -32,8 +33,9 @@ import (
 // A save answered with a page of its own, like a bank statement upload's column
 // mapping, is held here too: the page is kept for the signed-in session and the
 // answer is 204 with saveLocation set to the form's address plus saveAnswerParam.
-// The browser then goes there as a real page load, so the answer gets its own
-// history entry and Back returns to the form.
+// The browser fetches that one-time answer before replacing the form, so a
+// maintenance page or a restart between the POST and GET cannot destroy the form.
+// The answer gets a history entry only once its body has arrived.
 //
 // The page is shown once, on that load, which comes moments after the save made
 // it: it is the save's answer, delivered, and nothing re-reads it later. A reload
@@ -48,13 +50,14 @@ import (
 // user out of any of them, after the page was made, keeps the page from them. This is
 // the one place a kept page is shown, so every page a save keeps is checked here.
 const (
-	saveHeader      = "Togavsu-Save"
-	saveLocation    = "Togavsu-Location"
-	saveAnswerParam = "togavsu_answer"
-	saveAnswerMax   = 8 << 20
-	saveAnswerTTL   = 2 * time.Minute // from the save's answer to the browser's load
-	saveAnswerBack  = time.Hour       // how long a shown answer's address leads back
-	saveAnswerBytes = 64 << 20        // all kept answers together
+	saveHeader       = "Togavsu-Save"
+	saveLocation     = "Togavsu-Location"
+	saveAnswerParam  = "togavsu_answer"
+	saveAnswerHeader = "Togavsu-Answer"
+	saveAnswerMax    = 8 << 20
+	saveAnswerTTL    = 2 * time.Minute // from the save's answer to the browser's load
+	saveAnswerBack   = time.Hour       // how long a shown answer's address leads back
+	saveAnswerBytes  = 64 << 20        // all kept answers together
 )
 
 // answerViewer is who a request is signed in as, the user, the session and its roles,
@@ -220,6 +223,7 @@ func saveNavigationWith(answers *saveAnswers, owner answerOwner, next http.Handl
 						h[k] = append([]string(nil), v...)
 					}
 					h.Set("Cache-Control", "no-store")
+					h.Set(saveAnswerHeader, "1")
 					w.WriteHeader(ans.status)
 					_, _ = w.Write(ans.body)
 					return
@@ -238,8 +242,9 @@ func saveNavigationWith(answers *saveAnswers, owner answerOwner, next http.Handl
 			return
 		}
 		s := &saveWriter{ResponseWriter: w}
-		if _, ok := sessionOf(r); ok && owner != nil {
+		if sess, viewer, ok := ownerKey(owner, r); ok {
 			s.answers, s.owner, s.req = answers, owner, r
+			s.beforeSession, s.beforeReadable = sess, viewer.readable
 		}
 		next.ServeHTTP(s, r)
 		s.finish()
@@ -253,13 +258,15 @@ type saveWriter struct {
 	wrote bool
 	moved bool
 
-	answers *saveAnswers
-	owner   answerOwner
-	req     *http.Request
-	holding bool // a page answer is being kept, not sent
-	status  int
-	header  http.Header
-	buf     bytes.Buffer
+	answers        *saveAnswers
+	owner          answerOwner
+	req            *http.Request
+	beforeSession  [32]byte
+	beforeReadable map[domain.ID]bool
+	holding        bool // a page answer is being kept, not sent
+	status         int
+	header         http.Header
+	buf            bytes.Buffer
 }
 
 // holdable tells whether a save's answer is a page to keep for its own load.
@@ -303,6 +310,12 @@ func (s *saveWriter) WriteHeader(code int) {
 			s.header[k] = append([]string(nil), v...)
 		}
 		s.header.Del("Content-Length")
+		// Bare area pages do not always declare a policy. A kept answer is
+		// same-origin HTML and must not be replayed under a weaker policy.
+		// Keep any explicit policy unchanged.
+		if s.header.Get("Content-Security-Policy") == "" {
+			s.header.Set("Content-Security-Policy", help.CSP)
+		}
 		return
 	}
 	s.ResponseWriter.WriteHeader(code)
@@ -341,11 +354,20 @@ func (s *saveWriter) finish() {
 	// Who is signed in once the save is done: a save that ends the session, or
 	// starts another, shows its answer in place.
 	sess, viewer, ok := ownerKey(s.owner, s.req)
-	if !ok {
+	if !ok || sess != s.beforeSession {
 		s.release()
 		return
 	}
-	tok, err := s.answers.put(&savedAnswer{session: sess, path: s.req.URL.Path, readable: viewer.readable, status: s.status, header: s.header, body: append([]byte(nil), s.buf.Bytes()...), back: sameSiteBack(s.req)})
+	// Include matters visible before the handler rendered the response. A wall
+	// revoked during rendering must not disappear from the held page's checks.
+	readable := make(map[domain.ID]bool, len(s.beforeReadable)+len(viewer.readable))
+	for id := range s.beforeReadable {
+		readable[id] = true
+	}
+	for id := range viewer.readable {
+		readable[id] = true
+	}
+	tok, err := s.answers.put(&savedAnswer{session: sess, path: s.req.URL.Path, readable: readable, status: s.status, header: s.header, body: append([]byte(nil), s.buf.Bytes()...), back: sameSiteBack(s.req)})
 	if err != nil {
 		s.release()
 		return
@@ -361,6 +383,7 @@ func (s *saveWriter) finish() {
 		}
 	}
 	h.Set(saveLocation, u.RequestURI())
+	h.Set(saveAnswerHeader, "1")
 	h.Set("Cache-Control", "no-store")
 	s.ResponseWriter.WriteHeader(http.StatusNoContent)
 }

@@ -7,6 +7,12 @@
   "use strict";
   var box = document.getElementById("restore-notice");
   if (!box) return; // sign-in page, pages without the shell
+  // Forward to a consumed answer's history entry can restore the preceding
+  // document with the answer URL but none of the answer's HTML. Ask the core
+  // for that address; it will either authorize the answer or lead back.
+  window.addEventListener("popstate", function () {
+    if (new URL(window.location.href).searchParams.has("togavsu_answer")) window.location.reload();
+  });
 
   var URL_NOTICE = "/api/v1/restore-notice";
   var CLOSED_KEY = "togavsu.restoreNoticeClosed";
@@ -459,6 +465,46 @@
     if (!raw) return here;
     try { return new URL(raw, document.baseURI || here).href; } catch (e) { return raw; }
   }
+  // A kept page lives only in the core that made it. Fetch it before leaving the
+  // current form. Never follow a redirect to a bare form, login, or maintenance
+  // page: none is the answer to the POST. A response without the replay marker
+  // is not the saved answer, even if it is a successful HTML GET.
+  function receiveKeptPage(moved) {
+    var u, here;
+    try {
+      here = new URL(window.location.href);
+      u = new URL(moved, here.href);
+    } catch (e) { return lostAnswer(); }
+    if (u.origin !== here.origin || !u.searchParams.has("togavsu_answer")) return lostAnswer();
+    return fetch(u.href, { credentials: "same-origin", redirect: "manual", cache: "no-store", headers: { Accept: "text/html" } }).then(function (r) {
+      var h = r.headers;
+      if (r.redirected || maintenance(r) || !h || h.get("Togavsu-Answer") !== "1" || !/^text\/html(?:;|$)/i.test(h.get("Content-Type") || "")) return lostAnswer();
+      // The shell's ordinary pages all have the same CSP. Do not turn a page
+      // with a different policy into a document.write under the old policy.
+      var policy = h.get("Content-Security-Policy");
+      if (policy !== "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'") return lostAnswer();
+      return r.text().then(function (html) {
+        // document.write inherits the old document's policy, not the fetched
+        // response's headers. Reapply the ordinary shell policy before any
+        // replayed resources load (frame-ancestors is enforced by the old
+        // shell's response header and is not supported in a meta policy).
+        var head = /^(\s*<!doctype html>\s*<html(?:\s[^>]*)?>\s*<head>)/i;
+        if (!head.test(html)) return lostAnswer();
+        html = html.replace(head, function (prefix) {
+          return prefix + '<meta http-equiv="Content-Security-Policy" content="' +
+            policy.replace("; frame-ancestors 'none'", "") + '">';
+        });
+        // Only now is the original form safe to replace. A failed body read
+        // leaves it untouched. Back to a previous entry reloads that URL.
+        try { window.history.pushState(null, "", u.href); } catch (e) { return lostAnswer(); }
+        stopPage();
+        document.open();
+        document.write(html);
+        document.close();
+        window.addEventListener("popstate", function () { window.location.reload(); }, { once: true });
+      }, lostAnswer);
+    }, lostAnswer);
+  }
   function send(f, by) {
     var action = actionOf(f, by);
     var req;
@@ -493,6 +539,7 @@
       // follow one to another site, like a payment provider's card page.
       var moved = (r.headers && r.headers.get && r.headers.get("Togavsu-Location")) || "";
       if (moved && toSignIn(moved) && !/\/(?:logout|portal\/sign-out)(?:[?#]|$)/.test(action)) { showSignIn(); return null; }
+      if (moved && r.headers.get("Togavsu-Answer") === "1") return receiveKeptPage(moved);
       if (moved) { window.location.assign(moved); return null; }
       if (r.redirected) { window.location.assign(r.url); return null; }
       // A connection that drops while the answer is read leaves the save's outcome

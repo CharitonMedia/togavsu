@@ -3,9 +3,12 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"sort"
@@ -21,6 +24,15 @@ type tool struct {
 	Transfer struct {
 		Headers   []string `json:"headers"`
 		Arguments []string `json:"arguments"`
+		Body      struct {
+			Encoding  string `json:"encoding"`
+			MediaType string `json:"media_type"`
+		} `json:"body"`
+		Result struct {
+			Encoding   string            `json:"encoding"`
+			MediaType  string            `json:"media_type"`
+			MediaTypes map[string]string `json:"media_types"`
+		} `json:"result"`
 	} `json:"transfer"`
 	Name        string              `json:"name"`
 	Description string              `json:"description,omitempty"`
@@ -39,6 +51,38 @@ func (t tool) requiredScopes(r *http.Request) []string {
 		return scopes
 	}
 	return t.Scopes
+}
+
+// binaryResult reports whether the contract sends a successful answer with
+// this media type as base64. A download is bytes whatever media type its file
+// was stored with, a file labeled application/json too. Only an operation whose
+// contract allows any media type (an inbound webhook's reply) sends a JSON or
+// text answer as it came. The caller sends every error as JSON.
+func (t tool) binaryResult(contentType string) bool {
+	media, _, _ := strings.Cut(contentType, ";")
+	media = strings.ToLower(strings.TrimSpace(media))
+	switch t.Transfer.Result.Encoding {
+	case "base64":
+		if strings.Contains(t.Transfer.Result.MediaType, "*") {
+			return media != "application/json" && media != "application/problem+json" && !strings.HasPrefix(media, "text/")
+		}
+		return true
+	case "per_media_type":
+		return t.Transfer.Result.MediaTypes[media] == "base64"
+	}
+	return false
+}
+
+// toolProblem answers a tool call with a problem the handler didn't write.
+func toolProblem(w http.ResponseWriter, id json.RawMessage, status int, code, msg string) {
+	text, _ := json.Marshal(map[string]any{"code": code, "status": status, "message": msg})
+	var problem map[string]any
+	_ = json.Unmarshal(text, &problem)
+	rpcReply(w, id, map[string]any{
+		"content":           []map[string]any{{"type": "text", "text": string(text)}},
+		"isError":           true,
+		"structuredContent": problem,
+	}, nil)
 }
 
 func loadTools(raw []byte) ([]tool, error) {
@@ -142,6 +186,11 @@ type rpcErr struct {
 }
 
 func rpcReply(w http.ResponseWriter, id json.RawMessage, result any, e *rpcErr) {
+	writeJSON(w, http.StatusOK, rpcEnvelope(id, result, e))
+}
+
+// rpcEnvelope is the JSON-RPC answer rpcReply writes.
+func rpcEnvelope(id json.RawMessage, result any, e *rpcErr) map[string]any {
 	out := map[string]any{"jsonrpc": "2.0", "id": id}
 	if len(id) == 0 {
 		out["id"] = nil
@@ -151,7 +200,15 @@ func rpcReply(w http.ResponseWriter, id json.RawMessage, result any, e *rpcErr) 
 	} else {
 		out["result"] = result
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
+}
+
+// rpcAnswerSize is how many bytes rpcReply writes for result, encoded as writeJSON
+// encodes it.
+func rpcAnswerSize(id json.RawMessage, result any) int {
+	var b bytes.Buffer
+	_ = json.NewEncoder(&b).Encode(rpcEnvelope(id, result, nil))
+	return b.Len()
 }
 
 // mcpBodyMax caps a JSON-RPC request.
@@ -170,7 +227,8 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	if _, err := a.mcpCaller(r); err != nil {
+	caller, err := a.mcpCaller(r)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -184,9 +242,13 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		rpcReply(w, req.ID, map[string]any{}, nil)
 	case "tools/list":
-		rpcReply(w, req.ID, map[string]any{"tools": a.listTools()}, nil)
+		tools := a.listTools()
+		if seesModuleTools(caller) {
+			tools = a.listModuleTools(r.Context(), req.ID, tools)
+		}
+		rpcReply(w, req.ID, map[string]any{"tools": tools}, nil)
 	case "tools/call":
-		a.callTool(w, r, req)
+		a.callTool(w, r, req, caller)
 	default:
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32601, Message: "method not found"})
 	}
@@ -216,8 +278,21 @@ func (a *App) mcpCaller(r *http.Request) (domain.Principal, error) {
 			}
 			return domain.Principal{Source: domain.SourceModule, ModuleID: moduleID, PublicWorkflowID: workflow}, nil
 		}
-		c, err := a.Identity.Authenticate(r.Context(), identity.Presented{Bearer: bearer})
-		return c.Principal, err
+		// The sign-in gates in front of /mcp may already have checked this token and
+		// counted it toward api_rate_per_minute; it is checked again only if not.
+		c, ok := verifiedCaller(r)
+		if _, cookie := r.Cookie(sessionCookie); cookie == nil {
+			ok = false // the gates' sign-in is the session's; this branch reads the token alone
+		}
+		var err error
+		if !ok {
+			c, err = a.Identity.Authenticate(r.Context(), identity.Presented{Bearer: bearer})
+		}
+		p := c.Principal
+		if p.Scopes == nil {
+			p.Scopes = c.Scopes // the token's grants, so tools/list knows what it may run
+		}
+		return p, err
 	}
 	return a.principal(r)
 }
@@ -247,6 +322,9 @@ func (a *App) listTools() []map[string]any {
 		if slices.Contains(t.Transfer.Arguments, "idempotency_key") {
 			properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars}
 		}
+		if slices.Contains(t.Transfer.Arguments, "body_base64") {
+			properties["body_base64"] = map[string]any{"type": "string", "contentEncoding": "base64"}
+		}
 		if len(t.Transfer.Headers) > 0 {
 			headers := map[string]any{}
 			for _, name := range t.Transfer.Headers {
@@ -270,7 +348,25 @@ func (a *App) listTools() []map[string]any {
 	return out
 }
 
-func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
+func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, caller domain.Principal) {
+	// A caller who can't run module tools gets the same answer for any module tool
+	// name, and its call reads no module's document. The name is read first, so a
+	// module tool's arguments reach its own decoder as
+	// written; a number too big for a float64 isn't refused here.
+	var named struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(req.Params, &named); err != nil {
+		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		return
+	}
+	if !slices.ContainsFunc(a.tools, func(c tool) bool { return c.Name == named.Name }) && seesModuleTools(caller) {
+		if mt, deploys, ok := a.findModuleTool(r.Context(), named.Name); ok {
+			a.callModuleTool(w, r, req, mt, deploys, named.Arguments)
+			return
+		}
+	}
 	var params struct {
 		Name      string `json:"name"`
 		Arguments struct {
@@ -280,6 +376,7 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 			ContextToken   string            `json:"context_token"`
 			IdempotencyKey string            `json:"idempotency_key"`
 			Body           json.RawMessage   `json:"body"`
+			BodyBase64     *string           `json:"body_base64"`
 		} `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -323,8 +420,29 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 		path += "?" + q.Encode()
 	}
 	var body []byte
+	ctype := "application/json"
 	if len(params.Arguments.Body) > 0 && string(params.Arguments.Body) != "null" {
 		body = params.Arguments.Body
+	}
+	if params.Arguments.BodyBase64 != nil {
+		if !slices.Contains(t.Transfer.Arguments, "body_base64") {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "body_base64 is not allowed for this operation"})
+			return
+		}
+		if body != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "send body or body_base64, not both"})
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(*params.Arguments.BodyBase64)
+		if err != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "body_base64 is not valid base64"})
+			return
+		}
+		body = raw
+		ctype = t.Transfer.Body.MediaType
+		if ctype == "" || strings.Contains(ctype, "*") {
+			ctype = "application/octet-stream"
+		}
 	}
 	// Fresh caller memo: the /mcp POST may already have a memo poisoned by the
 	// password-change gate's authenticate of path /mcp (not a contract route).
@@ -362,20 +480,91 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 		inner.Header.Set(modules.ContextHeader, params.Arguments.ContextToken)
 	}
 	if body != nil {
-		inner.Header.Set("Content-Type", "application/json")
+		inner.Header.Set("Content-Type", ctype)
 	}
 	if t.Name == "getInvoicePdf" {
 		inner.Header.Set("Accept", "application/pdf")
 	}
-	rec := httptest.NewRecorder()
-	a.Handler().ServeHTTP(rec, inner)
-	text := rec.Body.String()
+	var share *shareLimit
+	if t.Name == "downloadFileShareLink" {
+		// Opening a share link uses it up. A file too big for /mcp is refused
+		// in the same transaction that would take the link, so the link still
+		// works outside /mcp.
+		share = &shareLimit{max: mcpBinaryLimit}
+		inner = inner.WithContext(context.WithValue(inner.Context(), shareLimitKey{}, share))
+	}
+	rec := newToolRecorder(t)
+	var requested *byteRange
+	if t.takesRange() && inner.Header.Get("Range") != "" {
+		part, err := parseByteRange(inner.Header.Get("Range"))
+		if err != nil {
+			toolProblem(w, req.ID, http.StatusBadRequest, "validation_failed", err.Error())
+			return
+		}
+		requested = &part
+	}
+	if t.Name != "downloadBackup" {
+		rec.requested = requested
+	}
+
+	if t.Name == "createFileArchive" {
+		rec.digest = sha256.New()
+	}
+	aborted := serveCapped(a.Handler(), rec, inner)
+	if share != nil && share.refused {
+		toolProblem(w, req.ID, http.StatusRequestEntityTooLarge, "response_too_large",
+			"This file is over the 16 MiB limit for /mcp. The link was not used, so it still works outside /mcp.")
+		return
+	}
+	if rec.over {
+		message := "This answer is over the 16 MiB limit for /mcp."
+		if t.takesRange() {
+			message += " Fetch it in parts using a Range header, such as bytes=0-8388607."
+		}
+		toolProblem(w, req.ID, http.StatusRequestEntityTooLarge, "response_too_large", message)
+		return
+	}
+	binary := rec.Code < http.StatusBadRequest && t.binaryResult(rec.Header().Get("Content-Type"))
+	if aborted || binary && rec.incomplete() {
+		toolProblem(w, req.ID, http.StatusBadGateway, "response_incomplete",
+			"The answer ended before all of its bytes arrived. Call again.")
+		return
+	}
+	if binary {
+		meta := map[string]any{"media_type": rec.Header().Get("Content-Type"), "bytes": len(rec.data)}
+		contentRange := rec.Header().Get("Content-Range")
+		if contentRange != "" {
+			meta["content_range"] = contentRange
+		}
+		switch {
+		case rec.requested != nil:
+			part, ok := rec.requested.within(rec.written)
+			if !ok {
+				toolProblem(w, req.ID, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable",
+					fmt.Sprintf("The file has %d bytes. Start the range before the end of the file.", rec.written))
+				return
+			}
+			meta["content_range"], meta["total_bytes"] = part.contentRange(rec.written), rec.written
+		case t.takesRange():
+			total := rec.written
+			if contentRange != "" {
+				_, total, _ = parseContentRange(contentRange)
+			}
+			meta["total_bytes"] = total
+		}
+		if rec.digest != nil {
+			meta["checksum"] = hex.EncodeToString(rec.digest.Sum(nil))
+		}
+		rpcBinaryReply(w, req.ID, rec.data, meta)
+		return
+	}
+	text := string(rec.data)
 	result := map[string]any{
 		"content": []map[string]any{{"type": "text", "text": text}},
 		"isError": rec.Code >= http.StatusBadRequest,
 	}
 	var structured any
-	if json.Unmarshal(rec.Body.Bytes(), &structured) == nil {
+	if json.Unmarshal(rec.data, &structured) == nil {
 		if obj, ok := structured.(map[string]any); ok {
 			result["structuredContent"] = obj
 		} else {

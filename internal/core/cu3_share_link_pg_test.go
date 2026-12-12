@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -381,5 +383,171 @@ func TestCU305ShareLinkServesLikeADownload(t *testing.T) {
 	a := fetch(http.MethodGet, link(fileID))
 	if a.code == http.StatusOK && a.readErr == nil {
 		t.Fatalf("a file that failed its SHA-256 check came through clean: %q", a.body)
+	}
+}
+
+// TestCU305ShareLinkOpensAfterItsTransaction: the link's transaction has committed
+// before the stored object is opened, so a slow storage backend holds no database
+// connection and no lock on the link. Another connection sees the link used and can
+// lock its row at once. The download is logged only once the object has opened.
+func TestCU305ShareLinkOpensAfterItsTransaction(t *testing.T) {
+	d := newDocs(t)
+	matter, _ := d.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
+	body := []byte("SYNTHETIC SHARE LINK BODY FOR SAMPLE V. PLACEHOLDER\n")
+	fileID := str(t, d.upload(d.atty, matter, "after-commit.txt", "text/plain", body, nil), "id")
+	u, err := url.Parse(str(t, d.atty.must(http.StatusOK, "GET", "/api/v1/files/"+fileID+"/share-link", nil).json, "url"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.TrimPrefix(u.Path, shareLinkPath)
+	hash := sha256.Sum256([]byte(token))
+
+	var ran atomic.Bool
+	var hookErr atomic.Value
+	t.Cleanup(func() { beforeShareOpen = nil })
+	beforeShareOpen = func(ctx context.Context, got string) {
+		if got != token {
+			return
+		}
+		ran.Store(true)
+		fail := func(err error) { hookErr.Store(err) }
+		if audit.Tx(ctx, d.app.Pool) != nil {
+			fail(fmt.Errorf("the object is opened inside a transaction"))
+			return
+		}
+		tx, err := d.app.Pool.BeginTx(ctx, nil)
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		var usedAt int64
+		if err := tx.QueryRowContext(ctx, `SELECT used_at FROM core_file_share_links WHERE token_hash = $1 FOR UPDATE NOWAIT`, hash[:]).Scan(&usedAt); err != nil {
+			fail(fmt.Errorf("the link's row is still locked or unreadable: %w", err))
+			return
+		}
+		if usedAt == 0 {
+			fail(fmt.Errorf("the link's use was not committed before the object was opened"))
+			return
+		}
+		var logged bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log WHERE entity_id = $1 AND field = 'download' AND new_value LIKE '%by share link')`, fileID).Scan(&logged); err != nil {
+			fail(err)
+			return
+		}
+		if logged {
+			fail(fmt.Errorf("the download was logged before the object was opened"))
+		}
+	}
+	res, err := http.Get(d.srv.URL + u.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil || res.StatusCode != http.StatusOK || !bytes.Equal(got, body) {
+		t.Fatalf("share link: %d %v %q", res.StatusCode, err, got)
+	}
+	if !ran.Load() {
+		t.Fatal("the hook before the object is opened did not run")
+	}
+	if err, _ := hookErr.Load().(error); err != nil {
+		t.Fatal(err)
+	}
+	if n := shareDownloads(t, d, fileID); n != 1 {
+		t.Fatalf("an opened share link logged %d downloads, want 1", n)
+	}
+}
+
+// shareDownloads counts a file's share link downloads in the audit log and on its
+// case timeline, and fails when the two disagree.
+func shareDownloads(t *testing.T, d *docs, fileID string) int {
+	t.Helper()
+	ctx := context.Background()
+	var logged, events int
+	if err := d.app.Pool.QueryRowContext(ctx, `SELECT count(*) FROM audit_log WHERE entity_id = $1 AND field = 'download' AND new_value LIKE '%by share link'`, fileID).Scan(&logged); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.app.Pool.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE record_id = $1 AND action = 'file.downloaded'`, fileID).Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if logged != events {
+		t.Fatalf("share downloads: %d in the audit log, %d on the timeline", logged, events)
+	}
+	return logged
+}
+
+// TestCU305ShareLinkMissingObjectLogsNoDownload: a link whose stored object is gone
+// stays used and raises a storage alert, but logs no download in the audit log or on
+// the case timeline, since the recipient got no file.
+func TestCU305ShareLinkMissingObjectLogsNoDownload(t *testing.T) {
+	var dataDir string
+	d := newDocs(t, func(c *Config) { dataDir = c.DataDir })
+	matter, _ := d.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
+	objects := func() map[string]bool {
+		out := map[string]bool{}
+		if err := filepath.WalkDir(dataDir, func(p string, e fs.DirEntry, err error) error {
+			if err == nil && !e.IsDir() {
+				out[p] = true
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := objects()
+	body := []byte("SYNTHETIC MISSING OBJECT FOR SAMPLE V. PLACEHOLDER\n")
+	fileID := str(t, d.upload(d.atty, matter, "missing.txt", "text/plain", body, nil), "id")
+	u, err := url.Parse(str(t, d.atty.must(http.StatusOK, "GET", "/api/v1/files/"+fileID+"/share-link", nil).json, "url"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := false
+	for p := range objects() {
+		if before[p] {
+			continue
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		removed = true
+	}
+	if !removed {
+		t.Fatal("no stored object to remove")
+	}
+	ctx := context.Background()
+	alerts := func() int {
+		t.Helper()
+		var n int
+		if err := d.app.Pool.QueryRowContext(ctx, `SELECT count(*) FROM storage_alerts WHERE file_id = $1`, fileID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	res, err := http.Get(d.srv.URL + u.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode == http.StatusOK && bytes.Equal(got, body) {
+		t.Fatal("a share link served a file whose stored object is gone")
+	}
+	if n := shareDownloads(t, d, fileID); n > 0 {
+		t.Fatalf("a share link on a missing object logged %d downloads", n)
+	}
+	if n := alerts(); n == 0 {
+		t.Fatal("a share link on a missing object raised no storage alert")
+	}
+	hash := sha256.Sum256([]byte(strings.TrimPrefix(u.Path, shareLinkPath)))
+	var usedAt int64
+	if err := d.app.Pool.QueryRowContext(ctx, `SELECT used_at FROM core_file_share_links WHERE token_hash = $1`, hash[:]).Scan(&usedAt); err != nil || usedAt == 0 {
+		t.Fatalf("the link on a missing object was not used: %d, %v", usedAt, err)
+	}
+	if again, err := http.Get(d.srv.URL + u.Path); err != nil || again.StatusCode != http.StatusGone {
+		t.Fatalf("the link on a missing object worked a second time: %v", err)
+	} else {
+		again.Body.Close()
 	}
 }

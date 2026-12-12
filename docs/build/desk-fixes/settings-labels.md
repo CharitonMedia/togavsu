@@ -106,6 +106,7 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | mail.smtp_timeout_seconds | Mail send time limit |
 | mail.smtp_username | Mail username |
 | mail.smtp_password | Mail password |
+| mail.smtp_security | Mail encryption |
 | mail.smtp_starttls | Require STARTTLS |
 | mail.smtp_from | System mail from address |
 | mail.route_through_email_module | Send through email module |
@@ -149,6 +150,7 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | backups.local_retention_days | Local backup retention |
 | backups.test_restore_day | Test restore day |
 | backups.log_retention_days | Log retention |
+| backups.unfinished_upload_hours | Unfinished upload cleanup |
 | backups.passphrase | Backup passphrase |
 | backups.restore_warning_minutes | Restore warning |
 | api.page_size | API page size |
@@ -225,6 +227,9 @@ These names extend the same catalog requirement without changing keys or default
 | `modules.public_page_rate_per_minute` | Public page requests per minute |
 | `modules.public_page_max_bytes` | Public page request size limit |
 | `modules.contract_call_max_bytes` | Request size between modules |
+| `modules.tool_list_seconds` | Bot tool list wait |
+| `modules.tool_call_limit` | Limit bot module calls |
+| `modules.tool_call_seconds` | Bot call wait |
 | `modules.staff_banner_order` | Staff banner order |
 
 ## Payments tab additions

@@ -10,9 +10,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sync"
 	"syscall"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -30,13 +30,6 @@ func (b *backups) restoreAuditPath() string { return filepath.Join(b.uploads, re
 // history that outlives the database swap couldn't be saved.
 var errRestoreAuditCopy = domain.Conflict("The restore didn't start: Togavsu couldn't save a copy of the restore's history, which it needs to keep that history through the restore. Check that the data folder has free space and can be written, then try again.")
 
-// restoreAuditOwed holds the rows whose copies couldn't be kept yet. No restore
-// starts until they are kept: a restore would drop them with the database.
-type restoreAuditOwed struct {
-	mu   sync.Mutex
-	rows []domain.AuditEntry
-}
-
 // recordRestore writes one restore audit row, then keeps its copy. A row the log
 // can't record is an error, as record's is. A copy that can't be kept now is owed,
 // and no restore starts until it is.
@@ -46,38 +39,82 @@ func (b *backups) recordRestore(ctx context.Context, p domain.Principal, id, fie
 		return err
 	}
 	if err := b.keepRestoreRow(row); err != nil {
-		b.owed.mu.Lock()
-		b.owed.rows = append(b.owed.rows, row)
-		b.owed.mu.Unlock()
 		log.Printf("backups: the restore audit row %s (%s) was recorded, but its copy for after a restore was not kept yet; no restore starts until it is: %v", row.ID, field, err)
 	}
 	return nil
 }
 
-// restoreAuditReady keeps every owed copy and checks a new one can be kept, before
-// a restore is set or started. A copy it can't keep is errRestoreAuditCopy.
-func (b *backups) restoreAuditReady() error {
-	b.owed.mu.Lock()
-	defer b.owed.mu.Unlock()
-	for len(b.owed.rows) > 0 {
-		if err := b.keepRestoreRow(b.owed.rows[0]); err != nil {
-			log.Printf("backups: an owed restore audit copy still can't be kept: %v", err)
-			return errRestoreAuditCopy
-		}
-		b.owed.rows = b.owed.rows[1:]
-	}
-	if err := b.appendRestoreLine(nil); err != nil {
-		log.Printf("backups: the restore audit copy can't be written: %v", err)
+// restoreAuditReady reconciles committed database rows with the durable copy before
+// any restore can replace the database. A crash between committing a row and
+// copying it is recoverable without relying on process-local memory.
+func (b *backups) restoreAuditReady(ctx context.Context) error {
+	if err := b.reconcileRestoreAudit(ctx); err != nil {
+		log.Printf("backups: restore audit reconciliation failed: %v", err)
 		return errRestoreAuditCopy
 	}
 	return nil
+}
+
+func (b *backups) reconcileRestoreAudit(ctx context.Context) error {
+	rows, err := b.app.Audit.Rows(ctx, audit.RowQuery{Entity: "restore"})
+	if err != nil {
+		return err
+	}
+	path := b.restoreAuditPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	seen := make(map[domain.ID]bool)
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	for sc.Scan() {
+		var row domain.AuditEntry
+		if json.Unmarshal(sc.Bytes(), &row) == nil && row.Entity == "restore" && row.ID != "" {
+			seen[row.ID] = true
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if seen[row.ID] {
+			continue
+		}
+		line, err := json.Marshal(row)
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(append(append([]byte{'\n'}, line...), '\n')); err != nil {
+			return err
+		}
+		seen[row.ID] = true
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	// Also sync the directory on subsequent attempts: an earlier creation may
+	// have succeeded while its directory sync failed.
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 // recordRestoreStart records a restore's start and keeps its copy before the restore
 // goes to the supervisor. Every owed copy is kept first. If the start's copy can't be
 // kept, the restore doesn't start, so the database it would replace still holds it.
 func (b *backups) recordRestoreStart(ctx context.Context, p domain.Principal, id, value string) error {
-	if err := b.restoreAuditReady(); err != nil {
+	if err := b.restoreAuditReady(ctx); err != nil {
 		return err
 	}
 	row, err := b.recordRow(ctx, p, "restore", id, "started", value)
@@ -85,9 +122,6 @@ func (b *backups) recordRestoreStart(ctx context.Context, p domain.Principal, id
 		return err
 	}
 	if err := b.keepRestoreRow(row); err != nil {
-		b.owed.mu.Lock()
-		b.owed.rows = append(b.owed.rows, row)
-		b.owed.mu.Unlock()
 		log.Printf("backups: the restore start %s was recorded, but its copy was not kept; the restore does not start: %v", row.ID, err)
 		return errRestoreAuditCopy
 	}

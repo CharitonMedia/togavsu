@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -358,7 +359,7 @@ func TestRestoreOutageInBrowser(t *testing.T) {
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/__qc/mode" {
 			to := r.URL.Query().Get("to")
-			if to != "up" && to != "down" && to != "save" {
+			if to != "up" && to != "down" && to != "save" && to != "answer" {
 				http.Error(w, "unknown mode", http.StatusBadRequest)
 				return
 			}
@@ -371,7 +372,8 @@ func TestRestoreOutageInBrowser(t *testing.T) {
 		mu.Lock()
 		m := mode
 		mu.Unlock()
-		if m == "down" || (m == "save" && r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		if m == "down" || (m == "save" && r.Method != http.MethodGet && r.Method != http.MethodHead) ||
+			(m == "answer" && r.Method == http.MethodGet && r.URL.Query().Has("togavsu_answer")) {
 			// The Caddyfile's handle_errors answer for a 502/503/504 from the core.
 			w.Header().Set("Togavsu-Unavailable", "1")
 			w.Header().Set("Retry-After", "10")
@@ -424,8 +426,11 @@ func TestRestoreOutageInBrowser(t *testing.T) {
 		t.Fatalf("restore outage browser case failed: %v", err)
 	}
 	// The second save reached the core: the profile holds the second phone.
-	me := e.staff.must(http.StatusOK, "GET", "/api/v1/me", nil)
-	if !strings.Contains(me.body, "555-0177") {
-		t.Fatalf("the saved profile does not hold the second phone: %s", me.body)
+	me := e.staff.must(http.StatusOK, "GET", "/me/profile", nil)
+	if !strings.Contains(html.UnescapeString(me.body), `id="pf-phone" name="phone" type="tel" value="`+phone2+`"`) {
+		t.Fatal("a fresh profile GET does not hold the second phone")
+	}
+	if !e.audited(e.staff.id, "phone", phone, phone2) {
+		t.Fatal("the second phone change was not audited")
 	}
 }

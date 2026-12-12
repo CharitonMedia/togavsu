@@ -94,7 +94,7 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, post)
 		loc := w.Header().Get(saveLocation)
-		if w.Code != http.StatusNoContent || w.Body.Len() != 0 || !strings.HasPrefix(loc, "/trust/bank/acct-1/import?") || !strings.Contains(loc, "from=list") || !strings.Contains(loc, saveAnswerParam+"=") {
+		if w.Code != http.StatusNoContent || w.Header().Get(saveAnswerHeader) != "1" || w.Body.Len() != 0 || !strings.HasPrefix(loc, "/trust/bank/acct-1/import?") || !strings.Contains(loc, "from=list") || !strings.Contains(loc, saveAnswerParam+"=") {
 			t.Fatalf("save: %d %v %q", w.Code, w.Header(), w.Body.String())
 		}
 		if w.Header().Get("Set-Cookie") == "" || w.Header().Get("Content-Security-Policy") != "" {
@@ -112,10 +112,10 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 		return w
 	}
 	shown := func(g *httptest.ResponseRecorder) bool {
-		return g.Code == http.StatusOK && g.Body.String() == "<p>Map the columns</p>" && g.Header().Get("Content-Security-Policy") == "script-src 'nonce-abc'" && g.Header().Get("Cache-Control") == "no-store" && g.Header().Get("Set-Cookie") == ""
+		return g.Code == http.StatusOK && g.Header().Get(saveAnswerHeader) == "1" && g.Body.String() == "<p>Map the columns</p>" && g.Header().Get("Content-Security-Policy") == "script-src 'nonce-abc'" && g.Header().Get("Cache-Control") == "no-store" && g.Header().Get("Set-Cookie") == ""
 	}
 	backTo := func(g *httptest.ResponseRecorder, want string) bool {
-		return g.Code == http.StatusSeeOther && g.Header().Get("Location") == want && !strings.Contains(g.Body.String(), "Map")
+		return g.Code == http.StatusSeeOther && g.Header().Get(saveAnswerHeader) == "" && g.Header().Get("Location") == want && !strings.Contains(g.Body.String(), "Map")
 	}
 	const form, bare = "/trust/bank?tab=1", "/trust/bank/acct-1/import?from=list"
 
@@ -203,6 +203,41 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 	gone.ServeHTTP(w, post)
 	if w.Code != http.StatusOK || w.Body.String() != "<p>Map the columns</p>" || w.Header().Get(saveLocation) != "" {
 		t.Fatalf("ended by the save: %d %v %q", w.Code, w.Header(), w.Body.String())
+	}
+}
+
+// A wall changed during rendering must not disappear from the saved answer's
+// readable matter set. The subsequent GET cannot disclose the old page.
+func TestSaveNavigationWallChangesDuringRendering(t *testing.T) {
+	readable := true
+	owner := func(*http.Request) (answerViewer, bool) {
+		v := answerViewer{who: "staff-session", readable: map[domain.ID]bool{}}
+		if readable {
+			v.readable["matter-1"] = true
+		}
+		return v, true
+	}
+	h := saveNavigation(owner, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<p>Restricted matter</p>"))
+		readable = false
+	}))
+	c := &http.Cookie{Name: identity.SessionCookie("").Name, Value: "sess-1"}
+	post := httptest.NewRequest(http.MethodPost, "https://firm.example/form", strings.NewReader("x"))
+	post.Header.Set(saveHeader, "1")
+	post.Header.Set("Referer", "https://firm.example/form")
+	post.AddCookie(c)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, post)
+	if w.Code != http.StatusNoContent || w.Header().Get(saveLocation) == "" {
+		t.Fatalf("save: %d %s", w.Code, w.Body)
+	}
+	get := httptest.NewRequest(http.MethodGet, "https://firm.example"+w.Header().Get(saveLocation), nil)
+	get.AddCookie(c)
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, get)
+	if out.Code != http.StatusSeeOther || strings.Contains(out.Body.String(), "Restricted matter") {
+		t.Fatalf("held page disclosed: %d %s", out.Code, out.Body)
 	}
 }
 

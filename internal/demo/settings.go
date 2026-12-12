@@ -4,6 +4,7 @@ import (
 	"net"
 
 	"github.com/CharitonMedia/togavsu/internal/bootstrap"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // SettingValue exposes the effective demo SMTP routing in the locked settings.
@@ -25,6 +26,8 @@ func SettingValue(key string) (string, bool) {
 		return "", true
 	case "mail.smtp_starttls", "mail.route_through_email_module":
 		return "false", true
+	case "mail.smtp_security":
+		return domain.MailSecuritySTARTTLS, true
 	case "updates.paused":
 		return "true", true
 	}

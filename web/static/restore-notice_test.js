@@ -789,18 +789,61 @@ test("a save Togavsu answers with a page shows that page", async () => {
   assert.strictEqual(p.overlay(), null);
 });
 
-test("a save answered with a page Togavsu keeps goes there as its own page load", async () => {
-  const kept = "/trust/bank/acct-1/import?togavsu_answer=0123456789abcdef0123456789abcdef";
-  const p = load({ respond: (now, url, init) => (isPost(init)
-    ? { status: 204, headers: { "togavsu-location": kept } }
-    : { status: 200, body: { state: "none" } }) });
+const keptURL = "/trust/bank/acct-1/import?togavsu_answer=0123456789abcdef0123456789abcdef";
+const keptPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'";
+const keptHeaders = { "togavsu-answer": "1", "content-type": "text/html; charset=utf-8", "content-security-policy": keptPolicy };
+function keptResponse(next) {
+  return (now, url, init) => isPost(init)
+    ? { status: 204, headers: { "togavsu-location": keptURL, "togavsu-answer": "1" } }
+    : url.includes("togavsu_answer=") ? next : { status: 200, body: { state: "none" } };
+}
+test("a kept answer is fully read before replacing the form", async () => {
+  let answer;
+  const pending = new Promise(resolve => { answer = resolve; });
+  const p = load({ respond: keptResponse(pending) });
   await p.flush();
   const f = form(p, { method: "post", action: "https://firm.example/trust/bank/acct-1/import" });
+  f.fields = [["note", "Keep this until the answer arrives"]];
   p.doc.dispatch("submit", { target: f });
   await p.flush();
-  assert.deepStrictEqual(p.assigned, [kept], "a real load, so Back returns to the form and reload shows the answer");
+  assert.deepStrictEqual(p.assigned, []);
   assert.deepStrictEqual(p.doc.written, []);
   assert.deepStrictEqual(p.pushed, []);
+  assert.strictEqual(p.requests.filter(r => r.url.includes("togavsu_answer=")).length, 1);
+  const page = '<!DOCTYPE html><html lang="en"><head><title>Mapping</title></head><body><p>Map columns</p></body></html>';
+  answer({ status: 422, headers: keptHeaders, text: page });
+  await p.flush();
+  assert.deepStrictEqual(p.assigned, []);
+  assert.deepStrictEqual(p.pushed, ["https://firm.example" + keptURL]);
+  const meta = '<meta http-equiv="Content-Security-Policy" content="' + keptPolicy.replace("; frame-ancestors 'none'", "") + '">';
+  assert.deepStrictEqual(p.doc.written, ["open", page.replace("<head>", "<head>" + meta), "close"]);
+});
+
+test("an outage or missing kept answer never replaces or resubmits the populated form", async () => {
+  for (const next of [
+    "network",
+    { status: 503, headers: { "togavsu-unavailable": "held", "content-type": "text/html" }, text: "maintenance" },
+    { status: 502, headers: { "togavsu-unavailable": "1" }, text: "maintenance" },
+    { status: 200, headers: { "content-type": "text/html" }, text: "bare page after restart" },
+    { status: 303, headers: { location: "/login" } },
+    { status: 0 },
+    { status: 200, headers: keptHeaders, text: "drop" },
+    { status: 200, headers: keptHeaders, text: "<p>Not a full shell page</p>" },
+    { status: 200, headers: { ...keptHeaders, "content-security-policy": "default-src 'none'" }, text: "different policy" }
+  ]) {
+    const p = load({ respond: keptResponse(next) });
+    await p.flush();
+    const f = form(p, { method: "post", action: "/trust/bank/acct-1/import" });
+    f.fields = [["note", "Keep my input"]];
+    p.doc.dispatch("submit", { target: f });
+    await p.flush();
+    assert.deepStrictEqual(p.assigned, []);
+    assert.deepStrictEqual(p.pushed, []);
+    assert.deepStrictEqual(p.doc.written, []);
+    assert.deepStrictEqual(f.fields, [["note", "Keep my input"]]);
+    assert.ok(p.overlay() && /may have saved/.test(p.overlay().textContent));
+    assert.strictEqual(p.requests.filter(r => isPost(r.init)).length, 1);
+  }
 });
 
 test("a save's answer that takes the page's place stops the old page's timers", async () => {

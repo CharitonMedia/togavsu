@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -33,6 +35,12 @@ func NewPostgres(sqlDB *sql.DB) *Postgres {
 // CREATE ROLE cannot run inside a goose transaction, so this is not a migration file.
 // It is safe to run again.
 func InstallPrivileges(ctx context.Context, sqlDB *sql.DB) error {
+	return installPrivileges(ctx, sqlDB, writerRole)
+}
+
+// installPrivileges is InstallPrivileges with the writer role named, so a test can race
+// it against a role no other database on the server shares.
+func installPrivileges(ctx context.Context, sqlDB *sql.DB, role string) error {
 	// A sealed audit_log (db.SealLedgers) is owned by db.LedgerOwner, which already gave
 	// the writer role SELECT and INSERT; the application role can only join that role.
 	owns, err := db.OwnsTable(ctx, sqlDB, "audit_log")
@@ -41,18 +49,20 @@ func InstallPrivileges(ctx context.Context, sqlDB *sql.DB) error {
 	}
 	stmts := []string{
 		`DO $body$ BEGIN
-		  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + writerRole + `') THEN
-		    CREATE ROLE ` + writerRole + ` NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
+		  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + role + `') THEN
+		    CREATE ROLE ` + role + ` NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
 		  END IF;
+		-- The role is shared by every database on the server, so a second start or test
+		-- package can create it between the check and the CREATE; it exists either way.
 		EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 		END $body$`,
-		`GRANT ` + writerRole + ` TO CURRENT_USER`,
+		`GRANT ` + role + ` TO CURRENT_USER`,
 	}
 	if owns {
 		stmts = append(stmts,
-			`GRANT USAGE ON SCHEMA core TO `+writerRole,
-			`GRANT SELECT, INSERT ON TABLE core.audit_log TO `+writerRole,
-			`REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE core.audit_log FROM `+writerRole,
+			`GRANT USAGE ON SCHEMA core TO `+role,
+			`GRANT SELECT, INSERT ON TABLE core.audit_log TO `+role,
+			`REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE core.audit_log FROM `+role,
 			`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE core.audit_log FROM PUBLIC, CURRENT_USER`)
 	}
 	for _, stmt := range stmts {
@@ -150,15 +160,28 @@ func (p *Postgres) Rows(ctx context.Context, query RowQuery) ([]domain.AuditEntr
 	if !query.Since.IsZero() {
 		since = domain.UnixMicroUTC(query.Since)
 	}
+	q := `SELECT id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason
+			FROM audit_log
+			WHERE entity = $1 AND ($2 = '' OR entity_id = $2)
+			AND ($3 = '' OR field = $3)
+			AND (CAST($4 AS bigint) = 0 OR created_at >= CAST($4 AS bigint))`
+	args := []any{query.Entity, string(query.EntityID), query.Field, since}
+	if query.IDs != nil {
+		// The ids are looked up by the primary key, not read from every row
+		// the record has. Each id is its own parameter, since core queries
+		// use no arrays. The NULL keeps the list valid when it has no ids,
+		// and it matches no row.
+		marks := make([]string, len(query.IDs))
+		for i, id := range query.IDs {
+			args = append(args, string(id))
+			marks[i] = "$" + strconv.Itoa(len(args))
+		}
+		q += ` AND id IN (` + strings.Join(append(marks, "NULL"), ", ") + `)`
+	}
+	q += ` ORDER BY created_at, id`
 	var items []domain.AuditEntry
 	err := p.asWriter(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason
-			FROM audit_log
-			WHERE entity = $1 AND entity_id = $2
-			AND ($3 = '' OR field = $3)
-			AND (CAST($4 AS bigint) = 0 OR created_at >= CAST($4 AS bigint))
-			ORDER BY created_at, id`,
-			query.Entity, string(query.EntityID), query.Field, since)
+		rows, err := tx.QueryContext(ctx, q, args...)
 		if err != nil {
 			return err
 		}

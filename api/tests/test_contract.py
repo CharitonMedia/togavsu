@@ -570,7 +570,7 @@ class ContractTest(unittest.TestCase):
                 "authorization": "Bearer secret",
                 "authorization_scheme": "Bearer",
                 "credential_valid": True,
-                "role": "admin",
+                "role": "staff",
                 "token_scopes": ["matters:read"],
                 "matter_walled": True,
                 "on_wall": False,
@@ -579,6 +579,22 @@ class ContractTest(unittest.TestCase):
         )
         self.assertEqual(off_wall_context["result"], "not_found")
         self.assertFalse(off_wall_context["effects"])
+        admin_off_wall = mcp_tool_dispatch(
+            self.spec,
+            {
+                "tool": "getMatter",
+                "arguments": {"path": {"matter_id": matter_id}},
+                "authorization": "Bearer secret",
+                "authorization_scheme": "Bearer",
+                "credential_valid": True,
+                "role": "admin",
+                "token_scopes": ["matters:read"],
+                "matter_walled": True,
+                "on_wall": False,
+                "matter_membership": {matter_id: False},
+            },
+        )
+        self.assertEqual(admin_off_wall["result"], "allowed")
         module_denied = mcp_tool_dispatch(
             self.spec,
             {
@@ -1239,36 +1255,40 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(put_wall["x-togavsu-access"]["access_inherits"], "matter")
         self.assertEqual(get_wall["x-togavsu-access"]["access_inherits"], "matter")
         self.assertEqual(put_wall["x-togavsu-access"]["authorize_before"], "any_mutation")
-        self.assertFalse(put_wall["x-togavsu-access"]["admin_bypasses_wall"])
+        self.assertTrue(put_wall["x-togavsu-access"]["admin_bypasses_wall"])
         current = {"matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333", "user_ids": ["018f1a00-7b3c-7d4e-8a11-222222222222"]}
         off_wall = {
             "role": "admin",
             "matter_walled": True,
             "on_wall": False,
-            "user_ids": [],
+            "user_ids": ["018f1a00-7b3c-7d4e-8a11-111111111111"],
             "current_wall": current,
             "token_scopes": ["matters:write"],
             "matter_id": current["matter_id"],
         }
-        denied = replace_matter_wall(put_wall, off_wall)
-        self.assertEqual(denied["result"], "not_found")
-        self.assertFalse(denied["mutated"])
-        self.assertIsNone(denied["event"])
-        self.assertEqual(denied["wall"], current)
+        # No wall keeps out a signed-in admin, so an admin off the wall may replace it.
+        replaced = replace_matter_wall(put_wall, off_wall)
+        self.assertEqual(replaced["result"], "allowed")
+        self.assertTrue(replaced["mutated"])
+        self.assertEqual(replaced["event"], "matter.wall_changed")
         delegated = replace_matter_wall(
             put_wall,
-            {**off_wall, "viewer_role": "admin", "caller_module_id": "clock", "module_scopes": ["matters:write"], "user_ids": ["018f1a00-7b3c-7d4e-8a11-111111111111"]},
+            {**off_wall, "viewer_role": "admin", "caller_module_id": "clock", "module_scopes": ["matters:write"]},
         )
-        self.assertEqual(delegated["result"], "not_found")
-        self.assertFalse(delegated["mutated"])
-        self.assertIsNone(delegated["event"])
-        kept = replace_matter_wall(
+        self.assertEqual(delegated["result"], "allowed")
+        self.assertTrue(delegated["mutated"])
+        for role in ("attorney", "staff", "accountant", "client"):
+            denied = replace_matter_wall(put_wall, {**off_wall, "role": role})
+            self.assertEqual(denied["result"], "forbidden", role)
+            self.assertFalse(denied["mutated"], role)
+            self.assertIsNone(denied["event"], role)
+            self.assertEqual(denied["wall"], current, role)
+        nobody = replace_matter_wall(
             put_wall,
-            {**off_wall, "on_wall": True, "user_ids": ["018f1a00-7b3c-7d4e-8a11-111111111111"]},
+            {**off_wall, "role": "module", "caller_module_id": "clock", "module_scopes": ["matters:write"]},
         )
-        self.assertEqual(kept["result"], "allowed")
-        self.assertTrue(kept["mutated"])
-        self.assertEqual(kept["event"], "matter.wall_changed")
+        self.assertEqual(nobody["result"], "forbidden")
+        self.assertFalse(nobody["mutated"])
         opened = replace_matter_wall(
             put_wall,
             {"role": "admin", "matter_walled": False, "on_wall": False, "user_ids": ["018f1a00-7b3c-7d4e-8a11-111111111111"], "token_scopes": ["matters:write"], "matter_id": current["matter_id"]},
@@ -1277,12 +1297,15 @@ class ContractTest(unittest.TestCase):
         self.assertTrue(opened["mutated"])
         nav = _operation(self.spec, "getNavContext")
         self.assertTrue(nav["x-togavsu-access"]["matter_wall"])
-        self.assertFalse(nav["x-togavsu-access"]["admin_bypasses_wall"])
+        self.assertTrue(nav["x-togavsu-access"]["admin_bypasses_wall"])
         self.assertEqual(nav["x-togavsu-access"]["badge_counts"]["filter_before"], "count")
         for operation_id in ("getBillingWorklist", "widgetMyOpenMatters", "reportArAging", "search", "listEvents"):
             access = _operation(self.spec, operation_id)["x-togavsu-access"]
             self.assertTrue(access["matter_wall"], operation_id)
-            self.assertFalse(access.get("admin_bypasses_wall", False), operation_id)
+            self.assertIsNot(access.get("admin_bypasses_wall"), False, operation_id)
+        for _method, _path, candidate in _ops(self.spec):
+            # No wall keeps out a signed-in admin, so no operation may say otherwise.
+            self.assertIsNot(candidate["x-togavsu-access"].get("admin_bypasses_wall"), False, candidate["operationId"])
         matter_a = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaaa"
         matter_b = "018f1a00-7b3c-7d4e-8a11-bbbbbbbbbbbb"
         contributions = [
@@ -1292,18 +1315,20 @@ class ContractTest(unittest.TestCase):
             {"badge": "draft_invoices", "count": 1, "matter_walled": False, "required_scopes": ["invoices:read"]},
         ]
         off_wall_admin = authorized_badge_counts(nav, {"role": "admin", "on_wall": False, "scopes": ["matters:read", "invoices:read"]}, contributions)
-        self.assertEqual(off_wall_admin["badges"], {"active_matters": 2, "draft_invoices": 1})
+        self.assertEqual(off_wall_admin["badges"], {"active_matters": 5, "draft_invoices": 5})
+        off_wall_staff = authorized_badge_counts(nav, {"role": "staff", "on_wall": False, "scopes": ["matters:read", "invoices:read"]}, contributions)
+        self.assertEqual(off_wall_staff["badges"], {"active_matters": 2, "draft_invoices": 1})
         both = {"role": "admin", "matter_membership": {matter_a: True, matter_b: True}, "scopes": ["matters:read", "invoices:read"]}
         on_wall_admin = authorized_badge_counts(nav, both, contributions)
         self.assertEqual(on_wall_admin["badges"], {"active_matters": 5, "draft_invoices": 5})
         staff = authorized_badge_counts(nav, {"role": "staff", "matter_membership": {matter_a: True}, "scopes": ["matters:read"]}, contributions)
         self.assertEqual(staff["badges"], {"active_matters": 5})
         self.assertEqual(nav["x-togavsu-access"]["badge_counts"]["membership"], "per_matter_id")
-        mixed_caller = {"role": "admin", "matter_membership": {matter_a: True, matter_b: False}, "scopes": ["matters:read", "invoices:read"]}
+        mixed_caller = {"role": "attorney", "matter_membership": {matter_a: True, matter_b: False}, "scopes": ["matters:read", "invoices:read"]}
         mixed_badges = authorized_badge_counts(nav, mixed_caller, contributions)
         self.assertEqual(mixed_badges["badges"], {"active_matters": 5, "draft_invoices": 1})
         self.assertNotEqual(mixed_badges["badges"].get("draft_invoices"), 5)
-        lone_flag = authorized_badge_counts(nav, {"role": "admin", "on_wall": True, "scopes": ["matters:read", "invoices:read"]}, contributions)
+        lone_flag = authorized_badge_counts(nav, {"role": "attorney", "on_wall": True, "scopes": ["matters:read", "invoices:read"]}, contributions)
         self.assertEqual(lone_flag["badges"], {"active_matters": 2, "draft_invoices": 1})
         history = _operation(self.spec, "listEvents")
         rows = [
@@ -1311,7 +1336,10 @@ class ContractTest(unittest.TestCase):
             {"id": "b", "matter_id": matter_b, "matter_walled": True, "summary": "denied matter", "required_scopes": ["events:read"]},
             {"id": "firm", "matter_walled": False, "summary": "firm", "required_scopes": ["events:read"]},
         ]
-        caller = {"role": "admin", "matter_membership": {matter_a: True, matter_b: False}, "scopes": ["events:read"]}
+        admin = {"role": "admin", "matter_membership": {matter_a: False, matter_b: False}, "scopes": ["events:read"]}
+        self.assertEqual([row["id"] for row in inherited_history_rows(history, admin, rows)["rows"]], ["a", "b", "firm"])
+        self.assertEqual([row["id"] for row in matter_page(admin, rows, 10)["data"]], ["a", "b", "firm"])
+        caller = {"role": "attorney", "matter_membership": {matter_a: True, matter_b: False}, "scopes": ["events:read"]}
         kept = inherited_history_rows(history, caller, rows)
         self.assertEqual([row["id"] for row in kept["rows"]], ["a", "firm"])
         self.assertNotIn("denied matter", str(kept))
@@ -2666,11 +2694,15 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(allowed["result"], "allowed", channel)
             self.assertTrue(allowed["provider_invoked"], channel)
             self.assertTrue(allowed["log_written"], channel)
-            denied = external_effect_decision(operation, {**allowed_call, "channel": channel, "on_wall": False, "role": "admin"})
-            self.assertEqual(denied["result"], "not_found", channel)
-            self.assertFalse(denied["provider_invoked"], channel)
-            self.assertFalse(denied["log_written"], channel)
-            self.assertFalse(denied["mutated"], channel)
+            for role in ("staff", "attorney"):
+                denied = external_effect_decision(operation, {**allowed_call, "channel": channel, "on_wall": False, "role": role})
+                self.assertEqual(denied["result"], "not_found", (channel, role))
+                self.assertFalse(denied["provider_invoked"], (channel, role))
+                self.assertFalse(denied["log_written"], (channel, role))
+                self.assertFalse(denied["mutated"], (channel, role))
+            admin = external_effect_decision(operation, {**allowed_call, "channel": channel, "on_wall": False, "role": "admin"})
+            self.assertEqual(admin["result"], "allowed", channel)
+            self.assertTrue(admin["provider_invoked"], channel)
         firmwide = external_effect_decision(operation, {"role": "staff", "token_scopes": ["ai:use"]})
         self.assertEqual(firmwide["result"], "allowed")
         self.assertTrue(firmwide["provider_invoked"])
@@ -2679,16 +2711,23 @@ class ContractTest(unittest.TestCase):
             move,
             {"role": "admin", "token_scopes": ["files:write"], "scope": "matter", "matter_id": matter, "matter_walled": True, "on_wall": False},
         )
-        self.assertEqual(copied["result"], "not_found")
-        self.assertEqual(copied["effects"]["byte_copy"], False)
-        self.assertFalse(copied["mutated"])
+        # Storage moves are admin-only, and no wall keeps out a signed-in admin.
+        self.assertEqual(copied["result"], "allowed")
+        self.assertTrue(copied["effects"]["byte_copy"])
+        self.assertTrue(copied["mutated"])
         confirm = _operation(self.spec, "confirmStorageMove")
         deleted = external_effect_decision(
             confirm,
             {"role": "admin", "token_scopes": ["files:write"], "matter_id": matter, "matter_walled": True, "on_wall": False},
         )
-        self.assertEqual(deleted["result"], "not_found")
-        self.assertFalse(deleted["effects"]["byte_delete"])
+        self.assertEqual(deleted["result"], "allowed")
+        self.assertTrue(deleted["effects"]["byte_delete"])
+        staff_move = external_effect_decision(
+            move,
+            {"role": "staff", "token_scopes": ["files:write"], "scope": "matter", "matter_id": matter, "matter_walled": True, "on_wall": False},
+        )
+        self.assertEqual(staff_move["result"], "forbidden")
+        self.assertFalse(staff_move["effects"]["byte_copy"])
         missing = []
         for method, path, candidate in _ops(self.spec):
             if method == "get" or candidate.get("x-togavsu-writes") is False:
@@ -2696,7 +2735,7 @@ class ContractTest(unittest.TestCase):
             if not operation_names_matter(self.spec, path, candidate):
                 continue
             access = candidate["x-togavsu-access"]
-            if not access.get("matter_wall") or access.get("admin_bypasses_wall") or access.get("effect_order") != "authorize_before_external_effect":
+            if not access.get("matter_wall") or access.get("effect_order") != "authorize_before_external_effect":
                 missing.append(candidate["operationId"])
         self.assertEqual(missing, [])
         incomplete = dict(row)
@@ -4629,11 +4668,15 @@ class ContractTest(unittest.TestCase):
                     "validation_failed",
                     operation_id,
                 )
-                hidden = include_views_decision(operation, {**positive, "matter_walled": True, "on_wall": False})
-                if operation["x-togavsu-access"].get("matter_wall"):
-                    self.assertEqual(hidden, "not_found", operation_id)
-                else:
-                    self.assertEqual(hidden, "allowed", operation_id)
+                admin_off_wall = include_views_decision(operation, {**positive, "matter_walled": True, "on_wall": False})
+                self.assertEqual(admin_off_wall, "allowed", operation_id)
+                others = [role for role in operation["x-togavsu-access"].get("roles", []) if role not in ("admin", "client")]
+                for role in others:
+                    hidden = include_views_decision(operation, {**positive, "role": role, "matter_walled": True, "on_wall": False})
+                    if operation["x-togavsu-access"].get("matter_wall"):
+                        self.assertEqual(hidden, "not_found", (operation_id, role))
+                    else:
+                        self.assertEqual(hidden, "allowed", (operation_id, role))
                 extension = {
                     "role": "admin",
                     "approved_scopes": [scope],
@@ -5113,7 +5156,7 @@ class ContractTest(unittest.TestCase):
             [walled, firm],
             10,
         )
-        self.assertEqual([row["id"] for row in admin_off["data"]], ["own-firm"])
+        self.assertEqual([row["id"] for row in admin_off["data"]], ["own-walled", "own-firm"])
         notice_matter = "018f1a00-7b3c-7d4e-8a11-cccccccccccccccc"
         walled = {**walled, "matter_id": notice_matter}
         on_wall = notification_page(
@@ -5393,17 +5436,22 @@ class ContractTest(unittest.TestCase):
 
         for operation_id in sorted(families["batch"]):
             operation = _operation(self.spec, operation_id)
-            role = operation["x-togavsu-access"]["roles"][0]
-            mixed = mcp_tool_dispatch(
-                self.spec,
-                {
-                    **bearer(role=role, token_scopes=list(operation["x-togavsu-access"]["scopes"]), matter_membership=membership),
-                    "tool": operation_id,
-                    "arguments": {"body": {"items": [item(visible), item(hidden)]}},
-                },
-            )
-            self.assertEqual(mixed["result"], "not_found", operation_id)
-            self.assertFalse(mixed["effects"], operation_id)
+            roles = operation["x-togavsu-access"]["roles"]
+            for role in roles:
+                mixed = mcp_tool_dispatch(
+                    self.spec,
+                    {
+                        **bearer(role=role, token_scopes=list(operation["x-togavsu-access"]["scopes"]), matter_membership=membership),
+                        "tool": operation_id,
+                        "arguments": {"body": {"items": [item(visible), item(hidden)]}},
+                    },
+                )
+                if role == "admin":
+                    # No wall keeps out a signed-in admin.
+                    self.assertNotEqual(mixed["result"], "not_found", operation_id)
+                else:
+                    self.assertEqual(mixed["result"], "not_found", (operation_id, role))
+                    self.assertFalse(mixed["effects"], (operation_id, role))
         admitted = mcp_tool_dispatch(
             self.spec,
             {
@@ -5745,8 +5793,8 @@ class ContractTest(unittest.TestCase):
             {"role": "admin", "token_scopes": ["invoices:write"], "matter_membership": {matter_a: True, matter_b: False}, "on_wall": True, "from_date": "2026-03-01", "to_date": "2026-03-31"},
             matters,
         )
-        self.assertEqual(admin["drafted"], [matter_a, matter_c])
-        self.assertNotIn(matter_b, str(admin))
+        # No wall keeps out a signed-in admin, so the admin's range drafts every matter in it.
+        self.assertEqual(admin["drafted"], [matter_a, matter_b, matter_c])
         outside = invoice_draft_decision(operation, {**staff, "from_date": "2026-01-01", "to_date": "2026-01-31"}, matters)
         self.assertEqual(outside["result"], "allowed")
         self.assertEqual(outside["drafted"], [])
@@ -6028,7 +6076,13 @@ class ContractTest(unittest.TestCase):
             "matter_walled": False,
             "source": {"trust_entry_id": hidden_entry, "matter_id": hidden_matter, "matter_walled": True, "client_id": client},
         }
-        for role in ("staff", "admin"):
+        admin_flags = trust_flag_rows(
+            {"role": "admin", "token_scopes": ["trust:read"], "firm_id": "firm-1", "matter_membership": {hidden_matter: False}, "on_wall": True},
+            [client_flag],
+            accounts,
+        )
+        self.assertEqual([row["id"] for row in admin_flags["rows"]], [client_flag["id"]])
+        for role in ("staff", "accountant"):
             denied_flags = trust_flag_rows(
                 {"role": role, "token_scopes": ["trust:read"], "firm_id": "firm-1", "matter_membership": {hidden_matter: False}, "on_wall": True},
                 [client_flag],
@@ -6060,8 +6114,8 @@ class ContractTest(unittest.TestCase):
                 continue
             rule = operation["x-togavsu-access"]["inherited_record_access"]
             self.assertTrue(operation["x-togavsu-access"]["matter_wall"], operation["operationId"])
-            self.assertFalse(operation["x-togavsu-access"]["admin_bypasses_wall"], operation["operationId"])
-            self.assertFalse(rule["admin_bypasses_wall"], operation["operationId"])
+            self.assertTrue(operation["x-togavsu-access"]["admin_bypasses_wall"], operation["operationId"])
+            self.assertTrue(rule["admin_bypasses_wall"], operation["operationId"])
             self.assertEqual(rule["scopes_from"], "underlying_record", operation["operationId"])
             self.assertEqual(rule["attorney_only_values"], "redacted", operation["operationId"])
             self.assertEqual(rule["membership"], "per_matter_id", operation["operationId"])
@@ -6103,8 +6157,10 @@ class ContractTest(unittest.TestCase):
             operation = _operation(self.spec, operation_id)
             page = inherited_history_rows(operation, admin_off_wall, [hidden, visible])
             self.assertEqual(page["result"], "allowed", operation_id)
-            self.assertEqual([row["id"] for row in page["rows"]], [visible["id"]], operation_id)
-            self.assertNotIn(hidden["entity_id"], str(page["rows"]), operation_id)
+            self.assertEqual([row["id"] for row in page["rows"]], [hidden["id"], visible["id"]], operation_id)
+            staff_page = inherited_history_rows(operation, {**admin_off_wall, "role": "staff"}, [hidden, visible])
+            self.assertEqual([row["id"] for row in staff_page["rows"]], [visible["id"]], operation_id)
+            self.assertNotIn(hidden["entity_id"], str(staff_page["rows"]), operation_id)
         audit = _operation(self.spec, "listAuditLog")
         redacted = inherited_history_rows(
             audit,
@@ -7547,7 +7603,8 @@ class ContractTest(unittest.TestCase):
             {"family": "external_effects", "name": "cookie firm move", "result": "allowed", "call": {**cookie(role="admin"), "tool": "createStorageMove", "arguments": {"body": move_all}}},
             {"family": "external_effects", "name": "empty bearer move", "result": "scope_denied", "call": {**bearer(role="admin", token_scopes=[]), "tool": "createStorageMove", "arguments": {"body": move_all}}},
             {"family": "external_effects", "name": "matter move without matter", "result": "validation_failed", "call": {**bearer(role="admin", token_scopes=["files:write"]), "tool": "createStorageMove", "arguments": {"body": move_matter_blank}}},
-            {"family": "external_effects", "name": "off-wall matter move", "result": "not_found", "call": {**bearer(role="admin", token_scopes=["files:write"], matter_walled=True, matter_membership={visible: False}), "tool": "createStorageMove", "arguments": {"body": move_matter}}},
+            {"family": "external_effects", "name": "off-wall admin matter move", "result": "allowed", "call": {**bearer(role="admin", token_scopes=["files:write"], matter_walled=True, matter_membership={visible: False}), "tool": "createStorageMove", "arguments": {"body": move_matter}}},
+            {"family": "external_effects", "name": "staff matter move", "result": "forbidden", "call": {**bearer(role="staff", token_scopes=["files:write"], matter_walled=True, matter_membership={visible: False}), "tool": "createStorageMove", "arguments": {"body": move_matter}}},
             {"family": "external_effects", "name": "firm move names a matter", "result": "validation_failed", "call": {**bearer(role="admin", token_scopes=["files:write"]), "tool": "createStorageMove", "arguments": {"body": move_all_named}}},
             {"family": "batch_wall", "name": "mixed off-wall batch", "result": "not_found", "call": {**bearer(role="staff", token_scopes=["events:write"], matter_membership=membership), "tool": "bulkEvent", "arguments": {"body": {"items": [event_row, hidden_row]}}}},
             {"family": "batch_wall", "name": "cookie on-wall batch", "result": "allowed", "call": {**cookie(role="staff", matter_membership=membership), "tool": "bulkEvent", "arguments": {"body": {"items": [event_row, event_row]}}}},

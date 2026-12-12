@@ -104,7 +104,7 @@ func TestNoRestoreStartsWhileItsHistoryCopyIsOwed(t *testing.T) {
 	if err := b.recordRestore(ctx, admin, "backup-1", "cancelled", "backup backup-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.restoreAuditReady(); !errors.Is(err, errRestoreAuditCopy) {
+	if err := b.restoreAuditReady(ctx); !errors.Is(err, errRestoreAuditCopy) {
 		t.Fatalf("set with a copy owed: %v", err)
 	}
 	if err := b.recordRestoreStart(ctx, admin, "backup-2", "backup backup-2"); !errors.Is(err, errRestoreAuditCopy) {
@@ -114,10 +114,12 @@ func TestNoRestoreStartsWhileItsHistoryCopyIsOwed(t *testing.T) {
 		t.Fatalf("a start that couldn't keep its copy was recorded: %d rows", len(rows))
 	}
 
-	// Once the folder can be written, the owed copy is kept first, then the start.
+	// Simulate a core restart after the failed copy. Once the folder is writable,
+	// reconciliation must find the committed row without any in-memory debt.
 	if err := os.Remove(blocked); err != nil {
 		t.Fatal(err)
 	}
+	b = &backups{app: b.app, uploads: blocked}
 	if err := b.recordRestoreStart(ctx, admin, "backup-2", "backup backup-2"); err != nil {
 		t.Fatal(err)
 	}

@@ -541,6 +541,26 @@ SCHEMAS = _register(
             ["contact_id", "name", "phone_id", "matters"],
             "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out.",
         ),
+        "MatterLookupHit": _obj(
+            {
+                "matter_id": _uuid(),
+                "number": {"type": "string"},
+                "name": {"type": "string"},
+                "client": {"type": "string", "description": "The primary client's name, or, when none is primary, the name of the client added first. Empty when the matter has no client."},
+                "status": _MATTER_STATUS,
+                "label": {"type": "string", "description": "The matter pickers' label: the number and name."},
+            },
+            ["matter_id", "number", "name", "client", "status", "label"],
+            "A matter the caller may pick.",
+        ),
+        "MatterLookupResult": _obj(
+            {
+                "data": {"type": "array", "items": _ref("MatterLookupHit")},
+                "more": {"type": "boolean", "description": "True when more matters match than api.max_page_size lets through."},
+            },
+            ["data", "more"],
+            "Matching matters: an exact number or matter_id match first, then matter list order, where every status but closed comes before closed and each group runs newest opened first.",
+        ),
         "PhoneLookupResult": _obj(
             {"data": {"type": "array", "items": _ref("PhoneLookupContact")}},
             ["data"],
@@ -1145,7 +1165,7 @@ SCHEMAS = _register(
             "description": (
                 "Drafts unbilled time and expenses for one matter, a list of matters, or a date range. "
                 "A flat-fee matter bills the fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. "
-                "A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall, admins included."
+                "A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall except an admin."
             ),
             "oneOf": [
                 _obj({"matter_id": _uuid()}, ["matter_id"], "Draft the named matter."),
@@ -3714,11 +3734,13 @@ SCHEMAS = _register(
         "BackupUpload": _obj(
             {
                 "upload_token": {"type": "string"},
-                "checksum": {"type": "string"},
-                "bytes": {"type": "integer", "minimum": 0},
+                "checksum": _null({"type": "string", "description": "SHA-256 of the whole archive. null until the last part is in."}),
+                "bytes": {"type": "integer", "minimum": 0, "description": "Bytes stored so far."},
+                "next_offset": {"type": "integer", "minimum": 0, "description": "Where the next part starts. Equals bytes."},
+                "complete": {"type": "boolean", "description": "true once the whole archive is in. Only a complete upload restores."},
             },
-            ["upload_token", "checksum", "bytes"],
-            "Returned when an admin uploads a backup archive. Pass upload_token to createRestore as the restore source; the upload alone restores nothing.",
+            ["upload_token", "checksum", "bytes", "next_offset", "complete"],
+            "Returned when an admin uploads a backup archive, whole or one part at a time. Pass upload_token to createRestore as the restore source once complete is true; the upload alone restores nothing.",
         ),
         "RestoreWrite": _obj(
             {
@@ -4720,6 +4742,11 @@ QUERY = {
     ),
     "format": _query("format", _enum(["json", "csv"]), "json is the default. csv returns text/csv."),
     "q": _query("q", {"type": "string"}, "Case-insensitive substring."),
+    "pickable": _query(
+        "pickable",
+        {"type": "boolean"},
+        "When true, leaves out closed, archived and conflict no-go matters, as the forms that create or assign leave them out.",
+    ),
     "tab": _query(
         "tab",
         {"type": "string"},
