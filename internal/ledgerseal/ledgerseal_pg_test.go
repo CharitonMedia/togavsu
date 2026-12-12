@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/testkit/heldrow"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -322,7 +323,7 @@ func TestPostgresScriptConcurrentWritersFromHardenedOwner(t *testing.T) {
 				WHERE datname = ANY($1) AND wait_event_type = 'Lock' AND wait_event = 'transactionid')`, roundNames).Scan(&blocked)
 			return blocked, err
 		}
-		errs, err := heldrow.Run(ctx, n, installer, ready, func(ctx context.Context, i int) error {
+		errs, err := heldrow.Run(ctx, 30*time.Second, 10*time.Millisecond, n, installer, ready, func(ctx context.Context, i int) error {
 			_, err := dbs[i].ExecContext(ctx, seal)
 			return err
 		})
