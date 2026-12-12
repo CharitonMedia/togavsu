@@ -66,20 +66,28 @@ def free_port():
         return listener.getsockname()[1]
 
 
-def tls_connect(proc, port, ctx):
-    """Open a TLS connection without SNI, retrying while Caddy is still loading its certificate.
+def tls_connect(port, ctx):
+    tcp = socket.create_connection(("127.0.0.1", port))
+    try:
+        return ctx.wrap_socket(tcp, server_hostname=None)
+    except BaseException:
+        tcp.close()
+        raise
 
-    Caddy logs "certificate obtained successfully" a moment before the certificate is
-    served; a handshake in that gap gets a TLS internal_error alert. Retry until the
-    handshake succeeds, and stop only if Caddy itself exits.
+
+def tls_connect_first(proc, port, ctx):
+    """Open the first no-SNI connection, waiting while Caddy loads its certificate.
+
+    Caddy logs "certificate obtained successfully" a moment before it serves the
+    certificate; a handshake in that gap gets a TLS internal_error alert. Only that
+    alert is retried, and only while Caddy is running. Any other TLS error fails at
+    once, and so does every later handshake.
     """
     while True:
-        tcp = socket.create_connection(("127.0.0.1", port))
         try:
-            return ctx.wrap_socket(tcp, server_hostname=None)
-        except ssl.SSLError:
-            tcp.close()
-            if proc.poll() is not None:
+            return tls_connect(port, ctx)
+        except ssl.SSLError as err:
+            if "TLSV1_ALERT_INTERNAL_ERROR" not in str(err) or proc.poll() is not None:
                 raise
             time.sleep(0.2)
 
@@ -111,14 +119,14 @@ def check_live(caddy):
             drain.start()
             # The test trusts no host CA and explicitly sends no SNI, like an IP browser.
             ctx = ssl._create_unverified_context()
-            with tls_connect(proc, port, ctx) as tls:
+            with tls_connect_first(proc, port, ctx) as tls:
                 tls.sendall(b'GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
                 response = b""
                 while part := tls.recv(65536):
                     response += part
                 assert b"200 OK" in response and response.endswith(b"ok"), response
             sentinel = "SETUP-QUERY-MUST-NOT-LOG"
-            with tls_connect(proc, port, ctx) as tls:
+            with tls_connect(port, ctx) as tls:
                 tls.sendall((f"GET /setup?keep=yes&code={sentinel} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
                              f"Referer: https://127.0.0.1/setup?code={sentinel}\r\nConnection: close\r\n\r\n").encode())
                 response = b""

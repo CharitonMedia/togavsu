@@ -250,6 +250,7 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 	gotBody := make(chan struct{})
 	committed := make(chan struct{})
 	lostAck := make(chan struct{})
+	var ackTaken atomic.Bool
 	var once sync.Once
 	var commitOnce sync.Once
 	var releaseOnce sync.Once
@@ -308,7 +309,7 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.OpenDestination = func(spec DestinationSpec) (Destination, error) {
-		return &S3Destination{Spec: spec, HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, lost: lostAck}}, Now: now}, nil
+		return &S3Destination{Spec: spec, HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, suffix: ".tgbk", lost: lostAck, taken: &ackTaken}}, Now: now}, nil
 	}
 	done := make(chan BackupMeta, 1)
 	go func() {
@@ -380,6 +381,7 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 	hold := make(chan struct{})
 	gotBody := make(chan struct{})
 	lostAck := make(chan struct{})
+	var ackTaken atomic.Bool
 	committed := make(chan struct{})
 	var bodyOnce sync.Once
 	var commitOnce sync.Once
@@ -436,7 +438,7 @@ func TestLateS3PutKeepsOwnershipUntilTheBytesAreGone(t *testing.T) {
 	s.OpenDestination = func(spec DestinationSpec) (Destination, error) {
 		return &S3Destination{
 			Spec: spec,
-			HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, lost: lostAck}},
+			HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, suffix: ".tgbk", lost: lostAck, taken: &ackTaken}},
 			Now:  func() time.Time { return clock },
 		}, nil
 	}
@@ -1281,6 +1283,7 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 	hold := make(chan struct{})
 	gotSide := make(chan struct{})
 	lostAck := make(chan struct{})
+	var ackTaken atomic.Bool
 	sideCommitted := make(chan struct{})
 	var once sync.Once
 	var commitOnce sync.Once
@@ -1344,7 +1347,7 @@ func TestSidecarLostAckBlocksDeleteUntilLatePublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.OpenDestination = func(spec DestinationSpec) (Destination, error) {
-		return &S3Destination{Spec: spec, HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, lost: lostAck}}, Now: s.Now}, nil
+		return &S3Destination{Spec: spec, HTTP: &http.Client{Transport: lostAckAfter{base: http.DefaultTransport, suffix: ".sha256", lost: lostAck, taken: &ackTaken}}, Now: s.Now}, nil
 	}
 	done := make(chan BackupMeta, 1)
 	go func() {
@@ -1431,15 +1434,20 @@ func (c cancelOnClose) Close() error {
 	return err
 }
 
-// lostAckAfter gives up on a PUT once lost is closed, the way a client that
-// never heard back would. Until then the request waits for the server.
+// lostAckAfter gives up on the first PUT of the object whose name ends in
+// suffix once lost is closed, the way a client that never heard back would.
+// Until then that request waits for the server. Every other request, a
+// retried PUT of the same object included, goes to the server unchanged, so
+// the handler's counts see it.
 type lostAckAfter struct {
-	base http.RoundTripper
-	lost <-chan struct{}
+	base   http.RoundTripper
+	suffix string
+	lost   <-chan struct{}
+	taken  *atomic.Bool
 }
 
 func (l lostAckAfter) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Method != http.MethodPut {
+	if r.Method != http.MethodPut || !strings.HasSuffix(r.URL.Path, l.suffix) || !l.taken.CompareAndSwap(false, true) {
 		return l.base.RoundTrip(r)
 	}
 	ctx, cancel := context.WithCancel(r.Context())
