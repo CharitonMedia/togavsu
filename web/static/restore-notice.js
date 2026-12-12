@@ -470,6 +470,16 @@
   // current form. Never follow a redirect to a bare form, login, or maintenance
   // page: none is the answer to the POST. A response without the replay marker
   // is not the saved answer, even if it is a successful HTML GET.
+  function isolatedAnswer(t) {
+    var frame = el("iframe");
+    frame.setAttribute("sandbox", "");
+    frame.setAttribute("title", "Save response");
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; base-uri &apos;none&apos;; form-action &apos;none&apos;">' + t;
+    document.body.textContent = "";
+    document.body.appendChild(frame);
+    stopPage();
+  }
   function receiveKeptPage(moved, form, action) {
     var u, here;
     try {
@@ -479,6 +489,11 @@
     if (u.origin !== here.origin || !u.searchParams.has("togavsu_answer")) return lostAnswer();
     return fetch(u.href, { credentials: "same-origin", redirect: "manual", cache: "no-store", headers: { Accept: "text/html" } }).then(function (r) {
       if (r.redirected || !r.headers || r.headers.get("Togavsu-Answer") !== "1") return lostAnswer();
+      var policy = r.headers.get("Content-Security-Policy") || "";
+      if (/(?:^|[;,])\s*sandbox(?:\s|[;,]|$)/i.test(policy) &&
+          /html/i.test(r.headers.get("Content-Type") || "") && !maintenance(r)) {
+        return r.text().then(isolatedAnswer, lostAnswer);
+      }
       // A refused pleading carries the editor policy. Only copy the plain
       // validation message, leaving the populated form and its policy intact.
       if (r.status === 400 && /^\/matters\/[a-zA-Z0-9-]+\/pleadings$/.test(new URL(action, here.href).pathname)) {
@@ -627,14 +642,7 @@
         // markup must never run in the signed-in shell's origin.
         var policy = r.headers && r.headers.get("Content-Security-Policy");
         if (/html/i.test(type) && policy && policy !== shellPolicy) {
-          var frame = el("iframe");
-          frame.setAttribute("sandbox", "");
-          frame.setAttribute("title", "Save response");
-          frame.setAttribute("referrerpolicy", "no-referrer");
-          frame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; base-uri &apos;none&apos;; form-action &apos;none&apos;">' + t;
-          document.body.textContent = "";
-          document.body.appendChild(frame);
-          stopPage();
+          isolatedAnswer(t);
           return;
         }
         stopPage();

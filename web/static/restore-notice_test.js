@@ -881,6 +881,19 @@ function keptResponse(next) {
     ? { status: 204, headers: { "togavsu-location": keptURL, "togavsu-answer": "1" } }
     : url.includes("togavsu_answer=") ? next : { status: 200, body: { state: "none" } };
 }
+test("a kept replacement module validation page remains isolated", async () => {
+  const p = load({respond: keptResponse({status: 422, headers: {...keptHeaders,
+    "content-security-policy": "default-src 'self', sandbox allow-forms"}, text: "<p>Fix the hours</p>"})});
+  await p.flush();
+  p.doc.dispatch("submit", {target: form(p, {method: "post", action: "/billing/timer"})});
+  await p.flush();
+  const frame = p.doc.body.getElementsByTagName("iframe")[0];
+  assert.strictEqual(frame.getAttribute("sandbox"), "");
+  assert.ok(frame.srcdoc.includes("Fix the hours"));
+  assert.strictEqual(p.overlay(), null);
+  assert.deepStrictEqual(p.doc.written, []);
+});
+
 test("a kept answer is fully read before replacing the form", async () => {
   let answer;
   const pending = new Promise(resolve => { answer = resolve; });

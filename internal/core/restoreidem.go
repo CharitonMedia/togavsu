@@ -311,6 +311,11 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 	k.mu.Unlock()
 	// finish records fn's outcome for e and gives it to every waiter. Callers hold mu.
 	finish := func(e *restoreKeyed, status int, out any, err error) error {
+		if err == nil && e.ok && e.status == http.StatusAccepted {
+			// commitCountdown already synced the exact answer before publication.
+			close(e.done)
+			return nil
+		}
 		var un errUnsettled
 		switch {
 		case errors.As(err, &un):
@@ -439,8 +444,8 @@ func (k *restoreKeys) do(ctx context.Context, b *backups, p domain.Principal, op
 	}
 }
 
-// prepareCountdown syncs the pending request before arming. Only do's finish
-// records the 202 after arm returns. A crash here therefore takes the orphan
+// prepareCountdown syncs the pending request before arming. Only commitCountdown
+// records the 202 after the timer exists. A crash here therefore takes the orphan
 // reconciliation path, never replaying a countdown that was not published.
 func (k *restoreKeys) prepareCountdown(req string) error {
 	k.mu.Lock()
@@ -451,6 +456,26 @@ func (k *restoreKeys) prepareCountdown(req string) error {
 		}
 	}
 	return nil // unkeyed
+}
+
+// commitCountdown runs with the timer installed but inhibited. A failed
+// write leaves only an intent, never an acknowledged or runnable countdown.
+func (k *restoreKeys) commitCountdown(p *pendingRestore) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, e := range k.seen {
+		if e.req != p.reqID || e.ok {
+			continue
+		}
+		before := *e
+		e.ok, e.status, e.body, e.at = true, http.StatusAccepted, p.json(), p.createdAt
+		if err := k.save(); err != nil {
+			*e = before
+			return err
+		}
+		return nil
+	}
+	return nil // no idempotency key
 }
 
 // keyedBody is r's whole body, read once and put back for the handler.

@@ -2145,3 +2145,66 @@ func TestLegacyRestoreHistoryRequiresFreshTerminalMatch(t *testing.T) {
 		t.Fatalf("completed history: %v %v", ok, err)
 	}
 }
+
+func TestRestoreFinalWriteFailureCancelsTimer(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	after := b.sched.after
+	block := b.keys.file + ".tmp"
+	b.sched.after = func(d time.Duration, fire func()) func() bool {
+		if err := os.MkdirAll(filepath.Join(block, "blocked"), 0700); err != nil {
+			panic(err)
+		}
+		return after(d, fire)
+	}
+	body := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 1}
+	post := func() resp { return f.admin.do("POST", "/api/v1/restores", body, "Idempotency-Key", "final-write") }
+	if r := post(); r.code < 500 {
+		t.Fatalf("final write failure returned %d", r.code)
+	}
+	timer := f.last(t)
+	timer.fire()
+	if !timer.stopped || b.sched.peek() != nil || len(f.sup.asked()) != 0 {
+		t.Fatal("uncommitted countdown escaped")
+	}
+	if err := os.RemoveAll(block); err != nil {
+		t.Fatal(err)
+	}
+	b.keys = &restoreKeys{file: b.keys.file}
+	b.sched.after = after
+	if r := post(); r.code != http.StatusAccepted || f.count() != 2 {
+		t.Fatalf("retry: %d %s", r.code, r.body)
+	}
+}
+
+func TestReconciledUploadConsumedAfterRestart(t *testing.T) {
+	f := newCountdownFixture(t)
+	b := f.app.backups
+	token := strings.Repeat("c", 64)
+	body := map[string]any{"upload_token": token, "passphrase": f.passOK, "warning_minutes": 0}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := domain.Principal{UserID: domain.ID(f.me)}
+	var request string
+	_, _, err = b.keys.do(context.Background(), b, p, "createRestore", "upload-restart", raw, func(req string) (int, any, error) {
+		request = req
+		return 0, nil, errUnsettled{errors.New("lost response")}
+	}, nil)
+	if err == nil || request == "" {
+		t.Fatal("missing uncertain restore")
+	}
+	archive := filepath.Join(b.uploads, token+uploadedArchiveSuffix)
+	if err := os.WriteFile(archive, []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.sup.mu.Lock()
+	f.sup.list = []map[string]any{{"request": request, "id": "restore-20261112T090200Z-00000000000000bb", "backup_id": heldBackup, "status": "running", "started": f.clk.now()}}
+	f.sup.mu.Unlock()
+	b.keys = &restoreKeys{file: b.keys.file}
+	f.admin.must(http.StatusCreated, "POST", "/api/v1/restores", body, "Idempotency-Key", "upload-restart")
+	if _, err := os.Stat(archive); !errors.Is(err, os.ErrNotExist) || len(f.sup.asked()) != 0 {
+		t.Fatalf("recovered upload still reusable or repeated: %v", err)
+	}
+}

@@ -1333,6 +1333,14 @@ func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
 			// Not taken: a countdown it set went with that process. Run it again.
 			return 0, nil, false, err
 		}
+		// The durable key already verified this exact request body. Consume
+		// its upload even if a restart lost the in-memory pendingRestore.
+		var source struct {
+			Token string `json:"upload_token"`
+		}
+		if json.Unmarshal(raw, &source) == nil && uploadToken.MatchString(source.Token) {
+			b.removeUpload(source.Token)
+		}
 		b.sched.adopt(p, rec)
 		return http.StatusCreated, restoreJSON(rec, string(p.UserID)), true, nil
 	}

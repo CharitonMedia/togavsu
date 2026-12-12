@@ -328,8 +328,29 @@ func (s *restoreSched) arm(p *pendingRestore, keep func() error) error {
 			return domain.Conflict("The restore countdown could not be recorded promptly. Set it again.")
 		}
 	}
-	s.waiting, s.off = p, nil
-	s.stop = s.after(p.startsAt.Sub(now)-elapsed, func() { s.fire(p) })
+	// Install the timer first, but never let it fire or expose the countdown
+	// until its committed response is durable. Keep disk I/O outside mu.
+	ready := make(chan struct{})
+	defer close(ready)
+	stop := s.after(p.startsAt.Sub(now)-elapsed, func() { <-ready; s.fire(p) })
+	if keep != nil && s.b.keys != nil && p.reqID != "" {
+		s.reserved = p
+		s.mu.Unlock()
+		err := s.b.keys.commitCountdown(p)
+		s.mu.Lock()
+		s.reserved = nil
+		if err != nil || s.closed || s.b.now().Sub(now) >= time.Second {
+			stop()
+			if err != nil {
+				return err
+			}
+			if s.closed {
+				return errShuttingDown
+			}
+			return domain.Conflict("The restore countdown could not be recorded promptly. Set it again.")
+		}
+	}
+	s.waiting, s.off, s.stop = p, nil, stop
 	return nil
 }
 
