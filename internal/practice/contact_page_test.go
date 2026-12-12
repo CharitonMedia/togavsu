@@ -469,16 +469,19 @@ func TestContactPageLinksMatterWithRole(t *testing.T) {
 }
 
 // The synthetic identifier must not be displayed in any format. Complete
-// UUIDs in ordinary form actions and field IDs are not identifier disclosures.
-var fixtureUUID = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+// UUIDs, bare in form actions or prefixed in field names such as cf_<id>, are
+// record identifiers rather than identifier disclosures, so they are removed
+// before any check. Each is replaced with a space so that digits next to an
+// identifier still count as a disclosure.
+var fixtureUUID = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 var fixtureSSNLastFour = regexp.MustCompile(`(?i)(?:^|[^0-9a-z]|x+)3333(?:[^0-9a-z]|$)`)
 
 func hasFixtureSSN(page string) bool {
-	page = html.UnescapeString(page)
+	page = fixtureUUID.ReplaceAllString(html.UnescapeString(page), " ")
 	if strings.Contains(page, "111-22-3333") || strings.Contains(page, "111223333") {
 		return true
 	}
-	return fixtureSSNLastFour.MatchString(fixtureUUID.ReplaceAllString(page, ""))
+	return fixtureSSNLastFour.MatchString(page)
 }
 
 func TestFixtureSSNDetection(t *testing.T) {
@@ -487,6 +490,10 @@ func TestFixtureSSNDetection(t *testing.T) {
 		leak bool
 	}{
 		{`<form action="/practice/contacts/019b76da-3333-7000-8000-000000003333">`, false},
+		{`<form action="/practice/contacts/019b76da-1234-7000-8000-000111223333">`, false},
+		{`<input name="cf_019b76da-3333-7000-8000-000000000001" value="nephew">`, false},
+		{`<label for="cf_019b76da-3333-7000-8000-000000000001">Relation</label><span>***-**-3333</span>`, true},
+		{`<input name="cf_019b76da-1234-7000-8000-000111223333"><input value="111223333">`, true},
 		{`<input value="019b76da-3333-7000-8000-000000003333"><span>3333</span>`, true},
 		{`<input value="111-22-3333">`, true},
 		{`<input value="111223333">`, true},
