@@ -41,11 +41,19 @@ class InstallGuideTest(unittest.TestCase):
         # Each item still pending in pending.md has a plain sentence in the guide.
         for in_pending, in_guide in (
             ("Restoring module data volumes", "Module data volumes stay as they are, since no backup holds them."),
-            ("The warning before a restore starts is not built", "Togavsu doesn't warn them for you."),
         ):
             self.assertIn(in_pending, self.pending, in_pending)
             self.assertIn(in_guide, self.guide, in_guide)
 
+    def test_restore_countdown_is_described(self):
+        # Staff now get a countdown before a restore; the guide must not say they don't.
+        self.assertNotIn("doesn't warn them", self.guide)
+        self.assertNotIn("warning before a restore starts are not built", self.pending)
+        for part in ("backups.restore_warning_minutes", "10 by default", "warning_minutes", "`reason`",
+                     "GET /api/v1/restores/scheduled", "DELETE /api/v1/restores/scheduled",
+                     "`warning_minutes` 0 skips the countdown",
+                     "the waiting restore is dropped and nothing starts later on its own"):
+            self.assertIn(part, self.guide, part)
     def test_failed_update_rollback_is_described_as_shipped(self):
         # The supervisor undoes a failed update's database changes itself, so the
         # guide says so and pending.md no longer lists it.
@@ -55,10 +63,13 @@ class InstallGuideTest(unittest.TestCase):
 
     def test_api_paths_the_guide_names_exist(self):
         # The guide points admins at API routes instead; each one is served by the core.
-        routes = _read("internal/core/backups.go") + _read("internal/core/updates.go")
+        core = os.path.join(ROOT, "internal", "core")
+        routes = "".join(_read(os.path.join("internal", "core", name)) for name in sorted(os.listdir(core))
+                         if name.endswith(".go") and not name.endswith("_test.go"))
         for route in ("POST /api/v1/backup-uploads", "POST /api/v1/restores", "GET /api/v1/restores/{restore_id}",
+                      "GET /api/v1/restores/scheduled", "DELETE /api/v1/restores/scheduled",
                       "GET /api/v1/backups", "POST /api/v1/updates", "GET /api/v1/updates"):
-            self.assertIn('"' + route, routes, route)
+            self.assertTrue('"' + route in routes, "the core serves no " + route)
             self.assertIn(route.split(" ", 1)[1].split("{")[0].rstrip("/"), self.guide, route)
 
 

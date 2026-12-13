@@ -228,6 +228,34 @@ func (j *Journal) Latest(id string) (journalRecord, bool, error) {
 	return rec, ok, nil
 }
 
+// ByRequest returns the restore a caller's request id admitted. The id is
+// committed with the accepted record, before the caller hears of the restore.
+func (j *Journal) ByRequest(request string) (journalRecord, bool, error) {
+	all, err := j.read()
+	if err != nil {
+		return journalRecord{}, false, err
+	}
+	for _, rec := range all {
+		if request != "" && rec.Record.Request == request {
+			return rec, true, nil
+		}
+	}
+	return journalRecord{}, false, nil
+}
+
+// All returns the latest record of every restore in the journal.
+func (j *Journal) All() ([]journalRecord, error) {
+	all, err := j.read()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]journalRecord, 0, len(all))
+	for _, rec := range all {
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
 // UpdateRestore returns the newest restore a failed update ran for backupID. Each
 // update takes its pre-update backup under its own ID, so a match belongs to that
 // update.

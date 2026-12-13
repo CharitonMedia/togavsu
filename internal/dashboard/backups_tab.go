@@ -119,18 +119,32 @@ func (r RestoreRow) StatusLabel() string {
 	return r.Status
 }
 
+// WaitingRestore is the restore waiting on its countdown, which the admin can call off.
+type WaitingRestore struct {
+	StartsAt time.Time
+	SetAt    string // its created_at, as the API gives it; the call-off names it
+	BackupID string // "" for an uploaded file
+	Reason   string
+}
+
 // BackupsPanel is the Backups tab's data.
 type BackupsPanel struct {
 	Backups      []BackupRow
 	Destinations []DestinationRow
 	Restores     []RestoreRow
+	// Waiting is the restore set to start after its countdown, if one is; the tab shows
+	// it with Call off in place of the restore form, which would be refused meanwhile.
+	Waiting *WaitingRestore
 	// Error is why the lists couldn't be read, such as the supervisor not answering.
 	Error string
 	// Warn is true when the restore API takes a warning delay (DelayField); the
-	// restore form then offers it. Delays are the choices in minutes, 0 first.
-	Warn       bool
-	DelayField string
-	Delays     []int
+	// restore form then asks for it in minutes, from DelayMin to DelayMax, filled in
+	// with DefaultDelay, the firm's restore warning setting.
+	Warn         bool
+	DelayField   string
+	DefaultDelay int
+	DelayMin     int
+	DelayMax     int
 }
 
 // UpdateRow is one line of the update history.
