@@ -3,8 +3,9 @@ package modules_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -12,9 +13,9 @@ import (
 	"time"
 
 	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
-	"github.com/CharitonMedia/togavsu/internal/core"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
@@ -199,9 +200,8 @@ func TestPGStrayModulePreparedRolledBack(t *testing.T) {
 	}
 }
 
-// When the module part of a merge can't be committed right after the merge commits,
-// the merge still answers done, marks the module as finishing, keeps the decision row,
-// and the background pass commits the part and removes the row.
+// A committed merge with an unsettled participant stays unavailable until
+// recovery follows the durable commit decision.
 func TestPGRelinkFinishRetriedInBackground(t *testing.T) {
 	e := newEnv(t)
 	e.installSample()
@@ -210,30 +210,58 @@ func TestPGRelinkFinishRetriedInBackground(t *testing.T) {
 	if err := matterclock.SetTarget(e.ctx, mdb, string(e.open.ID), 50, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	s := e.svc.Schemas()
+	token, err := e.app.Identity.IssueToken(e.ctx, identity.Caller{Principal: e.admin},
+		identity.Issue{Name: "Merge regression reader", UserID: e.attorney.UserID, Scopes: []string{"matters:read", "matters:write"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() int {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/matters/"+string(e.open.ID), nil)
+		r.Header.Set("Authorization", "Bearer "+token.Secret)
+		e.app.Handler().ServeHTTP(w, r)
+		return w.Code
+	}
+	if status := read(); status != http.StatusOK {
+		t.Fatalf("matter read before merge: HTTP %d", status)
+	}
+	s := e.app.Modules.Schemas()
 	failed := 0
-	modules.SetRelinkFinish(s, func(context.Context, string, string, bool) error {
+	modules.SetRelinkFinish(s, func(_ context.Context, _, _ string, commit bool) error {
 		failed++
+		if !commit {
+			t.Error("the committed merge attempted to roll back its module")
+		}
+		if status := read(); status != http.StatusServiceUnavailable {
+			t.Errorf("matter read during module settlement: HTTP %d", status)
+		}
 		return errors.New("synthetic: the database connection dropped")
 	})
-	res, err := e.app.Practice.MergeMatter(e.ctx, e.attorney, e.open.ID, e.walled.ID, core.ModuleRelinker(s, e.app.Pool))
+	t.Cleanup(func() { modules.SetRelinkFinish(s, nil) })
+	mergeRequest := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/matters/"+string(e.open.ID)+"/merge",
+			strings.NewReader(`{"survivor_id":"`+string(e.walled.ID)+`"}`))
+		req.Header.Set("Authorization", "Bearer "+token.Secret)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "synthetic-merge-recovery")
+		w := httptest.NewRecorder()
+		e.app.Handler().ServeHTTP(w, req)
+		return w
+	}
+	w := mergeRequest()
 	modules.SetRelinkFinish(s, nil)
-	if err != nil {
-		t.Fatal(err)
+	if failed != 1 || w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), domain.CodeMergePending) {
+		t.Fatalf("merge returned HTTP %d %s (finish tried %d times)", w.Code, w.Body, failed)
 	}
-	if failed != 1 || len(res.Relinked) != 1 || res.Relinked[0].ModuleID != "matter-clock" || res.Relinked[0].Rows != 1 || !res.Relinked[0].Finishing {
-		t.Fatalf("merge result: %+v (finish tried %d times)", res, failed)
+	if status := read(); status != http.StatusServiceUnavailable {
+		t.Fatalf("matter read exposed pending merge: HTTP %d", status)
 	}
-	raw, err := json.Marshal(res)
-	if err != nil {
-		t.Fatal(err)
+	if replay := mergeRequest(); replay.Code != http.StatusServiceUnavailable {
+		t.Fatalf("merge replay exposed pending settlement: HTTP %d %s", replay.Code, replay.Body)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	if err := shapeOf(t, "MergeResult", doc); err != nil || !strings.Contains(string(raw), `"finishing":true`) {
-		t.Fatalf("merge answer %s: %v", raw, err)
+	var apiErr *domain.APIError
+	if n, err := e.app.Modules.Pump(e.ctx); n != 0 || !errors.As(err, &apiErr) || apiErr.Code != domain.CodeMergePending {
+		t.Fatalf("event pump during settlement: %d, %v", n, err)
 	}
 	if e.count(`SELECT COUNT(*) FROM core.matters WHERE id = $1 AND archived = 1`, string(e.open.ID)) != 1 {
 		t.Fatal("the merge didn't commit")
@@ -253,6 +281,15 @@ func TestPGRelinkFinishRetriedInBackground(t *testing.T) {
 	}
 	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.walled.ID)) != 1 {
 		t.Fatal("the retry didn't move the module row")
+	}
+	if status := read(); status != http.StatusOK {
+		t.Fatalf("matter read after settlement: HTTP %d", status)
+	}
+	if replay := mergeRequest(); replay.Code != http.StatusOK || !strings.Contains(replay.Body.String(), string(e.walled.ID)) || !strings.Contains(replay.Body.String(), string(e.open.ID)) {
+		t.Fatalf("settled merge did not replay its original result: HTTP %d %s", replay.Code, replay.Body)
+	}
+	if e.count(`SELECT COUNT(*) FROM core.events WHERE action = 'matter.merged' AND record_id = $1`, string(e.open.ID)) != 1 {
+		t.Fatal("merge replay emitted a second event")
 	}
 }
 

@@ -376,3 +376,38 @@ func TestCoreFilesCarryObjectsWire(t *testing.T) {
 		t.Fatal("a refused check answered")
 	}
 }
+
+func TestCarryBytesRequiresStorageChangeToSettleFirst(t *testing.T) {
+	c, _, objs, _ := carryBytesSetup(t, map[string][]byte{"v9": carryBytesContent})
+	set, _, err := c.Store.Load(carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version, location CarryItem
+	for _, it := range set.Items {
+		switch it.Key {
+		case "version":
+			version = it
+		case "loc":
+			location = it
+		}
+	}
+	backend := CarryItem{Table: "core.storage_backends", RecordID: "b2", Op: CarryChanged,
+		SavedColumns: []string{"id", "settings_ciphertext"}, Saved: []string{"b2", "new synthetic settings"}}
+	for _, items := range [][]CarryItem{{version, location, backend}, {version, backend}} {
+		if err := c.carryBytesReady(t.Context(), carryTestSet, items); err == nil || !strings.Contains(err.Error(), "bring back the storage changes first") {
+			t.Fatalf("checked bytes at the old destination: %v", err)
+		}
+	}
+	if len(objs.seen) != 0 || len(objs.puts) != 0 {
+		t.Fatalf("used the old storage: checks %v writes %v", objs.seen, objs.puts)
+	}
+	// An explicit carried location on b2 is independent of a change to b1.
+	backend.RecordID, backend.Saved[0] = "b1", "b1"
+	if err := c.carryBytesReady(t.Context(), carryTestSet, []CarryItem{version, location, backend}); err != nil {
+		t.Fatal(err)
+	}
+	if len(objs.seen) != 1 || objs.seen[0].Location.BackendID != "b2" || !objs.fulls[0] {
+		t.Fatalf("effective destination not fully checked: %+v full %v", objs.seen, objs.fulls)
+	}
+}

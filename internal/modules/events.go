@@ -164,6 +164,11 @@ const cursorID = "module-events"
 // Upgrade path: a commit-ordered outbox written in the writer's transaction. Trigger:
 // a pump takes longer than its tick or rescans more than a few thousand events.
 func (s *Service) Pump(ctx context.Context) (int, error) {
+	ctx, release, err := s.schemas.EnterRelinkGate(ctx, false)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
 	mods, err := s.Enabled(ctx)
 	if err != nil {
 		return 0, err

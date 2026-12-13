@@ -11231,6 +11231,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "x-togavsu-features": [
@@ -11298,6 +11301,9 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-togavsu-error-codes": [
+          "merge_in_progress"
         ],
         "requestBody": {
           "required": true,
@@ -13206,6 +13212,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "x-togavsu-features": [
@@ -13276,6 +13285,9 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-togavsu-error-codes": [
+          "merge_in_progress"
         ],
         "requestBody": {
           "required": true,
@@ -85757,10 +85769,6 @@
                 "rows": {
                   "type": "integer",
                   "minimum": 0
-                },
-                "finishing": {
-                  "type": "boolean",
-                  "description": "Present and true when the merge is done but this module's part of the move is still being finished: the moved rows show in the module once Togavsu finishes it in the background, during normal operation."
                 }
               },
               "required": [

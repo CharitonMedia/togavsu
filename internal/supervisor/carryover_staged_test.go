@@ -228,7 +228,25 @@ func TestCarryRecoverStep(t *testing.T) {
 			if err := c.Store.PutJob(carryTestSet, job); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.Recover(t.Context()); err != nil {
+			if tc.phase == CarryPhaseCommitting {
+				unwritable := errors.New("synthetic: state temporarily unwritable")
+				c.Store.failFinish = func() error { return unwritable }
+				if err := c.Recover(t.Context()); !errors.Is(err, unwritable) {
+					t.Fatalf("startup recovery: %v", err)
+				}
+				got, err := c.Job(carryTestSet, id)
+				if err != nil || got.Write == nil || got.Write.Phase != CarryPhaseCommitting ||
+					!db.commits[carryWaveRecord(id, wave)] || containsStep(*order, "restart:core-1") {
+					t.Fatalf("durable commit decision: %+v, order %v, err %v", got, *order, err)
+				}
+				c.Store.failFinish = nil
+				if err := c.RetryRestarts(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if len(db.applied) != 1 {
+					t.Fatalf("the committed step was replayed: %+v", db.applied)
+				}
+			} else if err := c.Recover(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if !containsStep(*order, "restart:core-1") {

@@ -143,13 +143,15 @@ AND objsubid = 1 AND ((classid::bigint << 32) | objid::bigint) = $1 AND NOT gran
 			if err := recordDecision(ctx, tx, module, tc.kind, label, time.Now()); err != nil {
 				t.Fatal(err)
 			}
-			pending := &relinkPending{}
 			finishing := make(chan error, 1)
 			finish := func() {
 				if tc.kind == kindRelink {
 					p := parts[0]
-					s.finishRelink(ctx, []relinkPart{{gid: p.GID, role: p.Owner, nonce: label, module: module}}, pending)
-					finishing <- nil
+					if s.finishRelink(ctx, []relinkPart{{gid: p.GID, role: p.Owner, nonce: label}}) {
+						finishing <- nil
+					} else {
+						finishing <- errors.New("relink settlement still pending")
+					}
 					return
 				}
 				finishing <- s.finishMigration(ctx, module, migration, label, parts, errors.New("COMMIT answer lost"))
@@ -207,7 +209,7 @@ AND objsubid = 1 AND ((classid::bigint << 32) | objid::bigint) = $1 AND NOT gran
 				go finish()
 			}
 			waitDone(finishing)
-			if pending.has(module) || q("SELECT count(*) FROM core.module_two_phase") != 0 ||
+			if q("SELECT count(*) FROM core.module_two_phase") != 0 ||
 				q("SELECT count(*) FROM pg_prepared_xacts WHERE database = current_database()") != 0 {
 				t.Fatal("decision or prepared parts still pending")
 			}

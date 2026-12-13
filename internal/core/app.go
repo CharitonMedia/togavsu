@@ -631,13 +631,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// Each request reads a setting or an identity user once however many rows ask
 	// (AC-017); the memo ends with the request, so changes apply from the next one.
 	inner := ui.Handler()
-	app.handler = app.holdGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	app.handler = app.holdGate(app.mergeGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if app.localTestInstall(w, r) {
 			return
 		}
 		r = memoCaller(app.passiveMCP(r))
 		inner.ServeHTTP(w, r.WithContext(practice.WithRequestMemo(r.Context())))
-	}))
+	})))
 	app.handler = saveNavigation(app.answerOwner, app.demoSurface(app.handler))
 	if err := ext.start(ctx); err != nil {
 		return fail(err)

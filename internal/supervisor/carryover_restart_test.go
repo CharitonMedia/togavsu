@@ -404,3 +404,41 @@ func TestCarryRecoverRetriesRestart(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestCarryRetryInterruptedCoreOnlyJobAfterStateWriteFailure(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
+	rt.states = map[string]string{"core-1": "exited"}
+	job := CarryJob{ID: "job-20261211T020000Z-0000000000000010", SetID: carryTestSet, Status: "running",
+		Items: []string{"pending"}, Stopped: []string{"core-1"}, Restart: true}
+	if err := c.Store.PutJob(carryTestSet, job); err != nil {
+		t.Fatal(err)
+	}
+	db.commits = map[string]bool{job.ID: true}
+	unwritable := errors.New("synthetic: state temporarily unwritable")
+	c.Store.failFinish = func() error { return unwritable }
+	if err := c.Recover(t.Context()); !errors.Is(err, unwritable) {
+		t.Fatalf("startup recovery: %v", err)
+	}
+	if err := c.RetryRestarts(t.Context()); !errors.Is(err, unwritable) {
+		t.Fatalf("scheduled recovery while state is unwritable: %v", err)
+	}
+	got, err := c.Job(carryTestSet, job.ID)
+	if err != nil || got.Status != "running" || got.Unconfirmed || !c.restarts.Load() ||
+		containsStep(*order, "restart:core-1") {
+		t.Fatalf("before retry: %+v, order %v, err %v", got, *order, err)
+	}
+	c.Store.failFinish = nil
+	var seen CarryJob
+	c.Runtime = carryStartWatch{rt, func() { seen, _ = c.Job(carryTestSet, job.ID) }}
+	if err := c.RetryRestarts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if seen.Status != "completed" || !seen.Restart {
+		t.Fatalf("state when the core started: %+v", seen)
+	}
+	state, err := c.Store.State(carryTestSet)
+	if err != nil || state.Marks["pending"].State != CarryApplied || len(state.Jobs) != 1 || state.Jobs[0].Restart ||
+		rt.states["core-1"] != "running" || len(db.applied) != 0 {
+		t.Fatalf("after retry: %+v, order %v, err %v", state, *order, err)
+	}
+}

@@ -217,8 +217,16 @@ func (c *Carryover) carryBytesReady(ctx context.Context, setID string, items []C
 		return nil
 	}
 	ptrs := make([]*CarryItem, len(items))
+	backendChanges := make(map[string]bool)
 	for i := range items {
-		ptrs[i] = &items[i]
+		it := &items[i]
+		ptrs[i] = it
+		if it.Table == "core.storage_backends" {
+			// Carry-over upserts the saved row, including settings an admin
+			// may have edited since the restore, even for a name-only change.
+			columns, row := carryRowOf(*it)
+			backendChanges[carryRowVal(columns, row)("id")] = true
+		}
 	}
 	var objs []CarryObject
 	var keys []string
@@ -229,6 +237,11 @@ func (c *Carryover) carryBytesReady(ctx context.Context, setID string, items []C
 		o, ok := carryObjectOf(it, carryLocationOf(ptrs, it))
 		if !ok {
 			return fmt.Errorf("the saved record %s doesn't say where its file contents are or what they must read as", it.Key)
+		}
+		// With no carried location, the core can use an existing live location
+		// instead of the backend named by the object row.
+		if len(backendChanges) > 0 && (o.Location == nil || backendChanges[""] || backendChanges[o.Location.BackendID]) {
+			return fmt.Errorf("bring back the storage changes first, then bring back %s so Togavsu can check its contents at the effective destination", it.Key)
 		}
 		objs = append(objs, o)
 		keys = append(keys, it.Key)

@@ -1267,6 +1267,8 @@ def _practice(api: Contract) -> None:
         scopes=["contacts:write"],
         body="MergeRequest",
         response="MergeResult",
+        error_codes=["merge_in_progress"],
+        extra_responses={"503": {"$ref": "#/components/responses/Problem"}},
         events=["contact.merged"],
     )
     api.resource(
@@ -1393,6 +1395,8 @@ def _practice(api: Contract) -> None:
         scopes=["matters:write"],
         body="MergeRequest",
         response="MergeResult",
+        error_codes=["merge_in_progress"],
+        extra_responses={"503": {"$ref": "#/components/responses/Problem"}},
         events=["matter.merged"],
         extra_access=WALL,
     )

@@ -1708,6 +1708,7 @@ func (c *Carryover) Recover(ctx context.Context) error {
 	defer release()
 	entries, err := c.Store.List()
 	if err != nil {
+		c.restarts.Store(true)
 		return err
 	}
 	return c.recoverEntries(ctx, entries)
@@ -1719,17 +1720,11 @@ func (c *Carryover) recoverEntries(ctx context.Context, entries []CarryEntry) er
 	var errs []error
 	for _, e := range entries {
 		for _, job := range e.State.Jobs {
-			var err error
-			switch {
-			case job.Status == "running" && !job.Unconfirmed:
-				err = c.recoverJob(ctx, job)
-			case carryJobOpen(job):
-				// Its logins, its cores and its outcome are each tried separately; a
-				// duty that still fails stays on the job for the scheduled retry.
-				err = c.tendJob(ctx, job)
-			}
-			if err != nil {
-				errs = append(errs, err)
+			if carryJobOpen(job) {
+				if err := c.tendJob(ctx, job); err != nil {
+					c.restarts.Store(true)
+					errs = append(errs, err)
+				}
 			}
 		}
 	}
@@ -1808,7 +1803,7 @@ func (c *Carryover) BeforeSwap(ctx context.Context, what string) error {
 	}
 	for _, e := range entries {
 		for _, job := range e.State.Jobs {
-			if job.Status == "running" || carryJobOpen(job) {
+			if carryJobOpen(job) {
 				article := "A "
 				if strings.HasPrefix(what, "u") {
 					article = "An "
@@ -1824,7 +1819,7 @@ func (c *Carryover) BeforeSwap(ctx context.Context, what string) error {
 func carryAnyOpen(entries []CarryEntry) bool {
 	for _, e := range entries {
 		for _, job := range e.State.Jobs {
-			if job.Status == "running" || carryJobOpen(job) {
+			if carryJobOpen(job) {
 				return true
 			}
 		}
@@ -1836,8 +1831,7 @@ func carryAnyOpen(entries []CarryEntry) bool {
 // off, a core still down, or an outcome not yet read. A running job that isn't
 // unconfirmed was cut off by a supervisor restart; tendJob finishes it as Recover does.
 func carryJobOpen(job CarryJob) bool {
-	unsettled := job.Status == "running" && job.Unconfirmed
-	return len(job.LockedRoles) > 0 || unsettled || (job.Restart && (job.Status != "running" || unsettled))
+	return job.Status == "running" || job.Restart || len(job.LockedRoles) > 0
 }
 
 // tendJob retries the duties a job left open, in order: it settles the job's write first
@@ -1906,17 +1900,7 @@ func (c *Carryover) RetryRestarts(ctx context.Context) error {
 		return err
 	}
 	c.restarts.Store(false)
-	var errs []error
-	for _, e := range entries {
-		for _, job := range e.State.Jobs {
-			// The gate is held here, so no job is mid-run: a job left running is
-			// unconfirmed, or was cut off (carryJobOpen, tendJob).
-			if carryJobOpen(job) {
-				errs = append(errs, c.tendJob(ctx, job))
-			}
-		}
-	}
-	return errors.Join(errs...)
+	return c.recoverEntries(ctx, entries)
 }
 
 // restartJob starts the cores a job stopped, once its outcome is recorded and its write
@@ -1992,7 +1976,9 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 	// The outcome is recorded with the cores still owed, before any login goes back on
 	// or any core starts, so a supervisor cut off in between starts them (tendJob).
 	job.Restart = len(job.Stopped) > 0
-	_ = c.Store.FinishJob(job.SetID, job, written > 0)
+	if err := c.Store.FinishJob(job.SetID, job, written > 0); err != nil {
+		return fmt.Errorf("carry-over %s job %s: record recovered outcome before restarting: %w", job.SetID, job.ID, err)
+	}
 	loginErr := c.restoreLogins(ctx, &job, nil)
 	var startErr error
 	if loginErr == nil {
@@ -2014,9 +2000,7 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 		job.Error = carryWithLine(job.Error, carryLoginsMsg+Scrub(loginErr.Error()))
 		body += " " + carryLoginsMsg + Scrub(loginErr.Error())
 	}
-	// The job is saved again with its marks, so a first save that failed is made up for;
-	// when this one fails too, the job still reads as running and the next start or the
-	// scheduled retry settles it again from the database.
+	// Keep any remaining login or core duties on the job for the scheduled retry.
 	perr := c.Store.FinishJob(job.SetID, job, written > 0)
 	if perr != nil {
 		c.restarts.Store(true)

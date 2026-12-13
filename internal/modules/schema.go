@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -32,7 +33,8 @@ type Schemas struct {
 	Now      func() time.Time
 	Password PasswordSource
 
-	ss sessions
+	ss         sessions
+	relinkGate sync.RWMutex
 	// setting, when set, stands in for SHOW max_prepared_transactions (tests only, since
 	// the setting changes only when Postgres restarts).
 	setting func(context.Context) (string, error)
@@ -831,40 +833,17 @@ JOIN pg_namespace n ON n.oid = c.relnamespace WHERE con.conname = $1 AND n.nspna
 	return domain.Conflict("module " + s.moduleForSchema(ctx, schema) + " has rows linked to this record, so it can't be deleted"), true
 }
 
-// Relinked is how many rows of one module a Relink moved. Finishing, read once the
-// merge's transaction has ended, reports that the merge committed but the module's part
-// could not be committed yet; its decision row stays, and SettleDecided commits that
-// part in the background (or ResolvePrepared when the core next starts).
+// Relinked is how many rows of one module a Relink moved. Pending reports
+// whether any of the merge's module participants still needs settlement.
 type Relinked struct {
-	Module    string
-	Rows      int
-	Finishing func() bool
+	Module  string
+	Rows    int
+	Pending func() bool
 }
 
 // relinkPart is one module's prepared share of a relink.
 type relinkPart struct {
-	gid, role, nonce, module string
-}
-
-// relinkPending records the modules whose part finishRelink couldn't settle.
-type relinkPending struct {
-	mu   sync.Mutex
-	mods map[string]bool
-}
-
-func (r *relinkPending) mark(module string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.mods == nil {
-		r.mods = map[string]bool{}
-	}
-	r.mods[module] = true
-}
-
-func (r *relinkPending) has(module string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.mods[module]
+	gid, role, nonce string
 }
 
 // Relink moves module rows from one core record to another as a core merge does (PRD
@@ -891,9 +870,17 @@ func (s *Schemas) Relink(ctx context.Context, tx *sql.Tx, coreTable string, from
 	if err := lockModuleDecision(ctx, tx); err != nil {
 		return nil, err
 	}
+	ctx, release, err := s.EnterRelinkGate(ctx, true)
+	if err != nil {
+		return nil, err
+	}
 	var parts []relinkPart
-	pending := &relinkPending{}
-	if !audit.OnFinish(ctx, tx, func(ctx context.Context) { s.finishRelink(ctx, parts, pending) }) {
+	var settled atomic.Bool
+	if !audit.OnFinish(ctx, tx, func(ctx context.Context) {
+		defer release()
+		settled.Store(s.finishRelink(ctx, parts))
+	}) {
+		release()
 		return nil, errors.New("modules: a relink runs only inside the merge's audit.WithTx transaction")
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM core.`+quoteIdent(coreTable)+` WHERE id = $1 FOR UPDATE`, string(from)); err != nil {
@@ -919,7 +906,7 @@ func (s *Schemas) Relink(ctx context.Context, tx *sql.Tx, coreTable string, from
 			return nil, err
 		}
 		if part.gid != "" {
-			out = append(out, Relinked{Module: mod, Rows: got, Finishing: func() bool { return pending.has(mod) }})
+			out = append(out, Relinked{Module: mod, Rows: got, Pending: func() bool { return !settled.Load() }})
 		}
 		start = end
 	}
@@ -1006,7 +993,7 @@ func (s *Schemas) relinkModule(ctx context.Context, tx *sql.Tx, corePID int, mod
 	if err := lockDecisionWriter(ctx, tx, nonce); err != nil {
 		return zero, part, err
 	}
-	part = relinkPart{gid: gidParts{Kind: kindRelink, Nonce: nonce, Side: sideModule, Tag: coreTable, Module: mod}.String(), role: role, nonce: nonce, module: mod}
+	part = relinkPart{gid: gidParts{Kind: kindRelink, Nonce: nonce, Side: sideModule, Tag: coreTable, Module: mod}.String(), role: role, nonce: nonce}
 	if err := s.watched(ctx, corePID, modPID, func() error {
 		_, err := conn.ExecContext(ctx, `PREPARE TRANSACTION `+quoteLit(part.gid))
 		return err
@@ -1028,23 +1015,21 @@ func relinkRefusal(mod string, err error) error {
 	return fmt.Errorf("modules: move the rows of module %s: %w", mod, err)
 }
 
-// finishRelink commits or rolls back each module's prepared share of a relink as the
-// merge's transaction ended: its decision row is there only when that transaction
-// committed. A part it can't settle now keeps its decision row (when the merge
-// committed), is marked in pending so the merge's answer says the module's links are
-// still finishing, and is settled by SettleDecided on the core's background schedule,
-// or by ResolvePrepared if the core stops first.
-func (s *Schemas) finishRelink(ctx context.Context, parts []relinkPart, pending *relinkPending) {
+// finishRelink settles each prepared participant using the durable decision.
+// Unresolved participants are left for SettleDecided or ResolvePrepared.
+func (s *Schemas) finishRelink(ctx context.Context, parts []relinkPart) bool {
+	settled := true
 	for _, p := range parts {
-		_, err := s.finishDecision(ctx, p.nonce, func(conn *sql.Conn, commit bool) error {
+		out, err := s.finishDecision(ctx, p.nonce, func(conn *sql.Conn, commit bool) error {
 			if s.relinkFinish != nil {
 				return s.relinkFinish(ctx, p.gid, p.role, commit)
 			}
 			return finishOn(ctx, conn, p.gid, p.role, commit)
 		})
-		if err != nil {
-			pending.mark(p.module)
+		if err = errors.Join(err, out.cleanupErr); err != nil {
+			settled = false
 			log.Printf("modules: finish %s: %v. Togavsu retries settlement in the background", p.gid, err)
 		}
 	}
+	return settled
 }

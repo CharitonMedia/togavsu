@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -112,4 +113,24 @@ func TestSessionsRememberAndForget(t *testing.T) {
 	if _, ok := s.ss.pools["mod_a"]; ok {
 		t.Fatal("forget kept the password")
 	}
+}
+
+func TestRelinkGateRefusesOverlappingReadsAndMerge(t *testing.T) {
+	s := &Schemas{}
+	requirePending := func(write bool) {
+		t.Helper()
+		_, release, err := s.EnterRelinkGate(t.Context(), write)
+		var apiErr *domain.APIError
+		if release != nil || !errors.As(err, &apiErr) || apiErr.Code != domain.CodeMergePending {
+			t.Fatalf("write=%t: expected pending error, got %v", write, err)
+		}
+	}
+	s.relinkGate.Lock()
+	requirePending(false)
+	requirePending(true)
+	s.relinkGate.Unlock()
+
+	s.relinkGate.RLock()
+	requirePending(true)
+	s.relinkGate.RUnlock()
 }

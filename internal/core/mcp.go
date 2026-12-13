@@ -232,6 +232,24 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// Merge tools enter the exclusive gate through their REST route. Other
+	// tools can read module data directly and need the shared gate here.
+	var mergeTool bool
+	if req.Method == "tools/call" {
+		var params struct{ Name string }
+		if json.Unmarshal(req.Params, &params) == nil {
+			mergeTool = params.Name == "mergeContact" || params.Name == "mergeMatter"
+		}
+	}
+	if !mergeTool && a.ext != nil && (req.Method == "tools/list" || req.Method == "tools/call") {
+		ctx, release, err := a.ext.Modules.Schemas().EnterRelinkGate(r.Context(), false)
+		if err != nil {
+			toolProblem(w, req.ID, http.StatusServiceUnavailable, domain.CodeMergePending, err.Error())
+			return
+		}
+		defer release()
+		r = r.WithContext(ctx)
+	}
 	switch req.Method {
 	case "initialize":
 		rpcReply(w, req.ID, map[string]any{
