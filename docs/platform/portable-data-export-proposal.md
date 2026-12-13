@@ -9,6 +9,8 @@ Add Administration → Data Export with entire-firm, selected-matter (one or mor
 ## Data coverage
 Inventory every persisted core business entity against the actual schema. Export contacts (people, organizations, addresses, communications, relationships), clients, matters (including archived, assignments, status, custom fields), notes, tasks and deadlines, calendar, time entries, expenses, invoices and line items, adjustments, credits, write-offs, payments, allocations and refunds, trust accounts/transactions/client ledgers/reconciliations/supporting records, documents and versions/renditions, stored correspondence and attachments, custom field definitions/options/values, nonsecret firm settings and reference data, staff identities and historical attribution, business audit events, and module-provided records/files. Document every excluded entity and why. Never modify source records.
 
+See the [draft archive contract and source inventory](portable-data-export-contract.md) for the conventions shared with the migration importer and the checks needed before publishing v1.
+
 ## Format and archive
 Use a versioned ZIP format readable without Togavsu. Canonical UTF-8 JSON or streaming JSON Lines must preserve stable IDs, foreign references, nested fields, nulls, ISO 8601 timestamps, and exact monetary values. Provide UTF-8 CSV for applicable tables with descriptive headers, consistent dates/currency, correct quoting, formula-injection protection and no arbitrary row cap. JSON is authoritative for non-tabular data. Optionally provide iCalendar (.ics) for calendar data.
 
