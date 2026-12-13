@@ -273,12 +273,10 @@ func (s *Service) legacyBase(ctx context.Context, p domain.Principal, id domain.
 	if err != nil {
 		return "", err
 	}
-	created, err := domain.ParseUTC(v.CreatedAt)
-	if err != nil {
-		return "", err
-	}
-	if created.After(lock.Since) && !(v.SavedBy == p.UserID && v.How == "editor" && v.Note == "Saved in the editor") {
-		return "", domain.Conflict("The file changed after you opened it. Keep this tab open and copy your draft before reopening the file.")
+	// Only the first version is unambiguous without the browser's base.
+	// Even another save by this user may belong to a different tab.
+	if v.Number != 1 {
+		return "", domain.Conflict("This older editor cannot verify your starting version. Keep this tab open, copy your changes, then compare them with the current file in a new tab.")
 	}
 	return v.ID, nil
 }

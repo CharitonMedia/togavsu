@@ -277,3 +277,36 @@ func TestEditorBaseCheckedAfterStorage(t *testing.T) {
 		t.Fatalf("concurrent restore lost: %v", err)
 	}
 }
+
+func TestEditorAccessCheckedAfterStorage(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	f := e.create(e.staff, NewFile{Name: "draft.docx", MatterID: e.open}, "original")
+	base := *f.CurrentVersionID
+	r, w := io.Pipe()
+	defer w.Close()
+	done := make(chan error, 1)
+	go func() {
+		defer r.Close()
+		_, err := e.svc.SaveVersion(ctx, e.staff, f.ID, r, 5, SaveOptions{How: "editor", ExpectedCurrent: base})
+		done <- err
+	}()
+	if _, err := io.WriteString(w, "dr"); err != nil {
+		t.Fatal(err)
+	}
+	restrict := true
+	if _, err := e.svc.UpdateMetadata(ctx, e.attorney, f.ID, Metadata{AttorneyOnly: &restrict}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(w, "aft"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	if err := <-done; !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("staff write after access change: %v", err)
+	}
+	versions, err := e.svc.Versions(ctx, e.attorney, f.ID)
+	if err != nil || len(versions) != 1 || versions[0].ID != base {
+		t.Fatalf("unauthorized append: %v %v", versions, err)
+	}
+}

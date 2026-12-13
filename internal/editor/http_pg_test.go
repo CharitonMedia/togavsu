@@ -384,4 +384,11 @@ func TestEditorLegacyTabAcrossUpdate(t *testing.T) {
 	if res.StatusCode != 201 || !bytes.Equal(current, edited) {
 		t.Fatalf("old tab lost its draft: %d", res.StatusCode)
 	}
+	// A delayed headerless save from another tab belonging to this same
+	// staff member cannot silently adopt the version that just committed.
+	res, body := call(t, next, "staff", "POST", path+"save", bytes.NewReader(original), "X-File-Name", "Update.docx")
+	_, _, current = e.current(f.ID)
+	if res.StatusCode != 409 || !bytes.Contains(body, []byte("copy your changes")) || !bytes.Equal(current, edited) || len(e.versions(f.ID)) != 2 {
+		t.Fatalf("delayed legacy request: %d %s", res.StatusCode, body)
+	}
 }
