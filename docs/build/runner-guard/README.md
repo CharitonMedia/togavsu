@@ -14,7 +14,7 @@ Before merging, the integration lead must verify the artifact from the successfu
 PR_NUMBER=222 python3 -I docs/build/runner-guard/lawlab-checkpoint.py verify "$run_id"
 ```
 
-The verifier checks the trusted workflow run and compares its evidence with the current PR, including the full base and head SHAs, title, and description. The selected run must match the latest verdict for that snapshot. A later failure supersedes an earlier pass. If verification fails, dispatch a fresh review before merging.
+The verifier checks the latest authorized workflow dispatch for that PR and compares its evidence with the current PR, including the full base and head SHAs, title, and description. A newer dispatch supersedes an earlier pass even if the newer run fails before uploading evidence or publishing a status. If verification fails, dispatch a fresh review before merging.
 
 ## Render-1
 

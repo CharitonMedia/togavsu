@@ -59,7 +59,9 @@ class LawLabTests(unittest.TestCase):
         owner = {"login": lawlab.OWNER}
         run = dict(path=lawlab.WORKFLOW_PATH, event="workflow_dispatch", head_branch="main",
                    run_attempt=1, actor=owner, triggering_actor=owner,
-                   head_repository={"full_name": lawlab.REPO}, status="completed", conclusion="success")
+                   head_repository={"full_name": lawlab.REPO}, status="completed", conclusion="success",
+                   display_title="LawLab integration checkpoint for PR 222", id=32, run_number=5,
+                   created_at="2026-12-13T21:14:00Z")
         real_run = subprocess.run
 
         def download(command, **kwargs):
@@ -70,17 +72,20 @@ class LawLabTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0)
             return real_run(command, **kwargs)
 
-        earlier = {"context": lawlab.status_context(self.current), "state": "success",
-                   "target_url": f"https://github.com/{lawlab.REPO}/actions/runs/32",
-                   "creator": {"login": "github-actions[bot]"}}
-        with patch.object(lawlab, "github", side_effect=[run, self.pr, [earlier]]):
+        unrelated = dict(run, id=33, run_number=6, display_title="LawLab integration checkpoint for PR 223")
+        listing = {"total_count": 2, "workflow_runs": [unrelated, run]}
+        with patch.object(lawlab, "github", side_effect=[run, self.pr, listing]) as api:
             with patch.object(lawlab.subprocess, "run", side_effect=download):
                 self.assertEqual(lawlab.verify_run("32", self.current), 0)
-        later = dict(earlier, state="failure", target_url=f"https://github.com/{lawlab.REPO}/actions/runs/33")
-        with patch.object(lawlab, "github", side_effect=[run, self.pr, [later, earlier]]):
-            with patch.object(lawlab.subprocess, "run", side_effect=download):
-                with self.assertRaisesRegex(SystemExit, "latest passing verdict"):
-                    lawlab.verify_run("32", self.current)
+            self.assertIn("/actions/workflows/lawlab-checkpoint.yml/runs?", api.call_args.args[0])
+        for conclusion in ("failure", "timed_out", "cancelled", None):
+            with self.subTest(conclusion=conclusion):
+                later = dict(run, id=34, run_number=7, conclusion=conclusion)
+                listing = {"total_count": 2, "workflow_runs": [later, run]}
+                with patch.object(lawlab, "github", side_effect=[run, self.pr, listing]):
+                    with patch.object(lawlab.subprocess, "run", side_effect=download):
+                        with self.assertRaisesRegex(SystemExit, "newer owner dispatch"):
+                            lawlab.verify_run("32", self.current)
         for change in (dict(run_attempt=2), dict(triggering_actor={"login": "collaborator"}),
                        dict(path=".github/workflows/other.yml")):
             with patch.object(lawlab, "github", return_value=dict(run, **change)):
@@ -116,6 +121,10 @@ class LawLabTests(unittest.TestCase):
             git = Path(temp) / "git"
             git.write_text('#!/bin/sh\ntouch "$CALLS"\nprintf "%s\\trefs/heads/main\\n" "$GITHUB_WORKFLOW_SHA"\n')
             git.chmod(0o755)
+            # End the hook's ancestry walk before it can inspect the actual CI worker.
+            ps = Path(temp) / "ps"
+            ps.write_text("#!/bin/sh\nprintf '1\\n'\n", encoding="utf-8")
+            ps.chmod(0o755)
             env = dict(os.environ, PATH=temp + os.pathsep + os.environ["PATH"], CALLS=str(calls),
                        GITHUB_REPOSITORY=lawlab.REPO, GITHUB_EVENT_NAME="workflow_dispatch",
                        GITHUB_REF="refs/heads/main", GITHUB_ACTOR=lawlab.OWNER,

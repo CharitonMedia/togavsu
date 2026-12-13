@@ -9,6 +9,7 @@ import sys
 import tempfile
 from itertools import count
 from pathlib import Path
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
@@ -63,14 +64,42 @@ def validate_evidence(evidence, current):
     ).returncode
 
 
+def is_owner_dispatch(run, pr):
+    return (
+        run["path"] == WORKFLOW_PATH and run["event"] == "workflow_dispatch"
+        and run["head_branch"] == "main" and run["actor"]["login"] == OWNER
+        and run["head_repository"]["full_name"] == REPO
+        and run["display_title"] == f"LawLab integration checkpoint for PR {pr}"
+    )
+
+
+def require_latest_dispatch(selected, pr):
+    # A newer dispatch supersedes an earlier pass even if it never produced evidence.
+    # Match by PR, conservatively requiring a fresh pass if a later run never pinned revisions.
+    filters = {"branch": "main", "event": "workflow_dispatch", "per_page": 100,
+               "created": f">={selected['created_at']}"}
+    endpoint = f"/actions/workflows/{WORKFLOW_PATH.rsplit('/', 1)[-1]}/runs"
+    found_selected = False
+    for page in count(1):
+        response = github(f"{endpoint}?{urlencode(dict(filters, page=page))}")
+        if response["total_count"] > 1000:
+            raise SystemExit("Too many workflow runs to establish the latest dispatch. Dispatch a fresh review.")
+        runs = response["workflow_runs"]
+        found_selected |= any(run["id"] == selected["id"] for run in runs)
+        if any(run["run_number"] > selected["run_number"] and is_owner_dispatch(run, pr) for run in runs):
+            raise SystemExit("A newer owner dispatch supersedes the selected LawLab review")
+        if len(runs) < 100:
+            break
+    if not found_selected:
+        raise SystemExit("The selected run is missing from the current LawLab workflow history")
+
+
 def verify_run(run_id, current):
     run_id = int(run_id)
     run = github(f"/actions/runs/{run_id}")
     if (
-        run["path"] != WORKFLOW_PATH or run["event"] != "workflow_dispatch"
-        or run["head_branch"] != "main" or run["run_attempt"] != 1
-        or run["actor"]["login"] != OWNER or run["triggering_actor"]["login"] != OWNER
-        or run["head_repository"]["full_name"] != REPO
+        not is_owner_dispatch(run, current["pr"]) or run["run_attempt"] != 1
+        or run["triggering_actor"]["login"] != OWNER
         or run["status"] != "completed" or run["conclusion"] != "success"
     ):
         raise SystemExit("Expected a successful, fresh owner dispatch of the LawLab workflow on main")
@@ -85,7 +114,7 @@ def verify_run(run_id, current):
             raise SystemExit("The pull request changed while retrieving review evidence")
         verdict = validate_evidence(Path(temp), live)
         if verdict == 0:
-            require_latest_success(run_id, live)
+            require_latest_dispatch(run, live["pr"])
         return verdict
 
 
@@ -93,24 +122,6 @@ def status_context(current):
     # The status describes this snapshot only. A base or prose update changes its context.
     digest = hashlib.sha256(json.dumps(current, sort_keys=True).encode("utf-8")).hexdigest()
     return f"LawLab Codex checkpoint/{digest}"
-
-
-def require_latest_success(run_id, current):
-    context = status_context(current)
-    endpoint = f"/commits/{current['head']}/statuses"
-    run_url = f"https://github.com/{REPO}/actions/runs/{run_id}"
-    for page in count(1):
-        statuses = github(f"{endpoint}?per_page=100&page={page}")
-        # GitHub returns commit statuses newest first, including superseded verdicts.
-        newest = next((status for status in statuses if status["context"] == context), None)
-        if newest is not None:
-            if (newest["state"] == "success" and newest["target_url"] == run_url
-                    and newest["creator"]["login"] == "github-actions[bot]"):
-                return
-            break
-        if len(statuses) < 100:
-            break
-    raise SystemExit("The selected run is not the latest passing verdict for this pull request snapshot")
 
 
 def require_current_base(git, current):
