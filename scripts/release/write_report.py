@@ -17,6 +17,8 @@ pass only when every phase run exited 0 with status pass and nothing is pending.
 """
 import json
 import os
+import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -36,6 +38,30 @@ def configured_gates():
     """Release gates that docs/release/acceptance-evidence.json requires of a full run."""
     with open(os.path.join(ROOT, "docs", "release", "acceptance-evidence.json")) as f:
         return list(json.load(f)["release_gates"])
+
+
+def release_tag_from_run(run):
+    if "release_tag" in run:
+        return run["release_tag"]
+
+    # The published alpha records its verified tag in the signature check output.
+    signature = run["checks"].get("release-signature", {})
+    tail = signature.get("tail", [])
+    if signature.get("status") != "pass" or type(signature.get("exit_code")) is not int or signature["exit_code"] != 0 or not tail:
+        return None
+    verified = re.fullmatch(
+        r"release (v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?): all 18 images and 15 packages verify "
+        r"on the core and module releases; the supervisor ships the release key; the install zip is complete",
+        tail[-1],
+    )
+    if not verified:
+        return None
+    tag = verified[1]
+    revision = subprocess.run(
+        ["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    return tag if revision.returncode == 0 and revision.stdout.strip() == run["tested_revision"] else None
 
 
 def build(task, phase_dir):
@@ -102,7 +128,7 @@ def build(task, phase_dir):
     }
     if full:
         gates = main_run.get("release_gates", {})
-        report["release_tag"] = main_run.get("release_tag")
+        report["release_tag"] = release_tag_from_run(main_run)
         report["release_gates"] = gates
         missing = sorted(set(configured_gates()) - set(gates))
         if missing:

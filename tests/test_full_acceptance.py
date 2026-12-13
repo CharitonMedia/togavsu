@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GIT = ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
@@ -434,6 +435,47 @@ class FinalReleaseReport(unittest.TestCase):
         r = self.writer.build(self.TASK, self.dir)
         self.assertEqual(r["status"], "pending")
         self.assertIsNone(r["release_tag"])
+
+    def test_legacy_signature_output_is_bound_to_the_tested_commit(self):
+        tag = "v1.0.0-alpha.1"
+        with tempfile.TemporaryDirectory() as repo:
+            evidence = os.path.join("docs", "release", "acceptance-evidence.json")
+            os.makedirs(os.path.join(repo, os.path.dirname(evidence)))
+            shutil.copyfile(os.path.join(ROOT, evidence), os.path.join(repo, evidence))
+            subprocess.run(GIT + ["init", "-q"], cwd=repo, check=True)
+            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "legacy release"], cwd=repo, check=True)
+            self.REV = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=repo, text=True).strip()
+            subprocess.run(GIT + ["-c", "tag.gpgsign=false", "tag", "-a", tag, "-m", "alpha"], cwd=repo, check=True)
+            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "different revision"], cwd=repo, check=True)
+            subprocess.run(GIT + ["-c", "tag.gpgsign=false", "tag", "v1.0.1"], cwd=repo, check=True)
+
+            self.write_all()
+            path = os.path.join(self.dir, "full-acceptance.json")
+            with open(path) as f:
+                legacy = json.load(f)
+            legacy.pop("release_tag")
+            with patch.object(self.writer, "ROOT", repo):
+                for name, status, code, expected in (
+                    (tag, "pass", 0, tag),
+                    ("v1.0.1", "pass", 0, None),
+                    ("v1.0.2", "pass", 0, None),
+                    (tag, "fail", 1, None),
+                ):
+                    with self.subTest(name=name, status=status):
+                        legacy["checks"]["release-signature"] = {
+                            "command": "sh scripts/release/verify-release.sh",
+                            "exit_code": code,
+                            "status": status,
+                            "tail": [
+                                f"release {name}: all 18 images and 15 packages verify on the core and module releases; "
+                                "the supervisor ships the release key; the install zip is complete",
+                            ],
+                        }
+                        with open(path, "w") as f:
+                            json.dump(legacy, f)
+                        report = self.writer.build(self.TASK, self.dir)
+                        self.assertEqual(report["release_tag"], expected)
+                        self.assertEqual(report["status"], "pass" if expected else "pending")
 
     def test_extra_cannot_replace_computed_evidence(self):
         self.write_all(**{"full-acceptance": {"gates": {"signed-release": "pending"}}})

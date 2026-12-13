@@ -37,6 +37,8 @@ For `release-certification` (`--task release-certification`, a `full_acceptance`
 
 Code PRs run the required product and release checks and receive independent review. The [Release acceptance workflow](../../.github/workflows/release-acceptance.yml) runs on a release tag push or by manual dispatch with `release_tag` set. It checks out that tag, verifies signatures and assets for that same tag, and uploads the acceptance results even when a check fails. Reusing same-revision test results still reruns signature verification. The historical `release-final.json` records the pending result at its named revision.
 
+Run the report writer from the integration checkout with release tags fetched. For a fresh run at an older tag such as `v1.0.0-alpha.1`, the writer can read the tag from a successful signed-release verifier result. It accepts that tag only when it resolves to the revision tested by all four phases.
+
 The alpha `v1.0.0-alpha.1` was published on 2026-12-10. Its release assets include `desktop-install-windows.txt`, `digests.json`, `modules.json`, 15 signed module manifests and the install ZIP. Asset presence is not verification. Review the Windows record, obtain macOS evidence if absent, and verify the exact published tag and signatures separately. AC-041 operator evidence is already tracked on main. Record all outstanding checks honestly against the specific release revision; do not republish or change a tag to satisfy a code PR.
 
 ### Operator evidence
