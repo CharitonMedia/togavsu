@@ -823,19 +823,25 @@ func TestDocumentsLawCraftEditor(t *testing.T) {
 	if !strings.Contains(html, `<body class="shell`) || !strings.Contains(html, `data-idle-seconds="0"`) {
 		t.Fatal("the edit page must draw in the shell with the client idle sign-out off")
 	}
-	sent := d.staff.must(http.StatusOK, "GET", page+"/document", nil)
-	if sent.body != string(original) {
-		t.Fatalf("the edit page sent %d bytes, not the current version", len(sent.body))
+	docResponse, err := d.staff.http.Get(d.srv.URL + page + "/document")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := io.ReadAll(docResponse.Body)
+	docResponse.Body.Close()
+	baseVersion := docResponse.Header.Get("X-Editor-Base")
+	if err != nil || docResponse.StatusCode != http.StatusOK || !bytes.Equal(sent, original) || baseVersion != str(t, f, "current_version_id") {
+		t.Fatalf("document response %d, %d bytes, version %s: %v", docResponse.StatusCode, len(sent), baseVersion, err)
 	}
 	if r := d.staff.must(http.StatusOK, "GET", page+"/context", nil); !strings.Contains(r.body, "law.firm.set") || !strings.Contains(r.body, "26AR-DR00123") {
 		t.Fatalf("editor context lacks the firm or matter: %s", r.body)
 	}
-	edited, err := cli.Run(ctx, editor.RunInput{Document: []byte(sent.body), Ext: "docx", Out: "docx", Commands: []editor.Command{
+	edited, err := cli.Run(ctx, editor.RunInput{Document: sent, Ext: "docx", Out: "docx", Commands: []editor.Command{
 		{ID: "caret.docEnd"}, {ID: "text.insert", Parameters: map[string]any{"text": " Edited in the editor."}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved := d.staff.raw("POST", page+"/save", edited, "X-File-Name", url.PathEscape("Engagement letter.docx"))
+	saved := d.staff.raw("POST", page+"/save", edited, "X-Editor-Base", baseVersion, "X-File-Name", url.PathEscape("Engagement letter.docx"))
 	if saved.code != http.StatusCreated || num(t, saved.json, "number") != 2 || saved.json["how"] != "editor" {
 		t.Fatalf("save: %d %s", saved.code, saved.body)
 	}
@@ -868,7 +874,7 @@ func TestDocumentsLawCraftEditor(t *testing.T) {
 	if r := d.atty.do("POST", "/api/v1/files/"+fileID+"/lock", nil); r.code != http.StatusConflict || !strings.Contains(r.body, "Sam Staff") {
 		t.Fatalf("second lock: %d %s", r.code, r.body)
 	}
-	if r := d.atty.raw("POST", page+"/save", edited, "X-File-Name", "x.docx"); r.code != http.StatusConflict {
+	if r := d.atty.raw("POST", page+"/save", edited, "X-Editor-Base", baseVersion, "X-File-Name", "x.docx"); r.code != http.StatusConflict {
 		t.Fatalf("the second user saved: %d", r.code)
 	}
 	if code, _ := d.download(d.atty, fileID, cur); code != http.StatusOK {

@@ -31,22 +31,24 @@ const respond = (body, headers) => ({
   arrayBuffer: async () => new ArrayBuffer(1),
   json: async () => body,
 });
+const versionID = n => "01900000-0000-7000-8000-" + String(n).padStart(12, "0");
+const versionBody = n => JSON.stringify({number:n, id:versionID(n)});
 const sandbox = {
   document: { getElementById: (id) => elements[id] || null, querySelector: () => null },
   window: { addEventListener: (type, fn) => { listeners[type] = fn; } },
   location: { origin: "https://firm.example" },
-  fetch: async (url) => (String(url).endsWith("/edit/context") ? respond(context) : respond({}, { "X-File-Name": "Letter.docx" })),
+  fetch: async (url) => (String(url).endsWith("/edit/context") ? respond(context) : respond({}, { "X-File-Name": "Letter.docx", "X-Editor-Base": versionID(1) })),
   XMLHttpRequest: class {
     upload = {};
     controller = new AbortController();
     open(_, path) { this.responseURL = sandbox.location.origin + path; }
-    setRequestHeader() {}
+    setRequestHeader(key, value) { if (key === "X-Editor-Base") this.base = value; }
     getResponseHeader(k) { return this.headers.get(k); }
     abort() { this.controller.abort(); this.onabort(); }
     async send(body) {
       listeners.request = this;
       try {
-        const res = await sandbox.fetch(this.responseURL, {body, signal: this.controller.signal});
+        const res = await sandbox.fetch(this.responseURL, {body, signal: this.controller.signal, base:this.base});
         this.headers = res.headers;
         this.status = res.status;
         this.responseText = await res.text();
@@ -77,7 +79,9 @@ for (const [reply, expected] of [
   [() => new Response('{"code":"restore_in_progress"}', {status: 503}), "Not saved"],
   [() => new Response("", {status: 503, headers: {"Togavsu-Unavailable": "held"}}), "Not saved"],
   [() => new Response("{}", {status: 409}), "Not saved"],
-  [() => new Response('{"number":3}', {status: 201}), "Saved as version 3"],
+  [() => new Response('{"number":3}', {status: 201}), "Save unconfirmed"],
+  [() => new Response('{"number":3,"id":"invalid"}', {status: 201}), "Save unconfirmed"],
+  [() => new Response(versionBody(3), {status: 201}), "Saved as version 3"],
 ]) {
   let calls = 0;
   sandbox.confirm = () => true;
@@ -102,9 +106,10 @@ for (const [reply, expected] of [
 let finish;
 const versions = [];
 sandbox.fetch = async (_, options) => {
+  if (options.base !== versionID(versions.length + 3)) throw Error("Missing previous version ID");
   versions.push(options.body.size);
   if (versions.length === 1) await new Promise(resolve => { finish = resolve; });
-  return new Response(JSON.stringify({number: versions.length + 3}), {status: 201});
+  return new Response(versionBody(versions.length + 3), {status: 201});
 };
 send({type: "wordcraft:save", bytes: new ArrayBuffer(4)});
 send({type: "wordcraft:save", bytes: new ArrayBuffer(5)});
@@ -121,7 +126,7 @@ for (const body of [false, true]) {
     attempts++;
     if (attempts === 2) {
       if (snapshot.size !== 7) throw Error("Wrong queued snapshot");
-      return new Response('{"number":7}', {status:201});
+      return new Response(versionBody(7), {status:201});
     }
     const stalled = new Promise(resolve => { finish = resolve; });
     return body ? {status: 201, text: () => stalled} : stalled;
@@ -134,7 +139,7 @@ for (const body of [false, true]) {
   if (body) send({type: "wordcraft:save", bytes: new ArrayBuffer(8)});
   send({type: "wordcraft:dirty", dirty: false});
   if (attempts !== 1 || elements.state.textContent !== "Save unconfirmed" || elements.frame.hidden) throw Error("Stalled version not protected");
-  finish(body ? '{"number":6}' : new Response('{"number":6}', {status: 201}));
+  finish(body ? versionBody(6) : new Response(versionBody(6), {status: 201}));
   await new Promise(r => setImmediate(r));
   if (body) send({type: "wordcraft:dirty", dirty: false});
   let warned = false;
@@ -152,7 +157,7 @@ for (let i = 1; i <= 5; i++) {
 listeners.request.upload.onload();
 listeners.deadline();
 if (listeners.request.controller.signal.aborted || elements.state.textContent !== "Save unconfirmed") throw Error("Processing was cancelled");
-finish(new Response('{"number":6}', {status: 201}));
+finish(new Response(versionBody(6), {status: 201}));
 await new Promise(r => setImmediate(r));
 if (elements.state.textContent !== "Saved as version 6") throw Error("Slow upload failed");
 sandbox.fetch = async () => { throw Error("offline"); };
@@ -175,7 +180,7 @@ const sent = [];
 sandbox.fetch = async (_, opts) => {
   sent.push(opts.body.size);
   if (sent.length === 1) await new Promise(resolve => { finish = resolve; });
-  return new Response('{"number":7}', {status: 201});
+  return new Response(versionBody(7), {status: 201});
 };
 for (let i = 10; i <= 15; i++) send({type: "wordcraft:save", bytes: new ArrayBuffer(i)});
 if (!elements.frame.inert) throw Error("Input remained enabled while queued");
@@ -195,7 +200,7 @@ sandbox.confirm = () => true;
 listeners.stop();
 await new Promise(r => setImmediate(r));
 if (!elements["stop-waiting"].hidden || pendingCalls !== 1 || elements.state.textContent !== "Save unconfirmed") throw Error("Stop lost uncertainty");
-sandbox.fetch = async () => { pendingCalls++; return new Response('{"number":8}', {status:201}); };
+sandbox.fetch = async () => { pendingCalls++; return new Response(versionBody(8), {status:201}); };
 sandbox.confirm = () => false;
 send({type: "wordcraft:save", bytes: new ArrayBuffer(13)});
 if (pendingCalls !== 1) throw Error("Retried without confirmation");
@@ -223,7 +228,7 @@ requestSave();
 sandbox.confirm = () => false;
 requestSave();
 send({type: "wordcraft:dirty", dirty: false});
-finish(new Response('{"number":9}', {status:201}));
+finish(new Response(versionBody(9), {status:201}));
 await new Promise(r => setImmediate(r));
 let protectedDraft = false;
 listeners.beforeunload({preventDefault() { protectedDraft = true; }});
@@ -239,13 +244,13 @@ await new Promise(r => setImmediate(r));
 if (elements.state.textContent !== "Not saved" || elements.message.textContent.includes("earlier save")) throw Error("Late refusal stayed uncertain");
 requestSave();
 if (prompts) throw Error("Spurious retry prompt after a late refusal");
-finish(new Response('{"number":10}', {status:201}));
+finish(new Response(versionBody(10), {status:201}));
 await new Promise(r => setImmediate(r));
 
 let resumes = 0;
 sandbox.fetch = async () => {
   if (++resumes === 1) throw Error("lost response");
-  return new Response('{"number":11}', {status:201});
+  return new Response(versionBody(11), {status:201});
 };
 requestSave();
 requestSave();

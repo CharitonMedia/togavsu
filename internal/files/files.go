@@ -384,6 +384,9 @@ func (s *Service) versionCreated(ctx context.Context, f fileRow, v domain.FileVe
 
 // SaveOptions describe a new version.
 type SaveOptions struct {
+	// ExpectedCurrent rejects an editor draft based on a superseded version.
+	ExpectedCurrent domain.ID
+
 	How       string
 	MediaType string
 	Note      string
@@ -435,6 +438,9 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 		}
 		if f.TrashedAt != zero || f.PurgedAt != zero {
 			return domain.Conflict("restore the file from the trash before saving to it")
+		}
+		if opt.ExpectedCurrent != "" && f.CurrentVersionID != opt.ExpectedCurrent {
+			return domain.Conflict("A newer version exists. Check version history before saving again.")
 		}
 		prior, err := s.st.listVersions(ctx, fileID)
 		if err != nil {

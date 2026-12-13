@@ -297,7 +297,7 @@ func (s *Service) saveFrom(ctx context.Context, p domain.Principal, fileID, base
 	if err := CheckDOCX(data); err != nil {
 		return files.VersionView{}, domain.Invalid("body", err.Error())
 	}
-	opt := files.SaveOptions{How: "editor", MediaType: docxMedia, Note: "Saved in the editor"}
+	opt := files.SaveOptions{How: "editor", MediaType: docxMedia, Note: "Saved in the editor", ExpectedCurrent: base}
 	if !sameFormat(f.Extension, "docx") {
 		opt.Extension = "docx"
 	}
@@ -305,16 +305,8 @@ func (s *Service) saveFrom(ctx context.Context, p domain.Principal, fileID, base
 	// lapse to someone else between the check and the write.
 	var v files.VersionView
 	err = s.writeUnderLock(ctx, p, fileID, "", func() error {
-		// A disconnected save may finish converting after a retry. Compare
-		// the version under the same lock that serializes browser writes.
-		latest, err := s.files.Get(ctx, p, fileID)
-		if err != nil {
-			return err
-		}
-		if latest.CurrentVersionID == nil || *latest.CurrentVersionID != base {
-			return domain.Conflict("A newer version exists. Check version history before saving again.")
-		}
 		r, n := reader(data)
+		var err error
 		v, err = s.files.SaveVersion(ctx, p, fileID, r, n, opt)
 		return err
 	})

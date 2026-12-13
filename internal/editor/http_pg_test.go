@@ -167,11 +167,12 @@ func TestPGEditPageOpensSavesAndShowsTheLock(t *testing.T) {
 	if res.StatusCode != 200 || !bytes.Equal(b, original) || res.Header.Get("X-File-Name") != url.PathEscape("Page test.docx") {
 		t.Fatalf("document = %d (%d bytes)", res.StatusCode, len(b))
 	}
+	base := res.Header.Get("X-Editor-Base")
 	edited, err := e.cli.Run(e.ctx, RunInput{Document: b, Ext: "docx", Commands: []Command{{ID: "caret.docEnd"}, {ID: "text.insert", Parameters: map[string]any{"text": " Saved from the page."}}}, Out: "docx"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, b = call(t, srv, "staff", "POST", page+"/save", bytes.NewReader(edited), "X-File-Name", url.PathEscape("Page test.docx"))
+	res, b = call(t, srv, "staff", "POST", page+"/save", bytes.NewReader(edited), "X-Editor-Base", base, "X-File-Name", url.PathEscape("Page test.docx"))
 	if res.StatusCode != 201 || !strings.Contains(string(b), `"number":2`) || !strings.Contains(string(b), `"how":"editor"`) {
 		t.Fatalf("save = %d %s", res.StatusCode, b)
 	}
@@ -188,7 +189,7 @@ func TestPGEditPageOpensSavesAndShowsTheLock(t *testing.T) {
 	if res, _ := call(t, srv, "other", "GET", page+"/document", nil); res.StatusCode != 409 {
 		t.Fatalf("the second user got the document for editing: %d", res.StatusCode)
 	}
-	if res, _ := call(t, srv, "other", "POST", page+"/save", bytes.NewReader(edited), "X-File-Name", "x.docx"); res.StatusCode != 409 {
+	if res, _ := call(t, srv, "other", "POST", page+"/save", bytes.NewReader(edited), "X-Editor-Base", base, "X-File-Name", "x.docx"); res.StatusCode != 409 {
 		t.Fatalf("the second user saved: %d", res.StatusCode)
 	}
 	// Client users get no editor; a format the editor does not open is read only.

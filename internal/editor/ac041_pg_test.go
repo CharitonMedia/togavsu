@@ -440,4 +440,9 @@ func TestEditorDelayedSaveCannotSupersedeRetry(t *testing.T) {
 	if res.StatusCode != 200 || !bytes.Contains(body, []byte(`"saved_at":"`)) {
 		t.Fatalf("history in server Local zone: %d %s", res.StatusCode, body)
 	}
+	e.set("firm.time_zone", "America/Chicago")
+	res, body = call(t, srv, "staff", "GET", path+"history", nil)
+	if res.StatusCode != 200 || !bytes.Contains(body, []byte("Nov 10, 2026 at 03:00:00 CST")) {
+		t.Fatalf("history did not convert 09:00 UTC to firm time: %s", body)
+	}
 }

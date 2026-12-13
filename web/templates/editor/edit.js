@@ -186,7 +186,8 @@
           "Your changes are still in the editor.");
         return;
       }
-      if (res.status !== 201 || !body || !Number.isSafeInteger(body.number) || body.number < 1) throw new Error();
+      if (res.status !== 201 || !body || !Number.isSafeInteger(body.number) || body.number < 1 ||
+          typeof body.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.id)) throw new Error();
       version = body.id;
       reviewed = "";
       uncertain = false;

@@ -243,3 +243,37 @@ func TestPGFoldersAndMetadataLocks(t *testing.T) {
 		t.Fatalf("outsider moves file into walled matter = %v", err)
 	}
 }
+
+// A restore can commit while the editor is still streaming a version.
+func TestEditorBaseCheckedAfterStorage(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	f := e.create(e.staff, NewFile{Name: "draft.docx", MatterID: e.open}, "original")
+	base := *f.CurrentVersionID
+	r, w := io.Pipe()
+	defer w.Close()
+	done := make(chan error, 1)
+	go func() {
+		defer r.Close()
+		_, err := e.svc.SaveVersion(ctx, e.staff, f.ID, r, 5, SaveOptions{How: "editor", ExpectedCurrent: base})
+		done <- err
+	}()
+	if _, err := io.WriteString(w, "dr"); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := e.svc.RestoreVersion(ctx, e.staff, f.ID, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(w, "aft"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "newer version") {
+		t.Fatalf("stale save: %v", err)
+	}
+	got, err := e.svc.Get(ctx, e.staff, f.ID)
+	if err != nil || got.CurrentVersionID == nil || *got.CurrentVersionID != restored.ID {
+		t.Fatalf("concurrent restore lost: %v", err)
+	}
+}
