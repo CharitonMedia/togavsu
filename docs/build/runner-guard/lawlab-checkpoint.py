@@ -80,17 +80,24 @@ def main():
     context = evidence / "review-context.json"
     if json.loads(context.read_text(encoding="utf-8")) != current:
         raise SystemExit("The pull request changed after the review started")
-    subprocess.run(
-        [sys.executable, "scripts/check_review.py", str(evidence / "review-result.json"),
+    result = evidence / "review-result.json"
+    report = json.loads(result.read_text(encoding="utf-8"))
+    if (report.get("reviewed_base"), report.get("reviewed_head"), report.get("task_id")) != (
+        current["base"], current["head"], current["task_id"]
+    ):
+        raise SystemExit("Review evidence does not cover the current pull request")
+    validation = subprocess.run(
+        [sys.executable, "scripts/check_review.py", str(result),
          current["base"], current["head"], str(context)],
-        check=True,
     )
+    state = "failure" if validation.returncode else "success"
     github(f"/statuses/{current['head']}", {
-        "state": "success",
+        "state": state,
         "context": "LawLab Codex checkpoint",
         "description": f"Reviewed integration base {current['base'][:12]}",
         "target_url": f"https://github.com/{REPO}/actions/runs/{int(os.environ['GITHUB_RUN_ID'])}",
     })
+    raise SystemExit(validation.returncode)
 
 
 if __name__ == "__main__":

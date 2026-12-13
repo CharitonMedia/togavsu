@@ -6,7 +6,7 @@ Use the `LawLab integration checkpoint` workflow from `main` for open PRs target
 
 Install `lawlab-job-started.sh` as `/opt/togavsu-lawlab-guard/job-started.sh`, owned by root, and point the dedicated runner's root-owned `.env` at it with `ACTIONS_RUNNER_HOOK_JOB_STARTED`. Keep the runner install and credentials under `/opt`, which the review sandbox hides. Put its workspace under `/var/lib/togavsu-checkpoint`. Install the same pinned Codex profile as on Render-1. On an AppArmor host, scope any user namespace permission to the dedicated review account's Codex executables.
 
-The guard accepts only owner dispatches whose workflow revision matches current `main`. The reviewer has read-only GitHub permissions. It uses the two PR revisions for the diff and `main` for the trusted review scripts. The GitHub-hosted publish job checks the live PR again and records a passing `LawLab Codex checkpoint` commit status linked to the workflow evidence. Check that the evidence covers the current base as well as the head before merging. A base update requires another review even if the head SHA stays the same.
+The guard accepts only owner dispatches whose workflow revision matches current `main`. The reviewer has read-only GitHub permissions. It uses the two PR revisions for the diff and `main` for the trusted review scripts. The GitHub-hosted publish job checks the live PR again and records the `LawLab Codex checkpoint` verdict as a commit status linked to the workflow evidence. Check that the evidence covers the current base as well as the head before merging. A base update requires another review even if the head SHA stays the same.
 
 ## Render-1
 
