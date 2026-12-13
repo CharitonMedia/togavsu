@@ -243,6 +243,9 @@ const (
 	MailSecurityImplicitTLS = "implicit_tls"
 )
 
+// ModuleDataDirMaxLen is the longest path a module may name as container.data_dir.
+const ModuleDataDirMaxLen = 200
+
 // Restore-file lock polling is an internal cancellation granularity, not a firm setting.
 const RestoreFileLockPoll = 25 * time.Millisecond
 

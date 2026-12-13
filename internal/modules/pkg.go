@@ -42,6 +42,7 @@ type limitFacts struct {
 	FileMode            int64 `json:"file_mode"`
 	AESKeyBytes         int   `json:"aes_key_bytes"`
 	IdemKeyChars        int   `json:"idempotency_key_max_chars"`
+	BusyRetryMillis     int64 `json:"supervisor_busy_retry_millis"`
 }
 
 var limits = sync.OnceValue(func() limitFacts {

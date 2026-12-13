@@ -1,6 +1,6 @@
 """docs/release/INSTALL.md must not describe pending PRD 6 behavior as shipped.
 
-docs/platform/pending.md lists module data volumes in backups and the warning
+docs/platform/pending.md lists the warning
 before a restore starts as not built; the supervisor's admin notices
 stay in its mail outbox (PONYTAIL-DEBT.md). The guide is the firm's operations manual,
 so it must tell a reader plainly that each of those isn't there, without build notes.
@@ -37,23 +37,22 @@ class InstallGuideTest(unittest.TestCase):
         ):
             self.assertNotIn(claim, self.guide, claim)
 
-    def test_pending_items_are_stated_plainly_in_the_guide(self):
-        # Each item still pending in pending.md has a plain sentence in the guide.
-        for in_pending, in_guide in (
-            ("Restoring module data volumes", "Module data volumes stay as they are, since no backup holds them."),
-        ):
-            self.assertIn(in_pending, self.pending, in_pending)
-            self.assertIn(in_guide, self.guide, in_guide)
+    def test_module_data_backup_and_restore_is_described(self):
+        self.assertNotIn("Module data volumes stay as they are, since no backup holds them.", self.guide)
+        self.assertIn("the data folder of each module that keeps files on disk", self.guide)
+        self.assertIn("The restore's status lists each module's data folder under `module_data`.", self.guide)
+        self.assertIn("uncertain modules remain stopped and are listed under `modules_stopped`", self.guide)
 
     def test_restore_countdown_is_described(self):
         # Staff now get a countdown before a restore; the guide must not say they don't.
         self.assertNotIn("doesn't warn them", self.guide)
-        self.assertNotIn("warning before a restore starts are not built", self.pending)
+        self.assertNotIn("warning before a restore starts is not built", self.pending)
         for part in ("backups.restore_warning_minutes", "10 by default", "warning_minutes", "`reason`",
                      "GET /api/v1/restores/scheduled", "DELETE /api/v1/restores/scheduled",
                      "`warning_minutes` 0 skips the countdown",
                      "the waiting restore is dropped and nothing starts later on its own"):
             self.assertIn(part, self.guide, part)
+
     def test_failed_update_rollback_is_described_as_shipped(self):
         # The supervisor undoes a failed update's database changes itself, so the
         # guide says so and pending.md no longer lists it.

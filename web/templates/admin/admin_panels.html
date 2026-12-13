@@ -159,6 +159,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{if .Modules}}{{range .Modules}}<article class="module" id="module-{{.ID}}">
 <h3>{{.Name}} <span class="muted">{{.ID}} {{.Version}}</span> <span class="tag">{{.Status}}</span>{{if .Replaces}} <span class="tag">replaces {{.Replaces}}</span>{{end}}</h3>
 {{if .LastError}}<p class="error" role="alert">{{.LastError}}</p>{{end}}
+{{if .BackupPaused}}<p class="error" role="alert" id="paused-{{.ID}}">Paused after a backup since {{when .BackupPaused.Since}}: it can't save until it answers. {{if .BackupPaused.Error}}Last answer: {{.BackupPaused.Error}}. {{end}}<a href="/help/topics/admin-module-reconnect">How to reconnect it</a></p>{{end}}
 {{if or .PublicPages .PublicOperations}}<p class="muted" id="public-{{.ID}}">Pages anyone can open without signing in: {{if .PublicPages}}{{range $i, $p := .PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}none{{end}}. Calls a visitor can make with the required core-signed public credential, sent as <code>Authorization: Bearer</code> or <code>X-Togavsu-Public-Step</code>: {{if .PublicOperations}}{{range $i, $o := .PublicOperations}}{{if $i}}, {{end}}<code>{{$o}}</code>{{end}}{{else}}none{{end}}.</p>{{end}}
 {{if not .HasNetwork}}<p class="muted">This module doesn't connect to the internet.</p>{{end}}
 {{if .PriceDisplay}}<p class="muted" id="price-{{.ID}}">Listed price (Togavsu never charges it): {{.PriceDisplay}}</p>{{end}}
@@ -172,7 +173,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{if eq .Source "marketplace"}}<form method="post" action="/admin/modules/report" class="form-grid module-report"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}">
 <label for="report-{{.ID}}">Reason for reporting</label><textarea id="report-{{.ID}}" name="reason" required></textarea><div><button type="submit">Report this module</button></div></form>{{end}}
 <div class="actions">
-{{if .Enabled}}<form method="post" action="/admin/modules/disable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Disable</button></form>
+{{if .Enabled}}<form method="post" action="/admin/modules/enable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Reconnect</button></form><form method="post" action="/admin/modules/disable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Disable</button></form>
 {{else}}<form method="post" action="/admin/modules/enable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Enable</button></form>{{end}}
 </div>
 {{if .Settings}}<form method="post" action="/admin/modules/settings" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><h4>Settings</h4>

@@ -146,7 +146,7 @@ func openBeforeSetup(path string) bool {
 	switch path {
 	case "/hooks/lawpay", "/healthz", "/api/v1/health", "/api/v1/openapi.json", "/api/v1/setup", "/setup", "/setup/confirm",
 		"/api/v1/auth/login", "/api/v1/auth/totp/enroll", "/api/v1/auth/totp/confirm", "/login", "/favicon.ico",
-		fileBytesPath:
+		fileBytesPath, ModuleQuiescePath:
 		return true
 	}
 	for _, p := range staticPrefixes {

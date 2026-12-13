@@ -477,10 +477,25 @@ func TestPGUninstallDeleteData(t *testing.T) {
 	if r := e.do("POST", "/api/v1/modules/matter-clock/uninstall", map[string]any{"data": "delete", "confirmation": "matter clock"}, e.as("admin")...); r.code != http.StatusBadRequest {
 		t.Fatalf("mistyped confirmation: %d", r.code)
 	}
+	// The module's container is down for the whole backup, so no file it writes to
+	// its data folder can miss the backup the delete relies on.
+	stoppedDuring := false
+	e.backups.During = func() {
+		stopped := e.rt.Stopped()
+		stoppedDuring = len(stopped) > 0 && stopped[len(stopped)-1] == "matter-clock"
+	}
+	deployed := len(e.rt.Deployments())
 	e.backups.Fail = errors.New("backup volume full")
 	if r := e.do("POST", "/api/v1/modules/matter-clock/uninstall", map[string]any{"data": "delete", "confirmation": "matter-clock"}, e.as("admin")...); r.code != http.StatusConflict {
 		t.Fatalf("failed backup: %d %s", r.code, r.body)
 	}
+	if !stoppedDuring {
+		t.Fatal("the module kept running through the backup taken before its data is deleted")
+	}
+	if len(e.rt.Deployments()) != deployed+1 || e.rt.Last("matter-clock").Secrets["togavsu_db_role"] != role {
+		t.Fatal("the module wasn't started again after the failed backup")
+	}
+	e.backups.During = nil
 	if !e.schemaExists("matter-clock") || !catalogHas(e, e.staff, "matter-clock.hours") {
 		t.Fatal("a failed backup still removed the module or its data")
 	}

@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/ledgerseal"
@@ -20,6 +22,11 @@ import (
 // DumpCommand streams a plain SQL dump. The database URL is passed to the
 // client and scrubbed if the client fails.
 func DumpCommand(bin, databaseURL string) func(context.Context, io.Writer) error {
+	return dumpFrom(bin, databaseURL, "")
+}
+
+// dumpFrom runs pg_dump, reading from snapshot when one is named.
+func dumpFrom(bin, databaseURL, snapshot string) func(context.Context, io.Writer) error {
 	if bin == "" {
 		bin = "pg_dump"
 	}
@@ -29,7 +36,11 @@ func DumpCommand(bin, databaseURL string) func(context.Context, io.Writer) error
 		}
 		ctx, cancel := boundDocker(ctx, databaseIOTimeout)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, bin, "--format=plain", "--clean", "--if-exists", "--no-owner", "--no-privileges", "--dbname", databaseURL)
+		args := []string{"--format=plain", "--clean", "--if-exists", "--no-owner", "--no-privileges"}
+		if snapshot != "" {
+			args = append(args, "--snapshot="+snapshot)
+		}
+		cmd := exec.CommandContext(ctx, bin, append(args, "--dbname", databaseURL)...)
 		cmd.Stdout = w
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -40,13 +51,94 @@ func DumpCommand(bin, databaseURL string) func(context.Context, io.Writer) error
 	}
 }
 
+// SnapshotDumpCommand is Store.DumpSnapshot for pg_dump. It holds a psql session
+// in a read-only repeatable-read transaction, exports its snapshot, and returns a
+// dump that reads from that snapshot. Exporting takes no table locks, so a paused
+// module can't stall it. release ends the session; the dump has to finish first.
+func SnapshotDumpCommand(psqlBin, dumpBin, databaseURL string) func(context.Context) (func(context.Context, io.Writer) error, func(), error) {
+	if psqlBin == "" {
+		psqlBin = "psql"
+	}
+	return func(ctx context.Context) (func(context.Context, io.Writer) error, func(), error) {
+		if databaseURL == "" {
+			return nil, nil, fmt.Errorf("DATABASE_URL: %w", ErrBadRequest)
+		}
+		cmd := exec.Command(psqlBin, "-X", "-w", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "--dbname", databaseURL)
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			return nil, nil, err
+		}
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, nil, err
+		}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			return nil, nil, fmt.Errorf("psql: %w", err)
+		}
+		// read ends once psql closes its output; Wait comes after it, since
+		// Wait closes the pipe the reader is still draining.
+		read := make(chan struct{})
+		var once sync.Once
+		release := func() {
+			once.Do(func() {
+				_ = stdin.Close()
+				<-read
+				_ = cmd.Wait()
+			})
+		}
+		type line struct {
+			text string
+			err  error
+		}
+		got := make(chan line, 1)
+		go func() {
+			defer close(read)
+			r := bufio.NewReader(stdout)
+			for {
+				text, err := r.ReadString('\n')
+				if t := strings.TrimSpace(text); snapshotID.MatchString(t) {
+					got <- line{text: t}
+					_, _ = io.Copy(io.Discard, r)
+					return
+				}
+				if err != nil {
+					got <- line{err: err}
+					return
+				}
+			}
+		}()
+		if _, err := io.WriteString(stdin, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSELECT pg_export_snapshot();\n"); err != nil {
+			_ = cmd.Process.Kill()
+			release()
+			return nil, nil, fmt.Errorf("psql: %w", err)
+		}
+		select {
+		case l := <-got:
+			if l.err != nil {
+				release()
+				return nil, nil, fmt.Errorf("psql: snapshot not exported: %s", Scrub(stderr.String()))
+			}
+			return dumpFrom(dumpBin, databaseURL, l.text), release, nil
+		case <-ctx.Done():
+			_ = cmd.Process.Kill()
+			release()
+			return nil, nil, ctx.Err()
+		}
+	}
+}
+
+// snapshotID matches pg_export_snapshot's output, such as 00000003-0000001B-1.
+var snapshotID = regexp.MustCompile(`^[0-9A-F]+-[0-9A-F]+(-[0-9]+)?$`)
+
 // ApplyProductRestore is the callback cmd/supervisor ships. A database-only
 // archive is loaded into a clean database and swapped in one transaction.
 // installed is this installation's field key: before the swap the archive's field
 // key is kept in the loaded copy under it (adoptFieldKey), and anything still sealed
 // with a key the archive did not carry goes to WithFieldKeyReport.
-// File bytes, module volumes, and remote storage objects are not written
-// back. An archive that carries file bytes is refused before that swap.
+// File bytes, module data volumes, and remote storage objects are not written
+// here; the restore operation puts module data back after the swap. An archive that carries file bytes is refused before that swap.
 //
 // ponytail: database-only restore, ceiling: file-bearing archives are rejected,
 // upgrade: a storage-backend adapter that writes each verified RestoredFile,
