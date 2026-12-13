@@ -125,3 +125,7 @@ Recorded by the documents integration (phase 4).
 ## Calendar sync ceilings
 
 1. `internal/calsync/google/googlefake/fake.go` `expand`: with no timeMax (an incremental list, or a list with no window) an open-ended recurring series lists at most 730 instances; Google's reference gives no stopping point for that case. Recurrence the fake can't expand (BYDAY, BYMONTHDAY, WKST, YEARLY, EXDATE, RDATE and the like) is refused on write rather than listed wrong. Ceiling: open-ended series past 730 instances without a window. Upgrade: match Google's own limit once it is measured. Trigger: a sync test needs an open-ended series listed without timeMax past 730 instances.
+
+## Carry-over ceilings
+
+1. `internal/supervisor/carryover_dump.go` `ParseDump`: the rows of every carried table in the safety backup are held in memory while the restore compares them with the restored database. Ceiling: memory grows with the firm's database. Upgrade path: stream both sides in key order and diff table by table. Trigger: a carry-over collection on a real install uses more than a quarter of the supervisor's memory limit.

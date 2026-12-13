@@ -266,3 +266,19 @@ const (
 	SavedAnswerBackTTL = time.Hour
 	SavedAnswerEntries = 1024 // fixed upper bound on retained navigation and response records
 )
+
+// CarryoverRecheckLimit bounds database reads while Core is stopped for bring-back.
+const CarryoverRecheckLimit = 15 * time.Second
+
+// CarryoverStartupLimit bounds Core's wait for Supervisor recovery.
+const CarryoverStartupLimit = time.Minute
+
+// CarryoverWriteLimit bounds the write phase while Core is stopped.
+const CarryoverWriteLimit = 2 * time.Minute
+
+// CarryoverWriteLockLimit makes blocked database checks fail before the write deadline.
+const CarryoverWriteLockLimit = 15 * time.Second
+
+// ModuleSnapshotLock is the Postgres advisory lock shared by module decision writers
+// and taken exclusively by the supervisor through backup snapshot export.
+const ModuleSnapshotLock int64 = 6242911242958205267

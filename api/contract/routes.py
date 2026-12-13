@@ -1267,6 +1267,8 @@ def _practice(api: Contract) -> None:
         scopes=["contacts:write"],
         body="MergeRequest",
         response="MergeResult",
+        error_codes=["merge_in_progress"],
+        extra_responses={"503": {"$ref": "#/components/responses/Problem"}},
         events=["contact.merged"],
     )
     api.resource(
@@ -1393,6 +1395,8 @@ def _practice(api: Contract) -> None:
         scopes=["matters:write"],
         body="MergeRequest",
         response="MergeResult",
+        error_codes=["merge_in_progress"],
+        extra_responses={"503": {"$ref": "#/components/responses/Problem"}},
         events=["matter.merged"],
         extra_access=WALL,
     )
@@ -5565,9 +5569,9 @@ def _admin(api: Contract) -> None:
         "or run at a time; another is conflict until the first is called off or finishes. A repeated "
         "Idempotency-Key with the same body returns the first answer and sets or starts nothing, also after the "
         "core restarts; the same key with another body is "
-        "idempotency_conflict."
+        "idempotency_conflict. A restore cannot start while a carry-over bring-back is unresolved."
     )
-    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed", "idempotency_conflict", "restore_outcome_unknown"]
+    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed", "idempotency_conflict", "restore_outcome_unknown", "operation_in_progress"]
     api.spec["paths"]["/api/v1/restores"]["post"]["responses"]["502"] = {
         "description": "restore_outcome_unknown means the restore may have started. Check history. Reconcile a keyed request only with the original Idempotency-Key and body. Do not repeat an unkeyed request while the outcome is unknown.",
         "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}},
@@ -5702,6 +5706,7 @@ def _admin(api: Contract) -> None:
         "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "description": "For a part after the first: the upload_token the first part returned.",
     })
+    _carryovers(api)
     api.add(
         "get",
         "/api/v1/updates",
@@ -5721,7 +5726,12 @@ def _admin(api: Contract) -> None:
         "/api/v1/updates",
         operation_id="startUpdate",
         summary="Update now",
-        description="An admin starts an update now. Scheduled runs stay inside the update window. A failed signature, migration, or health check aborts and keeps the running version.",
+        description=(
+            "An admin starts an update now. Scheduled runs stay inside the update window. A failed signature, migration, "
+            "or health check aborts and keeps the running version. operation_in_progress while a bring-back from "
+            "carry-over is still being checked or still has module logins turned off or a core down; Togavsu keeps "
+            "checking, and nothing starts."
+        ),
         tag="Updates",
         features=["updates"],
         roles=ADMIN,
@@ -5730,7 +5740,115 @@ def _admin(api: Contract) -> None:
         response="UpdateRecord",
         success="202",
         events=["update.started"],
+        error_codes=["operation_in_progress"],
     )
+
+
+def _carryovers(api: Contract) -> None:
+    """Work saved after a restored backup (docs/platform/interfaces.md, Carry-over)."""
+    carry_errors = ["validation_failed", "carryover_not_ready", "operation_in_progress", "recovery_required"]
+    api.resource(
+        collection="/api/v1/carryovers",
+        schema="Carryover",
+        write="CarryoverLeaveOut",
+        id_param="carryover_id",
+        tag="Backups",
+        feature="carryovers",
+        extra_features=["restores"],
+        singular="carry-over list",
+        read_roles=ADMIN,
+        write_roles=ADMIN,
+        read_scope="backups:admin",
+        write_scope="backups:admin",
+        create=False,
+        update=False,
+        delete=True,
+    )
+    paths = api.spec["paths"]
+    paths["/api/v1/carryovers"]["get"]["description"] = (
+        "Lists the work saved after each restored backup, newest first. A restore, or an update undo that runs one, "
+        "collects every record that differs from the backup before Togavsu starts again. counts here split out only "
+        "applied and left_out; getCarryover gives the exact split. An install without carry-over lists none."
+    )
+    paths["/api/v1/carryovers/{carryover_id}"]["get"]["description"] = (
+        "One list with its items. Each item names its table, kind, record, matter and status, with matter_name and "
+        "label added for display. Matter walls don't apply: the items cover every matter, walled ones included. "
+        "No values from the records are returned."
+    )
+    paths["/api/v1/carryovers/{carryover_id}"]["delete"]["description"] = (
+        "Removes the list. Only this call removes one. The records stay in the safety backup until local "
+        "retention removes that backup. operation_in_progress while a bring-back runs, and while a finished one still "
+        "has module logins turned off, a core down, or an outcome Togavsu hasn't read yet. Matter walls don't apply: "
+        "the list can be deleted with work on any matter still in it."
+    )
+    paths["/api/v1/carryovers/{carryover_id}"]["delete"]["x-togavsu-error-codes"] = ["operation_in_progress"]
+    api.add(
+        "post",
+        "/api/v1/carryovers/{carryover_id}/bring-back",
+        operation_id="bringBackCarryover",
+        summary="Bring back work saved after a backup",
+        description=(
+            "Writes the named items, or all pending items, back into the database in one job. Togavsu stops for a "
+            "moment while the records go in and starts again. History rows about each record come with it. An item "
+            "that is applied, waiting, refused, or in conflict without force is carryover_not_ready, and nothing "
+            "starts. operation_in_progress while another backup job runs; recovery_required while a restore is still "
+            "open. Matter walls don't apply: named items and all cover every matter, walled ones included. Poll "
+            "getCarryoverJob for the result. Repeating the same Idempotency-Key and selection returns the existing job. "
+            "Using the same key with a different selection returns idempotency_conflict."
+        ),
+        tag="Backups",
+        features=["carryovers", "restores"],
+        roles=ADMIN,
+        scopes=["backups:admin"],
+        body="CarryoverBringBack",
+        response="CarryoverJob",
+        success="202",
+        error_codes=[*carry_errors, "idempotency_conflict"],
+    )
+    api.add(
+        "get",
+        "/api/v1/carryovers/{carryover_id}/jobs/{job_id}",
+        operation_id="getCarryoverJob",
+        summary="Get a bring-back job",
+        description="One bring-back job and its result.",
+        tag="Backups",
+        features=["carryovers"],
+        roles=ADMIN,
+        scopes=["backups:admin"],
+        response="CarryoverJob",
+        writes=False,
+    )
+    api.add(
+        "post",
+        "/api/v1/carryovers/{carryover_id}/leave-out",
+        operation_id="leaveOutCarryover",
+        summary="Leave out or keep work saved after a backup",
+        description=(
+            "Marks the named items, or every item not brought back, as left out, or with undo takes that mark away. "
+            "Nothing is deleted; a left-out item can still be brought back. Matter walls don't apply, as on "
+            "bringBackCarryover. A named item that was brought back already is carryover_not_ready, with items listing "
+            "those keys, and nothing is marked. Returns the list with its items."
+        ),
+        tag="Backups",
+        features=["carryovers"],
+        roles=ADMIN,
+        scopes=["backups:admin"],
+        body="CarryoverLeaveOut",
+        response="Carryover",
+        error_codes=["validation_failed", "carryover_not_ready", "operation_in_progress"],
+    )
+    # Carry-over and job ids are the supervisor's names, not UUIDs.
+    patterns = {
+        "carryover_id": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+        "job_id": "^job-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+    }
+    for path, item in paths.items():
+        if not path.startswith("/api/v1/carryovers"):
+            continue
+        for op in item.values():
+            for param in op.get("parameters", []) if isinstance(op, dict) else []:
+                if param.get("in") == "path" and param.get("name") in patterns:
+                    param["schema"] = {"type": "string", "pattern": patterns[param["name"]]}
 
 
 def _modules(api: Contract) -> None:

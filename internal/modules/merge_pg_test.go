@@ -76,3 +76,25 @@ func TestPGMergeMatterRelinksModuleRows(t *testing.T) {
 		t.Fatalf("the merged matter is gone or not archived: %v", err)
 	}
 }
+
+func TestPGMergeSkipsDisabledModuleWithoutSourceRows(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	dep := e.rt.Last("matter-clock")
+	mdb := e.moduleDB(dep.Secrets["togavsu_db_role"], dep.Secrets["togavsu_db_password"])
+	if err := matterclock.SetTarget(e.ctx, mdb, string(e.open.ID), 50, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Schemas().Lock(e.ctx, "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	relink := core.ModuleRelinker(e.svc.Schemas(), e.app.Pool)
+	source := e.matter("Unlinked source", e.open.PracticeAreaID)
+	if _, err := e.app.Practice.MergeMatter(e.ctx, e.attorney, e.open.ID, e.walled.ID, relink); err == nil || !strings.Contains(err.Error(), "matter-clock") {
+		t.Fatalf("merge with a linked disabled module: %v", err)
+	}
+	got, err := e.app.Practice.MergeMatter(e.ctx, e.attorney, source.ID, e.open.ID, relink)
+	if err != nil || got.ArchivedID != source.ID || len(got.Relinked) != 0 {
+		t.Fatalf("unlinked source merge: %+v %v", got, err)
+	}
+}

@@ -34,7 +34,7 @@ log=$(mktemp)
 # The build tag also compiles the rest of the package. This list is every
 # Test in the integration files, not the sshd and Compose tests.
 # 30 minute limit: docs/decisions/2026-12-12-supervisor-test-time-limit.md.
-if ! go test -tags=integration -count=1 -timeout 30m -v ./internal/supervisor/ -run '^(TestPostgresRestoreReplacesEvolvedSchema|TestUpdateRollbackKeepsWriteAfterSnapshot|TestPostgres17Swap|TestDelayedRenameCannotCommitAfterRecovery|TestInFlightRenameCannotCommitAfterAFailedRestore|TestCommittedRenameSurvivesLostJournal|TestOwnedTempDatabaseSurvivesOnlyWhenVerified|TestUnverifiedAllocationRestartsWriters|TestRolledBackRecoveryKeepsRecreatedFreshDatabase|TestLostCreateAcknowledgmentRecoversWriters|TestSwapIntentBeforePromoteCannotCommitAfterRecovery|TestReplacedCleanupVerifiesIdentity|TestEarlierCleanupFollowsTheNextRestore|TestWrongClusterAbsenceStaysPending|TestDifferentClusterIsRejected|TestRestoreKeepsCoreRoleOwnership|TestRestoreSealsLedgers|TestSnapshotDumpReadsFromTheSnapshot)($|/)' >"$log" 2>&1; then
+if ! go test -tags=integration -count=1 -timeout 30m -v ./internal/supervisor/ -run '^(TestPostgresRestoreReplacesEvolvedSchema|TestUpdateRollbackKeepsWriteAfterSnapshot|TestPostgres17Swap|TestDelayedRenameCannotCommitAfterRecovery|TestInFlightRenameCannotCommitAfterAFailedRestore|TestCommittedRenameSurvivesLostJournal|TestOwnedTempDatabaseSurvivesOnlyWhenVerified|TestUnverifiedAllocationRestartsWriters|TestRolledBackRecoveryKeepsRecreatedFreshDatabase|TestLostCreateAcknowledgmentRecoversWriters|TestSwapIntentBeforePromoteCannotCommitAfterRecovery|TestReplacedCleanupVerifiesIdentity|TestEarlierCleanupFollowsTheNextRestore|TestWrongClusterAbsenceStaysPending|TestDifferentClusterIsRejected|TestRestoreKeepsCoreRoleOwnership|TestRestoreSealsLedgers|TestSnapshotDumpReadsFromTheSnapshot|TestBackupRestoreWaitsForModuleRelink|TestCarryAppBackupAfterBringBack|TestCarrySchema|TestCarryReadMatchesDump|TestCarryApply|TestCarryApplyRollsBack|TestCarryNoKeyTable|TestCarryNoKeyCopyRemovedAfterRestore|TestCarryNoKeyDeletesOneCopy|TestCarryNoKeyCopiesChangeBeforeWrite|TestCarryAppendOnly|TestCarryIdentityColumn|TestCarryRoundTrip|TestCarryRestoreAndBringBack|TestCarryApplyReindexesBilling|TestCarryFileVersionTaken|TestCarryLookupReadsLiveParents|TestCarryApplyRunsAsTableOwner|TestCarryDomainChecksRunAsTableOwner|TestCarryAppSessionKeepsModuleCodeFromSuperuser|TestCarryAppSessionWritesSealedLedger|TestCarryCommittedWaitsForWriteSession|TestCarryApplyWritesLedgerAsApp|TestCarryApplyChecksRowsInWrite|TestCarryApplyRefusesPointedDelete|TestCarryNewColumnsLiveRows|TestCarryLoginsCutEndsModuleSessions|TestCarryStagedParentThenChild|TestCarryStagedForeignKeyLockTimesOut|TestCarryStagedModuleFailureRollsBackCore|TestCarryStagedRecoveryCommitsPrepared|TestCarryStagedDecisionSaveFailure|TestCarryStagedRecoveryRollsBackUnprepared|TestCarryStagedLoginStaysCut|TestRestorePreservesUnresolvedPrepared|TestCarryReplayCalendarEventNoSecondCopy|TestCarryReplayLawPayChargeNotRepeated|TestCarryReplayRerunIsConflict|TestCarryReplayUnkeyedFlatFeeBundle|TestCarrySettleCommittingBeforeCoreStart|TestCarrySettlePreparingBeforeCoreStart|TestCarrySettleLingeringWriteBeforeCoreStart|TestCarryRowsModuleLoginOffLeavesOthersRead)($|/)' >"$log" 2>&1; then
   cat "$log" >&2
   rm -f "$log"
   exit 1
@@ -62,7 +62,50 @@ for name in \
   TestWrongClusterAbsenceStaysPending \
   TestDifferentClusterIsRejected \
   TestRestoreKeepsCoreRoleOwnership \
-  TestRestoreSealsLedgers
+  TestRestoreSealsLedgers \
+  TestBackupRestoreWaitsForModuleRelink \
+  TestCarryAppBackupAfterBringBack \
+  TestCarrySchema \
+  TestCarryReadMatchesDump \
+  TestCarryApply \
+  TestCarryApplyRollsBack \
+  TestCarryNoKeyTable \
+  TestCarryNoKeyCopyRemovedAfterRestore \
+  TestCarryNoKeyDeletesOneCopy \
+  TestCarryNoKeyCopiesChangeBeforeWrite \
+  TestCarryAppendOnly \
+  TestCarryIdentityColumn \
+  TestCarryRoundTrip \
+  TestCarryRestoreAndBringBack \
+  TestCarryApplyReindexesBilling \
+  TestCarryFileVersionTaken \
+  TestCarryLookupReadsLiveParents \
+  TestCarryApplyRunsAsTableOwner \
+  TestCarryDomainChecksRunAsTableOwner \
+  TestCarryAppSessionKeepsModuleCodeFromSuperuser \
+  TestCarryAppSessionWritesSealedLedger \
+  TestCarryCommittedWaitsForWriteSession \
+  TestCarryApplyWritesLedgerAsApp \
+  TestCarryApplyChecksRowsInWrite \
+  TestCarryApplyRefusesPointedDelete \
+  TestCarryNewColumnsLiveRows \
+  TestCarryLoginsCutEndsModuleSessions \
+  TestCarryStagedParentThenChild \
+  TestCarryStagedForeignKeyLockTimesOut \
+  TestCarryStagedModuleFailureRollsBackCore \
+  TestCarryStagedRecoveryCommitsPrepared \
+  TestCarryStagedDecisionSaveFailure \
+  TestCarryStagedRecoveryRollsBackUnprepared \
+  TestCarryStagedLoginStaysCut \
+  TestRestorePreservesUnresolvedPrepared \
+  TestCarryReplayCalendarEventNoSecondCopy \
+  TestCarryReplayLawPayChargeNotRepeated \
+  TestCarryReplayRerunIsConflict \
+  TestCarryReplayUnkeyedFlatFeeBundle \
+  TestCarrySettleCommittingBeforeCoreStart \
+  TestCarrySettlePreparingBeforeCoreStart \
+  TestCarrySettleLingeringWriteBeforeCoreStart \
+  TestCarryRowsModuleLoginOffLeavesOthersRead
 do
   if ! grep -q -e "=== RUN   ${name}$" "$log"; then
     echo "backup integration did not run ${name}" >&2

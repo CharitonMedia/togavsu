@@ -365,6 +365,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err := pool.PingContext(ctx); err != nil {
 		return fail(fmt.Errorf("core: database: %w", err))
 	}
+	// A bring-back from a backup (the supervisor's carry-over) may still be writing: a
+	// transaction it prepared or a session it writes in is there. Startup waits until
+	// neither is, before it loads practice records and rebuilds trust balances with
+	// their below-zero check (openFinance), so those include every row it wrote.
+	if err := waitForCarryover(ctx, pool, cfg); err != nil {
+		return fail(fmt.Errorf("core: wait for a bring-back: %w", err))
+	}
 	// A firm restored from another computer keeps its own field key, sealed in the
 	// database with this installation's key. Every seal below uses that key.
 	// The installation's own key outlives a database restored from elsewhere, so
@@ -624,13 +631,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// Each request reads a setting or an identity user once however many rows ask
 	// (AC-017); the memo ends with the request, so changes apply from the next one.
 	inner := ui.Handler()
-	app.handler = app.holdGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	app.handler = app.holdGate(app.mergeGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if app.localTestInstall(w, r) {
 			return
 		}
 		r = memoCaller(app.passiveMCP(r))
 		inner.ServeHTTP(w, r.WithContext(practice.WithRequestMemo(r.Context())))
-	}))
+	})))
 	app.handler = saveNavigation(app.answerOwner, app.demoSurface(app.handler))
 	if err := ext.start(ctx); err != nil {
 		return fail(err)

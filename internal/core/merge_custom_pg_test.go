@@ -2,12 +2,87 @@ package core
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
+
+func TestMergeGateKeepsRecoveryAvailable(t *testing.T) {
+	testkit.AdminURL(t)
+	const id = "20261212T120000Z-0123456789abcdef"
+	supervisor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/restores/hold":
+			writeJSON(w, http.StatusOK, map[string]bool{"hold": false})
+		case "/v1/backups/" + id:
+			writeJSON(w, http.StatusOK, map[string]string{"id": id})
+		case "/v1/backups":
+			if r.Method == http.MethodPost {
+				writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{})
+		default:
+			writeJSON(w, http.StatusOK, map[string]any{})
+		}
+	}))
+	t.Cleanup(supervisor.Close)
+	f := newFin(t, func(c *Config) {
+		c.NoBackground = true
+		c.SupervisorURL, c.SupervisorSecret = supervisor.URL, supSecret
+	})
+	if _, err := f.app.Pool.ExecContext(t.Context(), `INSERT INTO core.module_two_phase (nonce, module_id, kind, decided_at)
+		VALUES ('synthetic-relink', 'synthetic-module', 'relink', 1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	anon := newClient(t, f.srv.URL)
+	anon.must(http.StatusOK, "GET", "/login", nil)
+	anon.must(http.StatusOK, "POST", "/api/v1/auth/login", map[string]string{
+		"email": testkit.AdminEmail, "password": testkit.AdminPassword,
+	})
+	f.admin.must(http.StatusOK, "GET", "/admin?tab=backups", nil)
+	f.admin.must(http.StatusOK, "GET", "/api/v1/backups", nil)
+	f.admin.must(http.StatusOK, "GET", "/api/v1/restores", nil)
+	f.staff.must(http.StatusForbidden, "GET", "/api/v1/backups", nil)
+	f.staff.must(http.StatusForbidden, "POST", "/api/v1/restores", map[string]any{})
+	f.admin.must(http.StatusServiceUnavailable, "GET", "/api/v1/matters", nil)
+	f.admin.must(http.StatusServiceUnavailable, "GET", "/api/v1/carryovers", nil)
+
+	for _, name := range []string{"listBackup", "listRestore"} {
+		if failed, result := mcpResult(t, mcpCall(f.admin, name, nil)); failed || result["data"] == nil {
+			t.Fatalf("admin %s during pending merge: %v", name, result)
+		}
+	}
+	args := map[string]any{"path": map[string]string{"backup_id": id}}
+	if failed, result := mcpResult(t, mcpCall(f.admin, "getBackup", args)); failed || result["id"] != id {
+		t.Fatalf("admin getBackup during pending merge: %v", result)
+	}
+	if failed, result := mcpResult(t, mcpCall(f.admin, "createBackup", nil)); failed || result["id"] != id {
+		t.Fatalf("admin createBackup during pending merge: %v", result)
+	}
+	if failed, result := mcpResult(t, mcpCall(f.staff, "getBackup", args)); !failed || result["code"] != "forbidden" {
+		t.Fatalf("staff getBackup during pending merge: %v", result)
+	}
+	for _, name := range []string{"listMatter", "listCarryover", "module.synthetic.read"} {
+		if failed, result := mcpResult(t, mcpCall(f.admin, name, nil)); !failed || result["code"] != domain.CodeMergePending {
+			t.Fatalf("%s during pending merge: %v", name, result)
+		}
+	}
+	list := f.admin.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+	if failed, result := mcpResult(t, list); !failed || result["code"] != domain.CodeMergePending {
+		t.Fatalf("tools/list during pending merge: %v", result)
+	}
+
+	if _, err := f.app.Pool.ExecContext(t.Context(), `DELETE FROM core.module_two_phase WHERE nonce = 'synthetic-relink'`); err != nil {
+		t.Fatal(err)
+	}
+	f.admin.must(http.StatusOK, "GET", "/api/v1/matters", nil)
+}
 
 func eventCount(f *fin, action, record string) int {
 	f.t.Helper()

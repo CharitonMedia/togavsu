@@ -95,12 +95,12 @@ type Store struct {
 	pauseWaits pauseWaits
 	// pauseLimit, when set by tests, replaces the pause limit (pauseLimit const).
 	pauseLimit time.Duration
-	// DumpSnapshot, when set, takes the dump's database snapshot while the modules
-	// are held still and returns the dump that reads from it. The modules run again
+	// DumpSnapshot settles the database before calling freeze, then exports the
+	// snapshot while the modules are still. The modules run again
 	// once their volumes are copied, before the dump starts, so a paused module that
 	// holds a table lock can't stall pg_dump. release ends the snapshot. Without it,
 	// Dump runs while the modules are held.
-	DumpSnapshot func(ctx context.Context) (dump func(context.Context, io.Writer) error, release func(), err error)
+	DumpSnapshot func(ctx context.Context, freeze func() error) (dump func(context.Context, io.Writer) error, release func(), err error)
 	Now          func() time.Time
 	Book         *DestinationBook
 	Outbox       *Outbox
@@ -180,7 +180,7 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 	if err != nil {
 		return BackupMeta{}, err
 	}
-	if s.Dump == nil {
+	if s.Dump == nil && s.DumpSnapshot == nil {
 		return BackupMeta{}, errors.New("database dump is not configured")
 	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
@@ -188,6 +188,7 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 	}
 	unshare := func() { locks.drop(rankModules) }
 	thaw := func() {}
+	freeze := func() error { return nil }
 	defer func() { thaw() }()
 	if err := s.recoverPlaintext(); err != nil {
 		return BackupMeta{}, err
@@ -281,17 +282,20 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 				s.resumeModules(ctx, hold, mods)
 			}
 		}
-		unfreeze, err := s.ModuleData.FreezeModules(ctx, mods)
-		if err != nil {
-			resume()
-			return BackupMeta{}, fmt.Errorf("module data: %w", err)
-		}
-		var once sync.Once
-		thaw = func() {
-			once.Do(func() {
-				unfreeze()
-				resume()
-			})
+		thaw = resume
+		freeze = func() error {
+			unfreeze, err := s.ModuleData.FreezeModules(ctx, mods)
+			if err != nil {
+				return fmt.Errorf("module data: %w", err)
+			}
+			var once sync.Once
+			thaw = func() {
+				once.Do(func() {
+					unfreeze()
+					resume()
+				})
+			}
+			return nil
 		}
 	}
 	dump := s.Dump
@@ -299,18 +303,22 @@ func (s *Store) createLocked(ctx context.Context, reason string, locks *heldLock
 	defer func() { endSnapshot() }()
 	var moduleData []ManifestModuleData
 	copied := false
-	if len(vols) > 0 && s.DumpSnapshot != nil {
-		snap, release, err := s.DumpSnapshot(ctx)
+	if s.DumpSnapshot != nil {
+		snap, release, err := s.DumpSnapshot(ctx, freeze)
 		if err != nil {
 			return BackupMeta{}, fmt.Errorf("database snapshot: %w", err)
 		}
 		dump, endSnapshot = snap, release
-		moduleData, err = s.storeModuleData(ctx, work, vols)
-		if err != nil {
-			return BackupMeta{}, err
+		if len(vols) > 0 {
+			moduleData, err = s.storeModuleData(ctx, work, vols)
+			if err != nil {
+				return BackupMeta{}, err
+			}
+			copied = true
+			thaw()
 		}
-		copied = true
-		thaw()
+	} else if err := freeze(); err != nil {
+		return BackupMeta{}, err
 	}
 	dumpFile, err := os.OpenFile(dumpPath, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -2165,12 +2173,19 @@ func (s *Store) pruneLocked(ctx context.Context, retention time.Duration) (int, 
 		return 0, err
 	}
 	cutoff := s.now().Add(-retention)
+	carryUntil, carrySafety, err := (&CarryStore{Dir: CarryDir(s.Dir)}).carryFileBackups()
+	if err != nil {
+		return 0, fmt.Errorf("check backups needed for carry-over: %w", err)
+	}
 	n := 0
 	for _, meta := range all {
 		if meta.Deleting {
 			continue
 		}
 		if meta.CreatedAt.Before(cutoff) {
+			if carrySafety[meta.ID] || (meta.Files && !meta.CreatedAt.After(carryUntil)) {
+				continue
+			}
 			if meta.reserved(s.now()) || s.remoteRecoveryOpen(meta.ID) {
 				continue
 			}

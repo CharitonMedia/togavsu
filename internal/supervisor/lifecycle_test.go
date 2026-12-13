@@ -2042,33 +2042,32 @@ func TestStalledSSHHandshakeRestartsWriters(t *testing.T) {
 	old := destinationIOTimeout
 	destinationIOTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { destinationIOTimeout = old })
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
+	// Restore validates, encrypts its safety copy, and decrypts again. Keep
+	// archive key stretching out of this I/O timing test, as in the stalled
+	// Postgres cleanup test above.
+	oldKDF := kdfIterations
+	kdfIterations = minKDFIterations
+	t.Cleanup(func() { kdfIterations = oldKDF })
+	// A ProxyCommand connects real OpenSSH to a silent peer over pipes,
+	// without requiring a TCP listener.
+	dir := t.TempDir()
+	handshake := filepath.Join(dir, "handshake")
+	t.Setenv("TOGAVSU_TEST_HANDSHAKE", handshake)
+	proxy := filepath.Join(dir, "silent-peer")
+	if err := os.WriteFile(proxy, []byte(`#!/bin/sh
+touch "$TOGAVSU_TEST_HANDSHAKE"
+exec sleep 30
+`), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	var conns []net.Conn
-	var connMu sync.Mutex
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			connMu.Lock()
-			conns = append(conns, c)
-			connMu.Unlock()
-		}
-	}()
-	t.Cleanup(func() {
-		ln.Close()
-		connMu.Lock()
-		for _, c := range conns {
-			c.Close()
-		}
-		connMu.Unlock()
-	})
-	port := ln.Addr().(*net.TCPAddr).Port
-	dir := t.TempDir()
+	t.Setenv("TOGAVSU_TEST_SSH_PROXY", proxy)
+	client := filepath.Join(dir, "sftp")
+	script := `#!/bin/sh
+exec sftp -F /dev/null -o "ProxyCommand=\"$TOGAVSU_TEST_SSH_PROXY\"" "$@"
+`
+	if err := os.WriteFile(client, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	key := filepath.Join(dir, "id")
 	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-f", key, "-N", "").CombinedOutput(); err != nil {
 		t.Fatalf("key: %v %s", err, out)
@@ -2078,44 +2077,83 @@ func TestStalledSSHHandshakeRestartsWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := testStore(t)
+	// This is the remote-handshake deadline test, not a local disk latency
+	// benchmark. On Linux use a private tmpfs fixture for the synthetic
+	// archive and its scratch data. Keep all actual publication, sync and
+	// restore calls, and the same five-second bound. Other tests exercise
+	// on-disk durability. Executable SSH fixtures stay in t.TempDir().
+	if info, err := os.Stat("/dev/shm"); err == nil && info.IsDir() {
+		root, err := os.MkdirTemp("/dev/shm", "togavsu-ssh-deadline-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.RemoveAll(root); err != nil {
+				t.Error(err)
+			}
+		})
+		store.Dir = filepath.Join(root, "archive")
+		store.Scratch = filepath.Join(root, "scratch")
+		if err := os.Mkdir(store.Dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	meta, err := store.Create(context.Background(), reasonManual)
 	if err != nil {
 		t.Fatal(err)
 	}
 	store.Book = &DestinationBook{Key: testInstallerKey(), Path: filepath.Join(store.Dir, "destinations.json")}
 	if _, err := store.Book.Put(DestinationSpec{
-		ID: "share", Kind: "sftp", Host: "127.0.0.1", User: "backup", Port: port,
+		ID: "share", Kind: "sftp", Host: "127.0.0.1", User: "backup", Port: 22,
 		IdentityFile: key, KnownHosts: known, RemotePath: "/tmp/backups", RetentionDays: 7,
 	}); err != nil {
 		t.Fatal(err)
 	}
+	var start time.Time
+	var stages []string
+	stage := func(name string) { stages = append(stages, fmt.Sprintf("%s at %s", name, time.Since(start))) }
 	store.OpenDestination = func(spec DestinationSpec) (Destination, error) {
-		return &SFTPDestination{Spec: spec, Command: "sftp"}, nil
+		stage("destination open")
+		return &SFTPDestination{Spec: spec, Command: client}, nil
 	}
 	var order []string
 	ops := &Operations{
 		Store: store, Gate: &Gate{}, Now: store.Now,
 		RestoreTimeout: 8 * time.Second,
-		Runtime:        &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "core-1"}}},
-		Passphrase:     func() (string, error) { return store.Passphrase, nil },
+		Runtime: &scriptRuntime{
+			order: &order, cores: []ContainerInfo{{ID: "core-1"}},
+			stopHook:    func() { stage("stop") },
+			beforeStart: func(string) { stage("restart") },
+		},
+		Passphrase: func() (string, error) { return store.Passphrase, nil },
 		ApplyDump: func(context.Context, io.Reader) error {
+			stage("apply")
 			return nil
 		},
 	}
-	start := time.Now()
-	done := make(chan struct{})
-	var rec RestoreRecord
-	var restoreErr error
-	go func() {
-		rec, restoreErr = ops.Restore(context.Background(), meta.ID)
-		close(done)
-	}()
-	<-done
+	start = time.Now()
+	rec, restoreErr := ops.Restore(t.Context(), meta.ID)
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("stalled ssh handshake held writers for %s", elapsed)
+		t.Fatalf("stalled ssh handshake restore took %s (%s): %v", elapsed, strings.Join(stages, ", "), restoreErr)
 	}
-	if restoreErr == nil && rec.Status == "completed" && len(order) == 0 {
-		t.Fatal("restore did not exercise the destination")
+	if _, err := os.Stat(handshake); err != nil {
+		t.Fatalf("SSH never reached the stalled handshake: %v", err)
+	}
+	if restoreErr != nil || rec.Status != "completed" {
+		t.Fatalf("the local restore should finish despite the stalled destination: %+v, %v", rec, restoreErr)
+	}
+	backups, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var destinationErrors []string
+	for _, backup := range backups {
+		if backup.Reason == reasonSafety {
+			destinationErrors = append(destinationErrors, backup.DestinationErrors...)
+		}
+	}
+	if len(destinationErrors) != 1 || !strings.Contains(destinationErrors[0], context.DeadlineExceeded.Error()) {
+		t.Fatalf("the safety backup did not record an SSH destination deadline: %v", destinationErrors)
 	}
 	if !containsStep(order, "stop:core-1") || !containsStep(order, "restart:core-1") {
 		t.Fatalf("writers were not recovered: %v err %v rec %+v", order, restoreErr, rec)

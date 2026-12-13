@@ -12,10 +12,12 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/ledgerseal"
 )
 
@@ -51,18 +53,20 @@ func dumpFrom(bin, databaseURL, snapshot string) func(context.Context, io.Writer
 	}
 }
 
-// SnapshotDumpCommand is Store.DumpSnapshot for pg_dump. It holds a psql session
-// in a read-only repeatable-read transaction, exports its snapshot, and returns a
-// dump that reads from that snapshot. Exporting takes no table locks, so a paused
-// module can't stall it. release ends the session; the dump has to finish first.
-func SnapshotDumpCommand(psqlBin, dumpBin, databaseURL string) func(context.Context) (func(context.Context, io.Writer) error, func(), error) {
+// SnapshotDumpCommand fences module decisions before freezing volumes. Already
+// decided changes finish through the core's normal settlement while the fence is held.
+// Exporting the repeatable-read snapshot then fixes the view before the fence drops.
+// The exporting session stays open until release, after pg_dump has finished.
+func SnapshotDumpCommand(psqlBin, dumpBin, databaseURL string) func(context.Context, func() error) (func(context.Context, io.Writer) error, func(), error) {
 	if psqlBin == "" {
 		psqlBin = "psql"
 	}
-	return func(ctx context.Context) (func(context.Context, io.Writer) error, func(), error) {
+	return func(ctx context.Context, freeze func() error) (func(context.Context, io.Writer) error, func(), error) {
 		if databaseURL == "" {
 			return nil, nil, fmt.Errorf("DATABASE_URL: %w", ErrBadRequest)
 		}
+		ctx, cancel := boundDocker(ctx, databaseIOTimeout)
+		defer cancel()
 		cmd := exec.Command(psqlBin, "-X", "-w", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "--dbname", databaseURL)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
@@ -80,54 +84,133 @@ func SnapshotDumpCommand(psqlBin, dumpBin, databaseURL string) func(context.Cont
 		// read ends once psql closes its output; Wait comes after it, since
 		// Wait closes the pipe the reader is still draining.
 		read := make(chan struct{})
+		stop := make(chan struct{})
 		var once sync.Once
 		release := func() {
 			once.Do(func() {
+				close(stop)
 				_ = stdin.Close()
 				<-read
 				_ = cmd.Wait()
 			})
 		}
-		type line struct {
-			text string
-			err  error
-		}
-		got := make(chan line, 1)
+		got := make(chan string)
 		go func() {
 			defer close(read)
-			r := bufio.NewReader(stdout)
-			for {
-				text, err := r.ReadString('\n')
-				if t := strings.TrimSpace(text); snapshotID.MatchString(t) {
-					got <- line{text: t}
-					_, _ = io.Copy(io.Discard, r)
-					return
-				}
-				if err != nil {
-					got <- line{err: err}
-					return
+			defer close(got)
+			r := bufio.NewScanner(stdout)
+			for r.Scan() {
+				line := strings.TrimSpace(r.Text())
+				if line == snapshotReady || line == snapshotPending || snapshotID.MatchString(line) {
+					select {
+					case got <- line:
+					case <-stop:
+					}
 				}
 			}
 		}()
-		if _, err := io.WriteString(stdin, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSELECT pg_export_snapshot();\n"); err != nil {
+		abort := func() {
 			_ = cmd.Process.Kill()
 			release()
-			return nil, nil, fmt.Errorf("psql: %w", err)
 		}
-		select {
-		case l := <-got:
-			if l.err != nil {
-				release()
-				return nil, nil, fmt.Errorf("psql: snapshot not exported: %s", Scrub(stderr.String()))
+		next := func(script string) (string, error) {
+			if _, err := io.WriteString(stdin, script); err != nil {
+				abort()
+				return "", fmt.Errorf("psql: %w: %s", err, Scrub(stderr.String()))
 			}
-			return dumpFrom(dumpBin, databaseURL, l.text), release, nil
-		case <-ctx.Done():
-			_ = cmd.Process.Kill()
-			release()
-			return nil, nil, ctx.Err()
+			select {
+			case line, ok := <-got:
+				if !ok {
+					release()
+					return "", fmt.Errorf("psql: snapshot not exported: %s", Scrub(stderr.String()))
+				}
+				return line, nil
+			case <-ctx.Done():
+				abort()
+				return "", ctx.Err()
+			}
 		}
+		wait := func(script string) error {
+			for {
+				line, err := next(script)
+				if err != nil {
+					return err
+				}
+				switch line {
+				case snapshotReady:
+					return nil
+				case snapshotPending:
+				default:
+					abort()
+					return errors.New("psql: invalid module transaction fence response")
+				}
+				select {
+				case <-ctx.Done():
+					abort()
+					return ctx.Err()
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
+		}
+		if err := wait(fmt.Sprintf(`SET search_path TO pg_catalog;
+SELECT pg_try_advisory_lock(%d) AS backup_ready \gset
+`, domain.ModuleSnapshotLock) + snapshotStatusSQL); err != nil {
+			return nil, nil, fmt.Errorf("acquire module transaction fence: %w", err)
+		}
+		if err := wait(snapshotSettlementSQL()); err != nil {
+			return nil, nil, fmt.Errorf("wait for module transaction settlement: %w", err)
+		}
+		if freeze != nil {
+			if err := freeze(); err != nil {
+				abort()
+				return nil, nil, err
+			}
+		}
+		snapshot, err := next(fmt.Sprintf(`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SELECT pg_export_snapshot() AS backup_snapshot \gset
+SELECT pg_advisory_unlock(%d);
+\echo :backup_snapshot
+`, domain.ModuleSnapshotLock))
+		if err != nil {
+			return nil, nil, err
+		}
+		if !snapshotID.MatchString(snapshot) {
+			abort()
+			return nil, nil, errors.New("psql: invalid backup snapshot")
+		}
+		return dumpFrom(dumpBin, databaseURL, snapshot), release, nil
 	}
 }
+
+const (
+	snapshotReady     = "BACKUP_READY"
+	snapshotPending   = "BACKUP_PENDING"
+	snapshotStatusSQL = `\if :backup_ready
+\echo ` + snapshotReady + `
+\else
+\echo ` + snapshotPending + `
+\endif
+`
+)
+
+// Poll in read committed mode so each check can see the resolver's latest commits.
+// Undecided or unrecognized prepared work is left to its owner.
+func snapshotSettlementSQL() string {
+	return `SELECT to_regclass('core.module_two_phase') IS NOT NULL AS has_module_decisions \gset
+\if :has_module_decisions
+SELECT NOT EXISTS (` + decidedModulePreparedSQL + `) AS backup_ready \gset
+` + snapshotStatusSQL + `\else
+\echo ` + snapshotReady + `
+\endif
+`
+}
+
+const decidedModulePreparedSQL = `SELECT 1
+FROM pg_prepared_xacts p JOIN core.module_two_phase d
+  ON d.nonce = split_part(p.gid, '.', 3)
+ AND d.kind = split_part(p.gid, '.', 2)
+ AND d.module_id = substring(p.gid FROM '^(?:[^.]*\.){5}(.*)$')
+WHERE p.database = current_database() AND split_part(p.gid, '.', 1) = 'togavsu-2pc'`
 
 // snapshotID matches pg_export_snapshot's output, such as 00000003-0000001B-1.
 var snapshotID = regexp.MustCompile(`^[0-9A-F]+-[0-9A-F]+(-[0-9]+)?$`)
@@ -464,6 +547,75 @@ func (p PostgresCatalog) DropVerified(ctx context.Context, opID, fresh, oid stri
 	return dropVerifiedDatabase(ctx, bin, p.AdminURL, opID, fresh, oid)
 }
 
+// clearPrepared is a read-only gate: the restore coordinator must not decide
+// transactions owned by another protocol. A pending prepared transaction can
+// hold locks or prevent the database swap, so refuse until its owner settles it.
+func clearPrepared(ctx context.Context, list func(context.Context) ([]string, error)) error {
+	gids, err := list(ctx)
+	if err != nil {
+		return fmt.Errorf("read the prepared transactions in the core database: %w", err)
+	}
+	if len(gids) != 0 {
+		return fmt.Errorf("unresolved prepared transactions %q: let their owners settle them, then retry the restore", gids)
+	}
+	return nil
+}
+
+// ClearPreparedCommand is clearPrepared through psql, connected to the core database
+// (databaseURL's database) as the admin (adminURL).
+func ClearPreparedCommand(bin, adminURL, databaseURL string) func(context.Context) error {
+	if bin == "" {
+		bin = "psql"
+	}
+	return func(ctx context.Context) error {
+		name, err := databaseName(databaseURL)
+		if err != nil {
+			return err
+		}
+		return clearPreparedIn(ctx, bin, adminURL, name)
+	}
+}
+
+// clearPreparedIn checks the target database for unresolved prepared work.
+// Each name is read hex encoded, so arbitrary names remain intact.
+func clearPreparedIn(ctx context.Context, bin, adminURL, name string) error {
+	target, err := withDatabase(adminURL, name)
+	if err != nil {
+		return err
+	}
+	// Core owns the decision protocol. Never discard its committed decisions
+	// while taking a safety backup or swapping the database.
+	tables, err := psqlLines(ctx, bin, target, "SELECT to_regclass('core.module_two_phase') IS NOT NULL")
+	if err != nil {
+		return err
+	}
+	if slices.Contains(tables, "t") {
+		decided, err := psqlLines(ctx, bin, target, decidedModulePreparedSQL)
+		if err != nil {
+			return err
+		}
+		if len(decided) > 0 {
+			return errors.New("A committed module change still needs to finish. The restore stopped before discarding it. Let the core settle the change, then retry the restore.")
+		}
+	}
+	list := func(ctx context.Context) ([]string, error) {
+		lines, err := psqlLines(ctx, bin, target, "SELECT encode(convert_to(gid, 'UTF8'), 'hex') FROM pg_prepared_xacts WHERE database = current_database() ORDER BY gid")
+		if err != nil {
+			return nil, err
+		}
+		gids := make([]string, 0, len(lines))
+		for _, l := range lines {
+			raw, err := hex.DecodeString(l)
+			if err != nil {
+				return nil, fmt.Errorf("prepared transaction name %q: %w", l, err)
+			}
+			gids = append(gids, string(raw))
+		}
+		return gids, nil
+	}
+	return clearPrepared(ctx, list)
+}
+
 // swapDatabase renames orig to replaced and fresh to orig in one Postgres
 // transaction, then drops replaced. DROP DATABASE cannot run inside a
 // transaction block (verified on Postgres 17), so the drop stays outside.
@@ -499,7 +651,17 @@ func swapDatabase(ctx context.Context, bin, adminURL, orig, fresh, suffix string
 	if err := ensureRestoreOp(ctx, bin, adminURL, opID, orig, fresh, replaced); err != nil {
 		return err
 	}
-	_, _ = psqlLines(rec, bin, adminURL, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"+orig+"' AND pid <> pg_backend_pid()")
+	terminate := func() {
+		_, _ = psqlLines(rec, bin, adminURL, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"+orig+"' AND pid <> pg_backend_pid()")
+	}
+	terminate()
+	// Postgres won't rename a database that holds a prepared transaction, and one can
+	// have been prepared since the safety backup. Recheck after ending sessions and
+	// refuse unresolved work rather than guessing its outcome.
+	if err := clearPreparedIn(ctx, bin, adminURL, orig); err != nil {
+		return reconcileSwap(ctx, bin, adminURL, opID, orig, fresh, replaced, fmt.Errorf("check prepared transactions in %s before the swap: %w", orig, err))
+	}
+	terminate()
 	txn, err := swapTransactionSQL(opID, orig, fresh, replaced)
 	if err != nil {
 		return err

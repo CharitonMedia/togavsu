@@ -7182,6 +7182,7 @@ class ContractTest(unittest.TestCase):
             [
                 "saveCalendarAccount", "deleteCalendarAccount", "saveCalendarLink", "deleteCalendarLink", "syncCalendarLink", "testCalendarLink", "putFileChunk",
                 "completeFileUpload", "cancelScheduledRestore",
+                "deleteCarryover", "bringBackCarryover", "leaveOutCarryover",
                 "exchangeModuleDeviceGrant",
                 "putModuleSecret",
                 "deleteModuleSecret",

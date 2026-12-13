@@ -29,6 +29,7 @@ var adminAnchors = map[string]string{
 	pagelayout.AdminPanelBackups:        "backups",
 	pagelayout.AdminPanelDestinations:   "backup-destinations",
 	pagelayout.AdminPanelRestore:        "restore",
+	pagelayout.AdminPanelCarryover:      "carryover",
 	pagelayout.AdminPanelUpdates:        "update-history",
 	pagelayout.AdminPanelUserWalls:      "walls",
 	pagelayout.AdminPanelUserDeactivate: "deactivate",

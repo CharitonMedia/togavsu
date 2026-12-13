@@ -13,6 +13,7 @@ required = [
     "  supervisor:",
     "  core:",
     "image: postgres:17",
+    "\"-c\", \"max_connections=100\", \"-c\", \"max_prepared_transactions=100\"",
     "image: caddy:2-alpine",
     "/var/run/docker.sock",
     "POSTGRES_PASSWORD_FILE",

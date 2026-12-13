@@ -58,6 +58,10 @@ type journalRecord struct {
 	// it, so a recovery that finds Files pending with no spool rolls back to it.
 	Files       string `json:"files,omitempty"`
 	FilesSafety string `json:"files_safety,omitempty"`
+	// SafetyID is the safety backup taken before the swap while the work staff saved
+	// after the backup is still to be listed (Operations.carryOver). It is cleared once
+	// that ran, so a recovery doesn't list it twice.
+	SafetyID string `json:"safety_id,omitempty"`
 	// ModuleData is "pending" from the moment a restore spools module data volumes,
 	// before the swap, until they are written. A recovery that finds it pending with
 	// no spool reports that module files weren't put back; ModuleDataSafety is the

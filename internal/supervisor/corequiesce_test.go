@@ -395,6 +395,14 @@ func TestAResumeTheCoreDoesntAnswerHoldsUpNoBackup(t *testing.T) {
 	}
 	close(q.resumeHold)
 	waitFor(t, "both resumes", func() bool { return len(q.callList()) == 4 })
+	// The asynchronous resumes must also finish their durable recovery-record
+	// updates before the fixture's temporary directory can be removed.
+	waitFor(t, "both resume records cleared", func() bool {
+		store.quiesceGate.rec.Lock()
+		defer store.quiesceGate.rec.Unlock()
+		_, err := os.Stat(store.quiesceRecordPath())
+		return os.IsNotExist(err)
+	})
 }
 
 // The startup resume leaves a backup that started in this run to wake the modules

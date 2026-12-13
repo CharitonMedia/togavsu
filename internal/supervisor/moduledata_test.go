@@ -829,7 +829,11 @@ func TestBackupTakesTheDumpSnapshotWhileModulesAreStill(t *testing.T) {
 		t.Error("the dump ran without its snapshot")
 		return nil
 	}
-	store.DumpSnapshot = func(context.Context) (func(context.Context, io.Writer) error, func(), error) {
+	store.DumpSnapshot = func(_ context.Context, freeze func() error) (func(context.Context, io.Writer) error, func(), error) {
+		note("fence")
+		if err := freeze(); err != nil {
+			return nil, nil, err
+		}
 		note("snapshot")
 		return func(ctx context.Context, w io.Writer) error {
 			note("dump")
@@ -846,21 +850,26 @@ func TestBackupTakesTheDumpSnapshotWhileModulesAreStill(t *testing.T) {
 	if _, err := store.Create(context.Background(), reasonManual); err != nil {
 		t.Fatal(err)
 	}
-	want := "freeze:docs,intake|snapshot|export:docs|export:intake|thaw|dump|end"
+	want := "fence|freeze:docs,intake|snapshot|export:docs|export:intake|thaw|dump|end"
 	if got := strings.Join(rt.events, "|"); got != want {
 		t.Fatalf("events %s, want %s", got, want)
 	}
 }
 
-func TestBackupWithoutModulesSkipsTheDumpSnapshot(t *testing.T) {
-	store := testStore(t)
-	store.DumpSnapshot = func(context.Context) (func(context.Context, io.Writer) error, func(), error) {
-		t.Error("snapshot taken with no module to hold")
-		return nil, nil, errors.New("unexpected")
-	}
-	store.ModuleData = &dataRuntime{vols: map[string][]byte{}}
-	if _, err := store.Create(context.Background(), reasonManual); err != nil {
-		t.Fatal(err)
+func TestBackupWithoutVolumesStillTakesTheDumpSnapshot(t *testing.T) {
+	for _, reason := range []string{reasonManual, reasonNightly, reasonPreUpdate, reasonSafety} {
+		t.Run(reason, func(t *testing.T) {
+			store := testStore(t)
+			dump := store.Dump
+			store.Dump = nil
+			store.DumpSnapshot = func(_ context.Context, freeze func() error) (func(context.Context, io.Writer) error, func(), error) {
+				return dump, func() {}, freeze()
+			}
+			store.ModuleData = &dataRuntime{vols: map[string][]byte{}}
+			if _, err := store.Create(context.Background(), reason); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
