@@ -249,6 +249,9 @@ const RestoreFileLockPoll = 25 * time.Millisecond
 // RestoreAuditRetryLimit bounds background retries of an incomplete audit replay.
 const RestoreAuditRetryLimit = time.Minute
 
+// RestoreReservationCleanupTimeout bounds best-effort cleanup during shutdown.
+const RestoreReservationCleanupTimeout = 2 * time.Second
+
 // SavedAnswerTTL limits how long a session's sensitive POST response is kept in
 // memory. SavedAnswerBackTTL limits its body-free navigation tombstone. These
 // are fixed security/lifecycle bounds, not firm-configurable retention policy.

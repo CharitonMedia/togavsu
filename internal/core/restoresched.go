@@ -531,7 +531,7 @@ func (s *restoreSched) fire(p *pendingRestore) {
 	s.inflight.Add(1)
 	s.mu.Unlock()
 	defer s.inflight.Done()
-	defer s.b.releaseSource(p)
+	defer s.b.releaseSourceContext(s.quitCtx(), p)
 
 	ctx, cancel := context.WithTimeout(s.quitCtx(), restoreStartTimeout())
 	defer cancel()
@@ -579,7 +579,10 @@ func (s *restoreSched) close() {
 	if s == nil {
 		return
 	}
-	s.disarm()
+	if done := s.disarm(); done != nil {
+		// Direct Close without StopRestores still gives cleanup its short timeout.
+		<-done
+	}
 	s.quitCtx()
 	s.abort()
 	s.inflight.Wait()
@@ -587,9 +590,9 @@ func (s *restoreSched) close() {
 
 // disarm drops a waiting restore and refuses new ones, without waiting for a start
 // already asking the supervisor.
-func (s *restoreSched) disarm() {
+func (s *restoreSched) disarm() <-chan struct{} {
 	if s == nil {
-		return
+		return nil
 	}
 	s.mu.Lock()
 	s.closed = true
@@ -602,9 +605,19 @@ func (s *restoreSched) disarm() {
 		s.b.dropFormUpload(p)
 		log.Printf("backups: shutting down drops the restore of %s set for %s; it will not start", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339))
 	}
+	if p == nil || p.pinned == "" {
+		s.mu.Unlock()
+		return nil
+	}
+	// StopRestores must return before HTTP draining. The shutdown context
+	// cancels this best-effort release if the remaining grace runs out.
+	done := make(chan struct{})
+	s.inflight.Go(func() {
+		defer close(done)
+		s.b.releaseSourceContext(s.quitCtx(), p)
+	})
 	s.mu.Unlock()
-	// Release outside the mutex, before another process schedules this backup.
-	s.b.releaseSource(p)
+	return done
 }
 
 // wait waits for a start already asking the supervisor, until ctx ends. A start cut

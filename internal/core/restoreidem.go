@@ -490,7 +490,9 @@ func (k *restoreKeys) commitCountdown(p *pendingRestore, beforeRename func() err
 			continue
 		}
 		before := *e
-		e.ok, e.status, e.body, e.at = true, http.StatusAccepted, p.json(), p.createdAt
+		// Start the replay lifetime only after the last possible admission,
+		// even when the countdown exceeds the normal key lifetime.
+		e.ok, e.status, e.body, e.at = true, http.StatusAccepted, p.json(), p.startsAt.Add(restoreStartTimeout())
 		if err := k.saveChecked(beforeRename); err != nil {
 			*e = before
 			return err

@@ -609,6 +609,22 @@ test("an ordinary redirect reads and displays its destination without another GE
   assert.strictEqual(p.requests.filter(r => r.url.includes("error=Invalid")).length, 1);
 });
 
+test("a refused Details edit stays in place even if its destination is unavailable", async () => {
+  const p = load({respond: (now, url, init) => isPost(init)
+    ? {status: 204, headers: {"togavsu-location": "/practice/matters/abc?field_error=Fix+court#details"}}
+    : url.includes("field_error") ? {status: 503} : {status: 200, body: {state: "none"}}});
+  await p.flush();
+  const f = form(p, {method: "post", action: "/practice/matters/abc/field"});
+  f.fields = [["value", "original draft"]];
+  p.doc.dispatch("submit", {target: f});
+  await p.flush();
+  assert.match(f.textContent, /Fix court/);
+  assert.strictEqual(f.fields[0][1], "original draft");
+  assert.deepStrictEqual(p.assigned, []);
+  assert.deepStrictEqual(p.doc.written, []);
+  assert.ok(!p.requests.some(r => r.url.includes("field_error")));
+});
+
 test("confirmed Files layout saves navigate to the destination policy", async () => {
   const target = "/practice/matters/abc/files";
   const p = load({ respond: (now, url, init) => isPost(init)

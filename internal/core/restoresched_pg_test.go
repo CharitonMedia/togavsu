@@ -45,6 +45,7 @@ type countdownSupervisor struct {
 	// journalOnly leaves restores out of the whole list, as a ledger that missed
 	// their line does; GET /v1/restores?request= still finds them in the journal.
 	journalOnly  bool
+	releaseStall chan struct{}
 	refusalCode  string
 	legacyLookup bool          // ignores the request filter and cannot confirm a negative lookup
 	byRequest    []string      // the request ids asked for with ?request=
@@ -80,6 +81,9 @@ func (f *countdownSupervisor) handler() http.Handler {
 			}
 			f.reservation = v.Request
 			if v.Until.IsZero() {
+				if f.releaseStall != nil {
+					<-f.releaseStall
+				}
 				f.reservation = ""
 			}
 		}
@@ -2313,4 +2317,55 @@ func TestRestoreStaleDeferredDeleteCannotEraseReconciledKey(t *testing.T) {
 			t.Fatal("overwrote another process's accepted response")
 		}
 	}
+}
+
+func TestRestoreLongWarningOutlastsKeyLifetime(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.admin.must(200, "PATCH", "/api/v1/settings/api.idempotency_retention_hours", map[string]any{"value": 1})
+	body := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 240}
+	post := func() int {
+		return f.admin.do("POST", "/api/v1/restores", body, "Idempotency-Key", "long-warning").code
+	}
+	if post() != 202 {
+		t.Fatal("schedule failed")
+	}
+	f.clk.advance(4 * time.Hour)
+	f.last(t).fire()
+	b := f.app.backups
+	b.keys = &restoreKeys{file: b.keys.file}
+	b.sched = newRestoreSched(b)
+	if post() != 202 || b.sched.peek() != nil || len(f.sup.asked()) != 1 {
+		t.Fatal("lost 202 armed another restore")
+	}
+}
+func TestRestoreKeyedRefusalKeepsSupervisorStatus(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.sup.refusalCode = "operation_in_progress"
+	body := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": 0}
+	r := f.admin.do("POST", "/api/v1/restores", body, "Idempotency-Key", "busy-admission")
+	if r.code != 409 || !strings.Contains(r.body, "operation_in_progress") {
+		t.Fatalf("refusal: %d %s", r.code, r.body)
+	}
+	f.sup.mu.Lock()
+	f.sup.refusalCode = ""
+	f.sup.mu.Unlock()
+	f.admin.must(201, "POST", "/api/v1/restores", body)
+}
+func TestRestoreShutdownDoesNotBlockHTTPDrain(t *testing.T) {
+	f := newCountdownFixture(t)
+	f.sup.enforceReservation = true
+	stall := make(chan struct{})
+	f.sup.releaseStall = stall
+	defer close(stall)
+	f.admin.must(202, "POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK})
+	done := make(chan struct{})
+	go func() { f.app.StopRestores(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("HTTP drain blocked by supervisor")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.app.WaitRestores(ctx)
 }

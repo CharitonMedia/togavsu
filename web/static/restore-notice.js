@@ -560,7 +560,7 @@
     backButtons(fillOverlay("The next page could not load",
       "Togavsu answered your submission with a redirect. Keep a copy of what you typed and check the result before submitting again."));
   }
-  function receiveRedirect(moved, action, signOut, response, confirmed) {
+  function receiveRedirect(moved, action, signOut, response, confirmed, submittedForm) {
     var u, here;
     try { here = new URL(window.location.href); u = new URL(moved, action); } catch (e) { return destinationFailed(confirmed); }
     if (u.protocol !== "http:" && u.protocol !== "https:") return destinationFailed(confirmed);
@@ -575,6 +575,22 @@
         /^\/matters\/[a-zA-Z0-9-]+\/pleadings$/.test(source.pathname) &&
         /^\/files\/[a-zA-Z0-9-]+\/edit$/.test(u.pathname)) {
       window.location.assign(u.href);
+      return null;
+    }
+    // A refused Details edit redirects back too. Keep the draft and
+    // display its validation message without depending on a second request.
+    if (confirmed && source.origin === here.origin &&
+        /^\/practice\/matters\/[a-zA-Z0-9-]+$/.test(u.pathname) &&
+        source.pathname === u.pathname + "/field" &&
+        (u.searchParams.has("field_error") || !/^Saved .+\.$/.test(u.searchParams.get("notice") || ""))) {
+      var error = el("p", u.searchParams.get("field_error") || "Check the field before submitting again.", "error");
+      error.setAttribute("role", "alert");
+      if (submittedForm) {
+        var prior = submittedForm.querySelector && submittedForm.querySelector(".restore-field-error");
+        if (prior) prior.parentNode.removeChild(prior);
+        error.classList.add("restore-field-error");
+        submittedForm.appendChild(error);
+      }
       return null;
     }
     // A matter overview with module panels has its own frame policy.
@@ -674,7 +690,7 @@
       var moved = (r.headers && r.headers.get && r.headers.get("Togavsu-Location")) || "";
       var signOut = /\/(?:logout|portal\/sign-out)(?:[?#]|$)/.test(action);
       if (moved && r.headers.get("Togavsu-Answer") === "1") return receiveKeptPage(moved, f, action, r.headers.get("Togavsu-Frame-Answer") === "1");
-      if (moved) return receiveRedirect(moved, action, signOut, null, r.status === 204);
+      if (moved) return receiveRedirect(moved, action, signOut, null, r.status === 204, f);
       if (r.redirected) return receiveRedirect(r.url, action, signOut, r);
       // A connection that drops while the answer is read leaves the save's outcome
       // unknown, the same as one that drops before Togavsu answers.

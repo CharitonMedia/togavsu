@@ -138,10 +138,14 @@ func (b *backups) reserveSource(ctx context.Context, p *pendingRestore, until ti
 }
 
 func (b *backups) releaseSource(p *pendingRestore) {
+	b.releaseSourceContext(context.Background(), p)
+}
+
+func (b *backups) releaseSourceContext(parent context.Context, p *pendingRestore) {
 	if p == nil || p.pinned == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), noticeCacheFor())
+	ctx, cancel := context.WithTimeout(parent, domain.RestoreReservationCleanupTimeout)
 	defer cancel()
 	if err := b.reserveSource(ctx, p, time.Time{}); err != nil {
 		log.Printf("backups: reservation will expire automatically: %v", err)
@@ -1558,11 +1562,9 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 	if errors.As(err, &un) {
 		// An unkeyed request has a fresh ID, so the gate refusal cannot
 		// belong to a replay racing a previously accepted submission.
-		var refusal *supError
-		if r.Header.Get("Idempotency-Key") == "" && errors.As(un.err, &refusal) &&
-			(refusal.Status == http.StatusConflict || refusal.Status == http.StatusRequestEntityTooLarge) && refusal.Code != "" {
+		if r.Header.Get("Idempotency-Key") == "" && codedRestoreRefusal(un.err) {
 			b.sched.started(nil, "")
-			return 0, nil, refusal
+			return 0, nil, un.err
 		}
 		// The supervisor may be restoring: hold the slot as running until it says.
 		pend.unkeyed = r.Header.Get("Idempotency-Key") == ""
@@ -1620,6 +1622,9 @@ func (b *backups) startRestore(ctx context.Context, p domain.Principal, src rest
 		switch {
 		case lerr == nil && ok:
 			rec, err = got, nil
+		case lerr == nil && codedRestoreRefusal(err):
+			// The supervisor has confirmed that this request was never admitted.
+			return rec, err
 		default:
 			return rec, errUnsettled{err}
 		}
@@ -1628,6 +1633,11 @@ func (b *backups) startRestore(ctx context.Context, p domain.Principal, src rest
 		b.removeUpload(src.upload)
 	}
 	return rec, err
+}
+
+func codedRestoreRefusal(err error) bool {
+	var refusal *supError
+	return errors.As(err, &refusal) && refusal.Code != "" && (refusal.Status == http.StatusConflict || refusal.Status == http.StatusRequestEntityTooLarge)
 }
 
 // admitUnsure tells whether a failed restore POST may still have started a restore:
