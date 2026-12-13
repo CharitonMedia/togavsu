@@ -15,8 +15,10 @@ assigned ids into passed_acceptance_ids and pending_acceptance_ids; the report's
 pass only when every phase run exited 0 with status pass and nothing is pending.
 --extra adds supplemental fields (notes, CI links), never computed evidence.
 """
+import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -103,6 +105,25 @@ def check_passed(check):
     return check.get("status") == "pass" and type(check.get("exit_code")) is int and check["exit_code"] == 0
 
 
+def verified_review_artifact(directory, entry):
+    if not isinstance(entry, dict) or entry.get("review") != "pass":
+        return None
+    name, expected = entry.get("report"), entry.get("sha256")
+    if not isinstance(name, str) or not name.strip() or not isinstance(expected, str):
+        return None
+    relative = Path(name)
+    if relative.is_absolute():
+        return None
+    try:
+        path = (directory / relative).resolve()
+        if not path.is_relative_to(directory) or not path.is_file() or path.stat().st_size == 0:
+            return None
+        with path.open("rb") as f:
+            return path if hashlib.file_digest(f, "sha256").hexdigest() == expected else None
+    except (OSError, RuntimeError):
+        return None
+
+
 def simplification_audit_passed(phase_dir, tag, revision, check):
     path = os.path.join(phase_dir, "simplification-audit.json")
     if not tag or not check_passed(check) or not os.path.isfile(path):
@@ -113,19 +134,23 @@ def simplification_audit_passed(phase_dir, tag, revision, check):
         audit = json.load(f)
     if not isinstance(audit, dict):
         return False
-    review = audit.get("whole_repository_review")
     if (audit.get("release_tag") != tag or audit.get("tested_revision") != revision
-            or not isinstance(review, str) or not review.strip()
             or count is None or type(audit.get("debt_count")) is not int or audit["debt_count"] != count):
         return False
+    directory = Path(phase_dir).resolve()
+    whole_review = verified_review_artifact(directory, audit.get("whole_repository_review"))
     phases = audit.get("phases")
-    if not isinstance(phases, list) or len(phases) != 7:
+    if not whole_review or not isinstance(phases, list) or len(phases) != 7:
         return False
+    artifacts = {whole_review}
     for item in phases:
         if (not isinstance(item, dict) or type(item.get("phase")) is not int
-                or type(item.get("debt_count")) is not int or item["debt_count"] < 0
-                or any(not isinstance(item.get(key), str) or not item[key].strip() for key in ("report", "review"))):
+                or type(item.get("debt_count")) is not int or item["debt_count"] < 0):
             return False
+        artifact = verified_review_artifact(directory, item)
+        if not artifact or artifact in artifacts:
+            return False
+        artifacts.add(artifact)
     return {item["phase"] for item in phases} == set(range(1, 8))
 
 

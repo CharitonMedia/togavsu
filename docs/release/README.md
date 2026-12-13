@@ -41,9 +41,9 @@ Code PRs run the required product and release checks and receive independent rev
 
 LawLab's Linux workflow provides automated evidence. Its Docker Engine leaves AC-001 and the Docker Desktop gate pending. The certification report needs a separate full run on a Docker Desktop host. Passing subset runs and published-installer checks cannot change the full run's exit code or gate results.
 
-On a Windows or macOS Docker Desktop test host, check out the exact release tag with a clean working tree. Use a shell with the tagged suite's prerequisites, including two disposable Postgres 17 databases, the Postgres 17 client, and access to the registry and release assets. Set `TOGAVSU_TEST_DATABASE_URL`, `TOGAVSU_TEST_DATABASE_URL_B`, `TOGAVSU_PG_DUMP` and `TOGAVSU_PSQL` for those databases and tools. The wrapper supplies the core image's WordCraft tools when needed.
+Run all four phases from an x86-64 WSL 2 Linux distro on a Windows Docker Desktop test host. Enable Docker Desktop's WSL integration for that distro and confirm `uname -m` reports `x86_64` and `docker info --format '{{.OperatingSystem}}'` reports Docker Desktop. The suite executes the Linux WordCraft binary copied from the core image. Check out the exact release tag in the distro's filesystem with a clean working tree. Prepare two disposable Postgres 17 databases, the Postgres 17 client, and access to the registry and release assets. Set `TOGAVSU_TEST_DATABASE_URL`, `TOGAVSU_TEST_DATABASE_URL_B`, `TOGAVSU_PG_DUMP` and `TOGAVSU_PSQL` for those databases and tools. The wrapper supplies the core image's WordCraft tools when needed.
 
-From the tagged checkout, run the following in a POSIX shell. Set `TAG` to the checked-out release. The phase directory is outside the checkout, and each phase retains its own logs, results and actual process exit code.
+From the tagged checkout, run the following in the WSL 2 Linux shell. Set `TAG` to the checked-out release. The phase directory is outside the checkout, and each phase retains its own logs, results and actual process exit code.
 
 ```sh
 TAG=v1.0.0-alpha.1
@@ -86,7 +86,7 @@ The recorder downloads the published install ZIP and recorded digests, checks th
 
 For AC-032, keep the passing `go-ui` result from the tagged full run. It must cover the screen and admin-tab inventory, help icon links and role tutorials.
 
-For AC-034, put the reviewed whole-repository audit in `simplification-audit.json` in the phase directory. Include `release_tag`, `tested_revision`, `whole_repository_review`, `debt_count` and a `phases` list with one entry for each of phases 1 through 7. Each entry gives its integer `phase`, `report` reference, explicit `review` result and integer `debt_count`. The overall count must match the tagged run's passing debt audit. The report writer leaves either criterion pending while its evidence is missing or fails validation.
+For AC-034, place the completed whole-repository review and all seven phase reports in the phase directory, with an index named `simplification-audit.json`. The index has `release_tag`, `tested_revision`, `debt_count`, a `whole_repository_review` object and a `phases` list with one entry for each phase from 1 through 7. The whole-repository entry and each phase entry have a `report` path relative to the phase directory, the file's hexadecimal `sha256`, and an explicit `review` result. Each phase entry also records its integer `phase` and `debt_count`. A completed passing review records `review` as `pass` only after the operator checks the corresponding report. The writer requires eight distinct, nonempty files that match their recorded hashes, and the overall count must match the tagged run's passing debt audit. Missing files, changed files, and failed or pending reviews keep AC-034 pending.
 
 Run `python3 scripts/release/write_report.py /path/to/phase-results --task release-certification` from the integration checkout with release tags fetched. For a fresh run at an older tag such as `v1.0.0-alpha.1`, the writer can read the tag from a successful signed-release verifier result. It accepts that tag only when it resolves to the revision tested by all four phases.
 

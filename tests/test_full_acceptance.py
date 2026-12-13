@@ -504,10 +504,16 @@ class FinalReleaseReport(unittest.TestCase):
         return path
 
     def write_audit(self, tag="v1.0.0", count=2, phases=range(1, 8)):
+        def review(name):
+            return {"report": name, "review": "pass",
+                    "sha256": hashlib.sha256(Path(self.dir, name).read_bytes()).hexdigest()}
+
+        names = ["release-audit.md", *(f"phase-{phase}.md" for phase in phases)]
+        for name in names:
+            Path(self.dir, name).write_text(f"Completed simplification review for {name}. Debt count: 2.\n")
         audit = {"release_tag": tag, "tested_revision": self.REV, "debt_count": count,
-                 "whole_repository_review": "Reviewed the release tree and existing debt.",
-                 "phases": [{"phase": phase, "report": f"phase-{phase}.md", "review": "Reviewed", "debt_count": 2}
-                            for phase in phases]}
+                 "whole_repository_review": review(names[0]),
+                 "phases": [dict(review(f"phase-{phase}.md"), phase=phase, debt_count=2) for phase in phases]}
         Path(self.dir, "simplification-audit.json").write_text(json.dumps(audit), encoding="utf-8")
 
     def write_all(self, **over):
@@ -607,6 +613,24 @@ class FinalReleaseReport(unittest.TestCase):
         for kwargs in ({"count": 3}, {"phases": range(1, 7)}, {"tag": "v1.0.1"}):
             with self.subTest(kwargs=kwargs):
                 self.write_audit(**kwargs)
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertEqual(report["status"], "pending")
+                self.assertEqual(report["pending_acceptance_ids"], ["AC-034"])
+
+    def test_failed_pending_or_missing_review_artifacts_keep_certification_pending(self):
+        for field, value, whole in (
+            ("review", "pending", False), ("review", "fail", False),
+            ("review", "pending", True), ("review", "fail", True),
+            ("report", "missing-phase-report.md", False), ("report", "missing-audit.md", True),
+            ("sha256", "0" * 64, False),
+        ):
+            with self.subTest(field=field, value=value, whole=whole):
+                self.write_all()
+                path = Path(self.dir, "simplification-audit.json")
+                audit = json.loads(path.read_text())
+                review = audit["whole_repository_review"] if whole else audit["phases"][0]
+                review[field] = value
+                path.write_text(json.dumps(audit), encoding="utf-8")
                 report = self.writer.build(self.TASK, self.dir)
                 self.assertEqual(report["status"], "pending")
                 self.assertEqual(report["pending_acceptance_ids"], ["AC-034"])
