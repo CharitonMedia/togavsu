@@ -41,3 +41,29 @@ await new Promise((r) => setImmediate(r));
 await new Promise((r) => setTimeout(r, 50));
 listeners.message({ origin: "https://firm.example", source: frameWindow, data: { type: "togavsu:result", id: 2, error: "law.profiles.create: refused" } });
 console.log(JSON.stringify({ posted: posted.map((m) => ({ type: m.type, id: m.id, commands: m.commands })), message: elements.message.textContent }));
+
+// A frame marking its local buffer clean is not an acknowledgement from Core.
+const send = (data) => listeners.message({ origin: sandbox.location.origin, source: frameWindow, data });
+for (const [reply, expected] of [
+  [() => Promise.reject(new Error("offline")), "Save unconfirmed"],
+  [() => new Response("", {status: 503}), "Save unconfirmed"],
+  [() => new Response("{", {status: 201}), "Save unconfirmed"],
+  [() => new Response("{}", {status: 201}), "Save unconfirmed"],
+  [() => new Response("", {status: 503, headers: {"Togavsu-Unavailable": "held"}}), "Not saved"],
+  [() => new Response("{}", {status: 409}), "Not saved"],
+  [() => new Response('{"number":3}', {status: 201}), "Saved as version 3"],
+]) {
+  let calls = 0;
+  sandbox.confirm = () => true;
+  sandbox.fetch = async () => { calls++; return reply(); };
+  send({type: "wordcraft:save", bytes: new ArrayBuffer(1)});
+  send({type: "wordcraft:dirty", dirty: false});
+  await new Promise(r => setImmediate(r));
+  if (elements.state.textContent !== expected || calls !== 1) throw Error("Expected " + expected + ", got " + elements.state.textContent);
+  if (expected === "Save unconfirmed") {
+    send({type: "wordcraft:dirty", dirty: false});
+    sandbox.confirm = () => false;
+    send({type: "wordcraft:save", bytes: new ArrayBuffer(1)});
+    if (calls !== 1 || !elements.message.textContent.includes("check version history")) throw Error("Unconfirmed save retried or warning lost");
+  }
+}

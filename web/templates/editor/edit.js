@@ -18,6 +18,7 @@
   var message = document.getElementById("message");
   var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
   var dirty = false, lost = false, closing = false, runId = 0;
+  var saving = false, skipped = false, saveIssue = "";
   var RENEW_MS = 60 * 1000;
 
   function show(text) { message.textContent = text; message.hidden = !text; }
@@ -64,17 +65,43 @@
       download(name, m.bytes);
       return;
     }
+    if (saving) {
+      skipped = true;
+      show("A save is still in progress. Check the result before saving your latest changes.");
+      return;
+    }
+    if (saveIssue === "Save unconfirmed" &&
+        !confirm("The previous save may have created a version. Check version history first. Save another version?")) return;
+    saving = true;
+    skipped = false;
+    dirty = false;
+    saveIssue = "";
+    show("");
     setState("Saving…");
     fetch(base + "/edit/save", {
       method: "POST", credentials: "same-origin", body: m.bytes,
       headers: headers({ "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(name) })
     }).then(function (res) {
-      if (!res.ok) return problem(res).then(function (msg) { throw new Error(msg); });
-      return res.json().then(function (v) { setState("Saved as version " + v.number); show(""); });
-    }).catch(function (e) {
-      setState("Not saved", "dirty");
-      show("The save did not go through: " + e.message + ". Your changes are still in the editor.");
-    });
+      if (res.redirected) throw new Error();
+      if ((res.status >= 400 && res.status < 500) ||
+          (res.status === 503 && res.headers.get("Togavsu-Unavailable") === "held")) {
+        saveIssue = "Not saved";
+        setState(saveIssue, "dirty");
+        show("Togavsu refused this save. Your changes are still in the editor.");
+        return problem(res).then(function (msg) {
+          if (msg) show("Togavsu refused this save: " + msg + ". Your changes are still in the editor.");
+        });
+      }
+      if (res.status !== 201) throw new Error();
+      return res.json().then(function (v) {
+        if (!Number.isSafeInteger(v.number) || v.number < 1) throw new Error();
+        setState((dirty || skipped) ? "Unsaved changes" : "Saved as version " + v.number, (dirty || skipped) ? "dirty" : "");
+      });
+    }).catch(function () {
+      saveIssue = "Save unconfirmed";
+      setState(saveIssue, "dirty");
+      show("Togavsu may have saved a new version. Keep the editor open and check version history before saving again.");
+    }).finally(function () { saving = false; });
   }
 
   function saveProfile(profile) {
@@ -113,7 +140,8 @@
       case "wordcraft:ready": open(); break;
       case "wordcraft:save": save(m); break;
       case "wordcraft:dirty":
-        dirty = !!m.dirty;
+        dirty = skipped || !!m.dirty;
+        if (saving || saveIssue) break;
         setState(dirty ? "Unsaved changes" : "", dirty ? "dirty" : "");
         break;
       case "wordcraft:failed":
@@ -128,13 +156,13 @@
     }
   });
   window.addEventListener("beforeunload", function (e) {
-    if (dirty) { e.preventDefault(); e.returnValue = ""; return ""; }
+    if (!closing && (dirty || skipped || saving || saveIssue)) { e.preventDefault(); e.returnValue = ""; return ""; }
   });
   // Closing the tab does not release the lock: it stops renewing and lapses after the
   // Document editor tab's timeout (5 minutes). Close editor releases it at once.
   var close = document.getElementById("close");
   if (close) close.addEventListener("click", function () {
-    if (dirty && !confirm("Leave the editor? Your unsaved changes will be lost.")) return;
+    if ((dirty || skipped || saving || saveIssue) && !confirm("Leave the editor? Changes may be lost. Check version history before saving again.")) return;
     dirty = false;
     release();
     location.href = document.referrer && new URL(document.referrer).origin === location.origin ? document.referrer : "/practice/matters";
