@@ -1,11 +1,6 @@
-"""The signed-release gate in CI (PRD 12, release-final Codex finding P1).
+"""Exercise the release acceptance workflow and signed-release verifier.
 
-scripts/release/verify-release.sh is the signed-release check that Full acceptance runs. These
-tests run the real script in a throwaway git repository, with fake cosign and docker, and prove
-it finds the release tag from git, verifies through COSIGN_BIN, and fails or stays PENDING
-otherwise. Control PR #61 landed the release workflow and the Product CI tag run that the
-release-final lane proposed; the tests below pin what that run needs in the live workflows: a
-v* tag trigger, a full checkout with tags and a cosign pinned to the release workflow's.
+The verifier runs in a temporary git repository with synthetic registry and release assets.
 """
 
 import os
@@ -23,77 +18,49 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LIVE = os.path.join(ROOT, ".github", "workflows", "product-ci.yml")
+ACCEPTANCE = os.path.join(ROOT, ".github", "workflows", "release-acceptance.yml")
+PRODUCT = os.path.join(ROOT, ".github", "workflows", "product-ci.yml")
 RELEASE = os.path.join(ROOT, ".github", "workflows", "release.yml")
 GIT = ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
        "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
-
-# The lines the release-final lane asked Product CI to carry, in order (control PR #61).
-RELEASE_LINES = [
-    "    tags: ['v*']",
-    "          fetch-depth: 0",
-    "          fetch-tags: true",
-    "      - name: Install cosign",
-    "        if: steps.scope.outputs.applies == 'true'",
-    "        env:",
-    "          COSIGN_VERSION: v2.4.1",
-    "          COSIGN_SHA256_AMD64: 8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b",
-    "        run: |",
-    '          curl -fsSL -o "$RUNNER_TEMP/cosign" "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"',
-    '          echo "$COSIGN_SHA256_AMD64  $RUNNER_TEMP/cosign" | sha256sum -c -',
-    '          chmod 755 "$RUNNER_TEMP/cosign"',
-    "          COSIGN_BIN: ${{ runner.temp }}/cosign",
-]
-
 
 def _load(path):
     with open(path, encoding="utf-8") as f:
         return f.read()
 
 
-class LiveProductCI(unittest.TestCase):
-    # Text checks only: the QA venv has no YAML parser.
+class ReleaseAcceptanceWorkflow(unittest.TestCase):
+    # The QA image has no YAML parser.
 
     def setUp(self):
-        self.live = _load(LIVE)
-        lines = self.live.splitlines()
-        start = lines.index("  full-acceptance:")
-        end = next((i for i in range(start + 1, len(lines)) if re.match(r"^  \S", lines[i])), len(lines))
-        self.job = lines[start:end]
+        self.workflow = _load(ACCEPTANCE)
+        self.job = self.workflow.splitlines()
 
-    def test_live_workflow_carries_every_release_line_in_order(self):
-        lines = self.live.splitlines()
-        at = 0
-        for want in RELEASE_LINES:
-            try:
-                at = lines.index(want, at) + 1
-            except ValueError:
-                self.fail("Product CI is missing, or has out of order, the release line: %s" % want)
+    def test_certification_runs_only_for_tag_pushes_and_manual_tag_selection(self):
+        triggers = self.workflow.split("on:\n", 1)[1].split("permissions:", 1)[0]
+        self.assertEqual([line.strip() for line in triggers.splitlines() if re.match(r"^  \S", line)],
+                         ["push:", "workflow_dispatch:"])
+        self.assertIn("    tags: ['v*']", triggers)
+        self.assertIn("      release_tag:\n        description: Release tag to verify\n        required: true", triggers)
+        self.assertNotIn("  full-acceptance:", _load(PRODUCT))
 
-    def test_tag_pushes_trigger_product_ci(self):
-        self.assertRegex(self.live, r"(?m)^  push:\n    branches: \[[^\]]+\]\n    tags: \['v\*'\]\n  pull_request:")
-
-    def test_full_acceptance_job_can_find_and_verify_a_signed_tag(self):
+    def test_certification_checks_out_and_verifies_the_same_tag(self):
         job = self.job
         self.assertIn("    name: Full acceptance", job)
         checkout = job.index("      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262")
-        self.assertEqual(job[job.index("        with:", checkout):job.index("        with:", checkout) + 4], [
-            "        with:",
-            "          persist-credentials: false",
-            "          fetch-depth: 0",
-            "          fetch-tags: true",
-        ])
+        self.assertIn("          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}", job[checkout:checkout + 8])
+        self.assertIn("          fetch-depth: 0", job[checkout:checkout + 8])
+        self.assertIn("          fetch-tags: true", job[checkout:checkout + 8])
         install = job.index("      - name: Install cosign")
         run = job.index("      - name: Full acceptance (all 52 criteria and every release gate)")
         self.assertLess(checkout, install)
         self.assertLess(install, run)
-        self.assertEqual(job[install + 1], "        if: steps.scope.outputs.applies == 'true'")
+        self.assertIn('          echo "$COSIGN_SHA256_AMD64  $RUNNER_TEMP/cosign" | sha256sum -c -', job[install:run])
         step = job[run:job.index("        run: sh scripts/ci/full-acceptance.sh", run) + 1]
         self.assertIn("          COSIGN_BIN: ${{ runner.temp }}/cosign", step)
-        # Release verification runs on tags or explicit dispatch, never on code PRs.
-        self.assertIn("    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))", job)
         self.assertIn("          GH_TOKEN: ${{ github.token }}", step)
-        self.assertIn("            push:refs/tags/v*|workflow_dispatch:*) echo \"applies=true\" >> \"$GITHUB_OUTPUT\" ;;", job)
+        self.assertIn("          TOGAVSU_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}", step)
+        self.assertNotIn("continue-on-error", "\n".join(step))
 
     def test_cosign_pin_matches_the_release_workflow(self):
         release = _load(RELEASE)
@@ -101,11 +68,9 @@ class LiveProductCI(unittest.TestCase):
             pinned = re.search(r"^  %s: (\S+)$" % name, release, re.M).group(1)
             self.assertIn("          %s: %s" % (name, pinned), self.job)
 
-    def test_no_new_permissions_or_secrets(self):
-        self.assertRegex(self.live, r"(?m)^permissions:\n  contents: read\n(?=[^ \t])")
-        for line in RELEASE_LINES:
-            self.assertNotIn("secrets", line)
-            self.assertNotIn("permissions", line)
+    def test_only_read_access_and_no_secrets(self):
+        self.assertRegex(self.workflow, r"(?m)^permissions:\n  contents: read\n(?=[^ \t])")
+        self.assertNotIn("secrets.", self.workflow)
 
 
 def _exe(path, body):
@@ -221,7 +186,7 @@ class VerifyRelease(unittest.TestCase):
     def test_tag_from_git_verifies_all_images_through_cosign_bin(self):
         # What fetch-tags gives the CI checkout: the tag is found from git, not from the env.
         self.tag("v1.0.0")
-        r = self.run_verify()
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         calls = self.cosign_calls()
         refs = ["registry.invalid/synthetic/" + image + ":v1.0.0" for image in ("togavsu-core", "togavsu-supervisor", "togavsu-laya")] + self.module_refs

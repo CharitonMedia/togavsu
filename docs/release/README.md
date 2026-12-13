@@ -9,9 +9,10 @@ Patrick approved splitting the core release on 2026-11-13 (control PR #50):
 - `release` (the release candidate) merges the integrated core with its 48 assigned criteria passing: every PRD 12 criterion except AC-001, AC-002, AC-017 and AC-041. Its phase cases are `candidate-acceptance` (the 48), `signed-images-updater-load` (AC-013, AC-016) and `backup-restore` (AC-018, AC-040), each run in subset mode. It does not tag, sign or publish anything.
 - `release-api-coverage`: AC-002 (every contract operation mounted).
 - `release-perf`: AC-017 (p95 performance).
-- `release-final`: AC-001 (clean Docker Desktop install), AC-041 (Word opens editor files with no repair prompt), the release gates, and the signed release. It runs all 52 criteria and every gate.
+- `release-final` integrates the release tooling through review and product CI.
+- `release-certification` is the operator-run check of a specific release tag. It covers all 52 criteria and every release gate.
 
-- [acceptance-evidence.json](acceptance-evidence.json): each of the 52 PRD 12 criteria, the executable checks that prove it, and any gap no check proves yet. Two release gates sit beside them.
+- [acceptance-evidence.json](acceptance-evidence.json): each of the 52 PRD 12 criteria, the executable checks that prove it, and any gap no check proves yet. Three release gates sit beside them.
 - [INSTALL.md](INSTALL.md): the firm's install and operations guide (Docker Desktop install, first-run, updates, backups, restore, removal).
 - [simplification-audit.md](simplification-audit.md): the whole-repository simplification review before the release tag.
 - [LICENSE](../../LICENSE): the license for Togavsu. [License summary](../../LICENSE-SUMMARY.md) explains its terms.
@@ -26,15 +27,15 @@ Patrick approved splitting the core release on 2026-11-13 (control PR #50):
 - A check that prints `PENDING`, or whose prerequisites (Docker, the two Postgres databases, the Postgres 17 client, the core image's wordcraft-cli) are missing, is not a pass.
 - The release passes only when all 52 criteria pass, every gate passes, and the working tree is clean. Otherwise the script exits 1.
 
-Subset mode: `TOGAVSU_ACCEPTANCE_IDS=AC-013,AC-016 sh scripts/ci/full-acceptance.sh` (it passes `--ids` to the runner) runs the checks of exactly the listed criteria and decides only those. It decides no release gate, since the gates belong to the full run on release-final. It exits 0 only when every listed criterion passes on a clean tree, 1 otherwise, and 2 when the list is empty or names an id that is not in docs/build/acceptance.json. With the variable unset the script runs all 52 criteria and every gate, as before. `tests/test_full_acceptance.py` covers both modes. `--check ID` runs single checks; `--list` prints them.
+Subset mode: `TOGAVSU_ACCEPTANCE_IDS=AC-013,AC-016 sh scripts/ci/full-acceptance.sh` (it passes `--ids` to the runner) runs the checks of exactly the listed criteria and decides only those. It decides no release gate, since the gates belong to full release certification. It exits 0 only when every listed criterion passes on a clean tree, 1 otherwise, and 2 when the list is empty or names an id that is not in docs/build/acceptance.json. With the variable unset the script runs all 52 criteria and every gate, as before. `tests/test_full_acceptance.py` covers both modes. `--check ID` runs single checks; `--list` prints them.
 
 `scripts/release/write_report.py PHASE_DIR [--task ID]` writes the report from one subset run per phase case of a release assignment in docs/build/tasks.json (default `release`) to its `report_path`. It refuses runs that aren't exact subset runs of the mapped ids, ran on a dirty tree, or ran at different revisions.
 
-For `release-final` (`--task release-final`, a `full_acceptance` assignment) the `full-acceptance` phase must be the full run (`sh scripts/ci/full-acceptance.sh`, all 52 criteria and every gate), not a subset; its other phases (`desktop-install`, `signed-images-updater-load`, `backup-restore`) are subset runs at the same clean revision. The report carries the full run's `release_gates`, and its status is pass only when every phase exited 0, no criterion is pending and every gate passed. `tests/test_full_acceptance.py` (`FinalReleaseReport`) covers it.
+For `release-certification` (`--task release-certification`, a `full_acceptance` assignment) the `full-acceptance` phase must be the full run (`sh scripts/ci/full-acceptance.sh`, all 52 criteria and every gate), not a subset; its other phases (`desktop-install`, `signed-images-updater-load`, `backup-restore`) are subset runs at the same clean revision. The report records the release tag, tested revision and gate results in `docs/build/reports/release-certification.json`. It passes only when a tag is recorded, every phase exited 0, all criteria passed and every configured gate passed. `tests/test_full_acceptance.py` (`FinalReleaseReport`) covers it.
 
 ## Code acceptance versus release evidence (owner decision, 2026-12-13)
 
-Code PRs are evaluated by the required product CI and their focused tests. Release evidence is a separate record for a specific tagged revision; it is not a prerequisite to integrating release tooling. The Full acceptance job runs on release tags or explicit manual dispatch, not on PRs. Its result remains strict: no missing evidence is a pass. The existing `release-final.json` is historical evidence for the revision it names, not a current release certification or code merge report.
+Code PRs run the required product and release checks and receive independent review. The [Release acceptance workflow](../../.github/workflows/release-acceptance.yml) runs on a release tag push or by manual dispatch with `release_tag` set. It checks out that tag, verifies signatures and assets for that same tag, and uploads the acceptance results even when a check fails. Reusing same-revision test results still reruns signature verification. The historical `release-final.json` records the pending result at its named revision.
 
 The alpha `v1.0.0-alpha.1` was published on 2026-12-10. Its release assets include `desktop-install-windows.txt`, `digests.json`, `modules.json`, 15 signed module manifests and the install ZIP. Asset presence is not verification. Review the Windows record, obtain macOS evidence if absent, and verify the exact published tag and signatures separately. AC-041 operator evidence is already tracked on main. Record all outstanding checks honestly against the specific release revision; do not republish or change a tag to satisfy a code PR.
 
@@ -52,7 +53,7 @@ The runner refuses an entry missing any of the first five, or one whose `reprodu
 
 ## Release gates
 
-The gates are decided only by the full release-verification run. The first two can't pass from a lane runner (below); the third is the product CI suites.
+The full release-verification run evaluates every gate. The signed-release gate needs access to the release artifacts. The Docker Desktop gate needs an operator run on Docker Desktop. The product-suites gate runs the executable suites.
 
 
 | Gate | Check | Passes when |
@@ -61,7 +62,7 @@ The gates are decided only by the full release-verification run. The first two c
 | docker-desktop | `scripts/release/desktop-install.sh` | It runs on Docker Desktop (Windows or macOS) and a clean install of the tested revision passes the first-run checks. It refuses any other engine. |
 | product-suites | the Core, API contract, QA harness, Supervisor, Backup integration, UI QC and Compose first-run scripts | Every product CI suite passes at the tested revision, not only the checks a criterion names. |
 
-The signed-release and docker-desktop gates can't pass from a lane runner: the release private key is kept off GitHub by design, nothing here can push images or tags, and GitHub's Linux runners have Docker Engine, not Docker Desktop.
+The verification workflow uses public keys and read access to published artifacts. The integration lead runs the clean Docker Desktop installs and records the platform evidence for the tagged revision.
 
 ## Release signing
 
@@ -202,10 +203,6 @@ editing and removing local keys write `signing_key.added`, `.updated` and `.remo
 PATCH of the built-in row is forbidden. Marketplace-published keys and local keys remain
 independent sources of trust.
 
-## Proposed CI change
+## Release verification tests
 
-The Full acceptance job is in `.github/workflows/product-ci.yml` (control PRs #46 and #50). It runs all 52 criteria and every gate on release tags and explicit manual verification. PRs retain the required product checks; the release report is separate. The release candidate proposes no product-ci.yml change. The earlier full-acceptance patch is removed because it is obsolete.
-
-The release workflow is live at `.github/workflows/release.yml` (control PR #61), which also added the `v*` tag trigger, the tag-fetching checkout and the pinned cosign install to Product CI's Full acceptance job. The earlier proposal copy under `docs/release/proposed-ci/` is removed.
-
-`tests/test_release_ci.py` checks the live workflows: the `v*` tag trigger, the tag-fetching Full acceptance checkout, the Install cosign step before Full acceptance with `COSIGN_BIN`, a cosign pin that matches `release.yml`, and no new permissions or secrets in Product CI. The same file runs the real `verify-release.sh` against fake cosign and docker: PENDING on an untagged revision, pass on a git tag with both images verified through `COSIGN_BIN`, and failure for an unsigned image, a missing cosign, a missing key or a supervisor image that ships a different key. The docker-desktop gate and AC-001 still cannot pass on a GitHub-hosted Linux runner.
+`tests/test_release_ci.py` checks that Release acceptance selects the same tag at checkout and verification, uses a checksum-pinned cosign, and has read-only repository access. It runs `verify-release.sh` with synthetic artifacts and exercises verification of all 18 image references, untagged and mismatched revisions, invalid signatures, and missing or mismatched public keys.

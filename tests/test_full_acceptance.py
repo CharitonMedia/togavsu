@@ -63,15 +63,18 @@ class SyntheticRepo(unittest.TestCase):
         subprocess.run(GIT + ["add", "-A"], cwd=self.repo, check=True)
         subprocess.run(GIT + ["commit", "-qm", "synthetic"], cwd=self.repo, check=True)
 
-    def run_script(self, ids=None):
+    def run_script(self, ids=None, *args, release_tag=None):
         env = dict(os.environ)
         env.pop("TOGAVSU_ACCEPTANCE_IDS", None)
+        env.pop("TOGAVSU_RELEASE_TAG", None)
+        if release_tag is not None:
+            env["TOGAVSU_RELEASE_TAG"] = release_tag
         if ids is not None:
             env["TOGAVSU_ACCEPTANCE_IDS"] = ids
         # A set wordcraft path keeps the script from building the core image.
         env["TOGAVSU_WORDCRAFT_CLI"] = "/nonexistent/wordcraft-cli"
         env["TOGAVSU_ACCEPTANCE_OUT"] = os.path.join(self.repo, "out")
-        proc = subprocess.run(["sh", "scripts/ci/full-acceptance.sh"], cwd=self.repo, env=env,
+        proc = subprocess.run(["sh", "scripts/ci/full-acceptance.sh", *args], cwd=self.repo, env=env,
                               capture_output=True, text=True)
         results = None
         path = os.path.join(self.repo, "out", "results.json")
@@ -125,6 +128,19 @@ class FullAcceptanceSubset(SyntheticRepo):
         self.assertEqual(ran, ["bad", "gate-check", "ok-a", "ok-b", "says-pending"])
         self.assertEqual(res["mode"], "full")
         self.assertEqual(sorted(res["criteria"]), sorted(EVIDENCE["criteria"]))
+        self.assertEqual(res["release_gates"], {"signed-release": "pending"})
+
+    def test_release_signatures_are_rechecked_when_reusing_same_revision_results(self):
+        _, prior, _ = self.run_script(release_tag="v1.0.0-rc.1")
+        prior["checks"]["gate-check"]["status"] = "pass"
+        prior_file = os.path.join(self.repo, "out", "prior.json")
+        with open(prior_file, "w") as f:
+            json.dump(prior, f)
+        os.remove(os.path.join(self.repo, "ran-gate-check"))
+        proc, res, ran = self.run_script(None, "--reuse", prior_file, release_tag="v1.0.0")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("gate-check", ran)
+        self.assertEqual(res["release_tag"], "v1.0.0")
         self.assertEqual(res["release_gates"], {"signed-release": "pending"})
 
     def test_subset_on_a_dirty_tree_does_not_pass(self):
@@ -341,7 +357,7 @@ class ReleaseReport(unittest.TestCase):
 
 
 class FinalReleaseReport(unittest.TestCase):
-    TASK = {"id": "release-final", "full_acceptance": True, "acceptance_ids": ["AC-001", "AC-013", "AC-018"],
+    TASK = {"id": "release-certification", "full_acceptance": True, "acceptance_ids": ["AC-001", "AC-013", "AC-018"],
             "phase_acceptance": {"full-acceptance": ["AC-001", "AC-013", "AC-018"], "desktop-install": ["AC-001"],
                                  "signed-images-updater-load": ["AC-013"], "backup-restore": ["AC-018"]}}
     REV = "c" * 40
@@ -351,7 +367,7 @@ class FinalReleaseReport(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
         self.writer = _load_writer()
 
-    def write_phase(self, phase, ids, failing=(), mode=None, gates=None):
+    def write_phase(self, phase, ids, failing=(), mode=None, gates=None, tag="v1.0.0"):
         whole = phase == "full-acceptance"
         gates = gates if gates is not None else (dict.fromkeys(self.writer.configured_gates(), "pass") if whole else {})
         ok = not failing and all(v == "pass" for v in gates.values())
@@ -360,6 +376,7 @@ class FinalReleaseReport(unittest.TestCase):
                "passed_acceptance_ids": [i for i in ids if i not in failing],
                "pending_acceptance_ids": [i for i in ids if i in failing],
                "release_gates": gates,
+               "release_tag": tag if whole else None,
                "criteria": {i: {"reasons": ["chk fail"] if i in failing else []} for i in ids},
                "checks": {"chk": {"command": "true", "exit_code": 0, "status": "pass"}}}
         with open(os.path.join(self.dir, phase + ".json"), "w") as f:
@@ -374,8 +391,9 @@ class FinalReleaseReport(unittest.TestCase):
     def test_full_run_and_passing_phases_give_a_passing_final_report(self):
         self.write_all()
         r = self.writer.build(self.TASK, self.dir)
-        self.assertEqual((r["task_id"], r["status"], r["exit_code"]), ("release-final", "pass", 0))
+        self.assertEqual((r["task_id"], r["status"], r["exit_code"]), ("release-certification", "pass", 0))
         self.assertEqual(r["command"], "sh scripts/ci/full-acceptance.sh")
+        self.assertEqual(r["release_tag"], "v1.0.0")
         self.assertEqual(r["pending_acceptance_ids"], [])
         self.assertEqual(r["release_gates"], dict.fromkeys(self.writer.configured_gates(), "pass"))
         self.assertNotIn("missing_release_gates", r)
@@ -411,10 +429,16 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual(r["status"], "pending")
         self.assertEqual(r["missing_release_gates"], ["docker-desktop"])
 
+    def test_untagged_full_run_cannot_certify_a_release(self):
+        self.write_all(**{"full-acceptance": {"tag": None}})
+        r = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(r["status"], "pending")
+        self.assertIsNone(r["release_tag"])
+
     def test_extra_cannot_replace_computed_evidence(self):
         self.write_all(**{"full-acceptance": {"gates": {"signed-release": "pending"}}})
         report = self.writer.build(self.TASK, self.dir)
-        for key in ("status", "tested_revision", "release_gates", "missing_release_gates", "passed_acceptance_ids", "phase_cases"):
+        for key in ("status", "tested_revision", "release_tag", "release_gates", "missing_release_gates", "passed_acceptance_ids", "phase_cases"):
             with self.subTest(key=key), self.assertRaises(SystemExit):
                 self.writer.add_extra(report, {key: "pass"})
         with self.assertRaises(SystemExit):

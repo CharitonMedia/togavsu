@@ -29,10 +29,12 @@ if [[ -z $tag ]]; then
 fi
 release_tag "$tag" || release_fail "not a release tag: $tag"
 if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
-  [[ $(git -C "$release_root" rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) == $(git -C "$release_root" rev-parse HEAD) ]] || release_fail "release acceptance tag does not match tested revision"
+  tested_revision=$(git -C "$release_root" rev-parse --verify HEAD) || release_fail "cannot identify tested revision"
+  tagged_revision=$(git -C "$release_root" rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) || release_fail "release acceptance tag does not match tested revision"
+  [[ $tagged_revision == "$tested_revision" ]] || release_fail "release acceptance tag does not match tested revision"
 fi
-# Draft release assets need a signed-in gh. A GitHub Actions job without a token (Product
-# CI's full acceptance on a tag) cannot read them, so the gate stays pending there.
+# Draft release assets need a signed-in gh with access to the release. A job without
+# a token cannot read them, so the gate stays pending there.
 if [[ $GH == gh && ${GITHUB_ACTIONS:-} == true && -z ${GH_TOKEN:-} && -z ${GITHUB_TOKEN:-} ]]; then
   echo "PENDING signed release: this job has no GitHub token to read the $tag release assets; the integration lead verifies on the signing machine"
   exit 3

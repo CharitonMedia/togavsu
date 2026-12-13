@@ -3,7 +3,7 @@
 
 usage: python3 scripts/release/write_report.py PHASE_DIR [--task ID] [--extra notes.json]
 
-The assignment (default release; release-final for the final core release) in
+The assignment (default release; release-certification for a tagged release) in
 docs/build/tasks.json names its acceptance_ids and a phase_acceptance map. PHASE_DIR holds,
 for every phase in that map, <phase>.json (the results.json of
 `TOGAVSU_ACCEPTANCE_IDS=<its ids> sh scripts/ci/full-acceptance.sh`) and <phase>.exit (that
@@ -42,7 +42,7 @@ def build(task, phase_dir):
     assigned = task["acceptance_ids"]
     full = bool(task.get("full_acceptance"))
     cases, runs = [], {}
-    for phase, mapped in task["phase_acceptance"].items():
+    for phase, mapped in task.get("phase_acceptance", {}).items():
         with open(os.path.join(phase_dir, phase + ".json")) as f:
             res = json.load(f)
         with open(os.path.join(phase_dir, phase + ".exit")) as f:
@@ -67,6 +67,8 @@ def build(task, phase_dir):
             "passed_acceptance_ids": res["passed_acceptance_ids"],
             "pending_acceptance_ids": res["pending_acceptance_ids"],
         })
+    if not cases:
+        raise SystemExit(task["id"] + " has no acceptance report phases")
     revisions = {r["tested_revision"] for r in runs.values()}
     if len(revisions) != 1:
         raise SystemExit("phase runs were made at different revisions: " + ", ".join(sorted(revisions)))
@@ -100,11 +102,12 @@ def build(task, phase_dir):
     }
     if full:
         gates = main_run.get("release_gates", {})
+        report["release_tag"] = main_run.get("release_tag")
         report["release_gates"] = gates
         missing = sorted(set(configured_gates()) - set(gates))
         if missing:
             report["missing_release_gates"] = missing
-        if missing or not gates or any(v != "pass" for v in gates.values()):
+        if not report["release_tag"] or missing or any(v != "pass" for v in gates.values()):
             report["status"] = "pending"
     return report
 
@@ -112,7 +115,7 @@ def build(task, phase_dir):
 def add_extra(report, extra):
     if not isinstance(extra, dict):
         raise SystemExit("supplemental report fields must be a JSON object")
-    reserved = set(report) | {"release_gates", "missing_release_gates"}
+    reserved = set(report) | {"release_tag", "release_gates", "missing_release_gates"}
     collisions = sorted(reserved & set(extra))
     if collisions:
         raise SystemExit("supplemental fields cannot replace computed evidence: " + ", ".join(collisions))

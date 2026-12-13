@@ -158,7 +158,7 @@ def verbose(command):
     return re.sub(r"\bgo test (?!-v\b)", "go test -v ", command)
 
 
-def run_check(cid, spec, logdir):
+def run_check(cid, spec, logdir, release_tag=None):
     missing = [n for n in spec.get("needs", []) if not NEEDS[n]()]
     if missing:
         return {"id": cid, "command": spec["command"], "status": "not_run", "exit_code": None,
@@ -166,9 +166,11 @@ def run_check(cid, spec, logdir):
     command = verbose(spec["command"])
     log = os.path.join(logdir, cid + ".log")
     start = time.time()
+    env = dict(os.environ, TOGAVSU_RELEASE_ACCEPTANCE="1")
+    if release_tag is not None:
+        env["TOGAVSU_RELEASE_TAG"] = release_tag
     with open(log, "w") as f:
-        proc = subprocess.run(command, shell=True, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
-                              env=dict(os.environ, TOGAVSU_RELEASE_ACCEPTANCE="1"))
+        proc = subprocess.run(command, shell=True, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, env=env)
     took = round(time.time() - start, 1)
     with open(log, errors="replace") as f:
         text = f.read()
@@ -242,6 +244,12 @@ def main():
         checks = [c for c in checks if c in args.check]
     os.makedirs(args.out, exist_ok=True)
     head, dirty = revision()
+    release_tag = None
+    signature_checks = ev["release_gates"]["signed-release"]["checks"] if "signed-release" in want_gates else []
+    if signature_checks:
+        release_tag = os.environ.get("TOGAVSU_RELEASE_TAG") or subprocess.run(
+            ["git", "describe", "--tags", "--exact-match", head], cwd=ROOT, capture_output=True, text=True
+        ).stdout.strip()
     results = {}
     if args.reuse:
         with open(args.reuse) as f:
@@ -249,10 +257,11 @@ def main():
         if prior.get("tested_revision") != head or prior.get("working_tree_dirty") or dirty:
             print("--reuse results were not recorded at this clean revision", file=sys.stderr)
             return 2
-        results = {c: prior["checks"][c] for c in checks if c in prior.get("checks", {})}
+        # Signatures and assets belong to a tag and may change without a source commit.
+        results = {c: prior["checks"][c] for c in checks if c in prior.get("checks", {}) and c not in signature_checks}
     for cid in [c for c in checks if c not in results]:
         print("== " + cid + ": " + ev["checks"][cid]["command"], flush=True)
-        results[cid] = run_check(cid, ev["checks"][cid], args.out)
+        results[cid] = run_check(cid, ev["checks"][cid], args.out, release_tag if cid in signature_checks else None)
         r = results[cid]
         print("   " + r["status"] + " exit=" + str(r["exit_code"]) + " " + "; ".join(r.get("problems", [])) + r.get("reason", ""), flush=True)
     passed, pending, decided = [], [], {}
@@ -286,6 +295,8 @@ def main():
         "passed_acceptance_ids": passed, "pending_acceptance_ids": pending,
         "release_gates": gates, "criteria": decided, "checks": results,
     }
+    if signature_checks:
+        summary["release_tag"] = release_tag or None
     with open(os.path.join(args.out, "results.json"), "w") as f:
         json.dump(summary, f, indent=2)
         f.write("\n")
