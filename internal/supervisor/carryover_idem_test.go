@@ -588,3 +588,36 @@ func TestCarryTrustPageFlatFeeBundle(t *testing.T) {
 		})
 	}
 }
+
+func TestCarryUnkeyedHourlyTrustTransferBundle(t *testing.T) {
+	c, _, _, _ := testCarryoverWith(t, func(set *CarrySet, db *fakeCarryDB) {
+		invoice := carryDoc("core.billing_records", "invoice", "hourly", `{"AmountPaidCents":500,"BalanceDueCents":0}`)
+		invoice.Op = CarryChanged
+		invoice.RestoredColumns = invoice.SavedColumns
+		invoice.Restored = []string{"invoice", "hourly", `{"AmountPaidCents":0,"BalanceDueCents":500}`}
+		set.Items = append(set.Items, invoice,
+			carryIdemLedger("hourly-debit", "hourly-debit"),
+			carryDoc("core.billing_records", "payment", "hourly", `{"InvoiceID":"hourly","TrustEntryID":"hourly-debit","Destination":"operating","Method":"internal_transfer","AmountCents":500}`),
+		)
+		db.rows[invoice.Key] = invoice.Restored
+		db.schema["core.billing_records"] = CarryLiveTable{Columns: carryDocCols, Key: []string{"kind", "id"}}
+	})
+	bundle := []string{"hourly-debit", "invoice-hourly", "payment-hourly"}
+	for _, key := range bundle {
+		_, err := c.BringBack(t.Context(), carryTestSet, []string{key}, nil, false, false, "u1")
+		want := slices.DeleteFunc(slices.Clone(bundle), func(k string) bool { return k == key })
+		if got := carryRefused(t, err); !slices.Equal(got, want) {
+			t.Fatalf("%s needs %v, got %v", key, want, got)
+		}
+	}
+	job := carryJobOf(t, c, nil, []string{"payment-hourly"}, true, false)
+	for _, key := range bundle {
+		if slices.Contains(job.Items, key) {
+			t.Fatalf("partial hourly transfer in %v", job.Items)
+		}
+	}
+	job = carryJobOf(t, c, bundle, nil, false, false)
+	if job.Status != "completed" || job.Applied != len(bundle) {
+		t.Fatalf("whole bundle was not restored: %+v", job)
+	}
+}

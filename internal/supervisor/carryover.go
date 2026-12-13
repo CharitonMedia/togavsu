@@ -312,6 +312,8 @@ type CarryDB interface {
 	// foreign keys. evaluate reads the live location rows of carried file versions and
 	// renditions through it (carryover_companions.go).
 	Lookup(ctx context.Context, want []CarryLookup) (CarryLookupResult, error)
+	// StorageVersions reads the revisions of the effective storage rows in object order.
+	StorageVersions(ctx context.Context, objects []CarryObject) ([]string, error)
 	// Apply writes the items in one transaction: an added or changed item inserts its
 	// Saved row or replaces the live row with it (columns the item doesn't carry keep
 	// their live value or default), and a deleted item deletes the live row. A sequence

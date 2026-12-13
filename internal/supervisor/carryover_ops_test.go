@@ -58,7 +58,8 @@ type fakeCarryDB struct {
 	restoreFails int
 	restores     int
 	// readyErr is what WriteReady answers.
-	readyErr error
+	readyErr        error
+	storageVersions map[string]string
 	// steps, when set, makes Apply write in steps, as a job with module records does:
 	// each entry lists the keys of one step, in order (keys not handed to Apply are left
 	// out). failStep (from 1) fails that step before its sessions prepare, with
@@ -357,10 +358,33 @@ func (f *fakeCarryDB) Committed(_ context.Context, job string) (bool, error) {
 	return f.commits[job], nil
 }
 
+func (f *fakeCarryDB) StorageVersions(_ context.Context, objects []CarryObject) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	versions := make([]string, len(objects))
+	for i, obj := range objects {
+		versions[i] = f.storageVersion(obj)
+	}
+	return versions, nil
+}
+
+func (f *fakeCarryDB) storageVersion(obj CarryObject) string {
+	if obj.Location != nil {
+		return f.storageVersions[obj.Location.BackendID]
+	}
+	return f.storageVersions[obj.BackendID]
+}
+
 func (f *fakeCarryDB) Apply(ctx context.Context, job string, items []CarryItem, forced map[string]carryLive) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.step("apply")
+	storage, _ := ctx.Value(carryStorageKey{}).(map[string]carryStorageCheck)
+	for _, check := range storage {
+		if f.storageVersion(check.object) != check.version {
+			return errors.New(carryStorageChanged)
+		}
+	}
 	f.forced = append(f.forced, forced)
 	if f.applyHook != nil {
 		if err := f.applyHook(); err != nil {

@@ -272,7 +272,7 @@ func (c *Carryover) carryObjectsCheck(ctx context.Context, setID string, evals [
 // carryBytesReady runs when a bring-back starts, before the cores stop. Every version or
 // rendition the job writes must read back whole from storage, or be put back from a
 // backup on this computer, or the job writes nothing.
-func (c *Carryover) carryBytesReady(ctx context.Context, setID string, items []CarryItem) error {
+func (c *Carryover) carryBytesReady(ctx context.Context, setID string, items []CarryItem, checked map[string]carryStorageCheck) error {
 	if c.Objects == nil {
 		return nil
 	}
@@ -308,6 +308,16 @@ func (c *Carryover) carryBytesReady(ctx context.Context, setID string, items []C
 	}
 	if len(objs) == 0 {
 		return nil
+	}
+	versions, err := c.DB.StorageVersions(ctx, objs)
+	if err != nil {
+		return fmt.Errorf("Togavsu couldn't read the files' storage configuration: %w", err)
+	}
+	if len(versions) != len(objs) {
+		return fmt.Errorf("Togavsu couldn't read the storage configuration for all selected files")
+	}
+	for i, key := range keys {
+		checked[key] = carryStorageCheck{object: objs[i], version: versions[i]}
 	}
 	states, err := c.Objects.CheckCarryObjects(ctx, objs, true)
 	if err == nil && len(states) != len(objs) {

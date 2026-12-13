@@ -688,3 +688,44 @@ INSERT INTO carry_test_billing.billing_records VALUES ('invoice', 'i1', 'old', 1
 		}
 	}
 }
+
+// Exercise the destination revision guard against actual PostgreSQL rows, not
+// just generated SQL. A changed destination must leave no recovered version.
+func TestCarryStorageRevisionPG(t *testing.T) {
+	db, exec := carryGuardDB(t, "carry_test_storage_rev")
+	exec(`CREATE SCHEMA core;
+CREATE TABLE core.storage_backends (id text PRIMARY KEY, settings text NOT NULL);
+CREATE TABLE core.file_object_locations (object_id text PRIMARY KEY, storage_backend_id text REFERENCES core.storage_backends(id), storage_key text NOT NULL);
+CREATE TABLE core.file_versions (id text PRIMARY KEY);
+INSERT INTO core.storage_backends VALUES ('original','old'),('moved','old');
+INSERT INTO core.file_object_locations VALUES ('v1','moved','key');`)
+	ctx := t.Context()
+	obj := CarryObject{ObjectID: "v1", BackendID: "original"}
+	read := func() string {
+		t.Helper()
+		versions, err := db.StorageVersions(ctx, []CarryObject{obj})
+		if err != nil || len(versions) != 1 {
+			t.Fatalf("storage revisions: %v %v", versions, err)
+		}
+		return versions[0]
+	}
+	item := CarryItem{Key: "version", Table: "core.file_versions", RecordID: "v1", Op: CarryAdded, KeyColumns: []string{"id"}, SavedColumns: []string{"id"}, Saved: []string{"v1"}}
+	apply := func(version string) error {
+		checked := map[string]carryStorageCheck{item.Key: {object: obj, version: version}}
+		return db.Apply(context.WithValue(ctx, carryStorageKey{}, checked), carryTestJobID(), []CarryItem{item}, nil)
+	}
+	stale := read()
+	exec("UPDATE core.storage_backends SET settings='new' WHERE id='moved';")
+	if err := apply(stale); err == nil || !strings.Contains(err.Error(), "storage configuration changed") {
+		t.Fatalf("stale destination: %v", err)
+	}
+	if got := carryQuery(t, db, "SELECT count(*) FROM core.file_versions"); !reflect.DeepEqual(got, []string{"0"}) {
+		t.Fatalf("stale destination wrote a file: %v", got)
+	}
+	if err := apply(read()); err != nil {
+		t.Fatal(err)
+	}
+	if got := carryQuery(t, db, "SELECT id FROM core.file_versions"); !reflect.DeepEqual(got, []string{"v1"}) {
+		t.Fatalf("fresh destination did not write file: %v", got)
+	}
+}

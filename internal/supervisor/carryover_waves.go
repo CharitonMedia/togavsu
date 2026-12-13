@@ -575,7 +575,7 @@ type carryWaveSession struct {
 // buildCarryWave builds the sessions of step n of job: every module's first, the core's
 // last. Each script ends by dropping its work tables and preparing its transaction under
 // its gid instead of committing; the core's records the step first.
-func (p PsqlCarry) buildCarryWave(rels map[string]carryRel, o carryOwners, w carryWave, forced map[string]carryLive, job string, n int) ([]carryWaveSession, error) {
+func (p PsqlCarry) buildCarryWave(rels map[string]carryRel, o carryOwners, w carryWave, forced map[string]carryLive, job string, n int, storage map[string]carryStorageCheck) ([]carryWaveSession, error) {
 	var out []carryWaveSession
 	for i, g := range w.groups() {
 		part := carryPart{items: w.items[g], foreign: w.foreign[g], scratch: ledgerseal.QuoteIdent("core")}
@@ -583,6 +583,7 @@ func (p PsqlCarry) buildCarryWave(rels map[string]carryRel, o carryOwners, w car
 		part.own = func(r carryRel) bool { return o.reader(r) == group }
 		if g == "" {
 			part.role = carryRole{ledger: p.App}
+			part.storage = storage
 		} else {
 			mod := o.modules[g]
 			if mod.Schema == "" {
@@ -733,9 +734,10 @@ func (p PsqlCarry) WriteReady(ctx context.Context, items []CarryItem, forced map
 // committing has been attempted, settlement must follow the durable decision.
 func (p PsqlCarry) applyStaged(ctx context.Context, job string, items []CarryItem, forced map[string]carryLive, sw *carryStagedWrite) error {
 	h := carryHooksOf(ctx)
+	storage, _ := ctx.Value(carryStorageKey{}).(map[string]carryStorageCheck)
 	var built [][]carryWaveSession
 	for i, w := range sw.waves {
-		s, err := p.buildCarryWave(sw.rels, sw.owners, w, forced, job, h.next+i)
+		s, err := p.buildCarryWave(sw.rels, sw.owners, w, forced, job, h.next+i, storage)
 		if err != nil {
 			return err
 		}

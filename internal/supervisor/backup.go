@@ -2173,12 +2173,19 @@ func (s *Store) pruneLocked(ctx context.Context, retention time.Duration) (int, 
 		return 0, err
 	}
 	cutoff := s.now().Add(-retention)
+	carryUntil, carrySafety, err := (&CarryStore{Dir: CarryDir(s.Dir)}).carryFileBackups()
+	if err != nil {
+		return 0, fmt.Errorf("check backups needed for carry-over: %w", err)
+	}
 	n := 0
 	for _, meta := range all {
 		if meta.Deleting {
 			continue
 		}
 		if meta.CreatedAt.Before(cutoff) {
+			if carrySafety[meta.ID] || (meta.Files && !meta.CreatedAt.After(carryUntil)) {
+				continue
+			}
 			if meta.reserved(s.now()) || s.remoteRecoveryOpen(meta.ID) {
 				continue
 			}

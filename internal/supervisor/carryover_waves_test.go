@@ -147,7 +147,7 @@ func TestCarryPlanWavesRefusesOtherOwners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (PsqlCarry{}).buildCarryWave(rels, o, waves[0], nil, "job-x", 1); !errors.Is(err, ErrBadRequest) {
+	if _, err := (PsqlCarry{}).buildCarryWave(rels, o, waves[0], nil, "job-x", 1, nil); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("error %v", err)
 	}
 }
@@ -184,7 +184,7 @@ func TestCarryWaveScripts(t *testing.T) {
 	if err != nil || !staged || len(waves) != 1 {
 		t.Fatalf("%v %v %d", err, staged, len(waves))
 	}
-	sessions, err := (PsqlCarry{App: "app"}).buildCarryWave(rels, o, waves[0], nil, "job-x", 3)
+	sessions, err := (PsqlCarry{App: "app"}).buildCarryWave(rels, o, waves[0], nil, "job-x", 3, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

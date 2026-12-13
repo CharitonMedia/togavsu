@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeObjects is the core's storage as the carry-over checks see it: object id to the
@@ -510,7 +511,7 @@ func TestCarryBytesRequiresStorageChangeToSettleFirst(t *testing.T) {
 	backend := CarryItem{Table: "core.storage_backends", RecordID: "b2", Op: CarryChanged,
 		SavedColumns: []string{"id", "settings_ciphertext"}, Saved: []string{"b2", "new synthetic settings"}}
 	for _, items := range [][]CarryItem{{version, location, backend}, {version, backend}} {
-		if err := c.carryBytesReady(t.Context(), carryTestSet, items); err == nil || !strings.Contains(err.Error(), "bring back the storage changes first") {
+		if err := c.carryBytesReady(t.Context(), carryTestSet, items, make(map[string]carryStorageCheck)); err == nil || !strings.Contains(err.Error(), "bring back the storage changes first") {
 			t.Fatalf("checked bytes at the old destination: %v", err)
 		}
 	}
@@ -519,10 +520,81 @@ func TestCarryBytesRequiresStorageChangeToSettleFirst(t *testing.T) {
 	}
 	// An explicit carried location on b2 is independent of a change to b1.
 	backend.RecordID, backend.Saved[0] = "b1", "b1"
-	if err := c.carryBytesReady(t.Context(), carryTestSet, []CarryItem{version, location, backend}); err != nil {
+	if err := c.carryBytesReady(t.Context(), carryTestSet, []CarryItem{version, location, backend}, make(map[string]carryStorageCheck)); err != nil {
 		t.Fatal(err)
 	}
 	if len(objs.seen) != 1 || objs.seen[0].Location.BackendID != "b2" || !objs.fulls[0] {
 		t.Fatalf("effective destination not fully checked: %+v full %v", objs.seen, objs.fulls)
+	}
+}
+
+func TestCarryBytesRejectsBackendChangeAfterVerification(t *testing.T) {
+	c, db, objs, order := carryBytesSetup(t, map[string][]byte{"v9": carryBytesContent})
+	db.storageVersions = map[string]string{"b1": "old-b1", "b2": "old-b2"}
+	rt := c.Runtime.(*scriptRuntime)
+	rt.stopHook = func() {
+		// The version names b1, but the location it brings uses b2.
+		db.storageVersions["b2"] = "new-b2"
+	}
+	job := carryJobOf(t, c, []string{"version"}, nil, false, false)
+	if job.Status != "failed" || !strings.Contains(job.Error, carryStorageChanged) || len(db.applied) != 0 {
+		t.Fatalf("file was not held after storage changed: %+v, applied %v", job, carryAppliedKeys(db))
+	}
+	if !slices.Contains(objs.fulls, true) || !containsStep(*order, "restart:core-1") {
+		t.Fatalf("expected verification and restart: %v", *order)
+	}
+	rt.stopHook = nil
+	job = carryJobOf(t, c, []string{"version"}, nil, false, false)
+	if job.Status != "completed" || !slices.Equal(carryAppliedKeys(db), []string{"loc", "version"}) {
+		t.Fatalf("retry did not use the current configuration: %+v", job)
+	}
+}
+
+func TestCarryBytesSoleBackupSurvivesRetentionUntilApplied(t *testing.T) {
+	c, db, objs, _ := carryBytesSetup(t, map[string][]byte{})
+	store := testStore(t)
+	export := addCarryExport(t, store, map[string][]byte{"v9": carryBytesContent})
+	safety, err := store.Create(t.Context(), reasonSafety)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, _, err := c.Store.Load(carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set.SafetyID = safety.ID
+	set.CreatedAt = store.Now().Add(time.Hour)
+	c.Store.Dir = CarryDir(store.Dir)
+	if err := c.Store.Save(set); err != nil {
+		t.Fatal(err)
+	}
+	c.Backups = store
+	store.Now = func() time.Time { return set.CreatedAt.Add(48 * time.Hour) }
+
+	// A restore's safety backup has no file export because the core is stopped.
+	// The older local export holds the only copy, and is past the retention cutoff.
+	if _, err := store.Prune(t.Context(), 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.lookup(export.ID); err != nil {
+		t.Fatalf("retention removed the sole file export: %v", err)
+	}
+	if _, err := store.lookup(safety.ID); err != nil {
+		t.Fatalf("retention removed the pending set's safety backup: %v", err)
+	}
+
+	job := carryJobOf(t, c, []string{"version"}, nil, false, false)
+	if job.Status != "completed" || !slices.Equal(carryAppliedKeys(db), []string{"loc", "version"}) ||
+		!bytes.Equal(objs.stored["v9"], carryBytesContent) {
+		t.Fatalf("bring-back after retention: %+v, put %v", job, objs.puts)
+	}
+	if _, err := store.Prune(t.Context(), 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.lookup(export.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the completed carry-over still retains the expired export: %v", err)
+	}
+	if _, err := store.lookup(safety.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the completed carry-over still retains its expired safety backup: %v", err)
 	}
 }

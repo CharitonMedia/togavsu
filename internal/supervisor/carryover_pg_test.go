@@ -302,3 +302,44 @@ func TestCarryPsqlErrorKeepsNoRowValues(t *testing.T) {
 		}
 	}
 }
+
+func TestCarryStorageCheckLocksEffectiveDestinationBeforeWrite(t *testing.T) {
+	rels := map[string]carryRel{
+		"core.storage_backends": {Schema: "core", Name: "storage_backends", Kind: "r"},
+		carryLocationTable:      {Schema: "core", Name: "file_object_locations", Kind: "r"},
+		"core.file_versions": {Schema: "core", Name: "file_versions", Kind: "r",
+			Key: []string{"id"}, Columns: []carryCol{{Name: "id"}}},
+	}
+	part := carryPart{
+		items: []CarryItem{
+			{Key: "carried-location", Table: "core.file_versions", Op: CarryAdded, SavedColumns: []string{"id"}, Saved: []string{"v1"}},
+			{Key: "live-location", Table: "core.file_versions", Op: CarryAdded, SavedColumns: []string{"id"}, Saved: []string{"v2"}},
+		},
+		storage: map[string]carryStorageCheck{
+			"carried-location": {object: CarryObject{ObjectID: "v1", BackendID: "original", Location: &CarryObjectLocation{BackendID: "moved"}}, version: "-:10"},
+			"live-location":    {object: CarryObject{ObjectID: "v2", BackendID: "fallback"}, version: "12:13"},
+		},
+	}
+	plan, err := buildCarryPart(rels, part, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := plan.script.b.String()
+	for _, want := range []string{
+		"BEGIN ISOLATION LEVEL READ COMMITTED;",
+		`LOCK TABLE "core"."file_object_locations" IN SHARE MODE NOWAIT;`,
+		`LOCK TABLE "core"."storage_backends" IN SHARE MODE NOWAIT;`,
+		`FROM (VALUES (0,'moved',NULL::text),(1,'fallback','v2'))`,
+		`backend.id = coalesce(loc.storage_backend_id, want.backend_id)`,
+		`IS DISTINCT FROM ARRAY['-:10','12:13']::text[]`,
+		carryStorageChanged,
+		`INSERT INTO "core"."file_versions"`,
+		"COMMIT;",
+	} {
+		at := strings.Index(script, want)
+		if at < 0 {
+			t.Fatalf("missing or out of order: %s\n%s", want, plan.script.b.String())
+		}
+		script = script[at+len(want):]
+	}
+}

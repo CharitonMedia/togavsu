@@ -919,6 +919,7 @@ type carryPart struct {
 	foreign []carryForeignCheck
 	marker  string
 	scratch string
+	storage map[string]carryStorageCheck
 }
 
 // carryForeignCheck is a reference check one session runs for a delete another session
@@ -1089,9 +1090,22 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 		names = append(names, name)
 	}
 	order := carryTopo(rels, names)
+	var objects []CarryObject
+	var versions []string
+	for _, it := range items {
+		if checked, ok := sess.storage[it.Key]; ok {
+			objects = append(objects, checked.object)
+			versions = append(versions, carryLiteral(checked.version))
+		}
+	}
 	s := plan.script
 	s.add(carrySession)
-	s.add("BEGIN;\n")
+	if len(objects) > 0 {
+		// Read the revisions with a fresh snapshot after taking the locks.
+		s.add("BEGIN ISOLATION LEVEL READ COMMITTED;\n")
+	} else {
+		s.add("BEGIN;\n")
+	}
 	// NOWAIT only applies to the explicit table locks below. PostgreSQL's
 	// foreign-key checks can wait on a row locked by a prepared transaction.
 	s.add("SET LOCAL lock_timeout = '" + strconv.FormatInt(domain.CarryoverWriteLockLimit.Milliseconds(), 10) + "ms';\n")
@@ -1113,6 +1127,18 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 			}
 		}
 	}
+	if len(objects) > 0 {
+		for _, table := range []string{"core.storage_backends", carryLocationTable} {
+			if _, ok := rels[table]; !ok {
+				return plan, fmt.Errorf("carry-over apply: storage table %s is missing", table)
+			}
+			if _, locked := locks[table]; !locked {
+				// The destination check only reads this table. Keep FK readers
+				// compatible with it in another session of a staged write.
+				locks[table] = false
+			}
+		}
+	}
 	var locked []string
 	for name := range locks {
 		locked = append(locked, name)
@@ -1126,7 +1152,9 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 	for _, name := range locked {
 		r := rels[name]
 		mode := "EXCLUSIVE"
-		if role.ledger != "" && !role.module && r.appendOnly() {
+		if !locks[name] {
+			mode = "SHARE"
+		} else if role.ledger != "" && !role.module && r.appendOnly() {
 			// A sealed ledger table is locked as app, which holds only SELECT and INSERT
 			// on it, and INSERT allows no lock stronger than ROW EXCLUSIVE. That mode still
 			// keeps out anything that would change the table's definition. A carried row
@@ -1144,6 +1172,10 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 		// off again and its other sessions ended before the checks run.
 		s.add(carryMarkerLines(sess.marker))
 		plan.split = s.b.Len()
+	}
+	if len(objects) > 0 {
+		query := "ARRAY(SELECT version FROM (" + carryStorageQuery(objects) + ") AS checked ORDER BY n)"
+		s.add(carryRaise(query+" IS DISTINCT FROM ARRAY["+strings.Join(versions, ",")+"]::text[]", carryStorageChanged))
 	}
 	if err := carryCheck(s, &plan, rels, items, forced, role); err != nil {
 		return plan, err
@@ -1909,7 +1941,8 @@ func (p PsqlCarry) Apply(ctx context.Context, job string, items []CarryItem, for
 		return p.applyStaged(ctx, job, items, forced, sw)
 	}
 	rels := sw.rels
-	plan, err := buildCarryApply(rels, items, forced, p.App)
+	storage, _ := ctx.Value(carryStorageKey{}).(map[string]carryStorageCheck)
+	plan, err := buildCarryPart(rels, carryPart{items: items, role: carryRole{ledger: p.App}, storage: storage}, forced)
 	if err != nil {
 		return err
 	}
@@ -2012,6 +2045,9 @@ func carryPsqlError(stderr string) string {
 	msg := m[2]
 	if strings.Contains(msg, carryTakenMessage) {
 		return "a record saved after the restore already holds the same unique values, such as a file's version number, so a record couldn't be written"
+	}
+	if strings.Contains(msg, carryStorageChanged) {
+		return "a file's storage configuration changed while Togavsu was verifying or bringing it back. Try again to check its contents at the current destination"
 	}
 	if strings.Contains(msg, carryChangedMessage) {
 		return "a record changed while Togavsu was bringing records back, so nothing was written"

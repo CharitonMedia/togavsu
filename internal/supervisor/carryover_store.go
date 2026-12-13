@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -82,6 +83,9 @@ type CarryMeta struct {
 	// keys of mirror rows, so the list can leave their marks out of its counts.
 	History     int      `json:"history"`
 	HistoryKeys []string `json:"history_keys,omitempty"`
+	// FileKeys names versions and renditions whose contents may need a backup.
+	// A nil list means the header predates this field.
+	FileKeys []string `json:"file_keys"`
 	// KeyID is the key ring's check value for the backup passphrase the rows are sealed
 	// with (carryover_store_passphrase.go). Empty for a set saved before it was kept.
 	KeyID string `json:"key_id,omitempty"`
@@ -136,7 +140,7 @@ func (s *CarryStore) pass() (string, error) {
 // carryMetaOf is the header of a set.
 func carryMetaOf(set CarrySet) CarryMeta {
 	m := CarryMeta{ID: set.ID, RestoreID: set.RestoreID, BackupID: set.BackupID, SafetyID: set.SafetyID,
-		Source: set.Source, CreatedAt: set.CreatedAt, Ops: map[string]int{}}
+		Source: set.Source, CreatedAt: set.CreatedAt, Ops: map[string]int{}, FileKeys: []string{}}
 	for _, it := range set.Items {
 		if it.History {
 			if !it.Mirror {
@@ -146,6 +150,9 @@ func carryMetaOf(set CarrySet) CarryMeta {
 			continue
 		}
 		m.Ops[it.Op]++
+		if carryWritesObject(it) {
+			m.FileKeys = append(m.FileKeys, it.Key)
+		}
 	}
 	return m
 }
@@ -444,6 +451,42 @@ func (s *CarryStore) List() ([]CarryEntry, error) {
 		return out[i].Meta.ID > out[j].Meta.ID
 	})
 	return out, nil
+}
+
+// carryFileBackups returns the newest collection time and the safety backup IDs
+// of sets that may still need their restore-era exports. An older set can also
+// need its safety backup to check the field key even without a file export.
+func (s *CarryStore) carryFileBackups() (time.Time, map[string]bool, error) {
+	entries, err := s.List()
+	if err != nil {
+		return time.Time{}, nil, err
+	}
+	var newest time.Time
+	safety := make(map[string]bool)
+	for _, e := range entries {
+		pending := func(key string) bool {
+			mark := e.State.Marks[key].State
+			return mark != CarryApplied && mark != CarryLeftOut
+		}
+		needsFiles := slices.ContainsFunc(e.Meta.FileKeys, pending)
+		if e.Meta.FileKeys == nil && e.Meta.Ops[CarryAdded]+e.Meta.Ops[CarryChanged] > 0 {
+			// Old headers have no item types. Keep their exports while any work is unresolved.
+			left := e.Meta.Ops[CarryAdded] + e.Meta.Ops[CarryChanged] + e.Meta.Ops[CarryDeleted]
+			for key := range e.State.Marks {
+				if !pending(key) && !slices.Contains(e.Meta.HistoryKeys, key) {
+					left--
+				}
+			}
+			needsFiles = left > 0
+		}
+		if needsFiles {
+			if e.Meta.CreatedAt.After(newest) {
+				newest = e.Meta.CreatedAt
+			}
+			safety[e.Meta.SafetyID] = true
+		}
+	}
+	return newest, safety, nil
 }
 
 // Delete removes a set. Only an admin request calls it. The header goes first, so a

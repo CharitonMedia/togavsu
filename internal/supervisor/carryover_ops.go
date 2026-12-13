@@ -1038,17 +1038,16 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 	return out
 }
 
-// carryPaymentNeeds keeps a flat-fee application with the trust debit it records.
+// carryPaymentNeeds keeps a flat-fee application or invoice transfer with its trust debit.
 // It also groups payments with their changed invoice so its aggregate agrees with
 // the payment history even when the billing writes supplied no idempotency key.
 func carryPaymentNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 	byEntry := map[string][]*carryEval{}
 	byInvoice := map[string][]*carryEval{}
-	feeEntry := map[string]bool{}
+	bundleEntry := map[string]bool{}
 	bundleInvoice := map[string]bool{}
 	feeMatterEntries := map[string][]string{}
 	syncedMatterPayments := map[string][]*carryEval{}
-	paymentEntry := map[*carryEval]string{}
 	paymentInvoice := map[*carryEval]string{}
 	for i := range evals {
 		e := &evals[i]
@@ -1066,7 +1065,7 @@ func carryPaymentNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 		case "core.trust_flat_fee_applications":
 			id := val("trust_entry_id")
 			if id != "" && id != CarryNull {
-				feeEntry[id] = true
+				bundleEntry[id] = true
 				if matter := val("matter_id"); matter != "" {
 					feeMatterEntries[matter] = append(feeMatterEntries[matter], id)
 				}
@@ -1096,7 +1095,10 @@ func carryPaymentNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 				}
 				if entry != "" {
 					byEntry[entry] = append(byEntry[entry], e)
-					paymentEntry[e] = entry
+					if invoice != "" {
+						bundleEntry[entry] = true
+						bundleInvoice[invoice] = true
+					}
 				}
 				if invoice != "" {
 					byInvoice[invoice] = append(byInvoice[invoice], e)
@@ -1119,13 +1121,8 @@ func carryPaymentNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 			}
 		}
 	}
-	for id := range feeEntry {
+	for id := range bundleEntry {
 		group(byEntry[id])
-	}
-	for e, entry := range paymentEntry {
-		if feeEntry[entry] && paymentInvoice[e] != "" {
-			bundleInvoice[paymentInvoice[e]] = true
-		}
 	}
 	for matter, payments := range syncedMatterPayments {
 		rows := append([]*carryEval(nil), payments...)
@@ -1260,7 +1257,8 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	unconfirmed, wrote := false, false
 	// The stored bytes of the files it writes are checked, and put back from a backup
 	// when missing, while the core still runs (carryover_bytes.go).
-	checkErr = c.carryBytesReady(ctx, job.SetID, items)
+	storage := make(map[string]carryStorageCheck)
+	checkErr = c.carryBytesReady(ctx, job.SetID, items, storage)
 	if checkErr == nil {
 		// A write of module records needs the database setting for its prepared
 		// transactions and a way to sign in as each module; both are checked before any
@@ -1325,6 +1323,7 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	}
 	if stopErr == nil && checkErr == nil {
 		writeCtx, cancel := context.WithTimeout(ctx, domain.CarryoverWriteLimit)
+		writeCtx = context.WithValue(writeCtx, carryStorageKey{}, storage)
 		applyErr = c.DB.Apply(c.hooked(writeCtx, &job, put), job.ID, carryUnwritten(job, items), forced)
 		// A module mid-transaction on a table the write needs fails the lock at once;
 		// the write is tried again after a short pause, then the job fails with nothing
