@@ -53,6 +53,14 @@ def labels(*names):
     return [{"name": n} for n in names]
 
 
+class ReviewConcurrencyTests(unittest.TestCase):
+    def test_retries_do_not_cancel_current_review(self):
+        block = WORKFLOW.split('concurrency:\n', 1)[1].split('jobs:\n', 1)[0]
+        self.assertIn("github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number)", block)
+        self.assertIn("format('run-{0}-{1}', github.run_id, github.run_attempt)", block)
+        self.assertIn("cancel-in-progress: ${{ github.run_attempt == '1' }}", block)
+
+
 class ReviewContextTests(unittest.TestCase):
     """Label handling in the workflow's context and live-label steps."""
 
