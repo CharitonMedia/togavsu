@@ -111,11 +111,13 @@ type Config struct {
 type App struct {
 	setupLog io.Writer
 	setupKey []byte
-	Pool     *sql.DB
-	Audit    *audit.Service
-	Settings *settings.Registry
-	Identity *identity.Service
-	Users    interface {
+	// installKey is the installation's key, before an adopted field key replaces it.
+	installKey []byte
+	Pool       *sql.DB
+	Audit      *audit.Service
+	Settings   *settings.Registry
+	Identity   *identity.Service
+	Users      interface {
 		Get(context.Context, domain.ID) (domain.User, error)
 	}
 	Practice *practice.Service
@@ -166,13 +168,15 @@ type App struct {
 	stopMail        context.CancelFunc
 
 	// CORE-30: per-operation service-call rate counters (modules.service_call_limit.*).
-	svcHitMu sync.Mutex
-	svcHits  map[string][]time.Time
-	mailDone chan struct{}
-	docs     *documents
-	stopDocs context.CancelFunc
-	docsDone chan struct{}
-	hold     *restoreHold
+	svcHitMu          sync.Mutex
+	svcHits           map[string][]time.Time
+	mailDone          chan struct{}
+	docs              *documents
+	stopAuditRecovery context.CancelFunc
+	auditRecoveryDone chan struct{}
+	stopDocs          context.CancelFunc
+	docsDone          chan struct{}
+	hold              *restoreHold
 	// bgMu orders starting the background workers against Close; bgClosed is set
 	// by Close so a hold released during shutdown starts nothing.
 	bgMu     sync.Mutex
@@ -363,6 +367,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	// A firm restored from another computer keeps its own field key, sealed in the
 	// database with this installation's key. Every seal below uses that key.
+	// The installation's own key outlives a database restored from elsewhere, so
+	// what must survive a restore is sealed with it.
+	installKey := append([]byte(nil), cfg.Key...)
 	key, err := fieldkey.Resolve(ctx, pool, cfg.Key)
 	if err != nil {
 		return fail(fmt.Errorf("core: field key: %w", err))
@@ -409,7 +416,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(fmt.Errorf("core: practice load: %w", err))
 	}
-	app := &App{setupKey: append([]byte(nil), cfg.Key...), now: now, domainName: cfg.Domain,
+	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
@@ -621,10 +628,10 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		if app.localTestInstall(w, r) {
 			return
 		}
-		r = memoCaller(r)
+		r = memoCaller(app.passiveMCP(r))
 		inner.ServeHTTP(w, r.WithContext(practice.WithRequestMemo(r.Context())))
 	}))
-	app.handler = app.demoSurface(app.handler)
+	app.handler = saveNavigation(app.answerOwner, app.demoSurface(app.handler))
 	if err := ext.start(ctx); err != nil {
 		return fail(err)
 	}
@@ -635,6 +642,22 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.hold = newRestoreHold(app.backups)
 	app.hold.watch(time.Second, func() {
 		app.startBackground(func() {
+			// A restore swapped the database for a backup's: the restore audit rows
+			// written after that backup go back in before anything else runs.
+			initial, cancelInitial := context.WithTimeout(context.Background(), domain.RestoreAuditStartupLimit)
+			n, err := app.backups.recoverRestoreAudit(initial)
+			cancelInitial()
+			if err != nil {
+				log.Printf("core: retrying incomplete restore audit recovery: %v", err)
+				retryCtx, stop := context.WithCancel(context.Background())
+				app.stopAuditRecovery, app.auditRecoveryDone = stop, make(chan struct{})
+				go func() {
+					defer close(app.auditRecoveryDone)
+					app.backups.retryRestoreAudit(retryCtx, 5*time.Second)
+				}()
+			} else if n > 0 {
+				log.Printf("core: put back %d restore audit rows a restore dropped", n)
+			}
 			// Module events are pumped and their webhooks sent every five seconds.
 			if !cfg.NoBackground {
 				ext.run(5 * time.Second)
@@ -665,11 +688,42 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 // Close stops mail delivery and releases the pool. Cancelling the worker's context
 // closes any SMTP connection it has open (internal/smtpsend), so a stalled server cannot
 // hold shutdown or an update.
+// StopRestores drops a restore waiting on its countdown and refuses new ones, without
+// waiting. The core calls it as shutdown begins, before the HTTP server drains, so a
+// countdown that runs out while a request finishes never starts a restore.
+func (a *App) StopRestores() {
+	if a.backups != nil {
+		a.backups.sched.disarm()
+	}
+}
+
+// WaitRestores waits, until ctx ends, for a countdown's restore that was already
+// asking the supervisor when shutdown began.
+func (a *App) WaitRestores(ctx context.Context) {
+	if a.backups != nil {
+		a.backups.sched.wait(ctx)
+		// HTTP writers have drained. Catch writes committed during admission.
+		if a.backups.copyOnDrain.Load() {
+			if err := a.backups.reconcileRestoreAudit(ctx, true); err != nil {
+				log.Printf("core: final audit capture failed: %v", err)
+			}
+		}
+	}
+}
+
 func (a *App) Close() error {
+	// A restore waiting on its countdown is dropped, not started: nothing resumes it.
+	if a.backups != nil {
+		a.backups.sched.close()
+	}
 	a.hold.close()
 	a.bgMu.Lock()
 	a.bgClosed = true
 	a.bgMu.Unlock()
+	if a.stopAuditRecovery != nil {
+		a.stopAuditRecovery()
+		<-a.auditRecoveryDone
+	}
 	if a.stopDocs != nil {
 		a.stopDocs()
 		<-a.docsDone

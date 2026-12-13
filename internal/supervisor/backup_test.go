@@ -211,6 +211,39 @@ func TestBackupFileDedupAndBadHash(t *testing.T) {
 	}
 }
 
+func TestCountdownReservationProtectsLocalArchive(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	meta, err := s.Create(ctx, reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := meta.CreatedAt.Add(48 * time.Hour)
+	s.Now = func() time.Time { return now }
+	// The previous Core died without releasing its reservation.
+	if err := s.reserveRestore(meta.ID, "previous", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reserveRestore(meta.ID, "scheduled", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reserveRestore(meta.ID, "previous", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, meta.ID); !errors.Is(err, ErrBusy) {
+		t.Fatalf("reserved deletion: %v", err)
+	}
+	if n, err := s.Prune(ctx, time.Hour); n != 0 || err != nil {
+		t.Fatalf("reserved pruning: %d %v", n, err)
+	}
+	if err := s.reserveRestore(meta.ID, "scheduled", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Prune(ctx, time.Hour); n != 1 || err != nil {
+		t.Fatalf("released pruning: %d %v", n, err)
+	}
+}
+
 func TestBackupPruneAndDelete(t *testing.T) {
 	s := testStore(t)
 	old, err := s.Create(context.Background(), reasonManual)
@@ -1796,7 +1829,7 @@ func TestRetentionKeepsLocalFilesUntilRemoteRecoverySettles(t *testing.T) {
 
 func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) {
 	old := destinationIOTimeout
-	destinationIOTimeout = 200 * time.Millisecond
+	destinationIOTimeout = 3 * time.Second
 	t.Cleanup(func() { destinationIOTimeout = old })
 
 	s := testStore(t)
@@ -1877,7 +1910,7 @@ func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) 
 		t.Fatalf("receipt was dropped while the writer was running: %+v %v", owned, err)
 	}
 	release()
-	for remoteBusy(remoteKey("share", name)) {
+	for remoteBusy(remoteKey("share", name)) || !destinationIdle("share") {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if _, err := os.Stat(final); err != nil {
@@ -1886,6 +1919,7 @@ func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) 
 	if left, err := filepath.Glob(filepath.Join(ns, ".togavsu-*.tmp")); err != nil || len(left) != 0 {
 		t.Fatalf("temp remained after rename: %v %v", left, err)
 	}
+	destinationIOTimeout = old
 	dest, err := OpenDestination(spec)
 	if err != nil {
 		t.Fatal(err)

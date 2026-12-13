@@ -242,6 +242,16 @@ func TestExtensionsScreens(t *testing.T) {
 	x.admin.must(http.StatusOK, "PUT", "/api/v1/me/layout", map[string]any{"widgets": []map[string]any{
 		{"widget_id": "module-alerts", "x": 0, "y": 0, "w": 6, "h": 3}, {"widget_id": "matter-clock.hours", "x": 6, "y": 0, "w": 4, "h": 2}}})
 
+	// Matter Clock contributes data rows. Matter Notes adds an actual sandboxed panel.
+	x.rt.Handle("matter-notes", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<p>notes</p>"))
+	}))
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extNotesManifest))); problem != "" {
+		t.Fatalf("install matter-notes: %s", problem)
+	}
+	x.approveOnTab("matter-notes")
+
 	u, _ := url.Parse(x.srv.URL)
 	cookies := func(c *client) []map[string]any {
 		var out []map[string]any
@@ -260,6 +270,7 @@ func TestExtensionsScreens(t *testing.T) {
 		{"01-admin-modules-tab", "admin", "/admin?tab=modules&q=matter", 0},
 		{"02-admin-home-module-alerts", "admin", "/", 1500},
 		{"03-matter-screen-module-panel", "staff", "/practice/matters/" + open, 0},
+		{"03b-matter-lifecycle", "attorney", "/practice/matters/" + open, 0},
 		{"04-module-home-tab", "staff", "/modules/matter-clock/tabs/hours", 1000},
 		{"05-module-matter-tab", "attorney", "/modules/matter-clock/tabs/matter?matter_id=" + open, 1000},
 		{"06-help-module-guide", "staff", "/help", 0},

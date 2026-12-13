@@ -238,7 +238,7 @@ func (a *App) caller(r *http.Request) (identity.Caller, error) {
 }
 
 func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
-	in := identity.Presented{Write: !safeMethod(r.Method)}
+	in := identity.Presented{Write: !safeMethod(r.Method), Passive: passiveRead(r)}
 	if strings.HasPrefix(r.URL.Path, "/m/") {
 		in.FrameModule, _, _ = strings.Cut(strings.TrimPrefix(r.URL.Path, "/m/"), "/")
 	}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -38,13 +39,16 @@ type FileBlob struct {
 // BackupMeta describes an encrypted archive on the local backup volume.
 // Record counts stay inside the encrypted Manifest.
 type BackupMeta struct {
-	ID                string    `json:"id"`
-	CreatedAt         time.Time `json:"created_at"`
-	Reason            string    `json:"reason"`
-	SHA256            string    `json:"sha256"`
-	Bytes             int64     `json:"bytes"`
-	DestinationErrors []string  `json:"destination_errors,omitempty"`
-	Deleting          bool      `json:"deleting,omitempty"`
+	Reservations      map[string]time.Time `json:"restore_reservations,omitempty"`
+	Reservation       string               `json:"restore_reservation,omitempty"`
+	ReservedUntil     *time.Time           `json:"restore_reserved_until,omitempty"`
+	ID                string               `json:"id"`
+	CreatedAt         time.Time            `json:"created_at"`
+	Reason            string               `json:"reason"`
+	SHA256            string               `json:"sha256"`
+	Bytes             int64                `json:"bytes"`
+	DestinationErrors []string             `json:"destination_errors,omitempty"`
+	Deleting          bool                 `json:"deleting,omitempty"`
 	// CreatedBy is the core user who asked for the backup; empty is System.
 	CreatedBy string `json:"created_by,omitempty"`
 	// Files reports whether the archive carries the core's file bytes.
@@ -1732,6 +1736,9 @@ func (s *Store) OpenArchive(id string) (*os.File, BackupMeta, error) {
 		return nil, BackupMeta{}, err
 	}
 	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, BackupMeta{}, ErrNotFound
+	}
 	if err != nil {
 		return nil, BackupMeta{}, err
 	}
@@ -1819,6 +1826,58 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	return s.deleteLocked(ctx, id)
 }
 
+// reserveRestore serializes countdown reservations with local deletion and
+// retention. A matching release cannot cancel a newer reservation.
+func (s *Store) reserveRestore(id, request string, until time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	meta, err := s.lookup(id)
+	if err != nil {
+		return err
+	}
+	if meta.Deleting {
+		return ErrBusy
+	}
+	// A reservation protects against deletion, not another admission.
+	// A new Core may reschedule immediately after a crash. Independent
+	// expiries also protect a still-live owner from a late release.
+	now := s.now()
+	if meta.Reservations == nil {
+		meta.Reservations = make(map[string]time.Time)
+	}
+	if meta.ReservedUntil != nil && meta.Reservation != "" {
+		meta.Reservations[meta.Reservation] = *meta.ReservedUntil
+		meta.Reservation, meta.ReservedUntil = "", nil
+	}
+	for owner, end := range meta.Reservations {
+		if !end.After(now) {
+			delete(meta.Reservations, owner)
+		}
+	}
+	if until.IsZero() {
+		delete(meta.Reservations, request)
+	} else {
+		if !until.After(now) {
+			return ErrBadRequest
+		}
+		meta.Reservations[request] = until
+	}
+	path, err := s.contained(id, ".json")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, mustJSON(meta), 0600)
+}
+
+func (m BackupMeta) reserved(now time.Time) bool {
+	for _, end := range m.Reservations {
+		if now.Before(end) {
+			return true
+		}
+	}
+	return m.ReservedUntil != nil && now.Before(*m.ReservedUntil)
+}
+
 func (s *Store) deleteLocked(ctx context.Context, id string) error {
 	if err := s.markDeleting(id); err != nil {
 		return err
@@ -1840,6 +1899,9 @@ func (s *Store) markDeleting(id string) error {
 	meta, err := s.lookup(id)
 	if err != nil {
 		return err
+	}
+	if meta.reserved(s.now()) {
+		return ErrBusy
 	}
 	if err := s.refusePinned(id); err != nil {
 		return err
@@ -2109,7 +2171,7 @@ func (s *Store) pruneLocked(ctx context.Context, retention time.Duration) (int, 
 			continue
 		}
 		if meta.CreatedAt.Before(cutoff) {
-			if s.remoteRecoveryOpen(meta.ID) {
+			if meta.reserved(s.now()) || s.remoteRecoveryOpen(meta.ID) {
 				continue
 			}
 			removed, err := s.removeUnpinned(meta.ID)
@@ -2385,7 +2447,12 @@ func (s *Store) decryptLocked(rc io.Reader, id, passphrase string) (RestorePaylo
 		cleanupWork()
 		return fail(untarErr)
 	}
-	raw, err := os.ReadFile(filepath.Join(work, "manifest.json"))
+	mpath := filepath.Join(work, "manifest.json")
+	if fi, err := os.Lstat(mpath); err != nil || fi.Size() > maxManifestBytes {
+		cleanupWork()
+		return fail(ErrArchive)
+	}
+	raw, err := os.ReadFile(mpath)
 	if err != nil {
 		cleanupWork()
 		return fail(ErrArchive)
@@ -2395,59 +2462,40 @@ func (s *Store) decryptLocked(rc io.Reader, id, passphrase string) (RestorePaylo
 		cleanupWork()
 		return fail(ErrArchive)
 	}
-	if man.Format != manifestFormat || man.ID != id {
-		cleanupWork()
-		return fail(ErrArchive)
-	}
 	dumpPath := filepath.Join(work, "db", "dump.sql")
-	sum, err := hashFile(dumpPath)
-	if err != nil || sum != man.DumpSHA256 {
-		cleanupWork()
-		return fail(ErrChecksum)
-	}
-	var files []RestoredFile
-	for _, file := range man.Files {
-		blob := filepath.Join(work, "files", file.SHA256)
-		got, err := hashFile(blob)
-		if err != nil || got != file.SHA256 {
-			cleanupWork()
-			return fail(ErrChecksum)
+	fieldKey, err := checkManifest(man, id, passphrase, func(name string) (archiveEntry, error) {
+		p := filepath.Join(work, filepath.FromSlash(name))
+		info, err := os.Lstat(p)
+		if err != nil {
+			return archiveEntry{}, err
 		}
-		files = append(files, RestoredFile{Name: file.Name, SHA256: file.SHA256, Path: blob})
-	}
-	var fileBytes string
-	if fb := man.FileBytes; fb != nil {
-		if fb.Name != fileBytesName {
-			cleanupWork()
-			return fail(ErrArchive)
+		e := archiveEntry{size: info.Size(), regular: info.Mode().IsRegular()}
+		if e.regular {
+			e.sha, err = hashFile(p)
 		}
-		fileBytes = filepath.Join(work, filepath.FromSlash(fileBytesName))
-		info, err := os.Lstat(fileBytes)
-		if err != nil || !info.Mode().IsRegular() || info.Size() != fb.Bytes {
-			cleanupWork()
-			return fail(ErrChecksum)
-		}
-		got, err := hashFile(fileBytes)
-		if err != nil || got != fb.SHA256 {
-			cleanupWork()
-			return fail(ErrChecksum)
-		}
-	}
-	moduleData, err := checkManifestModuleData(work, man.ModuleData)
+		return e, err
+	})
 	if err != nil {
 		cleanupWork()
 		return fail(err)
 	}
-	var fieldKey []byte
-	if man.FieldKey != nil {
-		fieldKey, err = openFieldKey(passphrase, id, man.FieldKey)
-		if err != nil {
-			cleanupWork()
-			return fail(err)
-		}
+	var files []RestoredFile
+	for _, file := range man.Files {
+		files = append(files, RestoredFile{Name: file.Name, SHA256: file.SHA256, Path: filepath.Join(work, "files", file.SHA256)})
+	}
+	var fileBytes string
+	if man.FileBytes != nil {
+		fileBytes = filepath.Join(work, filepath.FromSlash(fileBytesName))
+	}
+	moduleData, err := checkManifestModuleData(work, man.ModuleData)
+	if err != nil {
+		clear(fieldKey)
+		cleanupWork()
+		return fail(err)
 	}
 	f, err := os.Open(dumpPath)
 	if err != nil {
+		clear(fieldKey)
 		cleanupWork()
 		return fail(err)
 	}

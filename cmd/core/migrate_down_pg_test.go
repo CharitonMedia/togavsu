@@ -138,6 +138,7 @@ func TestMigrateDownCommand(t *testing.T) {
 	// Undo the newest migrations until one removes a schema object. Data-only
 	// migrations (such as SMTP setting preservation) are reversible too, but
 	// cannot be made to fail by creating a conflicting schema object.
+	const smtpUpgrade = 2350
 	var created []string
 	blockedIndex := len(all) - 1
 	for ; blockedIndex > 1; blockedIndex-- {
@@ -153,26 +154,42 @@ func TestMigrateDownCommand(t *testing.T) {
 				created = append(created, object)
 			}
 		}
-		if len(created) != 0 {
+		if len(created) != 0 || version == smtpUpgrade {
 			break
 		}
 	}
-	if len(created) == 0 {
-		t.Fatal("no reversible schema migration to obstruct")
+	if len(created) == 0 && all[blockedIndex] != smtpUpgrade {
+		t.Fatal("no reversible migration to obstruct")
 	}
 	previous := all[blockedIndex-1]
 	if code, out, errs := down(strconv.Itoa(previous)); code != 0 || outValue(out, "reverted") != strconv.Itoa(previous) {
 		t.Fatalf("migrate-down %d: exit %d stdout %q stderr %q", previous, code, out, errs)
 	}
 	sealed("migrate-down predecessor")
-	object := created[0]
-	for _, candidate := range created {
-		if strings.HasPrefix(candidate, "table:") {
-			object = candidate
-			break
+	var object, block, clear string
+	if len(created) == 0 && all[blockedIndex] == smtpUpgrade {
+		if _, err := admin.ExecContext(ctx, `INSERT INTO core.settings
+			(id, created_at, updated_at, created_by, key, value)
+			VALUES ('smtp-port-fixture', 1, 1, '019b76da-a800-7000-8000-000000000001', 'mail.smtp_port', '465')`); err != nil {
+			t.Fatal(err)
 		}
+		object = "mail.smtp_security.2350 primary key"
+		block = `INSERT INTO core.settings (id, created_at, updated_at, created_by, key, value)
+			VALUES ('mail.smtp_security.2350', 1, 1, '019b76da-a800-7000-8000-000000000001', 'synthetic.blocker', 'block')`
+		clear = `DELETE FROM core.settings WHERE id = 'mail.smtp_security.2350' AND key = 'synthetic.blocker'`
+	} else {
+		if len(created) == 0 {
+			t.Fatalf("migration %d created no table, column or function to put in the way", all[blockedIndex])
+		}
+		object = created[0]
+		for _, candidate := range created {
+			if strings.HasPrefix(candidate, "table:") {
+				object = candidate
+				break
+			}
+		}
+		block, clear = blocker(object)
 	}
-	block, clear := blocker(object)
 	if _, err := admin.ExecContext(ctx, block); err != nil {
 		t.Fatalf("%s: %v", block, err)
 	}
@@ -191,6 +208,16 @@ func TestMigrateDownCommand(t *testing.T) {
 		t.Fatalf("migrate after clearing the way: exit %d stdout %q stderr %q", code, out, errs)
 	}
 	sealed("migrate again")
+	if all[blockedIndex] == smtpUpgrade {
+		var value string
+		var audits int
+		if err := admin.QueryRowContext(ctx, `SELECT value FROM core.settings WHERE key = 'mail.smtp_security'`).Scan(&value); err != nil || value != "starttls" {
+			t.Fatalf("SMTP upgrade retry: value=%q err=%v", value, err)
+		}
+		if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM core.audit_log WHERE entity = 'setting' AND entity_id = 'mail.smtp_security' AND reason LIKE 'migration 2350:%'`).Scan(&audits); err != nil || audits != 1 {
+			t.Fatalf("SMTP upgrade audit: count=%d err=%v", audits, err)
+		}
+	}
 
 	// Undoing the migrations from the one that created an append-only table (2300, the
 	// trust reconciliation sign-offs) to the newest drops that table. That is a good

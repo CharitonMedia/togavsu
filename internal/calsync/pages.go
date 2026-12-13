@@ -19,6 +19,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
@@ -104,7 +105,9 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, nam
 		http.Error(w, "Togavsu couldn't show this page. Reload it and try again.", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")
+	// Connected calendars uses the ordinary staff shell. Match its policy so
+	// a saved confirmation can be replayed without relaxing the CSP.
+	w.Header().Set("Content-Security-Policy", help.CSP)
 	frame.Write(w, r, frame.Page{Title: v.Title, Area: "calendar", Body: template.HTML(buf.String()), Status: status})
 }
 

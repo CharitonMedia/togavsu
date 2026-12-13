@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/ui/appearance.css">
 <script src="/ui/static/thirdparty/htmx-2.0.11.min.js" defer></script>
 <script src="/ui/static/app.js" defer></script>
+<script src="/ui/static/restore-notice.js" defer></script>
 <script src="/ui/static/matter-pick.js" defer></script>{{range .Scripts}}
 <script src="{{.}}" defer></script>{{end}}
 </head>
@@ -81,6 +82,7 @@
 </header>
 <main id="main" class="page{{if .Area}} area-{{.Area}}{{end}}">
 <div class="alpha-notice" id="alpha-notice" role="note" hidden><p>Early alpha: expect bugs and breaking changes. Back up before every update.</p><button type="button" class="alpha-close" aria-label="Close the early alpha notice">&times;</button></div>
+<div class="restore-notice" id="restore-notice" role="status" aria-live="polite" hidden></div>
 {{if .Banners}}{{.Banners}}{{end}}
 <div class="titlebar"><h1>{{.Title}}</h1>{{if .HelpPath}}<a class="help-q" href="{{.HelpPath}}" aria-label="Help for this page" title="Help for this page">?</a>{{end}}</div>
 {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}

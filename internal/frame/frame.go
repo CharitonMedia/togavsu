@@ -29,6 +29,10 @@ type Page struct {
 	// so it is off there and would sign out someone typing in the frame; the server's
 	// session idle limit (security.idle_timeout) still applies.
 	WorkInFrame bool
+	// RestoreNotice puts the restore countdown and the restore box on a plain document
+	// for a signed-in caller the shell doesn't draw, such as a client on a payment
+	// page, so they see a restore coming and don't lose what they typed.
+	RestoreNotice bool
 }
 
 // Shell writes pg inside the app shell for r. The handler may already have set headers
@@ -54,9 +58,10 @@ func Write(w http.ResponseWriter, r *http.Request, pg Page) {
 
 var bare = template.Must(template.New("bare").Parse(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · Togavsu</title><link rel="stylesheet" href="/ui/static/app.css">{{range .Scripts}}
+<title>{{.Title}} · Togavsu</title><link rel="stylesheet" href="/ui/static/app.css">{{if .RestoreNotice}}
+<script src="/ui/static/restore-notice.js" defer></script>{{end}}{{range .Scripts}}
 <script src="{{.}}" defer></script>{{end}}</head>
-<body><main id="main" class="page{{if .Area}} area-{{.Area}}{{end}}"><div class="titlebar"><h1>{{.Title}}</h1></div>
+<body>{{if .RestoreNotice}}<div class="restore-notice" id="restore-notice" role="status" aria-live="polite" hidden></div>{{end}}<main id="main" class="page{{if .Area}} area-{{.Area}}{{end}}"><div class="titlebar"><h1>{{.Title}}</h1></div>
 {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 {{.Body}}</main></body></html>
 `))

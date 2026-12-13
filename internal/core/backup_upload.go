@@ -988,7 +988,7 @@ func (b *backups) publishUpload(ctx context.Context, p domain.Principal, base st
 			return "", io.ErrUnexpectedEOF
 		}
 		if meta.Checksum == "" {
-			meta.Checksum, err = fileSHA(part)
+			meta.Checksum, err = fileSHA(ctx, part)
 			if err != nil {
 				return "", err
 			}
@@ -1096,6 +1096,7 @@ func (b *backups) uploadReady(ctx context.Context, base string) (bool, error) {
 func (b *backups) sweepHourly(ctx context.Context) {
 	b.sweepChunks(ctx)
 	b.sweepLegacyCopies(ctx)
+	b.sweepFormUploads()
 }
 
 func (b *backups) sweepChunks(ctx context.Context) {

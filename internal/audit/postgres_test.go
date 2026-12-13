@@ -151,6 +151,44 @@ func TestPerTestDatabaseKeepsAdminURL(t *testing.T) {
 	}
 }
 
+// A row an earlier database held goes back with its own id, time, actor and source,
+// and a row the log already has is left alone.
+func TestRecoverPutsBackARowAsItWas(t *testing.T) {
+	ctx := context.Background()
+	sqlDB := openCoreDB(t)
+	if err := InstallPrivileges(ctx, sqlDB); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(NewPostgres(sqlDB), func() time.Time { return time.Unix(1_700_000_000, 0).UTC() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceAPIToken, TokenID: "tok-1"}
+	row, err := svc.Record(ctx, who, Change{Entity: "restore", EntityID: domain.SystemUserID, Field: "scheduled", New: "backup b-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added, err := svc.Recover(ctx, row); err != nil || added {
+		t.Fatalf("recover of a row the log has: %v %v", added, err)
+	}
+	lost := row
+	lost.ID, err = domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost.CreatedAt = time.Unix(1_600_000_000, 0).UTC()
+	lost.UpdatedAt = lost.CreatedAt
+	lost.Field = "cancelled"
+	if added, err := svc.Recover(ctx, lost); err != nil || !added {
+		t.Fatalf("recover of a lost row: %v %v", added, err)
+	}
+	got, err := svc.Get(ctx, lost.ID)
+	if err != nil || !got.CreatedAt.Equal(lost.CreatedAt) || got.ActorID != lost.ActorID || got.Source != lost.Source ||
+		got.Reason != lost.Reason || got.Field != "cancelled" {
+		t.Fatalf("got %+v %v, want %+v", got, err, lost)
+	}
+}
+
 // TestRowsLooksUpOnlyTheGivenIDs: a lookup by ids returns only those rows of
 // the record, and an empty list returns none.
 func TestRowsLooksUpOnlyTheGivenIDs(t *testing.T) {
@@ -182,6 +220,10 @@ func TestRowsLooksUpOnlyTheGivenIDs(t *testing.T) {
 	}
 	if len(got) != 2 || got[0].ID == got[1].ID || (got[0].ID != first && got[0].ID != third) || (got[1].ID != first && got[1].ID != third) {
 		t.Fatalf("rows by id: %+v", got)
+	}
+	all, err := store.Rows(ctx, RowQuery{Entity: "backup_upload", Field: "received"})
+	if err != nil || len(all) != 4 {
+		t.Fatalf("rows across records: %+v, %v", all, err)
 	}
 	none, err := store.Rows(ctx, RowQuery{Entity: "backup_upload", EntityID: mine, IDs: []domain.ID{}})
 	if err != nil || len(none) != 0 {

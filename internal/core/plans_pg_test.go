@@ -283,6 +283,9 @@ func TestPLN03ClientAuthorizesOnPortal(t *testing.T) {
 	text := "I authorize Example Law LLC"
 	f.admin.must(200, "PATCH", "/api/v1/settings/firm.name", map[string]any{"value": "Example Law LLC"})
 	page = c.must(200, "GET", "/portal/plans/"+id, nil)
+	if !strings.Contains(page.body, `id="restore-notice"`) || !strings.Contains(page.body, "/ui/static/restore-notice.js") {
+		t.Fatalf("the client's plan page has no restore countdown: %s", page.body)
+	}
 	if !strings.Contains(page.body, text) || !strings.Contains(page.body, "trust") || !strings.Contains(page.body, "I authorize these charges") || !strings.Contains(page.body, "/portal/plans/hostedfields.js") {
 		t.Fatalf("plan page %s", page.body)
 	}
