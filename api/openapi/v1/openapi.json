@@ -70328,7 +70328,7 @@
       "post": {
         "operationId": "bringBackCarryover",
         "summary": "Bring back work saved after a backup",
-        "description": "Writes the named items, or all pending items, back into the database in one job. Togavsu stops for a moment while the records go in and starts again. History rows about each record come with it. An item that is applied, waiting, refused, or in conflict without force is carryover_not_ready, and nothing starts. operation_in_progress while another backup job runs; recovery_required while a restore is still open. Matter walls don't apply: named items and all cover every matter, walled ones included. Poll getCarryoverJob for the result.",
+        "description": "Writes the named items, or all pending items, back into the database in one job. Togavsu stops for a moment while the records go in and starts again. History rows about each record come with it. An item that is applied, waiting, refused, or in conflict without force is carryover_not_ready, and nothing starts. operation_in_progress while another backup job runs; recovery_required while a restore is still open. Matter walls don't apply: named items and all cover every matter, walled ones included. Poll getCarryoverJob for the result. Repeating the same Idempotency-Key and selection returns the existing job. Using the same key with a different selection returns idempotency_conflict.",
         "tags": [
           "Backups"
         ],
@@ -70442,7 +70442,8 @@
           "validation_failed",
           "carryover_not_ready",
           "operation_in_progress",
-          "recovery_required"
+          "recovery_required",
+          "idempotency_conflict"
         ],
         "requestBody": {
           "required": true,

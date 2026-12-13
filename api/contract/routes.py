@@ -5789,7 +5789,8 @@ def _carryovers(api: Contract) -> None:
             "that is applied, waiting, refused, or in conflict without force is carryover_not_ready, and nothing "
             "starts. operation_in_progress while another backup job runs; recovery_required while a restore is still "
             "open. Matter walls don't apply: named items and all cover every matter, walled ones included. Poll "
-            "getCarryoverJob for the result."
+            "getCarryoverJob for the result. Repeating the same Idempotency-Key and selection returns the existing job. "
+            "Using the same key with a different selection returns idempotency_conflict."
         ),
         tag="Backups",
         features=["carryovers", "restores"],
@@ -5798,7 +5799,7 @@ def _carryovers(api: Contract) -> None:
         body="CarryoverBringBack",
         response="CarryoverJob",
         success="202",
-        error_codes=carry_errors,
+        error_codes=[*carry_errors, "idempotency_conflict"],
     )
     api.add(
         "get",

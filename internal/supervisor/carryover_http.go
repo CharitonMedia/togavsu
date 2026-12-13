@@ -28,6 +28,10 @@ func (h *handlers) carryover() (*Carryover, bool) {
 // writeCarryErr answers a CarryRefusal with 422 and the items it names, and any other
 // error the way every route does.
 func writeCarryErr(w http.ResponseWriter, err error) {
+	if errors.Is(err, errCarryKeyConflict) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "idempotency_conflict", "message": err.Error()})
+		return
+	}
 	var refusal *CarryRefusal
 	if errors.As(err, &refusal) {
 		body := map[string]any{"error": "carryover_not_ready", "message": refusal.Message}
@@ -38,6 +42,26 @@ func writeCarryErr(w http.ResponseWriter, err error) {
 		return
 	}
 	writeErr(w, err)
+}
+
+// carryoverWriteStatus uses Supervisor's durable job state, which module SQL
+// sessions cannot supply. It takes no operation gate: Core reads it at startup.
+func (h *handlers) carryoverWriteStatus(w http.ResponseWriter, _ *http.Request) {
+	active := false
+	if c, ok := h.carryover(); ok {
+		entries, err := c.Store.List()
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		for _, entry := range entries {
+			for _, job := range entry.State.Jobs {
+				active = active || (job.Status == "running" && (job.Write != nil ||
+					job.Unconfirmed || len(job.Stopped) > 0 || len(job.LockedRoles) > 0))
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"active": active})
 }
 
 func (h *handlers) listCarryovers(w http.ResponseWriter, r *http.Request) {
@@ -101,11 +125,12 @@ func (h *handlers) postCarryBringBack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	job, err := c.BringBack(r.Context(), id, body.Items, body.Skip, body.All, body.Force, body.By)
+	job, err := c.bringBackKeyed(r.Context(), id, body.Items, body.Skip, body.All, body.Force, body.By, r.Header.Get("Idempotency-Key"))
 	if err != nil {
 		writeCarryErr(w, err)
 		return
 	}
+	job.Request, job.RequestBody = "", ""
 	writeJSON(w, http.StatusAccepted, job)
 }
 
@@ -120,6 +145,7 @@ func (h *handlers) getCarryJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	job.Request, job.RequestBody = "", ""
 	writeJSON(w, http.StatusOK, job)
 }
 

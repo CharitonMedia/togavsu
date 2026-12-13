@@ -81,6 +81,18 @@ GRANT USAGE ON SCHEMA core TO ` + mod + `;
 GRANT INSERT ON core.synthetic_items TO ` + mod + `;`)
 	clear := ClearPreparedCommand(psql, admin, url)
 
+	run(`CREATE TABLE core.module_two_phase (nonce text, module_id text, kind text);
+INSERT INTO core.module_two_phase VALUES ('n1', 'mod_test', 'mig');`)
+	run(`BEGIN; INSERT INTO core.synthetic_items VALUES (3, 'decided'); PREPARE TRANSACTION '` + mig + `';`)
+	if err := clear(ctx); err == nil || !strings.Contains(err.Error(), "committed module change") {
+		t.Fatalf("restore didn't refuse unresolved committed work: %v", err)
+	}
+	if got := prepared(); len(got) != 1 || got[0] != mig {
+		t.Fatalf("committed decision lost its prepared work: %v", got)
+	}
+	run(`COMMIT PREPARED '` + mig + `';`)
+	run(`DELETE FROM core.synthetic_items WHERE id=3; DELETE FROM core.module_two_phase;`)
+
 	// Togavsu's prepared transactions, a module's under a name of its choosing, and one
 	// whose name only looks like Togavsu's: every one is rolled back.
 	run(`BEGIN; INSERT INTO core.synthetic_items VALUES (3, 'migration'); PREPARE TRANSACTION '` + mig + `';`)

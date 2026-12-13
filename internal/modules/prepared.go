@@ -46,7 +46,7 @@ func CarryOverOpen(ctx context.Context, q interface {
 // and logs once that it is waiting. It returns early only when ctx ends or a check fails.
 func WaitCarryOver(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, logf func(string, ...any)) error {
+}, logf func(string, ...any), verify func(context.Context) (bool, error)) error {
 	every, err := time.ParseDuration(strconv.Itoa(int(limits().CarryWaitCheckMillis)) + "ms")
 	if err != nil {
 		return fmt.Errorf("modules: carry_wait_check_millis: %w", err)
@@ -56,6 +56,12 @@ func WaitCarryOver(ctx context.Context, q interface {
 		open, err := CarryOverOpen(ctx, q)
 		if err != nil {
 			return err
+		}
+		if open && verify != nil {
+			open, err = verify(ctx)
+			if err != nil {
+				return err
+			}
 		}
 		if !open {
 			if logged {
@@ -99,6 +105,10 @@ func ownPrepared(gid string) bool {
 // it. It returns the modules it rolled back for, in order. A transaction that ended by
 // itself after the list was read counts as rolled back.
 func (s *Schemas) RollbackStray(ctx context.Context) ([]string, error) {
+	return s.rollbackStray(ctx, false)
+}
+
+func (s *Schemas) rollbackStray(ctx context.Context, atStart bool) ([]string, error) {
 	owners, err := s.moduleRoles(ctx)
 	if err != nil || len(owners) == zero {
 		return nil, err
@@ -115,7 +125,7 @@ func (s *Schemas) RollbackStray(ctx context.Context) ([]string, error) {
 			rows.Close()
 			return nil, err
 		}
-		if mod, ok := owners[owner]; ok && !ownPrepared(gid) {
+		if mod, ok := owners[owner]; ok && (!ownPrepared(gid) || (atStart && strings.HasPrefix(gid, CarryPrefix))) {
 			found = append(found, stray{gid, owner, mod})
 		}
 	}
@@ -178,8 +188,8 @@ func (s *Schemas) moduleRoles(ctx context.Context) (map[string]string, error) {
 // rollbackStray is RollbackStray followed by one notice to each active admin per module
 // it rolled back for. An admin who still has an unread notice for that module gets no
 // second one.
-func (s *Service) rollbackStray(ctx context.Context) error {
-	mods, rerr := s.schemas.RollbackStray(ctx)
+func (s *Service) rollbackStray(ctx context.Context, atStart bool) error {
+	mods, rerr := s.schemas.rollbackStray(ctx, atStart)
 	if len(mods) == zero {
 		return rerr
 	}
@@ -214,5 +224,5 @@ func (s *Service) SettlePrepared(ctx context.Context) error {
 	if res.Committed > zero || res.RolledBack > zero {
 		log.Printf("modules: finished prepared module work: %d committed, %d rolled back", res.Committed, res.RolledBack)
 	}
-	return errors.Join(serr, s.rollbackStray(ctx))
+	return errors.Join(serr, s.rollbackStray(ctx, false))
 }

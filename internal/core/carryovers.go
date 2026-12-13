@@ -2,15 +2,18 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
 // Carry-over: the work staff saved after a restored backup. The supervisor collects it
@@ -292,6 +295,25 @@ func carryAudit(items []string, all bool) string {
 	return strings.Join(items[:shown], " ") + fmt.Sprintf(" and %d more", len(items)-shown)
 }
 
+// Inspect the database first so normal startup and older Supervisors do not
+// require the new route. A matching name alone cannot hold startup.
+func waitForCarryover(ctx context.Context, pool *sql.DB, cfg Config) error {
+	ctx, cancel := context.WithTimeout(ctx, domain.CarryoverStartupLimit)
+	defer cancel()
+	target := cfg.SupervisorURL
+	if target == "" {
+		target = SupervisorURL
+	}
+	b := backups{url: strings.TrimRight(target, "/"), secret: cfg.SupervisorSecret, client: http.DefaultClient}
+	return modules.WaitCarryOver(ctx, pool, log.Printf, func(ctx context.Context) (bool, error) {
+		var state struct {
+			Active bool `json:"active"`
+		}
+		err := b.call(ctx, http.MethodGet, "/v1/carryover-write-status", "", nil, &state)
+		return state.Active, err
+	})
+}
+
 func (b *backups) bringBackCarryover(w http.ResponseWriter, r *http.Request) {
 	p, ok := b.admin(w, r)
 	if !ok {
@@ -320,9 +342,18 @@ func (b *backups) bringBackCarryover(w http.ResponseWriter, r *http.Request) {
 	}
 	var job supCarryJob
 	body := jsonBody(map[string]any{"items": in.Items, "all": in.All, "force": in.Force, "by": string(p.UserID)})
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) > domain.IdempotencyKeyMaxChars {
+		writeErr(w, domain.Invalid("Idempotency-Key", "the key is too long"))
+		return
+	}
+	hdr := http.Header{}
+	if key != "" {
+		hdr.Set("Idempotency-Key", key)
+	}
 	// The job stops Togavsu and writes the records back, so the request is audited first.
 	if err := b.audited(r.Context(), p, "bring back carry-over "+id, func() error {
-		return b.callAll(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/bring-back", "application/json", body, &job)
+		return b.callAll(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/bring-back", "application/json", body, &job, hdr)
 	}, func(ctx context.Context) error {
 		return b.record(ctx, p, "carryover", id, "bring_back", job.ID+": "+value)
 	}); err != nil {

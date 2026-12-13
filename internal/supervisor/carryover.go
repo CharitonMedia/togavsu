@@ -205,9 +205,13 @@ type CarryMark struct {
 // CarryJob is one bring-back. It stops every core, writes the items in one transaction,
 // and starts the cores again, so the core loads the rows it keeps in memory.
 type CarryJob struct {
-	ID     string `json:"id"`
-	SetID  string `json:"carryover_id"`
-	Status string `json:"status"` // running, completed, failed, interrupted
+	// Request and RequestBody are hashes used to recover the accepted job
+	// after a lost response. They are written with the job before it starts.
+	Request     string `json:"request,omitempty"`
+	RequestBody string `json:"request_body,omitempty"`
+	ID          string `json:"id"`
+	SetID       string `json:"carryover_id"`
+	Status      string `json:"status"` // running, completed, failed, interrupted
 	// Items are the keys asked for, history rows that come with them included.
 	Items    []string  `json:"items"`
 	Force    bool      `json:"force,omitempty"`

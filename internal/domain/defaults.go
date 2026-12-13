@@ -266,3 +266,9 @@ const (
 	SavedAnswerBackTTL = time.Hour
 	SavedAnswerEntries = 1024 // fixed upper bound on retained navigation and response records
 )
+
+// CarryoverRecheckLimit bounds database reads while Core is stopped for bring-back.
+const CarryoverRecheckLimit = 15 * time.Second
+
+// CarryoverStartupLimit bounds Core's wait for Supervisor recovery.
+const CarryoverStartupLimit = time.Minute

@@ -2,9 +2,12 @@ package supervisor
 
 import (
 	"context"
+	"crypto/sha256"
+
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"io"
 	"log/slog"
 	"slices"
@@ -702,6 +705,53 @@ func carryRunning(st CarryState, keys map[string]bool) bool {
 // Carry-over is admin-only, and an admin is never walled off from a matter, so no
 // matter wall limits what a bring-back writes.
 func (c *Carryover) BringBack(ctx context.Context, id string, keys, skip []string, all, force bool, by string) (CarryJob, error) {
+	return c.bringBackKeyed(ctx, id, keys, skip, all, force, by, "")
+}
+
+var errCarryKeyConflict = errors.New("this Idempotency-Key was used with a different bring-back request")
+
+func (c *Carryover) bringBackKeyed(ctx context.Context, id string, keys, skip []string, all, force bool, by, key string) (CarryJob, error) {
+	var request, body string
+	if key != "" {
+		if len(key) > domain.IdempotencyKeyMaxChars {
+			return CarryJob{}, fmt.Errorf("Idempotency-Key is too long: %w", ErrBadRequest)
+		}
+		scope, err := json.Marshal([2]string{by, key})
+		if err != nil {
+			return CarryJob{}, err
+		}
+		raw, err := json.Marshal(struct {
+			Items, Skip []string
+			All, Force  bool
+		}{keys, skip, all, force})
+		if err != nil {
+			return CarryJob{}, err
+		}
+		request = fmt.Sprintf("%x", sha256.Sum256(scope))
+		body = fmt.Sprintf("%x", sha256.Sum256(raw))
+	}
+	replay := func() (CarryJob, error) {
+		if request == "" {
+			return CarryJob{}, nil
+		}
+		st, err := c.Store.State(id)
+		if err != nil {
+			return CarryJob{}, err
+		}
+		for _, job := range st.Jobs {
+			if job.Request != request {
+				continue
+			}
+			if job.RequestBody != body {
+				return CarryJob{}, errCarryKeyConflict
+			}
+			return job, nil
+		}
+		return CarryJob{}, nil
+	}
+	if job, err := replay(); job.ID != "" || err != nil {
+		return job, err
+	}
 	if c.shutting.Load() {
 		return CarryJob{}, ErrShuttingDown
 	}
@@ -714,6 +764,11 @@ func (c *Carryover) BringBack(ctx context.Context, id string, keys, skip []strin
 	if !ok {
 		return CarryJob{}, ErrBusy
 	}
+	// A request could have been accepted after the first lookup.
+	if job, err := replay(); job.ID != "" || err != nil {
+		release()
+		return job, err
+	}
 	if c.Unresolved != nil {
 		if err := c.Unresolved(); err != nil {
 			release()
@@ -724,14 +779,14 @@ func (c *Carryover) BringBack(ctx context.Context, id string, keys, skip []strin
 		release()
 		return CarryJob{}, err
 	}
-	job, err := c.bringBack(ctx, id, keys, skip, all, force, by, release)
+	job, err := c.bringBack(ctx, id, keys, skip, all, force, by, request, body, release)
 	if err != nil {
 		release()
 	}
 	return job, err
 }
 
-func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []string, all, force bool, by string, release func()) (CarryJob, error) {
+func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []string, all, force bool, by, request, body string, release func()) (CarryJob, error) {
 	set, st, err := c.Store.Load(id)
 	if err != nil {
 		return CarryJob{}, err
@@ -807,7 +862,7 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	if err != nil {
 		return CarryJob{}, err
 	}
-	job := CarryJob{ID: "job-" + jobID, SetID: id, Status: "running", Force: force, By: by, Started: c.now().UTC()}
+	job := CarryJob{ID: "job-" + jobID, SetID: id, Status: "running", Force: force, By: by, Started: c.now().UTC(), Request: request, RequestBody: body}
 	items := make([]CarryItem, len(chosen))
 	forced := map[string]carryLive{}
 	for i, e := range chosen {
@@ -1129,7 +1184,9 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	if stopErr == nil && checkErr == nil {
 		// The module logins are off now: a read of a module's records signs in as the
 		// module for that read alone (carryHooks).
-		checkErr = c.recheck(c.hooked(ctx, &job, put), items, forced)
+		checkCtx, cancel := context.WithTimeout(ctx, domain.CarryoverRecheckLimit)
+		checkErr = c.recheck(c.hooked(checkCtx, &job, put), items, forced)
+		cancel()
 	}
 	if stopErr == nil && checkErr == nil {
 		applyErr = c.DB.Apply(c.hooked(ctx, &job, put), job.ID, carryUnwritten(job, items), forced)

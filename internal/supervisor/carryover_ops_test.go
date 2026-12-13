@@ -652,6 +652,59 @@ func TestCarryBringBackAllJob(t *testing.T) {
 	}
 }
 
+func TestCarryBringBackKeyReplaysAcceptedJob(t *testing.T) {
+	c, db, _, _ := testCarryover(t)
+	ctx := t.Context()
+	first, err := c.bringBackKeyed(ctx, carryTestSet, nil, nil, true, false, "u1", "lost-reply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// A completed job is found from durable state, even though the same
+	// selection no longer contains the records that were originally pending.
+	got, err := c.bringBackKeyed(ctx, carryTestSet, nil, nil, true, false, "u1", "lost-reply")
+	if err != nil || got.ID != first.ID || len(db.applied) != 1 {
+		t.Fatalf("replay returned job %q, writes %d, error %v", got.ID, len(db.applied), err)
+	}
+	if _, err := c.bringBackKeyed(ctx, carryTestSet, nil, nil, true, true, "u1", "lost-reply"); !errors.Is(err, errCarryKeyConflict) {
+		t.Fatalf("expected conflict after changing the request: %v", err)
+	}
+}
+
+type carryRecheckTimeoutDB struct {
+	*fakeCarryDB
+}
+
+func (f carryRecheckTimeoutDB) Rows(ctx context.Context, items []CarryItem) (map[string][]string, error) {
+	if _, bounded := ctx.Deadline(); bounded {
+		return nil, context.DeadlineExceeded
+	}
+	return f.fakeCarryDB.Rows(ctx, items)
+}
+
+func TestCarryBringBackRecheckTimeoutRestartsCore(t *testing.T) {
+	c, db, rt, _ := testCarryover(t)
+	c.DB = carryRecheckTimeoutDB{db}
+	db.roles = []string{"module-role"}
+	ctx := t.Context()
+	job, err := c.BringBack(ctx, carryTestSet, nil, nil, true, false, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Job(carryTestSet, job.ID)
+	if err != nil || got.Status != "failed" || !strings.Contains(got.Error, "deadline exceeded") {
+		t.Fatalf("recheck result: %+v %v", got, err)
+	}
+	if len(db.applied) != 0 || len(db.locked) != 0 || rt.states["core-1"] != "running" {
+		t.Fatal("timeout must write nothing, restore logins and restart Core")
+	}
+}
+
 func TestCarryBringBackApplyFailureRestartsCores(t *testing.T) {
 	c, db, rt, order := testCarryover(t)
 	db.applyErr = errors.New("psql: insert failed on core.practice_records")

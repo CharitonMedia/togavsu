@@ -63,11 +63,23 @@ func TestPGWaitCarryOver(t *testing.T) {
 	e := newIso(t)
 	wait := func(lg *waitLog) chan error {
 		done := make(chan error, 1)
-		go func() { done <- modules.WaitCarryOver(e.ctx, e.app, lg.logf) }()
+		go func() { done <- modules.WaitCarryOver(e.ctx, e.app, lg.logf, nil) }()
 		return done
 	}
-	if err := modules.WaitCarryOver(e.ctx, e.app, (&waitLog{}).logf); err != nil {
+	if err := modules.WaitCarryOver(e.ctx, e.app, (&waitLog{}).logf, nil); err != nil {
 		t.Fatalf("no bring-back: %v", err)
+	}
+
+	// An unrelated prepared transaction with a matching prefix does not
+	// hold startup when Supervisor has no corresponding work.
+	prepareOn(t, e.ctx, e.app, "togavsu-carry-stray", `SELECT 1`)
+	if err := modules.WaitCarryOver(e.ctx, e.app, (&waitLog{}).logf, func(context.Context) (bool, error) {
+		return false, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.app.ExecContext(e.ctx, `ROLLBACK PREPARED 'togavsu-carry-stray'`); err != nil {
+		t.Fatal(err)
 	}
 
 	// A prepared transaction of a step of a bring-back.

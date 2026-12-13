@@ -521,6 +521,26 @@ func clearPreparedIn(ctx context.Context, bin, adminURL, name string) error {
 	if err != nil {
 		return err
 	}
+	// Core owns the decision protocol. Never discard its committed decisions
+	// while taking a safety backup or swapping the database.
+	tables, err := psqlLines(ctx, bin, target, "SELECT to_regclass('core.module_two_phase') IS NOT NULL")
+	if err != nil {
+		return err
+	}
+	if slices.Contains(tables, "t") {
+		decided, err := psqlLines(ctx, bin, target, `SELECT 1
+FROM pg_prepared_xacts p JOIN core.module_two_phase d
+  ON d.nonce = split_part(p.gid, '.', 3)
+ AND d.kind = split_part(p.gid, '.', 2)
+ AND d.module_id = split_part(p.gid, '.', 6)
+WHERE p.database = current_database() AND split_part(p.gid, '.', 1) = 'togavsu-2pc'`)
+		if err != nil {
+			return err
+		}
+		if len(decided) > 0 {
+			return errors.New("A committed module change still needs to finish. The restore stopped before discarding it. Let the core settle the change, then retry the restore.")
+		}
+	}
 	list := func(ctx context.Context) ([]string, error) {
 		lines, err := psqlLines(ctx, bin, target, "SELECT encode(convert_to(gid, 'UTF8'), 'hex') FROM pg_prepared_xacts WHERE database = current_database() ORDER BY gid")
 		if err != nil {

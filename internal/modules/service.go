@@ -2590,7 +2590,8 @@ func (s *Service) Start(ctx context.Context) error {
 	} else if res.Committed > zero || res.RolledBack > zero {
 		log.Printf("modules: finished prepared module work at start: %d committed, %d rolled back", res.Committed, res.RolledBack)
 	}
-	if err := s.rollbackStray(ctx); err != nil {
+	// Core has already verified that no Supervisor bring-back is writing.
+	if err := s.rollbackStray(ctx, true); err != nil {
 		log.Printf("modules: rolling back transactions modules left prepared, at start: %v", err)
 	}
 	mods, err := s.Enabled(ctx)
