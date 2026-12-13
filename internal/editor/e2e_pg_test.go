@@ -1,9 +1,7 @@
 package editor
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -28,19 +25,6 @@ func TestBrowserEditPageE2E(t *testing.T) {
 	if os.Getenv("TOGAVSU_BROWSER_E2E") == "" {
 		t.Skip("TOGAVSU_BROWSER_E2E is not set")
 	}
-	if !t.Run("confirmed", func(t *testing.T) { runEditBrowser(t, "confirmed") }) {
-		return // Preserve the failing persisted sample for the operator.
-	}
-	if !t.Run("lost-response", func(t *testing.T) { runEditBrowser(t, "drop") }) {
-		return
-	}
-	if !t.Run("history-conflict", func(t *testing.T) { runEditBrowser(t, "conflict") }) {
-		return
-	}
-	t.Run("lost-request", func(t *testing.T) { runEditBrowser(t, "before") })
-}
-
-func runEditBrowser(t *testing.T, mode string) {
 	distDir := os.Getenv("TOGAVSU_EDITOR_DIST")
 	e := newEnv(t)
 	who := map[string]domain.Principal{"staff": e.staff}
@@ -54,50 +38,18 @@ func runEditBrowser(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	mux := h.Routes()
-	mux.HandleFunc("GET /ui/static/app.css", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFile(w, r, "../../web/static/app.css")
-	})
-	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
 	// The page links the practice stylesheet; the core serves it, so a stub stands in.
 	mux.HandleFunc("GET /practice/static/practice.css", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/css")
 	})
-	firstAttempt := make(chan []byte, 1)
-	var posts atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/edit/save") {
-			attempt := posts.Add(1)
-			if mode == "before" && attempt == 1 {
-				doc, err := io.ReadAll(r.Body)
-				if err != nil {
-					t.Errorf("read first submission: %v", err)
-				}
-				firstAttempt <- doc
-				panic(http.ErrAbortHandler)
-			}
-			if (mode == "drop" || mode == "conflict") && attempt == 1 {
-				result := httptest.NewRecorder()
-				mux.ServeHTTP(result, r)
-				if result.Code != http.StatusCreated {
-					t.Errorf("save status %d", result.Code)
-				}
-				panic(http.ErrAbortHandler)
-			}
-		}
-		mux.ServeHTTP(w, r)
-	}))
+	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	// Use a fresh connection for fault injection. Chromium can transparently
-	// reconnect on a reused socket before the test observes the disconnect.
-	srv.Config.SetKeepAlivesEnabled(false)
 	f := e.create(e.staff, "Browser test.docx", e.matter, e.doc(Command{ID: "text.insert", Parameters: map[string]any{"text": "Synthetic browser document."}}), false)
 
 	_, here, _, _ := runtime.Caller(0)
 	script := filepath.Join(filepath.Dir(here), "..", "..", "web", "editor", "e2e", "edit-page.mjs")
 	shots := os.Getenv("TOGAVSU_E2E_SHOTS")
-	cmd := exec.Command("node", script, srv.URL, string(f.ID), "staff", shots, mode)
+	cmd := exec.Command("node", script, srv.URL, string(f.ID), "staff", shots)
 	cmd.Stderr = os.Stderr
 	raw, runErr := cmd.Output()
 	var out struct {
@@ -138,13 +90,6 @@ func runEditBrowser(t *testing.T, mode string) {
 			t.Errorf("the page never saw %s: %v", want, out.Messages)
 		}
 	}
-	wantPosts := int32(1)
-	if mode == "before" || mode == "conflict" {
-		wantPosts = 2
-	}
-	if posts.Load() != wantPosts {
-		t.Fatalf("editor sent %d saves", posts.Load())
-	}
 	vs := e.versions(f.ID)
 	if len(vs) != 2 || vs[1].How != "editor" || vs[1].SavedBy != e.staff.UserID {
 		t.Fatalf("versions after the browser save = %+v", vs)
@@ -154,31 +99,7 @@ func runEditBrowser(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	// AC-041: is this the package Word opened with no repair prompt (word_evidence_test.go)?
-	if mode == "before" {
-		// The Word sample represents one Ctrl+S. Verify that exact submission
-		// before comparing the second export, which increments the DOCX revision.
-		first := <-firstAttempt
-		recorded, err := os.ReadFile(wordEvidencePath(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff, err := wordEvidenceDiff(recorded, first); err != nil {
-			t.Fatal(err)
-		} else if len(diff) != 0 {
-			if os.Getenv("TOGAVSU_WORD_EVIDENCE_STRICT") != "" {
-				t.Fatalf("first export differed from the Word sample: %v", diff)
-			}
-			t.Logf("first export differs, repeat the Word check: %v", diff)
-		}
-		want := mustLayout(t, first)
-		props := want.text(t, coreProps)
-		want.setText(t, coreProps, bytes.Replace(props, []byte("<cp:revision>2</cp:revision>"), []byte("<cp:revision>3</cp:revision>"), 1))
-		if diff, err := wordEvidenceDiff(want.serialize(), b); err != nil || len(diff) != 0 {
-			t.Fatalf("retry changed more than revision and timestamps: %v %v", diff, err)
-		}
-	} else {
-		checkWordEvidence(t, b)
-	}
+	checkWordEvidence(t, b)
 	if txt := e.text(b, "docx"); !strings.Contains(txt, "Typed in the browser editor.") || !strings.Contains(txt, "Synthetic browser document.") {
 		t.Fatalf("the saved version's text = %q", txt)
 	}
@@ -187,15 +108,9 @@ func runEditBrowser(t *testing.T, mode string) {
 			t.Fatalf("console: %s", c)
 		}
 	}
-	// Only the explicit stale retry should produce an HTTP error.
-	if mode == "conflict" {
-		expected := "409 /files/" + string(f.ID) + "/edit/save"
-		if len(out.Missing) != 1 || out.Missing[0] != expected {
-			t.Fatalf("stale retry: %v, want %s", out.Missing, expected)
-		}
-	}
+	// The browser asks for /favicon.ico, which the core shell serves; nothing else may fail.
 	for _, m := range out.Missing {
-		if mode != "conflict" && m != "404 /favicon.ico" {
+		if m != "404 /favicon.ico" {
 			t.Fatalf("a request failed: %s (all: %v)\nmessages %v", m, out.Missing, out.Messages)
 		}
 	}

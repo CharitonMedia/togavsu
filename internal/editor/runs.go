@@ -251,54 +251,17 @@ func checkOutput(b []byte, ext string) error {
 // maxSaveBytes bounds one save from the browser editor.
 const maxSaveBytes = 200 << 20
 
-func (s *Service) legacyBase(ctx context.Context, p domain.Principal, id domain.ID) (domain.ID, error) {
-	if err := requireEditor(p); err != nil {
-		return "", err
-	}
-	f, err := s.files.Get(ctx, p, id)
-	if err != nil {
-		return "", err
-	}
-	lock, ok, err := s.readLock(ctx, id, false)
-	if err != nil {
-		return "", err
-	}
-	if err := s.checkHolder(ctx, p, lock, ok); err != nil {
-		return "", err
-	}
-	if f.CurrentVersionID == nil {
-		return "", domain.Conflict("The file has no current version.")
-	}
-	v, err := s.files.Version(ctx, p, id, *f.CurrentVersionID)
-	if err != nil {
-		return "", err
-	}
-	// Only the first version is unambiguous without the browser's base.
-	// Even another save by this user may belong to a different tab.
-	if v.Number != domain.InitialFileVersion {
-		return "", domain.Conflict("This older editor cannot verify your starting version. Keep this tab open, copy your changes, then compare them with the current file in a new tab.")
-	}
-	return v.ID, nil
-}
-
 // Save stores what the browser editor handed back (wordcraft:save) as the file's next
 // version (PRD 8.20 Editing). The caller must hold the live edit lock. DOCX is kept as
 // DOCX; any other document format is converted to DOCX and the file's extension becomes
 // .docx (files CONTRACT.md). Exports that are copies (PDF, PNG) are not versions.
 func (s *Service) Save(ctx context.Context, p domain.Principal, fileID domain.ID, name string, data []byte) (files.VersionView, error) {
-	return s.saveFrom(ctx, p, fileID, "", name, data)
-}
-
-func (s *Service) saveFrom(ctx context.Context, p domain.Principal, fileID, base domain.ID, name string, data []byte) (files.VersionView, error) {
 	if err := requireEditor(p); err != nil {
 		return files.VersionView{}, err
 	}
 	f, err := s.files.Get(ctx, p, fileID)
 	if err != nil {
 		return files.VersionView{}, err
-	}
-	if base == "" && f.CurrentVersionID != nil {
-		base = *f.CurrentVersionID
 	}
 	if err := s.holdsLock(ctx, p, fileID); err != nil {
 		return files.VersionView{}, err
@@ -327,7 +290,7 @@ func (s *Service) saveFrom(ctx context.Context, p domain.Principal, fileID, base
 	if err := CheckDOCX(data); err != nil {
 		return files.VersionView{}, domain.Invalid("body", err.Error())
 	}
-	opt := files.SaveOptions{How: "editor", MediaType: docxMedia, Note: "Saved in the editor", ExpectedCurrent: base}
+	opt := files.SaveOptions{How: "editor", MediaType: docxMedia, Note: "Saved in the editor"}
 	if !sameFormat(f.Extension, "docx") {
 		opt.Extension = "docx"
 	}
@@ -349,24 +312,16 @@ func (s *Service) saveFrom(ctx context.Context, p domain.Principal, fileID, base
 // Document is the current version for the editor page to send in (wordcraft:open). Only
 // the holder of the live lock gets it.
 func (s *Service) Document(ctx context.Context, p domain.Principal, fileID domain.ID) (string, []byte, error) {
-	cur, err := s.editDocument(ctx, p, fileID)
-	if err != nil {
-		return "", nil, err
-	}
-	return cur.name(), cur.Bytes, nil
-}
-
-func (s *Service) editDocument(ctx context.Context, p domain.Principal, fileID domain.ID) (current, error) {
 	// Role, wall, attorney-only and write access come first: a lock held by someone
 	// else names them, and only a person who may edit the file may learn that.
 	cur, err := s.loadCurrent(ctx, p, fileID)
 	if err != nil {
-		return current{}, err
+		return "", nil, err
 	}
 	if err := s.holdsLock(ctx, p, fileID); err != nil {
-		return current{}, err
+		return "", nil, err
 	}
-	return cur, nil
+	return cur.name(), cur.Bytes, nil
 }
 
 // Preview adds a PDF preview rendition for a version of a file in a format the editor

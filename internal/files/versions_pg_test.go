@@ -2,7 +2,6 @@ package files
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
-	"github.com/CharitonMedia/togavsu/internal/storage"
 )
 
 func versionRows(t *testing.T, e *env) map[string]string {
@@ -243,133 +241,5 @@ func TestPGFoldersAndMetadataLocks(t *testing.T) {
 	// Moving the file to the walled matter needs access there; the staff member is on it.
 	if _, err := e.svc.UpdateMetadata(ctx, e.outsider, f.ID, Metadata{MatterID: &e.walled}); !isCode(err, domain.CodeNotFound) {
 		t.Fatalf("outsider moves file into walled matter = %v", err)
-	}
-}
-
-// A restore can commit while the editor is still streaming a version.
-func TestEditorBaseCheckedAfterStorage(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	f := e.create(e.staff, NewFile{Name: "draft.docx", MatterID: e.open}, "original")
-	base := *f.CurrentVersionID
-	r, w := io.Pipe()
-	defer w.Close()
-	done := make(chan error, 1)
-	go func() {
-		defer r.Close()
-		_, err := e.svc.SaveVersion(ctx, e.staff, f.ID, r, 5, SaveOptions{How: "editor", ExpectedCurrent: base})
-		done <- err
-	}()
-	if _, err := io.WriteString(w, "dr"); err != nil {
-		t.Fatal(err)
-	}
-	restored, err := e.svc.RestoreVersion(ctx, e.staff, f.ID, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.WriteString(w, "aft"); err != nil {
-		t.Fatal(err)
-	}
-	w.Close()
-	if err := <-done; err == nil || !strings.Contains(err.Error(), "newer version") {
-		t.Fatalf("stale save: %v", err)
-	}
-	got, err := e.svc.Get(ctx, e.staff, f.ID)
-	if err != nil || got.CurrentVersionID == nil || *got.CurrentVersionID != restored.ID {
-		t.Fatalf("concurrent restore lost: %v", err)
-	}
-}
-
-func TestEditorAccessCheckedAfterStorage(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	f := e.create(e.staff, NewFile{Name: "draft.docx", MatterID: e.open}, "original")
-	base := *f.CurrentVersionID
-	r, w := io.Pipe()
-	defer w.Close()
-	done := make(chan error, 1)
-	go func() {
-		defer r.Close()
-		_, err := e.svc.SaveVersion(ctx, e.staff, f.ID, r, 5, SaveOptions{How: "editor", ExpectedCurrent: base})
-		done <- err
-	}()
-	if _, err := io.WriteString(w, "dr"); err != nil {
-		t.Fatal(err)
-	}
-	restrict := true
-	if _, err := e.svc.UpdateMetadata(ctx, e.attorney, f.ID, Metadata{AttorneyOnly: &restrict}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.WriteString(w, "aft"); err != nil {
-		t.Fatal(err)
-	}
-	w.Close()
-	if err := <-done; !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("staff write after access change: %v", err)
-	}
-	versions, err := e.svc.Versions(ctx, e.attorney, f.ID)
-	if err != nil || len(versions) != 1 || versions[0].ID != base {
-		t.Fatalf("unauthorized append: %v %v", versions, err)
-	}
-}
-
-func TestEditorCanceledRollbackRemovesStoredDraft(t *testing.T) {
-	e := newEnv(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	f := e.create(e.staff, NewFile{Name: "draft.docx", MatterID: e.open}, "original")
-	var stored domain.FileVersion
-	_, err := e.svc.saveVersion(ctx, e.staff, f.ID, strings.NewReader("draft"), 5, "", SaveOptions{How: "editor"}, func(_ context.Context, v domain.FileVersion) error {
-		stored = v
-		cancel()
-		return ctx.Err()
-	})
-	if !errors.Is(err, context.Canceled) || stored.ID == "" {
-		t.Fatalf("cancellation after storage: %v", err)
-	}
-	raw, _, err := e.svc.adapter(context.Background(), stored.StorageBackendID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := raw.Get(context.Background(), stored.StorageKey, 0, 0)
-	if err == nil {
-		r.Close()
-	}
-	if !errors.Is(err, storage.ErrNotFound) {
-		t.Fatalf("rolled-back draft remained in storage: %v", err)
-	}
-}
-
-func TestEditorLostCommitReplyStillNotifies(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	f := e.create(e.staff, NewFile{Name: "letter.odt", MatterID: e.open, MediaType: "application/vnd.oasis.opendocument.text"}, "old")
-	base := *f.CurrentVersionID
-	// Store a real committed version without a listener, then exercise the
-	// completion path with a lost reply for that exact transaction.
-	e.svc.onVersion = nil
-	saved, err := e.svc.SaveVersion(ctx, e.staff, f.ID, strings.NewReader("new"), 3, SaveOptions{How: "editor", Extension: "docx", ExpectedCurrent: base, MediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	v, err := e.svc.st.getVersion(ctx, saved.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var events []VersionCreated
-	e.svc.onVersion = func(_ context.Context, event VersionCreated) { events = append(events, event) }
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	got, err := e.svc.finishVersion(cancelled, v, versionObject(v).Home, errors.New("lost COMMIT reply"))
-	if err != nil || got.ID != saved.ID || len(events) != 1 || events[0].VersionID != saved.ID {
-		t.Fatalf("verified commit: %v, events %v", err, events)
-	}
-	old, err := e.svc.OpenVersion(ctx, e.staff, f.ID, base, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer old.Body.Close()
-	if old.Name != "letter (v1).odt" || old.MediaType != "application/vnd.oasis.opendocument.text" {
-		t.Fatalf("original download: %q %q", old.Name, old.MediaType)
 	}
 }

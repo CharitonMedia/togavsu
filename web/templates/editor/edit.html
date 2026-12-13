@@ -7,17 +7,9 @@
       {{if .DownloadURL}}<a href="{{.DownloadURL}}">Download</a>{{end}}
       {{if .MatterID}}<a href="/practice/matters/{{.MatterID}}/files">Matter files</a>{{end}}
       {{if and (eq .Mode "edit") .MatterID}}<a href="/matters/{{.MatterID}}/pleadings/new">New pleading from this matter</a>{{end}}
-      {{if eq .Mode "edit"}}<span id="queue-choice" hidden><button type="button" id="resume-queue">Save waiting versions</button><button type="button" id="discard-queue">Discard waiting saves</button></span><span id="stop-waiting" hidden><button type="button">Stop waiting</button></span><button type="button" id="versions">Version history</button><button type="button" id="close">Close editor</button>{{end}}
+      {{if eq .Mode "edit"}}<button type="button" id="close">Close editor</button>{{end}}
     </span>
   </div>
-  {{if eq .Mode "edit"}}
-  <dialog id="history" aria-labelledby="history-heading">
-    <h2 id="history-heading">Version history</h2>
-    <button type="button" id="hide-history">Back to editor</button>
-    <p id="history-status" role="status"></p>
-    <ul id="history-list"></ul>
-  </dialog>
-  {{end}}
   <p id="message" class="notice" role="alert" hidden></p>
   {{if eq .Mode "locked"}}
   <p class="notice locked" role="status"><strong>{{.HolderName}}</strong> is editing this file, since {{.HolderSince}}.

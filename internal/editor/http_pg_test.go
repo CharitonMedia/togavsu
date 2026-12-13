@@ -167,12 +167,11 @@ func TestPGEditPageOpensSavesAndShowsTheLock(t *testing.T) {
 	if res.StatusCode != 200 || !bytes.Equal(b, original) || res.Header.Get("X-File-Name") != url.PathEscape("Page test.docx") {
 		t.Fatalf("document = %d (%d bytes)", res.StatusCode, len(b))
 	}
-	base := res.Header.Get("X-Editor-Base")
 	edited, err := e.cli.Run(e.ctx, RunInput{Document: b, Ext: "docx", Commands: []Command{{ID: "caret.docEnd"}, {ID: "text.insert", Parameters: map[string]any{"text": " Saved from the page."}}}, Out: "docx"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, b = call(t, srv, "staff", "POST", page+"/save", bytes.NewReader(edited), "X-Editor-Base", base, "X-File-Name", url.PathEscape("Page test.docx"))
+	res, b = call(t, srv, "staff", "POST", page+"/save", bytes.NewReader(edited), "X-File-Name", url.PathEscape("Page test.docx"))
 	if res.StatusCode != 201 || !strings.Contains(string(b), `"number":2`) || !strings.Contains(string(b), `"how":"editor"`) {
 		t.Fatalf("save = %d %s", res.StatusCode, b)
 	}
@@ -189,7 +188,7 @@ func TestPGEditPageOpensSavesAndShowsTheLock(t *testing.T) {
 	if res, _ := call(t, srv, "other", "GET", page+"/document", nil); res.StatusCode != 409 {
 		t.Fatalf("the second user got the document for editing: %d", res.StatusCode)
 	}
-	if res, _ := call(t, srv, "other", "POST", page+"/save", bytes.NewReader(edited), "X-Editor-Base", base, "X-File-Name", "x.docx"); res.StatusCode != 409 {
+	if res, _ := call(t, srv, "other", "POST", page+"/save", bytes.NewReader(edited), "X-File-Name", "x.docx"); res.StatusCode != 409 {
 		t.Fatalf("the second user saved: %d", res.StatusCode)
 	}
 	// Client users get no editor; a format the editor does not open is read only.
@@ -361,34 +360,5 @@ func TestEditorBuildAtThePinIsServable(t *testing.T) {
 	}
 	if !wasm {
 		t.Fatal("the build has no WebAssembly module")
-	}
-}
-
-func TestEditorLegacyTabAcrossUpdate(t *testing.T) {
-	e := newEnv(t)
-	original := e.doc(Command{ID: "text.insert", Parameters: map[string]any{"text": "Original"}})
-	edited := e.doc(Command{ID: "text.insert", Parameters: map[string]any{"text": "Before update"}})
-	f := e.create(e.staff, "Update.docx", e.matter, original, false)
-	if _, err := e.svc.AcquireLock(e.ctx, e.staff, f.ID); err != nil {
-		t.Fatal(err)
-	}
-	path := "/files/" + string(f.ID) + "/edit/"
-	old, _ := e.server(nil)
-	if res, _ := call(t, old, "staff", "GET", path+"document", nil); res.StatusCode != 200 {
-		t.Fatal(res.Status)
-	}
-	old.Close()
-	next, _ := e.server(nil)
-	res, _ := call(t, next, "staff", "POST", path+"save", bytes.NewReader(edited), "X-File-Name", "Update.docx")
-	_, _, current := e.current(f.ID)
-	if res.StatusCode != 201 || !bytes.Equal(current, edited) {
-		t.Fatalf("old tab lost its draft: %d", res.StatusCode)
-	}
-	// A delayed headerless save from another tab belonging to this same
-	// staff member cannot silently adopt the version that just committed.
-	res, body := call(t, next, "staff", "POST", path+"save", bytes.NewReader(original), "X-File-Name", "Update.docx")
-	_, _, current = e.current(f.ID)
-	if res.StatusCode != 409 || !bytes.Contains(body, []byte("copy your changes")) || !bytes.Equal(current, edited) || len(e.versions(f.ID)) != 2 {
-		t.Fatalf("delayed legacy request: %d %s", res.StatusCode, body)
 	}
 }

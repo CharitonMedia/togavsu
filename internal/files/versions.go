@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"path"
 	"strings"
 
@@ -145,24 +144,7 @@ func (s *Service) OpenVersion(ctx context.Context, p domain.Principal, fileID, v
 	}
 	name := f.Name
 	if v.ID != f.CurrentVersionID {
-		// An editor save can rename the file to .docx without converting
-		// older versions. Use the selected document's media type.
-		ext := path.Ext(f.Name)
-		media, _, _ := mime.ParseMediaType(v.MediaType)
-		formats := map[string]string{
-			"application/vnd.oasis.opendocument.text":                                 ".odt",
-			"application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
-			"application/msword": ".doc",
-			"application/rtf":    ".rtf",
-			"text/rtf":           ".rtf",
-			"text/plain":         ".txt",
-			"text/markdown":      ".md",
-			"text/html":          ".html",
-		}
-		if original := formats[media]; original != "" && !strings.EqualFold(original, ext) {
-			ext = original
-		}
-		name = strings.TrimSuffix(f.Name, path.Ext(f.Name)) + fmt.Sprintf(" (v%d)", v.Number) + ext
+		name = strings.TrimSuffix(f.Name, path.Ext(f.Name)) + fmt.Sprintf(" (v%d)", v.Number) + path.Ext(f.Name)
 	}
 	return &Download{Name: name, MediaType: v.MediaType, Size: v.SizeBytes, SHA256: v.SHA256, Body: body, Part: part}, nil
 }

@@ -223,10 +223,8 @@ func longerThan(r io.Reader) bool {
 
 // dropObject deletes stored bytes; used to undo a put whose record did not commit.
 func (s *Service) dropObject(ctx context.Context, loc location) {
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), domain.FileObjectCleanupLimit)
-	defer cancel()
-	if raw, _, err := s.adapter(cleanup, loc.Backend); err == nil {
-		_ = raw.Delete(cleanup, loc.Key)
+	if raw, _, err := s.adapter(ctx, loc.Backend); err == nil {
+		_ = raw.Delete(context.WithoutCancel(ctx), loc.Key)
 	}
 }
 
@@ -386,9 +384,6 @@ func (s *Service) versionCreated(ctx context.Context, f fileRow, v domain.FileVe
 
 // SaveOptions describe a new version.
 type SaveOptions struct {
-	// ExpectedCurrent rejects an editor draft based on a superseded version.
-	ExpectedCurrent domain.ID
-
 	How       string
 	MediaType string
 	Note      string
@@ -433,7 +428,6 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 		return VersionView{}, err
 	}
 	var v domain.FileVersion
-	var committing bool
 	err = s.tx(ctx, func(ctx context.Context) error {
 		f, err := s.st.lockFile(ctx, fileID)
 		if err != nil {
@@ -441,16 +435,6 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 		}
 		if f.TrashedAt != zero || f.PurgedAt != zero {
 			return domain.Conflict("restore the file from the trash before saving to it")
-		}
-		// Matter placement and visibility can change while storage is writing.
-		if err := s.writable(ctx, p, f); err != nil {
-			return err
-		}
-		if err := keptAsRecord(f); err != nil {
-			return err
-		}
-		if opt.ExpectedCurrent != "" && f.CurrentVersionID != opt.ExpectedCurrent {
-			return &domain.APIError{Code: domain.CodeConflict, Field: "base_version", Message: "A newer version exists. Keep your draft open and compare it with a freshly opened version."}
 		}
 		prior, err := s.st.listVersions(ctx, fileID)
 		if err != nil {
@@ -491,58 +475,19 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 			return err
 		}
 		if extra != nil {
-			if err := extra(ctx, v); err != nil {
-				return err
-			}
+			return extra(ctx, v)
 		}
-		committing = true
 		return nil
 	})
-	if err != nil && !committing {
+	if err != nil {
 		s.dropObject(ctx, loc)
 		return VersionView{}, err
 	}
-	return s.finishVersion(ctx, v, loc, err)
-}
-
-// finishVersion also handles a lost COMMIT reply. Take the file lock before
-// checking the unique version ID, so a pending transaction finishes first.
-// If verification fails, keep the object for reconciliation.
-func (s *Service) finishVersion(ctx context.Context, v domain.FileVersion, loc location, commitErr error) (VersionView, error) {
-	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), domain.FileObjectCleanupLimit)
-	defer cancel()
-	var f fileRow
-	if commitErr != nil {
-		absent := false
-		err := s.tx(after, func(check context.Context) error {
-			var err error
-			f, err = s.st.lockFile(check, v.FileID)
-			if err != nil {
-				return err
-			}
-			_, err = s.st.getVersion(check, v.ID)
-			if errors.Is(err, repository.ErrNotFound) {
-				absent = true
-				return nil
-			}
-			return err
-		})
-		if err != nil {
-			return VersionView{}, commitErr
-		}
-		if absent {
-			s.dropObject(after, loc)
-			return VersionView{}, commitErr
-		}
-	} else {
-		var err error
-		f, err = s.st.getFile(after, v.FileID)
-		if err != nil {
-			return VersionView{}, err
-		}
+	f, err = s.st.getFile(ctx, fileID)
+	if err == nil {
+		s.versionCreated(ctx, f, v)
 	}
-	s.versionCreated(after, f, v)
-	return s.versionView(after, v)
+	return s.versionView(ctx, v)
 }
 
 // Get reads one file the caller may see.

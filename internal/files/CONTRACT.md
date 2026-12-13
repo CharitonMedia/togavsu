@@ -43,10 +43,8 @@ the user id is written to `saved_by`/`made_by`, which reference `users`).
   `upload, editor, editor_run, conversion, grouping, module`; `Source` is `upload,
   client_upload, editor, email, zoom, drop_folder, importer` or a module id. Client,
   email and Zoom sources arrive with origin and status `received`.
-- `SaveVersion(ctx, p, fileID, r, size, SaveOptions{How, MediaType, Note, Extension, ExpectedCurrent})`:
-  the next version. When ExpectedCurrent is set, the append transaction checks
-  that version under the file row lock. A superseded draft returns a conflict.
-  The editor saves a non-DOCX original as DOCX with
+- `SaveVersion(ctx, p, fileID, r, size, SaveOptions{How, MediaType, Note, Extension})`:
+  the next version. The editor saves a non-DOCX original as DOCX with
   `Extension: "docx"`; the name's extension changes and the rename is audited.
 - `AddRendition(ctx, p, fileID, versionID, kind, r, size)`: `markdown`, `pdf_preview`
   or `grouped_pdf`. Each call adds the next number for that kind on the original's
