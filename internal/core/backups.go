@@ -296,7 +296,7 @@ func (b *backups) call(ctx context.Context, method, path, ctype string, body io.
 // detail grows with the work saved after the backup, and the core reads all of it to
 // label each item and name its matter.
 func (b *backups) callAll(ctx context.Context, method, path, ctype string, body io.Reader, out any) error {
-	res, err := b.send(ctx, method, path, ctype, body)
+	res, err := b.send(ctx, method, path, ctype, body, nil)
 	if err != nil {
 		return err
 	}

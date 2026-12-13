@@ -878,7 +878,7 @@ func carryRestoreHarness(t *testing.T, withCarry bool) (*Operations, *Carryover,
 	return ops, carry, rt, &order, &parsed
 }
 
-func stepIndex(order []string, step string) int {
+func carryStepIndex(order []string, step string) int {
 	for i, s := range order {
 		if s == step {
 			return i
@@ -897,8 +897,8 @@ func TestRestoreCollectsCarryoverBeforeWritersStart(t *testing.T) {
 	if err != nil || rec.Status != "completed" {
 		t.Fatalf("%+v %v", rec, err)
 	}
-	stop, read, start := stepIndex(*order, "stop:core-1"), stepIndex(*order, "carry-read"), stepIndex(*order, "restart:core-1")
-	if stop < 0 || read < stop || start < read || read < stepIndex(*order, "apply-dump") {
+	stop, read, start := carryStepIndex(*order, "stop:core-1"), carryStepIndex(*order, "carry-read"), carryStepIndex(*order, "restart:core-1")
+	if stop < 0 || read < stop || start < read || read < carryStepIndex(*order, "apply-dump") {
 		t.Fatalf("carry-over must run after the swap and before the core starts: %v", *order)
 	}
 	set, _, err := carry.Store.Load(CarrySetID(rec.ID))
@@ -995,7 +995,7 @@ func TestRecoveredRestoreCollectsOnlyWhileCoresAreStopped(t *testing.T) {
 			notices, _ := ops.Outbox.List()
 			last := notices[len(notices)-1]
 			if tc.collect {
-				if *parsed != 1 || lerr != nil || stepIndex(*order, "carry-read") > stepIndex(*order, "restart:core-1") {
+				if *parsed != 1 || lerr != nil || carryStepIndex(*order, "carry-read") > carryStepIndex(*order, "restart:core-1") {
 					t.Fatalf("parsed %d %v %v", *parsed, lerr, *order)
 				}
 				if last.Subject != "Work saved after the backup is waiting on the Backups tab" {
