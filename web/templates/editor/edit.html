@@ -7,7 +7,7 @@
       {{if .DownloadURL}}<a href="{{.DownloadURL}}">Download</a>{{end}}
       {{if .MatterID}}<a href="/practice/matters/{{.MatterID}}/files">Matter files</a>{{end}}
       {{if and (eq .Mode "edit") .MatterID}}<a href="/matters/{{.MatterID}}/pleadings/new">New pleading from this matter</a>{{end}}
-      {{if eq .Mode "edit"}}<button type="button" id="versions">Version history</button><button type="button" id="close">Close editor</button>{{end}}
+      {{if eq .Mode "edit"}}<button type="button" id="stop-waiting" hidden>Stop waiting</button><button type="button" id="versions">Version history</button><button type="button" id="close">Close editor</button>{{end}}
     </span>
   </div>
   {{if eq .Mode "edit"}}

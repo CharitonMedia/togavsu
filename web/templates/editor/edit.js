@@ -88,6 +88,14 @@
     if (!saving) saveNext();
   }
 
+  var stopWaiting = document.getElementById("stop-waiting"), active;
+  if (stopWaiting) stopWaiting.addEventListener("click", function () {
+    if (active && saving && saveIssue &&
+        confirm("Stop waiting for the reply? The server may still save this version. Keep this draft open and check version history before trying again.")) {
+      active.abort();
+    }
+  });
+
   function saveNext() {
     var m = queued.shift();
     saving = true;
@@ -101,6 +109,7 @@
       if (generation !== attempt) return;
       saveIssue = "Save unconfirmed";
       setState(saveIssue, "dirty");
+      if (stopWaiting) stopWaiting.hidden = !pending;
       if (queued.length) overflow = true;
       reportSave((pending ? "The save is still pending. Further saves must wait. " : "") +
         "Togavsu may have saved a new version. Keep the editor open and check version history before saving again." +
@@ -109,7 +118,7 @@
       // Only the terminal XHR event releases the write slot.
     }
     new Promise(function (resolve, reject) {
-      var xhr = new XMLHttpRequest();
+      var xhr = active = new XMLHttpRequest();
       function progress() {
         if (generation !== attempt || saveIssue) return;
         clearTimeout(deadline);
@@ -147,6 +156,8 @@
     }).catch(function () { unconfirmed(false); }).finally(function () {
       if (generation !== attempt) return;
       clearTimeout(deadline);
+      active = null;
+      if (stopWaiting) stopWaiting.hidden = true;
       saving = false;
       if (!queued.length) return;
       if (!saveIssue) return saveNext();

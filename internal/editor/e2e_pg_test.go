@@ -26,11 +26,12 @@ func TestBrowserEditPageE2E(t *testing.T) {
 	if os.Getenv("TOGAVSU_BROWSER_E2E") == "" {
 		t.Skip("TOGAVSU_BROWSER_E2E is not set")
 	}
-	t.Run("confirmed", func(t *testing.T) { runEditBrowser(t, false) })
-	t.Run("lost-response", func(t *testing.T) { runEditBrowser(t, true) })
+	t.Run("confirmed", func(t *testing.T) { runEditBrowser(t, "confirmed") })
+	t.Run("lost-response", func(t *testing.T) { runEditBrowser(t, "drop") })
+	t.Run("lost-request", func(t *testing.T) { runEditBrowser(t, "before") })
 }
 
-func runEditBrowser(t *testing.T, drop bool) {
+func runEditBrowser(t *testing.T, mode string) {
 	distDir := os.Getenv("TOGAVSU_EDITOR_DIST")
 	e := newEnv(t)
 	who := map[string]domain.Principal{"staff": e.staff}
@@ -59,8 +60,11 @@ func runEditBrowser(t *testing.T, drop bool) {
 	var posts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/edit/save") {
-			posts.Add(1)
-			if drop {
+			attempt := posts.Add(1)
+			if mode == "before" && attempt == 1 {
+				panic(http.ErrAbortHandler)
+			}
+			if mode == "drop" {
 				result := httptest.NewRecorder()
 				mux.ServeHTTP(result, r)
 				if result.Code != http.StatusCreated {
@@ -77,10 +81,7 @@ func runEditBrowser(t *testing.T, drop bool) {
 	_, here, _, _ := runtime.Caller(0)
 	script := filepath.Join(filepath.Dir(here), "..", "..", "web", "editor", "e2e", "edit-page.mjs")
 	shots := os.Getenv("TOGAVSU_E2E_SHOTS")
-	cmd := exec.Command("node", script, srv.URL, string(f.ID), "staff", shots)
-	if drop {
-		cmd.Args = append(cmd.Args, "drop")
-	}
+	cmd := exec.Command("node", script, srv.URL, string(f.ID), "staff", shots, mode)
 	cmd.Stderr = os.Stderr
 	raw, runErr := cmd.Output()
 	var out struct {
@@ -121,7 +122,11 @@ func runEditBrowser(t *testing.T, drop bool) {
 			t.Errorf("the page never saw %s: %v", want, out.Messages)
 		}
 	}
-	if posts.Load() != 1 {
+	wantPosts := int32(1)
+	if mode == "before" {
+		wantPosts = 2
+	}
+	if posts.Load() != wantPosts {
 		t.Fatalf("editor sent %d saves", posts.Load())
 	}
 	vs := e.versions(f.ID)

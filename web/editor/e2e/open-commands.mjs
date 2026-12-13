@@ -18,6 +18,7 @@ const elements = {
   editor: el({ dataset: { mode: "edit", fileId: "f1", fileName: "Letter.docx" } }),
   frame: el({ contentWindow: frameWindow }),
   state: el(),
+  "stop-waiting": el({ hidden: true, addEventListener: (_, fn) => { listeners.stop = fn; } }),
   close: el({ addEventListener: (_, fn) => { listeners.close = fn; } }),
   message: el(),
 };
@@ -174,3 +175,24 @@ if (!elements.message.textContent.includes("not queued")) throw Error("Missing q
 finish();
 await new Promise(r => setImmediate(r));
 if (sent.join() !== "10,11" || elements.state.textContent !== "Unsaved changes") throw Error("Unbounded save queue");
+
+let pendingCalls = 0;
+sandbox.fetch = () => { pendingCalls++; return new Promise(() => {}); };
+send({type: "wordcraft:save", bytes: new ArrayBuffer(12)});
+listeners.deadline();
+if (elements["stop-waiting"].hidden) throw Error("No way to stop waiting");
+sandbox.confirm = () => false;
+listeners.stop();
+if (listeners.request.controller.signal.aborted) throw Error("Cancelled stop aborted request");
+sandbox.confirm = () => true;
+listeners.stop();
+await new Promise(r => setImmediate(r));
+if (!elements["stop-waiting"].hidden || pendingCalls !== 1 || elements.state.textContent !== "Save unconfirmed") throw Error("Stop lost uncertainty");
+sandbox.fetch = async () => { pendingCalls++; return new Response('{"number":8}', {status:201}); };
+sandbox.confirm = () => false;
+send({type: "wordcraft:save", bytes: new ArrayBuffer(13)});
+if (pendingCalls !== 1) throw Error("Retried without confirmation");
+sandbox.confirm = () => true;
+send({type: "wordcraft:save", bytes: new ArrayBuffer(14)});
+await new Promise(r => setImmediate(r));
+if (pendingCalls !== 2 || elements.state.textContent !== "Saved as version 8") throw Error("Explicit retry blocked");

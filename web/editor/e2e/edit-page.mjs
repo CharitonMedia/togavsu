@@ -60,6 +60,30 @@ try {
   await page.keyboard.down("Control");
   await page.keyboard.press("KeyS");
   await page.keyboard.up("Control");
+  if (mode === "before") {
+    await page.waitForFunction(() => document.getElementById("state").textContent === "Save unconfirmed");
+    let cancelled = false;
+    page.once("dialog", async dialog => {
+      cancelled = dialog.message().includes("Leave the editor?");
+      await dialog.dismiss();
+    });
+    await page.click("#close");
+    if (!cancelled) throw Error("No leave warning");
+    await page.click("#versions");
+    await page.waitForFunction(() => document.querySelector("#history-list li")?.textContent.startsWith("Version 1 "));
+    await page.click("#hide-history");
+    // Save the still-open draft without retyping. Go reads version 2 back
+    // and checks for the exact words entered before the dropped request.
+    const draftBox = await frame.boundingBox();
+    await page.mouse.click(draftBox.x + draftBox.width / 2, draftBox.y + draftBox.height / 3);
+    page.once("dialog", async dialog => {
+      if (dialog.message().includes("Save another version?")) await dialog.accept();
+      else await dialog.dismiss();
+    });
+    await page.keyboard.down("Control");
+    await page.keyboard.press("KeyS");
+    await page.keyboard.up("Control");
+  }
   if (mode === "drop") {
     await page.waitForFunction(() => document.getElementById("state").textContent === "Save unconfirmed");
     await page.click("#versions");
