@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import tempfile
@@ -287,11 +288,40 @@ class OperatorEvidence(SyntheticRepo):
             self.assertEqual(ran, [], repr(bad))
 
 
-def _load_writer():
-    spec = importlib.util.spec_from_file_location("write_report", os.path.join(ROOT, "scripts", "release", "write_report.py"))
+def _load_release_script(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "scripts", "release", name + ".py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+class DesktopEvidenceRecorder(SyntheticRepo):
+    def test_records_actual_subset_result_with_the_host_and_annotated_tag(self):
+        recorder = _load_release_script("record_desktop_install")
+        checkout = Path(self.repo)
+        subprocess.run(GIT + ["-c", "tag.gpgsign=false", "tag", "-a", "v1.0.0", "-m", "test"], cwd=checkout, check=True)
+        destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with (
+            patch.object(recorder, "host_platform", return_value="windows"),
+            patch.dict(os.environ, {"TOGAVSU_WORDCRAFT_CLI": "/nonexistent/wordcraft-cli",
+                                    "DOCKER_CONTEXT": "", "DOCKER_HOST": "npipe:////./pipe/docker_engine"}),
+        ):
+            self.assertEqual(recorder.record(checkout, "v1.0.0", destination), 0)
+            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "untagged"], cwd=checkout, check=True)
+            with self.assertRaisesRegex(SystemExit, "tag must resolve"):
+                recorder.record(checkout, "v1.0.0", destination)
+        result = json.loads((destination / "desktop-install-windows.json").read_text())
+        self.assertEqual(result["desktop_platform"], "windows")
+        self.assertEqual(result["release_tag"], "v1.0.0")
+        self.assertEqual(result["passed_acceptance_ids"], ["AC-001"])
+        self.assertEqual(result["run_exit_code"], 0)
+        self.assertEqual((destination / "desktop-install-windows.exit").read_text().strip(), "0")
+
+    def test_remote_docker_endpoint_does_not_count_as_local_platform_evidence(self):
+        recorder = _load_release_script("record_desktop_install")
+        with patch.dict(os.environ, {"DOCKER_CONTEXT": "", "DOCKER_HOST": "ssh://example.invalid"}):
+            with self.assertRaisesRegex(SystemExit, "local Docker Desktop socket"):
+                recorder.require_local_docker()
 
 
 class ReleaseReport(unittest.TestCase):
@@ -303,7 +333,7 @@ class ReleaseReport(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
-        self.writer = _load_writer()
+        self.writer = _load_release_script("write_report")
 
     def write_phase(self, phase, ids, failing=(), code=None, rev=None, mode="subset"):
         res = {"mode": mode, "acceptance_ids": ids, "tested_revision": rev or self.REV, "working_tree_dirty": False,
@@ -366,7 +396,7 @@ class FinalReleaseReport(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
-        self.writer = _load_writer()
+        self.writer = _load_release_script("write_report")
 
     def write_phase(self, phase, ids, failing=(), mode=None, gates=None, tag="v1.0.0"):
         whole = phase == "full-acceptance"
@@ -385,9 +415,23 @@ class FinalReleaseReport(unittest.TestCase):
         with open(os.path.join(self.dir, phase + ".exit"), "w") as f:
             f.write("0" if ok else "1")
 
+    def write_desktop_evidence(self, platform, **overrides):
+        values = {
+            "desktop_platform": platform, "release_tag": "v1.0.0", "tested_revision": self.REV,
+            "working_tree_dirty": False, "mode": "subset", "acceptance_ids": ["AC-001"],
+            "passed_acceptance_ids": ["AC-001"], "pending_acceptance_ids": [], "status": "pass",
+            "run_exit_code": 0, "checks": {"desktop-install": {"status": "pass", "exit_code": 0}},
+        }
+        path = os.path.join(self.dir, f"desktop-install-{platform}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(dict(values, **overrides), f)
+        return path
+
     def write_all(self, **over):
         for phase, ids in self.TASK["phase_acceptance"].items():
             self.write_phase(phase, ids, **over.get(phase, {}))
+        for platform in ("windows", "macos"):
+            self.write_desktop_evidence(platform)
 
     def test_full_run_and_passing_phases_give_a_passing_final_report(self):
         self.write_all()
@@ -398,6 +442,8 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual(r["pending_acceptance_ids"], [])
         self.assertEqual(r["release_gates"], dict.fromkeys(self.writer.configured_gates(), "pass"))
         self.assertNotIn("missing_release_gates", r)
+        self.assertEqual({name: item["status"] for name, item in r["desktop_platform_evidence"].items()},
+                         {"windows": "pass", "macos": "pass"})
         self.assertEqual([c["id"] for c in r["phase_cases"]], list(self.TASK["phase_acceptance"]))
 
     def test_the_whole_phase_must_be_the_full_run_not_a_subset(self):
@@ -430,6 +476,29 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual(r["status"], "pending")
         self.assertEqual(r["missing_release_gates"], ["docker-desktop"])
 
+    def test_a_single_desktop_platform_keeps_certification_pending(self):
+        self.write_all()
+        os.remove(os.path.join(self.dir, "desktop-install-macos.json"))
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertEqual(report["release_gates"]["docker-desktop"], "pending")
+        self.assertEqual(report["desktop_platform_evidence"]["windows"]["status"], "pass")
+        self.assertEqual(report["desktop_platform_evidence"]["macos"]["status"], "pending")
+
+    def test_desktop_evidence_must_match_platform_tag_and_tested_revision_and_pass(self):
+        self.write_all()
+        for mismatch in (
+            {"desktop_platform": "windows"}, {"release_tag": "v1.0.1"},
+            {"tested_revision": "d" * 40}, {"working_tree_dirty": True},
+            {"run_exit_code": 1}, {"checks": {"desktop-install": {"status": "fail", "exit_code": 1}}},
+        ):
+            with self.subTest(mismatch=mismatch):
+                self.write_desktop_evidence("macos", **mismatch)
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertEqual(report["status"], "pending")
+                self.assertEqual(report["release_gates"]["docker-desktop"], "pending")
+                self.assertEqual(report["desktop_platform_evidence"]["macos"]["status"], "pending")
+
     def test_untagged_full_run_cannot_certify_a_release(self):
         self.write_all(**{"full-acceptance": {"tag": None}})
         r = self.writer.build(self.TASK, self.dir)
@@ -450,6 +519,8 @@ class FinalReleaseReport(unittest.TestCase):
             subprocess.run(GIT + ["-c", "tag.gpgsign=false", "tag", "v1.0.1"], cwd=repo, check=True)
 
             self.write_all()
+            for platform in ("windows", "macos"):
+                self.write_desktop_evidence(platform, release_tag=tag)
             path = os.path.join(self.dir, "full-acceptance.json")
             with open(path) as f:
                 legacy = json.load(f)
@@ -480,7 +551,8 @@ class FinalReleaseReport(unittest.TestCase):
     def test_extra_cannot_replace_computed_evidence(self):
         self.write_all(**{"full-acceptance": {"gates": {"signed-release": "pending"}}})
         report = self.writer.build(self.TASK, self.dir)
-        for key in ("status", "tested_revision", "release_tag", "release_gates", "missing_release_gates", "passed_acceptance_ids", "phase_cases"):
+        for key in ("status", "tested_revision", "release_tag", "release_gates", "missing_release_gates",
+                    "desktop_platform_evidence", "passed_acceptance_ids", "phase_cases"):
             with self.subTest(key=key), self.assertRaises(SystemExit):
                 self.writer.add_extra(report, {key: "pass"})
         with self.assertRaises(SystemExit):

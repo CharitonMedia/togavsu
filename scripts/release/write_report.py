@@ -22,6 +22,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DESKTOP_PLATFORMS = ("windows", "macos")
 
 
 def assignment(task_id="release"):
@@ -62,6 +63,31 @@ def release_tag_from_run(run):
         cwd=ROOT, capture_output=True, text=True,
     )
     return tag if revision.returncode == 0 and revision.stdout.strip() == run["tested_revision"] else None
+
+
+def desktop_platform_results(phase_dir, tag, revision):
+    results = {}
+    for platform in DESKTOP_PLATFORMS:
+        filename = f"desktop-install-{platform}.json"
+        path = os.path.join(phase_dir, filename)
+        if not os.path.isfile(path):
+            results[platform] = {"status": "pending", "reason": f"missing {filename}"}
+            continue
+        with open(path, encoding="utf-8") as f:
+            run = json.load(f)
+        if (not tag or run.get("release_tag") != tag or run.get("tested_revision") != revision
+                or run.get("desktop_platform") != platform or run.get("working_tree_dirty") is not False):
+            results[platform] = {"status": "pending", "reason": "evidence does not match platform, tag and clean revision"}
+            continue
+        check = run.get("checks", {}).get("desktop-install", {})
+        if (run.get("mode") != "subset" or run.get("acceptance_ids") != ["AC-001"]
+                or run.get("passed_acceptance_ids") != ["AC-001"] or run.get("pending_acceptance_ids") != []
+                or run.get("status") != "pass" or type(run.get("run_exit_code")) is not int or run["run_exit_code"] != 0
+                or check.get("status") != "pass" or type(check.get("exit_code")) is not int or check["exit_code"] != 0):
+            results[platform] = {"status": "pending", "reason": "clean Docker Desktop install did not pass"}
+            continue
+        results[platform] = {"status": "pass", "evidence": filename}
+    return results
 
 
 def build(task, phase_dir):
@@ -133,7 +159,13 @@ def build(task, phase_dir):
         missing = sorted(set(configured_gates()) - set(gates))
         if missing:
             report["missing_release_gates"] = missing
-        if not report["release_tag"] or missing or any(v != "pass" for v in gates.values()):
+        if task["id"] == "release-certification":
+            report["desktop_platform_evidence"] = desktop_platform_results(
+                phase_dir, report["release_tag"], report["tested_revision"],
+            )
+            if any(item["status"] != "pass" for item in report["desktop_platform_evidence"].values()):
+                report["release_gates"] = {**gates, "docker-desktop": "pending"}
+        if not report["release_tag"] or missing or any(v != "pass" for v in report["release_gates"].values()):
             report["status"] = "pending"
     return report
 
@@ -141,7 +173,7 @@ def build(task, phase_dir):
 def add_extra(report, extra):
     if not isinstance(extra, dict):
         raise SystemExit("supplemental report fields must be a JSON object")
-    reserved = set(report) | {"release_tag", "release_gates", "missing_release_gates"}
+    reserved = set(report) | {"release_tag", "release_gates", "missing_release_gates", "desktop_platform_evidence"}
     collisions = sorted(reserved & set(extra))
     if collisions:
         raise SystemExit("supplemental fields cannot replace computed evidence: " + ", ".join(collisions))
