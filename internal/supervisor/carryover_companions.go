@@ -29,9 +29,9 @@ import (
 // that no carried version or rendition in the set brings (a storage move repointed a
 // file that was there at the backup) is refused, named or not, and all skips it: written
 // alone, it would point a version the restore put back at bytes a later move may have
-// deleted, with nothing checked. A storage move's item rows are refused for the same
-// reason, since the core picks a move up again when it starts and would repoint the file
-// by itself. The admin runs that move again from the storage page instead. And a
+// deleted, with nothing checked. Storage moves and their item rows are refused.
+// Core would resume a running move with no item rows and mark it checked without
+// moving any files. The admin runs that move again from the storage page. A
 // location row a version or rendition brings needs that object in the same job
 // (carryLocationNeeds), and can't come back when its object can't
 // (carryCompanionsFollow), so a location row is only ever written beside a version or
@@ -40,18 +40,18 @@ import (
 const (
 	carryLocationTable   = "core.file_object_locations"
 	carryQuarantineTable = "core.file_quarantine_marks"
+	carryMoveTable       = "core.storage_moves"
 	carryMoveItemsTable  = "core.storage_move_items"
 
 	carryBytesNowhere = "Togavsu has no record of where this file's contents are stored, in the saved work or on this server, so written back it couldn't be opened. Upload the file again."
 	// carryLocationAlone refuses a location row no carried version or rendition brings.
 	carryLocationAlone = "A storage move changed where this file is kept after the restore. Togavsu brings a file's location back only with the file version it belongs to, so run that move again: go to Administrative > Files and storage > Storage backends and use Move files."
-	// carryMoveAlone refuses a storage move's item row.
-	carryMoveAlone = "A storage move changed where this file is kept after the restore. Togavsu doesn't bring a storage move back, since the move would start again and change where the file is kept with nothing checked, so run that move again: go to Administrative > Files and storage > Storage backends and use Move files."
+	carryMoveAlone     = "Run this storage move again after the restore. Go to Administrative > Files and storage > Storage backends and use Move files."
 )
 
 // carryAloneReason is the reason it is refused when it changes where a stored object is
 // kept without the version or rendition it belongs to, or "": a location row no carried
-// object brings (brought is false), or a storage move item row that a bring-back would
+// object brings (brought is false), or a storage move or item row that a bring-back would
 // write. History rows are neither.
 func carryAloneReason(it CarryItem, brought bool) string {
 	switch {
@@ -59,7 +59,7 @@ func carryAloneReason(it CarryItem, brought bool) string {
 		return ""
 	case it.Table == carryLocationTable && !brought:
 		return carryLocationAlone
-	case it.Table == carryMoveItemsTable && it.Op != CarryDeleted:
+	case (it.Table == carryMoveTable || it.Table == carryMoveItemsTable) && it.Op != CarryDeleted:
 		return carryMoveAlone
 	}
 	return ""
@@ -165,8 +165,8 @@ func carryCompanions(evals []carryEval) map[*carryEval][]*carryEval {
 // it too, and one left out or in conflict gives it a reason (carryNeeds keeps it back).
 func (c *Carryover) carryCompanionsCheck(ctx context.Context, schema map[string]CarryLiveTable, evals []carryEval) error {
 	comps := carryCompanions(evals)
-	// A location row no carried version or rendition brings, and a storage move's item
-	// row, are refused: a file's location comes back only with its version.
+	// Refuse storage moves, their item rows and locations without their file version
+	// or rendition.
 	brought := map[*carryEval]bool{}
 	for _, ds := range comps {
 		for _, d := range ds {

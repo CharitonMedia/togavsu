@@ -15,6 +15,32 @@ func carryIdemLedger(key, id string) CarryItem {
 		SavedColumns: []string{"id", "amount"}, Saved: []string{id, "5"}}
 }
 
+func TestCarryUnkeyedTrustEntryNeedsDetails(t *testing.T) {
+	detailCols := []string{"id", "ledger_id", "check_number", "effective_on"}
+	c, db, _, _ := testCarryoverWith(t, func(set *CarrySet, db *fakeCarryDB) {
+		set.Items = append(set.Items,
+			carryIdemLedger("unkeyed", "l13"),
+			carryIdemLedger("older-entry", "l12"),
+			CarryItem{Key: "detail", Table: "core.trust_ledger_details", RecordID: "l13", MatterID: "m1", Op: CarryAdded,
+				KeyColumns: []string{"id"}, SavedColumns: detailCols, Saved: []string{"l13", "l13", "41", "2026-12-09"}},
+		)
+		db.schema["core.trust_ledger_details"] = CarryLiveTable{Columns: detailCols, Key: []string{"id"}, AppendOnly: true}
+	})
+	for key, want := range map[string]string{"unkeyed": "detail", "detail": "unkeyed"} {
+		_, err := c.BringBack(t.Context(), carryTestSet, []string{key}, nil, false, false, "u1")
+		if got := carryRefused(t, err); !slices.Equal(got, []string{want}) {
+			t.Fatalf("%s needs %s, got %v", key, want, got)
+		}
+	}
+	job := carryJobOf(t, c, []string{"unkeyed", "detail", "older-entry"}, nil, false, false)
+	if job.Status != "completed" || !slices.Equal(carryAppliedKeys(db), []string{"detail", "older-entry", "unkeyed"}) {
+		t.Fatalf("job %+v, written %v", job, carryAppliedKeys(db))
+	}
+	if got := db.rows["detail"]; !slices.Equal(got, []string{"l13", "l13", "41", "2026-12-09"}) {
+		t.Fatalf("saved details changed: %v", got)
+	}
+}
+
 func carryIdemItem(key, op, response string) CarryItem {
 	return CarryItem{Key: key, Table: carryIdemTable, RecordID: "u1|" + op + "|" + key, Op: CarryAdded, History: true, Mirror: true,
 		KeyColumns: []string{"actor_id", "operation", "idem_key"}, SavedColumns: carryIdemCols,

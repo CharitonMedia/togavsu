@@ -990,9 +990,9 @@ func carryAllHistory(evals []carryEval, need map[*carryEval][]*carryEval) map[st
 // current_version_id has none, so without this a file could come back pointing at a
 // version that isn't there. A file version or rendition also needs the added or changed
 // rows that point back to it, where its bytes are stored and its quarantine marks
-// (carryCompanions), so it never comes back without them. The rows one trust write
-// created need each other, so they come back in one job with the replay record that
-// answers that write's retry (carryIdemNeeds).
+// (carryCompanions), so it never comes back without them. A trust ledger entry needs
+// its details even when the post had no idempotency key. When a replay record exists,
+// carryIdemNeeds also groups any other rows the write created.
 func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 	added := map[string][]*carryEval{}
 	for i := range evals {
@@ -1016,10 +1016,17 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 		if e.item.History || e.item.Op == CarryDeleted {
 			continue
 		}
+		ledgerID := ""
+		if e.item.Table == "core.trust_ledger_details" {
+			ledgerID = carryRowVal(e.item.SavedColumns, e.item.Saved)("ledger_id")
+		}
 		for _, v := range carryPointers(e.item) {
 			for _, d := range added[v] {
 				if d != e {
 					out[e] = append(out[e], d)
+				}
+				if v == ledgerID && d.item.Table == "core.trust_ledger" && !slices.Contains(out[d], e) {
+					out[d] = append(out[d], e)
 				}
 			}
 		}

@@ -218,22 +218,26 @@ func TestCarryNamedVersionTakesCompanionOnAnotherMatter(t *testing.T) {
 
 // carryAloneFixture is carryCompanionsFixture with a location row a storage move changed
 // after the restore for a version that was there at the backup (no version in the set
-// brings it), and the storage move's item row for that version.
+// brings it), and the storage move and its item row for that version.
 func carryAloneFixture(set *CarrySet, db *fakeCarryDB) {
 	carryCompanionsFixture(set, db)
+	parentCols := []string{"id", "status"}
 	moveCols := []string{"move_id", "object_id", "object_kind", "from_backend_id", "from_key", "size_bytes", "sha256", "status"}
 	set.Items = append(set.Items,
 		CarryItem{Key: "aloneloc", Table: carryLocationTable, RecordID: "v1", MatterID: "m1", Op: CarryChanged,
 			KeyColumns: []string{"object_id"}, SavedColumns: carryCompLocCols, Saved: []string{"v1", "version", "b2", "v1", "0"},
 			RestoredColumns: carryCompLocCols, Restored: []string{"v1", "version", "b1", "v1", "0"}, Fields: []string{"storage_backend_id"}},
+		CarryItem{Key: "move", Table: "core.storage_moves", RecordID: "mv1", MatterID: "m1", Op: CarryAdded,
+			KeyColumns: []string{"id"}, SavedColumns: parentCols, Saved: []string{"mv1", "running"}},
 		CarryItem{Key: "moveitem", Table: carryMoveItemsTable, RecordID: "mv1|v1", MatterID: "m1", Op: CarryAdded,
 			KeyColumns: []string{"move_id", "object_id"}, SavedColumns: moveCols, Saved: []string{"mv1", "v1", "version", "b1", "v1", "1", "x", "pending"}},
 	)
 	db.rows["aloneloc"] = []string{"v1", "version", "b1", "v1", "0"}
+	db.schema["core.storage_moves"] = CarryLiveTable{Columns: parentCols, Key: []string{"id"}}
 	db.schema[carryMoveItemsTable] = CarryLiveTable{Columns: moveCols, Key: []string{"move_id", "object_id"}}
 }
 
-// A location only a storage move changed, and the move's item row, are refused with a
+// A location only a storage move changed, the move and its item row are refused with a
 // reason that tells the admin to run the move again. Named, the bring-back is refused;
 // all skips them. The version saved after the backup still comes back with its location
 // and quarantine mark.
@@ -247,18 +251,20 @@ func TestCarryLocationAloneRefused(t *testing.T) {
 	if v := st["aloneloc"]; v.Status != CarryRefused || v.Reason != carryLocationAlone {
 		t.Fatalf("aloneloc %+v", v)
 	}
-	if v := st["moveitem"]; v.Status != CarryRefused || v.Reason != carryMoveAlone {
-		t.Fatalf("moveitem %+v", v)
+	for _, key := range []string{"move", "moveitem"} {
+		if v := st[key]; v.Status != CarryRefused || v.Reason != carryMoveAlone {
+			t.Fatalf("%s %+v", key, v)
+		}
 	}
 	if v := st["loc"]; v.Status != CarryPending {
 		t.Fatalf("loc %+v", v)
 	}
-	for _, keys := range [][]string{{"aloneloc"}, {"moveitem"}, {"version", "aloneloc"}} {
+	for _, keys := range [][]string{{"aloneloc"}, {"move"}, {"moveitem"}, {"version", "aloneloc"}} {
 		for _, force := range []bool{false, true} {
 			_, err := c.BringBack(t.Context(), carryTestSet, keys, nil, false, force, "u1")
 			got := carryRefused(t, err)
 			for _, k := range got {
-				if k != "aloneloc" && k != "moveitem" {
+				if k != "aloneloc" && k != "move" && k != "moveitem" {
 					t.Fatalf("%v force %v: refused %v", keys, force, got)
 				}
 			}
@@ -268,7 +274,7 @@ func TestCarryLocationAloneRefused(t *testing.T) {
 		t.Fatalf("written %v", db.applied)
 	}
 	job := carryJobOf(t, c, nil, nil, true, true)
-	if job.Status != "completed" || slices.Contains(job.Items, "aloneloc") || slices.Contains(job.Items, "moveitem") {
+	if job.Status != "completed" {
 		t.Fatalf("%+v", job)
 	}
 	got := carryAppliedKeys(db)
@@ -277,8 +283,10 @@ func TestCarryLocationAloneRefused(t *testing.T) {
 			t.Fatalf("written %v, want %s", got, k)
 		}
 	}
-	if slices.Contains(got, "aloneloc") || slices.Contains(got, "moveitem") {
-		t.Fatalf("written %v", got)
+	for _, key := range []string{"aloneloc", "move", "moveitem"} {
+		if slices.Contains(job.Items, key) || slices.Contains(got, key) {
+			t.Fatalf("unexpected %s in job %v or writes %v", key, job.Items, got)
+		}
 	}
 }
 
