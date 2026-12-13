@@ -1,0 +1,143 @@
+{
+ "editor_dist": true,
+ "pages": [
+  {
+   "name": "01-calendar-week",
+   "status": 200,
+   "landed": "/calendar",
+   "title": "Calendar · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "02-calendar-deadlines",
+   "status": 200,
+   "landed": "/calendar/deadlines",
+   "title": "Deadlines · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "03-calendar-deadline",
+   "status": 200,
+   "landed": "/calendar/deadlines/01a26d6d-d200-7ccb-b137-ad84cae5b555",
+   "title": "Answer due · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "04-calendar-event",
+   "status": 200,
+   "landed": "/calendar/events/01a26d6d-d216-7b9f-905b-2cb07b4ce034",
+   "title": "Hearing · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "05-calendar-available-dates",
+   "status": 200,
+   "landed": "/calendar/available-dates",
+   "title": "Available dates · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "06-calendar-feeds",
+   "status": 200,
+   "landed": "/calendar/feeds",
+   "title": "Calendar feeds · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "07-matter-files-tab",
+   "status": 200,
+   "landed": "/practice/matters/01a26d6d-d1a6-7245-b752-dd2ea1ca93d3/files",
+   "title": "Files · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "08-files-and-storage",
+   "status": 200,
+   "landed": "/files/admin/storage",
+   "title": "Files and storage · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "09-edit-page",
+   "status": 200,
+   "landed": "/files/01a26d6d-d3bd-799d-8722-da01c40c8f2e/edit",
+   "title": "Engagement letter.docx · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "10-edit-page-locked",
+   "status": 200,
+   "landed": "/files/01a26d6d-d3bd-799d-8722-da01c40c8f2e/edit",
+   "title": "Engagement letter.docx · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "11-new-pleading",
+   "status": 200,
+   "landed": "/matters/01a26d6d-d1a6-7245-b752-dd2ea1ca93d3/pleadings/new",
+   "title": "New pleading · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "12-doc-tender-review",
+   "status": 200,
+   "landed": "/doc-tender/review",
+   "title": "Doc Tender review queue · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "13-doc-tender-item",
+   "status": 200,
+   "landed": "/doc-tender/review/01a26d6d-d35c-7b04-813e-7d1c9504c4a9",
+   "title": "Review: cut-off.pdf · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "14-doc-tender-tab",
+   "status": 200,
+   "landed": "/admin/doc-tender",
+   "title": "Doc Tender · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "15-doc-tender-guide",
+   "status": 200,
+   "landed": "/doc-tender/guide",
+   "title": "Doc Tender guide · Synthetic Firm LLP",
+   "console": [],
+   "failed": []
+  },
+  {
+   "name": "16-walled-deadline-staff",
+   "status": 404,
+   "landed": "/calendar/deadlines/01a26d6d-d20c-756b-9901-515c7f420274",
+   "title": "Calendar · Synthetic Firm LLP",
+   "console": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+   ],
+   "failed": []
+  },
+  {
+   "name": "17-signed-out-calendar",
+   "status": 200,
+   "landed": "/login",
+   "title": "Sign in · Togavsu",
+   "console": [],
+   "failed": []
+  }
+ ]
+}

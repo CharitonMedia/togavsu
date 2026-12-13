@@ -1,0 +1,30 @@
+Code bb980dfdeb209075786fd1881ecca6fe7ffcf532
+Tree 68111991bd7bcbe893a9de224792409e04e93640
+--- PASS: TestEveryStaffScreenDrawsInTheShell (27.05s)
+PASS
+ok  	github.com/CharitonMedia/togavsu/internal/dashboard/compose	27.119s
+--- PASS: TestEditorBaseCheckedAfterStorage (27.08s)
+--- PASS: TestEditorAccessCheckedAfterStorage (21.89s)
+PASS
+ok  	github.com/CharitonMedia/togavsu/internal/files	48.984s
+--- PASS: TestDocumentsCalendarDeadlines (21.01s)
+--- PASS: TestDocumentsStorageVersionsMoves (74.79s)
+--- PASS: TestDocumentsLawCraftEditor (35.11s)
+--- PASS: TestDocumentsDocTenderCorpus (65.68s)
+--- PASS: TestDocumentsScreens (39.21s)
+--- PASS: TestDocumentsDocTenderTokensAndMCP (5.46s)
+PASS
+ok  	github.com/CharitonMedia/togavsu/internal/core	241.320s
+--- PASS: TestEditorDelayedSaveCannotSupersedeRetry (38.97s)
+    e2e_pg_test.go:200: browser save: Saved as version 2; console errors: []; failed requests: []
+    e2e_pg_test.go:200: browser save: Save unconfirmed; console errors: [Failed to load resource: net::ERR_EMPTY_RESPONSE]; failed requests: []
+    e2e_pg_test.go:200: browser save: Saved as version 2; console errors: [Failed to load resource: net::ERR_EMPTY_RESPONSE]; failed requests: []
+--- PASS: TestBrowserEditPageE2E (107.20s)
+    --- PASS: TestBrowserEditPageE2E/confirmed (23.78s)
+    --- PASS: TestBrowserEditPageE2E/lost-response (30.09s)
+    --- PASS: TestBrowserEditPageE2E/lost-request (53.32s)
+--- PASS: TestEditPageSendsEachOpenCommandAsItsOwnJob (0.56s)
+--- PASS: TestPGEditPageOpensSavesAndShowsTheLock (2.31s)
+--- PASS: TestEditorLegacyTabAcrossUpdate (10.54s)
+PASS
+ok  	github.com/CharitonMedia/togavsu/internal/editor	159.600s
