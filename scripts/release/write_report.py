@@ -13,7 +13,7 @@ assigned ids must be the full run (`sh scripts/ci/full-acceptance.sh`, every cri
 every release gate). The phase covering all assigned ids decides the partition of the
 assigned ids into passed_acceptance_ids and pending_acceptance_ids; the report's status is
 pass only when every phase run exited 0 with status pass and nothing is pending.
---extra merges a JSON object of further report fields (notes, CI links).
+--extra adds supplemental fields (notes, CI links), never computed evidence.
 """
 import json
 import os
@@ -109,6 +109,16 @@ def build(task, phase_dir):
     return report
 
 
+def add_extra(report, extra):
+    if not isinstance(extra, dict):
+        raise SystemExit("supplemental report fields must be a JSON object")
+    reserved = set(report) | {"release_gates", "missing_release_gates"}
+    collisions = sorted(reserved & set(extra))
+    if collisions:
+        raise SystemExit("supplemental fields cannot replace computed evidence: " + ", ".join(collisions))
+    return dict(report, **extra)
+
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)
@@ -116,7 +126,7 @@ def main(argv):
     report = build(task, argv[1])
     if "--extra" in argv:
         with open(argv[argv.index("--extra") + 1]) as f:
-            report.update(json.load(f))
+            report = add_extra(report, json.load(f))
     out = os.path.join(ROOT, task.get("report_path", "docs/build/reports/" + task["id"] + ".json"))
     with open(out, "w") as f:
         json.dump(report, f, indent=2)

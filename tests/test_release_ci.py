@@ -71,7 +71,7 @@ class LiveProductCI(unittest.TestCase):
                 self.fail("Product CI is missing, or has out of order, the release line: %s" % want)
 
     def test_tag_pushes_trigger_product_ci(self):
-        self.assertRegex(self.live, r"(?m)^on:\n  push:\n    branches: \[main(?:, [^\]]+)?\]\n    tags: \['v\*'\]\n  pull_request:")
+        self.assertRegex(self.live, r"(?m)^  push:\n    branches: \[[^\]]+\]\n    tags: \['v\*'\]\n  pull_request:")
 
     def test_full_acceptance_job_can_find_and_verify_a_signed_tag(self):
         job = self.job
@@ -91,7 +91,7 @@ class LiveProductCI(unittest.TestCase):
         step = job[run:job.index("        run: sh scripts/ci/full-acceptance.sh", run) + 1]
         self.assertIn("          COSIGN_BIN: ${{ runner.temp }}/cosign", step)
         # A tag push is a push, so the scope step runs Full acceptance on it.
-        self.assertIn("            push:*|pull_request:claude/togavsu-release-final-*) echo \"applies=true\" >> \"$GITHUB_OUTPUT\" ;;", job)
+        self.assertIn("            push:*|workflow_dispatch:*|pull_request:claude/togavsu-release-final-*) echo \"applies=true\" >> \"$GITHUB_OUTPUT\" ;;", job)
 
     def test_cosign_pin_matches_the_release_workflow(self):
         release = _load(RELEASE)
@@ -225,6 +225,14 @@ class VerifyRelease(unittest.TestCase):
         refs = ["registry.invalid/synthetic/" + image + ":v1.0.0" for image in ("togavsu-core", "togavsu-supervisor", "togavsu-laya")] + self.module_refs
         self.assertEqual(calls, ["verify --key %s --insecure-ignore-tlog=true %s" % (self.key, ref) for ref in refs])
         self.assertIn("release v1.0.0: all 18 images and 15 packages verify", r.stdout)
+
+    def test_acceptance_refuses_tag_from_another_revision(self):
+        self.tag()
+        subprocess.run(GIT + ["-C", self.repo, "commit", "--allow-empty", "-qm", "different revision"], check=True)
+        r = self.run_verify(TOGAVSU_RELEASE_TAG="v1.0.0", TOGAVSU_RELEASE_ACCEPTANCE="1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("release acceptance tag does not match tested revision", r.stderr)
+        self.assertEqual(self.cosign_calls(), [])
 
     def test_an_unsigned_image_fails(self):
         self.tag()

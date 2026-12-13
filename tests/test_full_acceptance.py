@@ -411,6 +411,18 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual(r["status"], "pending")
         self.assertEqual(r["missing_release_gates"], ["docker-desktop"])
 
+    def test_extra_cannot_replace_computed_evidence(self):
+        self.write_all(**{"full-acceptance": {"gates": {"signed-release": "pending"}}})
+        report = self.writer.build(self.TASK, self.dir)
+        for key in ("status", "tested_revision", "release_gates", "missing_release_gates", "passed_acceptance_ids", "phase_cases"):
+            with self.subTest(key=key), self.assertRaises(SystemExit):
+                self.writer.add_extra(report, {key: "pass"})
+        with self.assertRaises(SystemExit):
+            self.writer.add_extra(report, [])
+        supplemented = self.writer.add_extra(report, {"notes": "operator evidence still pending"})
+        self.assertEqual(supplemented["status"], "pending")
+        self.assertEqual(supplemented["notes"], "operator evidence still pending")
+
     def test_unknown_assignment_is_refused(self):
         with self.assertRaises(SystemExit):
             self.writer.assignment("no-such-task")

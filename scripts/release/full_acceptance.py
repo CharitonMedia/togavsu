@@ -167,7 +167,8 @@ def run_check(cid, spec, logdir):
     log = os.path.join(logdir, cid + ".log")
     start = time.time()
     with open(log, "w") as f:
-        proc = subprocess.run(command, shell=True, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT)
+        proc = subprocess.run(command, shell=True, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
+                              env=dict(os.environ, TOGAVSU_RELEASE_ACCEPTANCE="1"))
     took = round(time.time() - start, 1)
     with open(log, errors="replace") as f:
         text = f.read()
