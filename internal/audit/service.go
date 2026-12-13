@@ -195,6 +195,13 @@ func SettingEntityID(key string) domain.ID {
 	return domain.ID(hex.EncodeToString(sum[:]))
 }
 
+// SnapshotForRestore reads the append-only ledger independently of the
+// business data that a restore is about to replace.
+func (s *Service) SnapshotForRestore(ctx context.Context) ([]domain.AuditEntry, error) {
+	page, err := s.store.List(ctx, repository.Filter{})
+	return page.Items, err
+}
+
 // ForEntity returns every row for one record, oldest first.
 func (s *Service) ForEntity(ctx context.Context, entity string, id domain.ID) ([]domain.AuditEntry, error) {
 	return s.store.Rows(ctx, RowQuery{Entity: entity, EntityID: id})

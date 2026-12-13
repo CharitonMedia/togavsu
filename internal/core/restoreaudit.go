@@ -4,6 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -17,12 +21,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// restoreAuditFile keeps a copy of every restore's audit rows (scheduled, started,
-// did_not_start, cancelled) in the uploads folder, one JSON row a line. A restore
-// replaces the database with a backup's, and that drops every row written after the
-// backup was made, these among them. The folder outlives the swap, so the core puts
-// those rows back, as they were, once it serves again. It is no upload token, so
-// nothing that sweeps uploads touches it.
+// The uploads folder survives database replacement. Keep restore events here
+// as they happen and seal the rest of the audit log before swapping databases.
+// The file name cannot match an upload token, so upload cleanup leaves it alone.
 const restoreAuditFile = ".restore-audit.jsonl"
 
 func (b *backups) restoreAuditPath() string { return filepath.Join(b.uploads, restoreAuditFile) }
@@ -49,15 +50,68 @@ func (b *backups) recordRestore(ctx context.Context, p domain.Principal, id, fie
 // any restore can replace the database. A crash between committing a row and
 // copying it is recoverable without relying on process-local memory.
 func (b *backups) restoreAuditReady(ctx context.Context) error {
-	if err := b.reconcileRestoreAudit(ctx); err != nil {
+	if err := b.reconcileRestoreAudit(ctx, false); err != nil {
 		log.Printf("backups: restore audit reconciliation failed: %v", err)
 		return errRestoreAuditCopy
 	}
 	return nil
 }
 
-func (b *backups) reconcileRestoreAudit(ctx context.Context) error {
-	rows, err := b.app.Audit.Rows(ctx, audit.RowQuery{Entity: "restore"})
+// Keep non-restore history encrypted under a distinct installation key.
+// The ID is authenticated and lets recovery compare exact ledger entries.
+type sealedAuditRow struct {
+	ID     domain.ID
+	Sealed []byte
+}
+
+func (b *backups) auditCipher() (cipher.AEAD, error) {
+	if len(b.app.installKey) == 0 {
+		return nil, errors.New("missing audit recovery key")
+	}
+	mac := hmac.New(sha256.New, b.app.installKey)
+	mac.Write([]byte("togavsu:restore-audit:v1"))
+	block, err := aes.NewCipher(mac.Sum(nil))
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+func (b *backups) decodeAuditRow(raw []byte) (domain.AuditEntry, error) {
+	var row domain.AuditEntry
+	var env sealedAuditRow
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return row, nil
+	}
+	if len(env.Sealed) > 0 {
+		aead, err := b.auditCipher()
+		if err != nil {
+			return row, err
+		}
+		plain, err := aead.Open(nil, nil, env.Sealed, []byte(env.ID))
+		if err != nil {
+			return row, err
+		}
+		if err := json.Unmarshal(plain, &row); err != nil {
+			return row, err
+		}
+		if row.ID != env.ID {
+			return row, errors.New("audit recovery ID mismatch")
+		}
+	} else if json.Unmarshal(raw, &row) != nil || row.Entity != "restore" {
+		return domain.AuditEntry{}, nil
+	}
+	return row, nil
+}
+
+func (b *backups) reconcileRestoreAudit(ctx context.Context, all bool) error {
+	var rows []domain.AuditEntry
+	var err error
+	if all {
+		rows, err = b.app.Audit.SnapshotForRestore(ctx)
+	} else {
+		rows, err = b.app.Audit.Rows(ctx, audit.RowQuery{Entity: "restore"})
+	}
 	if err != nil {
 		return err
 	}
@@ -77,8 +131,14 @@ func (b *backups) reconcileRestoreAudit(ctx context.Context) error {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	for sc.Scan() {
-		var row domain.AuditEntry
-		if json.Unmarshal(sc.Bytes(), &row) == nil && row.Entity == "restore" && row.ID != "" {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		row, err := b.decodeAuditRow(sc.Bytes())
+		if err != nil {
+			return err
+		}
+		if row.ID != "" {
 			seen[row.ID] = true
 		}
 	}
@@ -86,12 +146,25 @@ func (b *backups) reconcileRestoreAudit(ctx context.Context) error {
 		return err
 	}
 	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if seen[row.ID] {
 			continue
 		}
 		line, err := json.Marshal(row)
 		if err != nil {
 			return err
+		}
+		if row.Entity != "restore" {
+			aead, err := b.auditCipher()
+			if err != nil {
+				return err
+			}
+			line, err = json.Marshal(sealedAuditRow{ID: row.ID, Sealed: aead.Seal(nil, nil, line, []byte(row.ID))})
+			if err != nil {
+				return err
+			}
 		}
 		if _, err := f.Write(append(append([]byte{'\n'}, line...), '\n')); err != nil {
 			return err
@@ -115,9 +188,11 @@ func (b *backups) reconcileRestoreAudit(ctx context.Context) error {
 // goes to the supervisor. Every owed copy is kept first. If the start's copy can't be
 // kept, the restore doesn't start, so the database it would replace still holds it.
 func (b *backups) recordRestoreStart(ctx context.Context, p domain.Principal, id, value string) error {
-	if err := b.restoreAuditReady(ctx); err != nil {
-		return err
+	if err := b.reconcileRestoreAudit(ctx, true); err != nil {
+		log.Printf("core: could not preserve the audit ledger: %v", err)
+		return errRestoreAuditCopy
 	}
+	b.copyOnDrain.Store(true)
 	row, err := b.recordRow(ctx, p, "restore", id, "started", value)
 	if err != nil {
 		return err
@@ -207,8 +282,14 @@ func (b *backups) recoverRestoreAudit(ctx context.Context) (int, error) {
 		if len(raw) == 0 {
 			continue
 		}
-		var row domain.AuditEntry
-		if err := json.Unmarshal(raw, &row); err != nil || row.Entity != "restore" {
+		if err := ctx.Err(); err != nil {
+			return put, err
+		}
+		row, err := b.decodeAuditRow(raw)
+		if err != nil {
+			return put, err
+		}
+		if row.ID == "" {
 			// A torn last line, from a crash mid-write, is the usual case.
 			log.Printf("backups: line %d of the kept restore audit rows does not read; skipped", n)
 			continue

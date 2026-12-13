@@ -664,6 +664,11 @@ def step_restore(base, path, archive):
     print("PASS: restore set for %s; the notice counts down (%d s left, reason shown) and %s carries it"
           % (sched["starts_at"], got["seconds_left"], page_path))
 
+    # A write during the countdown rolls back, but its history must survive.
+    actor = must(c, 200, "GET", "/api/v1/me")
+    state["countdown_actor"] = (actor.get("user") or actor)["id"]
+    must(c, 200, "PATCH", "/api/v1/settings/backups.restore_warning_minutes", {"value": 17})
+
     # At starts_at the core starts it. Find it in the supervisor's list: the second
     # admin's session works until the database is swapped, the original admin's
     # token after. While the core is down Caddy answers 503, never a bare 502.

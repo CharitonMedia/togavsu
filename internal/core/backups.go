@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -51,15 +52,16 @@ const maxBackupUpload = 64 << 30
 // the core's admin check, scopes and audit log, and serves the supervisor the
 // file bytes it puts in each archive.
 type backups struct {
-	app      *App
-	url      string
-	secret   string
-	passFile string
-	uploads  string
-	client   *http.Client
-	now      func() time.Time
-	sched    *restoreSched
-	keys     *restoreKeys // Idempotency-Key answers for the restore writes
+	copyOnDrain atomic.Bool
+	app         *App
+	url         string
+	secret      string
+	passFile    string
+	uploads     string
+	client      *http.Client
+	now         func() time.Time
+	sched       *restoreSched
+	keys        *restoreKeys // Idempotency-Key answers for the restore writes
 	// readCopy, when a test sets it, gets the count of each read from a kept copy.
 	readCopy func(n int)
 }

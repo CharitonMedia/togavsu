@@ -234,6 +234,8 @@
     if (on) root.setAttribute("data-restore-hold", "");
     else root.removeAttribute("data-restore-hold");
   }
+  // A sandboxed frame can POST without preflight. A proxy 204 retains its
+  // draft but emits no load event, so even an unannounced save is uncertain.
   function showRunning() {
     blocking = true;
     hold(true);
@@ -270,6 +272,10 @@
   function showBack() {
     if (!overlay) return;
     overlayMode = "back";
+    if (!lost && frames().length) {
+      backButtons(fillOverlay("Togavsu is back", "If you submitted a module form, it may have saved. Copy your draft, then check the result before sending it again."));
+      return;
+    }
     if (lost) {
       lost = false;
       backButtons(fillOverlay("Togavsu is back", "Togavsu stopped answering before it said whether your last save went through. Copy anything you typed, then reload the page and check before you send it again."));
@@ -761,6 +767,22 @@
   }
   // Capture phase, so the block runs before any other submit handler.
   document.addEventListener("submit", submitted, true);
+  // A failed navigation can fall entirely between two polls. For announced
+  // saves, watch for the destination loading in the same frame.
+  var pendingFrames = new WeakMap();
+  document.addEventListener("load", function (ev) {
+    var src = ev.target && ev.target.contentWindow;
+    if (src) pendingFrames.delete(src);
+  }, true);
+  function watchFrame(src) {
+    var attempt = {};
+    pendingFrames.set(src, attempt);
+    setTimeout(function () {
+      if (pendingFrames.get(src) !== attempt || frames().indexOf(src) < 0) return;
+      pendingFrames.delete(src);
+      if (!overlay) lostAnswer();
+    }, SCHEDULED_EVERY);
+  }
   // A module frame asks before it saves; it gets ok false while a save would be lost.
   if (window.addEventListener) window.addEventListener("message", function (ev) {
     var d = ev && ev.data;
@@ -770,6 +792,7 @@
     if (!known) return;
     var id = typeof d.request_id === "string" ? d.request_id.slice(0, 100) : null;
     preflight().then(function (ok) {
+      if (ok) watchFrame(src);
       try { src.postMessage({ type: "togavsu:restore.ready", request_id: id, ok: !!ok }, "*"); } catch (e) { /* the frame went away */ }
     });
   }, false);
@@ -858,7 +881,7 @@
         var live = n && (n.state === "scheduled" || n.state === "running");
         // Togavsu answers again after an outage with no restore: the page under the
         // box is as it was, so the box just goes.
-        if (overlay && overlayMode === "running" && lost && !(n && n.state === "running")) showBack();
+        if (overlay && overlayMode === "running" && (lost || frames().length) && !(n && n.state === "running")) showBack();
         if (overlay && overlayMode === "running" && outage && (!n || n.state === "none" || n.state === "called_off")) closeOverlay();
         if (overlay && overlayMode === "running" && !live) showBack();
         // A failed poll during the countdown opened the box early. When the core

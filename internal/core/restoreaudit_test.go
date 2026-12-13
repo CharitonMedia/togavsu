@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -218,5 +219,30 @@ func TestRestoreAuditRetriesAllRowsAfterTransientFailure(t *testing.T) {
 	b.retryRestoreAudit(ctx, time.Millisecond)
 	if rows, err := store.Rows(ctx, audit.RowQuery{Entity: "restore"}); err != nil || len(rows) != 2 {
 		t.Fatalf("recovered %d rows: %v", len(rows), err)
+	}
+}
+
+func TestRestoreAuditPreservesStaffEdits(t *testing.T) {
+	ctx := context.Background()
+	b := &backups{app: &App{Audit: newAuditService(t, audit.NewMemory(), time.Now()), installKey: []byte("synthetic-installation-key")}, uploads: t.TempDir()}
+	staff := domain.Principal{UserID: domain.ID("01900000-0000-7000-8000-0000000000a2"), Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceUI}
+	row, err := b.app.Audit.Record(ctx, staff, audit.Change{Entity: "matter", EntityID: "matter-1", Field: "name", Old: "Original text", New: "Private example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.reconcileRestoreAudit(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(b.restoreAuditPath())
+	if err != nil || bytes.Contains(raw, []byte("Private example")) {
+		t.Fatal("missing or unsealed history")
+	}
+	b.app.Audit = newAuditService(t, audit.NewMemory(), time.Now())
+	if n, err := b.recoverRestoreAudit(ctx); err != nil || n != 1 {
+		t.Fatalf("recovered %d: %v", n, err)
+	}
+	got, err := b.app.Audit.Get(ctx, row.ID)
+	if err != nil || got.ActorID != row.ActorID || got.Source != row.Source || got.NewValue != row.NewValue || got.OldValue != row.OldValue || !got.CreatedAt.Equal(row.CreatedAt) {
+		t.Fatalf("lost audit metadata: %v", err)
 	}
 }

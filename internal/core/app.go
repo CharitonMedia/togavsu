@@ -644,7 +644,10 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		app.startBackground(func() {
 			// A restore swapped the database for a backup's: the restore audit rows
 			// written after that backup go back in before anything else runs.
-			if n, err := app.backups.recoverRestoreAudit(context.Background()); err != nil {
+			initial, cancelInitial := context.WithTimeout(context.Background(), domain.RestoreAuditStartupLimit)
+			n, err := app.backups.recoverRestoreAudit(initial)
+			cancelInitial()
+			if err != nil {
 				log.Printf("core: retrying incomplete restore audit recovery: %v", err)
 				retryCtx, stop := context.WithCancel(context.Background())
 				app.stopAuditRecovery, app.auditRecoveryDone = stop, make(chan struct{})
@@ -699,6 +702,12 @@ func (a *App) StopRestores() {
 func (a *App) WaitRestores(ctx context.Context) {
 	if a.backups != nil {
 		a.backups.sched.wait(ctx)
+		// HTTP writers have drained. Catch writes committed during admission.
+		if a.backups.copyOnDrain.Load() {
+			if err := a.backups.reconcileRestoreAudit(ctx, true); err != nil {
+				log.Printf("core: final audit capture failed: %v", err)
+			}
+		}
 	}
 }
 

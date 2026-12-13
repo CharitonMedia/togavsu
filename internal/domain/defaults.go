@@ -249,6 +249,9 @@ const RestoreFileLockPoll = 25 * time.Millisecond
 // RestoreAuditRetryLimit bounds background retries of an incomplete audit replay.
 const RestoreAuditRetryLimit = time.Minute
 
+// RestoreAuditStartupLimit limits the first replay attempt before serving.
+const RestoreAuditStartupLimit = 3 * time.Second
+
 // RestoreReservationCleanupTimeout bounds best-effort cleanup during shutdown.
 const RestoreReservationCleanupTimeout = 2 * time.Second
 

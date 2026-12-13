@@ -1145,3 +1145,26 @@ test("an uncertain client password change keeps the form without resubmitting", 
   assert.ok(p.overlay());
   assert.strictEqual(p.requests.filter(r => isPost(r.init)).length, 1);
 });
+
+test("a frame POST without a destination keeps the uncertain save warning after recovery", async () => {
+  const p = load({});
+  const f = p.addFrame();
+  await p.flush();
+  f.ask({ type: "togavsu:restore.preflight", request_id: "post" });
+  await p.flush();
+  await p.advance(10000);
+  assert.match(p.overlay().getElementsByTagName("h2")[0].textContent, /may have saved/);
+  await p.advance(5000);
+  assert.match(p.overlay().getElementsByTagName("p")[0].textContent, /check before/);
+});
+
+test("a loaded frame clears its pending submission", async () => {
+  const p = load({});
+  const f = p.addFrame();
+  await p.flush();
+  f.ask({ type: "togavsu:restore.preflight", request_id: "post" });
+  await p.flush();
+  p.doc.dispatch("load", { target: f });
+  await p.advance(15000);
+  assert.ok(!p.overlay());
+});

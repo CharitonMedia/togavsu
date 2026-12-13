@@ -197,10 +197,10 @@ step=restore-audit
 restore_rows() {
   sql "SELECT coalesce(json_agg(json_build_object('id', id, 'created_at', created_at, 'created_by', created_by,
          'actor_id', actor_id, 'role', role, 'source', source, 'entity_id', entity_id, 'field', field,
-         'new_value', new_value) ORDER BY id), '[]') FROM core.audit_log WHERE entity = 'restore'"
+         'entity', entity, 'new_value', new_value) ORDER BY id), '[]') FROM core.audit_log"
 }
 check_restore_audit() {
-  python3 - "$work/restore-audit.jsonl" "$1" <<'EOF'
+  python3 - "$work/restore-audit.jsonl" "$1" "$state" <<'EOF'
 import json, re, sys
 from datetime import datetime, timezone
 
@@ -212,27 +212,37 @@ def micros(text):
     whole = datetime.fromisoformat(m.group(1) + zone).astimezone(timezone.utc)
     return int(whole.timestamp()) * 1000000 + int((m.group(2) or "0")[:6].ljust(6, "0"))
 
+sealed = set()
 kept = {}
 for line in open(sys.argv[1]):
     line = line.strip()
     if line:
         row = json.loads(line)
-        kept[row["ID"]] = {"created_at": micros(row["CreatedAt"]), "created_by": row["CreatedBy"],
+        if "Sealed" in row:
+            sealed.add(row["ID"])
+            continue
+        kept[row["ID"]] = {"entity": row["Entity"], "created_at": micros(row["CreatedAt"]), "created_by": row["CreatedBy"],
                            "actor_id": row["ActorID"], "role": row["Role"], "source": row["Source"],
                            "entity_id": row["EntityID"], "field": row["Field"], "new_value": row["NewValue"]}
 if not kept:
     sys.exit("the core kept no copy of the restore's audit rows")
 got = {r.pop("id"): r for r in json.load(open(sys.argv[2]))}
-missing = sorted(set(kept) - set(got))
+missing = sorted((set(kept) | sealed) - set(got))
 if missing:
-    print("waiting on %d of %d restore audit rows" % (len(missing), len(kept)))
+    print("waiting on %d of %d restore audit rows" % (len(missing), len(kept) + len(sealed)))
     sys.exit(3)
 for rid, want in kept.items():
     if got[rid] != want:
         sys.exit("restore audit row %s came back as %s, want %s" % (rid, got[rid], want))
 fields = sorted(r["field"] for r in kept.values())
 print("PASS: the %d restore audit rows the swap dropped came back as they were (%s)" % (len(kept), ", ".join(fields)))
-print(len(kept), file=open(sys.argv[2] + ".count", "w"))
+actor = json.load(open(sys.argv[3]))["countdown_actor"]
+if not any(got[i]["entity"] == "setting" and got[i]["actor_id"] == actor
+           and got[i]["field"] == "backups.restore_warning_minutes" and got[i]["new_value"] == "17"
+           for i in sealed):
+    sys.exit("the setting edit during the countdown lost its audit history")
+print("PASS: the countdown edit survived in the audit log with its original actor")
+print(len(kept) + len(sealed), file=open(sys.argv[2] + ".count", "w"))
 EOF
 }
 i=0
@@ -263,7 +273,7 @@ if [ "$intent" != "1" ] || [ "$outcome" != "0" ]; then
 fi
 awk -v kept="$kept" '$1 == "audit_log" { $2 += 1 + kept } { print }' "$work/counts-before.txt" > "$work/counts-expected.txt"
 if ! diff -u "$work/counts-expected.txt" "$work/counts-after.txt" >"$work/counts.diff"; then
-  echo "core row counts differ after the restore (before plus the backup's intent row and the restore's own rows, after):" >&2
+  echo "core row counts differ after the restore (before plus the backup's intent row and the recovered audit rows, after):" >&2
   cat "$work/counts.diff" >&2
   exit 1
 fi
