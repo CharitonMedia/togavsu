@@ -61,7 +61,7 @@ The manifest decoder refuses unknown keys, so every field below lands in `intern
   - `audience` with `matter_id`: `responsible_attorney`, `matter_team` (the responsible attorney and every user assigned to the matter), `admins`, or `admins_and_responsible_attorney`. `matter_id` may be omitted only for `admins`.
   - `recipient_roles`: a non-empty subset of `admin` and `accountant`, accepted only on a service call.
 - Allowed as a viewer call or a service call (`delegated_viewer_or_service_principal`). On a viewer call with `matter_id`, the viewer must be able to read the matter.
-- The core resolves active recipients, drops any recipient the matter's wall excludes (admins included), creates one notification per recipient, and emails each recipient whose preference for that kind has email on, through the system mail router (CORE-05). A notification carries no body. Answer: `{created, notification_ids}`. `notification.created` fires per row.
+- The core resolves active recipients, drops any recipient the matter's wall excludes (never an admin), creates one notification per recipient, and emails each recipient whose preference for that kind has email on, through the system mail router (CORE-05). A notification carries no body. Answer: `{created, notification_ids}`. `notification.created` fires per row.
 - Needed by: client-portal C8; lawpay-docuseal C9; quickbooks 8.7; email CC-8.
 - Criteria: MOD-POR-25; MOD-PAY-03, 14, 26, 31, 46, 53; MOD-QBO-05, 20, 22; MOD-EML-04.
 

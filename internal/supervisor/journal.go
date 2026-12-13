@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -32,6 +33,15 @@ const (
 // filesPending is journalRecord.Files while a spooled file export waits for the core.
 const filesPending = "pending"
 
+// moduleDataUnconfirmed is journalRecord.ModuleData when a restore was left open
+// before Togavsu could confirm the swap, so the spooled module data was not written.
+const moduleDataUnconfirmed = "unconfirmed"
+
+// moduleDataListed is journalRecord.ModuleData from the moment a restore of a
+// backup that lists its modules but holds no module files spools its module work,
+// until the modules installed since the backup are decided.
+const moduleDataListed = "listed"
+
 // journalRecord is the durable restore operation. It records intent and
 // observed runtime facts. It must not contain passphrases, tokens, or
 // database URLs.
@@ -52,6 +62,32 @@ type journalRecord struct {
 	// after the backup is still to be listed (Operations.carryOver). It is cleared once
 	// that ran, so a recovery doesn't list it twice.
 	SafetyID string `json:"safety_id,omitempty"`
+	// ModuleData is "pending" from the moment a restore spools module data volumes,
+	// before the swap, until they are written. A recovery that finds it pending with
+	// no spool reports that module files weren't put back; ModuleDataSafety is the
+	// backup that still holds the files that were there before. It is
+	// "unconfirmed" when the restore was left open without knowing whether the swap
+	// took effect: the modules stay stopped until the supervisor next starts, and
+	// the record says why their files weren't put back. It is "listed" for a backup
+	// that lists its modules and holds no module files: a recovery that finds it
+	// with no spool keeps the modules the restore stopped stopped, since some may
+	// have been installed after the backup.
+	ModuleData       string `json:"module_data,omitempty"`
+	ModuleDataSafety string `json:"module_data_safety,omitempty"`
+	// ModuleSteps holds, for each module whose files the restore writes, the
+	// state folder in its volume and the step about to run there, saved before
+	// the step runs. The supervisor's next start settles every folder whose step
+	// isn't done or settled.
+	ModuleSteps map[string]ModuleStep `json:"module_steps,omitempty"`
+	// ModuleReplayed names the volumes whose import actually succeeded.
+	ModuleReplayed []string `json:"module_replayed,omitempty"`
+	// ModuleVolumesAdded names each module whose data volume this restore creates,
+	// saved before the write that creates it. The safety backup has no copy of
+	// such a volume, so a rollback to it removes the volume (RemoveModuleVolumes).
+	ModuleVolumesAdded []string `json:"module_volumes_added,omitempty"`
+	// RemoveModuleVolumes is, on a rollback, the volumes the restore it undoes
+	// created; the rollback removes each once its database is in.
+	RemoveModuleVolumes []string `json:"remove_module_volumes,omitempty"`
 }
 
 type containerIntent struct {
@@ -232,6 +268,56 @@ func (j *Journal) Latest(id string) (journalRecord, bool, error) {
 	return rec, ok, nil
 }
 
+// ByRequest returns the restore a caller's request id admitted. The id is
+// committed with the accepted record, before the caller hears of the restore.
+func (j *Journal) ByRequest(request string) (journalRecord, bool, error) {
+	all, err := j.read()
+	if err != nil {
+		return journalRecord{}, false, err
+	}
+	for _, rec := range all {
+		if request != "" && rec.Record.Request == request {
+			return rec, true, nil
+		}
+	}
+	return journalRecord{}, false, nil
+}
+
+// All returns the latest record of every restore in the journal.
+func (j *Journal) All() ([]journalRecord, error) {
+	all, err := j.read()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]journalRecord, 0, len(all))
+	for _, rec := range all {
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// UpdateRestore returns the newest restore a failed update ran for backupID. Each
+// update takes its pre-update backup under its own ID, so a match belongs to that
+// update.
+func (j *Journal) UpdateRestore(backupID string) (RestoreRecord, bool, error) {
+	all, err := j.read()
+	if err != nil {
+		return RestoreRecord{}, false, err
+	}
+	var newest RestoreRecord
+	found := false
+	for _, rec := range all {
+		r := rec.Record
+		if r.Source != RestoreSourceUpdate || r.BackupID != backupID {
+			continue
+		}
+		if !found || r.Started.After(newest.Started) {
+			newest, found = r, true
+		}
+	}
+	return newest, found, nil
+}
+
 func (j *Journal) Incomplete() ([]journalRecord, error) {
 	all, err := j.read()
 	if err != nil {
@@ -243,6 +329,26 @@ func (j *Journal) Incomplete() ([]journalRecord, error) {
 			out = append(out, rec)
 		}
 	}
+	return out, nil
+}
+
+// OpenModuleSteps returns the restores whose record names a module import a
+// supervisor may have stopped partway through, finished restores included.
+func (j *Journal) OpenModuleSteps() ([]journalRecord, error) {
+	all, err := j.read()
+	if err != nil {
+		return nil, err
+	}
+	var out []journalRecord
+	for _, rec := range all {
+		for _, s := range rec.ModuleSteps {
+			if s.open() {
+				out = append(out, rec)
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Record.ID < out[b].Record.ID })
 	return out, nil
 }
 

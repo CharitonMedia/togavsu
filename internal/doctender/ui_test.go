@@ -138,7 +138,8 @@ func (e *env) notices() []string {
 }
 
 // The needs-attention notice goes out once a day after doctender.daily_notice_time,
-// lists open matters only, names walled files by kind only, retries an hour after a
+// lists open matters only, names walled files in full for the admins and by kind only
+// for anyone else, retries an hour after a
 // failed send, and sends nothing on a day with nothing open.
 func TestDailyNoticeOnceADay(t *testing.T) {
 	e := newEnv(t)
@@ -181,14 +182,20 @@ func TestDailyNoticeOnceADay(t *testing.T) {
 		t.Fatalf("%d notices after the retry", len(got))
 	}
 	n := got[0]
+	// The notice goes to the admins, and no wall keeps out a signed-in admin, so the
+	// walled file is named in full.
 	if !strings.HasPrefix(n, "admins|Doc Tender: 2 files need attention\n") || !strings.Contains(n, "Matter 2026-0001: cut-off.pdf") ||
-		!strings.Contains(n, "\n- a file on a walled matter\n") || !strings.Contains(n, "since 2026-11-10 15:00") {
+		!strings.Contains(n, "Matter 2026-0002: sealed-scan.pdf") || !strings.Contains(n, "since 2026-11-10 15:00") {
 		t.Fatalf("notice:\n%s", n)
 	}
-	for _, leak := range []string{"sealed-scan", "2026-0002", "estate-scan", "2026-0003", "—"} {
+	for _, leak := range []string{"a file on a walled matter", "estate-scan", "2026-0003", "—"} {
 		if strings.Contains(n, leak) {
 			t.Fatalf("notice carries %q:\n%s", leak, n)
 		}
+	}
+	// The copy for anyone else still names the walled file by kind only.
+	if _, general, err := e.svc.DailyNotice(e.ctx, ""); err != nil || !strings.Contains(general, "\n- a file on a walled matter\n") || strings.Contains(general, "sealed-scan") {
+		t.Fatalf("general notice: %v\n%s", err, general)
 	}
 	// Once a day: later passes the same day send nothing more.
 	for i := 0; i < 3; i++ {

@@ -916,7 +916,8 @@ type DeliveryQuery struct {
 
 // Deliveries lists deliveries newest first (admin), one page at a time, and returns the
 // next page's cursor ("" on the last page). A delivery history follows the underlying
-// record: a row about a matter the admin is walled from is left out, and so is a core
+// record: a row about a matter the admin can't read is left out (no wall keeps an
+// admin out, so this is a missing matter), and so is a core
 // event the module may not read now (moduleMayRead). Rows are read from the database a
 // page at a time and filtered until the page is full, as the core's event feed does;
 // matter and module lookups are made once per request.
@@ -1038,6 +1039,9 @@ func (s *Service) Run(ctx context.Context, every time.Duration, logf func(string
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
+		if err := s.RecoverPreparedUninstalls(ctx); err != nil && ctx.Err() == nil {
+			logf("modules: recover interrupted uninstall: %v", err)
+		}
 		if _, err := s.Pump(ctx); err != nil && ctx.Err() == nil {
 			logf("modules: event pump: %v", err)
 		}

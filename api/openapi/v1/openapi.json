@@ -7773,10 +7773,10 @@
             "published_view": "views:{module}.{view}:read",
             "other_module_unpublished_table": "forbidden"
           },
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -12004,7 +12004,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect",
           "client_projection": "allowlist",
           "client_fields": [
@@ -12168,7 +12168,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect",
           "client_projection": "allowlist",
           "client_fields": [
@@ -12342,10 +12342,10 @@
             "published_view": "views:{module}.{view}:read",
             "other_module_unpublished_table": "forbidden"
           },
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -12624,6 +12624,130 @@
         }
       }
     },
+    "/api/v1/matters/lookup": {
+      "get": {
+        "operationId": "lookupMatters",
+        "summary": "Find matters to pick",
+        "description": "The matters the caller can read whose number, name or client's name holds q, or whose number or matter_id is q, case aside: what the matter pickers search as you type. Walls and roles apply as for listMatter. With pickable=true, closed, archived and conflict no-go matters are left out, as forms that create or assign leave them out. A matter whose number or matter_id is the whole of q comes first. The other hits come in the matter pickers' list order: every status but closed first, with prospect, open and on_hold ranked together, then closed; within each group, newest opened_on first. So a newer prospect or on_hold matter comes ahead of an older open one. Hits stop at api.max_page_size; more is true when matches were left out. An empty q returns the first matters in that order. A client gets no lookup.",
+        "tags": [
+          "Matters"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Case-insensitive substring."
+          },
+          {
+            "name": "pickable",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "When true, leaves out closed, archived and conflict no-go matters, as the forms that create or assign leave them out."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatterLookupResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "matters"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "matters:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "lookupMatters",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "forbidden",
+          "scope_denied",
+          "validation"
+        ]
+      }
+    },
     "/api/v1/matters/{matter_id}/close-preview": {
       "get": {
         "operationId": "previewMatterClose",
@@ -12816,7 +12940,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -12959,7 +13083,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -13103,7 +13227,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -13425,10 +13549,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer_or_service_principal",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -13777,7 +13901,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -14064,7 +14188,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -14299,7 +14423,7 @@
       "put": {
         "operationId": "putMatterWall",
         "summary": "Replace a matter wall",
-        "description": "Replaces the wall's member list. The caller must first pass the current wall, the same check as reading it. An admin off the wall, or a module acting for one, gets not_found; the wall stays as it was and matter.wall_changed isn't emitted. An open matter with no wall can get its first one. A caller on the wall can replace the list or clear it.",
+        "description": "Replaces the wall's member list. The caller must first pass the current wall, the same check as reading it. No wall keeps out a signed-in admin, so any admin, on the wall or not, or a module acting for one, can replace the list or clear it. A caller who doesn't pass the wall gets not_found; the wall stays as it was and matter.wall_changed isn't emitted. An open matter with no wall can get its first one.",
         "tags": [
           "Matters"
         ],
@@ -14372,7 +14496,7 @@
           "matter_wall": true,
           "client": "deny",
           "access_inherits": "matter",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "authorize_before": "any_mutation",
           "on_denial": "no_mutation_no_event",
           "open_matter": "may_create_wall",
@@ -14787,7 +14911,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -15060,7 +15184,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -16606,7 +16730,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -16879,7 +17003,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -17060,10 +17184,10 @@
             "published_view": "views:{module}.{view}:read",
             "other_module_unpublished_table": "forbidden"
           },
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -17641,7 +17765,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -17928,7 +18052,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -18539,7 +18663,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -18825,7 +18949,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -19141,7 +19265,7 @@
           "module_delegation": "delegated_viewer_or_service_principal",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -24104,7 +24228,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -25138,7 +25262,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -25414,7 +25538,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -25714,10 +25838,10 @@
             "published_view": "views:{module}.{view}:read",
             "other_module_unpublished_table": "forbidden"
           },
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -26206,7 +26330,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -26481,7 +26605,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -26878,7 +27002,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -27650,7 +27774,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -27933,7 +28057,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -28109,10 +28233,10 @@
             "published_view": "views:{module}.{view}:read",
             "other_module_unpublished_table": "forbidden"
           },
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -29080,10 +29204,10 @@
             "published_view": "views:{module}.{view}:read",
             "other_module_unpublished_table": "forbidden"
           },
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -29178,7 +29302,7 @@
       "post": {
         "operationId": "createInvoiceDrafts",
         "summary": "Draft invoices from unbilled time",
-        "description": "Pulls unbilled time and expenses for one matter, a list of matters, or a date range; a flat-fee matter bills its fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. A date range does not require matter_id or matter_ids, and from_date must be on or before to_date. A date range drafts only the matters this caller may bill, one matter at a time. A walled matter is left out for anyone off its wall, admins included. Naming a matter the caller can't see returns not_found and drafts nothing. No selector, two selectors, or a reversed range returns validation and drafts nothing.",
+        "description": "Pulls unbilled time and expenses for one matter, a list of matters, or a date range; a flat-fee matter bills its fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. A date range does not require matter_id or matter_ids, and from_date must be on or before to_date. A date range drafts only the matters this caller may bill, one matter at a time. A walled matter is left out for anyone off its wall except an admin. Naming a matter the caller can't see returns not_found and drafts nothing. No selector, two selectors, or a reversed range returns validation and drafts nothing.",
         "tags": [
           "Billing"
         ],
@@ -29273,7 +29397,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -29489,7 +29613,7 @@
           "matter_wall": true,
           "client": "deny",
           "access_inherits": "matter",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "batch_authorization": "all_or_nothing",
           "reconciliation": "exact_cents",
           "idempotency": "same_body_replays",
@@ -30253,7 +30377,8 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/pdf"
+              "media_type": "application/pdf",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -30924,7 +31049,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -31360,7 +31485,7 @@
               "balance_scope"
             ]
           },
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -31813,7 +31938,7 @@
       "post": {
         "operationId": "initiateProcessorPayment",
         "summary": "Authorize a registered payment processor",
-        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to their own readable matter, their linked contact, and the selected processor: trust deposits use the configured trust account and deposit limits, and operating consultation fees use fee_type and the current server fee unless firm staff (admin, attorney or staff) choose is_pro_bono, which keeps the entered amount. Client requests with is_pro_bono are refused. A client can't pay an invoice directly. The core sends processor_authorization in the payment.processor_authorized event to that module only; the grant never appears in this call's response, and the call writes no payment or trust entry. An unregistered module, or any module other than the named processor, gets no grant. A walled matter the caller can't see is not_found and issues nothing. An operating destination needs payments:write on the caller and on the module; a trust destination also needs trust:write on both, checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. The processor's later callback needs no iframe or signed-in viewer.",
+        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to their own readable matter, their linked contact, and the selected processor: trust deposits use the configured trust account and deposit limits, and operating consultation fees use fee_type and the current server fee unless firm staff (admin, attorney or staff) choose is_pro_bono, which keeps the entered amount. Client requests with is_pro_bono are refused. A client can't pay an invoice directly. The core sends processor_authorization in the payment.processor_authorized event to that module only; the grant never appears in this call's response, and the call writes no payment or trust entry. An unregistered module, or any module other than the named processor, gets no grant. A walled matter the caller can't see is not_found and issues nothing. An operating destination needs payments:write on the caller and on the module; a trust destination also needs trust:write on both, checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. The processor's later callback needs no iframe or signed-in viewer. With autopay true (a client trust deposit with the autopay box ticked, on a module with its payment.plans.v1 setup, offered only when the module also provides start_autopay_payment, since the pay page has no card fields for a module), Togavsu then calls the module's start_autopay_payment and answers with authorization_url, the module's page where the client enters the card or bank account; the browser goes there at once. Togavsu never stores, logs or audits that address. An Idempotency-Key replay returns the same initialization and payment with a fresh page from the module (409 once the payment is made or the initialization is denied). The key is bound in the transaction that stores the initialization, so first submissions sent at the same time with one key make one initialization, one grant and one module page; the others get 409 while that page is still opening, and a later replay returns the first. A replay checks the caller again as a new submission would: a client walled out of the matter, or no longer a party on it, gets the same not_found and no page. If the first checkout is durably denied, 502 module_refused or module_unavailable includes details.checkout_denied=true and its grant cannot record a payment. A replay of that denial returns 409 checkout_denied. Only those confirmed denials permit a fresh key. If a replacement page cannot be confirmed, 502 module_unavailable does not carry that flag; the prior grant may still record a payment, so the original key must be retained.",
         "tags": [
           "Billing"
         ],
@@ -31887,7 +32012,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -31940,7 +32065,10 @@
         "x-togavsu-replaceable-domain": "time",
         "x-togavsu-error-codes": [
           "forbidden",
-          "scope_denied"
+          "scope_denied",
+          "module_unavailable",
+          "module_refused",
+          "checkout_denied"
         ],
         "requestBody": {
           "required": true,
@@ -33243,7 +33371,7 @@
               "balance_scope"
             ]
           },
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -33436,10 +33564,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -33636,10 +33764,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -33816,10 +33944,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -34007,10 +34135,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -34198,10 +34326,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -34376,10 +34504,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -34563,10 +34691,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -34763,10 +34891,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -34941,10 +35069,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -35140,10 +35268,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -36216,7 +36344,7 @@
               "balance_scope"
             ]
           },
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -37783,7 +37911,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect",
           "client_projection": "allowlist",
           "client_fields": [
@@ -40972,7 +41100,8 @@
               "media_types": {
                 "application/pdf": "base64",
                 "text/csv": "text"
-              }
+              },
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -41352,7 +41481,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -41643,7 +41772,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -42304,7 +42433,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -42593,7 +42722,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -44080,7 +44209,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -45580,7 +45709,7 @@
           "noninteractive_workflow": "background_file_publication",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -45943,7 +46072,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -46475,7 +46604,7 @@
           "module_delegation": "service_principal",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -47821,7 +47950,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -48011,10 +48140,10 @@
             }
           ],
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -48645,6 +48774,9 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
             "credentials": {
               "context_token": {
                 "header": "X-Togavsu-Context-Token",
@@ -48668,11 +48800,22 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true
             },
             "arguments": [
               "path",
               "query",
+              "headers",
               "context_token",
               "task_authorization"
             ]
@@ -48901,7 +49044,8 @@
             "query": "Object of query parameters.",
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -49614,6 +49758,9 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
             "credentials": {
               "context_token": {
                 "header": "X-Togavsu-Context-Token",
@@ -49634,11 +49781,22 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true
             },
             "arguments": [
               "path",
               "query",
+              "headers",
               "context_token"
             ]
           }
@@ -49743,7 +49901,7 @@
           "noninteractive_workflow": "background_file_publication",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -50417,6 +50575,9 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
             "credentials": {
               "context_token": {
                 "header": "X-Togavsu-Context-Token",
@@ -50434,12 +50595,24 @@
             },
             "result": {
               "encoding": "base64",
-              "media_type": "application/zip"
+              "media_type": "application/zip",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true,
+              "checksum": "SHA-256 of the complete ZIP, in checksum."
             },
             "arguments": [
               "path",
               "query",
               "idempotency_key",
+              "headers",
               "context_token",
               "body"
             ]
@@ -50709,7 +50882,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -50982,7 +51155,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -52276,7 +52449,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -53794,7 +53967,7 @@
       "post": {
         "operationId": "createStorageMove",
         "summary": "Create a storage move",
-        "description": "Creates one storage move. A repeated Idempotency-Key with the same body returns the original result. scope matter needs matter_id, and the caller must be on that matter's wall before any byte is copied; an admin off the wall gets not_found and the move doesn't start. scope all copies the whole firm.",
+        "description": "Creates one storage move. A repeated Idempotency-Key with the same body returns the original result. scope matter needs matter_id, and the caller must be on that matter's wall before any byte is copied, unless the caller is an admin, whom no wall keeps out; anyone else off the wall gets not_found and the move doesn't start. scope all copies the whole firm.",
         "tags": [
           "Storage"
         ],
@@ -53858,7 +54031,7 @@
           "matter_wall": true,
           "client": "deny",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "authorize_before": "external_effect",
           "external_effects": [
             "byte_copy"
@@ -54039,7 +54212,7 @@
       "post": {
         "operationId": "confirmStorageMove",
         "summary": "Confirm a storage move",
-        "description": "Deletes the old copies only after the move has checked every SHA-256 and an admin confirms. A matter-scoped move checks the wall again first; an admin off the wall gets not_found and nothing is deleted.",
+        "description": "Deletes the old copies only after the move has checked every SHA-256 and an admin confirms. A matter-scoped move checks the wall again first; no wall keeps out a signed-in admin, and anyone else off the wall gets not_found and nothing is deleted.",
         "tags": [
           "Storage"
         ],
@@ -54111,7 +54284,7 @@
           "public": false,
           "matter_wall": true,
           "client": "deny",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "authorize_before": "external_effect",
           "external_effects": [
             "byte_delete"
@@ -55086,7 +55259,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -56836,10 +57009,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -57189,7 +57362,7 @@
       "get": {
         "operationId": "getNavContext",
         "summary": "Sidebar context",
-        "description": "Admin flag, firm short name and label, installed modules, badge counts, and the entries this user's role can see. Each badge counts only records the viewer can read: a walled matter drops out before the count, for an admin off the wall too, and attorney-only records drop out for a role that can't read them. Hiding an entry here is display only; each route still runs its own access check.",
+        "description": "Admin flag, firm short name and label, installed modules, badge counts, and the entries this user's role can see. Each badge counts only records the viewer can read: a walled matter drops out before the count for anyone off the wall but an admin, and attorney-only records drop out for a role that can't read them. Hiding an entry here is display only; each route still runs its own access check.",
         "tags": [
           "Shell"
         ],
@@ -57242,7 +57415,7 @@
           "public": false,
           "matter_wall": true,
           "client": "deny",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "access_inherits": "underlying_record",
           "badge_counts": {
             "source": "viewer_authorized_records",
@@ -57401,7 +57574,7 @@
           ],
           "admin_sees_others": false,
           "inherits": "source_record",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "attorney_only": "redacted",
           "module_delegation": "delegated_viewer",
           "page_size_setting": "api.page_size",
@@ -57516,7 +57689,7 @@
           "matter_wall": true,
           "client": "deny",
           "inherits": "source_record",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "attorney_only": "redacted",
           "module_delegation": "delegated_viewer_or_service_principal",
           "creation_separate": true,
@@ -57674,7 +57847,7 @@
           ],
           "admin_sees_others": false,
           "inherits": "source_record",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "attorney_only": "redacted",
           "module_delegation": "delegated_viewer"
         },
@@ -57803,7 +57976,7 @@
           ],
           "admin_sees_others": false,
           "inherits": "source_record",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "attorney_only": "redacted",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -57947,7 +58120,7 @@
           ],
           "admin_sees_others": false,
           "inherits": "source_record",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "attorney_only": "redacted",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -58076,7 +58249,7 @@
           ],
           "admin_sees_others": false,
           "inherits": "source_record",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "attorney_only": "redacted",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -58343,10 +58516,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -58520,10 +58693,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -58698,10 +58871,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -58875,10 +59048,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -59052,10 +59225,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -59229,10 +59402,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -59407,10 +59580,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -59585,10 +59758,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -59763,10 +59936,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -59940,10 +60113,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -60117,10 +60290,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -60291,10 +60464,10 @@
           "matter_wall": true,
           "client": "deny",
           "access_inherits": "matter",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -63512,7 +63685,8 @@
             ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/pdf"
+              "media_type": "application/pdf",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -64440,10 +64614,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -64598,7 +64772,7 @@
           "module_delegation": "delegated_viewer_or_service_principal",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -64980,10 +65154,10 @@
           "public": false,
           "matter_wall": true,
           "client": "deny",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -65060,7 +65234,7 @@
       "get": {
         "operationId": "listWebhookDeliveries",
         "summary": "Webhook deliveries",
-        "description": "Recent signed deliveries and their retry state, newest first. Admin only. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A delivery about a matter the admin is walled from is left out, and so is a core event the module can't read now.",
+        "description": "Recent signed deliveries and their retry state, newest first. Admin only. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A delivery about a matter the admin can't read is left out; no wall keeps an admin out, so that is a matter that no longer exists. A core event the module can't read now is left out too.",
         "tags": [
           "Shell"
         ],
@@ -65148,10 +65322,10 @@
           "public": false,
           "matter_wall": true,
           "client": "deny",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -66313,7 +66487,7 @@
       "post": {
         "operationId": "createAiCall",
         "summary": "Run an AI call",
-        "description": "A module with ai:use asks the core to call a model, and the provider key stays in the core. If the primary model fails and a secondary is set, the core tries the secondary, and the log lists both attempts. With matter_id set, the caller must be on that matter's wall before any provider call or log row. A caller off the wall, admins included, gets not_found, the provider isn't called, and nothing is logged. HTTP and MCP run the same check.",
+        "description": "A module with ai:use asks the core to call a model, and the provider key stays in the core. If the primary model fails and a secondary is set, the core tries the secondary, and the log lists both attempts. With matter_id set, the caller must be on that matter's wall before any provider call or log row. A caller off the wall, unless an admin, gets not_found, the provider isn't called, and nothing is logged. HTTP and MCP run the same check.",
         "tags": [
           "AI"
         ],
@@ -66378,7 +66552,7 @@
           "public": false,
           "matter_wall": true,
           "client": "deny",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "matter_id": "optional",
           "authorize_before": "external_effect",
           "external_effects": [
@@ -66464,7 +66638,7 @@
       "get": {
         "operationId": "listAiCalls",
         "summary": "AI call log",
-        "description": "Task, provider, model, tokens, fallback, and the user or module that asked, newest first. A call on a matter the admin is walled off from is omitted.",
+        "description": "Task, provider, model, tokens, fallback, and the user or module that asked, newest first. No wall keeps out a signed-in admin, so every call is listed.",
         "tags": [
           "AI"
         ],
@@ -66616,10 +66790,10 @@
           "public": false,
           "matter_wall": true,
           "client": "deny",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "inherited_record_access": {
             "matter_wall": true,
-            "admin_bypasses_wall": false,
+            "admin_bypasses_wall": true,
             "unreadable_row": "omitted",
             "attorney_only_values": "redacted",
             "record_restrictions": [
@@ -66996,7 +67170,7 @@
           "module_delegation": "delegated_viewer_or_service_principal",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -67281,7 +67455,7 @@
           "matter_wall": true,
           "client": "deny",
           "module_delegation": "service_principal",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "events_on": "commit",
           "events_on_failure": "none",
           "effect_order": "authorize_before_external_effect"
@@ -68197,7 +68371,7 @@
       "get": {
         "operationId": "downloadBackup",
         "summary": "Download a backup",
-        "description": "Downloads the encrypted archive. Admin only.",
+        "description": "Downloads the encrypted archive. Admin only. A Range header such as bytes=0-8388607 returns that part as 206 with Content-Range, so an agent can read a large archive over /mcp in parts. Only one range is taken. A read that starts at byte 0, or reads the whole archive, checks its checksum first. Join the parts and compare their SHA-256 with checksum from getBackup. Each read, whole or ranged, is in the audit log. An older supervisor sends the whole archive for a range, so the core keeps one copy and answers ranges from it until the last range is sent.",
         "tags": [
           "Backups"
         ],
@@ -68211,6 +68385,16 @@
               "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
             },
             "description": "Path parameter backup_id."
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^bytes=[0-9]+-[0-9]*$"
+            },
+            "description": "One byte range: bytes=start-end or bytes=start-. Leave it out for the whole archive."
           }
         ],
         "responses": {
@@ -68244,6 +68428,38 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "206": {
+            "description": "The bytes the Range header asked for.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Content-Range": {
+                "description": "bytes start-end/total",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/octet-stream"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "The range starts past the end of the archive (range_not_satisfiable).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "x-togavsu-features": [
@@ -68269,13 +68485,27 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
             "result": {
               "encoding": "base64",
-              "media_type": "application/octet-stream"
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true
             },
             "arguments": [
               "path",
-              "query"
+              "query",
+              "headers"
             ]
           }
         },
@@ -69084,7 +69314,7 @@
       "post": {
         "operationId": "createRestore",
         "summary": "Create a restore",
-        "description": "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed. operation_in_progress while a bring-back from carry-over is still being checked or still has module logins turned off or a core down, since the restore would replace the database that holds its commit record; Togavsu keeps checking, and nothing starts.",
+        "description": "Starts a restore. By default every signed-in user first gets a countdown, set by backups.restore_warning_minutes, and the answer is 202 with status scheduled and starts_at; Togavsu starts the restore at that time. warning_minutes 0 starts it at once and answers 201. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed. Only one restore can wait or run at a time; another is conflict until the first is called off or finishes. A repeated Idempotency-Key with the same body returns the first answer and sets or starts nothing, also after the core restarts; the same key with another body is idempotency_conflict. A restore cannot start while a carry-over bring-back is unresolved.",
         "tags": [
           "Backups"
         ],
@@ -69132,6 +69362,31 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "502": {
+            "description": "restore_outcome_unknown means the restore may have started. Check history. Reconcile a keyed request only with the original Idempotency-Key and body. Do not repeat an unkeyed request while the outcome is unknown.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Scheduled. The restore starts at starts_at.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledRestore"
+                }
+              }
+            }
           }
         },
         "x-togavsu-features": [
@@ -69197,6 +69452,8 @@
         },
         "x-togavsu-error-codes": [
           "validation_failed",
+          "idempotency_conflict",
+          "restore_outcome_unknown",
           "operation_in_progress"
         ]
       }
@@ -69296,11 +69553,93 @@
         ]
       }
     },
-    "/api/v1/backup-uploads": {
-      "post": {
-        "operationId": "createBackupUpload",
-        "summary": "Upload a backup archive",
-        "description": "Accepts the encrypted archive from downloadBackup, or another backup file the admin holds, and returns upload_token. It doesn't start a restore; createRestore takes the token and the passphrase.",
+    "/api/v1/restores/scheduled": {
+      "get": {
+        "operationId": "getScheduledRestore",
+        "summary": "Read the waiting restore",
+        "description": "The restore waiting on its countdown. not_found when none waits.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledRestore"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getScheduledRestore",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "cancelScheduledRestore",
+        "summary": "Call off the waiting restore",
+        "description": "Calls off the restore waiting on its countdown. Users see that it was called off. not_found when none waits. With created_at, it calls off only the restore set at that time; when another restore waits instead, it is conflict and nothing is called off. The call-off takes effect once the audit log records it; a call-off the log can't record leaves the countdown running. A repeated Idempotency-Key returns the first 204 and calls off nothing, so a retry never calls off a restore set after the first call.",
         "tags": [
           "Backups"
         ],
@@ -69312,6 +69651,212 @@
             "$ref": "#/components/parameters/csrfToken"
           },
           {
+            "name": "created_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "The waiting restore's created_at, as getScheduledRestore gives it."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "event_exemption": "Writes an audit row only. The restore never started, so nothing changed in the firm's records; getRestoreNotice shows users that it was called off.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "cancelScheduledRestore",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "not_found",
+          "conflict",
+          "validation_failed",
+          "idempotency_conflict"
+        ]
+      }
+    },
+    "/api/v1/restore-notice": {
+      "get": {
+        "operationId": "getRestoreNotice",
+        "summary": "Restore notice",
+        "description": "What every signed-in user should see about a restore: a countdown, a restore running now, one called off in the last 10 minutes, or one that finished in the last 24 hours. A client gets no reason, only the countdown. Reading it doesn't count as activity, so it doesn't keep a session from timing out.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreNotice"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "profile:read"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "own"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getRestoreNotice",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/backup-uploads": {
+      "post": {
+        "operationId": "createBackupUpload",
+        "summary": "Upload a backup archive",
+        "description": "Accepts the encrypted archive from downloadBackup, or another backup file the admin holds, and returns upload_token. It doesn't start a restore; createRestore takes the token and the passphrase. To send the archive in parts, as /mcp must, give each part a Content-Range header, bytes start-end/total. The first part starts at 0 and answers 201 with upload_token. Send each later part with that upload_token in the query, starting at next_offset; it answers 200. complete is true and checksum is set when the archive is ready to restore. Use a separate Idempotency-Key for each part and reuse it with the same request on retry. A part that starts at a different offset is conflict.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          },
+          {
+            "name": "Content-Range",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^bytes [0-9]+-[0-9]+/[0-9]+$"
+            },
+            "description": "bytes start-end/total for one part. Leave it out to send the whole archive at once."
+          },
+          {
             "name": "backup_id",
             "in": "query",
             "required": false,
@@ -69319,7 +69864,17 @@
               "type": "string",
               "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}(\\.tgbk)?$"
             },
-            "description": "The archive's file name, with or without .tgbk; its encrypted manifest names this id. An archive this install still holds byte for byte restores by its own id without it. Any other archive needs it."
+            "description": "The archive's file name, with or without .tgbk; its encrypted manifest names this id. An archive this install still holds byte for byte restores by its own id without it. Any other archive needs it. In a part upload, send it with the first part."
+          },
+          {
+            "name": "upload_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "description": "For a part after the first: the upload_token the first part returned."
           }
         ],
         "responses": {
@@ -69358,6 +69913,21 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "200": {
+            "description": "A later part was stored.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupUpload"
+                }
+              }
+            }
           }
         },
         "x-togavsu-features": [
@@ -69388,6 +69958,9 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "headers": [
+              "Content-Range"
+            ],
             "body": {
               "encoding": "base64",
               "media_type": "application/octet-stream"
@@ -69400,6 +69973,7 @@
               "path",
               "query",
               "idempotency_key",
+              "headers",
               "body_base64"
             ]
           }
@@ -72465,7 +73039,7 @@
           "module_delegation": "service_principal",
           "event_exemption": "Exchanges a device grant secret for a short-lived context token. module_device.created and module_device.revoked cover the grant's lifecycle, and the exchange emits no activity-stream event.",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [],
@@ -73183,9 +73757,12 @@
               "downloadFileRendition",
               "createFileArchive",
               "getClientNavContext",
+              "getRestoreNotice",
               "getPaymentHostedFields",
               "getInvoicePayability",
               "getMatterPayability",
+              "list_invoice_autopay",
+              "getInvoiceAutopay",
               "listPaymentPlans",
               "getPaymentPlan",
               "listPaymentPlanOccurrences"
@@ -73195,7 +73772,7 @@
           },
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -75792,7 +76369,8 @@
             },
             "result": {
               "encoding": "base64",
-              "media_type": "*/*"
+              "media_type": "*/*",
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
@@ -75894,7 +76472,7 @@
           "module_delegation": "delegated_viewer",
           "event_exemption": "Signs a stateless pay session. The processor module's authorization emits its own event.",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [],
@@ -76117,6 +76695,19 @@
                     "type": "integer",
                     "minimum": 1,
                     "description": "Deposit in cents, bounded by the current Admin > Payments minimum and maximum deposit settings."
+                  },
+                  "autopay": {
+                    "type": "boolean",
+                    "description": "The pay page's autopay box (batch 3 PRD 5.7). True makes this charge the source for the matter's future invoices. Send it only when pay init returned autopay.offered."
+                  },
+                  "autopay_cap_cents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "With autopay: the most autopay charges for one invoice, in cents. An invoice over it isn't charged."
+                  },
+                  "autopay_authorization_text": {
+                    "type": "string",
+                    "description": "With autopay: the words the client agreed to, exactly as pay init returned them in autopay.authorization_text. Different words get 409 autopay_terms_changed and no charge."
                   }
                 },
                 "required": [
@@ -76195,9 +76786,9 @@
           "client": "own",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "event_exemption": "Records a payment error for diagnosis, as far as it can, and nothing else.",
+          "event_exemption": "Records a known payment error code for diagnosis, as far as it can, and nothing else; it stores no text from the browser.",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [],
@@ -76256,13 +76847,16 @@
                     "description": "Required for staff; payments:write and matter-wall access are checked on this matter."
                   },
                   "error_code": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "The pay page's error code: PAY-101 (Hosted Fields did not load), PAY-104 (Hosted Fields could not set up), PAY-105 (a submitted payment failed) or PAY-INIT (the page could not start). Any other value is stored as other. No message, address or user agent is taken from the browser; core stores the code with the page it knows, the matter, the caller and the time."
                   },
                   "error_message": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Legacy. Older pay pages and portal modules still send it; it is accepted and its value is discarded unread, never stored or logged."
                   },
                   "page_url": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Legacy. Older pay pages and portal modules still send it; it is accepted and its value is discarded unread, never stored or logged."
                   }
                 },
                 "required": [],
@@ -76374,7 +76968,7 @@
           "module_delegation": "delegated_viewer_or_service_principal",
           "event_exemption": "An outside operating charge. The intake module owns conversion events, or the payment transaction emits payment.created.",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [],
@@ -77024,7 +77618,7 @@
           "module_delegation": "delegated_viewer_or_service_principal",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -77622,6 +78216,561 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invoice-autopay": {
+      "get": {
+        "operationId": "list_invoice_autopay",
+        "summary": "List invoice autopay",
+        "description": "Lists the autopay authorizations the caller may see, newest first, each with its scheduled, paid, failed and cancelled invoice charges. matter_id and status (active or stopped) narrow the list. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "name": "matter_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Matter filter."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Status filter."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/InvoiceAutopay"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "list_invoice_autopay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoice-autopay/{autopay_id}": {
+      "get": {
+        "operationId": "getInvoiceAutopay",
+        "summary": "Get one invoice autopay",
+        "description": "Reads one autopay authorization with its invoice charges. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "autopay_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter autopay_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceAutopay"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getInvoiceAutopay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoice-autopay/{autopay_id}/stop": {
+      "post": {
+        "operationId": "stop_invoice_autopay",
+        "summary": "Turn off invoice autopay",
+        "description": "Turns autopay off. Every charge its processor still holds for it is cancelled first, then the autopay is stopped with who stopped it and when. Invoices stay open. A charge a payment module says already ran is left for the module's occurrence event to record. If the processor doesn't confirm a cancel, autopay stays on and the answer is 502 autopay_cancel_failed; try again. If a charge needs staff to check it with its processor, such as a schedule whose outcome stayed unknown (attention_code schedule_unknown), which the processor may still run, the answer is 409 autopay_cancel_failed until staff mark it checked, and if the autopay's module can't be reached, 409 module_unreachable; autopay stays on. Stopping an autopay that is already off returns it unchanged. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "autopay_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter autopay_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceAutopay"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The autopay's payment module can't be reached, or a charge needs staff to check it with the module. Autopay is still on."
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "502": {
+            "description": "The processor didn't confirm a cancel. Autopay is still on."
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "invoice_autopay.stopped"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "stop_invoice_autopay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked": {
+      "post": {
+        "operationId": "markInvoiceAutopayChargeChecked",
+        "summary": "Mark an autopay charge as checked",
+        "description": "Records that staff checked, with its payment module, a scheduled charge the module couldn't cancel (attention_code cancel_not_found or cancel_unknown), a schedule whose outcome was unknown (schedule_unknown) or a charge set aside (set_aside). A schedule_unknown charge needs outcome, what the processor did, or the answer is 400 validation on field outcome: collected marks the charge paid, and autopay never schedules its invoice again, so a payment staff recorded by hand is never charged twice; not_charged lets the invoice be scheduled again. Other flags need no body. A charge the module didn't know is marked cancelled; a charge whose fate the module couldn't tell stays scheduled and the invoice is compared with it again, so it may be cancelled and scheduled anew. Either one for which an earlier report from the module set money aside as a trust deposit on the matter is settled as a mismatch whose money was set aside: the module cancels the old schedule first, then the charge is marked paid and its invoice isn't scheduled again. The module's occurrence event for the charge, when one comes, is still recorded. A charge set aside (attention_code set_aside) keeps its status, and the money recorded for it stays a trust deposit; only the flag is cleared. A scheduled module charge flagged occurrence_mismatch or transaction_conflict is cancelled with its module first: the answer is 409 autopay_cancel_failed, the flag and hold kept, until the module confirms the schedule ended. A mismatch whose money was set aside is then marked paid and its invoice isn't scheduled again; otherwise the charge is marked cancelled and the invoice may be scheduled anew. When the module answers that the schedule already ran (already_charged) and no money is recorded for the charge, the charge is marked paid with its flag kept, so its invoice isn't scheduled again, and the answer is 409 autopay_cancel_failed asking staff to record the payment and check it again; that next check clears the flag. A LawPay charge flagged amount_unknown (LawPay reported it paid without a positive amount, so nothing was posted) is marked paid, since LawPay collected it; staff record the money by hand. A charge with nothing to check is returned unchanged. Clients can't call it. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "autopay_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter autopay_id."
+          },
+          {
+            "name": "charge_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter charge_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceAutopay"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "invoice_autopay.charge_checked"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "markInvoiceAutopayChargeChecked",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceAutopayChargeCheck"
               }
             }
           }
@@ -78313,7 +79462,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -78879,7 +80028,7 @@
       "get": {
         "operationId": "getPaymentPlan",
         "summary": "Read a payment plan",
-        "description": "One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
+        "description": "One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay. A module with a viewer reads what the viewer may. A module with its own token and payments:read gets only the plan's id, matter, payer and status, enough to word a plan notice: no amounts, dates, invoices, authorization record or LawPay ids. Its own token sits outside every wall, so a plan on a walled matter answers 404 not_found. Payment plans run on built-in LawPay, or on a processor module that provides payment.plans.v1; otherwise 409 with \"Payment plans need LawPay or a payment module that supports plans.\" Walls apply. No response holds a card number, bank number, Hosted Fields token or LawPay key. A plan stays with the processor it was saved with: changing payments.processor doesn't move it. While a plan's payment module lacks its setup, its changes and cancel answer 409 module_unreachable and the plan is never treated as cancelled.",
         "tags": [
           "Billing"
         ],
@@ -78905,234 +80054,272 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "id",
-                    "matter_id",
-                    "payer_contact_id",
-                    "total_cents",
-                    "down_payment_cents",
-                    "installment_cents",
-                    "installment_count",
-                    "interval",
-                    "first_on",
-                    "destination",
-                    "status",
-                    "invoice_ids",
-                    "installments",
-                    "paid_cents"
-                  ],
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "matter_id": {
-                      "type": "string"
-                    },
-                    "payer_contact_id": {
-                      "type": "string"
-                    },
-                    "created_by": {
-                      "type": "string"
-                    },
-                    "total_cents": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "down_payment_cents": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "installment_cents": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "installment_count": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "interval": {
-                      "type": "string",
-                      "enum": [
-                        "week",
-                        "two_weeks",
-                        "month"
-                      ]
-                    },
-                    "first_on": {
-                      "type": "string",
-                      "format": "date"
-                    },
-                    "destination": {
-                      "type": "string",
-                      "enum": [
-                        "trust",
-                        "operating"
-                      ]
-                    },
-                    "note": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string",
-                      "enum": [
-                        "offered",
-                        "active",
-                        "past_due",
-                        "completed",
-                        "cancelled",
-                        "setup_failed",
-                        "withdrawn"
-                      ]
-                    },
-                    "processor": {
-                      "type": "string",
-                      "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
-                    },
-                    "recurring_id": {
-                      "type": "string",
-                      "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
-                    },
-                    "down_payment_id": {
-                      "type": "string"
-                    },
-                    "authorization_text": {
-                      "type": "string",
-                      "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
-                    },
-                    "authorized_at": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "authorized_by_user_id": {
-                      "type": "string"
-                    },
-                    "authorized_kind": {
-                      "type": "string",
-                      "enum": [
-                        "client_portal",
-                        "staff_phone"
-                      ]
-                    },
-                    "authorized_ip": {
-                      "type": "string"
-                    },
-                    "recorded_by": {
-                      "type": "string"
-                    },
-                    "cancelled_at": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "cancelled_by": {
-                      "type": "string"
-                    },
-                    "created_at": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "updated_at": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "invoice_ids": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "invoices": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "number": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id",
+                        "matter_id",
+                        "payer_contact_id",
+                        "total_cents",
+                        "down_payment_cents",
+                        "installment_cents",
+                        "installment_count",
+                        "interval",
+                        "first_on",
+                        "destination",
+                        "status",
+                        "invoice_ids",
+                        "installments",
+                        "paid_cents"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "matter_id": {
+                          "type": "string"
+                        },
+                        "payer_contact_id": {
+                          "type": "string"
+                        },
+                        "created_by": {
+                          "type": "string"
+                        },
+                        "total_cents": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "down_payment_cents": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "installment_cents": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "installment_count": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "interval": {
+                          "type": "string",
+                          "enum": [
+                            "week",
+                            "two_weeks",
+                            "month"
+                          ]
+                        },
+                        "first_on": {
+                          "type": "string",
+                          "format": "date"
+                        },
+                        "destination": {
+                          "type": "string",
+                          "enum": [
+                            "trust",
+                            "operating"
+                          ]
+                        },
+                        "note": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "offered",
+                            "active",
+                            "past_due",
+                            "completed",
+                            "cancelled",
+                            "setup_failed",
+                            "withdrawn"
+                          ]
+                        },
+                        "processor": {
+                          "type": "string",
+                          "description": "lawpay, or the id of the payment module the plan was saved with. Later calls and events go to that module only."
+                        },
+                        "recurring_id": {
+                          "type": "string",
+                          "description": "LawPay's or the payment module's recurring charge id. Not a card or bank token."
+                        },
+                        "down_payment_id": {
+                          "type": "string"
+                        },
+                        "authorization_text": {
+                          "type": "string",
+                          "description": "The frozen words the client agreed to, or \"Authorized by phone, recorded by\" the staff user."
+                        },
+                        "authorized_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "authorized_by_user_id": {
+                          "type": "string"
+                        },
+                        "authorized_kind": {
+                          "type": "string",
+                          "enum": [
+                            "client_portal",
+                            "staff_phone"
+                          ]
+                        },
+                        "authorized_ip": {
+                          "type": "string"
+                        },
+                        "recorded_by": {
+                          "type": "string"
+                        },
+                        "cancelled_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "cancelled_by": {
+                          "type": "string"
+                        },
+                        "created_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updated_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "invoice_ids": {
+                          "type": "array",
+                          "items": {
                             "type": "string"
                           }
                         },
-                        "required": [
-                          "id",
-                          "number"
-                        ],
-                        "additionalProperties": false
-                      }
-                    },
-                    "matter_number": {
-                      "type": "string"
-                    },
-                    "matter_name": {
-                      "type": "string"
-                    },
-                    "payer_name": {
-                      "type": "string"
-                    },
-                    "paid_cents": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "installments": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "number": {
-                            "type": "integer"
-                          },
-                          "occurrence_id": {
-                            "type": "string"
-                          },
-                          "due_on": {
-                            "type": "string",
-                            "format": "date"
-                          },
-                          "amount_cents": {
-                            "type": "integer",
-                            "minimum": 0
-                          },
-                          "status": {
-                            "type": "string",
-                            "enum": [
-                              "pending",
-                              "paid",
-                              "failed",
-                              "taken",
-                              "upcoming"
-                            ]
-                          },
-                          "attempts": {
-                            "type": "integer"
-                          },
-                          "lawpay_transaction_id": {
-                            "type": "string"
-                          },
-                          "payment_id": {
-                            "type": "string"
+                        "invoices": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "number": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "number"
+                            ],
+                            "additionalProperties": false
                           }
                         },
-                        "required": [
-                          "number",
-                          "due_on",
-                          "amount_cents",
-                          "status",
-                          "attempts"
-                        ],
-                        "additionalProperties": false
+                        "matter_number": {
+                          "type": "string"
+                        },
+                        "matter_name": {
+                          "type": "string"
+                        },
+                        "payer_name": {
+                          "type": "string"
+                        },
+                        "paid_cents": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "installments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "number": {
+                                "type": "integer"
+                              },
+                              "occurrence_id": {
+                                "type": "string"
+                              },
+                              "due_on": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "amount_cents": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "paid",
+                                  "failed",
+                                  "taken",
+                                  "upcoming"
+                                ]
+                              },
+                              "attempts": {
+                                "type": "integer"
+                              },
+                              "lawpay_transaction_id": {
+                                "type": "string"
+                              },
+                              "payment_id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "number",
+                              "due_on",
+                              "amount_cents",
+                              "status",
+                              "attempts"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "attention": {
+                          "type": "string",
+                          "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
+                        },
+                        "authorization_url": {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                        }
                       }
                     },
-                    "attention": {
-                      "type": "string",
-                      "description": "Plain words when a plan on a payment module needs staff to look: the module lost its payment.plans.v1 setup, or an outcome is waiting to be checked."
-                    },
-                    "authorization_url": {
-                      "type": "string",
-                      "format": "uri",
-                      "description": "Only on the authorize or method answer for a plan on a payment module: the module's own https page where the payer enters card or bank details. Send the browser there at once. Togavsu never stores it."
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "description": "What a module's own token, with no viewer, reads of a plan.",
+                      "required": [
+                        "id",
+                        "matter_id",
+                        "payer_contact_id",
+                        "status"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "matter_id": {
+                          "type": "string"
+                        },
+                        "payer_contact_id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "offered",
+                            "active",
+                            "past_due",
+                            "completed",
+                            "cancelled",
+                            "setup_failed",
+                            "withdrawn"
+                          ]
+                        }
+                      }
                     }
-                  }
+                  ]
                 }
               }
             }
@@ -79171,7 +80358,7 @@
           "matter_wall": true,
           "client": "own",
           "access_inherits": "matter",
-          "module_delegation": "delegated_viewer"
+          "module_delegation": "delegated_viewer_or_service_principal"
         },
         "x-togavsu-events": [],
         "x-togavsu-writes": false,
@@ -79187,6 +80374,13 @@
                 "header": "X-Togavsu-Context-Token",
                 "argument": "context_token",
                 "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
               }
             },
             "forbidden_header_overrides": [
@@ -79521,7 +80715,7 @@
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none",
-          "admin_bypasses_wall": false,
+          "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
         },
         "x-togavsu-events": [
@@ -83687,6 +84881,71 @@
         ],
         "description": "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out."
       },
+      "MatterLookupHit": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "number": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "client": {
+            "type": "string",
+            "description": "The primary client's name, or, when none is primary, the name of the client added first. Empty when the matter has no client."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "prospect",
+              "open",
+              "on_hold",
+              "closed",
+              "conflict_no_go"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "description": "The matter pickers' label: the number and name."
+          }
+        },
+        "required": [
+          "matter_id",
+          "number",
+          "name",
+          "client",
+          "status",
+          "label"
+        ],
+        "description": "A matter the caller may pick."
+      },
+      "MatterLookupResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatterLookupHit"
+            }
+          },
+          "more": {
+            "type": "boolean",
+            "description": "True when more matters match than api.max_page_size lets through."
+          }
+        },
+        "required": [
+          "data",
+          "more"
+        ],
+        "description": "Matching matters: an exact number or matter_id match first, then matter list order, where every status but closed comes before closed and each group runs newest opened first."
+      },
       "PhoneLookupResult": {
         "type": "object",
         "additionalProperties": false,
@@ -86492,7 +87751,7 @@
         "description": "One invoice in a bulk import. Every amount is integer cents. The batch is rejected unless subtotal, adjustment, interest, total, payments, write-off, and balance add up. Opening imports may set source, external_ref, document_of_record_file_id, and due_on."
       },
       "InvoiceDraftRequest": {
-        "description": "Drafts unbilled time and expenses for one matter, a list of matters, or a date range. A flat-fee matter bills the fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall, admins included.",
+        "description": "Drafts unbilled time and expenses for one matter, a list of matters, or a date range. A flat-fee matter bills the fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall except an admin.",
         "oneOf": [
           {
             "type": "object",
@@ -87446,6 +88705,19 @@
                     "type": "null"
                   }
                 ]
+              },
+              "autopay": {
+                "type": "boolean",
+                "description": "The pay page's autopay box (batch 3 PRD 5.7 and 5.8). Only a client in their own portal session can send true, only when pay init returned autopay.offered, and only for a trust deposit. pay init offers it only when the module provides payment.plans.v1 with start_autopay_payment; any other module gets 409 autopay_unavailable and nothing is stored. Togavsu then calls start_autopay_payment and answers with authorization_url; if the module refuses or gives no answer, the answer is 502 module_refused or module_unavailable, nothing is charged and this initialization's grant can't record a payment. Once the module records this payment completed with its own charge id as the reference_number, that charge becomes the autopay source, with this module as the autopay's processor."
+              },
+              "autopay_cap_cents": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "With autopay: the most autopay charges for one invoice, in cents."
+              },
+              "autopay_authorization_text": {
+                "type": "string",
+                "description": "With autopay: the words the client agreed to, exactly as pay init returned them. Different words get 409 autopay_terms_changed and nothing is authorized."
               }
             },
             "required": [
@@ -87550,6 +88822,15 @@
             "type": "string",
             "format": "date-time",
             "description": "UTC timestamp."
+          },
+          "autopay": {
+            "type": "boolean",
+            "description": "True when the client ticked the autopay box for this payment."
+          },
+          "authorization_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Only in the answer to a client's request with autopay true: the payment module's https page from payment.plans.v1 start_autopay_payment, where the client enters the card or bank account for this payment. Send the browser there at once. Togavsu never stores, logs or audits it. An Idempotency-Key replay returns the same initialization and payment with a fresh page from the module, which ends the earlier one; once the payment is made, or the initialization is denied, the replay is 409 conflict and carries no address."
           }
         },
         "required": [
@@ -88683,6 +89964,258 @@
           "note"
         ],
         "description": "An attorney or admin resolves the flag with a note."
+      },
+      "AutopayCharge": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "autopay_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "invoice_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "The invoice's number, for display."
+          },
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "scheduled_id": {
+            "type": "string",
+            "description": "The processor's id for the scheduled charge."
+          },
+          "processor": {
+            "type": "string",
+            "description": "Where the charge is scheduled: lawpay, or the id of the payment module that schedule_invoice went to (payment.plans.v1). Every call and event for the charge goes there."
+          },
+          "attention_code": {
+            "type": "string",
+            "enum": [
+              "cancel_not_found",
+              "cancel_unknown",
+              "schedule_unknown",
+              "set_aside",
+              "occurrence_mismatch",
+              "transaction_conflict",
+              "amount_unknown"
+            ],
+            "description": "Set while staff need to check the charge with its payment module: the module didn't know it when asked to cancel it, or couldn't say whether it ran (nothing more is scheduled for the invoice until staff mark it checked), or a schedule the processor got no clear answer for may be held there (a cancelled row; nothing is scheduled for the invoice until staff mark it checked, and nothing after that unless they report the processor confirmed it won't run), or the module reported it paid or failed while Togavsu didn't hold it as scheduled for the autopay, so the event was set aside: any money is a trust deposit on the matter, not applied to the invoice; or an occurrence whose amount or date doesn't match the stored schedule (occurrence_mismatch: its money is a set-aside trust deposit, and checking it cancels the old schedule first), or a processor transaction already deposited for another charge or matter (transaction_conflict: nothing more is deposited, and checking a scheduled one cancels its schedule first), or a LawPay charge reported paid with no amount, or an amount of zero or less (amount_unknown: nothing is posted, the charge is read again until LawPay reports a positive amount, and checking it marks it paid)."
+          },
+          "attention": {
+            "type": "string",
+            "description": "What staff need to know about the charge, in plain words, such as its payment module being unreachable."
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Integer cents, zero or greater."
+          },
+          "scheduled_for": {
+            "type": "string",
+            "format": "date",
+            "description": "The day the processor charges it: the invoice's due date, or the next day when that had passed."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "paid",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "lawpay_transaction_id": {
+            "type": "string",
+            "description": "The processor's transaction id, set once it has charged it (LawPay's, or the payment module's)."
+          },
+          "payment_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The trust deposit recorded for the paid charge."
+          },
+          "failure_reason": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          }
+        },
+        "required": [
+          "id",
+          "autopay_id",
+          "invoice_id",
+          "invoice_number",
+          "matter_id",
+          "scheduled_id",
+          "processor",
+          "amount_cents",
+          "scheduled_for",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "description": "One invoice charge made from an autopay. Togavsu never asks for a failed charge again; a retry the processor makes by itself that collects is recorded once as paid."
+      },
+      "InvoiceAutopayChargeCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "collected",
+              "not_charged"
+            ],
+            "description": "Required when the charge's attention_code is schedule_unknown, and ignored otherwise: what the processor did with the schedule whose outcome was unknown. collected: it charged it; the charge is marked paid and autopay never schedules the invoice again, so staff apply the payment they recorded by hand. not_charged: it confirmed the charge won't run, so the invoice may be scheduled again."
+          }
+        },
+        "description": "What staff found when they checked an autopay charge flagged for them. The body may be empty for any flag other than schedule_unknown."
+      },
+      "InvoiceAutopay": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_name": {
+            "type": "string",
+            "description": "The matter's number and name, for display."
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The client who turned it on."
+          },
+          "contact_name": {
+            "type": "string",
+            "description": "The client's name, for display."
+          },
+          "client_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The client's portal user."
+          },
+          "source_charge_id": {
+            "type": "string",
+            "description": "The processor's id for the charge whose card or bank account pays each invoice."
+          },
+          "source_payment_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payment that charge recorded."
+          },
+          "processor": {
+            "type": "string",
+            "description": "lawpay, or the id of the payment module that made the source charge (payment.plans.v1). New invoice charges are scheduled there, whatever payments.processor says later."
+          },
+          "processor_name": {
+            "type": "string",
+            "description": "The processor's name, for display."
+          },
+          "attention": {
+            "type": "string",
+            "description": "Set while the autopay's payment module can't be reached, in plain words. Nothing new is scheduled and turning autopay off is refused until it can."
+          },
+          "cap_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The most charged for one invoice."
+          },
+          "authorization_text": {
+            "type": "string",
+            "description": "A frozen copy of the words the client agreed to."
+          },
+          "authorized_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "authorized_ip": {
+            "type": "string",
+            "description": "The address the client agreed from."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "stopped"
+            ]
+          },
+          "stopped_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "stopped_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Who turned it off."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "charges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutopayCharge"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "matter_id",
+          "matter_name",
+          "contact_id",
+          "contact_name",
+          "client_user_id",
+          "source_charge_id",
+          "processor",
+          "processor_name",
+          "cap_cents",
+          "authorization_text",
+          "authorized_at",
+          "authorized_ip",
+          "status",
+          "created_at",
+          "updated_at",
+          "charges"
+        ],
+        "description": "A client's standing authorization to pay a matter's future invoices from the card or bank account of one earlier charge, with LawPay or a payment module, up to cap_cents each."
       },
       "TrustReplenishment": {
         "type": "object",
@@ -94916,6 +96449,7 @@
           "mail.smtp_port",
           "mail.smtp_timeout_seconds",
           "mail.smtp_username",
+          "mail.smtp_security",
           "mail.smtp_starttls",
           "mail.route_through_email_module",
           "mail.problem_recipients",
@@ -94953,6 +96487,8 @@
           "backups.local_retention_days",
           "backups.test_restore_day",
           "backups.log_retention_days",
+          "backups.restore_warning_minutes",
+          "backups.unfinished_upload_hours",
           "backups.passphrase",
           "api.webhook_attempts",
           "api.webhook_window_hours",
@@ -95021,6 +96557,9 @@
           "modules.public_page_rate_per_minute",
           "modules.public_page_max_bytes",
           "modules.contract_call_max_bytes",
+          "modules.tool_list_seconds",
+          "modules.tool_call_limit",
+          "modules.tool_call_seconds",
           "modules.staff_banner_order",
           "lawpay.hosted_fields_url",
           "lawpay.consult_fee_enabled",
@@ -95031,6 +96570,10 @@
           "lawpay.pay_session_minutes",
           "lawpay.webhook_token",
           "lawpay.missed_charge_email_extra",
+          "payments.autopay_enabled",
+          "payments.autopay_default_cap_cents",
+          "payments.autopay_authorization_text",
+          "payments.autopay_apply_to_invoice",
           "payments.plan_allow_operating",
           "payments.plan_allow_staff_enrollment",
           "payments.plan_authorization_text",
@@ -97851,6 +99394,20 @@
               "type": "string"
             },
             "description": "Secrets the admin must enter again, present only when the backup came from another computer and doesn't carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments, or client identifiers sealed with that missing key. Absent when nothing was lost."
+          },
+          "module_data": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One line per module that keeps its own files: put back from the backup, not put back and why, or kept as it was because the backup has none for it. Absent when no module keeps files."
+          },
+          "modules_stopped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The modules the restore left stopped. Each stays stopped until an admin starts it: read its module_data line first, then disable and enable it under Administrative > Modules. Absent when the restore left none stopped."
           }
         },
         "required": [
@@ -97862,6 +99419,188 @@
         ],
         "description": "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place."
       },
+      "ScheduledRestore": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "scheduled"
+          },
+          "backup_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+                "description": "The stored backup, or null for an uploaded archive."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "interrupts_users": {
+            "type": "boolean",
+            "const": true
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the restore starts."
+          },
+          "warning_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 240,
+            "description": "Minutes every signed-in user gets to save their work before the restore starts."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Shown with the countdown to every signed-in user except clients, who see only the countdown. Empty when the admin gave none."
+          },
+          "seconds_left": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds until the restore starts, counted by the server. getScheduledRestore sets it."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The admin who set the restore."
+          }
+        },
+        "required": [
+          "status",
+          "backup_id",
+          "interrupts_users",
+          "starts_at",
+          "warning_minutes",
+          "reason",
+          "created_at",
+          "created_by"
+        ],
+        "description": "A restore waiting on its countdown. It has no id until it starts; created_at names it for cancelScheduledRestore. Every signed-in user sees the countdown, and the firm's people see the reason."
+      },
+      "RestoreNotice": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "scheduled",
+              "running",
+              "called_off",
+              "finished",
+              "recovery_pending"
+            ],
+            "description": "scheduled: a restore is waiting on its countdown. running: its start time has passed and Togavsu is starting it. called_off: an admin called it off, or it didn't start, in the last 10 minutes. finished: the newest restore completed or failed in the last 24 hours. recovery_pending: staff can work while the supervisor reconciles the outcome."
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the restore starts or started. Set for scheduled, running, and called_off."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seconds_left": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Seconds until the restore starts, counted by the server. Set only for scheduled."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "The admin's reason, for the firm's people. Empty when there is none, and always empty for a client, who sees only the countdown."
+          },
+          "backup_made_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the backup being restored was made, when Togavsu knows it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "failed",
+                  "cancelled",
+                  "did_not_start"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the restore was called off or finished."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restore_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+                "description": "Supervisor restore id, once the supervisor has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "The firm's time zone, such as America/Chicago, for showing these times. Empty when it isn't set."
+          }
+        },
+        "required": [
+          "state",
+          "starts_at",
+          "seconds_left",
+          "reason",
+          "backup_made_at",
+          "outcome",
+          "at",
+          "restore_id",
+          "time_zone"
+        ],
+        "description": "What every signed-in user should see about a restore. Reading it doesn't count as activity."
+      },
       "BackupUpload": {
         "type": "object",
         "additionalProperties": false,
@@ -97870,19 +99609,39 @@
             "type": "string"
           },
           "checksum": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "SHA-256 of the whole archive. null until the last part is in."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "bytes": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Bytes stored so far."
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Where the next part starts. Equals bytes."
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "true once the whole archive is in. Only a complete upload restores."
           }
         },
         "required": [
           "upload_token",
           "checksum",
-          "bytes"
+          "bytes",
+          "next_offset",
+          "complete"
         ],
-        "description": "Returned when an admin uploads a backup archive. Pass upload_token to createRestore as the restore source; the upload alone restores nothing."
+        "description": "Returned when an admin uploads a backup archive, whole or one part at a time. Pass upload_token to createRestore as the restore source once complete is true; the upload alone restores nothing."
       },
       "RestoreWrite": {
         "type": "object",
@@ -97908,6 +99667,17 @@
             "type": "string",
             "minLength": 1,
             "description": "Backup passphrase set at first-run setup."
+          },
+          "warning_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 240,
+            "description": "Minutes every signed-in user gets to save their work before the restore starts. Leave it out to use backups.restore_warning_minutes. 0 starts the restore at once."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Shown to every signed-in user with the countdown. Up to 300 characters."
           }
         },
         "required": [
@@ -99279,6 +101049,16 @@
           "system_mail": {
             "type": "string",
             "description": "Module path that gets core system mail. Needs mail:system."
+          },
+          "data_dir": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9._/-]{1,199}$",
+            "description": "Folder where the module keeps its own files, such as /data. It gets a volume that stays through updates and goes into every backup. Leave it out if the module keeps everything in its database schema."
+          },
+          "quiesce": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9._~/-]{0,199}$",
+            "description": "Module path the core posts to around a backup: {\"action\":\"quiesce\",\"backup\":\"<id>\"} before the data folder is copied, and {\"action\":\"resume\",\"backup\":\"<id>\"} after. The module finishes its writes under way, holds new ones, and answers 2xx once it is quiet. Signed like event webhooks. Required when data_dir is set."
           }
         },
         "required": [
@@ -99286,7 +101066,12 @@
           "digest",
           "port"
         ],
-        "description": "The image the supervisor runs, pinned by digest."
+        "description": "The image the supervisor runs, pinned by digest.",
+        "dependentRequired": {
+          "data_dir": [
+            "quiesce"
+          ]
+        }
       },
       "ManifestPermission": {
         "type": "object",
@@ -103909,6 +105694,19 @@
                     "type": "null"
                   }
                 ]
+              },
+              "autopay": {
+                "type": "boolean",
+                "description": "The pay page's autopay box (batch 3 PRD 5.7 and 5.8). Only a client in their own portal session can send true, only when pay init returned autopay.offered, and only for a trust deposit. pay init offers it only when the module provides payment.plans.v1 with start_autopay_payment; any other module gets 409 autopay_unavailable and nothing is stored. Togavsu then calls start_autopay_payment and answers with authorization_url; if the module refuses or gives no answer, the answer is 502 module_refused or module_unavailable, nothing is charged and this initialization's grant can't record a payment. Once the module records this payment completed with its own charge id as the reference_number, that charge becomes the autopay source, with this module as the autopay's processor."
+              },
+              "autopay_cap_cents": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "With autopay: the most autopay charges for one invoice, in cents."
+              },
+              "autopay_authorization_text": {
+                "type": "string",
+                "description": "With autopay: the words the client agreed to, exactly as pay init returned them. Different words get 409 autopay_terms_changed and nothing is authorized."
               }
             },
             "required": [
@@ -105223,6 +107021,17 @@
             "type": "string",
             "minLength": 1,
             "description": "Backup passphrase set at first-run setup."
+          },
+          "warning_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 240,
+            "description": "Minutes every signed-in user gets to save their work before the restore starts. Leave it out to use backups.restore_warning_minutes. 0 starts the restore at once."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Shown to every signed-in user with the countdown. Up to 300 characters."
           }
         },
         "description": "One source is required: backup_id or upload_token. passphrase is always required. A body with neither source is validation_failed. Patch: every field is optional."
@@ -106962,6 +108771,12 @@
     "domain.switched": [
       "modules:read"
     ],
+    "invoice_autopay.stopped": [
+      "payments:read"
+    ],
+    "invoice_autopay.charge_checked": [
+      "payments:read"
+    ],
     "payments.plan_offered": [
       "payments:read"
     ],
@@ -108253,13 +110068,27 @@
       "help": "User name for the mail server."
     },
     {
+      "key": "mail.smtp_security",
+      "type": "string",
+      "tab": "notifications_mail",
+      "default": "auto",
+      "secret": false,
+      "locked": false,
+      "allowed": [
+        "auto",
+        "starttls",
+        "implicit_tls"
+      ],
+      "help": "How Togavsu encrypts outgoing mail. auto picks implicit TLS on port 465 and STARTTLS on any other port. Pick starttls or implicit_tls if your mail server needs the other one. An install that sent on port 465 before this setting came in is set to starttls, as it sent before. If the saved value is blank, which only a direct database edit can do, system mail waits and a No-Go refund doesn't start, each with an error naming this setting, until you pick a value."
+    },
+    {
       "key": "mail.smtp_starttls",
       "type": "boolean",
       "tab": "notifications_mail",
       "default": true,
       "secret": false,
       "locked": false,
-      "help": "Turn on to require STARTTLS. If the mail server doesn't offer it, mail waits in the queue with an error."
+      "help": "Turn on to require STARTTLS. If the mail server doesn't offer it, mail waits in the queue with an error. It doesn't apply to implicit TLS, which is always encrypted."
     },
     {
       "key": "mail.route_through_email_module",
@@ -108648,6 +110477,28 @@
       "help": "Removes files older than this from the supervisor's log folder, saved container logs included. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs to a dated file in this folder. A file's age counts from when it's saved. Logs of containers still running stay in Docker, under the server's own logging settings. The first time the supervisor reads this setting, it saves the value the server was installed with."
     },
     {
+      "key": "backups.restore_warning_minutes",
+      "type": "integer",
+      "tab": "backups",
+      "default": 10,
+      "secret": false,
+      "locked": false,
+      "minimum": 0,
+      "maximum": 240,
+      "help": "Minutes staff get to save their work before a restore starts. Every signed-in user sees a countdown on each page. When an admin starts a restore, they can pick another time, or 0 to start at once."
+    },
+    {
+      "key": "backups.unfinished_upload_hours",
+      "type": "integer",
+      "tab": "backups",
+      "default": 24,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 8760,
+      "help": "Hours an unfinished backup upload waits before Togavsu deletes it. It counts from the last piece that arrived. Togavsu checks every hour and when a new piecewise upload starts. A piece that comes after that gets told the upload is gone, so the sender starts over."
+    },
+    {
       "key": "backups.passphrase",
       "type": "string",
       "tab": "backups",
@@ -108716,7 +110567,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 10000,
-      "help": "Most rows on one API page, for lists that use general paging. It's also the most matters any matter picker lists."
+      "help": "Most rows on one API page, for lists that use general paging. It's also the most matters a matter picker lists before you search, and the most one search finds."
     },
     {
       "key": "api.idempotency_retention_hours",
@@ -109329,6 +111180,37 @@
       "help": "Largest request or reply, in bytes, that can pass between two modules. Larger ones are refused."
     },
     {
+      "key": "modules.tool_list_seconds",
+      "type": "integer",
+      "tab": "modules",
+      "default": 10,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 600,
+      "help": "Longest a bot's tool list waits for one module to say what it can do. A module that takes longer is left out of that list and asked again the next time."
+    },
+    {
+      "key": "modules.tool_call_limit",
+      "type": "boolean",
+      "tab": "modules",
+      "default": false,
+      "secret": false,
+      "locked": false,
+      "help": "Turn on to stop bot module calls that run past modules.tool_call_seconds. Off by default, so a bot waits as long as the module takes. A stopped call answers module_answer_cut_off with outcome unknown: the work may or may not be done."
+    },
+    {
+      "key": "modules.tool_call_seconds",
+      "type": "integer",
+      "tab": "modules",
+      "default": 60,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 3600,
+      "help": "Longest a bot's module call runs when modules.tool_call_limit is on. 60 seconds is the usual wait at web proxies and load balancers."
+    },
+    {
       "key": "modules.staff_banner_order",
       "type": "json",
       "tab": "modules",
@@ -109417,6 +111299,43 @@
       "secret": false,
       "locked": false,
       "help": "More email addresses that get missed-charge mail. Separate them with commas, semicolons, or spaces. Admins and the lead attorney always get it."
+    },
+    {
+      "key": "payments.autopay_enabled",
+      "type": "boolean",
+      "tab": "payments",
+      "default": true,
+      "secret": false,
+      "locked": false,
+      "help": "Show the autopay box on the client pay page. With a payment module as the processor, the box shows only while that module provides payment.plans.v1 with its setup. When a client ticks it, each new invoice on that matter is charged on its due date from the card or bank account they paid with. Turning it off stops scheduling newly sent invoices; charges already scheduled still run unless the autopay is turned off."
+    },
+    {
+      "key": "payments.autopay_default_cap_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 500000,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "help": "The per-invoice autopay limit the pay page fills in, in whole cents: 500000 is $5,000.00. The client can change it. An invoice over the client's limit isn't charged, and the client and the responsible attorney get an email."
+    },
+    {
+      "key": "payments.autopay_authorization_text",
+      "type": "string",
+      "tab": "payments",
+      "default": "I authorize {firm_name} to charge the card or bank account I paid with today for each future invoice on this matter, on its due date, up to the limit I set per invoice, until I turn autopay off. I can turn off autopay at any time from my client portal or by contacting the firm.",
+      "secret": false,
+      "locked": false,
+      "help": "What the client agrees to when they tick the autopay box. {firm_name} becomes your firm's name. Each autopay keeps a copy of the words the client saw."
+    },
+    {
+      "key": "payments.autopay_apply_to_invoice",
+      "type": "boolean",
+      "tab": "payments",
+      "default": false,
+      "secret": false,
+      "locked": false,
+      "help": "Apply each autopay charge to its invoice from trust right after it's recorded, as a system action in the audit log. When it's off, the charge is a trust deposit and staff apply it."
     },
     {
       "key": "payments.plan_allow_operating",
@@ -110083,6 +112002,8 @@
     "invoice.updated",
     "invoice.viewed",
     "invoice.voided",
+    "invoice_autopay.charge_checked",
+    "invoice_autopay.stopped",
     "invoices.due_soon",
     "invoices.sent",
     "layout.applied",

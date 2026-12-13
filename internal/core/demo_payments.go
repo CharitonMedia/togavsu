@@ -32,6 +32,7 @@ func (a *App) renderDemoPaymentScreen(w http.ResponseWriter, r *http.Request, st
 	if staff {
 		frame.Write(w, r, page)
 	} else {
+		page.RestoreNotice = true
 		frame.Bare(w, page)
 	}
 }

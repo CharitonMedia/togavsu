@@ -635,11 +635,11 @@ func TestGracefulDrainRestartsWriters(t *testing.T) {
 	if res.StatusCode != http.StatusAccepted {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("apply did not start")
+	var accepted RestoreRecord
+	if err := json.Unmarshal(body, &accepted); err != nil {
+		t.Fatal(err)
 	}
+	waitApplyStarted(t, started, "http://"+ln.Addr().String(), accepted.ID)
 	drained := make(chan error, 1)
 	go func() { drained <- ops.Drain(srv) }()
 	select {
@@ -651,13 +651,9 @@ func TestGracefulDrainRestartsWriters(t *testing.T) {
 		t.Fatalf("restarted before the restore could finish: %v", order)
 	}
 	close(release)
-	select {
-	case err := <-drained:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("drain did not wait for the restore")
+	err = <-drained
+	if err != nil {
+		t.Fatal(err)
 	}
 	if !containsStep(order, "stop:core-1") || !containsStep(order, "restart:core-1") {
 		t.Fatalf("order %v", order)
@@ -1423,8 +1419,8 @@ func TestRecoverHoldsAdmission(t *testing.T) {
 	go func() { errc <- ops.Recover(context.Background()) }()
 	select {
 	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("recover did not read the catalog")
+	case got := <-errc:
+		t.Fatalf("returned before the blocked step started: %+v", got)
 	}
 	if _, err := ops.Restore(context.Background(), "missing"); !errors.Is(err, ErrBusy) {
 		t.Fatalf("admission during recovery: %v", err)
@@ -2114,11 +2110,7 @@ func TestStalledSSHHandshakeRestartsWriters(t *testing.T) {
 		rec, restoreErr = ops.Restore(context.Background(), meta.ID)
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("stalled ssh handshake held writers")
-	}
+	<-done
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("stalled ssh handshake held writers for %s", elapsed)
 	}
@@ -2144,4 +2136,32 @@ func noticeBody(t *testing.T, box *Outbox) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// A journal that fails both the running record and the failure record still leaves
+// memory saying the restore failed, with no writer stopped, so the core doesn't
+// hold its notice up behind a restore that never began.
+func TestUnwritableJournalPublishesAFailedRestore(t *testing.T) {
+	journal := OpenJournal(filepath.Join(t.TempDir(), "restore-journal.jsonl"))
+	rec := RestoreRecord{ID: "restore-unwritable", BackupID: "backup", Status: "admitted", Started: time.Now().UTC()}
+	if err := journal.Put(journalRecord{Record: rec, Phase: "admitted"}); err != nil {
+		t.Fatal(err)
+	}
+	journal.failRemaining = 2
+	var order []string
+	ops := &Operations{
+		Gate: &Gate{}, Journal: journal,
+		Runtime: &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "core-1"}}, states: map[string]string{"core-1": "running"}},
+	}
+	done, err := ops.executeRestore(rec)
+	if err == nil || done.Status != "failed" {
+		t.Fatalf("executeRestore = %+v, %v", done, err)
+	}
+	if containsStep(order, "stop:core-1") {
+		t.Fatalf("stopped a writer with no journal: %v", order)
+	}
+	got, ok, err := ops.LookupRestore(rec.ID)
+	if err != nil || !ok || got.Status != "failed" || got.Finished.IsZero() || got.Error == "" {
+		t.Fatalf("published %+v %v %v", got, ok, err)
+	}
 }

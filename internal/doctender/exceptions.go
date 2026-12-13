@@ -187,8 +187,10 @@ func (s *Service) FlushExceptionMail(ctx context.Context) error {
 	return s.dailyNotice(ctx)
 }
 
-// mailReviewers sends to doctender.review_recipients: "admins" and/or addresses.
-func (s *Service) mailReviewers(ctx context.Context, subject, body string) error {
+// mailReviewers sends to doctender.review_recipients: "admins" and/or addresses. The
+// admins get adminBody, which may describe an item on a walled matter, because no wall
+// keeps an admin out (domain.PassesWalls); every other address gets body.
+func (s *Service) mailReviewers(ctx context.Context, subject, adminBody, body string) error {
 	raw, err := s.setting(ctx, "doctender.review_recipients")
 	if err != nil {
 		return err
@@ -196,7 +198,7 @@ func (s *Service) mailReviewers(ctx context.Context, subject, body string) error
 	var errs []error
 	for _, to := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' || r == ' ' }) {
 		if strings.EqualFold(to, "admins") {
-			errs = append(errs, s.d.Mail.MailAdmins(ctx, subject, body))
+			errs = append(errs, s.d.Mail.MailAdmins(ctx, subject, adminBody))
 			continue
 		}
 		errs = append(errs, s.d.Mail.Send(ctx, to, subject, body))
@@ -208,17 +210,18 @@ func (s *Service) mailReviewers(ctx context.Context, subject, body string) error
 // Mail goes to lists that can't be checked per reader (doctender.review_recipients can
 // name any address), so an item on a walled matter, the file's own or the suggested
 // one, or on an attorney-only file is mailed by kind only. A file that can't be read
-// counts as walled.
-func (s *Service) restrictedItem(ctx context.Context, e Exception) string {
+// counts as walled. forAdmins is the copy that goes to the admins only: no wall keeps
+// an admin out, so a walled matter does not restrict it; attorney-only still does.
+func (s *Service) restrictedItem(ctx context.Context, e Exception, forAdmins bool) string {
 	const walled = "a file on a walled matter"
 	f, err := s.d.Files.Get(ctx, s.d.System, e.FileID)
 	if err != nil {
 		return walled
 	}
-	if f.MatterID != nil && s.matterWalled(ctx, *f.MatterID) {
+	if !forAdmins && f.MatterID != nil && s.matterWalled(ctx, *f.MatterID) {
 		return walled
 	}
-	if m, _ := e.BestAnswer["matter_id"].(string); s.matterWalled(ctx, domain.ID(m)) {
+	if m, _ := e.BestAnswer["matter_id"].(string); !forAdmins && s.matterWalled(ctx, domain.ID(m)) {
 		return walled
 	}
 	if f.AttorneyOnly {

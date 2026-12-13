@@ -129,7 +129,7 @@ func demoUnavailable(method, path string) bool {
 	if demoModuleRoute(method, path) {
 		return false
 	}
-	if path == fileBytesPath {
+	if path == fileBytesPath || path == ModuleQuiescePath {
 		return true
 	}
 	for _, prefix := range []string{
@@ -293,5 +293,5 @@ func sendDemoMail(ctx context.Context, msg billing.Message) error {
 	if err != nil {
 		return err
 	}
-	return smtpsend.Send(ctx, bootstrap.DemoSMTP(), false, nil, from, msg.To, raw)
+	return smtpsend.Send(ctx, bootstrap.DemoSMTP(), domain.MailSecuritySTARTTLS, false, nil, from, msg.To, raw)
 }

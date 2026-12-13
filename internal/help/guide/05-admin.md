@@ -113,8 +113,19 @@ Every number here is a default.
 - The Activities Feed covers 30 days and shows 100 entries to a page, and notes list 25 to a page.
 
 ## Notifications and mail {#admin-notifications_mail}
-<!-- tab: notifications_mail | path: /admin?tab=notifications_mail | where: Administrative > Notifications and mail | keywords: smtp, system mail, problem report recipients, default channels -->
-Enter the SMTP server for system mail: host, port, username, password, and From address. STARTTLS is required by default. With it on, mail that can't use STARTTLS waits in the queue with an error instead of going out. A send still running after 60 seconds, the default, is cut off and tried again later. Once the email module is installed, you can send system mail through it.
+<!-- tab: notifications_mail | path: /admin?tab=notifications_mail | where: Administrative > Notifications and mail | keywords: smtp, system mail, starttls, implicit tls, port 465, mail encryption, problem report recipients, default channels -->
+Enter the SMTP server for system mail: host, port, username, password, and From address. **Mail encryption** sets how Togavsu encrypts the connection:
+- **auto**, the default: port 465 uses implicit TLS, and any other port uses STARTTLS.
+- **implicit_tls**: TLS from the first byte, on any port. If the server doesn't answer in TLS or its certificate isn't trusted, mail waits in the queue with an error. It never falls back to plain text.
+- **starttls**: a plain connection that switches to TLS with STARTTLS, even on port 465.
+
+An install that sent mail on port 465 before this setting came in is set to **starttls** on upgrade, so its mail keeps going out as it did.
+
+The settings page can't save **Mail encryption** blank. If a direct database edit leaves it blank, Togavsu doesn't read that as auto: system mail waits in the queue and a No-Go refund doesn't start, each with an error naming mail.smtp_security, until you pick a value here. The page shows that blank as **Not set, pick one**, and saving other settings on this tab leaves it blank; picking a mode or **Reset to default** fixes it. With no value saved at all, it uses auto.
+
+**Require STARTTLS** is on by default and applies only when the connection uses STARTTLS. With it on, mail to a server that doesn't offer STARTTLS waits in the queue with an error instead of going out. Implicit TLS is always encrypted, so the checkbox doesn't apply there. Togavsu sends the username and password only over an encrypted connection, so a server with no encryption works only as a relay with no username, and only with the checkbox off.
+
+A send still running after 60 seconds, the default, is cut off and tried again later. Once the email module is installed, you can send system mail through it.
 
 This tab also sets the firm's default channels for each kind of notification. Trust-flag email always stays on. Problem reports go to the admins unless you name other recipients.
 
@@ -148,6 +159,25 @@ Under **Replaced domains**, a module can take over time and billing, trust, or c
 
 **Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or uses a loopback address such as localhost or 127.0.0.1, keys the marketplace publishes are trusted without being listed. In a Docker install, localhost is the core's own container, not the computer it runs on. The marketplace address is on this tab. So are the links between modules that call each other and the order of module banners on staff pages.
 
+## Reconnect a module {#admin-module-reconnect}
+<!-- where: Administrative > Modules and marketplace | keywords: module paused, paused after a backup, reconnect, can't save, restart module -->
+While a backup runs, Togavsu asks each module that keeps files to pause its saving, and asks it to start again when the backup ends. If a module doesn't answer that second ask, its card under **Installed modules** shows **Paused after a backup** in red, and the module can't save anything. Togavsu keeps asking it, every 30 seconds at most, and emails the admins after five tries.
+
+To reconnect it:
+
+1. Open **Administrative > Modules and marketplace**.
+2. Find the enabled module under **Installed modules** and click **Reconnect**.
+3. The module starts using its saved configuration and can save again.
+4. Reload the page within a minute. The red line goes away once Togavsu reaches the module.
+
+If the line comes back after the next backup, the email to the admins names the reason the module gave. Send that to the module's author.
+
+A module that doesn't answer the first ask within 3 minutes gets no red line. The backup copies its files as they are, the admins get one email, and the next backup asks it again. That copy still restores, but uninstalling the module with its data deleted never relies on it, so take a new backup first.
+
+If the pause warnings keep coming and you can take the module out of service, click **Disable** under **Installed modules**, then click **Enable** after the stop succeeds. **Disable** keeps the module's data and waits for its writes to finish. If Togavsu can't confirm that the module has finished writing, it leaves the module enabled. Try **Reconnect** and share the warning with the module's author if it continues.
+
+After a restore, a module that was disabled and enabled since the backup was taken has new logins, and the restored records name its old ones. The restore email says so for each such module. Use Reconnect after checking the restored files and version.
+
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
 A release install updates its core each night between 2 and 4 a.m. by default, in the firm's time zone from the Firm tab; a source build never updates itself. If the Firm tab has no time zone, the times are UTC. **Update window start** and **Update window end** move the window, and **Pause automatic updates** stops nightly updates. Togavsu reads these before each scheduled update, so a change needs no restart.
@@ -158,7 +188,7 @@ Before an update runs, Togavsu checks its signature against the Togavsu release 
 
 ## Backups and logs {#admin-backups}
 <!-- tab: backups | path: /admin?tab=backups | where: Administrative > Backups and logs | keywords: nightly backup, retention, destinations, restore, log retention, carry-over, bring back -->
-A backup runs every night at 1:00 a.m. by default, in the firm's time zone from the Firm tab, and before every update. It holds the database, every module's tables included, and the files from every storage backend with backups on. Module data volumes aren't in it. On the 1st of each month by default, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days by default. **Nightly backup time**, **Test restore day**, and **Local backup retention** change those, and Togavsu reads them before each run, so a change needs no restart. **Log retention** removes old files from the supervisor's log folder, 400 days by default. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs there in a dated file, so they last as long as this setting says. If the save fails or takes more than 10 seconds, no file is kept and the removal goes ahead. Logs of containers still running stay in Docker, under the server's own logging settings.
+A backup runs every night at 1:00 a.m. by default, in the firm's time zone from the Firm tab, and before every update. It holds the database, every module's tables included, and the files from every storage backend with backups on. It also holds each module's data folder, and a restore puts those back along with the database. On the 1st of each month by default, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days by default. **Nightly backup time**, **Test restore day**, and **Local backup retention** change those, and Togavsu reads them before each run, so a change needs no restart. **Log retention** removes old files from the supervisor's log folder, 400 days by default. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs there in a dated file, so they last as long as this setting says. If the save fails or takes more than 10 seconds, no file is kept and the removal goes ahead. Logs of containers still running stay in Docker, under the server's own logging settings.
 
 The backup passphrase you set at first run is stored here, encrypted. A restore needs it. Each backup also carries the field encryption key, sealed with the backup passphrase. Togavsu uses that key to encrypt saved secrets such as the mail server password, AI keys, storage logins, module secrets, two-factor secrets, and client identifiers, so a restore on another computer opens them. Anyone holding a backup and its passphrase can read them. A backup made before Togavsu carried the key still restores, but the restore notice lists the secrets to enter again, and users it lists under two-factor set it up again.
 
@@ -166,7 +196,9 @@ The backup passphrase you set at first run is stored here, encrypted. A restore 
 
 **Backup destinations** lists the places that get a copy of every automatic backup: a folder on the server, a network folder mounted on it, S3 storage, or an SFTP server. Each keeps copies for its own number of days. Togavsu tests a new destination as soon as you add it, and **Test** checks one again later.
 
-**Restore a backup** replaces everything in Togavsu with a backup on this server or a downloaded backup file. It asks for the backup passphrase and a ticked box before it starts. Togavsu makes a safety backup of the current state first. Tokens with the `backups:admin` scope do all of this through `/api/v1/backups`, `/api/v1/backup-destinations`, `/api/v1/backup-uploads` and `/api/v1/restores`.
+**Restore a backup** replaces everything in Togavsu with a backup on this server or a downloaded backup file. It asks for the backup passphrase and a ticked box, and how long to warn everyone signed in: they see a countdown and your reason so they can save their work. **Restore warning** sets the minutes filled in, 10 unless you change it. Togavsu makes a safety backup of the current state first. Tokens with the `backups:admin` scope do all of this through `/api/v1/backups`, `/api/v1/backup-destinations`, `/api/v1/backup-uploads` and `/api/v1/restores`.
+
+After a core-only update, an older supervisor can still restore immediately. Set the warning to 0 for a new emergency restore. Update the supervisor before scheduling a countdown or using an API idempotency key. If a restore loses its connection, check its outcome before trying again.
 
 **Work saved after a restore** lists the records staff saved after the backup a restore, or an update undo, went back to. Togavsu collects them while the restore runs and groups them by matter, such as "2 time entries, 1 trust sign-off". **Bring back** puts one record back and **Bring back all** puts back every record that's ready. Togavsu stops for a moment while records go in, so tell staff first. **Leave out** marks a record you don't want; it stays on the list and you can bring it back later. A record that changed again after the restore needs **Bring back anyway**. A record this version has no place for waits until an update can hold it. Some records need others brought back with them, such as a file and its new version; Togavsu names them, the record's button brings them back together, and **Bring back all** skips a record until what it needs comes too. A saved password or key that was sealed with an older key than the one in use now can't come back; enter it again in Settings. Matter walls don't apply here: a restore puts back every matter, so the list shows the work on every matter, walled ones included, and you can bring it back or leave it out. The list stays until you delete it. **Delete this list** removes it, and the safety backup from before the restore still holds that work until local retention removes it. Tokens do the same through `/api/v1/carryovers`.
 
@@ -219,7 +251,7 @@ A new install opens first-run setup at /setup, which asks for a setup code. Run 
 ## Payments {#admin-payments}
 <!-- tab: payments | path: /admin?tab=payments | where: Administrative > Payments | keywords: LawPay, processor, card, refund, consultation, trust deposit -->
 
-Open **Administrative > Payments** and pick the processor: **LawPay (built in)**, or a payment processor module you've installed and enabled with its payment permissions approved. The choice applies to new payments. With a module picked, built-in LawPay stops charging. Each payment starts in Togavsu, which authorizes that module for that one payment.
+Open **Administrative > Payments** and pick the processor: **LawPay (built in)**, or a payment processor module you've installed and enabled with its payment permissions approved. The choice applies to new payments. With a module picked, built-in LawPay stops charging. Each payment starts in Togavsu, which authorizes that module for that one payment. Invoice autopay is offered with a module only while that module supports plans and autopay and its setup is complete; otherwise the pay page shows no autopay box.
 
 ### Connect LawPay
 1. Enter the LawPay secret key, the Hosted Fields public key, and the LawPay operating and trust accounts. They're stored sealed and always show redacted.
@@ -269,3 +301,6 @@ See [Payment plans](/help/topics/billing-plans) for the flow.
 
 ### Modules and agents read the LawPay public key from the API
 The Hosted Fields public key is available through `GET /api/v1/payments/hosted-fields`, with `payments:read`, and in the core's card window for approved modules. The window checks the module and its staff context or public step. The other pay pages don't carry the key. The LawPay secret key stays sealed. A client, or a module acting for a client, can make that client's payments the way the portal does and nothing more. While a token acts for a client, payment or trust write access still won't let it record any other payment or trust entry.
+
+### Payment plans and autopay
+**Offer invoice autopay** shows the autopay box on the client pay page. It's on by default. Turning it off stops scheduling newly sent invoices; charges already scheduled still run until the client or staff turn that autopay off. **Default autopay limit** is the per-invoice limit the box fills in, $5,000 by default. **Autopay authorization text** is what the client agrees to; {firm_name} becomes your firm's name, and changing it leaves existing autopay as it was. **Apply autopay to the invoice** is off by default, so a paid autopay charge stays a trust deposit until staff apply it. Turn it on to have Togavsu apply each charge to its invoice, with the autopay named in the audit log. Autopay needs built-in LawPay or a payment module that supports plans and autopay. See [Invoice autopay](/help/topics/billing-autopay).

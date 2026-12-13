@@ -72,7 +72,7 @@ func TestPublicDemoServiceBoundaries(t *testing.T) {
 			t.Fatal(kind, err)
 		}
 	}
-	if _, err := (&backups{}).send(ctx, "POST", "/v1/updates", "", nil); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
+	if _, err := (&backups{}).send(ctx, "POST", "/v1/updates", "", nil, nil); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
 		t.Fatal("supervisor escape", err)
 	}
 }

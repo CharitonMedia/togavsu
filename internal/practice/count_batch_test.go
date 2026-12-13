@@ -94,15 +94,17 @@ func TestCountMattersBatchMatchesEachMatter(t *testing.T) {
 			}
 		}
 	}
-	// open1 is walled to the attorney: staff and the admin see open2 and family; the
-	// attorney sees all three open matters.
-	check("walled", map[string]int{"staff": 2, "attorney": 3, "staff+client": 2})
+	// open1 is walled to the attorney: staff see open2 and family; the attorney sees all
+	// three open matters, and so does the admin off the wall, since no wall keeps out a
+	// signed-in admin.
+	check("walled", map[string]int{"staff": 2, "attorney": 3, "admin": 3, "staff+client": 2})
 
-	// The on-wall admin changes the wall to staff: the next count follows it.
+	// The attorney, who is also an admin, moves the wall to staff: the next count follows
+	// it, and as an admin the attorney still counts every matter.
 	if err := svc.SetWall(ctx, attorney, open1.ID, []domain.ID{staff.UserID}); err != nil {
 		t.Fatal(err)
 	}
-	check("wall moved", map[string]int{"staff": 3, "attorney": 2})
+	check("wall moved", map[string]int{"staff": 3, "attorney": 3, "admin": 3})
 
 	// A reopened matter, then a new one, each after the shared key list was built. The
 	// new matter has no staff assignment, so only InsertMatter writes it.
@@ -110,15 +112,15 @@ func TestCountMattersBatchMatchesEachMatter(t *testing.T) {
 	if err := db.UpdateMatter(ctx, closed); err != nil {
 		t.Fatal(err)
 	}
-	check("reopened", map[string]int{"staff": 4, "attorney": 3})
+	check("reopened", map[string]int{"staff": 4, "attorney": 4, "admin": 4})
 	makeMatter(t, svc, staff, area, "Open three", "")
-	check("new", map[string]int{"staff": 5, "attorney": 4})
+	check("new", map[string]int{"staff": 5, "attorney": 5, "admin": 5})
 
 	// A wall over the client's own matter hides it from the client, too.
 	if err := svc.SetWall(ctx, admin, open2.ID, []domain.ID{attorney.UserID}); err != nil {
 		t.Fatal(err)
 	}
-	check("client walled", map[string]int{"staff": 4, "attorney": 4, "staff+client": 3})
+	check("client walled", map[string]int{"staff": 4, "attorney": 5, "admin": 5, "staff+client": 3})
 	_ = family
 }
 
@@ -140,10 +142,11 @@ func TestBatchWallsRefusesAnotherPrincipal(t *testing.T) {
 func TestCountMattersUsesInjectedWallReader(t *testing.T) {
 	svc, _ := newSvc(t)
 	admin := person(tid(1), domain.RoleAdmin)
+	staff := person(tid(3), domain.RoleStaff)
 	area := makeArea(t, svc, admin, "Probate")
 	makeMatter(t, svc, admin, area, "Open one", "")
 	svc.Policy = domain.Policy{Walls: denyAll{}}
-	n, err := svc.CountMatters(context.Background(), admin, "", "")
+	n, err := svc.CountMatters(context.Background(), staff, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

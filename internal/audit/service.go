@@ -28,14 +28,20 @@ type Change struct {
 	New      string
 	Reason   string
 	Secret   bool
+	// ID, when set, is the row's id, so the caller can look the row up by it
+	// later. Otherwise the row gets a new one.
+	ID domain.ID
 }
 
-// RowQuery selects audit rows. Empty Field and a zero Since omit those predicates.
+// RowQuery selects audit rows. Empty EntityID and Field and a zero Since omit those predicates.
+// IDs, when set, keeps only the rows with those ids. They are found by the primary
+// key, so the work grows with len(IDs), not with the record's rows.
 type RowQuery struct {
 	Entity   string
 	EntityID domain.ID
 	Field    string
 	Since    time.Time
+	IDs      []domain.ID
 }
 
 // Store is the append-only persistence surface.
@@ -94,9 +100,12 @@ func (s *Service) Record(ctx context.Context, who domain.Principal, change Chang
 			newValue = Redacted
 		}
 	}
-	id, err := s.ids()
-	if err != nil {
-		return domain.AuditEntry{}, err
+	id := change.ID
+	if id.IsZero() {
+		var err error
+		if id, err = s.ids(); err != nil {
+			return domain.AuditEntry{}, err
+		}
 	}
 	at := s.now().UTC()
 	row := domain.AuditEntry{
@@ -115,6 +124,25 @@ func (s *Service) Record(ctx context.Context, who domain.Principal, change Chang
 		return domain.AuditEntry{}, err
 	}
 	return row, nil
+}
+
+// Recover appends row, a row an earlier copy of this log held, exactly as it was, when
+// this log lacks it. A restore replaces the database with a backup's, which loses the
+// rows written after that backup; a caller that kept a copy of a row puts it back with
+// its own id, time, actor and source. It reports whether it appended the row.
+func (s *Service) Recover(ctx context.Context, row domain.AuditEntry) (bool, error) {
+	if row.ID.IsZero() || row.Entity == "" || row.Field == "" || row.EntityID.IsZero() {
+		return false, domain.Invalid("audit", "id, entity, entity id, and field are required")
+	}
+	if _, err := s.store.Get(ctx, row.ID); err == nil {
+		return false, nil
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return false, err
+	}
+	if err := s.store.Append(ctx, row); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // atomicStore is a store that can hold a write and its audit rows in one transaction.
@@ -165,6 +193,13 @@ func (s *Service) SettingChanged(ctx context.Context, change settings.Change) er
 func SettingEntityID(key string) domain.ID {
 	sum := sha256.Sum256([]byte("setting:" + key))
 	return domain.ID(hex.EncodeToString(sum[:]))
+}
+
+// SnapshotForRestore reads the append-only ledger independently of the
+// business data that a restore is about to replace.
+func (s *Service) SnapshotForRestore(ctx context.Context) ([]domain.AuditEntry, error) {
+	page, err := s.store.List(ctx, repository.Filter{})
+	return page.Items, err
 }
 
 // ForEntity returns every row for one record, oldest first.

@@ -33,12 +33,13 @@ type fakeSupervisor struct {
 	uploadBody   string
 	uploadName   string
 	restoredFrom string
+	archive      []byte // the held backup's archive; nil serves "ARCHIVE"
 }
 
 func (f *fakeSupervisor) handler(t *testing.T) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/restores/hold", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{"hold": false})
+		writeJSON(w, http.StatusOK, map[string]any{"hold": false, "request_lookup": true, "max_import_bytes": int64(1 << 30)})
 	})
 	meta := map[string]any{"id": "20261112T090000Z-0123456789abcdef", "created_at": "2026-11-12T09:00:00Z", "reason": "manual",
 		"sha256": heldSum, "bytes": 4, "files": true}
@@ -55,6 +56,7 @@ func (f *fakeSupervisor) handler(t *testing.T) http.Handler {
 		m["created_by"] = body["created_by"]
 		writeJSON(w, http.StatusCreated, m)
 	})
+	mux.HandleFunc("POST /v1/backups/{id}/reservation", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /v1/backups", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"backups": []any{meta}})
 	})
@@ -66,7 +68,13 @@ func (f *fakeSupervisor) handler(t *testing.T) http.Handler {
 		writeJSON(w, http.StatusOK, meta)
 	})
 	mux.HandleFunc("GET /v1/backups/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, "ARCHIVE")
+		f.mu.Lock()
+		archive := f.archive
+		f.mu.Unlock()
+		if archive == nil {
+			archive = []byte("ARCHIVE")
+		}
+		_, _ = w.Write(archive)
 	})
 	mux.HandleFunc("DELETE /v1/backups/{id}", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("POST /v1/backup-destinations", func(w http.ResponseWriter, r *http.Request) {
@@ -241,8 +249,8 @@ func TestBackupMCPDenialsPreserveRESTStatus(t *testing.T) {
 			})
 		}
 	}
-	if tested != 21 {
-		t.Fatalf("tested %d backup tools, want all 21", tested)
+	if tested != 23 {
+		t.Fatalf("tested %d backup tools, want all 23", tested)
 	}
 	mu.Lock()
 	deniedCalls := append([]string(nil), calls...)
@@ -474,12 +482,12 @@ func TestBackupsAreAdminOnlyAuditedAndOnMCP(t *testing.T) {
 	if r := admin.do("POST", "/api/v1/restores", map[string]any{"passphrase": "synthetic-backup-passphrase"}); r.code != http.StatusUnprocessableEntity {
 		t.Fatalf("no source: %d", r.code)
 	}
-	started := admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
+	started := admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	if started.json["status"] != "running" || started.json["interrupts_users"] != true || sup.uploadBody != "ARCHIVE" || sup.uploadSum != hex.EncodeToString(sum[:]) ||
 		sup.uploadName != "20261101T000000Z-00000000000000cc.tgbk" {
 		t.Fatalf("restore = %s; supervisor got %q %q %q", started.body, sup.uploadName, sup.uploadBody, sup.uploadSum)
 	}
-	if r := admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"}); r.code != http.StatusUnprocessableEntity {
+	if r := admin.do("POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0}); r.code != http.StatusUnprocessableEntity {
 		t.Fatalf("a consumed upload restored again: %d", r.code)
 	}
 	// An archive downloaded from this installation is restored by its own id.
@@ -487,12 +495,12 @@ func TestBackupsAreAdminOnlyAuditedAndOnMCP(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Fatalf("held upload %d", code)
 	}
-	admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": upload["upload_token"], "passphrase": "synthetic-backup-passphrase"})
+	admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": upload["upload_token"], "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	if sup.restoredFrom != id {
 		t.Fatalf("held archive restored as %q", sup.restoredFrom)
 	}
 	sup.restoredFrom = ""
-	admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"backup_id": id, "passphrase": "synthetic-backup-passphrase"})
+	admin.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"backup_id": id, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	if sup.restoredFrom != id {
 		t.Fatalf("supervisor restored %q", sup.restoredFrom)
 	}

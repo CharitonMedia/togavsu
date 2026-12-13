@@ -100,7 +100,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{range .Calls}}<tr id="call-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{.Task}}</td><td>{{.Provider}}</td><td><code>{{.Model}}</code></td><td>{{.TokensIn}}</td><td>{{.TokensOut}}</td><td>{{if .FellBack}}Used the secondary provider{{else}}No{{end}}</td><td>{{.Requester}}</td></tr>{{end}}</tbody></table>
 {{else}}<p class="hint">No AI calls match.</p>{{end}}
 {{if .Older}}<p><a href="{{.Older}}">Older calls</a></p>{{end}}
-<p class="muted">Calls on walled matters you're not on are left out. The API has the same log at /api/v1/ai/calls.</p>
+<p class="muted">No wall keeps an admin out, so calls on walled matters are listed too. The API has the same log at /api/v1/ai/calls.</p>
 {{end}}
 {{else if eq $id "help-sections"}}
 {{range .Help}}<div class="help-admin-section"><h3>{{.Title}} <span class="muted">order {{.SortOrder}}</span></h3>
@@ -159,6 +159,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{if .Modules}}{{range .Modules}}<article class="module" id="module-{{.ID}}">
 <h3>{{.Name}} <span class="muted">{{.ID}} {{.Version}}</span> <span class="tag">{{.Status}}</span>{{if .Replaces}} <span class="tag">replaces {{.Replaces}}</span>{{end}}</h3>
 {{if .LastError}}<p class="error" role="alert">{{.LastError}}</p>{{end}}
+{{if .BackupPaused}}<p class="error" role="alert" id="paused-{{.ID}}">Paused after a backup since {{when .BackupPaused.Since}}: it can't save until it answers. {{if .BackupPaused.Error}}Last answer: {{.BackupPaused.Error}}. {{end}}<a href="/help/topics/admin-module-reconnect">How to reconnect it</a></p>{{end}}
 {{if or .PublicPages .PublicOperations}}<p class="muted" id="public-{{.ID}}">Pages anyone can open without signing in: {{if .PublicPages}}{{range $i, $p := .PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}none{{end}}. Calls a visitor can make with the required core-signed public credential, sent as <code>Authorization: Bearer</code> or <code>X-Togavsu-Public-Step</code>: {{if .PublicOperations}}{{range $i, $o := .PublicOperations}}{{if $i}}, {{end}}<code>{{$o}}</code>{{end}}{{else}}none{{end}}.</p>{{end}}
 {{if not .HasNetwork}}<p class="muted">This module doesn't connect to the internet.</p>{{end}}
 {{if .PriceDisplay}}<p class="muted" id="price-{{.ID}}">Listed price (Togavsu never charges it): {{.PriceDisplay}}</p>{{end}}
@@ -172,7 +173,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{if eq .Source "marketplace"}}<form method="post" action="/admin/modules/report" class="form-grid module-report"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}">
 <label for="report-{{.ID}}">Reason for reporting</label><textarea id="report-{{.ID}}" name="reason" required></textarea><div><button type="submit">Report this module</button></div></form>{{end}}
 <div class="actions">
-{{if .Enabled}}<form method="post" action="/admin/modules/disable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Disable</button></form>
+{{if .Enabled}}<form method="post" action="/admin/modules/enable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Reconnect</button></form><form method="post" action="/admin/modules/disable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Disable</button></form>
 {{else}}<form method="post" action="/admin/modules/enable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Enable</button></form>{{end}}
 </div>
 {{if .Settings}}<form method="post" action="/admin/modules/settings" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><h4>Settings</h4>
@@ -328,14 +329,18 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{else if eq $id "backup-restore"}}{{with .BackupsTab}}
 <p class="warning">A restore replaces everything in Togavsu with the backup. Anything saved after that backup is gone. Togavsu makes a safety backup of the current state first.</p>
 {{if .Warn}}<p>Everyone signed in gets a warning with a countdown so they can save their work. Then they see a maintenance screen until the restore is done.</p>{{else}}<p>Everyone signed in is cut off the moment it starts and sees a maintenance screen until it's done. Tell staff before you start.</p>{{end}}
-<form method="post" action="/admin/backups/restore" class="form-grid" id="restore-backup" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+{{with .Waiting}}<div id="restore-waiting"><p class="warning">A restore starts at {{when .StartsAt}}, from {{if .BackupID}}backup <code>{{.BackupID}}</code>{{else}}an uploaded file{{end}}. Everyone signed in sees the countdown now.</p>
+{{if .Reason}}<p>Reason staff see: {{.Reason}}</p>{{end}}
+<form method="post" action="/admin/backups/cancel-restore"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="set_at" value="{{.SetAt}}"><button type="submit">Call off the restore</button></form></div>
+{{else}}<form method="post" action="/admin/backups/restore" class="form-grid" id="restore-backup" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{$.CSRF}}">
   <label for="rs-backup">Backup on this server</label><select id="rs-backup" name="backup_id"><option value="">Use the file below instead</option>{{range .Backups}}{{if ne .Status "deleting"}}<option value="{{.ID}}">{{when .CreatedAt}}, {{.KindLabel}}, {{.Size}}</option>{{end}}{{end}}</select>
   <label for="rs-file">Or a downloaded backup file (.tgbk)</label><input id="rs-file" name="archive" type="file" accept=".tgbk">
   <label for="rs-pass">Backup passphrase</label><input id="rs-pass" name="passphrase" type="password" required autocomplete="off">
-  {{if .Warn}}<label for="rs-delay">Warn signed-in users for</label><select id="rs-delay" name="delay">{{range .Delays}}<option value="{{.}}"{{if eq . 5}} selected{{end}}>{{if eq . 0}}No warning, start now (emergency){{else}}{{.}} minutes{{end}}</option>{{end}}</select>{{end}}
+  {{if .Warn}}<label for="rs-delay">Minutes to warn signed-in users first (0 starts it at once, for an emergency)</label><input id="rs-delay" name="delay" type="number" min="{{.DelayMin}}" max="{{.DelayMax}}" step="1" value="{{.DefaultDelay}}" required>
+  <label for="rs-reason">Reason staff see with the warning (optional; clients see only the countdown)</label><input id="rs-reason" name="reason" maxlength="300" autocomplete="off">{{end}}
   <label class="check"><input type="checkbox" name="confirm" value="yes" required> I understand this replaces everything in Togavsu with the backup</label>
   <div><button type="submit" class="danger">Restore</button></div>
-</form>
+</form>{{end}}
 {{if .Restores}}<h3>Past restores</h3><table class="restores"><thead><tr><th>Started</th><th>Backup</th><th>Status</th><th></th></tr></thead><tbody>
 {{range .Restores}}<tr id="restore-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{if .BackupID}}<code>{{.BackupID}}</code>{{else}}Uploaded file{{end}}</td><td>{{.StatusLabel}}</td><td>{{if .Error}}{{.Error}}{{end}}{{if .Reenter}}<p>Enter these again under Administrative:</p><ul>{{range .Reenter}}<li>{{.}}</li>{{end}}</ul>{{end}}{{if .ModuleData}}<p>Module data:</p><ul>{{range .ModuleData}}<li>{{.}}</li>{{end}}</ul>{{end}}</td></tr>{{end}}</tbody></table>{{end}}
 {{end}}
@@ -396,7 +401,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{range .Walls}}<tr id="w-{{.MatterID}}"><td>{{.Number}} {{.Name}}</td><td>{{.Members}}</td><td>{{if .OnWall}}On the wall{{else}}Not on the wall{{end}}</td>
 <td>{{if .OnWall}}<form method="post" action="/admin/users/{{$id}}/walls/{{.MatterID}}/remove" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove from wall</button></form>
 {{else}}<form method="post" action="/admin/users/{{$id}}/walls" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="matter_id" value="{{.MatterID}}"><button type="submit">Add to wall</button></form>{{end}}</td></tr>{{end}}</tbody></table>
-{{else}}<p class="hint">No walled matters you can see.</p>{{end}}
+{{else}}<p class="hint">No walled matters.</p>{{end}}
 <p class="muted">A wall limits a matter to the people on it. Start a wall from the matter itself. This page only adds this user to a wall or takes them off one. You can't take the last person off, because an empty wall opens the matter.</p>
 {{else if eq $id "user-deactivate"}}{{$u := .Row.User}}
 {{if not $u.Active}}<p>This user is deactivated. They can't sign in and their API tokens don't work.</p>

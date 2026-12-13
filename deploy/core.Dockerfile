@@ -64,6 +64,10 @@ RUN apt-get update \
 # owner, so the non-root core can write upload staging and the local-disk file store.
 RUN install -d -o 65532 -g 65532 -m 0700 /var/lib/togavsu-core
 COPY --from=build /out/core /usr/local/bin/core
+# The core binary embeds the Noto fonts invoice and report PDFs print with
+# (internal/pdffont). The SIL Open Font License asks every copy to carry its terms and
+# the fonts' copyright notice, so the image ships the full text beside the binary.
+COPY internal/pdffont/fonts/OFL.txt /usr/share/licenses/togavsu/noto-fonts/OFL.txt
 # core.WordcraftCLI and core.EditorDist.
 COPY --from=editor /out/wordcraft-cli /usr/local/bin/wordcraft-cli
 COPY --from=editor /out/editor /usr/share/togavsu/editor

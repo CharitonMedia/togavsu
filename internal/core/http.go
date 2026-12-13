@@ -147,7 +147,7 @@ func openBeforeSetup(path string) bool {
 	switch path {
 	case "/hooks/lawpay", "/healthz", "/api/v1/health", "/api/v1/openapi.json", "/api/v1/setup", "/setup", "/setup/confirm",
 		"/api/v1/auth/login", "/api/v1/auth/totp/enroll", "/api/v1/auth/totp/confirm", "/login", "/favicon.ico",
-		fileBytesPath:
+		fileBytesPath, ModuleQuiescePath:
 		return true
 	}
 	for _, p := range staticPrefixes {
@@ -239,7 +239,7 @@ func (a *App) caller(r *http.Request) (identity.Caller, error) {
 }
 
 func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
-	in := identity.Presented{Write: !safeMethod(r.Method)}
+	in := identity.Presented{Write: !safeMethod(r.Method), Passive: passiveRead(r)}
 	if strings.HasPrefix(r.URL.Path, "/m/") {
 		in.FrameModule, _, _ = strings.Cut(strings.TrimPrefix(r.URL.Path, "/m/"), "/")
 	}
@@ -305,21 +305,44 @@ func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
 		return identity.Caller{}, shared(err)
 	}
 	if in.Bearer != "" {
-		if moduleRuntimeRoute(r, c.Principal) {
-			return c, nil
-		}
-		t, ok := a.toolFor(r.Method, r.URL.Path)
-		if !ok {
-			return identity.Caller{}, domain.Forbidden("this route is not available to tokens")
-		}
-		if entryTypeScoped[t.Name] {
-			return c, nil
-		}
-		if err := c.RequireScopes(t.requiredScopes(r)...); err != nil {
-			return identity.Caller{}, shared(err)
+		if err := a.bearerRoute(r, c); err != nil {
+			return identity.Caller{}, err
 		}
 	}
 	return c, nil
+}
+
+// bearerRoute checks a token caller against the scopes the contract lists for r's
+// route. A route the contract does not list is denied.
+func (a *App) bearerRoute(r *http.Request, c identity.Caller) error {
+	if moduleRuntimeRoute(r, c.Principal) {
+		return nil
+	}
+	// /mcp itself needs no scope: each tools/call is checked against its own
+	// operation's scopes when it is dispatched (mcpCaller).
+	if r.Method == http.MethodPost && r.URL.Path == "/mcp" {
+		return nil
+	}
+	t, ok := a.toolFor(r.Method, r.URL.Path)
+	if !ok {
+		return domain.Forbidden("this route is not available to tokens")
+	}
+	if entryTypeScoped[t.Name] {
+		return nil
+	}
+	if err := c.RequireScopes(t.requiredScopes(r)...); err != nil {
+		return shared(err)
+	}
+	return nil
+}
+
+// verifiedCaller is r's sign-in when a gate has already checked it without error.
+func verifiedCaller(r *http.Request) (identity.Caller, bool) {
+	m, ok := r.Context().Value(callerKey{}).(*callerMemo)
+	if !ok || !m.done || m.err != nil {
+		return identity.Caller{}, false
+	}
+	return m.c, true
 }
 
 // receiptCSRFBytes bounds all pre-authentication reads, including multipart headers

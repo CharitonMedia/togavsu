@@ -122,7 +122,7 @@ func (s *Service) sendPlanOffer(ctx context.Context, plan PaymentPlan) {
 }
 
 // planStaff lists the email addresses and user ids of the plan's responsible attorney and
-// admins, as who says, leaving out anyone outside a walled matter's wall.
+// admins, as who says, leaving out anyone a walled matter's wall keeps out (admins pass).
 func (s *Service) planStaff(ctx context.Context, matter domain.ID, who string) ([]string, []domain.ID) {
 	if s.lawpay.Users == nil {
 		return nil, nil
@@ -147,8 +147,9 @@ func (s *Service) planStaff(ctx context.Context, matter domain.ID, who string) (
 		if !pick {
 			continue
 		}
-		// A walled matter's mail and notices go only to people on its wall.
-		if v, err := s.d.Walls.View(ctx, domain.Principal{UserID: u.ID}, matter); err != nil || v.Walled && !v.Allows {
+		// A walled matter's mail and notices go only to people on its wall and to admins.
+		who := domain.Principal{UserID: u.ID, Roles: roles}
+		if v, err := s.d.Walls.View(ctx, who, matter); err != nil || v.Blocks(who) {
 			continue
 		}
 		ids = append(ids, u.ID)

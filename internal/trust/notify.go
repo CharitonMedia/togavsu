@@ -51,7 +51,8 @@ func (s *Service) activeUser(ctx context.Context, id domain.ID) (domain.User, bo
 }
 
 // flagRecipients is every active admin and the matter's active responsible attorney,
-// each marked with whether the matter's wall lets them read it. PRD 8.4 and 8.17: the
+// each marked with whether the matter's wall lets them read it (it always lets an
+// admin in). PRD 8.4 and 8.17: the
 // below-zero email to the admins and the responsible attorney always goes out, so a
 // walled-out recipient is kept, but raise sends them a notice without the matter's
 // identifiers or balances and no in-app notification (PRD 3: walls apply on every
@@ -554,9 +555,20 @@ func (m SMTP) Send(ctx context.Context, to, subject, body string) error {
 	if err != nil {
 		return fmt.Errorf("trust: system mail is not configured (mail.smtp_timeout_seconds)")
 	}
+	// A failed read of mail.smtp_security must not become "" (auto): that could turn an
+	// explicit implicit_tls into STARTTLS or plaintext. The registry supplies the default
+	// when nothing is stored, so an error here is a real failure.
+	security, err := m.Settings.Get(ctx, "mail.smtp_security")
+	if err != nil {
+		return fmt.Errorf("trust: read mail.smtp_security: %w", err)
+	}
+	// A saved blank is an error, not auto; the mail waits until an admin picks a value.
+	if _, err := smtpsend.ImplicitTLS(security, port); errors.Is(err, smtpsend.ErrSecurityBlank) {
+		return fmt.Errorf("trust: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	return smtpsend.Send(ctx, net.JoinHostPort(host, port), get("mail.smtp_starttls") != "false", auth, from, []string{to}, []byte(msg))
+	return smtpsend.Send(ctx, net.JoinHostPort(host, port), security, get("mail.smtp_starttls") != "false", auth, from, []string{to}, []byte(msg))
 }
 
 func headerSafe(s string) string {

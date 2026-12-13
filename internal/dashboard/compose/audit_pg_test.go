@@ -35,9 +35,10 @@ func auditPanel(t *testing.T, c *client) string {
 
 // TestUISystemTabAuditScope: the System tab's audit rows keep the practice read scope
 // of GET /api/v1/audit-log (PRD 4 walls, attorney-only redaction; docs/build/AGENTS.md access
-// rules). An admin not named on a wall sees none of that matter's rows; a principal
-// without attorney-only access gets a conflict reason redacted; an admin on the wall
-// and with attorney-only access still sees both.
+// rules). No wall keeps out a signed-in admin, so an admin not named on a wall still
+// sees that matter's rows; staff off the wall see none of them; a principal without
+// attorney-only access gets a conflict reason redacted; an admin with attorney-only
+// access sees both.
 func TestUISystemTabAuditScope(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -82,16 +83,14 @@ func TestUISystemTabAuditScope(t *testing.T) {
 		t.Fatalf("core audit-log does not redact the conflict reason for Admin alone: %s", api)
 	}
 
-	// The admin outside the wall sees no row of the walled matter, through the page and
-	// through the core API alike, and still sees the open matter's rows.
+	// The admin outside the wall still sees the walled matter's rows, through the page
+	// and through the core API alike, with the conflict reason redacted.
 	out := auditPanel(t, outsider)
-	for _, gone := range []string{"Quist", walled} {
-		if strings.Contains(out, gone) {
-			t.Fatalf("admin outside the wall sees %q on the System tab:\n%s", gone, out)
-		}
+	if !strings.Contains(out, "Quist Sealed Rename") {
+		t.Fatalf("admin outside the wall lost the walled matter on the System tab:\n%s", out)
 	}
-	if api := outsider.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body; strings.Contains(api, "Quist") || strings.Contains(api, secret) || !strings.Contains(api, practice.Redacted) {
-		t.Fatalf("core audit-log leaks the walled matter or fails to redact the conflict reason: %s", api)
+	if api := outsider.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body; !strings.Contains(api, "Quist") || strings.Contains(api, secret) || !strings.Contains(api, practice.Redacted) {
+		t.Fatalf("core audit-log hides the walled matter from an admin or fails to redact the conflict reason: %s", api)
 	}
 	if strings.Contains(out, secret) || !strings.Contains(out, practice.Redacted) {
 		t.Fatalf("admin outside the wall must see the open matter's conflict row redacted:\n%s", out)

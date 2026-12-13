@@ -100,13 +100,26 @@ def commands(units, flags):
             whole.append(pkg)
         else:
             partial.setdefault(pkg, []).append(name)
-    base = ["go", "test", "-count=1", "-timeout", "0", *flags]
+
+    def base(limit):
+        return ["go", "test", "-count=1", "-timeout", limit, *flags]
+
     cmds = []
-    if whole:
-        cmds.append(base + whole)
+    for limit in sorted({timeout(pkg) for pkg in whole}):
+        cmds.append(base(limit) + [pkg for pkg in whole if timeout(pkg) == limit])
     for pkg, names in sorted(partial.items()):
-        cmds.append(base + ["-run", "^(" + "|".join(sorted(names)) + ")$", pkg])
+        cmds.append(base(timeout(pkg)) + ["-run", "^(" + "|".join(sorted(names)) + ")$", pkg])
     return cmds
+
+
+# Supervisor test runs stop after 30 minutes, so a hung test fails
+# (docs/decisions/2026-12-12-supervisor-test-time-limit.md)
+# instead of holding the runner; every other package keeps no test-time limit.
+SUPERVISOR_PACKAGES = ("/internal/supervisor", "/cmd/supervisor")
+
+
+def timeout(pkg):
+    return "30m" if pkg.rstrip("/").endswith(SUPERVISOR_PACKAGES) else "0"
 
 
 def run_all(cmds):

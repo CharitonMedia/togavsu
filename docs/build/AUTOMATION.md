@@ -82,6 +82,8 @@ On 2026-11-13 Patrick approved splitting the core release after three passes lef
 ## No time limits on CI checks
 On 2026-11-13 Patrick directed that the CI time limits he never approved come out. Product CI sets no `timeout-minutes` on its jobs, so GitHub's own cap (360 minutes for a job on GitHub-hosted runners) is the only limit; a job GitHub stops that way completes as failed or cancelled and the controller treats it like any other failed check. The controller never halts a task because a check is still running. It halts only when a required check has not reported at all after 90 minutes. A check that runs or waits for an hour with no other change still sends the no-progress email described under Stall alerts, so a hung check is reported, not stopped.
 
+One exception, approved by Patrick on 2026-12-12: each `go test` run of the supervisor packages has a 30 minute limit, so a hung supervisor test fails instead of holding the runner. See `docs/decisions/2026-12-12-supervisor-test-time-limit.md`.
+
 ## Stall alerts
 The controller emails the plan's `alert_email` address when a step stops or repeats. If that value is empty, it uses `TOGAVSU_ALERT_EMAIL` from the environment. Set it in the controller's env file or process environment. `TOGAVSU_CONTROLLER_ENV` selects the env file; the default is `.env` in the current user's home folder. The process environment takes precedence over the file. Mail goes over SMTP with SSL using the SMTP_* settings above.
 

@@ -104,13 +104,16 @@ func (s *Service) Version(ctx context.Context, p domain.Principal, fileID, versi
 // ErrQuarantined means a quarantined version needs the user's confirmation.
 var ErrQuarantined = &domain.APIError{Code: "quarantine_confirmation_required", Message: "a scanner quarantined this version; confirm to download it"}
 
-// Download is an open, verified read of one version or rendition.
+// Download is an open read of one version or rendition. Size and SHA256 are the
+// whole object's. Body reads the whole object, checked against SHA256 as it
+// streams.
 type Download struct {
 	Name      string
 	MediaType string
 	Size      int64
 	SHA256    string
-	Body      *storage.Verified
+	Body      io.ReadCloser
+	Part      *Part
 }
 
 // Close releases the backend reader.
@@ -131,7 +134,7 @@ func (s *Service) OpenVersion(ctx context.Context, p domain.Principal, fileID, v
 	if q && !confirm {
 		return nil, ErrQuarantined
 	}
-	body, err := s.open(ctx, versionObject(v))
+	body, part, err := s.openPart(ctx, versionObject(v))
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +146,7 @@ func (s *Service) OpenVersion(ctx context.Context, p domain.Principal, fileID, v
 	if v.ID != f.CurrentVersionID {
 		name = strings.TrimSuffix(f.Name, path.Ext(f.Name)) + fmt.Sprintf(" (v%d)", v.Number) + path.Ext(f.Name)
 	}
-	return &Download{Name: name, MediaType: v.MediaType, Size: v.SizeBytes, SHA256: v.SHA256, Body: body}, nil
+	return &Download{Name: name, MediaType: v.MediaType, Size: v.SizeBytes, SHA256: v.SHA256, Body: body, Part: part}, nil
 }
 
 func (s *Service) logDownload(ctx context.Context, p domain.Principal, f fileRow, what string) error {
@@ -383,7 +386,7 @@ func (s *Service) OpenRendition(ctx context.Context, p domain.Principal, fileID,
 	if q && !confirm {
 		return nil, ErrQuarantined
 	}
-	body, err := s.open(ctx, renditionObject(r, f.ID))
+	body, part, err := s.openPart(ctx, renditionObject(r, f.ID))
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +398,7 @@ func (s *Service) OpenRendition(ctx context.Context, p domain.Principal, fileID,
 	if r.Kind == "markdown" {
 		media = "text/markdown; charset=utf-8"
 	}
-	return &Download{Name: renditionName(f, r), MediaType: media, Size: r.SizeBytes, SHA256: r.SHA256, Body: body}, nil
+	return &Download{Name: renditionName(f, r), MediaType: media, Size: r.SizeBytes, SHA256: r.SHA256, Body: body, Part: part}, nil
 }
 
 // MarkdownCopy returns the newest Markdown copy's text, for search, AI features and

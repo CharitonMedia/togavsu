@@ -578,9 +578,20 @@ func (m smtpMailer) Send(ctx context.Context, msg billing.Message) error {
 	if err != nil {
 		return errMailNotConfigured
 	}
+	// A failed read of mail.smtp_security must not become "" (auto): that could turn an
+	// explicit implicit_tls into STARTTLS or plaintext. The registry supplies the default
+	// when nothing is stored, so an error here is a real failure.
+	security, err := m.Settings.Get(ctx, "mail.smtp_security")
+	if err != nil {
+		return fmt.Errorf("system mail: read mail.smtp_security: %w", err)
+	}
+	// A saved blank is an error, not auto; the mail waits until an admin picks a value.
+	if _, err := smtpsend.ImplicitTLS(security, port); errors.Is(err, smtpsend.ErrSecurityBlank) {
+		return fmt.Errorf("system mail: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	return smtpsend.Send(ctx, net.JoinHostPort(host, port), get("mail.smtp_starttls") != "false", auth, from, msg.To, raw)
+	return smtpsend.Send(ctx, net.JoinHostPort(host, port), security, get("mail.smtp_starttls") != "false", auth, from, msg.To, raw)
 }
 
 // buildMessage renders msg as text/plain, or multipart/mixed with base64 attachments.
@@ -675,6 +686,18 @@ func (m *systemMailer) Configured(ctx context.Context) error {
 		return domain.Conflict(errMailNotConfigured.Error())
 	}
 	if _, err := mail.ParseAddress(from); err != nil {
+		return domain.Conflict(errMailNotConfigured.Error())
+	}
+	// The send refuses an unreadable, unknown or blank encryption setting, so the
+	// preflight refuses it too, before a No-Go refund starts. A saved blank names the
+	// setting so the admin knows what to pick.
+	security, err := m.Settings.Get(ctx, "mail.smtp_security")
+	if err != nil {
+		return fmt.Errorf("system mail: read mail.smtp_security: %w", err)
+	}
+	if _, err := smtpsend.ImplicitTLS(security, port); errors.Is(err, smtpsend.ErrSecurityBlank) {
+		return &domain.APIError{Code: domain.CodeConflict, Field: "mail.smtp_security", Message: err.Error()}
+	} else if err != nil {
 		return domain.Conflict(errMailNotConfigured.Error())
 	}
 	return nil

@@ -1625,7 +1625,7 @@ def operation_authorization(spec: dict, operation: dict, call: dict) -> dict:
     unknown = [key for key in access if key not in SUPPORTED_QUALIFIERS]
     if unknown:
         return {"result": "forbidden", **denied, "unsupported": unknown}
-    if access.get("admin_bypasses_wall") or access.get("firmwide_bypass") or access.get("grants_admin"):
+    if access.get("firmwide_bypass") or access.get("grants_admin"):
         return {"result": "forbidden", **denied}
     subject = dict(call)
     if _is_matter_free_create(spec, operation):
@@ -2565,9 +2565,18 @@ def published_version_events(operation: dict, *, committed: bool, version_count:
     return [publication["event"]] * version_count
 
 
+def admin_passes_walls(caller: dict) -> bool:
+    """No wall keeps out a signed-in admin (Patrick, Dec 11, 2026), directly or through a
+    module acting for one. A module acting for no one has no viewer role and stays out."""
+    return caller.get("viewer_role", caller.get("role")) == "admin"
+
+
 def matter_visible(caller: dict, row: dict, *, single_record: bool = False) -> bool:
-    """Membership is the matter id. One on_wall flag does not open every walled row."""
+    """Membership is the matter id. One on_wall flag does not open every walled row. An admin
+    passes every wall."""
     if not row.get("matter_walled"):
+        return True
+    if admin_passes_walls(caller):
         return True
     matter_id = row.get("matter_id")
     membership = caller.get("matter_membership")
@@ -2594,7 +2603,7 @@ def matter_page(caller: dict, rows: list[dict], limit: int) -> dict:
 def authorized_badge_counts(operation: dict, caller: dict, rows: list[dict]) -> dict:
     """Sum sidebar badges from records the viewer can read. Filter before the count."""
     access = operation["x-togavsu-access"]
-    if not access.get("matter_wall") or access.get("admin_bypasses_wall") or access.get("badge_counts", {}).get("filter_before") != "count":
+    if not access.get("matter_wall") or access.get("badge_counts", {}).get("filter_before") != "count":
         return {"result": "forbidden", "badges": {}}
     totals: dict[str, int] = {}
     for row in rows:
@@ -2776,7 +2785,7 @@ def _attorney_only_file(row: dict) -> bool:
 
 def inherited_history_rows(operation: dict, caller: dict, rows: list[dict]) -> dict:
     rule = operation["x-togavsu-access"].get("inherited_record_access")
-    if not rule or rule.get("admin_bypasses_wall") or not operation["x-togavsu-access"].get("matter_wall"):
+    if not rule or not operation["x-togavsu-access"].get("matter_wall"):
         return {"result": "forbidden", "rows": []}
     visible = []
     hidden_tokens: set[str] = set()
@@ -4134,7 +4143,7 @@ def replace_matter_wall(operation: dict, call: dict) -> dict:
     access = operation["x-togavsu-access"]
     current = call.get("current_wall")
     unchanged = {"mutated": False, "event": None, "wall": current}
-    if not access.get("matter_wall") or access.get("admin_bypasses_wall"):
+    if not access.get("matter_wall"):
         return {"result": "forbidden", **unchanged}
     role = call.get("viewer_role", call.get("role"))
     if role not in access.get("roles", []):

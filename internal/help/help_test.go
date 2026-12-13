@@ -72,6 +72,23 @@ func TestGuideParsesAndRenders(t *testing.T) {
 	}
 }
 
+func TestModuleReconnectGuideNamesTheControls(t *testing.T) {
+	guide, err := LoadGuide()
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic, ok := guide.Topic("admin-module-reconnect")
+	if !ok {
+		t.Fatal("missing module reconnect topic")
+	}
+	body := string(RenderMarkdown(topic.Markdown))
+	for _, control := range []string{"Reconnect", "Disable", "Enable"} {
+		if !strings.Contains(body, "<strong>"+control+"</strong>") {
+			t.Errorf("module reconnect topic does not explain %s", control)
+		}
+	}
+}
+
 func TestMarkdownEscapesEverything(t *testing.T) {
 	out := RenderMarkdown("Hello <script>alert(1)</script> **bold** [x](javascript:alert(1)) [ok](/help)\n\n- a\n- b\n\n1. one")
 	for _, bad := range []string{"<script>", `href="javascript`} {

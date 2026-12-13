@@ -283,6 +283,9 @@ func TestPLN03ClientAuthorizesOnPortal(t *testing.T) {
 	text := "I authorize Example Law LLC"
 	f.admin.must(200, "PATCH", "/api/v1/settings/firm.name", map[string]any{"value": "Example Law LLC"})
 	page = c.must(200, "GET", "/portal/plans/"+id, nil)
+	if !strings.Contains(page.body, `id="restore-notice"`) || !strings.Contains(page.body, "/ui/static/restore-notice.js") {
+		t.Fatalf("the client's plan page has no restore countdown: %s", page.body)
+	}
 	if !strings.Contains(page.body, text) || !strings.Contains(page.body, "trust") || !strings.Contains(page.body, "I authorize these charges") || !strings.Contains(page.body, "/portal/plans/hostedfields.js") {
 		t.Fatalf("plan page %s", page.body)
 	}
@@ -794,12 +797,34 @@ func TestPLN13PlanHoldsNoSecrets(t *testing.T) {
 		f.staff.must(200, "GET", "/billing/plans/"+id, nil).body,
 		c.must(200, "GET", "/portal/plans/"+id, nil).body,
 		f.staff.must(200, "GET", "/practice/matters/"+matter+"?tab=time", nil).body)
+	// LawPay refuses a schedule, a card change and a cancel with an error answer whose
+	// message repeats the card number, bank account, routing number and both tokens, once
+	// with a code Togavsu doesn't know that carries the card number.
+	other := str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 60000, "installment_count": 2,
+		"interval": "month", "first_on": planDay(2), "destination": "trust"}).json, "id")
+	g.RefuseNext("CreateRecurring", pln13Refusal(http.StatusPaymentRequired, "card_declined"))
+	refused := c.do("POST", "/api/v1/payment-plans/"+other+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
+	if refused.code < http.StatusBadRequest || !strings.Contains(refused.body, "The card or bank account was declined. Nothing was charged or changed.") {
+		t.Fatalf("authorize LawPay refused: %d %s", refused.code, refused.body)
+	}
+	g.RefuseNext("UpdateRecurringMethod", pln13Refusal(http.StatusBadRequest, "card_"+pln13CardNumber))
+	method := c.do("POST", "/api/v1/payment-plans/"+id+"/method", map[string]any{"token_id": fake.BankToken})
+	if method.code < http.StatusBadRequest {
+		t.Fatalf("card change LawPay refused: %d %s", method.code, method.body)
+	}
+	g.RefuseNext("CancelRecurring", pln13Refusal(http.StatusBadRequest, "invalid_request"))
+	cancel := f.staff.do("POST", "/api/v1/payment-plans/"+id+"/cancel", nil)
+	if cancel.code < http.StatusBadRequest || !strings.Contains(cancel.body, "LawPay didn't cancel the plan") {
+		t.Fatalf("cancel LawPay refused: %d %s", cancel.code, cancel.body)
+	}
+	seen = append(seen, refused.body, method.body, cancel.body, f.staff.must(200, "GET", "/billing/plans/"+id, nil).body,
+		f.staff.must(200, "GET", "/billing/plans/"+other, nil).body)
 	f.staff.must(200, "POST", "/api/v1/payment-plans/"+id+"/cancel", nil)
 	for _, m := range f.smtp.messages() {
 		seen = append(seen, m.Data, mailText(t, m))
 	}
 	seen = append(seen, logs.String())
-	secrets := []string{fake.CardToken, "tok_test_secret_new", "synthetic-secret", "4242424242424242"}
+	secrets := []string{fake.CardToken, fake.BankToken, "tok_test_secret_new", "synthetic-secret", "4242424242424242", pln13CardNumber, pln13BankAccount, pln13RoutingNumber}
 	for _, s := range seen {
 		for _, secret := range secrets {
 			if strings.Contains(s, secret) {
@@ -882,9 +907,10 @@ func TestPLN58PlansNeedAProcessorThatRunsThem(t *testing.T) {
 		t.Fatalf("plans with three of five operations %v %q", ok, got)
 	}
 
-	// With all five operations and approved scopes, plans show. The plan's pages load no
+	// With all its operations and approved scopes, plans show. The plan's pages load no
 	// payment fields: the payer enters card or bank details on the module's own page.
-	five := three + "      - name: schedule_invoice\n        path: /contracts/schedule_invoice\n      - name: cancel_scheduled\n        path: /contracts/cancel_scheduled\n"
+	five := three + "      - name: schedule_invoice\n        path: /contracts/schedule_invoice\n      - name: cancel_scheduled\n        path: /contracts/cancel_scheduled\n" +
+		"      - name: start_autopay_payment\n        path: /contracts/start_autopay_payment\n"
 	manifest = strings.Replace(withScope, "id: pay-proc", "id: plan-proc-five", 1) + five
 	x.rt.Handle("plan-proc-five", &processorInbox{})
 	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {
@@ -1026,18 +1052,19 @@ func TestPLNWalledPlanLinks(t *testing.T) {
 	}
 	wall(domain.ID(f.attyID))
 
-	// Outside the wall: staff and the admin get no plan link, of either kind.
-	for _, who := range []*client{f.staff, f.admin} {
-		for _, kind := range []string{"plan", "payment_method"} {
-			if r := who.do("GET", "/api/v1/portal/links?kind="+kind+"&id="+id, nil); r.code != 404 || strings.Contains(r.body, "/portal/plans/") {
-				t.Fatalf("link outside the wall %s %d %s", kind, r.code, r.body)
-			}
+	// Outside the wall: staff get no plan link, of either kind.
+	for _, kind := range []string{"plan", "payment_method"} {
+		if r := f.staff.do("GET", "/api/v1/portal/links?kind="+kind+"&id="+id, nil); r.code != 404 || strings.Contains(r.body, "/portal/plans/") {
+			t.Fatalf("link outside the wall %s %d %s", kind, r.code, r.body)
 		}
 	}
-	// Inside the wall, the link is refused while the payer is outside it, and the plan
-	// can't be changed or offered again, so no email names the matter.
-	if r := f.atty.do("GET", "/api/v1/portal/links?kind=plan&id="+id, nil); r.code != 409 || strings.Contains(r.body, "/portal/plans/") {
-		t.Fatalf("link with the payer outside the wall %d %s", r.code, r.body)
+	// Inside the wall, and for an admin, whom no wall keeps out, the link is refused
+	// while the payer is outside it, and the plan can't be changed or offered again, so
+	// no email names the matter.
+	for _, who := range []*client{f.atty, f.admin} {
+		if r := who.do("GET", "/api/v1/portal/links?kind=plan&id="+id, nil); r.code != 409 || strings.Contains(r.body, "/portal/plans/") {
+			t.Fatalf("link with the payer outside the wall %d %s", r.code, r.body)
+		}
 	}
 	changed := map[string]any{"total_cents": 70000}
 	for k, v := range body {
@@ -1076,8 +1103,8 @@ func TestPLNWalledPlanLinks(t *testing.T) {
 	}
 	cl.must(200, "GET", "/portal/plans/"+id2, nil)
 
-	// Setup fails: the attorney on the wall gets the full email; the admin outside the wall
-	// gets none; the extra address gets one that names no client or matter.
+	// Setup fails: the attorney on the wall and the admin, whom no wall keeps out, get the
+	// full email; the extra address gets one that names no client or matter.
 	g.Script("no_recurring_id")
 	cl.must(200, "POST", "/api/v1/payment-plans/"+id2+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
 	if got := f.staff.do("GET", "/api/v1/payment-plans/"+id2, nil); got.code != 404 {
@@ -1087,8 +1114,8 @@ func TestPLNWalledPlanLinks(t *testing.T) {
 	if len(atty) == 0 || !strings.Contains(mailText(t, atty[len(atty)-1]), "Sample v. Placeholder") {
 		t.Fatal("attorney on the wall got no setup email")
 	}
-	if len(f.smtp.to(adminEmail)) != adminMail {
-		t.Fatal("the admin outside the wall was emailed")
+	if admin := f.smtp.to(adminEmail); len(admin) != adminMail+1 || !strings.Contains(mailText(t, admin[len(admin)-1]), "Sample v. Placeholder") {
+		t.Fatalf("admin got %d setup emails, want one naming the matter", len(admin)-adminMail)
 	}
 	extra := f.smtp.to("extra@example.test")
 	if len(extra) != 1 {
@@ -1098,7 +1125,7 @@ func TestPLNWalledPlanLinks(t *testing.T) {
 		t.Fatalf("extra address email names the matter: %s", text)
 	}
 
-	// A failed installment: notices and staff email stay inside the wall.
+	// A failed installment: notices and staff email reach the wall and the admin only.
 	id3 := str(t, f.atty.must(201, "POST", "/api/v1/payment-plans", body).json, "id")
 	cl.must(200, "POST", "/api/v1/payment-plans/"+id3+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
 	rec := str(t, f.atty.must(200, "GET", "/api/v1/payment-plans/"+id3, nil).json, "recurring_id")
@@ -1111,11 +1138,12 @@ func TestPLNWalledPlanLinks(t *testing.T) {
 		t.Fatal("plan not past due")
 	}
 	if f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, f.attyID) != 1 ||
-		f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, f.adminID) != 0 {
+		f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, f.adminID) != 1 ||
+		f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, str(t, f.staff.must(200, "GET", "/api/v1/me", nil).json, "id")) != 0 {
 		t.Fatal("failure notices crossed the wall")
 	}
-	if len(f.smtp.to(adminEmail)) != adminMail {
-		t.Fatal("the admin outside the wall got a failure email")
+	if n := len(f.smtp.to(adminEmail)) - adminMail; n != 2 {
+		t.Fatalf("admin got %d emails, want the setup email and the failure email", n)
 	}
 	client := f.smtp.to("avery@example.test")
 	if !strings.Contains(mailText(t, client[len(client)-1]), "/portal/plans/"+id3+"/method") {

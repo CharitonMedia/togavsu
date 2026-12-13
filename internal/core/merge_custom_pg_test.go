@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 func eventCount(f *fin, action, record string) int {
@@ -13,7 +15,7 @@ func eventCount(f *fin, action, record string) int {
 }
 
 // TestReleaseArchiveAndMergeMatters is AC-002 for archiveMatter, mergeMatter and
-// mergeContact on the running core: roles, walls (an admin does not pass one), the
+// mergeContact on the running core: roles, walls (no wall keeps out a signed-in admin), the
 // archived flag in lists and in core.matters, one event per change, Idempotency-Key
 // replay, and the same operations over /mcp.
 func TestReleaseArchiveAndMergeMatters(t *testing.T) {
@@ -24,16 +26,15 @@ func TestReleaseArchiveAndMergeMatters(t *testing.T) {
 	w, _ := f.matter("Estate of Walled", "", nil)
 	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+w+"/wall", map[string]any{"user_ids": []string{f.attyID}})
 
-	// archiveMatter: staff may; the accountant may not; a walled matter is not_found,
-	// for an admin off the wall too.
+	// archiveMatter: staff may; the accountant may not; a walled matter is not_found for
+	// staff off the wall, while the admin off the wall still reads it.
 	if r := f.acct.do("POST", "/api/v1/matters/"+a+"/archive", nil); r.code != http.StatusForbidden {
 		t.Fatalf("accountant archived: %d %s", r.code, r.body)
 	}
-	for _, c := range []*client{f.staff, f.admin} {
-		if r := c.do("POST", "/api/v1/matters/"+w+"/archive", nil); r.code != http.StatusNotFound {
-			t.Fatalf("archive behind a wall: %d %s", r.code, r.body)
-		}
+	if r := f.staff.do("POST", "/api/v1/matters/"+w+"/archive", nil); r.code != http.StatusNotFound {
+		t.Fatalf("archive behind a wall: %d %s", r.code, r.body)
 	}
+	f.admin.must(http.StatusOK, "GET", "/api/v1/matters/"+w, nil)
 	got := f.staff.must(http.StatusOK, "POST", "/api/v1/matters/"+a+"/archive", nil)
 	if got.json["archived"] != true || got.json["status"] != "open" {
 		t.Fatalf("archived matter: %s", got.body)
@@ -92,11 +93,12 @@ func TestReleaseArchiveAndMergeMatters(t *testing.T) {
 	if r := merge(f.staff, b, c); r.code != http.StatusForbidden {
 		t.Fatalf("staff merged: %d %s", r.code, r.body)
 	}
-	if r := merge(f.admin, b, w); r.code != http.StatusNotFound {
-		t.Fatalf("admin merged into a walled matter: %d %s", r.code, r.body)
+	outside, _ := enrollUser(t, f.app, f.srv.URL, f.admin, "Otto Outside", "otto-merge@firm.example", domain.RoleAttorney)
+	if r := merge(outside, b, w); r.code != http.StatusNotFound {
+		t.Fatalf("attorney off the wall merged into a walled matter: %d %s", r.code, r.body)
 	}
-	if r := merge(f.admin, w, b); r.code != http.StatusNotFound {
-		t.Fatalf("admin merged a walled matter: %d %s", r.code, r.body)
+	if r := merge(outside, w, b); r.code != http.StatusNotFound {
+		t.Fatalf("attorney off the wall merged a walled matter: %d %s", r.code, r.body)
 	}
 	if r := merge(f.atty, b, b); r.code != http.StatusBadRequest {
 		t.Fatalf("merge into itself: %d %s", r.code, r.body)

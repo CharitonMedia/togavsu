@@ -2,7 +2,9 @@ package billing
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
@@ -266,6 +268,23 @@ func eventProcessor(ev domain.Event) string {
 		return ev.ModuleID
 	}
 	return BuiltinLawPay
+}
+
+// eventOccurrencePlan is the plan of a payments.plan_occurrence_* event's installment,
+// matched by its processor and the event's matter as PlanEventDetail does. An unknown
+// installment is not found.
+func (s *Service) eventOccurrencePlan(ctx context.Context, ev domain.Event) (domain.ID, error) {
+	conn, err := s.planConn(ctx)
+	if err != nil {
+		return "", err
+	}
+	var planID string
+	err = conn.QueryRowContext(ctx, `SELECT o.plan_id FROM payment_plan_occurrences o JOIN payment_plans p ON p.id = o.plan_id
+WHERE o.processor = $1 AND o.provider_occurrence_id = $2 AND p.matter_id = $3`, eventProcessor(ev), string(ev.RecordID), string(ev.MatterID)).Scan(&planID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", domain.NotFound("payment_plan")
+	}
+	return domain.ID(planID), err
 }
 
 // PlanEventDetail fills a payments.plan_* module event's ids and amount (CORE-41).

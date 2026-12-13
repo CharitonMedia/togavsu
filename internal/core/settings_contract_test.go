@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -97,6 +98,34 @@ func TestSTARTTLSSettingMatchesTheContract(t *testing.T) {
 	}
 	if d.Kind != settings.KindBool || c["type"] != "boolean" || d.Default != "true" || c["default"] != true {
 		t.Fatalf("registry %s default %q, contract %v default %v; want a boolean defaulting to true", d.Kind, d.Default, c["type"], c["default"])
+	}
+}
+
+// TestMailSecuritySettingMatchesTheContract: mail.smtp_security is one enum on the Mail
+// tab with the same default and choices in the runtime registry and the published
+// contract, so a value set from the contract is one the core accepts.
+func TestMailSecuritySettingMatchesTheContract(t *testing.T) {
+	c, ok := contractSettings(t)["mail.smtp_security"]
+	var d settings.Definition
+	for _, def := range settings.Definitions() {
+		if def.Key == "mail.smtp_security" {
+			d = def
+		}
+	}
+	if d.Key == "" || !ok {
+		t.Fatalf("mail.smtp_security registered %v, in the contract %v", d.Key != "", ok)
+	}
+	if d.Kind != settings.KindEnum || c["type"] != "string" || d.Default != domain.MailSecurityAuto || c["default"] != domain.MailSecurityAuto || d.Tab != settings.TabMail || c["tab"] != settings.TabMail {
+		t.Fatalf("registry %s %q %s, contract %v %v %v; want an enum defaulting to auto on the Mail tab", d.Kind, d.Default, d.Tab, c["type"], c["default"], c["tab"])
+	}
+	allowed, _ := c["allowed"].([]any)
+	if len(allowed) != len(d.Allowed) {
+		t.Fatalf("registry allows %v, contract %v", d.Allowed, c["allowed"])
+	}
+	for i, v := range d.Allowed {
+		if allowed[i] != v {
+			t.Fatalf("registry allows %v, contract %v", d.Allowed, c["allowed"])
+		}
 	}
 }
 

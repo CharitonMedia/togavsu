@@ -7,6 +7,7 @@ import (
 
 	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
 	"github.com/CharitonMedia/togavsu/internal/core"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // AC-002 mergeMatter (PRD 9.9): the core's merge moves a module's rows onto the survivor
@@ -45,8 +46,11 @@ func TestPGMergeMatterRelinksModuleRows(t *testing.T) {
 	if _, err := e.app.Practice.MergeMatter(e.ctx, e.staff, e.open.ID, other.ID, relink); err == nil {
 		t.Fatal("staff merged matters")
 	}
-	if _, err := e.app.Practice.MergeMatter(e.ctx, e.admin, e.open.ID, e.walled.ID, relink); err == nil || !strings.Contains(err.Error(), "not") {
-		t.Fatalf("admin off the wall merged into the walled matter: %v", err)
+	// No wall keeps out a signed-in admin, so the refusal is shown with a second
+	// attorney who is off the wall.
+	outside := e.user("Otto Outside", "otto@example.test", domain.RoleAttorney)
+	if _, err := e.app.Practice.MergeMatter(e.ctx, outside, e.open.ID, e.walled.ID, relink); err == nil || !strings.Contains(err.Error(), "not") {
+		t.Fatalf("attorney off the wall merged into the walled matter: %v", err)
 	}
 
 	// The walled matter has no extension row, so merging open into it moves open's row.

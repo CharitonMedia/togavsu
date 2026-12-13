@@ -9,15 +9,16 @@ read_trim() {
   tr -d ' \t\n\r' < "$1"
 }
 
-# "core migrate" seals the append-only tables with the superuser (core.MigrateSealed)
-# and fails without it. Only the migrate one-shot mounts the admin volume; a serving
-# core that can read the superuser URL anywhere refuses to start (PRD section 6).
+# "core migrate" and "core migrate-down" seal the append-only tables with the superuser
+# (core.MigrateSealed, core.RevertSealed) and fail without it. Only their one-shots
+# mount the admin volume; a serving core that can read the superuser URL anywhere
+# refuses to start (PRD section 6).
 admin=${TOGAVSU_ADMIN_SECRETS_DIR:-/adminsecrets}
 unset TOGAVSU_ADMIN_DATABASE_URL
 case "${1:-}" in
-  migrate)
+  migrate | migrate-down)
     if [ ! -r "$admin/admin_database_url" ]; then
-      echo "core entrypoint: migrate needs $admin/admin_database_url to seal the ledgers" >&2
+      echo "core entrypoint: $1 needs $admin/admin_database_url to seal the ledgers" >&2
       exit 2
     fi
     TOGAVSU_ADMIN_DATABASE_URL=$(read_trim "$admin/admin_database_url")

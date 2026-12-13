@@ -474,7 +474,7 @@ mod_texting: numbers (provider, provider_number_id, e164, label, shared or user_
 
 ### 8.13 Permissions, events and settings
 
-Scopes: contacts:read, contacts:write (new contact from triage), matters:read, files:read, files:write, files:share (CORE-44), calendar:read, invoices:read, events:read, events:write, notifications:write, settings:read, contracts:call, contracts:provide. Events written: texting.message_in, texting.message_out. Settings: every value named in this section, with the defaults given. Endpoints for agents cover listing and reading conversations, sending a message, linking a conversation, recording consent, and every admin action; an agent's send follows the same consent, opt-out and quiet-hour rules as a person's.
+Scopes: contacts:read, contacts:write (new contact from triage), matters:read, files:read, files:write, files:share (CORE-44), calendar:read, invoices:read, payments:read (the payment plan notices of 8.8; see docs/decisions/2026-12-11-texting-payment-plan-notices.md), events:read, events:write, notifications:write, settings:read, contracts:call, contracts:provide. Events written: texting.message_in, texting.message_out. Settings: every value named in this section, with the defaults given. Endpoints for agents cover listing and reading conversations, sending a message, linking a conversation, recording consent, and every admin action; an agent's send follows the same consent, opt-out and quiet-hour rules as a person's.
 
 ### 8.14 Acceptance
 

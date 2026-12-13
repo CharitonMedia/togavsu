@@ -48,6 +48,7 @@ type limitFacts struct {
 	// CarryWaitCheckMillis is how often a starting core looks again for a bring-back that
 	// is still writing (WaitCarryOver).
 	CarryWaitCheckMillis int64 `json:"carry_wait_check_millis"`
+	BusyRetryMillis      int64 `json:"supervisor_busy_retry_millis"`
 }
 
 var limits = sync.OnceValue(func() limitFacts {

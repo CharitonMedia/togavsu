@@ -216,3 +216,5 @@ A module frame may open another enabled module's declared staff tab only when an
 Unlinked or disabled modules, client tabs, and every other cross-module surface are refused. [Linked navigation](../api/modules.md#linked-navigation) has the message and the bridge route.
 
 Typed callers and tests against a real core can use the public `modulekit.CalendarVideo`, `CalendarVideoPatch`, `CalendarOccupancyBlock`, and `CalendarBusyBlock` types and `c.CalendarOccupancy`.
+
+Payment and trust entries in matter timelines and Activities require the applicable existing read grant for bearer callers. A module acting without a viewer cannot use those surfaces to retrieve plan or installment details; the CORE-41 notice subscriptions and the four-field plan read remain unchanged. Unauthorized entries are omitted, not replaced with placeholders.

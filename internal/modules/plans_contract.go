@@ -23,6 +23,23 @@ const PaymentPlansContract = "payment.plans.v1"
 // PaymentPlansOperations are the five operations a provider declares to have its setup.
 var PaymentPlansOperations = []string{"create_plan", "update_method", "cancel_plan", "schedule_invoice", "cancel_scheduled"}
 
+// AutopayCheckoutOperation opens the provider's page for the payment an autopay starts
+// from. It is optional: a provider with the five operations keeps its plans, its
+// scheduled charges and its event intake without it, and only the pay page's autopay box
+// needs it (AutopayCheckoutReady), since its page is the only place a client enters a card
+// or bank account for a module.
+const AutopayCheckoutOperation = "start_autopay_payment"
+
+// AutopayCheckoutReady reports whether a provider with its payment.plans.v1 setup also
+// provides start_autopay_payment, so a client can start an autopay on its page.
+func AutopayCheckoutReady(in *Installed) bool {
+	if !PaymentPlansReady(in) {
+		return false
+	}
+	_, ok := in.Manifest.ProvideOperation(PaymentPlansContract, AutopayCheckoutOperation)
+	return ok
+}
+
 // PaymentPlansReady reports whether an installed module has its setup for
 // payment.plans.v1: enabled, payment_processor declared, every operation provided, and
 // contracts:provide and payments:write approved by the admin.

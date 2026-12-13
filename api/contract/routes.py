@@ -150,7 +150,7 @@ NOTIFICATION_RECIPIENT = {
     "admin_sees_others": False,
     "inherits": "source_record",
     "matter_wall": True,
-    "admin_bypasses_wall": False,
+    "admin_bypasses_wall": True,
     "attorney_only": "redacted",
 }
 TOKEN_OWNERSHIP = {
@@ -237,6 +237,7 @@ def add_routes(api: Contract) -> None:
     _admin(api)
     _modules(api)
     _payments(api)
+    _invoice_autopay(api)
     _payment_plans(api)
     finalize(api.spec)
 
@@ -1308,6 +1309,32 @@ def _practice(api: Contract) -> None:
     )
     api.add(
         "get",
+        "/api/v1/matters/lookup",
+        operation_id="lookupMatters",
+        summary="Find matters to pick",
+        description=(
+            "The matters the caller can read whose number, name or client's name holds q, or whose number or "
+            "matter_id is q, case aside: what the matter pickers search as you type. Walls and roles apply as for "
+            "listMatter. With pickable=true, closed, archived and conflict no-go matters are left out, as forms "
+            "that create or assign leave them out. A matter whose number or matter_id is the whole of q comes "
+            "first. The other hits come in the matter pickers' list order: every status but closed first, with "
+            "prospect, open and on_hold ranked together, then closed; within each group, newest opened_on first. "
+            "So a newer prospect or on_hold matter comes ahead of an older open one. Hits stop at "
+            "api.max_page_size; more is true when matches were left out. An empty q returns the first matters "
+            "in that order. A client gets no lookup."
+        ),
+        tag="Matters",
+        features=["matters"],
+        roles=STAFF,
+        scopes=["matters:read"],
+        query=["q", "pickable"],
+        response="MatterLookupResult",
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "validation"],
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
         "/api/v1/matters/{matter_id}/close-preview",
         operation_id="previewMatterClose",
         summary="Preview matter close warnings",
@@ -1426,9 +1453,10 @@ def _practice(api: Contract) -> None:
         summary="Replace a matter wall",
         description=(
             "Replaces the wall's member list. The caller must first pass the current wall, the same check as "
-            "reading it. An admin off the wall, or a module acting for one, gets not_found; the wall stays as it "
-            "was and matter.wall_changed isn't emitted. An open matter with no wall can get its first one. A "
-            "caller on the wall can replace the list or clear it."
+            "reading it. No wall keeps out a signed-in admin, so any admin, on the wall or not, or a module acting "
+            "for one, can replace the list or clear it. A caller who doesn't pass the wall gets not_found; the "
+            "wall stays as it was and matter.wall_changed isn't emitted. An open matter with no wall can get its "
+            "first one."
         ),
         tag="Matters",
         features=["matter-walls"],
@@ -1439,7 +1467,7 @@ def _practice(api: Contract) -> None:
         events=["matter.wall_changed"],
         extra_access={
             **WALL,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "authorize_before": "any_mutation",
             "on_denial": "no_mutation_no_event",
             "open_matter": "may_create_wall",
@@ -2070,7 +2098,7 @@ def _billing(api: Contract) -> None:
             "matter bills its fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. A "
             "date range does not require matter_id or matter_ids, and from_date must be on or before to_date. A "
             "date range drafts only the matters this caller may bill, one matter at a time. A walled matter is "
-            "left out for anyone off its wall, admins included. Naming a matter the caller can't see returns "
+            "left out for anyone off its wall except an admin. Naming a matter the caller can't see returns "
             "not_found and drafts nothing. No selector, two selectors, or a reversed range returns validation and "
             "drafts nothing."
         ),
@@ -2185,7 +2213,7 @@ def _billing(api: Contract) -> None:
         },
         extra_access={
             **WALL,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "batch_authorization": "all_or_nothing",
             "reconciliation": "exact_cents",
             "idempotency": "same_body_replays",
@@ -2400,7 +2428,19 @@ def _billing(api: Contract) -> None:
             "walled matter the caller can't see is not_found and issues nothing. An operating destination needs "
             "payments:write on the caller and on the module; a trust destination also needs trust:write on both, "
             "checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. "
-            "The processor's later callback needs no iframe or signed-in viewer."
+            "The processor's later callback needs no iframe or signed-in viewer. "
+            "With autopay true (a client trust deposit with the autopay box ticked, on a module with its payment.plans.v1 setup, "
+            "offered only when the module also provides start_autopay_payment, since the pay page has no card fields for a module), "
+            "Togavsu then calls the module's start_autopay_payment and answers with authorization_url, the module's page where "
+            "the client enters the card or bank account; the browser goes there at once. Togavsu never stores, logs or audits that "
+            "address. An Idempotency-Key replay returns the same initialization and payment with a fresh page from the module (409 once the payment is made or the initialization is denied). "
+            "The key is bound in the transaction that stores the initialization, so first submissions sent at the same time with one key make one "
+            "initialization, one grant and one module page; the others get 409 while that page is still opening, and a later replay returns the first. "
+            "A replay checks the caller again as a new submission would: a client walled out of the matter, or no longer a party on it, gets the same "
+            "not_found and no page. If the first checkout is durably denied, 502 module_refused or module_unavailable "
+            "includes details.checkout_denied=true and its grant cannot record a payment. A replay of that denial returns 409 checkout_denied. "
+            "Only those confirmed denials permit a fresh key. If a replacement page cannot be confirmed, 502 module_unavailable "
+            "does not carry that flag; the prior grant may still record a payment, so the original key must be retained."
         ),
         tag="Billing",
         features=["payments"],
@@ -2410,7 +2450,7 @@ def _billing(api: Contract) -> None:
         response="ProcessorInitialization",
         success="201",
         events=["payment.processor_authorized"],
-        error_codes=["forbidden", "scope_denied"],
+        error_codes=["forbidden", "scope_denied", "module_unavailable", "module_refused", "checkout_denied"],
         replaceable="time",
         extra_access={**WALL, "client":"own_matter", "processor_issuance": "payment_processor", "event_read_scopes": ["payments:write"]},
     )
@@ -4144,13 +4184,14 @@ def _files(api: Contract) -> None:
     storage_move["description"] = (
         storage_move["description"].rstrip()
         + " scope matter needs matter_id, and the caller must be on that matter's wall before any byte is "
-          "copied; an admin off the wall gets not_found and the move doesn't start. scope all copies the whole "
+          "copied, unless the caller is an admin, whom no wall keeps out; anyone else off the wall gets "
+          "not_found and the move doesn't start. scope all copies the whole "
           "firm."
     )
     storage_move["x-togavsu-access"].update(
         {
             "matter_wall": True,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "authorize_before": "external_effect",
             "external_effects": ["byte_copy"],
             "matter_id": "required_when_scope_matter",
@@ -4164,12 +4205,12 @@ def _files(api: Contract) -> None:
         summary="Confirm a storage move",
         description=(
             "Deletes the old copies only after the move has checked every SHA-256 and an admin confirms. A "
-            "matter-scoped move checks the wall again first; an admin off the wall gets not_found and nothing is "
-            "deleted."
+            "matter-scoped move checks the wall again first; no wall keeps out a signed-in admin, and anyone "
+            "else off the wall gets not_found and nothing is deleted."
         ),
         extra_access={
             "matter_wall": True,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "authorize_before": "external_effect",
             "external_effects": ["byte_delete"],
             "off_wall": "not_found",
@@ -4565,7 +4606,7 @@ def _shell(api: Contract) -> None:
         description=(
             "Admin flag, firm short name and label, installed modules, badge counts, and the entries this user's "
             "role can see. Each badge counts only records the viewer can read: a walled matter drops out before "
-            "the count, for an admin off the wall too, and attorney-only records drop out for a role that can't "
+            "the count for anyone off the wall but an admin, and attorney-only records drop out for a role that can't "
             "read them. Hiding an entry here is display only; each route still runs its own access check."
         ),
         tag="Shell",
@@ -4576,7 +4617,7 @@ def _shell(api: Contract) -> None:
         writes=False,
         extra_access={
             "matter_wall": True,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "access_inherits": "underlying_record",
             "badge_counts": {
                 "source": "viewer_authorized_records",
@@ -5080,8 +5121,8 @@ def _shell(api: Contract) -> None:
         description=(
             "Recent signed deliveries and their retry state, newest first. Admin only. Retries run on "
             "api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A delivery "
-            "about a matter the admin is walled from is left out, and so is a core event the module can't read "
-            "now."
+            "about a matter the admin can't read is left out; no wall keeps an admin out, so that is a matter "
+            "that no longer exists. A core event the module can't read now is left out too."
         ),
         tag="Shell",
         features=["webhooks"],
@@ -5227,7 +5268,7 @@ def _admin(api: Contract) -> None:
             "A module with ai:use asks the core to call a model, and the provider key stays in the core. If the "
             "primary model fails and a secondary is set, the core tries the secondary, and the log lists both "
             "attempts. With matter_id set, the caller must be on that matter's wall before any provider call or "
-            "log row. A caller off the wall, admins included, gets not_found, the provider isn't called, and "
+            "log row. A caller off the wall, unless an admin, gets not_found, the provider isn't called, and "
             "nothing is logged. HTTP and MCP run the same check."
         ),
         tag="AI",
@@ -5240,7 +5281,7 @@ def _admin(api: Contract) -> None:
         events=["ai.call_completed"],
         extra_access={
             "matter_wall": True,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "matter_id": "optional",
             "authorize_before": "external_effect",
             "external_effects": ["provider_invocation", "log_write"],
@@ -5254,7 +5295,7 @@ def _admin(api: Contract) -> None:
         summary="AI call log",
         description=(
             "Task, provider, model, tokens, fallback, and the user or module that asked, newest first. "
-            "A call on a matter the admin is walled off from is omitted."
+            "No wall keeps out a signed-in admin, so every call is listed."
         ),
         tag="AI",
         features=["ai"],
@@ -5364,7 +5405,7 @@ def _admin(api: Contract) -> None:
         extra_access={
             "module_delegation": "service_principal",
             "matter_wall": True,
-            "admin_bypasses_wall": False,
+            "admin_bypasses_wall": True,
             "client": "deny",
         },
     )
@@ -5432,13 +5473,46 @@ def _admin(api: Contract) -> None:
         "/api/v1/backups/{backup_id}/download",
         operation_id="downloadBackup",
         summary="Download a backup",
-        description="Downloads the encrypted archive. Admin only.",
+        description=(
+            "Downloads the encrypted archive. Admin only. A Range header such as bytes=0-8388607 returns that part "
+            "as 206 with Content-Range, so an agent can read a large archive over /mcp in parts. Only one range is "
+            "taken. A read that starts at byte 0, or reads the whole archive, checks its checksum first. Join the "
+            "parts and compare their SHA-256 with checksum from getBackup. Each read, whole or ranged, is in the "
+            "audit log. An older supervisor sends the whole archive for a range, so the core keeps one copy and "
+            "answers ranges from it until the last range is sent."
+        ),
         tag="Backups",
         features=["backups"],
         roles=ADMIN,
         scopes=["backups:admin"],
         response_content={"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
         writes=False,
+        extra_parameters=[
+            {
+                "name": "Range",
+                "in": "header",
+                "required": False,
+                "schema": {"type": "string", "pattern": "^bytes=[0-9]+-[0-9]*$"},
+                "description": "One byte range: bytes=start-end or bytes=start-. Leave it out for the whole archive.",
+            }
+        ],
+        extra_responses={
+            "206": {
+                "description": "The bytes the Range header asked for.",
+                "headers": {
+                    "X-Request-Id": {"$ref": "#/components/headers/RequestId"},
+                    "Content-Range": {
+                        "description": "bytes start-end/total",
+                        "schema": {"type": "string"},
+                    },
+                },
+                "content": {"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
+            },
+            "416": {
+                "description": "The range starts past the end of the archive (range_not_satisfiable).",
+                "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}},
+            },
+        },
     )
     api.resource(
         collection="/api/v1/backup-destinations",
@@ -5483,13 +5557,82 @@ def _admin(api: Contract) -> None:
         events={"created": "restore.started"},
     )
     api.spec["paths"]["/api/v1/restores"]["post"]["description"] = (
-        "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: "
-        "backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin "
-        "downloaded. A body with neither source is validation_failed. operation_in_progress while a bring-back "
-        "from carry-over is still being checked or still has module logins turned off or a core down, since the "
-        "restore would replace the database that holds its commit record; Togavsu keeps checking, and nothing starts."
+        "Starts a restore. By default every signed-in user first gets a countdown, set by "
+        "backups.restore_warning_minutes, and the answer is 202 with status scheduled and starts_at; Togavsu "
+        "starts the restore at that time. warning_minutes 0 starts it at once and answers 201. The body needs "
+        "passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an "
+        "archive the admin downloaded. A body with neither source is validation_failed. Only one restore can wait "
+        "or run at a time; another is conflict until the first is called off or finishes. A repeated "
+        "Idempotency-Key with the same body returns the first answer and sets or starts nothing, also after the "
+        "core restarts; the same key with another body is "
+        "idempotency_conflict. A restore cannot start while a carry-over bring-back is unresolved."
     )
-    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed", "operation_in_progress"]
+    api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed", "idempotency_conflict", "restore_outcome_unknown", "operation_in_progress"]
+    api.spec["paths"]["/api/v1/restores"]["post"]["responses"]["502"] = {
+        "description": "restore_outcome_unknown means the restore may have started. Check history. Reconcile a keyed request only with the original Idempotency-Key and body. Do not repeat an unkeyed request while the outcome is unknown.",
+        "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}},
+    }
+    api.spec["paths"]["/api/v1/restores"]["post"]["responses"]["202"] = {
+        "description": "Scheduled. The restore starts at starts_at.",
+        "headers": {"X-Request-Id": {"$ref": "#/components/headers/RequestId"}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScheduledRestore"}}},
+    }
+    api.add(
+        "get",
+        "/api/v1/restores/scheduled",
+        operation_id="getScheduledRestore",
+        summary="Read the waiting restore",
+        description="The restore waiting on its countdown. not_found when none waits.",
+        tag="Backups",
+        features=["restores"],
+        roles=ADMIN,
+        scopes=["backups:admin"],
+        response="ScheduledRestore",
+        writes=False,
+        extra_access={"matter_wall": False, "client": "deny"},
+    )
+    api.add(
+        "delete",
+        "/api/v1/restores/scheduled",
+        operation_id="cancelScheduledRestore",
+        summary="Call off the waiting restore",
+        description=(
+            "Calls off the restore waiting on its countdown. Users see that it was called off. "
+            "not_found when none waits. With created_at, it calls off only the restore set at that time; when "
+            "another restore waits instead, it is conflict and nothing is called off. The call-off takes effect once "
+            "the audit log records it; a call-off the log can't record leaves the countdown running. A repeated "
+            "Idempotency-Key returns the first 204 and calls off nothing, so a retry never calls off a restore set "
+            "after the first call."
+        ),
+        error_codes=["not_found", "conflict", "validation_failed", "idempotency_conflict"],
+        extra_parameters=[{"name": "created_at", "in": "query", "required": False, "schema": {"type": "string", "format": "date-time"},
+                           "description": "The waiting restore's created_at, as getScheduledRestore gives it."}],
+        tag="Backups",
+        features=["restores"],
+        roles=ADMIN,
+        scopes=["backups:admin"],
+        success="204",
+        response_content={},
+        extra_access={"matter_wall": False, "client": "deny"},
+    )
+    api.add(
+        "get",
+        "/api/v1/restore-notice",
+        operation_id="getRestoreNotice",
+        summary="Restore notice",
+        description=(
+            "What every signed-in user should see about a restore: a countdown, a restore running now, one called "
+            "off in the last 10 minutes, or one that finished in the last 24 hours. A client gets no reason, only "
+            "the countdown. Reading it doesn't count as activity, so it doesn't keep a session from timing out."
+        ),
+        tag="Backups",
+        features=["restores"],
+        roles=ANY,
+        scopes=["profile:read"],
+        response="RestoreNotice",
+        writes=False,
+        extra_access=OWN,
+    )
     # Backup and restore ids are the supervisor's names, not UUIDs.
     for path, item in api.spec["paths"].items():
         for name, pattern in (("backup_id", "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"), ("restore_id", "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$")):
@@ -5506,7 +5649,12 @@ def _admin(api: Contract) -> None:
         summary="Upload a backup archive",
         description=(
             "Accepts the encrypted archive from downloadBackup, or another backup file the admin holds, and "
-            "returns upload_token. It doesn't start a restore; createRestore takes the token and the passphrase."
+            "returns upload_token. It doesn't start a restore; createRestore takes the token and the passphrase. "
+            "To send the archive in parts, as /mcp must, give each part a Content-Range header, bytes "
+            "start-end/total. The first part starts at 0 and answers 201 with upload_token. Send each later part "
+            "with that upload_token in the query, starting at next_offset; it answers 200. complete is true and "
+            "checksum is set when the archive is ready to restore. Use a separate Idempotency-Key for each part "
+            "and reuse it with the same request on retry. A part that starts at a different offset is conflict."
         ),
         tag="Backups",
         features=["backups", "restores"],
@@ -5519,6 +5667,22 @@ def _admin(api: Contract) -> None:
         },
         response="BackupUpload",
         success="201",
+        extra_parameters=[
+            {
+                "name": "Content-Range",
+                "in": "header",
+                "required": False,
+                "schema": {"type": "string", "pattern": "^bytes [0-9]+-[0-9]+/[0-9]+$"},
+                "description": "bytes start-end/total for one part. Leave it out to send the whole archive at once.",
+            }
+        ],
+        extra_responses={
+            "200": {
+                "description": "A later part was stored.",
+                "headers": {"X-Request-Id": {"$ref": "#/components/headers/RequestId"}},
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BackupUpload"}}},
+            },
+        },
     )
     api.spec["paths"]["/api/v1/backup-uploads"]["post"].setdefault("parameters", []).append({
         "name": "backup_id",
@@ -5528,8 +5692,15 @@ def _admin(api: Contract) -> None:
         "description": (
             "The archive's file name, with or without .tgbk; its encrypted manifest names this id. An archive "
             "this install still holds byte for byte restores by its own id without it. Any other archive needs "
-            "it."
+            "it. In a part upload, send it with the first part."
         ),
+    })
+    api.spec["paths"]["/api/v1/backup-uploads"]["post"]["parameters"].append({
+        "name": "upload_token",
+        "in": "query",
+        "required": False,
+        "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "description": "For a part after the first: the upload_token the first part returned.",
     })
     _carryovers(api)
     api.add(
@@ -6741,6 +6912,121 @@ def _report_description(report_id: str) -> str:
     return "Report rows. format=csv returns text/csv with every matching row." + notes.get(report_id, "")
 
 
+def _invoice_autopay(api: Contract) -> None:
+    """Invoice autopay (batch 3 PRD 5.7 and 5.10). A client turns it on with the autopay box on the core pay page;
+    there is no endpoint that turns it on, so neither an agent nor staff can authorize it."""
+    about = (
+        " A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes "
+        "the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay "
+        "charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge "
+        "that module recorded as the payment's reference_number; the autopay and each charge it schedules record that "
+        "processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice "
+        "then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due "
+        "date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't "
+        "scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before "
+        "the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its "
+        "transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu "
+        "never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is "
+        "recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in "
+        "attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank "
+        "account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter "
+        "wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's "
+        "answers not_found."
+    )
+    access = {**WALL, "client": "own", "module_delegation": "delegated_viewer"}
+    api.add(
+        "get",
+        "/api/v1/invoice-autopay",
+        operation_id="list_invoice_autopay",
+        summary="List invoice autopay",
+        description="Lists the autopay authorizations the caller may see, newest first, each with its scheduled, paid, failed and cancelled invoice charges. matter_id and status (active or stopped) narrow the list." + about,
+        tag="Billing",
+        features=["payments"],
+        roles=ANY,
+        scopes=["payments:read"],
+        query=["matter_id", "status"],
+        response_schema=_page("InvoiceAutopay"),
+        paginate=True,
+        extra_access=access,
+    )
+    api.add(
+        "get",
+        "/api/v1/invoice-autopay/{autopay_id}",
+        operation_id="getInvoiceAutopay",
+        summary="Get one invoice autopay",
+        description="Reads one autopay authorization with its invoice charges." + about,
+        tag="Billing",
+        features=["payments"],
+        roles=ANY,
+        scopes=["payments:read"],
+        response="InvoiceAutopay",
+        extra_access=access,
+    )
+    api.add(
+        "post",
+        "/api/v1/invoice-autopay/{autopay_id}/stop",
+        operation_id="stop_invoice_autopay",
+        summary="Turn off invoice autopay",
+        description=(
+            "Turns autopay off. Every charge its processor still holds for it is cancelled first, then the autopay is stopped "
+            "with who stopped it and when. Invoices stay open. A charge a payment module says already ran is left for the "
+            "module's occurrence event to record. If the processor doesn't confirm a cancel, autopay stays on and the answer "
+            "is 502 autopay_cancel_failed; try again. If a charge needs staff to check it with its processor, such as a "
+            "schedule whose outcome stayed unknown (attention_code schedule_unknown), which the processor may still run, the "
+            "answer is 409 autopay_cancel_failed until staff mark it checked, and if the autopay's module can't be reached, 409 "
+            "module_unreachable; autopay stays on. "
+            "Stopping an autopay that is already off returns it unchanged." + about
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=DIRECTORY,
+        scopes=["payments:write"],
+        response="InvoiceAutopay",
+        events=["invoice_autopay.stopped"],
+        extra_responses={"502": {"description": "The processor didn't confirm a cancel. Autopay is still on."},
+                         "409": {"description": "The autopay's payment module can't be reached, or a charge needs staff to check it with the module. Autopay is still on."}},
+        extra_access=access,
+    )
+    api.add(
+        "post",
+        "/api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked",
+        operation_id="markInvoiceAutopayChargeChecked",
+        summary="Mark an autopay charge as checked",
+        description=(
+            "Records that staff checked, with its payment module, a scheduled charge the module couldn't cancel (attention_code "
+            "cancel_not_found or cancel_unknown), a schedule whose outcome was unknown (schedule_unknown) or a charge set aside "
+            "(set_aside). A schedule_unknown charge needs outcome, what the processor did, or the answer is 400 validation on "
+            "field outcome: collected marks the charge paid, and autopay never schedules its invoice again, so a payment staff "
+            "recorded by hand is never charged twice; not_charged lets the invoice be scheduled again. Other flags need no body. "
+            "A charge the module didn't know is marked cancelled; a charge whose fate the "
+            "module couldn't tell stays scheduled and the invoice is compared with it again, so it may be cancelled and "
+            "scheduled anew. Either one for which an earlier report from the module set money aside as a trust deposit on "
+            "the matter is settled as a mismatch whose money was set aside: the module cancels the old schedule first, then "
+            "the charge is marked paid and its invoice isn't scheduled again. "
+            "The module's occurrence event for the charge, when one comes, is still recorded. A charge set "
+            "aside (attention_code set_aside) keeps its status, and the money recorded for it stays a trust deposit; only the "
+            "flag is cleared. A scheduled module charge flagged occurrence_mismatch or transaction_conflict is cancelled with "
+            "its module first: the answer is 409 autopay_cancel_failed, the flag and hold kept, until the module confirms the "
+            "schedule ended. A mismatch whose money was set aside is then marked paid and its invoice isn't scheduled again; "
+            "otherwise the charge is marked cancelled and the invoice may be scheduled anew. When the module answers that the "
+            "schedule already ran (already_charged) and no money is recorded for the charge, the charge is marked paid with "
+            "its flag kept, so its invoice isn't scheduled again, and the answer is 409 autopay_cancel_failed asking staff to "
+            "record the payment and check it again; that next check clears the flag. A LawPay charge flagged amount_unknown "
+            "(LawPay reported it paid without a positive amount, so nothing was posted) is marked paid, since LawPay collected "
+            "it; staff record the money by hand. A charge with nothing to check is "
+            "returned unchanged. Clients can't call it." + about
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=DIRECTORY,
+        scopes=["payments:write"],
+        body="InvoiceAutopayChargeCheck",
+        response="InvoiceAutopay",
+        events=["invoice_autopay.charge_checked"],
+        extra_access={**WALL, "module_delegation": "delegated_viewer"},
+    )
+
+
 def _payments(api: Contract) -> None:
     ident = {"type": "string"}
     def obj(properties, required=()):
@@ -6749,11 +7035,14 @@ def _payments(api: Contract) -> None:
     amount = {"type": "integer", "minimum": 1, "description": "Deposit in cents, bounded by the current Admin > Payments minimum and maximum deposit settings."}
     init = obj({"purpose": {"type":"string","enum":["trust_deposit"]}, "matter_id": ident,
                 "replenishment_request_id": ident, "amount_cents": {"type":"integer","minimum":0,"description":"Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."}}, ["purpose","matter_id"])
-    pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount},["token_id","session_token"])
+    pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount,
+               "autopay":{"type":"boolean","description":"The pay page's autopay box (batch 3 PRD 5.7). True makes this charge the source for the matter's future invoices. Send it only when pay init returned autopay.offered."},
+               "autopay_cap_cents":{"type":"integer","minimum":1,"description":"With autopay: the most autopay charges for one invoice, in cents. An invoice over it isn't charged."},
+               "autopay_authorization_text":{"type":"string","description":"With autopay: the words the client agreed to, exactly as pay init returned them in autopay.authorization_text. Different words get 409 autopay_terms_changed and no charge."}},["token_id","session_token"])
     operations = [
         ("post", "/api/v1/portal/pay/init", "initPortalPay", "Sign a portal trust-deposit session", CLIENT, ["payments:write","trust:write"], init, "200"),
         ("post", "/api/v1/portal/pay", "chargePortalPay", "Charge a portal trust deposit and record it", CLIENT, ["payments:write","trust:write"], pay, "200"),
-        ("post", "/api/v1/portal/pay/client-error", "logPaymentClientError", "Log a client or staff payment error", DIRECTORY, ["payments:write"], obj({"matter_id":{**ident,"description":"Required for staff; payments:write and matter-wall access are checked on this matter."},"error_code":ident,"error_message":ident,"page_url":ident}), "204"),
+        ("post", "/api/v1/portal/pay/client-error", "logPaymentClientError", "Log a client or staff payment error", DIRECTORY, ["payments:write"], obj({"matter_id":{**ident,"description":"Required for staff; payments:write and matter-wall access are checked on this matter."},"error_code":{**ident,"description":"The pay page's error code: PAY-101 (Hosted Fields did not load), PAY-104 (Hosted Fields could not set up), PAY-105 (a submitted payment failed) or PAY-INIT (the page could not start). Any other value is stored as other. No message, address or user agent is taken from the browser; core stores the code with the page it knows, the matter, the caller and the time."},"error_message":{**ident,"description":"Legacy. Older pay pages and portal modules still send it; it is accepted and its value is discarded unread, never stored or logged."},"page_url":{**ident,"description":"Legacy. Older pay pages and portal modules still send it; it is accepted and its value is discarded unread, never stored or logged."}}), "204"),
         ("post", "/api/v1/operating/pay", "chargeOperatingFee", "Charge the consultation fee set on the server", DIRECTORY, ["payments:write"], {"$ref":"#/components/schemas/OperatingChargeWrite"}, "200"),
         ("get", "/api/v1/payments/hosted-fields", "getPaymentHostedFields", "Read Hosted Fields configuration and consultation fees", ANY, ["payments:read"], None, "200"),
         ("get", "/api/v1/invoices/{invoice_id}/payability", "getInvoicePayability", "Read core invoice payability", ANY, ["invoices:read"], None, "200"),
@@ -6853,6 +7142,13 @@ def _payment_plans(api: Contract) -> None:
             },
         },
     }
+    plan_notice = {
+        "type": "object",
+        "additionalProperties": False,
+        "description": "What a module's own token, with no viewer, reads of a plan.",
+        "required": ["id", "matter_id", "payer_contact_id", "status"],
+        "properties": {k: plan["properties"][k] for k in ("id", "matter_id", "payer_contact_id", "status")},
+    }
     plan_list = obj({"data": {"type": "array", "items": plan}, "page": {"$ref": "#/components/schemas/Page"}}, ["data", "page"])
     occurrence = obj(
         {
@@ -6930,8 +7226,14 @@ def _payment_plans(api: Contract) -> None:
     )
     api.add(
         "get", "/api/v1/payment-plans/{plan_id}", operation_id="getPaymentPlan", summary="Read a payment plan",
-        description="One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay." + rules,
-        tag="Billing", features=["payment-plans"], roles=ANY, scopes=["payments:read"], response_schema=plan, extra_access=access,
+        description=(
+            "One plan with its paid, failed and upcoming installments, dates, amounts and LawPay transaction ids. A client reads only a plan they pay. "
+            "A module with a viewer reads what the viewer may. A module with its own token and payments:read gets only the plan's id, matter, payer "
+            "and status, enough to word a plan notice: no amounts, dates, invoices, authorization record or LawPay ids. Its own token sits outside "
+            "every wall, so a plan on a walled matter answers 404 not_found." + rules
+        ),
+        tag="Billing", features=["payment-plans"], roles=ANY, scopes=["payments:read"], response_schema={"oneOf": [plan, plan_notice]},
+        extra_access={**access, "module_delegation": "delegated_viewer_or_service_principal"},
     )
     api.add(
         "patch", "/api/v1/payment-plans/{plan_id}", operation_id="updatePaymentPlan", summary="Change an offered payment plan",

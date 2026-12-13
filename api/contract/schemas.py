@@ -547,6 +547,26 @@ SCHEMAS = _register(
             ["contact_id", "name", "phone_id", "matters"],
             "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out.",
         ),
+        "MatterLookupHit": _obj(
+            {
+                "matter_id": _uuid(),
+                "number": {"type": "string"},
+                "name": {"type": "string"},
+                "client": {"type": "string", "description": "The primary client's name, or, when none is primary, the name of the client added first. Empty when the matter has no client."},
+                "status": _MATTER_STATUS,
+                "label": {"type": "string", "description": "The matter pickers' label: the number and name."},
+            },
+            ["matter_id", "number", "name", "client", "status", "label"],
+            "A matter the caller may pick.",
+        ),
+        "MatterLookupResult": _obj(
+            {
+                "data": {"type": "array", "items": _ref("MatterLookupHit")},
+                "more": {"type": "boolean", "description": "True when more matters match than api.max_page_size lets through."},
+            },
+            ["data", "more"],
+            "Matching matters: an exact number or matter_id match first, then matter list order, where every status but closed comes before closed and each group runs newest opened first.",
+        ),
         "PhoneLookupResult": _obj(
             {"data": {"type": "array", "items": _ref("PhoneLookupContact")}},
             ["data"],
@@ -1155,7 +1175,7 @@ SCHEMAS = _register(
             "description": (
                 "Drafts unbilled time and expenses for one matter, a list of matters, or a date range. "
                 "A flat-fee matter bills the fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. "
-                "A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall, admins included."
+                "A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall except an admin."
             ),
             "oneOf": [
                 _obj({"matter_id": _uuid()}, ["matter_id"], "Draft the named matter."),
@@ -1374,6 +1394,9 @@ SCHEMAS = _register(
                         "trust_account_id": _uuid(),
                         "invoice_id": _null(_uuid()),
                         "replenishment_request_id": _null(_uuid()),
+                        "autopay": {"type": "boolean", "description": "The pay page's autopay box (batch 3 PRD 5.7 and 5.8). Only a client in their own portal session can send true, only when pay init returned autopay.offered, and only for a trust deposit. pay init offers it only when the module provides payment.plans.v1 with start_autopay_payment; any other module gets 409 autopay_unavailable and nothing is stored. Togavsu then calls start_autopay_payment and answers with authorization_url; if the module refuses or gives no answer, the answer is 502 module_refused or module_unavailable, nothing is charged and this initialization's grant can't record a payment. Once the module records this payment completed with its own charge id as the reference_number, that charge becomes the autopay source, with this module as the autopay's processor."},
+                        "autopay_cap_cents": {"type": "integer", "minimum": 1, "description": "With autopay: the most autopay charges for one invoice, in cents."},
+                        "autopay_authorization_text": {"type": "string", "description": "With autopay: the words the client agreed to, exactly as pay init returned them. Different words get 409 autopay_terms_changed and nothing is authorized."},
                     },
                     ["processor_module_id", "contact_id", "matter_id", "amount_cents", "destination", "trust_account_id"],
                 ),
@@ -1394,6 +1417,11 @@ SCHEMAS = _register(
                 "replenishment_request_id": _null(_uuid()),
                 "status": _enum(["authorized", "denied"]),
                 "expires_at": _dt(),
+                "autopay": {"type": "boolean", "description": "True when the client ticked the autopay box for this payment."},
+                "authorization_url": {
+                    "type": "string", "format": "uri",
+                    "description": "Only in the answer to a client's request with autopay true: the payment module's https page from payment.plans.v1 start_autopay_payment, where the client enters the card or bank account for this payment. Send the browser there at once. Togavsu never stores, logs or audits it. An Idempotency-Key replay returns the same initialization and payment with a fresh page from the module, which ends the earlier one; once the payment is made, or the initialization is denied, the replay is 409 conflict and carries no address.",
+                },
             },
             ["id", "payment_id", "processor_module_id", "contact_id", "matter_id", "amount_cents", "destination", "trust_account_id", "status", "expires_at"],
             "Core authorization record. The payment id is reserved here. No payment row is created here. processor_authorization is delivered on moduleEvent.",
@@ -1534,6 +1562,64 @@ SCHEMAS = _register(
             ],
         },
         "TrustFlagResolve": _obj({"note": {"type": "string", "minLength": 1}}, ["note"], "An attorney or admin resolves the flag with a note."),
+        # Invoice autopay (batch 3 PRD 5.7 and 5.9). No field holds a card number, bank account number, token or LawPay key.
+        "AutopayCharge": _obj(
+            {
+                "id": _uuid(),
+                "autopay_id": _uuid(),
+                "invoice_id": _uuid(),
+                "invoice_number": {"type": "string", "description": "The invoice's number, for display."},
+                "matter_id": _uuid(),
+                "scheduled_id": {"type": "string", "description": "The processor's id for the scheduled charge."},
+                "processor": {"type": "string", "description": "Where the charge is scheduled: lawpay, or the id of the payment module that schedule_invoice went to (payment.plans.v1). Every call and event for the charge goes there."},
+                "attention_code": _enum(["cancel_not_found", "cancel_unknown", "schedule_unknown", "set_aside", "occurrence_mismatch", "transaction_conflict", "amount_unknown"], "Set while staff need to check the charge with its payment module: the module didn't know it when asked to cancel it, or couldn't say whether it ran (nothing more is scheduled for the invoice until staff mark it checked), or a schedule the processor got no clear answer for may be held there (a cancelled row; nothing is scheduled for the invoice until staff mark it checked, and nothing after that unless they report the processor confirmed it won't run), or the module reported it paid or failed while Togavsu didn't hold it as scheduled for the autopay, so the event was set aside: any money is a trust deposit on the matter, not applied to the invoice; or an occurrence whose amount or date doesn't match the stored schedule (occurrence_mismatch: its money is a set-aside trust deposit, and checking it cancels the old schedule first), or a processor transaction already deposited for another charge or matter (transaction_conflict: nothing more is deposited, and checking a scheduled one cancels its schedule first), or a LawPay charge reported paid with no amount, or an amount of zero or less (amount_unknown: nothing is posted, the charge is read again until LawPay reports a positive amount, and checking it marks it paid)."),
+                "attention": {"type": "string", "description": "What staff need to know about the charge, in plain words, such as its payment module being unreachable."},
+                "amount_cents": _cents(),
+                "scheduled_for": _date("The day the processor charges it: the invoice's due date, or the next day when that had passed."),
+                "status": _enum(["scheduled", "paid", "failed", "cancelled"]),
+                "lawpay_transaction_id": {"type": "string", "description": "The processor's transaction id, set once it has charged it (LawPay's, or the payment module's)."},
+                "payment_id": _uuid("The trust deposit recorded for the paid charge."),
+                "failure_reason": {"type": "string"},
+                "created_at": _dt(),
+                "updated_at": _dt(),
+            },
+            ["id", "autopay_id", "invoice_id", "invoice_number", "matter_id", "scheduled_id", "processor", "amount_cents", "scheduled_for", "status", "created_at", "updated_at"],
+            "One invoice charge made from an autopay. Togavsu never asks for a failed charge again; a retry the processor makes by itself that collects is recorded once as paid.",
+        ),
+        "InvoiceAutopayChargeCheck": _obj(
+            {
+                "outcome": _enum(["collected", "not_charged"], "Required when the charge's attention_code is schedule_unknown, and ignored otherwise: what the processor did with the schedule whose outcome was unknown. collected: it charged it; the charge is marked paid and autopay never schedules the invoice again, so staff apply the payment they recorded by hand. not_charged: it confirmed the charge won't run, so the invoice may be scheduled again."),
+            },
+            None,
+            "What staff found when they checked an autopay charge flagged for them. The body may be empty for any flag other than schedule_unknown.",
+        ),
+        "InvoiceAutopay": _obj(
+            {
+                "id": _uuid(),
+                "matter_id": _uuid(),
+                "matter_name": {"type": "string", "description": "The matter's number and name, for display."},
+                "contact_id": _uuid("The client who turned it on."),
+                "contact_name": {"type": "string", "description": "The client's name, for display."},
+                "client_user_id": _uuid("The client's portal user."),
+                "source_charge_id": {"type": "string", "description": "The processor's id for the charge whose card or bank account pays each invoice."},
+                "source_payment_id": _uuid("The payment that charge recorded."),
+                "processor": {"type": "string", "description": "lawpay, or the id of the payment module that made the source charge (payment.plans.v1). New invoice charges are scheduled there, whatever payments.processor says later."},
+                "processor_name": {"type": "string", "description": "The processor's name, for display."},
+                "attention": {"type": "string", "description": "Set while the autopay's payment module can't be reached, in plain words. Nothing new is scheduled and turning autopay off is refused until it can."},
+                "cap_cents": _cents("The most charged for one invoice."),
+                "authorization_text": {"type": "string", "description": "A frozen copy of the words the client agreed to."},
+                "authorized_at": _dt(),
+                "authorized_ip": {"type": "string", "description": "The address the client agreed from."},
+                "status": _enum(["active", "stopped"]),
+                "stopped_at": _dt(),
+                "stopped_by": _uuid("Who turned it off."),
+                "created_at": _dt(),
+                "updated_at": _dt(),
+                "charges": _arr(_ref("AutopayCharge")),
+            },
+            ["id", "matter_id", "matter_name", "contact_id", "contact_name", "client_user_id", "source_charge_id", "processor", "processor_name", "cap_cents", "authorization_text", "authorized_at", "authorized_ip", "status", "created_at", "updated_at", "charges"],
+            "A client's standing authorization to pay a matter's future invoices from the card or bank account of one earlier charge, with LawPay or a payment module, up to cap_cents each.",
+        ),
         "TrustReplenishment": _meta(
             {
                 "matter_id": _uuid(),
@@ -3686,25 +3772,61 @@ SCHEMAS = _register(
                 "status": _enum(["running", "completed", "failed"]),
                 "interrupts_users": {"type": "boolean", "const": True},
                 "reenter": {"type": "array", "items": {"type": "string"}, "description": "Secrets the admin must enter again, present only when the backup came from another computer and doesn't carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments, or client identifiers sealed with that missing key. Absent when nothing was lost."},
+                "module_data": {"type": "array", "items": {"type": "string"}, "description": "One line per module that keeps its own files: put back from the backup, not put back and why, or kept as it was because the backup has none for it. Absent when no module keeps files."},
+                "modules_stopped": {"type": "array", "items": {"type": "string"}, "description": "The modules the restore left stopped. Each stays stopped until an admin starts it: read its module_data line first, then disable and enable it under Administrative > Modules. Absent when the restore left none stopped."},
             },
             ["status", "interrupts_users"],
             "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place.",
             mutable=False,
         ),
+        "ScheduledRestore": _obj(
+            {
+                "status": {"type": "string", "const": "scheduled"},
+                "backup_id": _null(dict(_BACKUP_ID, description="The stored backup, or null for an uploaded archive.")),
+                "interrupts_users": {"type": "boolean", "const": True},
+                "starts_at": _dt("When the restore starts."),
+                "warning_minutes": {"type": "integer", "minimum": 1, "maximum": 240, "description": "Minutes every signed-in user gets to save their work before the restore starts."},
+                "reason": {"type": "string", "maxLength": 300, "description": "Shown with the countdown to every signed-in user except clients, who see only the countdown. Empty when the admin gave none."},
+                "seconds_left": {"type": "integer", "minimum": 0, "description": "Seconds until the restore starts, counted by the server. getScheduledRestore sets it."},
+                "created_at": _dt(),
+                "created_by": _uuid("The admin who set the restore."),
+            },
+            ["status", "backup_id", "interrupts_users", "starts_at", "warning_minutes", "reason", "created_at", "created_by"],
+            "A restore waiting on its countdown. It has no id until it starts; created_at names it for cancelScheduledRestore. Every signed-in user sees the countdown, and the firm's people see the reason.",
+        ),
+        "RestoreNotice": _obj(
+            {
+                "state": _enum(["none", "scheduled", "running", "called_off", "finished", "recovery_pending"], "scheduled: a restore is waiting on its countdown. running: its start time has passed and Togavsu is starting it. called_off: an admin called it off, or it didn't start, in the last 10 minutes. finished: the newest restore completed or failed in the last 24 hours. recovery_pending: staff can work while the supervisor reconciles the outcome."),
+                "starts_at": _null(_dt("When the restore starts or started. Set for scheduled, running, and called_off.")),
+                "seconds_left": _null({"type": "integer", "minimum": 0, "description": "Seconds until the restore starts, counted by the server. Set only for scheduled."}),
+                "reason": {"type": "string", "description": "The admin's reason, for the firm's people. Empty when there is none, and always empty for a client, who sees only the countdown."},
+                "backup_made_at": _null(_dt("When the backup being restored was made, when Togavsu knows it.")),
+                "outcome": _null(_enum(["completed", "failed", "cancelled", "did_not_start"])),
+                "at": _null(_dt("When the restore was called off or finished.")),
+                "restore_id": _null({"type": "string", "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Supervisor restore id, once the supervisor has one."}),
+                "time_zone": {"type": "string", "description": "The firm's time zone, such as America/Chicago, for showing these times. Empty when it isn't set."},
+            },
+            ["state", "starts_at", "seconds_left", "reason", "backup_made_at", "outcome", "at", "restore_id", "time_zone"],
+            "What every signed-in user should see about a restore. Reading it doesn't count as activity.",
+        ),
         "BackupUpload": _obj(
             {
                 "upload_token": {"type": "string"},
-                "checksum": {"type": "string"},
-                "bytes": {"type": "integer", "minimum": 0},
+                "checksum": _null({"type": "string", "description": "SHA-256 of the whole archive. null until the last part is in."}),
+                "bytes": {"type": "integer", "minimum": 0, "description": "Bytes stored so far."},
+                "next_offset": {"type": "integer", "minimum": 0, "description": "Where the next part starts. Equals bytes."},
+                "complete": {"type": "boolean", "description": "true once the whole archive is in. Only a complete upload restores."},
             },
-            ["upload_token", "checksum", "bytes"],
-            "Returned when an admin uploads a backup archive. Pass upload_token to createRestore as the restore source; the upload alone restores nothing.",
+            ["upload_token", "checksum", "bytes", "next_offset", "complete"],
+            "Returned when an admin uploads a backup archive, whole or one part at a time. Pass upload_token to createRestore as the restore source once complete is true; the upload alone restores nothing.",
         ),
         "RestoreWrite": _obj(
             {
                 "backup_id": _null(dict(_BACKUP_ID, description="A stored backup. Omit when upload_token is set.")),
                 "upload_token": {"type": "string", "description": "From createBackupUpload, including an archive that was downloaded and uploaded again."},
                 "passphrase": {"type": "string", "minLength": 1, "description": "Backup passphrase set at first-run setup."},
+                "warning_minutes": {"type": "integer", "minimum": 0, "maximum": 240, "description": "Minutes every signed-in user gets to save their work before the restore starts. Leave it out to use backups.restore_warning_minutes. 0 starts the restore at once."},
+                "reason": {"type": "string", "maxLength": 300, "description": "Shown to every signed-in user with the countdown. Up to 300 characters."},
             },
             ["passphrase"],
             "One source is required: backup_id or upload_token. passphrase is always required. A body with neither source is validation_failed.",
@@ -4071,17 +4193,19 @@ SCHEMAS = _register(
                 ),
             ],
         },
-        "ManifestContainer": _obj(
+        "ManifestContainer": {**_obj(
             {
                 "image": {"type": "string", "minLength": 1},
                 "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
                 "port": {"type": "integer", "minimum": 1, "maximum": 65535},
                 "events": {"type": "string", "description": "Module path that gets signed event webhooks."},
                 "system_mail": {"type": "string", "description": "Module path that gets core system mail. Needs mail:system."},
+                "data_dir": {"type": "string", "pattern": "^/[A-Za-z0-9._/-]{1,199}$", "description": "Folder where the module keeps its own files, such as /data. It gets a volume that stays through updates and goes into every backup. Leave it out if the module keeps everything in its database schema."},
+                "quiesce": {"type": "string", "pattern": "^/[A-Za-z0-9._~/-]{0,199}$", "description": "Module path the core posts to around a backup: {\"action\":\"quiesce\",\"backup\":\"<id>\"} before the data folder is copied, and {\"action\":\"resume\",\"backup\":\"<id>\"} after. The module finishes its writes under way, holds new ones, and answers 2xx once it is quiet. Signed like event webhooks. Required when data_dir is set."},
             },
             ["image", "digest", "port"],
             "The image the supervisor runs, pinned by digest.",
-        ),
+        ), "dependentRequired": {"data_dir": ["quiesce"]}},
         "ManifestPermission": _obj(
             {
                 "scope": {"type": "string", "minLength": 1},
@@ -4794,6 +4918,11 @@ QUERY = {
     ),
     "format": _query("format", _enum(["json", "csv"]), "json is the default. csv returns text/csv."),
     "q": _query("q", {"type": "string"}, "Case-insensitive substring."),
+    "pickable": _query(
+        "pickable",
+        {"type": "boolean"},
+        "When true, leaves out closed, archived and conflict no-go matters, as the forms that create or assign leave them out.",
+    ),
     "tab": _query(
         "tab",
         {"type": "string"},

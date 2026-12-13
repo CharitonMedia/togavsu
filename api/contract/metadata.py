@@ -459,6 +459,14 @@ CORE_EXTENSION_EXCLUSIONS = {
         "trust_reconciliation_signoffs",
         "sealed, append-only record of a signed trust reconciliation (batch 3 PRD 7.7 and 7.9). TrustReconciliation is the target.",
     ),
+    "InvoiceAutopay": (
+        "invoice_autopay",
+        "payment authorization working data (batch 3 PRD 5.7 and 5.9). A client's standing autopay authorization; the payments and trust entries it makes are the targets.",
+    ),
+    "AutopayCharge": (
+        "invoice_autopay_charges",
+        "payment authorization working data (batch 3 PRD 5.7 and 5.9). One scheduled charge for an invoice, with LawPay or a payment module; the payment it records is the target.",
+    ),
 }
 # Section 5 records that have no read or list operation of their own, so there is no read to take include=.
 # edit_locks is returned only by acquire and renew. doc_tender_units is internal to a job.
@@ -1010,6 +1018,10 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
+    "cancelScheduledRestore": (
+        "Writes an audit row only. The restore never started, so nothing changed in the firm's records; "
+        "getRestoreNotice shows users that it was called off."
+    ),
     "saveCalendarAccount": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
     "deleteCalendarAccount": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
     "saveCalendarLink": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",
@@ -1030,7 +1042,8 @@ EVENT_EXEMPTIONS = {
     "initPortalPay": "Signs a stateless pay session. The processor module's authorization emits its own event.",
     "chargeOperatingFee": "An outside operating charge. The intake module owns conversion events, or the "
                           "payment transaction emits payment.created.",
-    "logPaymentClientError": "Records a payment error for diagnosis, as far as it can, and nothing else.",
+    "logPaymentClientError": "Records a known payment error code for diagnosis, as far as it can, and nothing else; "
+                             "it stores no text from the browser.",
     "receiveLawPayWebhook": "Logs the raw delivery and updates a known pending payment's status only. It "
                             "never writes the ledger or emits a payment completion event.",
 
@@ -1233,10 +1246,10 @@ def _response_schema_names(operation: dict) -> set[str]:
     return found
 
 def publish_inherited_history(spec: dict) -> None:
-    """Firm logs, exports, and delivery history use the underlying record. Admin does not bypass a wall."""
+    """Firm logs, exports, and delivery history use the underlying record. No wall keeps out a signed-in admin."""
     rule = {
         "matter_wall": True,
-        "admin_bypasses_wall": False,
+        "admin_bypasses_wall": True,
         "unreadable_row": "omitted",
         "attorney_only_values": "redacted",
         "record_restrictions": [
@@ -1262,7 +1275,7 @@ def publish_inherited_history(spec: dict) -> None:
             continue
         access = operation["x-togavsu-access"]
         access["matter_wall"] = True
-        access["admin_bypasses_wall"] = False
+        access["admin_bypasses_wall"] = True
         access["inherited_record_access"] = dict(rule)
 
 REQUIRED_BACKGROUND_EVENTS = {
@@ -1513,7 +1526,7 @@ def publish_matter_effect_order(spec: dict) -> None:
         access = operation["x-togavsu-access"]
         if not access.get("matter_wall"):
             raise RuntimeError(f"{operation['operationId']} names a matter without a wall check")
-        access["admin_bypasses_wall"] = False
+        access["admin_bypasses_wall"] = True
         access.setdefault("effect_order", "authorize_before_external_effect")
 
 def publish_trust_flags(spec: dict) -> None:

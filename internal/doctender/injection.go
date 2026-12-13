@@ -676,8 +676,9 @@ func hitPlaces(hits []InjectionHit) []string {
 
 // mailInjection tells the admins now rather than in the next bundled review mail.
 // It says where the text sits but never quotes it, so a mail reader that summarizes
-// with a model does not read it either. A file on a walled matter or an
-// attorney-only file is named by kind only, as the review mail does. When the mail
+// with a model does not read it either. It goes to the admins only, whom no wall keeps
+// out, so a walled matter's file is named; an attorney-only file is named by kind only,
+// as the review mail does. When the mail
 // fails the item stays unmailed, and the bundled review mail sends it.
 func (s *Service) mailInjection(ctx context.Context, j *Job, w *work, places []string, when string) error {
 	if s.d.Mail == nil {
@@ -689,7 +690,7 @@ func (s *Service) mailInjection(ctx context.Context, j *Job, w *work, places []s
 	}
 	e := items[zero]
 	name := w.file.Name
-	if what := s.restrictedItem(ctx, e); what != "" {
+	if what := s.restrictedItem(ctx, e, true); what != "" {
 		name = what
 	}
 	var b strings.Builder

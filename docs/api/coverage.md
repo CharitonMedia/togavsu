@@ -98,6 +98,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | matters, matter-glance, include-extensions | `POST` | `/api/v1/matters/{matter_id}/archive` | `archiveMatter` | required:archiveMatter | admin, attorney, staff | matters:write |
 | matters, matter-glance, include-extensions, edit-history | `GET` | `/api/v1/matters/{matter_id}/history` | `historyMatter` | required:historyMatter | admin, attorney, staff, client | matters:read |
 | matters, matter-glance, include-extensions, bulk | `POST` | `/api/v1/matters:bulk` | `bulkMatter` | required:bulkMatter | admin, attorney, staff | matters:write |
+| matters | `GET` | `/api/v1/matters/lookup` | `lookupMatters` | required:lookupMatters | admin, attorney, staff | matters:read |
 | matter-close | `GET` | `/api/v1/matters/{matter_id}/close-preview` | `previewMatterClose` | required:previewMatterClose | admin, attorney, staff | matters:read |
 | matter-close | `POST` | `/api/v1/matters/{matter_id}/close` | `closeMatter` | required:closeMatter | admin, attorney, staff | matters:write |
 | matter-reopen | `POST` | `/api/v1/matters/{matter_id}/reopen` | `reopenMatter` | required:reopenMatter | admin, attorney | matters:write |
@@ -478,6 +479,9 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | restores | `GET` | `/api/v1/restores` | `listRestore` | required:listRestore | admin | backups:admin |
 | restores | `POST` | `/api/v1/restores` | `createRestore` | required:createRestore | admin | backups:admin |
 | restores | `GET` | `/api/v1/restores/{restore_id}` | `getRestore` | required:getRestore | admin | backups:admin |
+| restores | `GET` | `/api/v1/restores/scheduled` | `getScheduledRestore` | required:getScheduledRestore | admin | backups:admin |
+| restores | `DELETE` | `/api/v1/restores/scheduled` | `cancelScheduledRestore` | required:cancelScheduledRestore | admin | backups:admin |
+| restores | `GET` | `/api/v1/restore-notice` | `getRestoreNotice` | required:getRestoreNotice | admin, attorney, staff, accountant, client | profile:read |
 | backups, restores | `POST` | `/api/v1/backup-uploads` | `createBackupUpload` | required:createBackupUpload | admin | backups:admin |
 | carryovers, restores | `GET` | `/api/v1/carryovers` | `listCarryover` | required:listCarryover | admin | backups:admin |
 | carryovers, restores | `GET` | `/api/v1/carryovers/{carryover_id}` | `getCarryover` | required:getCarryover | admin | backups:admin |
@@ -541,6 +545,10 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `GET` | `/api/v1/operating/payments/{payment_id}` | `getOperatingIntakePayment` | required:getOperatingIntakePayment | admin, attorney, staff | payments:read |
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
+| payments | `GET` | `/api/v1/invoice-autopay` | `list_invoice_autopay` | required:list_invoice_autopay | admin, attorney, staff, accountant, client | payments:read |
+| payments | `GET` | `/api/v1/invoice-autopay/{autopay_id}` | `getInvoiceAutopay` | required:getInvoiceAutopay | admin, attorney, staff, accountant, client | payments:read |
+| payments | `POST` | `/api/v1/invoice-autopay/{autopay_id}/stop` | `stop_invoice_autopay` | required:stop_invoice_autopay | admin, attorney, staff, client | payments:write |
+| payments | `POST` | `/api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked` | `markInvoiceAutopayChargeChecked` | required:markInvoiceAutopayChargeChecked | admin, attorney, staff, client | payments:write |
 | payment-plans | `GET` | `/api/v1/payment-plans` | `listPaymentPlans` | required:listPaymentPlans | admin, attorney, staff, accountant, client | payments:read |
 | payment-plans | `POST` | `/api/v1/payment-plans` | `createPaymentPlan` | required:createPaymentPlan | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/preview` | `previewPaymentPlan` | required:previewPaymentPlan | admin, attorney, staff | payments:write |
@@ -554,4 +562,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 548.
+Operations: 556.

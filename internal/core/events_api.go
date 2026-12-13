@@ -66,9 +66,10 @@ func (a *App) moduleEnabled(ctx context.Context, module string) (bool, error) {
 }
 
 // matterAccess applies the matter wall and role to one matter. A missing matter and a
-// wall the caller is not on are both not_found. A module's own token (noninteractive)
+// wall that keeps the caller out are both not_found. A module's own token (noninteractive)
 // may reach an unwalled matter only, and only while the module is installed and
-// enabled; an admin is not let past a wall.
+// enabled. An admin's own call passes every wall (domain.PassesWalls); a module's own
+// token has no user and never does.
 func (a *App) matterAccess(ctx context.Context, p domain.Principal, matter domain.ID, action domain.Action) error {
 	if _, err := a.Store.Matter(ctx, matter); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -468,6 +469,7 @@ func (a *App) listEventsJSON(w http.ResponseWriter, r *http.Request) {
 func (a *App) feed(ctx context.Context, p domain.Principal, q eventQuery) ([]map[string]any, *eventCursor, error) {
 	out := []map[string]any{}
 	after := q.After
+	var lastVisible *eventCursor
 	batch := q.Limit + 1
 	for {
 		sql := `SELECT e.id, e.created_at, e.created_by, e.actor_kind, e.actor_id, e.action, e.record_type, e.record_id,
@@ -529,10 +531,11 @@ WHERE e.created_at >= $1`
 				continue
 			}
 			if len(out) == q.Limit {
-				// A further visible row exists: the page ends at the previous row.
-				return out, after, nil
+				// Scan past hidden events, but never expose their IDs or times in the cursor.
+				return out, lastVisible, nil
 			}
 			out = append(out, eventJSON(ev))
+			lastVisible = last
 			after = last
 		}
 		if len(page) < batch {
