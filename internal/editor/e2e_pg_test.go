@@ -28,7 +28,9 @@ func TestBrowserEditPageE2E(t *testing.T) {
 	if os.Getenv("TOGAVSU_BROWSER_E2E") == "" {
 		t.Skip("TOGAVSU_BROWSER_E2E is not set")
 	}
-	t.Run("confirmed", func(t *testing.T) { runEditBrowser(t, "confirmed") })
+	if !t.Run("confirmed", func(t *testing.T) { runEditBrowser(t, "confirmed") }) {
+		return // Preserve the failing persisted sample for the operator.
+	}
 	t.Run("lost-response", func(t *testing.T) { runEditBrowser(t, "drop") })
 	t.Run("lost-request", func(t *testing.T) { runEditBrowser(t, "before") })
 }
@@ -159,7 +161,13 @@ func runEditBrowser(t *testing.T, mode string) {
 		// The Word sample represents one Ctrl+S. Verify that exact submission
 		// before comparing the second export, which increments the DOCX revision.
 		first := <-firstAttempt
-		checkWordEvidence(t, first)
+		recorded, err := os.ReadFile(wordEvidencePath(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff, err := wordEvidenceDiff(recorded, first); err != nil || len(diff) != 0 {
+			t.Fatalf("first export differed from the Word sample: %v %v", diff, err)
+		}
 		want := mustLayout(t, first)
 		props := want.text(t, coreProps)
 		want.setText(t, coreProps, bytes.Replace(props, []byte("<cp:revision>2</cp:revision>"), []byte("<cp:revision>3</cp:revision>"), 1))

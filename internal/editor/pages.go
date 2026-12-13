@@ -15,6 +15,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
@@ -89,6 +90,7 @@ type pageData struct {
 	CSRF        string
 	Error       string
 	Notice      string
+	FirmZone    string
 	FileID      domain.ID
 	FileName    string
 	MatterID    domain.ID
@@ -212,6 +214,7 @@ func (h *Handler) editPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data.Mode = "edit"
+	data.FirmZone = h.Svc.firmTime(ctx, time.Time{}).Location().String()
 	data.FrameURL = "/editor/?host=parent&author=" + url.QueryEscape(h.Svc.userName(ctx, p.UserID))
 	h.render(w, r, http.StatusOK, "edit.html", data)
 }

@@ -18,6 +18,9 @@ const elements = {
   editor: el({ dataset: { mode: "edit", fileId: "f1", fileName: "Letter.docx" } }),
   frame: el({ contentWindow: frameWindow }),
   state: el(),
+  "queue-choice": el({hidden:true}),
+  "resume-queue": el({addEventListener: (_, fn) => { listeners.resume = fn; }}),
+  "discard-queue": el({addEventListener: (_, fn) => { listeners.discard = fn; }}),
   "stop-waiting": el({ hidden: true, addEventListener: (_, fn) => { listeners.stop = fn; } }),
   close: el({ addEventListener: (_, fn) => { listeners.close = fn; } }),
   message: el(),
@@ -114,8 +117,12 @@ if (versions.join() !== "4,5" || elements.state.textContent !== "Saved as versio
 for (const body of [false, true]) {
   let attempts = 0;
   sandbox.confirm = () => true;
-  sandbox.fetch = async (_, {signal}) => {
+  sandbox.fetch = async (_, {body: snapshot}) => {
     attempts++;
+    if (attempts === 2) {
+      if (snapshot.size !== 7) throw Error("Wrong queued snapshot");
+      return new Response('{"number":7}', {status:201});
+    }
     const stalled = new Promise(resolve => { finish = resolve; });
     return body ? {status: 201, text: () => stalled} : stalled;
   };
@@ -129,10 +136,10 @@ for (const body of [false, true]) {
   if (attempts !== 1 || elements.state.textContent !== "Save unconfirmed" || elements.frame.hidden) throw Error("Stalled version not protected");
   finish(body ? '{"number":6}' : new Response('{"number":6}', {status: 201}));
   await new Promise(r => setImmediate(r));
-  send({type: "wordcraft:dirty", dirty: false});
+  if (body) send({type: "wordcraft:dirty", dirty: false});
   let warned = false;
   listeners.beforeunload({preventDefault() { warned = true; }});
-  if (!warned || attempts !== 1 || elements.state.textContent !== "Unsaved changes") throw Error("Late response cleared the newer draft");
+  if (warned !== body || attempts !== 2 || elements.state.textContent !== (body ? "Unsaved changes" : "Saved as version 7")) throw Error("Late response cleared the newer draft");
 }
 // Progress resets the inactivity deadline throughout a long upload.
 sandbox.fetch = () => new Promise(resolve => { finish = resolve; });
@@ -234,3 +241,20 @@ requestSave();
 if (prompts) throw Error("Spurious retry prompt after a late refusal");
 finish(new Response('{"number":10}', {status:201}));
 await new Promise(r => setImmediate(r));
+
+let resumes = 0;
+sandbox.fetch = async () => {
+  if (++resumes === 1) throw Error("lost response");
+  return new Response('{"number":11}', {status:201});
+};
+requestSave();
+requestSave();
+await new Promise(r => setImmediate(r));
+if (resumes !== 1 || elements["queue-choice"].hidden) throw Error("Missing explicit choice");
+sandbox.confirm = () => false;
+listeners.resume();
+if (resumes !== 1) throw Error("Resumed without consent");
+sandbox.confirm = () => true;
+listeners.resume();
+await new Promise(r => setImmediate(r));
+if (resumes !== 2 || elements.frame.inert || !elements["queue-choice"].hidden) throw Error("Queue did not resume");

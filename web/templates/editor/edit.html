@@ -1,5 +1,5 @@
 <div class="editor-main" id="editor"
-  data-mode="{{.Mode}}" data-file-id="{{.FileID}}" data-file-name="{{.FileName}}" data-download="{{.DownloadURL}}">
+  data-firm-zone="{{.FirmZone}}" data-mode="{{.Mode}}" data-file-id="{{.FileID}}" data-file-name="{{.FileName}}" data-download="{{.DownloadURL}}">
   <div class="editor-head">
     <span id="state" class="tag" role="status" aria-live="polite"></span>
     <span class="acts">
@@ -7,7 +7,7 @@
       {{if .DownloadURL}}<a href="{{.DownloadURL}}">Download</a>{{end}}
       {{if .MatterID}}<a href="/practice/matters/{{.MatterID}}/files">Matter files</a>{{end}}
       {{if and (eq .Mode "edit") .MatterID}}<a href="/matters/{{.MatterID}}/pleadings/new">New pleading from this matter</a>{{end}}
-      {{if eq .Mode "edit"}}<span id="stop-waiting" hidden><button type="button">Stop waiting</button></span><button type="button" id="versions">Version history</button><button type="button" id="close">Close editor</button>{{end}}
+      {{if eq .Mode "edit"}}<span id="queue-choice" hidden><button type="button" id="resume-queue">Save waiting versions</button><button type="button" id="discard-queue">Discard waiting saves</button></span><span id="stop-waiting" hidden><button type="button">Stop waiting</button></span><button type="button" id="versions">Version history</button><button type="button" id="close">Close editor</button>{{end}}
     </span>
   </div>
   {{if eq .Mode "edit"}}

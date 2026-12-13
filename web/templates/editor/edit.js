@@ -22,16 +22,32 @@
   var RENEW_MS = 60 * 1000;
 
   var saveNotice = "", lockNotice = "", uncertain = false;
+  var choice = document.getElementById("queue-choice");
+  if (choice) {
+    document.getElementById("resume-queue").addEventListener("click", function () {
+      if (saving || !queued.length) return;
+      if (uncertain && !confirm("The earlier save may have succeeded. Check version history first. Send the waiting versions?")) return;
+      saveNext();
+    });
+    document.getElementById("discard-queue").addEventListener("click", function () {
+      if (saving || !queued.length || !confirm("Discard waiting saves? Your current draft will stay open.")) return;
+      queued.length = 0;
+      overflow = true;
+      updateQueue();
+      show("Waiting saves discarded. Your latest changes remain open.");
+    });
+  }
   function updateQueue() {
     // Stop further input at the source while a second snapshot waits.
     // Messages already posted by the editor still run in order.
     frame.inert = queued.length > 0;
+    if (choice) choice.hidden = saving || !queued.length;
     show("");
   }
   function show(text) {
     message.textContent = [saveNotice,
       uncertain && saveIssue !== "Save unconfirmed" ? "An earlier save is unconfirmed. Please check version history before saving again." : "",
-      frame.inert ? "Saving versions in order. Editing resumes when the waiting save starts." : "",
+      frame.inert && !saving ? "Choose whether to send or discard the waiting saves." : frame.inert ? "Saving versions in order. Editing resumes when the waiting save starts." : "",
       lockNotice, text].filter(Boolean).join(" ");
     message.hidden = !message.textContent;
   }
@@ -79,7 +95,7 @@
       download(name, m.bytes);
       return;
     }
-    if (saving && saveIssue) {
+    if ((saving || queued.length) && saveIssue) {
       overflow = true;
       show("The first request is still pending. This save was not sent. Keep your draft open.");
       return;
@@ -107,8 +123,8 @@
 
   function saveNext() {
     var m = queued.shift();
-    updateQueue();
     saving = true;
+    updateQueue();
     saveIssue = "";
     reportSave(overflow ? "Your latest changes were not queued. Save them again when this save finishes." : "");
     setState("Saving…");
@@ -121,12 +137,8 @@
       saveIssue = "Save unconfirmed";
       setState(saveIssue, "dirty");
       if (stopWaiting) stopWaiting.hidden = !pending;
-      if (queued.length) overflow = true;
       reportSave((pending ? "The save is still pending. Further saves must wait. " : "") +
-        "Togavsu may have saved a new version. Keep the editor open and check version history before saving again." +
-        (queued.length ? " Later saves were stopped. Your latest changes remain open." : ""));
-      queued.length = 0;
-      updateQueue();
+        "Togavsu may have saved a new version. Keep the editor open and check version history before saving again.");
       // Only the terminal XHR event releases the write slot.
     }
     new Promise(function (resolve, reject) {
@@ -174,11 +186,7 @@
       saving = false;
       if (!queued.length) return;
       if (!saveIssue) return saveNext();
-      // Never create another version automatically after an uncertain outcome.
-      // The user can submit the current document again after checking history.
-      queued.length = 0;
       updateQueue();
-      reportSave(saveNotice + " Later saves were stopped. Your latest changes remain open.");
     });
   }
 
@@ -218,7 +226,7 @@
           if (request !== reading || !historyBox.open) return;
           body.data.slice().reverse().forEach(function (v) {
             var item = document.createElement("li");
-            item.textContent = "Version " + v.number + " — " + new Date(v.created_at).toLocaleString() +
+            item.textContent = "Version " + v.number + " — " + new Date(v.created_at).toLocaleString(undefined, { timeZone: root.dataset.firmZone || "UTC", timeZoneName: "short" }) +
               " (" + v.size_bytes + " bytes, " + v.how + ")";
             list.appendChild(item);
           });
