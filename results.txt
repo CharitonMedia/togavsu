@@ -1,30 +1,36 @@
-Code bb980dfdeb209075786fd1881ecca6fe7ffcf532
-Tree 68111991bd7bcbe893a9de224792409e04e93640
---- PASS: TestEveryStaffScreenDrawsInTheShell (27.05s)
+Code a1669002bd75521ff998f58993fadb7c4aa1521b
+Tree d26de5164885b2b2990b04df04892289f28ef14a
+--- PASS: TestModuleClean (1.08s)
 PASS
-ok  	github.com/CharitonMedia/togavsu/internal/dashboard/compose	27.119s
---- PASS: TestEditorBaseCheckedAfterStorage (27.08s)
---- PASS: TestEditorAccessCheckedAfterStorage (21.89s)
+ok  	github.com/CharitonMedia/togavsu/internal/settings	1.094s
+--- PASS: TestEveryStaffScreenDrawsInTheShell (11.51s)
 PASS
-ok  	github.com/CharitonMedia/togavsu/internal/files	48.984s
---- PASS: TestDocumentsCalendarDeadlines (21.01s)
---- PASS: TestDocumentsStorageVersionsMoves (74.79s)
---- PASS: TestDocumentsLawCraftEditor (35.11s)
---- PASS: TestDocumentsDocTenderCorpus (65.68s)
---- PASS: TestDocumentsScreens (39.21s)
---- PASS: TestDocumentsDocTenderTokensAndMCP (5.46s)
+ok  	github.com/CharitonMedia/togavsu/internal/dashboard/compose	11.562s
+--- PASS: TestEditorBaseCheckedAfterStorage (9.08s)
+--- PASS: TestEditorAccessCheckedAfterStorage (2.40s)
+--- PASS: TestEditorCanceledRollbackRemovesStoredDraft (22.08s)
 PASS
-ok  	github.com/CharitonMedia/togavsu/internal/core	241.320s
---- PASS: TestEditorDelayedSaveCannotSupersedeRetry (38.97s)
-    e2e_pg_test.go:200: browser save: Saved as version 2; console errors: []; failed requests: []
-    e2e_pg_test.go:200: browser save: Save unconfirmed; console errors: [Failed to load resource: net::ERR_EMPTY_RESPONSE]; failed requests: []
-    e2e_pg_test.go:200: browser save: Saved as version 2; console errors: [Failed to load resource: net::ERR_EMPTY_RESPONSE]; failed requests: []
---- PASS: TestBrowserEditPageE2E (107.20s)
-    --- PASS: TestBrowserEditPageE2E/confirmed (23.78s)
-    --- PASS: TestBrowserEditPageE2E/lost-response (30.09s)
-    --- PASS: TestBrowserEditPageE2E/lost-request (53.32s)
---- PASS: TestEditPageSendsEachOpenCommandAsItsOwnJob (0.56s)
---- PASS: TestPGEditPageOpensSavesAndShowsTheLock (2.31s)
---- PASS: TestEditorLegacyTabAcrossUpdate (10.54s)
+ok  	github.com/CharitonMedia/togavsu/internal/files	33.570s
+--- PASS: TestDocumentsCalendarDeadlines (4.29s)
+--- PASS: TestDocumentsStorageVersionsMoves (82.57s)
+--- PASS: TestDocumentsLawCraftEditor (8.06s)
+--- PASS: TestDocumentsDocTenderCorpus (48.35s)
+--- PASS: TestDocumentsScreens (32.80s)
+--- PASS: TestDocumentsDocTenderTokensAndMCP (8.28s)
 PASS
-ok  	github.com/CharitonMedia/togavsu/internal/editor	159.600s
+ok  	github.com/CharitonMedia/togavsu/internal/core	184.418s
+--- PASS: TestEditorDelayedSaveCannotSupersedeRetry (1.40s)
+    e2e_pg_test.go:211: browser save: Saved as version 2; console errors: []; failed requests: []
+    e2e_pg_test.go:211: browser save: Save unconfirmed; console errors: [Failed to load resource: net::ERR_EMPTY_RESPONSE]; failed requests: []
+    e2e_pg_test.go:211: browser save: Not saved; console errors: [Failed to load resource: net::ERR_EMPTY_RESPONSE Failed to load resource: the server responded with a status of 409 (Conflict)]; failed requests: [409 /files/01a26d78-9e65-7fb8-ba88-f7bbd4c3fe68/edit/save]
+    e2e_pg_test.go:211: browser save: Saved as version 2; console errors: [Failed to load resource: net::ERR_EMPTY_RESPONSE]; failed requests: []
+--- PASS: TestBrowserEditPageE2E (110.13s)
+    --- PASS: TestBrowserEditPageE2E/confirmed (27.40s)
+    --- PASS: TestBrowserEditPageE2E/lost-response (22.79s)
+    --- PASS: TestBrowserEditPageE2E/history-conflict (36.86s)
+    --- PASS: TestBrowserEditPageE2E/lost-request (23.07s)
+--- PASS: TestEditPageSendsEachOpenCommandAsItsOwnJob (0.38s)
+--- PASS: TestPGEditPageOpensSavesAndShowsTheLock (7.59s)
+--- PASS: TestEditorLegacyTabAcrossUpdate (8.28s)
+PASS
+ok  	github.com/CharitonMedia/togavsu/internal/editor	127.789s
