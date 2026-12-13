@@ -94,7 +94,7 @@ func carryWithLine(msg, line string) string {
 
 // buildCarryEndWrite signals every session of name's write in this database to end (a
 // session named name, or name and a hyphen: a session of one of its steps), and lists
-// each one it found with whether PostgreSQL took the signal: "<pid> t" or "<pid> f".
+// each one it found with whether PostgreSQL took the signal: "<pid> true" or "<pid> false".
 func buildCarryEndWrite(name string) string {
 	return carrySession + "SELECT a.pid::text || ' ' || pg_catalog.pg_terminate_backend(a.pid)::text FROM pg_catalog.pg_stat_activity a\n" +
 		"WHERE a.datname = current_database() AND a.pid <> pg_catalog.pg_backend_pid() AND (a.application_name = " + carryLiteral(name) +
@@ -120,7 +120,7 @@ func (p PsqlCarry) EndWrite(ctx context.Context, job string) error {
 				continue
 			}
 			left++
-			if took == "t" {
+			if took == "true" {
 				continue
 			}
 			if refused[pid] {

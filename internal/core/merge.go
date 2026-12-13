@@ -5,11 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"path"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // ModuleRelinker gives practice the module participants in the merge transaction.
@@ -31,13 +35,40 @@ func ModuleRelinker(schemas *modules.Schemas, pool *sql.DB) practice.Relinker {
 	}
 }
 
-// mergeGate keeps requests out while the local core is merging or the durable
-// decision table still has module participants to settle. MCP's REST dispatch
-// re-enters this gate with the tool's actual route.
+// mergeRecoveryRoute keeps staff sign-in and authenticated recovery reachable.
+// The recovery handlers enforce their own authorization, and the supervisor
+// fences pending module decisions before taking a new backup snapshot.
+func mergeRecoveryRoute(r *http.Request) bool {
+	p := r.URL.Path
+	switch p {
+	case "/login", "/login/totp", "/logout", "/api/v1/auth/login", "/api/v1/auth/totp",
+		"/api/v1/auth/recovery", "/api/v1/auth/totp/enroll", "/api/v1/auth/totp/confirm", "/api/v1/auth/logout",
+		"/api/v1/backups", "/api/v1/backup-destinations", "/api/v1/backup-uploads", "/api/v1/restores", "/api/v1/restore-notice":
+		return true
+	case "/admin":
+		tab := r.URL.Query().Get("tab")
+		return (r.Method == http.MethodGet || r.Method == http.MethodHead) && (tab == "" || tab == settings.TabBackups)
+	case dashboard.BackupsActionPrefix + "backup-now", dashboard.BackupsActionPrefix + "restore",
+		dashboard.BackupsActionPrefix + "cancel-restore":
+		return r.Method == http.MethodPost
+	}
+	if p != path.Clean(p) {
+		return false
+	}
+	return uiOpenPath(p) || strings.HasPrefix(p, "/api/v1/backups/") ||
+		strings.HasPrefix(p, "/api/v1/backup-destinations/") || strings.HasPrefix(p, "/api/v1/restores/")
+}
+
+// mergeGate keeps requests that can see or change records out while a module
+// merge is settling. MCP's REST dispatch re-enters with the tool's actual route.
 func (a *App) mergeGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/healthz", "/api/v1/health", "/mcp":
+			next.ServeHTTP(w, r)
+			return
+		}
+		if mergeRecoveryRoute(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

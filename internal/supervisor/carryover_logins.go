@@ -142,7 +142,7 @@ func buildCarryCut(roles []string) string {
 
 // buildCarryEnd signals every session roles hold on this database to end, except the
 // sessions keep names, and lists each one it found with whether PostgreSQL took the
-// signal: "<pid> t" or "<pid> f".
+// signal: "<pid> true" or "<pid> false".
 func buildCarryEnd(roles []string, keep ...int) string {
 	spare := ""
 	for _, pid := range keep {
@@ -187,7 +187,7 @@ func (p PsqlCarry) cutLogins(ctx context.Context, roles []string, keep int) erro
 				continue
 			}
 			left++
-			if took == "t" {
+			if took == "true" {
 				continue
 			}
 			still[pid] = refused[pid] + 1

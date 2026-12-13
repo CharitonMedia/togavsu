@@ -2,12 +2,52 @@ package core
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
+
+func TestMergeGateKeepsRecoveryAvailable(t *testing.T) {
+	supervisor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/restores/hold":
+			writeJSON(w, http.StatusOK, map[string]bool{"hold": false})
+		default:
+			writeJSON(w, http.StatusOK, map[string]any{})
+		}
+	}))
+	t.Cleanup(supervisor.Close)
+	f := newFin(t, func(c *Config) {
+		c.NoBackground = true
+		c.SupervisorURL, c.SupervisorSecret = supervisor.URL, supSecret
+	})
+	if _, err := f.app.Pool.ExecContext(t.Context(), `INSERT INTO core.module_two_phase (nonce, module_id, kind, decided_at)
+		VALUES ('synthetic-relink', 'synthetic-module', 'relink', 1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	anon := newClient(t, f.srv.URL)
+	anon.must(http.StatusOK, "GET", "/login", nil)
+	anon.must(http.StatusOK, "POST", "/api/v1/auth/login", map[string]string{
+		"email": testkit.AdminEmail, "password": testkit.AdminPassword,
+	})
+	f.admin.must(http.StatusOK, "GET", "/admin?tab=backups", nil)
+	f.admin.must(http.StatusOK, "GET", "/api/v1/backups", nil)
+	f.admin.must(http.StatusOK, "GET", "/api/v1/restores", nil)
+	f.staff.must(http.StatusForbidden, "GET", "/api/v1/backups", nil)
+	f.staff.must(http.StatusForbidden, "POST", "/api/v1/restores", map[string]any{})
+	f.admin.must(http.StatusServiceUnavailable, "GET", "/api/v1/matters", nil)
+	f.admin.must(http.StatusServiceUnavailable, "GET", "/api/v1/carryovers", nil)
+
+	if _, err := f.app.Pool.ExecContext(t.Context(), `DELETE FROM core.module_two_phase WHERE nonce = 'synthetic-relink'`); err != nil {
+		t.Fatal(err)
+	}
+	f.admin.must(http.StatusOK, "GET", "/api/v1/matters", nil)
+}
 
 func eventCount(f *fin, action, record string) int {
 	f.t.Helper()

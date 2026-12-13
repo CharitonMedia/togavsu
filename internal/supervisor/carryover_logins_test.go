@@ -2,10 +2,39 @@ package supervisor
 
 import (
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestCarryTerminationWaitsForDelayedExit(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		end  func(*testing.T, PsqlCarry) error
+	}{
+		{"write session", func(t *testing.T, db PsqlCarry) error { return db.EndWrite(t.Context(), "job-test") }},
+		{"module login", func(t *testing.T, db PsqlCarry) error {
+			return db.CutLogins(t.Context(), []string{"carry_test_module"})
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("TOGAVSU_TEST_TERMINATION_COUNT", filepath.Join(t.TempDir(), "count"))
+			bin := fakePsql(t, `
+if ! grep -q pg_terminate_backend; then exit 0; fi
+count=0
+if [ -f "$TOGAVSU_TEST_TERMINATION_COUNT" ]; then
+	read -r count < "$TOGAVSU_TEST_TERMINATION_COUNT"
+fi
+echo "$((count + 1))" > "$TOGAVSU_TEST_TERMINATION_COUNT"
+if [ "$count" -lt 6 ]; then echo '123 true'; fi
+`)
+			if err := test.end(t, PsqlCarry{Bin: bin, URL: "postgres://test"}); err != nil {
+				t.Fatalf("accepted signal was reported as refused: %v", err)
+			}
+		})
+	}
+}
 
 // carryLoginJob runs a bring-back of "pending" with two logins to cut and records each
 // Rows call as a step, so the recheck shows in the order. It returns the job as saved.
