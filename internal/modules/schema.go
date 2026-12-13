@@ -862,8 +862,8 @@ func (r *relinkPending) has(module string) bool {
 // to write, so module code can't hold a lock the merge needs; module code that waits on
 // tx instead is stopped and the merge refused (ErrWaitsOnCore). An extension row keyed by
 // the record can't be moved onto a record that already has one; the merge is refused
-// naming the module. A module whose login is off refuses the merge too, since its rows
-// can't be changed as the module.
+// naming the module. A module whose login is off refuses the merge if a
+// reference exists or its absence cannot be verified safely.
 func (s *Schemas) Relink(ctx context.Context, tx *sql.Tx, coreTable string, from, to domain.ID) ([]Relinked, error) {
 	links, err := s.links(ctx, tx, coreTable)
 	if err != nil || len(links) == zero {
@@ -899,7 +899,9 @@ func (s *Schemas) Relink(ctx context.Context, tx *sql.Tx, coreTable string, from
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Relinked{Module: mod, Rows: got, Finishing: func() bool { return pending.has(mod) }})
+		if part.gid != "" {
+			out = append(out, Relinked{Module: mod, Rows: got, Finishing: func() bool { return pending.has(mod) }})
+		}
 		start = end
 	}
 	return out, nil
@@ -920,7 +922,16 @@ func (s *Schemas) relinkModule(ctx context.Context, tx *sql.Tx, corePID int, mod
 	}
 	conn, err := s.moduleConn(ctx, schema, role)
 	if errors.Is(err, ErrLoginOff) {
-		return zero, part, domain.Conflict("module " + mod + " is turned off, so its rows linked to this record can't be moved; turn it on before merging")
+		for _, link := range links {
+			hit, safe, checkErr := s.plainHolds(ctx, link, from)
+			if checkErr != nil {
+				return zero, part, checkErr
+			}
+			if hit || !safe {
+				return zero, part, domain.Conflict("module " + mod + " is turned off and may have rows linked to this record; turn it on before merging")
+			}
+		}
+		return zero, part, nil
 	}
 	if err != nil {
 		return zero, part, err

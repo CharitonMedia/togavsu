@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/ledgerseal"
 )
 
@@ -1091,6 +1092,9 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 	s := plan.script
 	s.add(carrySession)
 	s.add("BEGIN;\n")
+	// NOWAIT only applies to the explicit table locks below. PostgreSQL's
+	// foreign-key checks can wait on a row locked by a prepared transaction.
+	s.add("SET LOCAL lock_timeout = '" + strconv.FormatInt(domain.CarryoverWriteLockLimit.Milliseconds(), 10) + "ms';\n")
 	// Lock first, so no module writes between the checks and the writes.
 	locks := map[string]bool{}
 	for _, name := range names {

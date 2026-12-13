@@ -3,11 +3,9 @@ package supervisor
 import (
 	"context"
 	"crypto/sha256"
-
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/CharitonMedia/togavsu/internal/domain"
 	"io"
 	"log/slog"
 	"slices"
@@ -16,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // Carryover collects the work staff saved after a restored backup and brings it back
@@ -1189,15 +1189,17 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		cancel()
 	}
 	if stopErr == nil && checkErr == nil {
-		applyErr = c.DB.Apply(c.hooked(ctx, &job, put), job.ID, carryUnwritten(job, items), forced)
+		writeCtx, cancel := context.WithTimeout(ctx, domain.CarryoverWriteLimit)
+		applyErr = c.DB.Apply(c.hooked(writeCtx, &job, put), job.ID, carryUnwritten(job, items), forced)
 		// A module mid-transaction on a table the write needs fails the lock at once;
 		// the write is tried again after a short pause, then the job fails with nothing
 		// more written and the cores start again. A write in steps tries again only the
 		// items no committed step wrote.
-		for try := 1; errors.Is(applyErr, ErrCarryLockBusy) && job.Write == nil && try < carryLockTries; try++ {
+		for try := 1; errors.Is(applyErr, ErrCarryLockBusy) && job.Write == nil && writeCtx.Err() == nil && try < carryLockTries; try++ {
 			c.sleep(carryLockPause)
-			applyErr = c.DB.Apply(c.hooked(ctx, &job, put), job.ID, carryUnwritten(job, items), forced)
+			applyErr = c.DB.Apply(c.hooked(writeCtx, &job, put), job.ID, carryUnwritten(job, items), forced)
 		}
+		cancel()
 		// Every write is settled before a login goes back on or a core starts
 		// (carryover_settle.go): the sessions of the write still in the database are
 		// ended, a step cut off after its sessions prepared is committed or rolled back as

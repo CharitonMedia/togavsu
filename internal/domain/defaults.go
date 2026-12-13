@@ -272,3 +272,9 @@ const CarryoverRecheckLimit = 15 * time.Second
 
 // CarryoverStartupLimit bounds Core's wait for Supervisor recovery.
 const CarryoverStartupLimit = time.Minute
+
+// CarryoverWriteLimit bounds the write phase while Core is stopped.
+const CarryoverWriteLimit = 2 * time.Minute
+
+// CarryoverWriteLockLimit makes blocked database checks fail before the write deadline.
+const CarryoverWriteLockLimit = 15 * time.Second

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/fieldkey"
 )
 
@@ -145,6 +146,33 @@ func TestCarryStagedParentThenChild(t *testing.T) {
 	}
 	if got := strings.Join(carryQuery(t, admin, "SELECT id FROM core.matters ORDER BY id"), ","); got != "m1,m3" {
 		t.Fatalf("matters %s", got)
+	}
+	carryNoPrepared(t, admin, job)
+}
+
+// A prepared transaction keeps its row lock after the session ends. An
+// insert into a different table can still wait on that lock when it checks
+// the foreign key. The write's SQL deadline leaves no half-written step.
+func TestCarryStagedForeignKeyLockTimesOut(t *testing.T) {
+	admin, db, _ := carryStagedDB(t, "carry_test_st_fk_lock")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	const lockID = "carry-test-foreign-key-parent"
+	if err := psqlExec(ctx, admin.Bin, admin.URL, "BEGIN; SELECT id FROM core.matters WHERE id = 'm1' FOR UPDATE; PREPARE TRANSACTION '"+lockID+"';"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = psqlExec(context.Background(), admin.Bin, admin.URL, "ROLLBACK PREPARED '"+lockID+"'") })
+	hooked := carryWithHooks(ctx, carryHooks{save: func(*CarryWrite) error { return nil }})
+	job := carryTestJobID()
+	start := time.Now()
+	err := db.Apply(hooked, job, []CarryItem{carryStagedItem("blocked", "test", "m1")}, nil)
+	// The module error redacts PostgreSQL details. A failure after the SQL
+	// lock limit and before context expiry distinguishes the two deadlines.
+	if elapsed := time.Since(start); err == nil || !strings.Contains(err.Error(), "the database stopped the statement") || elapsed < domain.CarryoverWriteLockLimit || ctx.Err() != nil {
+		t.Fatalf("expected PostgreSQL lock timeout before outer deadline, got %v after %s", err, elapsed)
+	}
+	if got := carryQuery(t, admin, "SELECT count(*) FROM mod_w.items"); len(got) != 1 || got[0] != "0" {
+		t.Fatalf("failed write left a row: %v", got)
 	}
 	carryNoPrepared(t, admin, job)
 }

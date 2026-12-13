@@ -289,4 +289,10 @@ func TestCarryPlanWavesHistoryWithItsRecord(t *testing.T) {
 	if want := "core=add-m3 | mod=add-d core=audit-1,idem-1"; got != want {
 		t.Fatalf("steps\n%s\nwant\n%s", got, want)
 	}
+	// This reply names both writes. They cannot commit together because the
+	// module child needs a parent committed by a different owner first.
+	replay.Saved[5] = `[{"id":"m3"},{"id":"d"}]`
+	if got, _, err := carryPlanWaves(rels, []CarryItem{audit, replay, child, parent}, nil, o); !errors.Is(err, ErrBadRequest) || len(got) != 0 {
+		t.Fatalf("split replay must be refused before any step: %v %v", got, err)
+	}
 }

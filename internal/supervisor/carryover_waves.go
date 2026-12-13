@@ -410,7 +410,10 @@ func carryPlanWaves(rels map[string]carryRel, items []CarryItem, forced map[stri
 		}
 		return steps[n]
 	}
-	place := carryHistoryLevels(rels, units, lv)
+	place, err := carryHistoryLevels(rels, units, lv)
+	if err != nil {
+		return nil, true, err
+	}
 	for i, u := range units {
 		for _, it := range u.items {
 			n, ok := place[it.Key]
@@ -456,14 +459,15 @@ func carryPlanWaves(rels map[string]carryRel, items []CarryItem, forced map[stri
 // carryHistoryLevels places history, mirror and replay rows in the step of the records
 // they describe, so a step that fails never leaves such a row written without its
 // record: an audit row or event goes with the record its entity names, and a replay
-// record (an Idempotency-Key's stored answer) with every record its answer names, in
-// the latest of their steps. A row stays in its table's step when no record of the job
+// record (an Idempotency-Key's stored answer) must commit with every record
+// its answer names. A row stays in its table's step when no record of the job
 // is its, when it is a delete, or when another table of the job points at its table,
 // since moving it later could leave a row that points at it without its parent.
-func carryHistoryLevels(rels map[string]carryRel, units []*carryUnit, lv []int) map[string]int {
+func carryHistoryLevels(rels map[string]carryRel, units []*carryUnit, lv []int) (map[string]int, error) {
 	pointed := map[string]bool{}
 	var evals []carryEval
 	at := map[string]int{}
+	byKey := map[string]int{}
 	for i, u := range units {
 		for _, v := range units {
 			if v.table != u.table && carryPoints(rels[v.table], u.table) {
@@ -472,6 +476,7 @@ func carryHistoryLevels(rels map[string]carryRel, units []*carryUnit, lv []int) 
 		}
 		for _, it := range u.items {
 			evals = append(evals, carryEval{item: it})
+			byKey[it.Key] = lv[i]
 			if !it.History {
 				if n, ok := at[it.RecordID]; !ok || lv[i] > n {
 					at[it.RecordID] = lv[i]
@@ -497,7 +502,20 @@ func carryHistoryLevels(rels map[string]carryRel, units []*carryUnit, lv []int) 
 			out[it.Key] = n
 		}
 	}
-	return out
+	// Check the final placement, including replay rows whose table's
+	// dependencies prevent moving them. Refuse before any step writes.
+	for entry, records := range covers {
+		level, moved := out[entry.item.Key]
+		if !moved {
+			level = byKey[entry.item.Key]
+		}
+		for _, record := range records {
+			if byKey[record.item.Key] != level {
+				return nil, fmt.Errorf("carry-over: a prior request and the records it wrote cannot be brought back together in one step; nothing was written: %w", ErrBadRequest)
+			}
+		}
+	}
+	return out, nil
 }
 
 // carryRefValues are the values of cols in the row a delete removes: the live row the
