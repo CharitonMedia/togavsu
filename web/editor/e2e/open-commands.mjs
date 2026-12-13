@@ -18,6 +18,7 @@ const elements = {
   editor: el({ dataset: { mode: "edit", fileId: "f1", fileName: "Letter.docx" } }),
   frame: el({ contentWindow: frameWindow }),
   state: el(),
+  close: el({ addEventListener: (_, fn) => { listeners.close = fn; } }),
   message: el(),
 };
 const respond = (body, headers) => ({
@@ -49,6 +50,7 @@ for (const [reply, expected] of [
   [() => new Response("", {status: 503}), "Save unconfirmed"],
   [() => new Response("{", {status: 201}), "Save unconfirmed"],
   [() => new Response("{}", {status: 201}), "Save unconfirmed"],
+  [() => new Response('{"code":"restore_in_progress"}', {status: 503}), "Not saved"],
   [() => new Response("", {status: 503, headers: {"Togavsu-Unavailable": "held"}}), "Not saved"],
   [() => new Response("{}", {status: 409}), "Not saved"],
   [() => new Response('{"number":3}', {status: 201}), "Saved as version 3"],
@@ -62,8 +64,27 @@ for (const [reply, expected] of [
   if (elements.state.textContent !== expected || calls !== 1) throw Error("Expected " + expected + ", got " + elements.state.textContent);
   if (expected === "Save unconfirmed") {
     send({type: "wordcraft:dirty", dirty: false});
+    let warned = false;
+    listeners.beforeunload({preventDefault() { warned = true; }});
     sandbox.confirm = () => false;
+    listeners.close();
+    if (!warned || sandbox.location.href || elements.frame.hidden) throw Error("Unconfirmed draft left without warning");
     send({type: "wordcraft:save", bytes: new ArrayBuffer(1)});
     if (calls !== 1 || !elements.message.textContent.includes("check version history")) throw Error("Unconfirmed save retried or warning lost");
   }
 }
+
+// A later explicit save waits for the preceding version to be confirmed.
+let finish;
+const versions = [];
+sandbox.fetch = async (_, options) => {
+  versions.push(options.body.byteLength);
+  if (versions.length === 1) await new Promise(resolve => { finish = resolve; });
+  return new Response(JSON.stringify({number: versions.length + 3}), {status: 201});
+};
+send({type: "wordcraft:save", bytes: new ArrayBuffer(4)});
+send({type: "wordcraft:save", bytes: new ArrayBuffer(5)});
+if (versions.join() !== "4") throw Error("Overlapping version writes");
+finish();
+await new Promise(r => setImmediate(r));
+if (versions.join() !== "4,5" || elements.state.textContent !== "Saved as version 5") throw Error("Queued save lost");
