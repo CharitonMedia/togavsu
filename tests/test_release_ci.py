@@ -4,6 +4,7 @@ The verifier runs in a temporary git repository with synthetic registry and rele
 """
 
 import os
+from pathlib import Path
 import base64
 import hashlib
 import io
@@ -61,6 +62,34 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
         self.assertIn("          GH_TOKEN: ${{ github.token }}", step)
         self.assertIn("          TOGAVSU_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}", step)
         self.assertNotIn("continue-on-error", "\n".join(step))
+
+    def test_legacy_tag_uses_ci_helpers_from_workflow_commit_without_editing_checkout(self):
+        step = self.workflow.split("      - name: Load CI helpers from the workflow commit\n", 1)[1]
+        env, run = step.split("        run: |\n", 1)
+        self.assertIn("WORKFLOW_SHA: ${{ github.workflow_sha }}", env)
+        command = "\n".join(line[10:] for line in run.split("      - name: Prepared transactions", 1)[0].splitlines())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            repo.mkdir()
+            subprocess.run(GIT + ["init", "-q"], cwd=repo, check=True)
+            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "legacy tag"], cwd=repo, check=True)
+            legacy = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=repo, text=True).strip()
+            (repo / "scripts/ci").mkdir(parents=True)
+            helpers = {"pg-prepared-transactions.sh": "#!/bin/sh\n: prepared\n",
+                       "job-cleanup.sh": "#!/bin/bash\n: cleanup\n"}
+            for name, content in helpers.items():
+                (repo / "scripts/ci" / name).write_text(content)
+            subprocess.run(GIT + ["add", "."], cwd=repo, check=True)
+            subprocess.run(GIT + ["commit", "-qm", "workflow helpers"], cwd=repo, check=True)
+            workflow = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=repo, text=True).strip()
+            subprocess.run(GIT + ["checkout", "--detach", "-q", legacy], cwd=repo, check=True)
+            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command], cwd=repo, check=True,
+                           env=dict(os.environ, RUNNER_TEMP=str(root), WORKFLOW_SHA=workflow))
+            for name, content in helpers.items():
+                self.assertEqual((root / "release-acceptance-helpers" / name).read_text(), content)
+                self.assertFalse((repo / "scripts/ci" / name).exists())
+            self.assertEqual(subprocess.check_output(GIT + ["status", "--porcelain"], cwd=repo, text=True), "")
 
     def test_cosign_pin_matches_the_release_workflow(self):
         release = _load(RELEASE)

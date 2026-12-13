@@ -306,8 +306,11 @@ class DesktopEvidenceRecorder(SyntheticRepo):
         subprocess.run(GIT + ["add", "."], cwd=checkout, check=True)
         subprocess.run(GIT + ["commit", "-qm", "public key"], cwd=checkout, check=True)
         subprocess.run(GIT + ["-c", "tag.gpgsign=false", "tag", "-a", "v1.0.0", "-m", "test"], cwd=checkout, check=True)
+        revision = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=checkout, text=True).strip()
+        published_revision = revision
         destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
         images = sorted(set(recorder.SERVICES.values()))
+        image_revisions = dict.fromkeys(images, revision)
         digests = {name: "sha256:" + str(index) * 64 for index, name in enumerate(images)}
         config = {"services": {service: {"image": f"{recorder.REGISTRY}/{name}:v1.0.0@{digests[name]}"}
                                for service, name in recorder.SERVICES.items()}}
@@ -324,12 +327,15 @@ class DesktopEvidenceRecorder(SyntheticRepo):
                 with zipfile.ZipFile(assets / "togavsu-install-v1.0.0.zip", "w") as zipped:
                     zipped.writestr("togavsu/compose.yaml", "synthetic compose")
                     zipped.writestr("togavsu/deploy/release/cosign.pub", "synthetic public key")
-                (assets / "digests.json").write_text(json.dumps({"tag": "v1.0.0", "images": [
+                (assets / "digests.json").write_text(json.dumps({"tag": "v1.0.0", "revision": published_revision, "images": [
                     {"name": name, "digest": digest, "ref": f"{recorder.REGISTRY}/{name}@{digest}"}
                     for name, digest in digests.items()
                 ]}))
             elif command[1] == "info":
                 output = "Docker Desktop"
+            elif command[1:3] == ["image", "inspect"]:
+                self.assertIn("org.opencontainers.image.revision", command[-2])
+                output = image_revisions[command[-1].rsplit("/", 1)[-1].split("@", 1)[0]]
             elif "config" in command:
                 output = json.dumps(config)
             elif "setup-link" in command:
@@ -350,12 +356,32 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             self.assertEqual(result["desktop_platform"], "windows")
             self.assertEqual(result["release_tag"], "v1.0.0")
             self.assertEqual(result["verified_image_digests"], digests)
+            self.assertEqual(result["published_digest_revision"], revision)
+            self.assertEqual(result["verified_image_revisions"], image_revisions)
             self.assertNotIn("code=synthetic", path.read_text())
             start = next(i for i, command in enumerate(commands) if "up" in command)
             verified = [command[-1] for command in commands[:start] if command[0] == "cosign"]
             self.assertCountEqual(verified, [f"{recorder.REGISTRY}/{name}@{digest}" for name, digest in digests.items()])
             self.assertIn("--no-build", commands[start])
             check_setup_page.assert_called_once_with("https://localhost/setup?code=synthetic")
+
+            commands.clear()
+            published_revision = "f" * 40
+            with self.assertRaisesRegex(ValueError, "different source revision"):
+                recorder.record(checkout, "v1.0.0", destination)
+            self.assertFalse(any("up" in command for command in commands))
+            self.assertEqual(json.loads(path.read_text())["status"], "pending")
+            published_revision = revision
+
+            for wrong_label in ("f" * 40, ""):
+                with self.subTest(wrong_label=wrong_label):
+                    commands.clear()
+                    image_revisions["togavsu-laya"] = wrong_label
+                    with self.assertRaisesRegex(ValueError, "togavsu-laya does not record the tested revision"):
+                        recorder.record(checkout, "v1.0.0", destination)
+                    self.assertFalse(any("up" in command for command in commands))
+                    self.assertEqual(json.loads(path.read_text())["status"], "pending")
+            image_revisions["togavsu-laya"] = revision
 
             commands.clear()
             config["services"]["core"]["build"] = "."
@@ -497,6 +523,8 @@ class FinalReleaseReport(unittest.TestCase):
             "install_zip_sha256": "a" * 64,
             "verified_image_digests": {name: "sha256:" + "b" * 64 for name in
                                        ("togavsu-core", "togavsu-supervisor", "togavsu-laya")},
+            "published_digest_revision": self.REV,
+            "verified_image_revisions": dict.fromkeys(("togavsu-core", "togavsu-supervisor", "togavsu-laya"), self.REV),
         }
         path = os.path.join(self.dir, f"desktop-install-{platform}.json")
         with open(path, "w", encoding="utf-8") as f:
@@ -581,6 +609,7 @@ class FinalReleaseReport(unittest.TestCase):
             {"desktop_platform": "windows"}, {"release_tag": "v1.0.1"},
             {"tested_revision": "d" * 40}, {"working_tree_dirty": True},
             {"status": "pending"}, {"install_zip": None}, {"verified_image_digests": {}},
+            {"published_digest_revision": "c" * 39 + "d"}, {"verified_image_revisions": {}},
         ):
             with self.subTest(mismatch=mismatch):
                 self.write_desktop_evidence("macos", **mismatch)

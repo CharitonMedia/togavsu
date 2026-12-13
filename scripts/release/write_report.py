@@ -90,8 +90,12 @@ def desktop_platform_results(phase_dir, tag, revision):
                 or any(not re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in digests.values())):
             results[platform] = {"status": "pending", "reason": "published ZIP and signed digest first run did not pass"}
             continue
+        revisions = run.get("verified_image_revisions")
+        if run.get("published_digest_revision") != revision or revisions != dict.fromkeys(INSTALL_IMAGES, revision):
+            results[platform] = {"status": "pending", "reason": "published digests or signed image revisions do not match"}
+            continue
         results[platform] = {"status": "pass", "evidence": filename, "install_zip_sha256": archive,
-                             "verified_image_digests": digests}
+                             "verified_image_digests": digests, "verified_image_revisions": revisions}
     windows, macos = (results[platform] for platform in DESKTOP_PLATFORMS)
     if all(item["status"] == "pass" for item in results.values()) and any(
         windows[key] != macos[key] for key in ("install_zip_sha256", "verified_image_digests")

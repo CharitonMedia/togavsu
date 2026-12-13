@@ -44,8 +44,10 @@ def require_local_docker():
         raise SystemExit("Use a local Docker Desktop socket to record platform evidence")
 
 
-def published_digests(path, tag):
+def published_digests(path, tag, revision):
     record = json.loads(path.read_text(encoding="utf-8"))
+    if record.get("revision") != revision:
+        raise ValueError("Published digests record a different source revision")
     images = record["images"]
     expected = set(SERVICES.values())
     if record.get("tag") != tag or len(images) != len(expected) or {item["name"] for item in images} != expected:
@@ -88,7 +90,7 @@ def check_setup_page(link):
         connection.close()
 
 
-def verify_and_start(directory, trusted_key, digests, tag):
+def verify_and_start(directory, trusted_key, digests, tag, revision):
     key = directory / "deploy/release/cosign.pub"
     if key.read_bytes() != trusted_key:
         raise ValueError("The install ZIP's public key does not match the checked-out release key")
@@ -111,12 +113,22 @@ def verify_and_start(directory, trusted_key, digests, tag):
         for service, name in SERVICES.items()
     ):
         raise ValueError("Published Compose must use the recorded image digests and contain no builds")
+    image_revisions = {}
     for name, digest in digests.items():
+        ref = f"{REGISTRY}/{name}@{digest}"
         subprocess.run(
             [os.environ.get("COSIGN_BIN", "cosign"), "verify", "--key", str(key),
-             "--insecure-ignore-tlog=true", f"{REGISTRY}/{name}@{digest}"],
+             "--insecure-ignore-tlog=true", ref],
             check=True, stdout=subprocess.DEVNULL,
         )
+        subprocess.run([docker, "pull", "--platform", "linux/amd64", ref], check=True)
+        label = subprocess.check_output(
+            [docker, "image", "inspect", "--format", '{{ index .Config.Labels "org.opencontainers.image.revision" }}', ref],
+            text=True,
+        ).strip()
+        if label != revision:
+            raise ValueError(f"Signed image {name} does not record the tested revision")
+        image_revisions[name] = label
     try:
         subprocess.run(compose + ["up", "-d", "--no-build", "--wait"], cwd=directory, env=env, check=True)
         # The first-run link includes a setup secret, so keep its output out of the evidence.
@@ -126,6 +138,7 @@ def verify_and_start(directory, trusted_key, digests, tag):
         check_setup_page(link)
     finally:
         subprocess.run(compose + ["down", "--volumes", "--remove-orphans"], cwd=directory, env=env, check=True)
+    return image_revisions
 
 
 def record(checkout, tag, phase_dir):
@@ -156,14 +169,15 @@ def record(checkout, tag, phase_dir):
                  "--pattern", archive_name, "--pattern", "digests.json", "--dir", output], check=True,
             )
             archive = directory / archive_name
-            digests = published_digests(directory / "digests.json", tag)
+            digests = published_digests(directory / "digests.json", tag, revision)
             with archive.open("rb") as data:
                 archive_digest = hashlib.file_digest(data, "sha256").hexdigest()
             install = unpack_install(archive, directory)
             trusted_key = (checkout / "deploy/release/cosign.pub").read_bytes()
-            verify_and_start(install, trusted_key, digests, tag)
+            image_revisions = verify_and_start(install, trusted_key, digests, tag, revision)
         evidence.update(status="pass", install_zip=archive_name, install_zip_sha256=archive_digest,
-                        verified_image_digests=digests)
+                        published_digest_revision=revision, verified_image_digests=digests,
+                        verified_image_revisions=image_revisions)
     finally:
         destination.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     print(f"Desktop evidence: {destination}")

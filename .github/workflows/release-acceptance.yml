@@ -57,8 +57,17 @@ jobs:
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Load CI helpers from the workflow commit
+        id: workflow-helpers
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-acceptance-helpers"
+          git show "$WORKFLOW_SHA:scripts/ci/pg-prepared-transactions.sh" > "$RUNNER_TEMP/release-acceptance-helpers/pg-prepared-transactions.sh"
+          git show "$WORKFLOW_SHA:scripts/ci/job-cleanup.sh" > "$RUNNER_TEMP/release-acceptance-helpers/job-cleanup.sh"
       - name: Prepared transactions on in Postgres
-        run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }} ${{ job.services.postgres_b.id }}
+        run: sh "$RUNNER_TEMP/release-acceptance-helpers/pg-prepared-transactions.sh" ${{ job.services.postgres.id }} ${{ job.services.postgres_b.id }}
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -96,6 +105,6 @@ jobs:
           name: full-acceptance
           path: ${{ runner.temp }}/acceptance
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
+        if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.workflow-helpers.outcome == 'success'
         continue-on-error: true
-        run: bash scripts/ci/job-cleanup.sh
+        run: bash "$RUNNER_TEMP/release-acceptance-helpers/job-cleanup.sh"
