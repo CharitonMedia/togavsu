@@ -1,36 +1,38 @@
-Code a1669002bd75521ff998f58993fadb7c4aa1521b
-Tree d26de5164885b2b2990b04df04892289f28ef14a
---- PASS: TestModuleClean (1.08s)
+Code bf2a74e66878aba941a912dade1002fa26a94fc5
+Tree 67bbbcc5866465aa764046777464f7427c3422aa
+--- PASS: TestModuleClean (1.01s)
 PASS
-ok  	github.com/CharitonMedia/togavsu/internal/settings	1.094s
---- PASS: TestEveryStaffScreenDrawsInTheShell (11.51s)
+ok  	github.com/CharitonMedia/togavsu/internal/settings	1.022s
+--- PASS: TestEveryStaffScreenDrawsInTheShell (21.13s)
 PASS
-ok  	github.com/CharitonMedia/togavsu/internal/dashboard/compose	11.562s
---- PASS: TestEditorBaseCheckedAfterStorage (9.08s)
---- PASS: TestEditorAccessCheckedAfterStorage (2.40s)
---- PASS: TestEditorCanceledRollbackRemovesStoredDraft (22.08s)
+ok  	github.com/CharitonMedia/togavsu/internal/dashboard/compose	21.197s
+--- PASS: TestPGEverySaveAddsAVersionAndNoVersionChanges (19.34s)
+--- PASS: TestEditorBaseCheckedAfterStorage (2.06s)
+--- PASS: TestEditorAccessCheckedAfterStorage (22.29s)
+--- PASS: TestEditorCanceledRollbackRemovesStoredDraft (39.04s)
+--- PASS: TestEditorLostCommitReplyStillNotifies (6.31s)
 PASS
-ok  	github.com/CharitonMedia/togavsu/internal/files	33.570s
---- PASS: TestDocumentsCalendarDeadlines (4.29s)
---- PASS: TestDocumentsStorageVersionsMoves (82.57s)
---- PASS: TestDocumentsLawCraftEditor (8.06s)
---- PASS: TestDocumentsDocTenderCorpus (48.35s)
---- PASS: TestDocumentsScreens (32.80s)
---- PASS: TestDocumentsDocTenderTokensAndMCP (8.28s)
+ok  	github.com/CharitonMedia/togavsu/internal/files	89.070s
+--- PASS: TestDocumentsCalendarDeadlines (11.19s)
+--- PASS: TestDocumentsStorageVersionsMoves (67.84s)
+--- PASS: TestDocumentsLawCraftEditor (4.79s)
+--- PASS: TestDocumentsDocTenderCorpus (52.30s)
+--- PASS: TestDocumentsScreens (35.85s)
+--- PASS: TestDocumentsDocTenderTokensAndMCP (4.89s)
 PASS
-ok  	github.com/CharitonMedia/togavsu/internal/core	184.418s
---- PASS: TestEditorDelayedSaveCannotSupersedeRetry (1.40s)
+ok  	github.com/CharitonMedia/togavsu/internal/core	176.921s
+--- PASS: TestEditorDelayedSaveCannotSupersedeRetry (9.30s)
     e2e_pg_test.go:211: browser save: Saved as version 2; console errors: []; failed requests: []
     e2e_pg_test.go:211: browser save: Save unconfirmed; console errors: [Failed to load resource: net::ERR_EMPTY_RESPONSE]; failed requests: []
-    e2e_pg_test.go:211: browser save: Not saved; console errors: [Failed to load resource: net::ERR_EMPTY_RESPONSE Failed to load resource: the server responded with a status of 409 (Conflict)]; failed requests: [409 /files/01a26d78-9e65-7fb8-ba88-f7bbd4c3fe68/edit/save]
+    e2e_pg_test.go:211: browser save: Newer version available; console errors: [Failed to load resource: net::ERR_EMPTY_RESPONSE Failed to load resource: the server responded with a status of 409 (Conflict)]; failed requests: [409 /files/01a26d85-7adc-72a1-bbe3-8dc38e6cab2a/edit/save]
     e2e_pg_test.go:211: browser save: Saved as version 2; console errors: [Failed to load resource: net::ERR_EMPTY_RESPONSE]; failed requests: []
---- PASS: TestBrowserEditPageE2E (110.13s)
-    --- PASS: TestBrowserEditPageE2E/confirmed (27.40s)
-    --- PASS: TestBrowserEditPageE2E/lost-response (22.79s)
-    --- PASS: TestBrowserEditPageE2E/history-conflict (36.86s)
-    --- PASS: TestBrowserEditPageE2E/lost-request (23.07s)
---- PASS: TestEditPageSendsEachOpenCommandAsItsOwnJob (0.38s)
---- PASS: TestPGEditPageOpensSavesAndShowsTheLock (7.59s)
---- PASS: TestEditorLegacyTabAcrossUpdate (8.28s)
+--- PASS: TestBrowserEditPageE2E (118.45s)
+    --- PASS: TestBrowserEditPageE2E/confirmed (29.23s)
+    --- PASS: TestBrowserEditPageE2E/lost-response (24.79s)
+    --- PASS: TestBrowserEditPageE2E/history-conflict (36.80s)
+    --- PASS: TestBrowserEditPageE2E/lost-request (27.63s)
+--- PASS: TestEditPageSendsEachOpenCommandAsItsOwnJob (0.42s)
+--- PASS: TestPGEditPageOpensSavesAndShowsTheLock (1.15s)
+--- PASS: TestEditorLegacyTabAcrossUpdate (1.33s)
 PASS
-ok  	github.com/CharitonMedia/togavsu/internal/editor	127.789s
+ok  	github.com/CharitonMedia/togavsu/internal/editor	130.678s
