@@ -207,3 +207,30 @@ await new Promise(r => setImmediate(r));
 sandbox.confirm = () => false;
 send({type: "wordcraft:save", bytes: new ArrayBuffer(17)});
 if (refused !== 1 || !elements.message.textContent.includes("earlier save is unconfirmed")) throw Error("Refusal erased previous uncertainty");
+
+// A rejected newer snapshot remains dirty through an older confirmation.
+const requestSave = () => send({type: "wordcraft:save", bytes: new ArrayBuffer(18)});
+sandbox.confirm = () => true;
+sandbox.fetch = () => new Promise(resolve => { finish = resolve; });
+requestSave();
+sandbox.confirm = () => false;
+requestSave();
+send({type: "wordcraft:dirty", dirty: false});
+finish(new Response('{"number":9}', {status:201}));
+await new Promise(r => setImmediate(r));
+let protectedDraft = false;
+listeners.beforeunload({preventDefault() { protectedDraft = true; }});
+if (!protectedDraft || elements.state.textContent !== "Unsaved changes") throw Error("Declined snapshot was marked saved");
+
+// A slow refusal resolves its own warning when no earlier save is uncertain.
+let prompts = 0;
+sandbox.confirm = () => { prompts++; return true; };
+requestSave();
+listeners.deadline();
+finish(new Response("{}", {status:409}));
+await new Promise(r => setImmediate(r));
+if (elements.state.textContent !== "Not saved" || elements.message.textContent.includes("earlier save")) throw Error("Late refusal stayed uncertain");
+requestSave();
+if (prompts) throw Error("Spurious retry prompt after a late refusal");
+finish(new Response('{"number":10}', {status:201}));
+await new Promise(r => setImmediate(r));

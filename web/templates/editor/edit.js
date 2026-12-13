@@ -85,7 +85,11 @@
       return;
     }
     if (uncertain &&
-        !confirm("The previous save may have created a version. Check version history first. Save another version?")) return;
+        !confirm("The previous save may have created a version. Check version history first. Save another version?")) {
+      overflow = true;
+      show("This save was cancelled. Your latest changes are still open.");
+      return;
+    }
     dirty = false;
     overflow = false;
     queued.push({name: name, bytes: new Blob([m.bytes], {type: "application/octet-stream"})});
@@ -113,7 +117,7 @@
     var deadline, attempt = ++generation;
     function unconfirmed(pending) {
       if (generation !== attempt) return;
-      uncertain = true;
+      if (!pending) uncertain = true;
       saveIssue = "Save unconfirmed";
       setState(saveIssue, "dirty");
       if (stopWaiting) stopWaiting.hidden = !pending;

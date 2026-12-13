@@ -52,6 +52,10 @@ try {
   await new Promise((r) => setTimeout(r, 3000));
   if (shots) await page.screenshot({ path: path.join(shots, "edit-open.png") });
   const frame = await page.$("#frame");
+  const checkStopHidden = async () => {
+    if (await page.$eval("#stop-waiting button", el => el.getClientRects().length)) throw Error("Idle Stop waiting button is visible");
+  };
+  await checkStopHidden();
   const box = await frame.boundingBox();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 3);
   await page.keyboard.press("End");
@@ -99,6 +103,7 @@ try {
   } else {
     await until(async () => /^Saved as version/.test(await page.$eval("#state", (e) => e.textContent)), 30000, "the save");
   }
+  await checkStopHidden();
   out.state = await page.$eval("#state", (e) => e.textContent);
   out.saved = true;
   if (shots) await page.screenshot({ path: path.join(shots, "edit-" + mode + "-result.png") });
