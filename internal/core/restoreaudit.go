@@ -265,7 +265,7 @@ func (b *backups) retryRestoreAudit(ctx context.Context, delay time.Duration) {
 			} else if ctx.Err() == nil {
 				log.Printf("core: restore audit recovery will retry: %v", err)
 			}
-			delay = min(2*delay, time.Minute)
+			delay = min(2*delay, domain.RestoreAuditRetryLimit)
 			timer.Reset(delay)
 		}
 	}

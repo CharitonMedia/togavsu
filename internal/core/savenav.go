@@ -21,6 +21,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
 // The shell sends a form save by fetch while a restore could be near
@@ -297,7 +298,9 @@ func saveNavigationWith(answers *saveAnswers, owner answerOwner, next http.Handl
 			next.ServeHTTP(w, r)
 			return
 		}
-		s := &saveWriter{ResponseWriter: w}
+		ctx, proxyErr := modules.WithProxyError(r.Context())
+		r = r.WithContext(ctx)
+		s := &saveWriter{ResponseWriter: w, proxyErr: proxyErr}
 		if sess, viewer, ok := ownerKey(owner, r); ok {
 			s.answers, s.owner, s.req = answers, owner, r
 			s.beforeSession, s.beforeReadable = sess, viewer.readable
@@ -311,8 +314,9 @@ func saveNavigationWith(answers *saveAnswers, owner answerOwner, next http.Handl
 // holds a page answer as savedAnswer.
 type saveWriter struct {
 	http.ResponseWriter
-	wrote bool
-	moved bool
+	proxyErr *modules.ProxyError
+	wrote    bool
+	moved    bool
 
 	answers        *saveAnswers
 	owner          answerOwner
@@ -346,7 +350,9 @@ func (s *saveWriter) WriteHeader(code int) {
 	// Distinguish that response from a legacy proxy's unmarked gateway error.
 	switch code {
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		if s.Header().Get("Togavsu-Unavailable") == "" {
+		if s.proxyErr != nil && s.proxyErr.Err != nil {
+			s.Header().Del("Togavsu-Save-Response")
+		} else if s.Header().Get("Togavsu-Unavailable") == "" {
 			s.Header().Set("Togavsu-Save-Response", "1")
 		}
 	}
@@ -448,6 +454,15 @@ func (s *saveWriter) finish() {
 	}
 	h.Set(saveLocation, u.RequestURI())
 	h.Set(saveAnswerHeader, "1")
+	// Load sandboxed module HTML as a real document so the browser enforces
+	// every response policy, including the proxy's opaque-origin sandbox.
+	for _, policy := range s.header.Values("Content-Security-Policy") {
+		for _, part := range strings.FieldsFunc(policy, func(r rune) bool { return r == ';' || r == ',' }) {
+			if words := strings.Fields(part); len(words) > 0 && strings.EqualFold(words[0], "sandbox") {
+				h.Set("Togavsu-Frame-Answer", "1")
+			}
+		}
+	}
 	h.Set("Cache-Control", "no-store")
 	s.ResponseWriter.WriteHeader(http.StatusNoContent)
 }

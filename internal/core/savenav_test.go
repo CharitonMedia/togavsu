@@ -9,6 +9,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
 // A save the shell sends by fetch gets a redirect to another site back as 204 with
@@ -384,5 +385,40 @@ func TestMissingSaveAnswerReturnsToLocalPage(t *testing.T) {
 		if got := w.Header().Get("Location"); got != "/" {
 			t.Fatalf("unexpected fallback %q", got)
 		}
+	}
+}
+
+func TestSaveNavigationProxyFailureIsNotAHandlerAnswer(t *testing.T) {
+	w := httptest.NewRecorder()
+	s := saveWriter{ResponseWriter: w, proxyErr: &modules.ProxyError{Err: http.ErrAbortHandler}}
+	s.WriteHeader(http.StatusBadGateway)
+	if w.Header().Get("Togavsu-Save-Response") != "" {
+		t.Fatal("proxy failure marked as handler answer")
+	}
+}
+
+func TestSaveNavigationModuleAnswerKeepsSandbox(t *testing.T) {
+	const sandbox = "sandbox allow-forms allow-scripts"
+	h := saveNavigationWith(newSaveAnswers(), func(*http.Request) (answerViewer, bool) { return answerViewer{who: "user-1|s1|staff|false"}, true }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Add("Content-Security-Policy", sandbox)
+		w.WriteHeader(422)
+		_, _ = w.Write([]byte("<form></form>"))
+	}))
+	post := httptest.NewRequest("POST", "https://firm.example/billing/timer", nil)
+	post.Header.Set(saveHeader, "1")
+	cookie := &http.Cookie{Name: identity.SessionCookie("").Name, Value: "sess-1"}
+	post.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, post)
+	if w.Header().Get("Togavsu-Frame-Answer") != "1" {
+		t.Fatalf("no module marker: %v", w.Header())
+	}
+	get := httptest.NewRequest("GET", w.Header().Get(saveLocation), nil)
+	get.AddCookie(cookie)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, get)
+	if w.Code != 422 || w.Header().Get("Content-Security-Policy") != sandbox {
+		t.Fatalf("module replay %d %v", w.Code, w.Header())
 	}
 }

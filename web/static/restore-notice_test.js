@@ -882,6 +882,23 @@ function keptResponse(next) {
     ? { status: 204, headers: { "togavsu-location": keptURL, "togavsu-answer": "1" } }
     : url.includes("togavsu_answer=") ? next : { status: 200, body: { state: "none" } };
 }
+test("a module validation page loads with its own policy and the draft stays mounted", async () => {
+  const p = load({respond: (now, url, init) => isPost(init)
+    ? {status: 204, headers: {"togavsu-location": keptURL, "togavsu-answer": "1", "togavsu-frame-answer": "1"}}
+    : {status: 200, body: {state: "none"}}});
+  await p.flush();
+  const f = form(p, {method: "post", action: "/billing/timer"});
+  p.doc.dispatch("submit", {target: f});
+  await p.flush();
+  const frame = p.doc.body.getElementsByTagName("iframe")[0];
+  assert.match(frame.src, /togavsu_answer=/);
+  assert.match(frame.getAttribute("sandbox"), /allow-forms/);
+  assert.doesNotMatch(frame.getAttribute("sandbox"), /allow-same-origin/);
+  assert.ok(p.doc.body.getElementsByTagName("form").includes(f));
+  frame.parentNode.getElementsByTagName("button")[0].dispatch("click");
+  assert.strictEqual(p.doc.body.getElementsByTagName("iframe").length, 0);
+});
+
 test("a kept replacement module validation page remains isolated", async () => {
   const p = load({respond: keptResponse({status: 422, headers: {...keptHeaders,
     "content-security-policy": "default-src 'self', sandbox allow-forms"}, text: "<p>Fix the hours</p>"})});

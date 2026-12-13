@@ -583,7 +583,7 @@ func fixedSite(path, fn string) bool {
 		// Private modes for the file that keeps the restore Idempotency-Key answers and
 		// its folder and lock, and one keyed request at a time. How long an answer is
 		// kept is api.idempotency_retention_hours.
-		return fn == "save" || fn == "lockFile" || fn == "runSlot"
+		return fn == "saveChecked" || fn == "writeDurable" || fn == "lockFile" || fn == "runSlot"
 	case strings.HasSuffix(slash, "internal/core/backup_upload.go"):
 		// Private files and the byte counts and zero offset in Content-Range.
 		switch fn {

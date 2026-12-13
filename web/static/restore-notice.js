@@ -473,23 +473,50 @@
   // current form. Never follow a redirect to a bare form, login, or maintenance
   // page: none is the answer to the POST. A response without the replay marker
   // is not the saved answer, even if it is a successful HTML GET.
+  function showAnswerFrame(frame) {
+    // Keep the original draft mounted even if the module or replay goes away.
+    var panel = el("section");
+    var back = el("button", "Return to original form");
+    back.setAttribute("type", "button");
+    back.addEventListener("click", function () {
+      if (panel.parentNode) panel.parentNode.removeChild(panel);
+      if (previous && previous.focus) previous.focus();
+    });
+    var previous = document.activeElement;
+    panel.appendChild(back);
+    frame.setAttribute("width", "100%");
+    frame.setAttribute("height", "480");
+    panel.appendChild(frame);
+    document.body.appendChild(panel);
+    back.focus();
+    if (panel.scrollIntoView) panel.scrollIntoView({ block: "start" });
+  }
   function isolatedAnswer(t) {
     var frame = el("iframe");
     frame.setAttribute("sandbox", "");
     frame.setAttribute("title", "Save response");
     frame.setAttribute("referrerpolicy", "no-referrer");
     frame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; base-uri &apos;none&apos;; form-action &apos;none&apos;">' + t;
-    document.body.textContent = "";
-    document.body.appendChild(frame);
-    stopPage();
+    showAnswerFrame(frame);
   }
-  function receiveKeptPage(moved, form, action) {
+  function receiveKeptPage(moved, form, action, modulePage) {
     var u, here;
     try {
       here = new URL(window.location.href);
       u = new URL(moved, here.href);
     } catch (e) { return lostAnswer(); }
     if (u.origin !== here.origin || !u.searchParams.has("togavsu_answer")) return lostAnswer();
+    if (modulePage) {
+      // The browser applies all of the response CSPs on this one-time GET.
+      // Retain the staff sandbox even if a restart redirects the frame.
+      var frame = el("iframe");
+      frame.setAttribute("sandbox", "allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox");
+      frame.setAttribute("referrerpolicy", "no-referrer");
+      frame.setAttribute("title", "Module save response");
+      frame.src = u.href;
+      showAnswerFrame(frame);
+      return null;
+    }
     return fetch(u.href, { credentials: "same-origin", redirect: "manual", cache: "no-store", headers: { Accept: "text/html" } }).then(function (r) {
       if (r.redirected || !r.headers || r.headers.get("Togavsu-Answer") !== "1") return lostAnswer();
       var policy = r.headers.get("Content-Security-Policy") || "";
@@ -646,7 +673,7 @@
       // follow one to another site, like a payment provider's card page.
       var moved = (r.headers && r.headers.get && r.headers.get("Togavsu-Location")) || "";
       var signOut = /\/(?:logout|portal\/sign-out)(?:[?#]|$)/.test(action);
-      if (moved && r.headers.get("Togavsu-Answer") === "1") return receiveKeptPage(moved, f, action);
+      if (moved && r.headers.get("Togavsu-Answer") === "1") return receiveKeptPage(moved, f, action, r.headers.get("Togavsu-Frame-Answer") === "1");
       if (moved) return receiveRedirect(moved, action, signOut, null, r.status === 204);
       if (r.redirected) return receiveRedirect(r.url, action, signOut, r);
       // A connection that drops while the answer is read leaves the save's outcome
