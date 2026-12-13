@@ -1209,6 +1209,7 @@
         "docs/build/reports/release-final.json",
         "scripts/release/",
         "scripts/ci/qa-image/Dockerfile",
+        "scripts/ci/run-tagged-acceptance.sh",
         ".github/workflows/product-ci.yml",
         ".github/workflows/release-acceptance.yml",
         "scripts/test_product_ci_cadence.py",
