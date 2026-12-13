@@ -32,8 +32,10 @@ const sandbox = {
   window: { addEventListener: (type, fn) => { listeners[type] = fn; } },
   location: { origin: "https://firm.example" },
   fetch: async (url) => (String(url).endsWith("/edit/context") ? respond(context) : respond({}, { "X-File-Name": "Letter.docx" })),
-  setInterval: () => 0,
-  setTimeout: () => 0,
+  AbortController,
+  setInterval: fn => { listeners.renew = fn; },
+  setTimeout: fn => { listeners.deadline = fn; return 1; },
+  clearTimeout: () => { delete listeners.deadline; },
   console,
 };
 vm.runInNewContext(fs.readFileSync(script, "utf8"), sandbox);
@@ -88,3 +90,25 @@ if (versions.join() !== "4") throw Error("Overlapping version writes");
 finish();
 await new Promise(r => setImmediate(r));
 if (versions.join() !== "4,5" || elements.state.textContent !== "Saved as version 5") throw Error("Queued save lost");
+
+// An unresponsive server can stall either before or after sending headers.
+for (const body of [false, true]) {
+  let attempts = 0;
+  sandbox.confirm = () => true;
+  sandbox.fetch = async (_, {signal}) => {
+    attempts++;
+    const stalled = new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error("timeout"))));
+    return body ? {status: 201, json: () => stalled} : stalled;
+  };
+  send({type: "wordcraft:save", bytes: new ArrayBuffer(6)});
+  send({type: "wordcraft:save", bytes: new ArrayBuffer(7)});
+  await new Promise(r => setImmediate(r));
+  listeners.deadline();
+  await new Promise(r => setImmediate(r));
+  if (attempts !== 1 || elements.state.textContent !== "Save unconfirmed" || elements.frame.hidden) throw Error("Stalled version not protected");
+}
+sandbox.fetch = async () => new Response("{}", {status: 409});
+listeners.renew();
+await new Promise(r => setImmediate(r));
+const warning = elements.message.textContent;
+if (!warning.includes("check version history") || !warning.includes("edit lock") || warning.includes("Download")) throw Error("Lost recovery guidance");

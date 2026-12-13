@@ -21,7 +21,12 @@
   var saving = false, queued = [], saveIssue = "";
   var RENEW_MS = 60 * 1000;
 
-  function show(text) { message.textContent = text; message.hidden = !text; }
+  var saveNotice = "", lockNotice = "";
+  function show(text) {
+    message.textContent = [saveNotice, lockNotice, text].filter(Boolean).join(" ");
+    message.hidden = !message.textContent;
+  }
+  function reportSave(text) { saveNotice = text; show(""); }
   function setState(text, cls) { state.textContent = text; state.className = "tag" + (cls ? " " + cls : ""); }
   function headers(extra) {
     var h = { "X-CSRF-Token": csrf };
@@ -76,10 +81,13 @@
     var m = queued.shift();
     saving = true;
     saveIssue = "";
-    show("");
+    reportSave("");
     setState("Saving…");
+    // Abort covers both waiting for headers and reading the version body.
+    var request = new AbortController();
+    var deadline = setTimeout(function () { request.abort(); }, 60 * 1000);
     fetch(base + "/edit/save", {
-      method: "POST", credentials: "same-origin", body: m.bytes,
+      method: "POST", credentials: "same-origin", body: m.bytes, signal: request.signal,
       headers: headers({ "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(m.name) })
     }).then(function (res) {
       if (res.redirected) throw new Error();
@@ -89,7 +97,7 @@
               (!body || body.code !== "restore_in_progress")) throw new Error();
           saveIssue = "Not saved";
           setState(saveIssue, "dirty");
-          show("Togavsu refused this save. " + (body && body.message ? body.message + " " : "") +
+          reportSave("Togavsu refused this save. " + (body && body.message ? body.message + " " : "") +
             "Your changes are still in the editor.");
         });
       }
@@ -101,15 +109,16 @@
     }).catch(function () {
       saveIssue = "Save unconfirmed";
       setState(saveIssue, "dirty");
-      show("Togavsu may have saved a new version. Keep the editor open and check version history before saving again.");
+      reportSave("Togavsu may have saved a new version. Keep the editor open and check version history before saving again.");
     }).finally(function () {
+      clearTimeout(deadline);
       saving = false;
       if (!queued.length) return;
       if (!saveIssue) return saveNext();
       // Never create another version automatically after an uncertain outcome.
       // The user can submit the current document again after checking history.
       queued.length = 0;
-      show(message.textContent + " Later saves were stopped. Your latest changes remain open.");
+      reportSave(saveNotice + " Later saves were stopped. Your latest changes remain open.");
     });
   }
 
@@ -130,9 +139,19 @@
   function renew() {
     if (lost || closing) return;
     fetch(api + "/lock/renew", { method: "POST", credentials: "same-origin", headers: headers() }).then(function (res) {
-      if (res.ok) return;
-      lost = true;
-      problem(res).then(function (m) { show("You no longer hold the edit lock (" + m + "). Save a copy with Download, then reopen the file."); });
+      if (res.ok) {
+        if (!lockNotice) return;
+        lockNotice = "";
+      } else if (res.status >= 400 && res.status < 500) {
+        lost = true;
+        lockNotice = "The edit lock was refused. Keep this draft open and copy your changes before reopening the file.";
+      } else {
+        lockNotice = "The edit lock could not be renewed. Keep this draft open and copy your changes.";
+      }
+      show("");
+    }).catch(function () {
+      lockNotice = "The edit lock could not be renewed. Keep this draft open and copy your changes.";
+      show("");
     });
   }
 
