@@ -388,7 +388,7 @@ func TestRestoreCountdownSchedulesWarnsAndStarts(t *testing.T) {
 	if a := f.last(t); a.d < 10*time.Minute-time.Second || a.d > 10*time.Minute {
 		t.Fatalf("countdown armed for %s", a.d)
 	}
-	if got := auditOrder(t, admin, heldBackup); len(got) != 1 || got[0] != "scheduled" {
+	if got := auditOrder(t, admin, heldBackup); strings.Join(got, ",") != "schedule_requested,scheduled" {
 		t.Fatalf("audit after scheduling = %v", got)
 	}
 	if !strings.Contains(auditFields(t, admin, "restore", heldBackup), `"new_value":"backup `+heldBackup+`"`) {
@@ -439,7 +439,7 @@ func TestRestoreCountdownSchedulesWarnsAndStarts(t *testing.T) {
 	if r := admin.do("DELETE", "/api/v1/restores/scheduled", nil); r.code != http.StatusNotFound {
 		t.Fatalf("second call-off: %d", r.code)
 	}
-	if got := auditOrder(t, admin, heldBackup); len(got) != 2 || got[1] != "cancelled" {
+	if got := auditOrder(t, admin, heldBackup); strings.Join(got, ",") != "schedule_requested,scheduled,cancelled" {
 		t.Fatalf("audit after calling off = %v", got)
 	}
 	n = f.notice(t, staff)
@@ -475,7 +475,7 @@ func TestRestoreCountdownSchedulesWarnsAndStarts(t *testing.T) {
 	if got := f.sup.asked(); len(got) != 1 || got[0] != heldBackup {
 		t.Fatalf("supervisor asked to restore %v, want %s once", got, heldBackup)
 	}
-	if got := auditOrder(t, admin, heldBackup); strings.Join(got, ",") != "scheduled,cancelled,scheduled,started" {
+	if got := auditOrder(t, admin, heldBackup); strings.Join(got, ",") != "schedule_requested,scheduled,cancelled,schedule_requested,scheduled,started" {
 		t.Fatalf("audit after the countdown ran out = %v", got)
 	}
 	if !strings.Contains(auditFields(t, admin, "restore", heldBackup), `"actor_id":"`+f.me+`"`) {
@@ -677,7 +677,7 @@ func TestRestoreCountdownForAnUpload(t *testing.T) {
 	if n := f.notice(t, f.staff); n["state"] != "scheduled" || n["backup_made_at"] != "2026-11-12T09:00:00Z" {
 		t.Fatalf("upload notice = %v", n)
 	}
-	if got := auditOrder(t, admin, held[:32]); strings.Join(got, ",") != "scheduled" {
+	if got := auditOrder(t, admin, held[:32]); strings.Join(got, ",") != "schedule_requested,scheduled" {
 		t.Fatalf("upload audit = %v", got)
 	}
 	f.clk.advance(5 * time.Minute)
@@ -685,7 +685,7 @@ func TestRestoreCountdownForAnUpload(t *testing.T) {
 	if got := f.sup.asked(); len(got) != 1 || got[0] != heldBackup {
 		t.Fatalf("supervisor asked %v", got)
 	}
-	if got := auditOrder(t, admin, held[:32]); strings.Join(got, ",") != "scheduled,started" {
+	if got := auditOrder(t, admin, held[:32]); strings.Join(got, ",") != "schedule_requested,scheduled,started" {
 		t.Fatalf("upload audit after start = %v", got)
 	}
 	// The restore it started still runs, so a second is refused before its body is read.
@@ -754,7 +754,7 @@ func TestRestoreCountdownRechecksTheAdminWhoSetIt(t *testing.T) {
 			t.Fatalf("%s: notice = %v", tc.name, n)
 		}
 		got := auditOrder(t, f.admin, heldBackup)
-		if want := 2 * (i + 1); len(got) != want || got[len(got)-2] != "scheduled" || got[len(got)-1] != "did_not_start" {
+		if want := 3 * (i + 1); len(got) != want || got[len(got)-2] != "scheduled" || got[len(got)-1] != "did_not_start" {
 			t.Fatalf("%s: audit = %v", tc.name, got)
 		}
 	}
@@ -1105,7 +1105,7 @@ func TestRestoreWritesReplayTheirIdempotencyKey(t *testing.T) {
 	if r := admin.do("POST", "/api/v1/restores", set, "Idempotency-Key", "set-1"); r.code != http.StatusAccepted || r.body != first.body {
 		t.Fatalf("replay after a field key change: %d %s", r.code, r.body)
 	}
-	if got := auditOrder(t, admin, heldBackup); strings.Join(got, ",") != "scheduled" {
+	if got := auditOrder(t, admin, heldBackup); strings.Join(got, ",") != "schedule_requested,scheduled" {
 		t.Fatalf("a replay wrote audit %v", got)
 	}
 	other := map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "reason": "Other"}
@@ -1740,6 +1740,7 @@ func TestRestoreCountdownChecksAnUploadFirst(t *testing.T) {
 	damaged := append([]byte(nil), good...)
 	damaged[len(damaged)-10] ^= 0xff
 	cases := map[string][]byte{
+		"missing exported file":   testArchivePayload(t, "20261001T080000Z-0123456789abcdef", f.passOK, dumpSum, incompleteFileExport(t)),
 		"not an archive":          []byte("ARCHIVE"),
 		"damaged":                 damaged,
 		"another installation's":  archive("20261001T080000Z-0123456789abcdef", "another installation's passphrase", dumpSum),
@@ -1892,6 +1893,10 @@ func testArchive(t *testing.T, id, pass, sum string) []byte {
 // manifest, the older layout a restore refuses even when every checksum holds.
 func testArchiveWithFiles(t *testing.T, id, pass, sum string, files ...[]byte) []byte {
 	t.Helper()
+	return testArchivePayload(t, id, pass, sum, nil, files...)
+}
+
+func testArchivePayload(t *testing.T, id, pass, sum string, export []byte, files ...[]byte) []byte {
 	var plain, out bytes.Buffer
 	tw := tar.NewWriter(&plain)
 	m := supervisor.Manifest{Format: "togavsu-backup-v1", ID: id, DumpSHA256: sum}
@@ -1900,6 +1905,10 @@ func testArchiveWithFiles(t *testing.T, id, pass, sum string, files ...[]byte) [
 		body []byte
 	}
 	var stored []entry
+	if export != nil {
+		m.FileBytes = &supervisor.ManifestFileBytes{Name: "files/bytes.tar", SHA256: fmt.Sprintf("%x", sha256.Sum256(export)), Bytes: int64(len(export))}
+		stored = append(stored, entry{m.FileBytes.Name, export})
+	}
 	for _, body := range files {
 		fs := fmt.Sprintf("%x", sha256.Sum256(body))
 		m.Files = append(m.Files, supervisor.ManifestFile{Name: "doc-" + fs[:8], SHA256: fs})
@@ -1931,6 +1940,7 @@ func TestRestoreCountdownChecksAStoredBackupFirst(t *testing.T) {
 	damaged := testArchive(t, heldBackup, f.passOK, testDumpSum)
 	damaged[len(damaged)-10] ^= 0xff
 	for name, archive := range map[string][]byte{
+		"missing exported file":   testArchivePayload(t, heldBackup, f.passOK, testDumpSum, incompleteFileExport(t)),
 		"missing":                 nil,
 		"damaged":                 damaged,
 		"dump checksum off":       testArchive(t, heldBackup, f.passOK, strings.Repeat("0", 64)),
@@ -2197,6 +2207,9 @@ func TestRestoreFinalWriteFailureCancelsTimer(t *testing.T) {
 	}
 	timer := f.last(t)
 	timer.fire()
+	if got := auditOrder(t, f.admin, heldBackup); strings.Join(got, ",") != "schedule_requested,schedule_failed" {
+		t.Fatalf("refused schedule audit: %v", got)
+	}
 	if !timer.stopped || b.sched.peek() != nil || len(f.sup.asked()) != 0 {
 		t.Fatal("uncommitted countdown escaped")
 	}
@@ -2368,4 +2381,21 @@ func TestRestoreShutdownDoesNotBlockHTTPDrain(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	f.app.WaitRestores(ctx)
+}
+
+func incompleteFileExport(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	raw := []byte(fmt.Sprintf(`[{"object_id":"missing","size_bytes":1,"sha256":"%s"}]`, strings.Repeat("a", 64)))
+	if err := tw.WriteHeader(&tar.Header{Name: "files-manifest.json", Typeflag: tar.TypeReg, Size: int64(len(raw))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

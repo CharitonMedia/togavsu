@@ -356,6 +356,11 @@ func (s *saveWriter) WriteHeader(code int) {
 			s.Header().Set("Togavsu-Save-Response", "1")
 		}
 	}
+	// Let fetch follow method-preserving redirects with the original body.
+	if code == http.StatusTemporaryRedirect || code == http.StatusPermanentRedirect {
+		s.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if code >= http.StatusMultipleChoices && code < http.StatusBadRequest && code != http.StatusNotModified {
 		if loc := s.Header().Get("Location"); loc != "" {
 			h := s.Header()
@@ -506,5 +511,30 @@ func (a *App) answerOwner(r *http.Request) (answerViewer, bool) {
 		roles = append(roles, string(role))
 	}
 	sort.Strings(roles)
-	return answerViewer{who: fmt.Sprintf("%s|%s|%s|%t", p.UserID, p.SessionID, strings.Join(roles, ","), p.MustChangePassword), readable: readable}, true
+	who := fmt.Sprintf("%s|%s|%s|%t", p.UserID, p.SessionID, strings.Join(roles, ","), p.MustChangePassword)
+	// Bind both sides of the save and its later replay to the live module,
+	// version and grants. A disabled or replaced module cannot replay old HTML.
+	if a.Modules != nil {
+		id := ""
+		if d := modules.DomainOf(r.URL.Path); d != "" {
+			id, err = a.Modules.Replacement(r.Context(), d)
+			if err != nil {
+				return answerViewer{}, false
+			}
+		} else if strings.HasPrefix(r.URL.Path, "/m/") {
+			id, _, _ = strings.Cut(strings.TrimPrefix(r.URL.Path, "/m/"), "/")
+		}
+		if id != "" {
+			in, err := a.Modules.Installed(r.Context(), id)
+			if err != nil || !in.Enabled {
+				return answerViewer{}, false
+			}
+			grants, err := a.Modules.IssueContext(r.Context(), p, id, "")
+			if err != nil {
+				return answerViewer{}, false
+			}
+			who += fmt.Sprintf("|module:%q:%q:%q:%q", id, in.Version, in.TokenID, grants.AllowedOperations)
+		}
+	}
+	return answerViewer{who: who, readable: readable}, true
 }

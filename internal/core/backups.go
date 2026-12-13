@@ -1512,10 +1512,18 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 			b.sched.release(pend)
 			return 0, nil, err
 		}
-		if err := b.recordRestore(r.Context(), p, req.src.entity(), "scheduled", req.src.desc()); err != nil {
+		if err := b.recordRestore(r.Context(), p, req.src.entity(), "schedule_requested", req.src.desc()); err != nil {
 			b.sched.release(pend)
 			return 0, nil, err
 		}
+		outcome := "schedule_failed"
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), domain.RestoreAuditRetryLimit)
+			defer cancel()
+			if err := b.recordRestore(ctx, p, req.src.entity(), outcome, req.src.desc()); err != nil {
+				log.Printf("backups: could not record restore schedule outcome %s: %v", outcome, err)
+			}
+		}()
 		if pend.formOwned {
 			due := b.formUploadDeadline(req.warning).UTC().Format(time.RFC3339Nano)
 			// Written whole and renamed into place, so a sweep running beside this never
@@ -1548,6 +1556,7 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 			b.dropFormUpload(pend)
 			return 0, nil, err
 		}
+		outcome = "scheduled"
 		return http.StatusAccepted, pend.json(), nil
 	}
 	if err := b.sched.claim(); err != nil {

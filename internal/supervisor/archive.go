@@ -344,7 +344,17 @@ func CheckArchive(r io.Reader, id, passphrase string) (Manifest, error) {
 				body = io.TeeReader(tr, &raw)
 			}
 			h := sha256.New()
+			if name == fileBytesName {
+				// Validate the nested tar while hashing its complete outer entry,
+				// including any padding. No decrypted file data is written to disk.
+				if err := checkCountdownExport(io.TeeReader(body, h)); err != nil {
+					return man, err
+				}
+			}
 			n, err := io.Copy(h, body)
+			if name == fileBytesName {
+				n = hdr.Size
+			}
 			if err != nil {
 				return man, err
 			}
@@ -372,4 +382,50 @@ func CheckArchive(r io.Reader, id, passphrase string) (Manifest, error) {
 	})
 	clear(key)
 	return man, err
+}
+
+// checkCountdownExport enforces the same manifest and object checks as
+// checkFileExport on the streaming archive, before writers are stopped.
+func checkCountdownExport(r io.Reader) error {
+	tr := tar.NewReader(r)
+	head, err := tr.Next()
+	if err != nil || head.Name != fileManifestName || head.Typeflag != tar.TypeReg || head.Size > maxFileManifest {
+		return ErrArchive
+	}
+	var list []exportObject
+	dec := json.NewDecoder(tr)
+	if dec.Decode(&list) != nil || dec.Decode(new(any)) != io.EOF {
+		return ErrArchive
+	}
+	want := make(map[string]exportObject, len(list))
+	for _, o := range list {
+		if _, dup := want[o.ObjectID]; dup || o.ObjectID == "" || o.Size < 0 || len(o.SHA256) != sha256.Size*2 {
+			return ErrArchive
+		}
+		want[o.ObjectID] = o
+	}
+	for {
+		entry, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return ErrArchive
+		}
+		id, ok := strings.CutPrefix(entry.Name, "objects/")
+		obj, listed := want[id]
+		if !ok || !listed || entry.Typeflag != tar.TypeReg {
+			return ErrArchive
+		}
+		h := sha256.New()
+		n, err := io.Copy(h, tr)
+		if err != nil || n != obj.Size || obj.SHA256 != hex.EncodeToString(h.Sum(nil)) {
+			return ErrChecksum
+		}
+		delete(want, id)
+	}
+	if len(want) != 0 {
+		return ErrArchive
+	}
+	return nil
 }

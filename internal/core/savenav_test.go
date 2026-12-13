@@ -1,6 +1,7 @@
 package core
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -399,7 +400,10 @@ func TestSaveNavigationProxyFailureIsNotAHandlerAnswer(t *testing.T) {
 
 func TestSaveNavigationModuleAnswerKeepsSandbox(t *testing.T) {
 	const sandbox = "sandbox allow-forms allow-scripts"
-	h := saveNavigationWith(newSaveAnswers(), func(*http.Request) (answerViewer, bool) { return answerViewer{who: "user-1|s1|staff|false"}, true }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	grant := "log_time"
+	h := saveNavigationWith(newSaveAnswers(), func(*http.Request) (answerViewer, bool) {
+		return answerViewer{who: "user-1|s1|staff|false|module:" + grant}, true
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Header().Add("Content-Security-Policy", sandbox)
 		w.WriteHeader(422)
@@ -416,9 +420,44 @@ func TestSaveNavigationModuleAnswerKeepsSandbox(t *testing.T) {
 	}
 	get := httptest.NewRequest("GET", w.Header().Get(saveLocation), nil)
 	get.AddCookie(cookie)
+	grant = "revoked"
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, get)
+	if w.Code != http.StatusSeeOther || w.Header().Get(saveAnswerHeader) != "" || strings.Contains(w.Body.String(), "<form>") {
+		t.Fatalf("revoked grant exposed module answer: %d", w.Code)
+	}
+	grant = "log_time"
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, get)
 	if w.Code != 422 || w.Header().Get("Content-Security-Policy") != sandbox {
 		t.Fatalf("module replay %d %v", w.Code, w.Header())
+	}
+}
+
+func TestSaveNavigationPreservesModuleRedirectBody(t *testing.T) {
+	for _, code := range []int{307, 308} {
+		h := saveNavigation(nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/billing/timer" {
+				http.Redirect(w, r, "/billing/moved", code)
+				return
+			}
+			body, _ := io.ReadAll(r.Body)
+			if r.Method != "POST" || string(body) != "hours=2" {
+				t.Errorf("redirect %d: %s %q", code, r.Method, body)
+			}
+			w.WriteHeader(201)
+		}))
+		srv := httptest.NewServer(h)
+		req, _ := http.NewRequest("POST", srv.URL+"/billing/timer", strings.NewReader("hours=2"))
+		req.Header.Set(saveHeader, "1")
+		res, err := srv.Client().Do(req)
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 201 {
+			t.Fatal(res.Status)
+		}
 	}
 }
