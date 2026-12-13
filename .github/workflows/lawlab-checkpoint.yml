@@ -1,0 +1,81 @@
+name: LawLab integration checkpoint
+run-name: LawLab integration checkpoint for PR ${{ inputs.pr }}
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number targeting integration/data-migration
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: lawlab-checkpoint-${{ inputs.pr }}
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/main' && github.actor == 'pattalkslaw-del'
+    runs-on: [self-hosted, linux, codex-lawlab]
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      PR_NUMBER: ${{ inputs.pr }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Verify pull request and pin revisions
+        id: revisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I docs/build/runner-guard/lawlab-checkpoint.py prepare
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.revisions.outputs.head }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare candidate diff
+        env:
+          BASE_SHA: ${{ steps.revisions.outputs.base }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git -C candidate cat-file -e "$BASE_SHA^{commit}" || git -C candidate fetch origin "$BASE_SHA"
+          python3 -I docs/build/runner-guard/lawlab-checkpoint.py diff
+      - name: Independent Codex review
+        env:
+          PROMPT_FILE: docs/build/prompts/codex-review.md
+        run: bash docs/build/runner-guard/lawlab-review.sh
+      - name: Stage filtered evidence
+        run: |
+          evidence=$(mktemp -d "$RUNNER_TEMP/lawlab-evidence.XXXXXXXX")
+          cp review-context.json "$RUNNER_TEMP/codex-review-output/review-result.json" "$evidence/"
+          echo "LAWLAB_EVIDENCE=$evidence" >> "$GITHUB_ENV"
+      - name: Retain review evidence
+        uses: actions/upload-artifact@ea165f8d65b75b540449e92b4886f43607fa02
+        with:
+          name: lawlab-checkpoint-${{ github.run_attempt }}
+          path: ${{ env.LAWLAB_EVIDENCE }}/
+          if-no-files-found: error
+  publish:
+    needs: review
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: lawlab-checkpoint-${{ github.run_attempt }}
+          path: evidence
+      - name: Publish the verified verdict
+        env:
+          PR_NUMBER: ${{ inputs.pr }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I docs/build/runner-guard/lawlab-checkpoint.py publish evidence

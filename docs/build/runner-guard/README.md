@@ -1,4 +1,14 @@
-# Render-1 review runner guard
+# Checkpoint runner guards
+
+## LawLab integration checkpoint
+
+Use the `LawLab integration checkpoint` workflow from `main` for open PRs targeting `integration/data-migration`. Dispatch it under the repository owner's account with the PR number. It uses a dedicated `codex-lawlab` runner and the `togavsu-review` account's own ChatGPT sign-in. The build runners keep their separate label and do not receive review jobs.
+
+Install `lawlab-job-started.sh` as `/opt/togavsu-lawlab-guard/job-started.sh`, owned by root, and point the dedicated runner's root-owned `.env` at it with `ACTIONS_RUNNER_HOOK_JOB_STARTED`. Keep the runner install and credentials under `/opt`, which the review sandbox hides. Put its workspace under `/var/lib/togavsu-checkpoint`. Install the same pinned Codex profile as on Render-1. On an AppArmor host, scope any user namespace permission to the dedicated review account's Codex executables.
+
+The guard accepts only owner dispatches whose workflow revision matches current `main`. The reviewer has read-only GitHub permissions. It uses the two PR revisions for the diff and `main` for the trusted review scripts. The GitHub-hosted publish job checks the live PR again and records a passing `LawLab Codex checkpoint` commit status linked to the workflow evidence. Check that the evidence covers the current base as well as the head before merging. A base update requires another review even if the head SHA stays the same.
+
+## Render-1
 
 These are reviewed copies of two files that live on Render-1, outside this
 repository, for the render-1-codex GitHub Actions runner. The runner runs as
