@@ -381,6 +381,11 @@ func upSection(sqlText string) string {
 // with the running version (PRD 9.9). A module whose login is off (disabled) has it
 // turned on for the run and off again after, since only a signed-in session can migrate.
 func (s *Schemas) Migrate(ctx context.Context, module, role string, ms []db.Migration) (int, error) {
+	// A previous process may have recorded a migration before its DDL settled.
+	// Never report an install/update complete while such a decision is pending.
+	if err := s.settleMigrationBeforeRetry(ctx, module); err != nil {
+		return 0, err
+	}
 	if err := s.CheckHistory(ctx, module, ms); err != nil {
 		return 0, err
 	}
@@ -395,7 +400,7 @@ func (s *Schemas) Migrate(ctx context.Context, module, role string, ms []db.Migr
 		}
 	}
 	if len(todo) == zero {
-		return zero, nil
+		return zero, s.settleMigrationBeforeRetry(ctx, module)
 	}
 	if err := s.TwoPhaseReady(ctx); err != nil {
 		return zero, err
@@ -422,6 +427,32 @@ func (s *Schemas) Migrate(ctx context.Context, module, role string, ms []db.Migr
 		ran++
 	}
 	return ran, nil
+}
+
+// settleMigrationBeforeRetry attempts normal decision recovery without rolling
+// back undecided migration participants. If another worker holds the recovery
+// lock, or settlement cannot finish, the retry must not report success.
+func (s *Schemas) settleMigrationBeforeRetry(ctx context.Context, module string) error {
+	pending := func() (bool, error) {
+		var found bool
+		err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core.module_two_phase WHERE module_id = $1 AND kind = $2)`, module, kindMig).Scan(&found)
+		return found, err
+	}
+	found, err := pending()
+	if err != nil || !found {
+		return err
+	}
+	if _, err := s.resolveModule(ctx, module, false); err != nil {
+		return err
+	}
+	found, err = pending()
+	if err != nil {
+		return err
+	}
+	if found {
+		return fmt.Errorf("modules: migration settlement for %s is still pending; retry after recovery", module)
+	}
+	return nil
 }
 
 // migrationLock is the advisory lock that runs one module's migrations one at a time.
@@ -773,34 +804,39 @@ WHERE n.nspname = $1 AND c.relname = $2
   AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL))
   AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_statistic_ext x WHERE x.stxrelid = c.oid AND x.stxexprs IS NOT NULL))`
 
-// plainHolds reads whether l's table has a row pointing at id, for a module whose login
-// is off, from a read-only core session that takes the module's role (SET LOCAL ROLE)
-// for one plain SELECT. It reads only when plainReadSQL finds that the SELECT runs no
-// module code; safe is false, and nothing is read, otherwise. Its role is checked and
-// taken in the same transaction as the read. A module whose login is off can't change
-// its tables in between, since its sessions were ended when the login was turned off.
-//
-// This is chosen over turning the module's login on for one read: that would change a
-// login the supervisor and other core paths also turn on and off, open a window in which
-// the module's own container could sign in, and need the module's password, which a
-// module uninstalled with its data kept no longer has.
+// plainHolds reads an ordinary table only for a disabled, drained module.
+// ErrLoginOff also covers an incorrect password for an enabled login, which
+// cannot use this fallback. The relation is locked under the module role and
+// the catalog check repeated before executing any SELECT on its data.
 func (s *Schemas) plainHolds(ctx context.Context, l coreLink, id domain.ID) (hit, safe bool, err error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	role, err := s.roleForSchema(ctx, l.Schema)
+	if err != nil {
+		return false, false, err
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := tx.QueryRowContext(ctx, plainReadSQL, l.Schema, l.Table, l.Column).Scan(&safe); err != nil || !safe {
+	offline := func() (bool, error) {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_catalog.pg_stat_clear_snapshot()`); err != nil {
+			return false, err
+		}
+		var off bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1 AND NOT rolcanlogin)
+            AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity WHERE usename = $1)`, role).Scan(&off)
+		return off, err
+	}
+	off, err := offline()
+	if err != nil || !off {
 		return false, false, err
 	}
-	role, err := s.roleForSchema(ctx, l.Schema)
-	if err != nil {
+	if err := tx.QueryRowContext(ctx, plainReadSQL, l.Schema, l.Table, l.Column).Scan(&safe); err != nil || !safe {
 		return false, false, err
 	}
 	if _, err := tx.ExecContext(ctx, `SET LOCAL ROLE `+quoteIdent(role)); err != nil {
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && (pg.Code == "42704" || pg.Code == "42501") {
-			// The role is gone, or the core can't take it: not readable this way.
 			return false, false, nil
 		}
 		return false, false, err
@@ -810,7 +846,24 @@ func (s *Schemas) plainHolds(ctx context.Context, l coreLink, id domain.ID) (hit
 			return false, false, err
 		}
 	}
-	q := `SELECT EXISTS (SELECT 1 FROM ONLY ` + quoteIdent(l.Schema) + `.` + quoteIdent(l.Table) + ` WHERE ` + quoteIdent(l.Column) + ` OPERATOR(pg_catalog.=) $1)`
+	rel := quoteIdent(l.Schema) + "." + quoteIdent(l.Table)
+	// SHARE ROW EXCLUSIVE conflicts with index creation, RLS/DDL changes,
+	// and concurrent writes. NOWAIT fails closed rather than blocking a merge.
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE ONLY `+rel+` IN SHARE ROW EXCLUSIVE MODE NOWAIT`); err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && (pg.Code == "55P03" || pg.Code == "42P01" || pg.Code == "42501" || pg.Code == "42809") {
+			return false, false, nil
+		}
+		return false, false, err
+	}
+	off, err = offline()
+	if err != nil || !off {
+		return false, false, err
+	}
+	if err := tx.QueryRowContext(ctx, plainReadSQL, l.Schema, l.Table, l.Column).Scan(&safe); err != nil || !safe {
+		return false, false, err
+	}
+	q := `SELECT EXISTS (SELECT 1 FROM ONLY ` + rel + ` WHERE ` + quoteIdent(l.Column) + ` OPERATOR(pg_catalog.=) $1)`
 	if err := tx.QueryRowContext(ctx, q, string(id)).Scan(&hit); err != nil {
 		return false, false, err
 	}

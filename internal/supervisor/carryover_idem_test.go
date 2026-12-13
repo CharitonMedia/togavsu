@@ -41,6 +41,59 @@ func TestCarryUnkeyedTrustEntryNeedsDetails(t *testing.T) {
 	}
 }
 
+// Billing posts the fee without a trust idempotency key. Selecting any one
+// part of the saved application must not allow the debit to be restored alone.
+func TestCarryUnkeyedFlatFeeBundle(t *testing.T) {
+	const ledger = "fee-ledger"
+	cols := []string{"id", "trust_entry_id", "matter_id", "amount_cents"}
+	fixture := func(set *CarrySet, db *fakeCarryDB) {
+		set.Items = append(set.Items,
+			carryIdemLedger("fee-ledger", ledger),
+			CarryItem{Key: "fee-application", Table: "core.trust_flat_fee_applications", RecordID: "fa1", MatterID: "m1",
+				Op: CarryAdded, KeyColumns: []string{"id"}, SavedColumns: cols, Saved: []string{"fa1", ledger, "m1", "5"}},
+			carryDoc("core.billing_records", "payment", "fp1", `{"TrustEntryID":"fee-ledger","InvoiceID":"fi1","matter_fee":true}`),
+			carryDoc("core.billing_records", "invoice", "fi1", `{"AmountPaidCents":5}`),
+			carryDoc("core.billing_records", "payment", "fp2", `{"InvoiceID":"fi1","AmountCents":1}`),
+			carryIdemLedger("unrelated-ledger", "other"),
+		)
+		db.schema["core.trust_flat_fee_applications"] = CarryLiveTable{Columns: cols, Key: []string{"id"}, AppendOnly: true}
+		db.schema["core.billing_records"] = CarryLiveTable{Columns: carryDocCols, Key: []string{"kind", "id"}}
+	}
+	bundle := []string{"fee-application", "fee-ledger", "invoice-fi1", "payment-fp1", "payment-fp2"}
+	t.Run("named", func(t *testing.T) {
+		c, db, _, _ := testCarryoverWith(t, fixture)
+		for _, key := range bundle {
+			_, err := c.BringBack(t.Context(), carryTestSet, []string{key}, nil, false, false, "u1")
+			want := slices.DeleteFunc(slices.Clone(bundle), func(k string) bool { return k == key })
+			if got := carryRefused(t, err); !slices.Equal(got, want) {
+				t.Fatalf("%s needs %v, got %v", key, want, got)
+			}
+		}
+		job := carryJobOf(t, c, bundle, nil, false, false)
+		if job.Status != "completed" || !slices.Equal(carryAppliedKeys(db), bundle) {
+			t.Fatalf("job %+v, written %v", job, carryAppliedKeys(db))
+		}
+	})
+	for _, key := range bundle {
+		t.Run("all_skip_"+key, func(t *testing.T) {
+			c, db, _, _ := testCarryoverWith(t, fixture)
+			job := carryJobOf(t, c, nil, []string{key}, true, false)
+			if job.Status != "completed" {
+				t.Fatalf("job %+v", job)
+			}
+			got := carryAppliedKeys(db)
+			for _, item := range bundle {
+				if slices.Contains(got, item) {
+					t.Fatalf("partial bundle restored after skipping %s: %v", key, got)
+				}
+			}
+			if !slices.Contains(got, "unrelated-ledger") {
+				t.Fatalf("unrelated debit not restored: %v", got)
+			}
+		})
+	}
+}
+
 func carryIdemItem(key, op, response string) CarryItem {
 	return CarryItem{Key: key, Table: carryIdemTable, RecordID: "u1|" + op + "|" + key, Op: CarryAdded, History: true, Mirror: true,
 		KeyColumns: []string{"actor_id", "operation", "idem_key"}, SavedColumns: carryIdemCols,

@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 // prepareOn runs stmts in one transaction on a session of d and prepares it as gid.
@@ -365,4 +366,117 @@ CREATE INDEX refs_expr ON refs (f(file_id));`, false},
 	if err := e.app.QueryRowContext(e.ctx, `SELECT current_user::text`).Scan(&who); err != nil || who == plainRole {
 		t.Fatalf("core session role after the read: %q %v", who, err)
 	}
+}
+
+// A failed authentication for a still-enabled module must not trigger a read
+// in a core-authenticated session. Keep an existing module session alive to
+// exercise the boundary the old fallback assumed had been closed.
+func TestPGHoldersRejectEnabledModulePasswordFailure(t *testing.T) {
+	e := newIso(t)
+	const name = "holdauth"
+	const id = "01900000-0000-7000-8000-0000000000f1"
+	role, mod := e.provision(name)
+	if _, err := e.s.Migrate(e.ctx, name, role, []db.Migration{migration(1, "0001_refs.sql",
+		`CREATE TABLE refs (id int PRIMARY KEY, file_id text REFERENCES core.files (id));`)}); err != nil {
+		t.Fatal(err)
+	}
+	live, err := mod.Conn(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	if _, err := live.ExecContext(e.ctx, "SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
+	failed := &modules.Schemas{DB: e.app, Password: func(context.Context, string) (string, error) {
+		return "incorrect-synthetic-password", nil
+	}}
+	if err := failed.AsModule(e.ctx, modules.SchemaFor(name), func(*sql.Tx) error { return nil }); !errors.Is(err, modules.ErrLoginOff) {
+		t.Fatalf("expected authentication failure, got %v", err)
+	}
+	got, err := failed.Holders(e.ctx, "files", domain.ID(id))
+	if err != nil || strings.Join(got, ",") != name {
+		t.Fatalf("unreadable live module must conservatively count as a holder: %v %v", got, err)
+	}
+	if _, err := live.ExecContext(e.ctx, "SELECT 1"); err != nil {
+		t.Fatalf("existing session was disturbed: %v", err)
+	}
+}
+
+// Simulate a recoverable migration whose module owner temporarily cannot be
+// assumed by the coordinator. Its core record must remain prepared, and an
+// install retry must not report success even if an old resolver published it.
+func TestPGMigrationRecoveryPublishesDDLFirst(t *testing.T) {
+	e := newIso(t)
+	const name = "migrationorder"
+	role, mod := e.provision(name)
+	m := migration(1, "0001_marks.sql", `CREATE TABLE marks (id text PRIMARY KEY);`)
+	const nonce = "syntheticorder"
+	const modGID = "togavsu-2pc.mig." + nonce + ".module.1." + name
+	const coreGID = "togavsu-2pc.mig." + nonce + ".core.1." + name
+	appURL, err := url.Parse(e.appDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminURL, err := url.Parse(testkit.AdminURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminURL.Path = appURL.Path
+	admin, err := db.OpenPostgres(adminURL.String(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	q := func(d *sql.DB, query string, args ...any) {
+		t.Helper()
+		if _, err := d.ExecContext(e.ctx, query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	defer func() {
+		for _, gid := range []string{modGID, coreGID} {
+			_, _ = admin.ExecContext(e.ctx, "ROLLBACK PREPARED '"+gid+"'")
+		}
+	}()
+	prepareOn(t, e.ctx, mod, modGID, `CREATE TABLE marks (id text PRIMARY KEY)`)
+	coreTx, err := e.app.Conn(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coreTx.Close()
+	for _, sqlText := range []string{"BEGIN", "INSERT INTO core.schema_migrations (owner, version, checksum, applied_at) VALUES ('" + modules.Owner(name) + "', 1, '" + m.Checksum + "', 1)", "PREPARE TRANSACTION '" + coreGID + "'"} {
+		if _, err := coreTx.ExecContext(e.ctx, sqlText); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q(e.app, `INSERT INTO core.module_two_phase (nonce,module_id,kind,decided_at) VALUES ($1,$2,'mig',1)`, nonce, name)
+	// Remove the core's SET ROLE ability but not the module or its prepared transaction.
+	q(e.app, "REVOKE SET OPTION FOR "+role+" FROM CURRENT_USER")
+	if _, err := e.app.ExecContext(e.ctx, "SET ROLE "+role); err == nil {
+		q(e.app, "RESET ROLE")
+		t.Fatal("fixture still has SET ROLE")
+	}
+	if _, err := e.s.SettleDecided(e.ctx); err == nil {
+		t.Fatal("settlement unexpectedly succeeded")
+	}
+	if e.count(`SELECT count(*) FROM core.schema_migrations WHERE owner=$1 AND version=1`, modules.Owner(name)) != 0 {
+		t.Fatal("published migration record before its module DDL")
+	}
+	if e.count(`SELECT count(*) FROM pg_prepared_xacts WHERE database=current_database()`) != 2 {
+		t.Fatal("lost a prepared participant")
+	}
+	// Emulate the earlier resolver's partial publication.
+	q(admin, "COMMIT PREPARED '"+coreGID+"'")
+	if _, err := e.s.Migrate(e.ctx, name, role, []db.Migration{m}); err == nil {
+		t.Fatal("retry reported success while module DDL was pending")
+	}
+	q(e.app, "GRANT "+role+" TO CURRENT_USER WITH SET TRUE")
+	if ran, err := e.s.Migrate(e.ctx, name, role, []db.Migration{m}); err != nil || ran != 0 {
+		t.Fatalf("recovery retry: ran=%d err=%v", ran, err)
+	}
+	if e.count(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relname='marks'`, modules.SchemaFor(name)) != 1 {
+		t.Fatal("module DDL did not settle")
+	}
+	e.noPrepared()
 }

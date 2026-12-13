@@ -1008,6 +1008,7 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 	// A location row comes back only with the version or rendition it places.
 	carryLocationNeeds(evals, out)
 	carryIdemNeeds(evals, out)
+	carryFlatFeeNeeds(evals, out)
 	if len(added) == 0 {
 		return out
 	}
@@ -1022,7 +1023,7 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 		}
 		for _, v := range carryPointers(e.item) {
 			for _, d := range added[v] {
-				if d != e {
+				if d != e && !slices.Contains(out[e], d) {
 					out[e] = append(out[e], d)
 				}
 				if v == ledgerID && d.item.Table == "core.trust_ledger" && !slices.Contains(out[d], e) {
@@ -1032,6 +1033,83 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 		}
 	}
 	return out
+}
+
+// carryFlatFeeNeeds keeps an application and the trust debit it records together,
+// even when the billing write supplied no idempotency key. A billing payment
+// explicitly tied to that debit also needs the changed invoice and its peers:
+// restoring the invoice's aggregate without the associated payment would make
+// the amount paid and the payment history disagree.
+func carryFlatFeeNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
+	byEntry := map[string][]*carryEval{}
+	byInvoice := map[string][]*carryEval{}
+	feeEntry := map[string]bool{}
+	feeInvoice := map[string]bool{}
+	paymentEntry := map[*carryEval]string{}
+	paymentInvoice := map[*carryEval]string{}
+	for i := range evals {
+		e := &evals[i]
+		it := e.item
+		if it.History || it.Op == CarryDeleted {
+			continue
+		}
+		val := carryRowVal(it.SavedColumns, it.Saved)
+		switch it.Table {
+		case "core.trust_ledger":
+			byEntry[it.RecordID] = append(byEntry[it.RecordID], e)
+		case "core.trust_ledger_details":
+			id := val("ledger_id")
+			byEntry[id] = append(byEntry[id], e)
+		case "core.trust_flat_fee_applications":
+			id := val("trust_entry_id")
+			if id != "" && id != CarryNull {
+				feeEntry[id] = true
+				byEntry[id] = append(byEntry[id], e)
+			}
+		case "core.billing_records":
+			switch it.Kind {
+			case "payment":
+				entry := carryBodyPath(val, "TrustEntryID")
+				if entry == "" {
+					entry = carryBodyPath(val, "trust_entry_id")
+				}
+				invoice := carryBodyPath(val, "InvoiceID")
+				if invoice == "" {
+					invoice = carryBodyPath(val, "invoice_id")
+				}
+				if entry != "" {
+					byEntry[entry] = append(byEntry[entry], e)
+					paymentEntry[e] = entry
+				}
+				if invoice != "" {
+					byInvoice[invoice] = append(byInvoice[invoice], e)
+					paymentInvoice[e] = invoice
+				}
+			case "invoice":
+				byInvoice[it.RecordID] = append(byInvoice[it.RecordID], e)
+			}
+		}
+	}
+	group := func(rows []*carryEval) {
+		for _, e := range rows {
+			for _, d := range rows {
+				if d != e && !slices.Contains(need[e], d) {
+					need[e] = append(need[e], d)
+				}
+			}
+		}
+	}
+	for id := range feeEntry {
+		group(byEntry[id])
+	}
+	for e, entry := range paymentEntry {
+		if feeEntry[entry] && paymentInvoice[e] != "" {
+			feeInvoice[paymentInvoice[e]] = true
+		}
+	}
+	for id := range feeInvoice {
+		group(byInvoice[id])
+	}
 }
 
 // carryPointers returns the values of an item's saved row that point at other records.

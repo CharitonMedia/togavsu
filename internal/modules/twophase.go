@@ -449,7 +449,14 @@ func (s *Schemas) resolveModule(ctx context.Context, module string, atStart bool
 			// A migration can have prepared its parts before the decision writer takes
 			// the module lock. During normal operation leave those parts to the writer.
 			var partErrs []error
-			for _, p := range byNonce[nonce] {
+			parts := byNonce[nonce]
+			// Publish a migration's version only after its DDL is committed.
+			// GID order puts the core first; if the module cannot settle, the
+			// core participant must stay prepared with the durable decision.
+			sort.SliceStable(parts, func(i, j int) bool {
+				return parts[i].Parts.Side == sideModule && parts[j].Parts.Side != sideModule
+			})
+			for _, p := range parts {
 				if !commit && !atStart && p.Parts.Kind == kindMig {
 					continue
 				}
@@ -463,6 +470,9 @@ func (s *Schemas) resolveModule(ctx context.Context, module string, atStart bool
 				}
 				if err := finishOn(ctx, conn, p.GID, p.Owner, commit); err != nil {
 					partErrs = append(partErrs, fmt.Errorf("%s: %w", p.GID, err))
+					if commit && p.Parts.Kind == kindMig {
+						return errors.Join(partErrs...)
+					}
 				} else if commit {
 					out.Committed++
 				} else {

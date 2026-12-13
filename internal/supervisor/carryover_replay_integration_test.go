@@ -39,7 +39,7 @@ INSERT INTO core.calendar_events VALUES ('e0', 'Intake call', NULL);`
 // carryReplayRestore builds the schema, takes the backup, lets staff save work (after),
 // takes the safety backup, restores the backup and collects the carry-over set. staff
 // holds the COPY rows of the replay tables as staff left them, by table.
-func carryReplayRestore(t *testing.T, after string) (carry *Carryover, c PsqlCarry, exec func(string), id string, staff map[string][]string) {
+func carryReplayRestore(t *testing.T, after string, before ...string) (carry *Carryover, c PsqlCarry, exec func(string), id string, staff map[string][]string) {
 	t.Helper()
 	c, exec = carryTestDB(t)
 	ctx := context.Background()
@@ -48,6 +48,9 @@ func carryReplayRestore(t *testing.T, after string) (carry *Carryover, c PsqlCar
 		t.Fatal(err)
 	}
 	exec(carryReplaySchema)
+	for _, sql := range before {
+		exec(sql)
+	}
 	t.Cleanup(func() { exec("DROP SCHEMA IF EXISTS core CASCADE;") })
 	store := &Store{Dir: t.TempDir(), Passphrase: "synthetic-passphrase", Dump: DumpCommand(os.Getenv("TOGAVSU_PG_DUMP"), c.URL)}
 	backup, err := store.Create(ctx, reasonPreUpdate)
@@ -246,5 +249,51 @@ INSERT INTO core.calendar_idempotency VALUES (`+carrySQLText(carryCalScope)+`, '
 	}
 	if got := carryQuery(t, c, "SELECT string_agg(id, ',' ORDER BY id) FROM core.calendar_events"); len(got) != 1 || got[0] != "e0,e1,e2" {
 		t.Fatalf("events %q", got)
+	}
+}
+
+// An unkeyed flat-fee withdrawal changes several core tables and an existing
+// invoice. A real backup/restore must not permit restoring only the debit.
+func TestCarryReplayUnkeyedFlatFeeBundle(t *testing.T) {
+	before := `CREATE TABLE core.trust_ledger (id text PRIMARY KEY, matter_id text NOT NULL, cents bigint NOT NULL);
+CREATE TABLE core.trust_ledger_details (id text PRIMARY KEY, ledger_id text NOT NULL REFERENCES core.trust_ledger(id));
+CREATE TABLE core.trust_flat_fee_applications (id text PRIMARY KEY, trust_entry_id text NOT NULL REFERENCES core.trust_ledger(id), matter_id text NOT NULL, amount_cents bigint NOT NULL);
+INSERT INTO core.billing_records VALUES ('invoice', 'fee-invoice', '{"ID":"fee-invoice","MatterID":"m1","AmountPaidCents":0}');`
+	after := `INSERT INTO core.trust_ledger VALUES ('fee-ledger', 'm1', -500);
+INSERT INTO core.trust_ledger_details VALUES ('fee-detail', 'fee-ledger');
+INSERT INTO core.trust_flat_fee_applications VALUES ('fee-app', 'fee-ledger', 'm1', 500);
+INSERT INTO core.billing_records VALUES ('payment', 'fee-payment', '{"ID":"fee-payment","MatterID":"m1","InvoiceID":"fee-invoice","TrustEntryID":"fee-ledger","matter_fee":true}');
+UPDATE core.billing_records SET body='{"ID":"fee-invoice","MatterID":"m1","AmountPaidCents":500}' WHERE id='fee-invoice';`
+	carry, c, _, id, _ := carryReplayRestore(t, after, before)
+	listed := carryReplayListed(t, carry, id)
+	ids := []string{"fee-ledger", "fee-detail", "fee-app", "fee-payment", "fee-invoice"}
+	keys := make([]string, 0, len(ids))
+	for _, record := range ids {
+		it, ok := listed[record]
+		if !ok {
+			t.Fatalf("missing %s from %+v", record, listed)
+		}
+		keys = append(keys, it.Key)
+	}
+	if _, err := carry.BringBack(t.Context(), id, keys[:1], nil, false, false, "u1"); err == nil {
+		t.Fatal("standalone debit restored")
+	}
+	if got := carryQuery(t, c, "SELECT count(*) FROM core.trust_ledger"); !slices.Equal(got, []string{"0"}) {
+		t.Fatalf("partial debit written: %v", got)
+	}
+	job := carryReplayBring(t, carry, id, keys, false)
+	if job.Applied != len(keys) {
+		t.Fatalf("incomplete bundle: %+v", job)
+	}
+	for _, table := range []string{"trust_ledger", "trust_ledger_details", "trust_flat_fee_applications"} {
+		if got := carryQuery(t, c, "SELECT count(*) FROM core."+table); !slices.Equal(got, []string{"1"}) {
+			t.Fatalf("%s: %v", table, got)
+		}
+	}
+	if got := carryQuery(t, c, "SELECT body::jsonb->>'AmountPaidCents' FROM core.billing_records WHERE id='fee-invoice'"); !slices.Equal(got, []string{"500"}) {
+		t.Fatalf("invoice total: %v", got)
+	}
+	if got := carryQuery(t, c, "SELECT body::jsonb->>'TrustEntryID' FROM core.billing_records WHERE id='fee-payment'"); !slices.Equal(got, []string{"fee-ledger"}) {
+		t.Fatalf("payment link: %v", got)
 	}
 }
