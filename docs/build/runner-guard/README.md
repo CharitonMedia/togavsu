@@ -6,7 +6,15 @@ Use the `LawLab integration checkpoint` workflow from `main` for open PRs target
 
 Install `lawlab-job-started.sh` as `/opt/togavsu-lawlab-guard/job-started.sh`, owned by root, and point the dedicated runner's root-owned `.env` at it with `ACTIONS_RUNNER_HOOK_JOB_STARTED`. Keep the runner install and credentials under `/opt`, which the review sandbox hides. Put its workspace under `/var/lib/togavsu-checkpoint`. Install the same pinned Codex profile as on Render-1. On an AppArmor host, scope any user namespace permission to the dedicated review account's Codex executables.
 
-The guard accepts only owner dispatches whose workflow revision matches current `main`. The reviewer has read-only GitHub permissions. It uses the two PR revisions for the diff and `main` for the trusted review scripts. The GitHub-hosted publish job checks the live PR again and records the `LawLab Codex checkpoint` verdict as a commit status linked to the workflow evidence. Check that the evidence covers the current base as well as the head before merging. A base update requires another review even if the head SHA stays the same.
+The guard accepts only fresh owner dispatches whose workflow revision matches current `main`. Start a new dispatch for each review. The reviewer has read-only GitHub permissions and uses `main` for the trusted review scripts. The GitHub-hosted publish job checks the live PR again and posts a commit status whose context identifies the exact reviewed snapshot.
+
+Before merging, the integration lead must verify the artifact from the successful workflow run against the live PR. From the repository root with GitHub CLI signed in, set `PR_NUMBER` to the PR under review and supply the workflow run ID.
+
+```bash
+PR_NUMBER=222 python3 -I docs/build/runner-guard/lawlab-checkpoint.py verify "$run_id"
+```
+
+The verifier checks the trusted workflow run and compares its evidence with the current PR, including the full base and head SHAs, title, and description. If verification fails, dispatch a fresh review before merging. A past green status applies only to the snapshot identified by its context.
 
 ## Render-1
 

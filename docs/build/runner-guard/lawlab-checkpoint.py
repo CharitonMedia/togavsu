@@ -1,10 +1,12 @@
 """Prepare and publish an exact-revision integration checkpoint."""
 
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -12,6 +14,8 @@ from urllib.request import Request, urlopen
 REPO = "CharitonMedia/togavsu"
 BASE_BRANCH = "integration/data-migration"
 API = f"https://api.github.com/repos/{REPO}"
+WORKFLOW_PATH = ".github/workflows/lawlab-checkpoint.yml"
+OWNER = "pattalkslaw-del"
 
 
 def github(path, payload=None):
@@ -40,6 +44,51 @@ def review_context(pr):
     if tasks:
         raise SystemExit("The LawLab integration checkpoint accepts only unassigned integration PRs")
     return dict(**revisions, pr=pr["number"], task_id="unassigned", title=pr["title"], body=pr["body"])
+
+
+def validate_evidence(evidence, current):
+    context = evidence / "review-context.json"
+    if json.loads(context.read_text(encoding="utf-8")) != current:
+        raise SystemExit("The pull request changed after the review started")
+    result = evidence / "review-result.json"
+    report = json.loads(result.read_text(encoding="utf-8"))
+    if (report.get("reviewed_base"), report.get("reviewed_head"), report.get("task_id")) != (
+        current["base"], current["head"], current["task_id"]
+    ):
+        raise SystemExit("Review evidence does not cover the current pull request")
+    return subprocess.run(
+        [sys.executable, "scripts/check_review.py", str(result),
+         current["base"], current["head"], str(context)],
+    ).returncode
+
+
+def verify_run(run_id, current):
+    run_id = int(run_id)
+    run = github(f"/actions/runs/{run_id}")
+    if (
+        run["path"] != WORKFLOW_PATH or run["event"] != "workflow_dispatch"
+        or run["head_branch"] != "main" or run["run_attempt"] != 1
+        or run["actor"]["login"] != OWNER or run["triggering_actor"]["login"] != OWNER
+        or run["head_repository"]["full_name"] != REPO
+        or run["status"] != "completed" or run["conclusion"] != "success"
+    ):
+        raise SystemExit("Expected a successful, fresh owner dispatch of the LawLab workflow on main")
+    with tempfile.TemporaryDirectory() as temp:
+        subprocess.run(
+            ["gh", "run", "download", str(run_id), "--repo", REPO,
+             "--name", "lawlab-checkpoint-1", "--dir", temp],
+            check=True,
+        )
+        live = review_context(github(f"/pulls/{current['pr']}"))
+        if live != current:
+            raise SystemExit("The pull request changed while retrieving review evidence")
+        return validate_evidence(Path(temp), live)
+
+
+def status_context(current):
+    # The status describes this snapshot only. A base or prose update changes its context.
+    digest = hashlib.sha256(json.dumps(current, sort_keys=True).encode("utf-8")).hexdigest()
+    return f"LawLab Codex checkpoint/{digest}"
 
 
 def main():
@@ -74,30 +123,20 @@ def main():
         with Path("review.diff").open("wb") as diff:
             subprocess.run([*git, "diff", revision], stdout=diff, check=True)
         return
+    if operation == "verify":
+        raise SystemExit(verify_run(sys.argv[2], current))
     if operation != "publish":
         raise SystemExit("Unknown checkpoint operation")
-    evidence = Path(sys.argv[2])
-    context = evidence / "review-context.json"
-    if json.loads(context.read_text(encoding="utf-8")) != current:
-        raise SystemExit("The pull request changed after the review started")
-    result = evidence / "review-result.json"
-    report = json.loads(result.read_text(encoding="utf-8"))
-    if (report.get("reviewed_base"), report.get("reviewed_head"), report.get("task_id")) != (
-        current["base"], current["head"], current["task_id"]
-    ):
-        raise SystemExit("Review evidence does not cover the current pull request")
-    validation = subprocess.run(
-        [sys.executable, "scripts/check_review.py", str(result),
-         current["base"], current["head"], str(context)],
-    )
-    state = "failure" if validation.returncode else "success"
+    verdict = validate_evidence(Path(sys.argv[2]), current)
+    if review_context(github(f"/pulls/{number}")) != current:
+        raise SystemExit("The pull request changed while validating review evidence")
     github(f"/statuses/{current['head']}", {
-        "state": state,
-        "context": "LawLab Codex checkpoint",
+        "state": "failure" if verdict else "success",
+        "context": status_context(current),
         "description": f"Reviewed integration base {current['base'][:12]}",
         "target_url": f"https://github.com/{REPO}/actions/runs/{int(os.environ['GITHUB_RUN_ID'])}",
     })
-    raise SystemExit(validation.returncode)
+    raise SystemExit(verdict)
 
 
 if __name__ == "__main__":

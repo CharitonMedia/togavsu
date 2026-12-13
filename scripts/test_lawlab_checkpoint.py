@@ -1,0 +1,117 @@
+"""Exercise the LawLab guard and evidence handling without a reviewer sign-in."""
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+GUARD = ROOT / "docs/build/runner-guard"
+SPEC = importlib.util.spec_from_file_location("lawlab", GUARD / "lawlab-checkpoint.py")
+lawlab = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(lawlab)
+
+
+class LawLabTests(unittest.TestCase):
+    def setUp(self):
+        ref = {"repo": {"full_name": lawlab.REPO}, "sha": "a" * 40}
+        self.pr = dict(state="open", number=222, base=dict(ref, ref=lawlab.BASE_BRANCH),
+                       head=dict(ref, sha="b" * 40), labels=[], title="Proposal", body="Scope")
+        self.current = lawlab.review_context(self.pr)
+
+    def evidence(self, directory):
+        (directory / "review-context.json").write_text(json.dumps(self.current), encoding="utf-8")
+        report = dict(reviewed_base=self.current["base"], reviewed_head=self.current["head"],
+                      task_id="unassigned", verdict="pass", summary="Proposal reviewed", findings=[])
+        (directory / "review-result.json").write_text(json.dumps(report), encoding="utf-8")
+
+    def test_fresh_publication_and_changed_context(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.evidence(Path(temp))
+            env = {"PR_NUMBER": "222", "GITHUB_RUN_ID": "32"}
+            args = ["lawlab", "publish", temp]
+            with patch.dict(os.environ, env), patch.object(sys, "argv", args):
+                with patch.object(lawlab, "github", side_effect=[self.pr, self.pr, {}]) as api:
+                    with self.assertRaises(SystemExit) as result:
+                        lawlab.main()
+                    self.assertEqual(result.exception.code, 0)
+                    endpoint, status = api.call_args.args
+                    self.assertEqual(endpoint, "/statuses/" + self.current["head"])
+                    self.assertEqual(status["state"], "success")
+                    self.assertEqual(status["context"], lawlab.status_context(self.current))
+                for changed in [dict(self.pr, base=dict(self.pr["base"], sha="c" * 40)),
+                                dict(self.pr, title="New scope")]:
+                    with patch.object(lawlab, "github", side_effect=[self.pr, changed]) as api:
+                        with self.assertRaisesRegex(SystemExit, "changed"):
+                            lawlab.main()
+                        self.assertEqual(api.call_count, 2)
+                    self.assertNotEqual(lawlab.status_context(self.current),
+                                        lawlab.status_context(lawlab.review_context(changed)))
+
+    def test_verify_downloads_only_the_trusted_run_and_validates_the_files(self):
+        owner = {"login": lawlab.OWNER}
+        run = dict(path=lawlab.WORKFLOW_PATH, event="workflow_dispatch", head_branch="main",
+                   run_attempt=1, actor=owner, triggering_actor=owner,
+                   head_repository={"full_name": lawlab.REPO}, status="completed", conclusion="success")
+        real_run = subprocess.run
+
+        def download(command, **kwargs):
+            if command[0] == "gh":
+                self.assertEqual(command[:-1], ["gh", "run", "download", "32", "--repo", lawlab.REPO,
+                                               "--name", "lawlab-checkpoint-1", "--dir"])
+                self.evidence(Path(command[-1]))
+                return subprocess.CompletedProcess(command, 0)
+            return real_run(command, **kwargs)
+
+        with patch.object(lawlab, "github", side_effect=[run, self.pr]):
+            with patch.object(lawlab.subprocess, "run", side_effect=download):
+                self.assertEqual(lawlab.verify_run("32", self.current), 0)
+        for change in (dict(run_attempt=2), dict(triggering_actor={"login": "collaborator"}),
+                       dict(path=".github/workflows/other.yml")):
+            with patch.object(lawlab, "github", return_value=dict(run, **change)):
+                with patch.object(lawlab.subprocess, "run") as process:
+                    with self.assertRaisesRegex(SystemExit, "fresh owner dispatch"):
+                        lawlab.verify_run("32", self.current)
+                    process.assert_not_called()
+
+    @unittest.skipUnless(sys.platform != "win32" and shutil.which("bash"), "requires bash")
+    def test_runner_rejects_reruns_before_contacting_github(self):
+        with tempfile.TemporaryDirectory() as temp:
+            calls = Path(temp) / "called-git"
+            git = Path(temp) / "git"
+            git.write_text('#!/bin/sh\ntouch "$CALLS"\nprintf "%s\\trefs/heads/main\\n" "$GITHUB_WORKFLOW_SHA"\n')
+            git.chmod(0o755)
+            env = dict(os.environ, PATH=temp + os.pathsep + os.environ["PATH"], CALLS=str(calls),
+                       GITHUB_REPOSITORY=lawlab.REPO, GITHUB_EVENT_NAME="workflow_dispatch",
+                       GITHUB_REF="refs/heads/main", GITHUB_ACTOR=lawlab.OWNER,
+                       GITHUB_WORKFLOW_REF=f"{lawlab.REPO}/{lawlab.WORKFLOW_PATH}@refs/heads/main",
+                       GITHUB_WORKFLOW_SHA="a" * 40, GITHUB_RUN_ATTEMPT="2")
+            command = ["bash", str(GUARD / "lawlab-job-started.sh")]
+            rejected = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("dispatch a fresh review", rejected.stdout)
+            self.assertFalse(calls.exists())
+            accepted = subprocess.run(command, env=dict(env, GITHUB_RUN_ATTEMPT="1"),
+                                      capture_output=True, text=True)
+            self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+            self.assertTrue(calls.exists())
+
+    def test_workflow_artifact_pins_and_attempt(self):
+        workflows = ROOT / ".github/workflows"
+        core = (workflows / "codex-checkpoint.yml").read_text(encoding="utf-8")
+        integration = (workflows / "lawlab-checkpoint.yml").read_text(encoding="utf-8")
+        upload, = (line.strip() for line in core.splitlines() if "uses: actions/upload-artifact@" in line)
+        self.assertIn(upload, [line.strip() for line in integration.splitlines()])
+        self.assertIn("name: lawlab-checkpoint-${{ github.run_attempt }}", integration)
+        self.assertEqual(integration.count("github.run_attempt == '1'"), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

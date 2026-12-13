@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   review:
-    if: github.ref == 'refs/heads/main' && github.actor == 'pattalkslaw-del'
+    if: github.ref == 'refs/heads/main' && github.actor == 'pattalkslaw-del' && github.run_attempt == '1'
     runs-on: [self-hosted, linux, codex-lawlab]
     permissions:
       contents: read
@@ -53,13 +53,14 @@ jobs:
           cp review-context.json "$RUNNER_TEMP/codex-review-output/review-result.json" "$evidence/"
           echo "LAWLAB_EVIDENCE=$evidence" >> "$GITHUB_ENV"
       - name: Retain review evidence
-        uses: actions/upload-artifact@ea165f8d65b75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: lawlab-checkpoint-${{ github.run_attempt }}
           path: ${{ env.LAWLAB_EVIDENCE }}/
           if-no-files-found: error
   publish:
     needs: review
+    if: github.run_attempt == '1'
     runs-on: ubuntu-latest
     permissions:
       contents: read

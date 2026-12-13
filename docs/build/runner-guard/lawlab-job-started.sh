@@ -30,6 +30,7 @@ workflow_ref="$repo/.github/workflows/lawlab-checkpoint.yml@refs/heads/main"
 [ "${GITHUB_REF:-}" = refs/heads/main ] || deny "dispatch is not on main"
 [ "${GITHUB_WORKFLOW_REF:-}" = "$workflow_ref" ] || deny "workflow is not the LawLab checkpoint"
 [ "${GITHUB_ACTOR:-}" = pattalkslaw-del ] || deny "dispatcher is not authorized"
+[ "${GITHUB_RUN_ATTEMPT:-}" = 1 ] || deny "dispatch a fresh review instead of rerunning"
 
 # Pin the whole checkout, including the workflow's scripts, to trusted main.
 trusted=$(git ls-remote "https://github.com/$repo.git" refs/heads/main | cut -f1)
