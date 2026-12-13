@@ -115,6 +115,10 @@ def verify_run(run_id, current):
         verdict = validate_evidence(Path(temp), live)
         if verdict == 0:
             require_latest_dispatch(run, live["pr"])
+            require_latest_admission(run, live)
+            if review_context(github(f"/pulls/{live['pr']}")) != live:
+                raise SystemExit("The pull request changed while verifying the LawLab review")
+            print(f"Verified merge revisions: base {live['base']} head {live['head']}")
         return verdict
 
 
@@ -122,6 +126,36 @@ def status_context(current):
     # The status describes this snapshot only. A base or prose update changes its context.
     digest = hashlib.sha256(json.dumps(current, sort_keys=True).encode("utf-8")).hexdigest()
     return f"LawLab Codex checkpoint/{digest}"
+
+
+def run_url(run_id):
+    return f"https://github.com/{REPO}/actions/runs/{run_id}"
+
+
+def require_latest_admission(run, current):
+    # Status history survives deletion of an Actions run. Compare run numbers, not
+    # write order, so publishing another record for an older run cannot revive it.
+    context = status_context(current)
+    endpoint = f"/commits/{current['head']}/statuses"
+    found_selected = False
+    for page in count(1):
+        statuses = github(f"{endpoint}?per_page=100&page={page}")
+        for status in statuses:
+            if (status["context"] != context or status["state"] != "pending"
+                    or status["creator"]["login"] != "github-actions[bot]"):
+                continue
+            match = re.fullmatch(r"Authorized LawLab dispatch ([1-9][0-9]*)", status["description"] or "")
+            if not match:
+                continue
+            number = int(match[1])
+            if number > run["run_number"]:
+                raise SystemExit("A newer recorded LawLab admission supersedes the selected review")
+            if number == run["run_number"] and status["target_url"] == run_url(run["id"]):
+                found_selected = True
+        if len(statuses) < 100:
+            break
+    if not found_selected:
+        raise SystemExit("The selected review has no durable LawLab admission for this snapshot")
 
 
 def require_current_base(git, current):
@@ -138,7 +172,20 @@ def main():
     current = review_context(github(f"/pulls/{number}"))
     if current["pr"] != int(number):
         raise SystemExit("Unexpected PR number")
+    if operation == "admit":
+        snapshot = status_context(current)
+        github(f"/statuses/{current['head']}", {
+            "state": "pending",
+            "context": snapshot,
+            "description": f"Authorized LawLab dispatch {int(os.environ['GITHUB_RUN_NUMBER'])}",
+            "target_url": run_url(int(os.environ["GITHUB_RUN_ID"])),
+        })
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+            output.write(f"snapshot={snapshot}\n")
+        return
     if operation == "prepare":
+        if status_context(current) != os.environ["LAWLAB_SNAPSHOT"]:
+            raise SystemExit("The pull request changed after LawLab admission")
         Path("review-context.json").write_text(json.dumps(current), encoding="utf-8")
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             for side in ("base", "head"):
@@ -174,7 +221,7 @@ def main():
         "state": "failure" if verdict else "success",
         "context": status_context(current),
         "description": f"Reviewed integration base {current['base'][:12]}",
-        "target_url": f"https://github.com/{REPO}/actions/runs/{int(os.environ['GITHUB_RUN_ID'])}",
+        "target_url": run_url(int(os.environ["GITHUB_RUN_ID"])),
     })
     raise SystemExit(verdict)
 

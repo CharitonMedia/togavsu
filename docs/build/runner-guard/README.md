@@ -4,9 +4,11 @@
 
 Use the `LawLab integration checkpoint` workflow from `main` for open PRs targeting `integration/data-migration`. Dispatch it under the repository owner's account with the PR number. It uses a dedicated `codex-lawlab` runner and the `togavsu-review` account's own ChatGPT sign-in. The build runners keep their separate label and do not receive review jobs.
 
+Before bringing the review runner online, register it in the organization runner group `togavsu-lawlab-review`. Restrict repository access to `CharitonMedia/togavsu` and workflow access to `CharitonMedia/togavsu/.github/workflows/lawlab-checkpoint.yml@refs/heads/main`. GitHub must enforce that restriction before assigning a job. The host guard checks the event and trusted revision independently. Verify admission with a separate credential-free runner in the restricted group before enabling the review service.
+
 Install `lawlab-job-started.sh` as `/opt/togavsu-lawlab-guard/job-started.sh`, owned by root, and point the dedicated runner's root-owned `.env` at it with `ACTIONS_RUNNER_HOOK_JOB_STARTED`. Keep the runner install and credentials under `/opt`, which the review sandbox hides. Put its workspace under `/var/lib/togavsu-checkpoint`. Install the same pinned Codex profile as on Render-1. On an AppArmor host, scope any user namespace permission to the dedicated review account's Codex executables.
 
-The guard accepts only fresh owner dispatches whose workflow revision matches current `main`. Start a new dispatch for each review. Update the PR branch from its integration base first so the reviewed patch starts at that exact base. The reviewer has read-only GitHub permissions and uses `main` for the trusted review scripts. The GitHub-hosted publish job checks the live PR again and posts a commit status whose context identifies the exact reviewed snapshot.
+The guard accepts only fresh owner dispatches whose workflow revision matches current `main`. Start a new dispatch for each review. Update the PR branch from its integration base first so the reviewed patch starts at that exact base. A GitHub-hosted job records the authorized run number against the PR snapshot before assigning a review runner. The reviewer has read-only GitHub permissions and uses `main` for the trusted review scripts. The GitHub-hosted publish job checks the live PR again and posts the verdict for the reviewed snapshot.
 
 Before merging, the integration lead must verify the artifact from the successful workflow run against the live PR. From the repository root with GitHub CLI signed in, set `PR_NUMBER` to the PR under review and supply the workflow run ID.
 
@@ -14,7 +16,9 @@ Before merging, the integration lead must verify the artifact from the successfu
 PR_NUMBER=222 python3 -I docs/build/runner-guard/lawlab-checkpoint.py verify "$run_id"
 ```
 
-The verifier checks the latest authorized workflow dispatch for that PR and compares its evidence with the current PR, including the full base and head SHAs, title, and description. A newer dispatch supersedes an earlier pass even if the newer run fails before uploading evidence or publishing a status. If verification fails, dispatch a fresh review before merging.
+The verifier checks workflow history and the durable admission records for that PR, then compares the evidence with the current PR, including the full base and head SHAs, title, and description. A newer admission supersedes an earlier pass even if the newer run fails before uploading evidence or its Actions run is deleted. If verification fails, dispatch a fresh review before merging.
+
+Supply the printed head SHA as the expected head in the merge request. Confirm the printed base SHA against the live target immediately before merging. If either SHA differs, verify the new revisions before proceeding.
 
 ## Render-1
 

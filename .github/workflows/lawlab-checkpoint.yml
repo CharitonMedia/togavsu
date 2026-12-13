@@ -12,9 +12,31 @@ concurrency:
   group: lawlab-checkpoint-${{ inputs.pr }}
   cancel-in-progress: false
 jobs:
-  review:
+  admit:
     if: github.ref == 'refs/heads/main' && github.actor == 'pattalkslaw-del' && github.run_attempt == '1'
-    runs-on: [self-hosted, linux, codex-lawlab]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      snapshot: ${{ steps.admit.outputs.snapshot }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Record the authorized dispatch before assigning a review runner
+        id: admit
+        env:
+          PR_NUMBER: ${{ inputs.pr }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I docs/build/runner-guard/lawlab-checkpoint.py admit
+  review:
+    needs: admit
+    runs-on:
+      group: togavsu-lawlab-review
+      labels: codex-lawlab
     permissions:
       contents: read
       pull-requests: read
@@ -29,6 +51,7 @@ jobs:
         id: revisions
         env:
           GH_TOKEN: ${{ github.token }}
+          LAWLAB_SNAPSHOT: ${{ needs.admit.outputs.snapshot }}
         run: python3 -I docs/build/runner-guard/lawlab-checkpoint.py prepare
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

@@ -74,10 +74,23 @@ class LawLabTests(unittest.TestCase):
 
         unrelated = dict(run, id=33, run_number=6, display_title="LawLab integration checkpoint for PR 223")
         listing = {"total_count": 2, "workflow_runs": [unrelated, run]}
-        with patch.object(lawlab, "github", side_effect=[run, self.pr, listing]) as api:
+        admission = dict(context=lawlab.status_context(self.current), state="pending",
+                         creator={"login": "github-actions[bot]"}, description="Authorized LawLab dispatch 5",
+                         target_url=lawlab.run_url(32))
+        with patch.object(lawlab, "github", side_effect=[run, self.pr, listing, [admission], self.pr]) as api:
             with patch.object(lawlab.subprocess, "run", side_effect=download):
                 self.assertEqual(lawlab.verify_run("32", self.current), 0)
-            self.assertIn("/actions/workflows/lawlab-checkpoint.yml/runs?", api.call_args.args[0])
+            self.assertIn("/actions/workflows/lawlab-checkpoint.yml/runs?", api.call_args_list[-3].args[0])
+        deleted = dict(admission, description="Authorized LawLab dispatch 7", target_url=lawlab.run_url(34))
+        with patch.object(lawlab, "github", side_effect=[run, self.pr, listing, [admission, deleted]]):
+            with patch.object(lawlab.subprocess, "run", side_effect=download):
+                with self.assertRaisesRegex(SystemExit, "newer recorded LawLab admission"):
+                    lawlab.verify_run("32", self.current)
+        changed = dict(self.pr, body="Updated during verification")
+        with patch.object(lawlab, "github", side_effect=[run, self.pr, listing, [admission], changed]):
+            with patch.object(lawlab.subprocess, "run", side_effect=download):
+                with self.assertRaisesRegex(SystemExit, "changed while verifying"):
+                    lawlab.verify_run("32", self.current)
         for conclusion in ("failure", "timed_out", "cancelled", None):
             with self.subTest(conclusion=conclusion):
                 later = dict(run, id=34, run_number=7, conclusion=conclusion)
@@ -93,6 +106,26 @@ class LawLabTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "fresh owner dispatch"):
                         lawlab.verify_run("32", self.current)
                     process.assert_not_called()
+
+    def test_admission_records_snapshot_before_runner_assignment(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "outputs"
+            env = {"PR_NUMBER": "222", "GITHUB_RUN_ID": "32", "GITHUB_RUN_NUMBER": "5",
+                   "GITHUB_OUTPUT": str(output)}
+            with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "admit"]):
+                with patch.object(lawlab, "github", side_effect=[self.pr, {}]) as api:
+                    lawlab.main()
+                endpoint, record = api.call_args.args
+                self.assertEqual(endpoint, "/statuses/" + self.current["head"])
+                self.assertEqual(record["state"], "pending")
+                self.assertEqual(record["description"], "Authorized LawLab dispatch 5")
+                self.assertEqual(output.read_text().strip(), "snapshot=" + record["context"])
+            env["LAWLAB_SNAPSHOT"] = record["context"]
+            updated = dict(self.pr, title="Edited after admission")
+            with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "prepare"]):
+                with patch.object(lawlab, "github", return_value=updated):
+                    with self.assertRaisesRegex(SystemExit, "changed after LawLab admission"):
+                        lawlab.main()
 
     def test_live_base_must_be_an_ancestor_of_the_head(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -148,6 +181,8 @@ class LawLabTests(unittest.TestCase):
         self.assertIn(upload, [line.strip() for line in integration.splitlines()])
         self.assertIn("name: lawlab-checkpoint-${{ github.run_attempt }}", integration)
         self.assertEqual(integration.count("github.run_attempt == '1'"), 2)
+        self.assertIn("needs: admit", integration)
+        self.assertIn("group: togavsu-lawlab-review", integration)
 
 
 if __name__ == "__main__":
