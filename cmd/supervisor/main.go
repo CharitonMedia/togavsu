@@ -58,6 +58,9 @@ func serve() error {
 	if err := ops.Recover(context.Background()); err != nil {
 		return err
 	}
+	if err := ops.Carryover.Recover(context.Background()); err != nil {
+		log.Warn("carry-over recovery", "error", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	errc := make(chan error, 1)
@@ -67,6 +70,8 @@ func serve() error {
 			errc <- err
 		}
 	}()
+	// A supervisor that stopped during a backup may have left modules quiet.
+	go ops.Store.ResumeModules(ctx)
 	go schedule(ctx, cfg, ops, live)
 	select {
 	case <-ctx.Done():
@@ -140,11 +145,15 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 	store := &supervisor.Store{
 		Dir:            cfg.BackupDir,
 		Dump:           supervisor.DumpCommand("pg_dump", cfg.DatabaseURL),
+		DumpSnapshot:   supervisor.SnapshotDumpCommand("psql", "pg_dump", cfg.DatabaseURL),
 		FileBytes:      coreFiles.Export,
 		FieldKey:       supervisor.DatabaseFieldKey("psql", cfg.DatabaseURL, cfg.FieldKey),
 		Book:           &supervisor.DestinationBook{Path: filepath.Join(cfg.DataDir, "destinations.json"), Key: cfg.FieldKey},
 		Outbox:         outbox,
 		MaxImportBytes: cfg.RestoreMaxBytes,
+		// Before a backup pauses a module it asks the core to have the module finish
+		// its in-flight work, and after the copy to let it go on.
+		Quiesce: supervisor.CoreQuiesce{Upstream: supervisor.UpstreamFrom(cfg.UpstreamFile), Token: cfg.Token},
 	}
 	if err := store.RecoverPlaintext(); err != nil {
 		return nil, nil, err
@@ -158,6 +167,11 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 		Volumes: supervisor.CoreVolumes{AppSecrets: cfg.AppSecretsVolume, AdminSecrets: cfg.AdminSecretsVolume,
 			BackupKey: cfg.BackupKeyVolume, Data: cfg.CoreDataVolume, MailOutbox: cfg.MailOutboxVolume},
 	}
+	// Every backup, the safety backup a restore takes included, copies each
+	// module data volume; a restore writes them back after the database.
+	store.ModuleData = docker
+	// A supervisor that stopped mid-copy may have left a module paused or stopped;
+	// Operations.Recover settles that once the restore journal is recovered.
 	// The admin page settings, reread before each scheduling decision. The
 	// first read that works saves the environment values as settings.
 	fallback, err := cfg.ScheduleSettings()
@@ -184,10 +198,10 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 			store.Passphrase = pass
 			return store.Create(ctx, reason)
 		},
-		Rollback: func(context.Context, string) error {
-			return supervisor.ErrPreserveWrites
-		},
-		Proxy: &supervisor.CaddyProxy{AdminURL: "http://localhost", AdminSocket: cfg.CaddyAdminSocket, UpstreamFile: cfg.UpstreamFile},
+		// A failed update undoes its migrations in place; Restore (set below,
+		// once ops exists) is the fallback when a migration can't be undone.
+		Reverter: supervisor.DockerMigrator{Docker: docker},
+		Proxy:    &supervisor.CaddyProxy{AdminURL: "http://localhost", AdminSocket: cfg.CaddyAdminSocket, UpstreamFile: cfg.UpstreamFile},
 		Notify: func(ctx context.Context, subject, body string) {
 			_ = outbox.Notify(ctx, subject, body)
 		},
@@ -214,6 +228,44 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 		},
 		Measure: supervisor.MeasureCommand("psql", cfg.AdminDatabaseURL),
 	}
+	// A restore rolls back the transactions Togavsu prepared for two-phase commit in the
+	// core database before its safety backup. It needs the admin role on that database.
+	if cfg.AdminDatabaseURL != "" {
+		ops.ClearPrepared = supervisor.ClearPreparedCommand("psql", cfg.AdminDatabaseURL, cfg.DatabaseURL)
+	}
+	// Carry-over needs the admin role on the core database. Without it a restore still
+	// runs; the work saved after the backup stays in the safety backup.
+	carryURL, err := supervisor.CarryDatabaseURL(cfg.AdminDatabaseURL, cfg.DatabaseURL)
+	var carryApp, carryAppURL string
+	if err == nil {
+		// Carry-over writes a sealed ledger table as the core's role, as the core does.
+		carryApp, err = supervisor.CarryAppRole(cfg.AdminDatabaseURL, cfg.DatabaseURL)
+	}
+	if err == nil {
+		// The write and the reads that can run a module's code log in as the core's role,
+		// never as the admin ("" when the core logs in as the admin).
+		carryAppURL, err = supervisor.CarryAppURL(cfg.AdminDatabaseURL, cfg.DatabaseURL)
+	}
+	if err != nil {
+		slog.Warn("carry-over is off: work saved after a restored backup won't be listed", "error", err)
+	} else {
+		ops.Carryover = &supervisor.Carryover{
+			Store: &supervisor.CarryStore{Dir: supervisor.CarryDir(cfg.BackupDir), Passphrase: cfg.ReloadPassphrase,
+				Key: cfg.FieldKey, Outbox: outbox},
+			Backups: store,
+			DB: supervisor.PsqlCarry{Bin: "psql", URL: carryURL, App: carryApp, AppURL: carryAppURL,
+				FieldKey: supervisor.DatabaseFieldKey("psql", carryURL, cfg.FieldKey)},
+			FieldKey: supervisor.DatabaseFieldKey("psql", carryURL, cfg.FieldKey),
+			Objects:  coreFiles,
+			Runtime:  docker,
+			Outbox:   outbox,
+			Gate:     ops.Gate,
+		}
+		// A bring-back waits for a restore or an update its journal still holds open.
+		ops.Carryover.Unresolved = ops.Unresolved
+	}
+	updater.Restore = ops.RestoreForUpdate
+	updater.RestoreBegun = ops.UpdateRestoreStatus
 	return ops, live, nil
 }
 
@@ -235,6 +287,9 @@ func schedule(ctx context.Context, cfg supervisor.Config, ops *supervisor.Operat
 			cur := runner.Current()
 			_, _ = supervisor.PruneLogFiles(cfg.LogDir, now, cur.LogRetention)
 			_ = ops.Prune(ctx, cur.LocalRetention)
+			if err := ops.Carryover.RetryRestarts(ctx); err != nil {
+				slog.Warn("carry-over: a core that stopped for a bring-back is still not healthy", "error", supervisor.Scrub(err.Error()))
+			}
 		}
 	}
 }

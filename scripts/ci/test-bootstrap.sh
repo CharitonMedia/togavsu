@@ -218,6 +218,12 @@ test "$(sudo cat "$result")" = "migrate admin=set"
 # migrate without the admin volume fails before the binary runs.
 test "$(entry "$hexwork/no-admin-volume" migrate)" = 2
 sudo test ! -e "$result"
+# migrate-down (the undo of a failed update) is handed it the same way ...
+test "$(entry "$hexwork/adminsecrets" migrate-down 3000,3001)" = 0
+test "$(sudo cat "$result")" = "migrate-down 3000,3001 admin=set"
+# ... and also fails before the binary runs without the admin volume.
+test "$(entry "$hexwork/no-admin-volume" migrate-down 3000)" = 2
+sudo test ! -e "$result"
 # The serving core never inherits the superuser URL from its environment ...
 test "$(entry "$hexwork/no-admin-volume")" = 0
 test "$(sudo cat "$result")" = " admin="

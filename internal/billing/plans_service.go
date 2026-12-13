@@ -23,6 +23,9 @@ type PlanDeps struct {
 	// ReturnURL is the core page a payment module sends the browser back to: the portal
 	// plan page, or the staff plan page.
 	ReturnURL func(ctx context.Context, plan domain.ID, staff bool) string
+	// PayReturnURL is the core page a payment module sends the client's browser back to
+	// after the first payment of an autopay (start_autopay_payment): the client portal.
+	PayReturnURL func(ctx context.Context) string
 	// PortalLink is the plan's (or its payment method page's) client portal address
 	// (CORE-42), "" when the firm has no public host.
 	PortalLink func(ctx context.Context, plan domain.ID, method bool) string
@@ -328,6 +331,25 @@ func (s *Service) GetPlan(ctx context.Context, p domain.Principal, id domain.ID)
 		return PaymentPlan{}, err
 	}
 	return s.viewPlan(ctx, plan, occ), nil
+}
+
+// PlanNotice is what a module's own token, with no viewer, reads of a plan: who pays it and
+// where it stands, enough to word a plan notice. Amounts, dates, linked invoices, the
+// authorization record and LawPay ids stay with staff and the paying client.
+type PlanNotice struct {
+	ID             domain.ID `json:"id"`
+	MatterID       domain.ID `json:"matter_id"`
+	PayerContactID domain.ID `json:"payer_contact_id"`
+	Status         string    `json:"status"`
+}
+
+// PlanFor is the plan as p may see it: the whole plan, or for a module's own token with
+// no viewer, the PlanNotice.
+func PlanFor(p domain.Principal, plan PaymentPlan) any {
+	if moduleServiceCall(p) {
+		return PlanNotice{ID: plan.ID, MatterID: plan.MatterID, PayerContactID: plan.PayerContactID, Status: plan.Status}
+	}
+	return plan
 }
 
 // CheckPlanLink is CORE-42's check before the core hands out a plan's portal address. The

@@ -31,7 +31,7 @@ func testCaddyfile(t *testing.T, adminListen, httpListen, httpsListen string) st
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Replace(string(raw), "admin unix//run/caddy-admin/admin.sock", "admin "+adminListen+"\n skip_install_trust\n http_port "+httpPort+"\n https_port "+httpsPort, 1)
+	return strings.Replace(string(raw), "admin unix//run/caddy-admin/admin.sock", "admin "+adminListen+"\n skip_install_trust\n debug\n http_port "+httpPort+"\n https_port "+httpsPort, 1)
 }
 
 // Adapt the shipped Caddyfile with the same selector as the entrypoint. Tests
@@ -216,7 +216,9 @@ func TestSwitchKeepsIPHandshakeAndSetupLogRedaction(t *testing.T) {
 	}
 	io.Copy(io.Discard, res.Body)
 	res.Body.Close()
-	if res.StatusCode != http.StatusBadGateway {
+	// The maintenance page answers a down core with 503. Caddy logs a handled
+	// proxy error only at debug level, which testCaddyfile turns on.
+	if res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("proxy status: %d", res.StatusCode)
 	}
 	cmd.Process.Kill()

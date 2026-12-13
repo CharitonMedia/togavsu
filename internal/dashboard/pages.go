@@ -344,7 +344,13 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 // caller the shell does not serve (a client, or no session) gets the plain document.
 func (h *Handler) Frame(w http.ResponseWriter, r *http.Request, pg frame.Page) {
 	p, err := h.Principal(r)
-	if err != nil || staff(p) != nil {
+	if err != nil {
+		frame.Bare(w, pg)
+		return
+	}
+	if staff(p) != nil {
+		// A signed-in client: no shell, but the restore countdown still shows.
+		pg.RestoreNotice = true
 		frame.Bare(w, pg)
 		return
 	}
@@ -1254,6 +1260,10 @@ type settingRow struct {
 	Money          string // dollar amount shown after the $ sign
 	Error          string // why the last Save refused this field
 	Shown          string // stored value the form was drawn from; Save writes only what differs from it
+	// OffChoice labels a choice list whose stored value is none of its choices (a blank
+	// saved by a direct database edit). The list shows that label, selected, and posts
+	// the stored value, so a Save of another field on the tab leaves it as it is.
+	OffChoice string
 	// GroupHead heads the first setting of a group inside the tab (CORE-46), with the
 	// page that group's settings work with, if any.
 	GroupHead string

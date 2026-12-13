@@ -73,14 +73,25 @@ func TestAuditLogKeepsWallAndRedaction(t *testing.T) {
 	}
 	leaks := []string{string(walled.ID), string(heir.ID), "Quist", "Zebulon", "Walled memo", "orphan-note-body", "ledger-only-walled-name"}
 
+	// No wall keeps out a signed-in admin, so the admin off the wall reads the walled
+	// rows too. Staff, also off the wall, receive none of them.
 	out := dump(svc.AuditLog(ctx, outside, ledger))
-	for _, leak := range leaks {
-		if strings.Contains(out, leak) {
-			t.Fatalf("admin outside the wall received %q: %s", leak, out)
+	for _, want := range []string{"Walled Quist estate II", "Zebulon", "Walled memo", "ledger-only-walled-name", "Open Rivera estate", "practice.matter_page_size"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("admin outside the wall is missing %q: %s", want, out)
 		}
 	}
-	if !strings.Contains(out, "Open Rivera estate") || !strings.Contains(out, "practice.matter_page_size") {
-		t.Fatalf("admin outside the wall lost readable rows: %s", out)
+	if strings.Contains(out, "orphan-note-body") {
+		t.Fatalf("an unscoped note row reached the admin outside the wall: %s", out)
+	}
+	walledOut := dump(svc.AuditLog(ctx, staff, ledger))
+	for _, leak := range leaks {
+		if strings.Contains(walledOut, leak) {
+			t.Fatalf("staff outside the wall received %q: %s", leak, walledOut)
+		}
+	}
+	if !strings.Contains(walledOut, "Open Rivera estate") {
+		t.Fatalf("staff outside the wall lost readable rows: %s", walledOut)
 	}
 
 	in := dump(svc.AuditLog(ctx, inside, ledger))

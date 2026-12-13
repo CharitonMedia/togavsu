@@ -45,7 +45,7 @@ func (a *App) openPlans() {
 			if err != nil || in == nil {
 				return billing.PlanModule{}
 			}
-			out := billing.PlanModule{Name: in.Manifest.Name, Ready: plansProvider(in)}
+			out := billing.PlanModule{Name: in.Manifest.Name, Ready: plansProvider(in), Checkout: modules.AutopayCheckoutReady(in)}
 			if in.Manifest.PaymentProcessor != nil {
 				out.Destinations = in.Manifest.PaymentProcessor.Destinations
 			}
@@ -70,6 +70,9 @@ func (a *App) openPlans() {
 			}
 			return domain.PortalURL(a.portalHost(), domain.PortalPlanPath(plan))
 		},
+		PayReturnURL: func(context.Context) string {
+			return domain.PortalURL(a.portalHost(), "/portal")
+		},
 		PortalLink: func(_ context.Context, plan domain.ID, method bool) string {
 			path := domain.PortalPlanPath(plan)
 			if method {
@@ -92,8 +95,14 @@ func (a *App) openPlans() {
 func (a *App) planNotify(ctx context.Context, users []domain.ID, kind, title, link string, matter domain.ID) error {
 	at := domain.UnixMicroUTC(time.Now())
 	for _, user := range users {
-		v, err := a.Practice.Policy.Walls.View(ctx, domain.Principal{UserID: user}, matter)
-		if err != nil || (v.Walled && !v.Allows) {
+		who := domain.Principal{UserID: user}
+		var raw string
+		if err := a.Pool.QueryRowContext(ctx, `SELECT roles FROM users WHERE id = $1`, string(user)).Scan(&raw); err != nil {
+			continue
+		}
+		who.Roles, _ = domain.ParseRoles(raw)
+		v, err := a.Practice.Policy.Walls.View(ctx, who, matter)
+		if err != nil || v.Blocks(who) {
 			continue
 		}
 		id, err := domain.NewID()
@@ -290,7 +299,7 @@ func (a *App) getPlanJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, plan)
+	writeJSON(w, http.StatusOK, billing.PlanFor(p, plan))
 }
 
 func (a *App) updatePlanJSON(w http.ResponseWriter, r *http.Request) {
@@ -388,7 +397,7 @@ func (a *App) authorizePlanJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.AuthorizeInput
 	id := planID(r)
 	a.planCharge(w, r, "authorizePaymentPlan/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r), r.UserAgent())
+		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r))
 	})
 }
 
@@ -396,7 +405,7 @@ func (a *App) planMethodJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.AuthorizeInput
 	id := planID(r)
 	a.planCharge(w, r, "updatePaymentPlanMethod/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.UpdatePlanMethod(ctx, p, id, in, r.UserAgent())
+		return a.Billing.UpdatePlanMethod(ctx, p, id, in)
 	})
 }
 
@@ -404,6 +413,6 @@ func (a *App) takeInstallmentJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.TakeInstallmentInput
 	id := planID(r)
 	a.planCharge(w, r, "takePaymentPlanInstallment/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.TakeInstallment(ctx, p, id, in, r.UserAgent())
+		return a.Billing.TakeInstallment(ctx, p, id, in)
 	})
 }

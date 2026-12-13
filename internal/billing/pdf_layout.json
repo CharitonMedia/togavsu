@@ -24,5 +24,6 @@
   "body_size": 10,
   "small_size": 8.5,
   "heading_drop": 5,
-  "balance_gap": 4
+  "balance_gap": 4,
+  "firm_lines": 3
 }

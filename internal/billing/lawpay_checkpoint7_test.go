@@ -59,7 +59,7 @@ func TestCheckpoint7ChargeRequiresConfirmation(t *testing.T) {
 				var err error
 				amount := domain.Cents(100)
 				if portal {
-					_, err = f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, "")
+					_, err = f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount})
 				} else {
 					_, err = f.svc.CreateOperatingCharge(f.ctx, f.staff, fake.CardToken, "standard_consultation")
 				}

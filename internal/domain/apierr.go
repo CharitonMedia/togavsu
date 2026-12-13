@@ -13,6 +13,7 @@ const (
 	CodeNotFound          = "not_found"
 	CodeValidation        = "validation"
 	CodeConflict          = "conflict"
+	CodeMergePending      = "merge_in_progress"
 	CodeMailNotConfigured = "mail_not_configured"
 	CodeAppendOnly        = "append_only"
 	CodeRateLimited       = "rate_limited"
@@ -66,6 +67,8 @@ func (e *APIError) HTTPStatus() int {
 		return http.StatusBadRequest
 	case CodeConflict, CodeMailNotConfigured, CodeAppendOnly, CodeIdempotencyConflict, CodeDuplicateEmail:
 		return http.StatusConflict
+	case CodeMergePending:
+		return http.StatusServiceUnavailable
 	case "too_large", "payload_too_large":
 		return http.StatusRequestEntityTooLarge
 	case CodeRateLimited:

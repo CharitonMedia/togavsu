@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,35 +24,51 @@ func TestWallLiftsAndRewalls(t *testing.T) {
 		for user, status := range map[*coretest.User]int{c.Admin: admin, c.Attorney: attorney, c.Staff: staff} {
 			user.Must(status, "GET", path, nil)
 		}
-		ids := make([]any, len(members))
+		ids := make([]string, len(members))
 		for i, user := range members {
 			ids[i] = user.ID
 		}
-		if got := wallReader.Must(http.StatusOK, "GET", path+"/wall", nil).JSON["user_ids"]; !reflect.DeepEqual(got, ids) {
-			t.Fatalf("wall members: got %v, want %v", got, ids)
+		got, ok := wallReader.Must(http.StatusOK, "GET", path+"/wall", nil).JSON["user_ids"].([]any)
+		if !ok {
+			t.Fatal("wall user_ids is not an array")
+		}
+		actual := make([]string, len(got))
+		for i, id := range got {
+			var ok bool
+			actual[i], ok = id.(string)
+			if !ok {
+				t.Fatalf("wall member is not a string: %v", id)
+			}
+		}
+		// Membership is a set, not an insertion-ordered list.
+		slices.Sort(ids)
+		slices.Sort(actual)
+		if !slices.Equal(actual, ids) {
+			t.Fatalf("wall members: got %v, want %v", actual, ids)
 		}
 		if got := wallRoles(t, c); !reflect.DeepEqual(got, roles) {
 			t.Fatalf("Wall changed roles: got %v, want %v", got, roles)
 		}
 	}
-	refuseAdmin := func() {
+	// No wall keeps the admin out; only an admin changes a wall.
+	refuse := func(user *coretest.User) {
 		t.Helper()
-		c.Admin.Must(http.StatusNotFound, "PUT", path+"/wall", map[string]any{"user_ids": []string{}})
+		user.Must(http.StatusForbidden, "PUT", path+"/wall", map[string]any{"user_ids": []string{}})
 	}
-	refuseAdmin()
-	check(404, 200, 404, c.Attorney, c.Attorney)
+	refuse(c.Staff)
+	check(200, 200, 404, c.Attorney, c.Attorney)
 	c.Wall(c.Walled)
 	check(200, 200, 200, c.Admin)
 	c.Wall(c.Walled, c.Staff)
-	refuseAdmin()
-	check(404, 404, 200, c.Staff, c.Staff)
+	refuse(c.Attorney)
+	check(200, 404, 200, c.Staff, c.Staff)
 	c.Wall(c.Walled, c.Attorney)
-	refuseAdmin()
-	check(404, 200, 404, c.Attorney, c.Attorney)
+	refuse(c.Staff)
+	check(200, 200, 404, c.Attorney, c.Attorney)
 
 	// Rewall directly from New's attorney wall to staff, then lift a staff wall.
 	c.Wall(c.Walled, c.Staff)
-	check(404, 404, 200, c.Staff, c.Staff)
+	check(200, 404, 200, c.Staff, c.Staff)
 	c.Wall(c.Walled)
 	check(200, 200, 200, c.Admin)
 
@@ -64,10 +81,14 @@ func TestWallLiftsAndRewalls(t *testing.T) {
 			status = http.StatusNotFound // This matter has no party linked to the client.
 		}
 		user.Must(status, "GET", path, nil)
-		c.Admin.Must(http.StatusNotFound, "GET", path, nil)
+		c.Admin.Must(http.StatusOK, "GET", path, nil)
 		c.Wall(c.Walled, c.Attorney)
-		check(404, 200, 404, c.Attorney, c.Attorney)
+		check(200, 200, 404, c.Attorney, c.Attorney)
 	}
+	// The admin changes a wall they are not on.
+	c.Admin.Must(http.StatusOK, "PUT", path+"/wall", map[string]any{"user_ids": []string{c.Attorney.ID, c.Staff.ID}})
+	check(200, 200, 200, c.Attorney, c.Attorney, c.Staff)
+	c.Wall(c.Walled, c.Attorney)
 	c.Wall(c.Walled, c.Admin)
 	check(200, 404, 404, c.Admin, c.Admin)
 	c.Wall(c.Walled)

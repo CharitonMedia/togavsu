@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
@@ -153,9 +154,16 @@ func (x *extensions) run(every time.Duration) {
 	bg, stop := context.WithCancel(context.Background())
 	x.stop, x.done = stop, make(chan struct{})
 	x.Market.Start(bg, log.Printf)
+	var wg sync.WaitGroup
+	wg.Go(func() { x.Modules.Run(bg, every, log.Printf) })
+	wg.Go(func() {
+		if err := x.Modules.ReleaseStalePins(bg); err != nil && bg.Err() == nil {
+			log.Printf("modules: release stale backup pins: %v", err)
+		}
+	})
 	go func() {
-		defer close(x.done)
-		x.Modules.Run(bg, every, log.Printf)
+		wg.Wait()
+		close(x.done)
 	}()
 }
 

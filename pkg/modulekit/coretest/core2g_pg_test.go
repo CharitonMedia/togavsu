@@ -262,9 +262,10 @@ func TestCoreUpdate2GProcessorContactAndRefusals(t *testing.T) {
 	narrowService2f(t, c, consumer).Must(403, "POST", path+"record", in)
 	c.Attorney.Must(201, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": c.Walled, "contact_id": contactID, "role": "client"})
 	bot.Must(404, "POST", path+"record", in)
-	c.Admin.Must(404, "GET", "/api/v1/payments/"+id, nil)
-	for _, who := range []*coretest.User{c.Admin, c.Attorney} {
-		want := who == c.Attorney
+	c.Staff.Must(404, "GET", "/api/v1/payments/"+id, nil)
+	c.Admin.Must(200, "GET", "/api/v1/payments/"+id, nil)
+	for _, who := range []*coretest.User{c.Admin, c.Attorney, c.Staff} {
+		want := who != c.Staff
 		for _, surface := range []string{"/practice/activity", "/api/v1/events?limit=200"} {
 			r := who.Must(200, "GET", surface, nil)
 			if strings.Contains(r.Body, map[bool]string{true: "payment.created", false: id}[surface == "/practice/activity"]) != want {

@@ -20,6 +20,14 @@ var caddyAdminTimeout = 30 * time.Second
 
 var errLoadRejected = errors.New("caddy rejected the load")
 
+// errNotSent marks a switch that failed before its /load request went out.
+var errNotSent = errors.New("caddy load not sent")
+
+// errConfigUnread marks a switch that stopped because the live config couldn't
+// be read. /load never went out, but where Caddy sends requests isn't known
+// until a later read confirms it.
+var errConfigUnread = errors.New("caddy config not read")
+
 // CaddyProxy switches the public upstream and records it so a Caddy restart
 // keeps the same core.
 type CaddyProxy struct {
@@ -32,7 +40,7 @@ type CaddyProxy struct {
 
 func (c *CaddyProxy) Switch(ctx context.Context, upstream string) error {
 	if err := validUpstream(upstream); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrSwitchNotApplied, err)
 	}
 	prev, _ := os.ReadFile(c.UpstreamFile)
 	prevUpstream := strings.TrimSpace(string(prev))
@@ -40,10 +48,24 @@ func (c *CaddyProxy) Switch(ctx context.Context, upstream string) error {
 		prevUpstream = "core:8080"
 	}
 	err := c.post(ctx, upstream)
+	if errors.Is(err, errConfigUnread) {
+		// /load never went out, so the new core took no requests from this
+		// switch. Confirm the route before calling it not switched.
+		dials, getErr := c.activeDials(ctx)
+		if getErr != nil {
+			return fmt.Errorf("%w: %w: %v", ErrSwitchNotApplied, ErrProxyUnreconciled, err)
+		}
+		if containsDial(dials, upstream) {
+			return c.reconcile(ctx, upstream, prevUpstream, prev, err)
+		}
+		c.restoreFile(prev)
+		return fmt.Errorf("%w: %w", ErrSwitchNotApplied, err)
+	}
 	if err != nil {
-		if errors.Is(err, errLoadRejected) {
+		if errors.Is(err, errLoadRejected) || errors.Is(err, errNotSent) {
+			// Caddy refused the load, or it was never sent: the new core took no requests.
 			c.restoreFile(prev)
-			return err
+			return fmt.Errorf("%w: %w", ErrSwitchNotApplied, err)
 		}
 		return c.reconcile(ctx, upstream, prevUpstream, prev, err)
 	}
@@ -82,23 +104,24 @@ func (c *CaddyProxy) post(ctx context.Context, upstream string) error {
 	// here, including when reconciliation switches back to the previous core.
 	cfg, err := c.activeConfig(ctx)
 	if err != nil {
-		return err
+		// Switch confirms the live route before it calls this not switched.
+		return fmt.Errorf("%w: %w", errConfigUnread, err)
 	}
 	var targets []map[string]any
 	collectProxyUpstreams(cfg, &targets)
 	if len(targets) != 1 || targets[0] == nil {
-		return ErrProxyUnknown
+		return fmt.Errorf("%w: %w", errNotSent, ErrProxyUnknown)
 	}
 	targets[0]["dial"] = upstream
 	body, err := json.Marshal(cfg)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errNotSent, err)
 	}
 	ctx, cancel := boundDocker(ctx, caddyAdminTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.AdminURL, "/")+"/load", bytes.NewReader(body))
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errNotSent, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	client := c.client()

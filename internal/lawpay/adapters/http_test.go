@@ -53,7 +53,7 @@ func TestHTTPGatewayUsesCentsBasicAuthAndProviderErrors(t *testing.T) {
 	}
 	_, err = g.Transaction(context.Background(), "ch_1")
 	le, ok := err.(*LawPayError)
-	if !ok || le.Code != "card_declined" || le.Message != "Synthetic decline" || le.HTTPStatus != 422 {
+	if !ok || le.Code != "card_declined" || le.Message != "The card or bank account was declined." || le.HTTPStatus != 422 {
 		t.Fatalf("provider error %#v", err)
 	}
 }

@@ -134,6 +134,8 @@ type Service struct {
 	afterMoveItem func(done int)
 	// beforeMoveCommit lets a test act between a move's copy and its record change.
 	beforeMoveCommit func(object domain.ID)
+	// readBytes, when a test sets it, gets the count of each read from storage.
+	readBytes func(n int)
 }
 
 type cached struct {
@@ -496,10 +498,19 @@ func (s *Service) at(ctx context.Context, loc location) (storage.Backend, error)
 	if !loc.known {
 		sealed = sealsNew(row)
 	}
+	raw = s.counted(raw)
 	if !sealed {
 		return raw, nil
 	}
 	return storage.NewSealed(raw, s.blobKey)
+}
+
+// counted wraps b so a test sees each read from storage.
+func (s *Service) counted(b storage.Backend) storage.Backend {
+	if s.readBytes == nil {
+		return b
+	}
+	return countingBackend{Backend: b, read: s.readBytes}
 }
 
 // defaultBackend is the row marked default. EnsureLocalDisk creates the first one on a
@@ -640,7 +651,9 @@ func (s *Service) open(ctx context.Context, o object) (*storage.Verified, error)
 		}
 		return nil, err
 	}
-	v.OnMismatch = func(err error) { s.alert(context.WithoutCancel(ctx), loc.Backend, o, err) }
+	v.OnMismatch = func(err error) {
+		s.alert(context.WithoutCancel(ctx), loc.Backend, o, err)
+	}
 	return v, nil
 }
 
@@ -654,8 +667,51 @@ func (s *Service) readAll(ctx context.Context, o object) ([]byte, error) {
 	return io.ReadAll(v)
 }
 
+// heldAlerts keeps storage alerts raised while a caller's transaction holds a
+// database connection. Sending one then would wait on a second connection for
+// the admin lookup and write into a transaction that may already be over.
+type heldAlerts struct {
+	mu      sync.Mutex
+	pending []func()
+	sent    bool
+}
+
+type heldAlertsKey struct{}
+
+// HoldAlerts returns ctx, under which a storage alert waits, and send, which
+// sends the alerts held so far. Call send once the transaction has ended;
+// an alert raised after that, such as a mismatch found while the file streams,
+// goes out at once. Every alert goes out apart from the caller's transaction.
+func HoldAlerts(ctx context.Context) (held context.Context, send func()) {
+	h := &heldAlerts{}
+	return context.WithValue(ctx, heldAlertsKey{}, h), func() {
+		h.mu.Lock()
+		pending := h.pending
+		h.pending, h.sent = nil, true
+		h.mu.Unlock()
+		for _, fn := range pending {
+			fn()
+		}
+	}
+}
+
 // alert stores the storage alert and emails the admins. It never hides the file.
+// It runs apart from any transaction in ctx, and waits under HoldAlerts.
 func (s *Service) alert(ctx context.Context, backend domain.ID, o object, cause error) {
+	ctx = audit.Detach(context.WithoutCancel(ctx))
+	if h, ok := ctx.Value(heldAlertsKey{}).(*heldAlerts); ok {
+		h.mu.Lock()
+		if !h.sent {
+			h.pending = append(h.pending, func() { s.sendAlert(ctx, backend, o, cause) })
+			h.mu.Unlock()
+			return
+		}
+		h.mu.Unlock()
+	}
+	s.sendAlert(ctx, backend, o, cause)
+}
+
+func (s *Service) sendAlert(ctx context.Context, backend domain.ID, o object, cause error) {
 	detail := fmt.Sprintf("%s %s of file %s failed its check on backend %s: %v", o.Kind, o.ID, o.FileID, backend, cause)
 	emailed := false
 	if s.mail != nil {

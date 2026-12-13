@@ -2,6 +2,7 @@ package practice
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -352,7 +353,8 @@ func (s *Service) ReopenMatter(ctx context.Context, p domain.Principal, id domai
 }
 
 // SetWall replaces the users allowed into a matter. An empty list removes the wall.
-// Only an admin allowed through the current wall may change it.
+// Any admin may change it: no wall keeps an admin out (domain.PassesWalls), and no
+// other role may write settings.
 func (s *Service) SetWall(ctx context.Context, p domain.Principal, matter domain.ID, users []domain.ID) (err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
@@ -1046,3 +1048,30 @@ func intakeText(v *string) string {
 	return *v
 }
 func intakeList(v []string) string { raw, _ := marshalStrings(v); return raw }
+
+// ReadableMatters is every matter p can read now: each one p passes the same
+// Policy.Authorize (domain.Decide) that every matter read applies, walls included.
+// A page made earlier is shown to p later only while what p could read then is still
+// readable. A principal no matter list is open to reads none.
+func (s *Service) ReadableMatters(ctx context.Context, p domain.Principal) (map[domain.ID]bool, error) {
+	ctx = withSettingsMemo(ctx)
+	out := map[domain.ID]bool{}
+	if err := s.gateMatterList(ctx, p); err != nil {
+		var refused *domain.APIError
+		if errors.As(err, &refused) {
+			return out, nil
+		}
+		return nil, err
+	}
+	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
+	if b, ok := s.batchWallsFor(ctx, p); ok {
+		visible = func(id domain.ID) bool { return s.visibleIn(ctx, b, p, id) }
+	}
+	keys := s.matterKeys()
+	for i := range keys {
+		if visible(keys[i].ID) {
+			out[keys[i].ID] = true
+		}
+	}
+	return out, nil
+}

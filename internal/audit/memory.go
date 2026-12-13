@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -69,6 +70,9 @@ func (m *Memory) Rows(_ context.Context, query RowQuery) ([]domain.AuditEntry, e
 			continue
 		}
 		if !query.Since.IsZero() && row.CreatedAt.Before(query.Since) {
+			continue
+		}
+		if query.IDs != nil && !slices.Contains(query.IDs, row.ID) {
 			continue
 		}
 		out = append(out, row)

@@ -313,6 +313,11 @@ func (s *Service) ApplyFlatFee(ctx context.Context, p domain.Principal, matter, 
 		if err != nil {
 			return err
 		}
+		if billed {
+			if inv, err = s.lockedInvoice(t, inv.ID); err != nil {
+				return err
+			}
+		}
 		if billed && !inv.Open() {
 			return domain.Conflict("The flat fee is on draft invoice " + inv.Number + ". Approve and send that invoice, then apply the fee.")
 		}
@@ -353,6 +358,10 @@ func (s *Service) ApplyFlatFee(ctx context.Context, p domain.Principal, matter, 
 // is not exactly what billing read plus this amount, or it exceeds the matter's flat fee,
 // the write fails and rolls back with the trust entry, and nothing leaves trust twice.
 func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, amount domain.Cents, desc string) (Payment, TrustPosted, error) {
+	// The invoice is locked before trust is, as in every billing write that posts to trust.
+	if err := s.lockInvoice(t, inv.ID); err != nil {
+		return Payment{}, TrustPosted{}, err
+	}
 	meta, err := s.meta(t.p)
 	if err != nil {
 		return Payment{}, TrustPosted{}, err

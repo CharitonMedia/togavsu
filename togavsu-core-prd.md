@@ -53,7 +53,7 @@ A user holds one or more roles. Patrick, for example, is admin and attorney. Acc
 
 Rules:
 
-- All staff, attorneys and admins see every matter unless a matter has a wall. An admin can wall a matter to named users; everyone else loses it from lists, search, widgets and the API.
+- All staff, attorneys and admins see every matter unless a matter has a wall. An admin can wall a matter to named users; every other attorney, staff member, accountant and client loses it from lists, search, widgets and the API. No wall keeps an admin out: every admin keeps every walled matter, named on the wall or not, and any admin can change a wall (decision of Dec 11, 2026, docs/decisions/2026-12-11-admins-pass-walls.md).
 - Attorney-only fields (conflict reasons, encrypted identifiers such as SSN and EIN) return redacted for any role without access.
 - Permissions are checked in the service layer on every read and write, so the API, the UI, widgets and modules get identical answers.
 
@@ -182,8 +182,15 @@ Model calls and their cost go to the AI call log (section 8.7).
 - Each night in the firm's update window (default 2:00 to 4:00 a.m. firm time), the supervisor checks the registry for a newer signed core image.
 - It verifies the Cosign signature against the Togavsu release key, backs up the database, runs migrations, starts the new core container, waits for its health check, switches caddy to it and stops the old one. Users see no interruption.
 - Migrations follow expand-then-contract so the old and new core run against the same schema during the swap.
-- A failed signature check, migration or health check aborts the update, keeps the running version, restores the backup if a migration ran, and emails the admin.
+- A failed signature check, download, backup, migration or health check stops the update and keeps the running version. What happens to the database depends only on how far the update got, as the table below says (decision 2026-12-11-failed-update-after-start). After a restart the supervisor reads its update journal, the undo's own report and the restore journal, and applies the same table.
 - The admin can change the window or pause updates. Updates never apply outside the window unless the admin starts one.
+
+| Where the update stopped | The database | The admin |
+| --- | --- | --- |
+| 1. Before the pre-update backup (the snapshot) exists | Nothing was applied, so it stays as it is. An update never changes the database before its snapshot exists. | Emailed that the update stopped. |
+| 2. Snapshot taken, new core never started: migrating, undoing, a fault writing the update journal, the new core not created, or created and never started | If no update database changes were made, leave the live database untouched. If the undo's report says it committed, the rolled-back database stays. Otherwise (a migration with no down section, an undo that failed, was cut off or can't be read, or a migration or undo whose outcome is unknown) the snapshot is restored, once. Nothing is left partial. | Emailed what failed and what was put back. |
+| 3. New core started: Togavsu asked Docker to start it, unless Docker shows the container still created and never started | The database changes stay, since the new core may have saved data on them. | Emailed which snapshot to restore. Restoring it is the admin's call. |
+
 
 **Backups and logs:**
 
@@ -517,7 +524,7 @@ Doc Tender is the core's file processor. It receives every file that lands in a 
 
 **Markdown copy:** every processed file gets a Markdown copy, kept for good. It's stored on the same backend as the original, with the original's base name and the .md extension (smith-2026-0042-motion-to-withdraw-2026-10-15.md), linked to the same file record and matter, and covered by the same access, walls, backups and retention as the original. If the file is renamed, the copy's name follows. A grouped photo set has one Markdown copy for the group; a Markdown original is its own copy. Its header names the source file and version, the pages, and the models and check results, and any unresolved spot is marked in place (for example \[unresolved: page 4\]). Search, AI features and modules read the Markdown, through the API. Reprocessing adds a new Markdown version and never overwrites the old one. The planned matter wiki will build from these copies (section 9.8).
 
-**Category model:** Togavsu ships a trained category model (Laya) for the 17 default categories. It picks a category and says how sure it is; it writes no text. The Doc Tender tab offers admins a training file of every categorized document with the category it carries now (its name and first 6,000 characters). The file follows matter walls and attorney-only access: it leaves out every file the admin downloading it couldn't open. The user guide explains how an admin retrains the model on that file, gives a prompt and a short guide for having the firm's AI agent pick the training set, reads the report that compares the new model with the current one, switches to the new one and rolls back. A category a person set counts three times in training. The model folder is an install setting (TOGAVSU_LAYA_MODEL_DIR), not an admin tab setting.
+**Category model:** Togavsu ships a trained category model (Laya) for the 17 default categories. It picks a category and says how sure it is; it writes no text. The Doc Tender tab offers admins a training file of every categorized document with the category it carries now (its name and first 6,000 characters). The file follows attorney-only access: it leaves out every file the admin downloading it couldn't open. No wall keeps out a signed-in admin, so walled matters' files are in it. The user guide explains how an admin retrains the model on that file, gives a prompt and a short guide for having the firm's AI agent pick the training set, reads the report that compares the new model with the current one, switches to the new one and rolls back. A category a person set counts three times in training. The model folder is an install setting (TOGAVSU_LAYA_MODEL_DIR), not an admin tab setting.
 
 **Exceptions and the review queue:** a matter it can't match, or a file that looks like it belongs to another; a label, category or extraction that still failed after its retries and the fallback; a password-protected, damaged or unsupported file; a provider that stays down for an hour. Each item shows the file, what's wrong and Doc Tender's best answer, with Accept, Correct, Assign matter, Retry and Keep as is (the file stays available with its flag). A new exception raises a notification at once. The queue is the Doc Tender entry in the sidebar's Documents section, with a live count, for admins and attorneys.
 

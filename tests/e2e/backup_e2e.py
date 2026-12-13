@@ -9,17 +9,25 @@ STATE_FILE and prints "PASS: ..." only after its assertions ran.
   denied              the staff session and token get 403 on every backup route
   hashes OUT          SHA-256 of every file version and rendition, downloaded via the API
   destinations        add network path and S3 destinations and test them
-  backup NET S3 OUT   back up, download to OUT, compare with the destination copies
+  backup NET S3 OUT   back up, download to OUT over REST and again in parts over /mcp,
+                      compare with the destination copies
   mcp                 the backup tools are offered on /mcp to an admin token
-  resetup             first-run on the wiped install with the same backup passphrase
-  restore ARCHIVE     upload the downloaded archive and restore from it
-  signin              the original admin signs in again (password and TOTP)
+  resetup             first-run on the wiped install with the same backup passphrase,
+                      and an admin token for the restore bot
+  restore ARCHIVE     upload whole over REST and in parts over MCP; delete the held
+                      copy, call off a countdown, schedule the actual import via MCP,
+                      check the countdown, imported bytes and restored audit rows
+  signin              the original admin signs in again (password and TOTP) and
+                      reads that the restore finished
 
 Synthetic data only. The local Caddy CA is not trusted, so TLS is not verified.
 """
+import base64
+import calendar
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -84,6 +92,121 @@ def must(c, want, method, path, body=None, bearer=None):
     if status != want:
         fail("%s %s: want %d, got %d: %s" % (method, path, want, status, out[:400]))
     return doc
+
+
+def mcp_call(c, bearer, name, arguments):
+    """One tools/call on /mcp; returns (is_error, structuredContent)."""
+    status, doc, out = jcall(c, "POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                "params": {"name": name, "arguments": arguments}}, bearer)
+    if status != 200 or not doc or "result" not in doc:
+        fail("mcp %s: %d %s" % (name, status, out[:300]))
+    result = doc["result"]
+    return result.get("isError") is True, result.get("structuredContent") or {}
+
+
+# Over /mcp an answer carries at most 16 MiB and a request at most 4 MiB, so a
+# backup moves in parts: 8 MiB down and 2 MiB up, as docs/api/mcp.md says. Each
+# part is also at most a third of the archive, so even a small archive moves in
+# several parts.
+MCP_DOWNLOAD_PART = 8 << 20
+MCP_UPLOAD_PART = 2 << 20
+
+
+def part_size(total, most):
+    return max(1, min(most, (total + 2) // 3))
+
+
+def mcp_download_backup(c, bearer, backup_id):
+    """Download a backup archive in ranges through downloadBackup; returns its bytes."""
+    is_err, meta = mcp_call(c, bearer, "getBackup", {"path": {"backup_id": backup_id}})
+    if is_err or not meta.get("checksum") or not meta.get("bytes"):
+        fail("mcp getBackup %s: %s" % (backup_id, meta))
+    total = int(meta["bytes"])
+    size = part_size(total, MCP_DOWNLOAD_PART)
+    parts = []
+    off = 0
+    while off < total:
+        last = min(off + size, total) - 1
+        is_err, out = mcp_call(c, bearer, "downloadBackup",
+                               {"path": {"backup_id": backup_id}, "headers": {"Range": "bytes=%d-%d" % (off, last)}})
+        if is_err or out.get("content_range") != "bytes %d-%d/%d" % (off, last, total) or out.get("total_bytes") != total:
+            fail("mcp downloadBackup bytes %d-%d of %d: %s" % (off, last, total, {k: v for k, v in out.items() if k != "body_base64"}))
+        chunk = base64.b64decode(out.get("body_base64") or "")
+        if len(chunk) != last - off + 1 or out.get("bytes") != len(chunk):
+            fail("mcp downloadBackup bytes %d-%d sent %d bytes" % (off, last, len(chunk)))
+        parts.append(chunk)
+        off = last + 1
+    if len(parts) < 2:
+        fail("mcp download of %d bytes took %d part" % (total, len(parts)))
+    is_err, out = mcp_call(c, bearer, "downloadBackup", {"path": {"backup_id": backup_id}, "headers": {"Range": "bytes=%d-" % total}})
+    if not is_err or out.get("status") != 416 or out.get("code") != "range_not_satisfiable":
+        fail("mcp downloadBackup past the end: %s" % out)
+    body = b"".join(parts)
+    if hashlib.sha256(body).hexdigest() != meta["checksum"]:
+        fail("archive downloaded over /mcp does not match getBackup's checksum")
+    return body, len(parts)
+
+
+def mcp_upload_backup(c, bearer, backup_id, body):
+    """Upload an archive in parts through createBackupUpload; returns the last answer."""
+    total = len(body)
+    size = part_size(total, MCP_UPLOAD_PART)
+    token, off, n, answer = None, 0, 0, None
+    while off < total:
+        last = min(off + size, total) - 1
+        args = {"query": {"upload_token": token} if token else {"backup_id": backup_id},
+                "idempotency_key": "e2e-restore-part-%d" % n,
+                "headers": {"Content-Range": "bytes %d-%d/%d" % (off, last, total)},
+                "body_base64": base64.b64encode(body[off:last + 1]).decode()}
+        is_err, answer = mcp_call(c, bearer, "createBackupUpload", args)
+        done = last + 1 == total
+        if is_err or answer.get("next_offset") != last + 1 or answer.get("complete") is not done:
+            fail("mcp createBackupUpload bytes %d-%d of %d: %s" % (off, last, total, answer))
+        if token is None:
+            token = answer.get("upload_token")
+            if not token:
+                fail("mcp createBackupUpload gave no upload_token: %s" % answer)
+            # A retry with the same key, range and bytes replays the first answer.
+            is_err, again = mcp_call(c, bearer, "createBackupUpload", args)
+            if is_err or again != answer:
+                fail("mcp createBackupUpload retry of the first part: %s, want %s" % (again, answer))
+        elif answer.get("upload_token") != token:
+            fail("mcp createBackupUpload part %d moved to upload %s" % (n, answer.get("upload_token")))
+        off, n = last + 1, n + 1
+    if n < 2:
+        fail("mcp upload of %d bytes took %d part" % (total, n))
+    if answer.get("checksum") != hashlib.sha256(body).hexdigest() or answer.get("bytes") != total:
+        fail("mcp upload receipt does not match the archive: %s" % answer)
+    return answer, n
+
+
+def held_with_checksum(c, bearer, checksum):
+    """The backups the supervisor holds whose SHA-256 is checksum, read over /mcp and REST."""
+    is_err, out = mcp_call(c, bearer, "listBackup", {})
+    if is_err or not isinstance(out.get("data"), list):
+        fail("mcp listBackup: %s" % out)
+    over_mcp = sorted(b["id"] for b in out["data"] if b.get("checksum") == checksum)
+    over_rest = sorted(b["id"] for b in must(c, 200, "GET", "/api/v1/backups", bearer=bearer)["data"]
+                       if b.get("checksum") == checksum)
+    if over_mcp != over_rest:
+        fail("listBackup over /mcp gives %s and over REST %s for sha256 %s" % (over_mcp, over_rest, checksum))
+    return over_mcp
+
+
+def drop_held_archive(c, bearer, checksum):
+    """Delete every held backup with this SHA-256, so a restore of an upload with the
+    same bytes cannot fall back to the supervisor's copy; returns how many it deleted."""
+    held = held_with_checksum(c, bearer, checksum)
+    for backup_id in held:
+        is_err, out = mcp_call(c, bearer, "deleteBackup", {"path": {"backup_id": backup_id},
+                                                           "idempotency_key": "e2e-drop-held-" + backup_id})
+        if is_err:
+            fail("mcp deleteBackup %s: %s" % (backup_id, out))
+    left = held_with_checksum(c, bearer, checksum)
+    if left:
+        fail("the supervisor still holds %s with the upload's sha256 %s; createRestore would restore that copy "
+             "by id and never import the bytes sent over /mcp" % (left, checksum))
+    return len(held)
 
 
 def client(base, state, who="admin"):
@@ -308,6 +431,14 @@ def step_backup(base, path, netpath_host, s3_host, out_dir):
     if local != b["checksum"] or len(body) != b.get("bytes", len(body)):
         fail("downloaded archive sha256 %s (%d bytes), backup says %s (%s bytes)" % (local, len(body), b["checksum"], b.get("bytes")))
     print("PASS: backup %s downloaded to the admin's computer (%d bytes, sha256 matches)" % (b["id"], len(body)))
+    # A bot downloads the same encrypted archive in parts over /mcp.
+    parts_body, parts = mcp_download_backup(Client(base), state["admin_token"], b["id"])
+    if parts_body != body:
+        fail("the archive downloaded in parts over /mcp differs from the REST download")
+    mcp_archive = os.path.join(out_dir, b["id"] + ".mcp.tgbk")
+    with open(mcp_archive, "wb") as f:
+        f.write(parts_body)
+    print("PASS: backup %s downloaded over /mcp in %d parts; it matches the REST download byte for byte" % (b["id"], parts))
     # The supervisor writes the network path as root with private modes; open it up for
     # this host-side check (a throwaway root container, the same image the stack uses).
     subprocess.run([os.environ.get("DOCKER", "docker"), "run", "--rm", "-v", os.path.abspath(netpath_host) + ":/n",
@@ -324,6 +455,7 @@ def step_backup(base, path, netpath_host, s3_host, out_dir):
         print("PASS: %s copy %s matches the download" % (label, os.path.relpath(hits[0], root)))
     state["backup"] = b
     state["archive"] = archive
+    state["mcp_archive"] = mcp_archive
     save(path, state)
 
 
@@ -366,7 +498,9 @@ def step_resetup(base, path):
     status, doc, _ = jcall(c, "GET", "/api/v1/matters")
     if status != 200 or (doc or {}).get("data"):
         fail("the wiped install still lists matters: %d %s" % (status, doc))
+    tok = must(c, 201, "POST", "/api/v1/api-tokens", {"name": "restore bot", "scopes": ["backups:admin"]})
     state["second"] = {"cookies": c.cookies, "csrf": c.csrf}
+    state["second_token"] = tok["secret"]
     save(path, state)
     print("PASS: wiped install has no matters; first-run done again with the same backup passphrase")
 
@@ -385,31 +519,208 @@ def wait_health(base, timeout=300):
     return False
 
 
+REASON = "End-to-end restore test"
+TIME = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$")
+
+
+def ts(value):
+    """An RFC 3339 time from the API (Go writes up to nanoseconds) as epoch seconds."""
+    m = TIME.match(value or "")
+    if not m:
+        fail("not an RFC 3339 time: %r" % (value,))
+    at = calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + float("0." + (m.group(2) or "0"))
+    if m.group(3) != "Z":
+        sign = 1 if m.group(3)[0] == "+" else -1
+        at -= sign * (int(m.group(3)[1:3]) * 3600 + int(m.group(3)[4:6]) * 60)
+    return at
+
+
+def backup_time(backup_id):
+    """When a backup was made, from its id's YYYYMMDDTHHMMSSZ prefix."""
+    return calendar.timegm(time.strptime(backup_id[:16], "%Y%m%dT%H%M%SZ"))
+
+
+def notice(c):
+    return must(c, 200, "GET", "/api/v1/restore-notice")
+
+
+def staff_page(c):
+    """The page a signed-in user lands on, following the core's redirects from /."""
+    path = "/"
+    for _ in range(4):
+        status, _, body, loc = c.call("GET", path)
+        if status in (301, 302, 303, 307, 308) and loc:
+            path = urllib.parse.urlsplit(loc)._replace(scheme="", netloc="").geturl()
+            continue
+        if status != 200:
+            fail("GET %s for the shell page: %d %s" % (path, status, body[:200]))
+        return path, body
+    fail("the shell page redirected more than 3 times")
+
+
 def step_restore(base, path, archive):
     state = load(path)
     c = client(base, state, "second")
     if os.environ.get("BK_RESTORE_BY_ID"):
-        # Debug only: restore the stored backup by id instead of the uploaded download.
-        rec = must(c, 201, "POST", "/api/v1/restores", {"backup_id": state["backup"]["id"], "passphrase": PASSPHRASE})
+        # Debug only: restore the stored backup by id at once instead of the uploaded download.
+        rec = must(c, 201, "POST", "/api/v1/restores",
+                   {"backup_id": state["backup"]["id"], "passphrase": PASSPHRASE, "warning_minutes": 0})
         print("NOTE: restore %s started by backup_id (BK_RESTORE_BY_ID), not from the upload" % rec["id"])
-        return wait_restore(base, state, rec)
+        wait_restore(base, state, rec)
+        state["restore_id"] = rec["id"]
+        return save(path, state)
     with open(archive, "rb") as f:
         body = f.read()
+    # A whole archive over REST, as the restore form sends it, with a key: a
+    # retry replays the receipt.
     upload_path = "/api/v1/backup-uploads?" + urllib.parse.urlencode({"backup_id": state["backup"]["id"]})
-    status, out = raw(c, "POST", upload_path, body, {"Content-Type": "application/octet-stream"}, timeout=600)
-    if status != 201:
-        fail("upload archive: %d %s" % (status, out[:300]))
-    up = json.loads(out)
+    receipts = []
+    for _ in range(2):
+        status, out = raw(c, "POST", upload_path, body, {"Content-Type": "application/octet-stream",
+                                                         "Idempotency-Key": "e2e-restore-whole"}, timeout=600)
+        if status != 201:
+            fail("upload archive: %d %s" % (status, out[:300]))
+        receipts.append(json.loads(out))
+    up = receipts[0]
     if up["checksum"] != hashlib.sha256(body).hexdigest() or up["bytes"] != len(body):
         fail("upload receipt does not match the archive: %s" % up)
-    status, doc, out = jcall(c, "POST", "/api/v1/restores", {"upload_token": up["upload_token"], "passphrase": "wrong-passphrase"})
+    if receipts[1] != up:
+        fail("a keyed retry of the whole upload gave %s, want %s" % (receipts[1], up))
+    print("PASS: archive uploaded whole over REST (sha256 matches); a keyed retry replayed the receipt")
+    # The restore bot uploads the archive it downloaded over /mcp, in parts over
+    # /mcp, and the supervisor restores from that upload.
+    with open(state["mcp_archive"], "rb") as f:
+        parts_body = f.read()
+    if parts_body != body:
+        fail("the archive downloaded over /mcp differs from the one downloaded over REST")
+    bot, bearer = Client(base), state["second_token"]
+    up, parts = mcp_upload_backup(bot, bearer, state["backup"]["id"], parts_body)
+    print("PASS: archive uploaded over /mcp in %d parts (sha256 matches); a retry of a part replayed its answer" % parts)
+    # The core restores an upload whose SHA-256 matches a backup the supervisor holds
+    # from the supervisor's copy, by id, and never sends the uploaded bytes. The wipe
+    # left the supervisor's backup volume alone, so it still holds this archive. Delete
+    # it, so the restore has to import the bytes that came in over /mcp.
+    checksum = up["checksum"]
+    dropped = drop_held_archive(bot, bearer, checksum)
+    print("PASS: deleted %d held backup(s) with the upload's sha256 over /mcp; the supervisor holds none now" % dropped)
+    is_err, out = mcp_call(bot, bearer, "createRestore", {"body": {"upload_token": up["upload_token"], "passphrase": "wrong-passphrase", "warning_minutes": 1}})
+    if not is_err or out.get("status") != 422 or out.get("code") != "validation_failed":
+        fail("mcp restore with a wrong passphrase answered %s" % out)
+
+    # A wrong passphrase is refused before anything is scheduled.
+    status, doc, out = jcall(c, "POST", "/api/v1/restores",
+                             {"upload_token": up["upload_token"], "passphrase": "wrong-passphrase", "warning_minutes": 1})
     if status != 422 or (doc or {}).get("code") != "validation_failed":
         fail("restore with a wrong passphrase answered %d: %s" % (status, out[:200]))
-    rec = must(c, 201, "POST", "/api/v1/restores", {"upload_token": up["upload_token"], "passphrase": PASSPHRASE})
-    if rec.get("interrupts_users") is not True:
-        fail("restore record: %s" % rec)
-    print("PASS: archive uploaded (sha256 matches) and restore %s started; a wrong passphrase was refused" % rec["id"])
+    got = notice(c)
+    if got["state"] in ("scheduled", "running", "called_off"):
+        fail("a refused restore changed the notice: %s" % got)
+    must(c, 404, "GET", "/api/v1/restores/scheduled")
+    print("PASS: archive uploaded (sha256 matches); a wrong passphrase was refused and scheduled nothing")
+
+    # Call-off: set a five-minute countdown, see a second one refused, call it off.
+    first = must(c, 202, "POST", "/api/v1/restores",
+                 {"upload_token": up["upload_token"], "passphrase": PASSPHRASE, "warning_minutes": 5})
+    if first.get("status") != "scheduled" or first.get("warning_minutes") != 5 or "id" in first:
+        fail("five-minute schedule: %s" % first)
+    status, doc, out = jcall(c, "POST", "/api/v1/restores",
+                             {"upload_token": up["upload_token"], "passphrase": PASSPHRASE, "warning_minutes": 0})
+    if status != 409 or (doc or {}).get("code") != "conflict" or "Call it off first." not in (doc or {}).get("message", ""):
+        fail("a second restore while one waits answered %d: %s" % (status, out[:300]))
+    status, _, out = jcall(c, "DELETE", "/api/v1/restores/scheduled")
+    if status != 204:
+        fail("call off the waiting restore: %d %s" % (status, out[:200]))
+    must(c, 404, "DELETE", "/api/v1/restores/scheduled")
+    must(c, 404, "GET", "/api/v1/restores/scheduled")
+    got = notice(c)
+    if got["state"] != "called_off" or got["outcome"] != "cancelled" or ts(got["starts_at"]) != ts(first["starts_at"]):
+        fail("notice after the call-off: %s" % got)
+    print("PASS: a five-minute countdown was set, a second restore was refused (409), and the countdown was called off")
+
+    # The real one: a one-minute countdown every signed-in user sees.
+    is_err, sched = mcp_call(bot, bearer, "createRestore", {"body": {
+        "upload_token": up["upload_token"], "passphrase": PASSPHRASE, "warning_minutes": 1, "reason": REASON}})
+    if is_err:
+        fail("MCP schedule refused: %s" % sched)
+    lead = ts(sched.get("starts_at")) - ts(sched.get("created_at"))
+    if (sched.get("status") != "scheduled" or sched.get("warning_minutes") != 1 or sched.get("reason") != REASON
+            or sched.get("interrupts_users") is not True or "id" in sched or not 58 <= lead <= 62):
+        fail("one-minute schedule (starts %.1f s after it was set): %s" % (lead, sched))
+    got = notice(c)
+    if (got["state"] != "scheduled" or got["reason"] != REASON or ts(got["starts_at"]) != ts(sched["starts_at"])
+            or not isinstance(got["seconds_left"], int) or not 0 < got["seconds_left"] <= 60):
+        fail("notice while the restore waits: %s" % got)
+    if not got.get("backup_made_at") or ts(got["backup_made_at"]) != backup_time(state["backup"]["id"]):
+        fail("notice names the wrong backup time: %s (backup %s)" % (got, state["backup"]["id"]))
+    page_path, html = staff_page(c)
+    if 'id="restore-notice"' not in html or "/ui/static/restore-notice.js" not in html:
+        fail("the shell page %s has no restore notice or does not load its script" % page_path)
+    status, js = raw(c, "GET", "/ui/static/restore-notice.js")
+    if status != 200 or b"/api/v1/restore-notice" not in js:
+        fail("restore-notice.js: %d" % status)
+    waiting = must(c, 200, "GET", "/api/v1/restores/scheduled")
+    if ts(waiting.get("starts_at")) != ts(sched["starts_at"]) or waiting.get("reason") != REASON or "seconds_left" not in waiting:
+        fail("the waiting restore reads back differently: %s" % waiting)
+    print("PASS: restore set for %s; the notice counts down (%d s left, reason shown) and %s carries it"
+          % (sched["starts_at"], got["seconds_left"], page_path))
+
+    # A write during the countdown rolls back, but its history must survive.
+    actor = must(c, 200, "GET", "/api/v1/me")
+    state["countdown_actor"] = (actor.get("user") or actor)["id"]
+    must(c, 200, "PATCH", "/api/v1/settings/backups.restore_warning_minutes", {"value": 17})
+
+    # At starts_at the core starts it. Find it in the supervisor's list: the second
+    # admin's session works until the database is swapped, the original admin's
+    # token after. While the core is down Caddy answers 503, never a bare 502.
+    time.sleep(max(0, waiting["seconds_left"] - 1))
+    rec, seen = None, {}
+    end = time.time() + 300
+    while (rec is None or "503 unavailable" not in seen) and time.time() < end:
+        for caller, bearer in ((c, None), (Client(base), state["admin_token"])):
+            try:
+                status, doc, out = jcall(caller, "GET", "/api/v1/restores", None, bearer)
+            except OSError as err:
+                seen["error " + type(err).__name__] = seen.get("error " + type(err).__name__, 0) + 1
+                continue
+            key = "%d %s" % (status, (doc or {}).get("code", "")) if status != 200 else "200"
+            seen[key] = seen.get(key, 0) + 1
+            if status in (502, 504) and not isinstance(doc, dict):
+                # The core's own errors carry a JSON body; a bare one is Caddy's proxy error.
+                fail("a bare %d reached the client while the core was down: %s" % (status, out[:200]))
+            if status == 200:
+                newer = [r for r in doc["data"] if ts(r["created_at"]) >= ts(sched["created_at"]) - 1]
+                if newer:
+                    rec = max(newer, key=lambda r: ts(r["created_at"]))
+                    break
+            if bearer is None and status == 200:
+                status, got, _ = jcall(c, "GET", "/api/v1/restore-notice")
+                if status == 200 and got["state"] == "called_off" and ts(got["starts_at"]) == ts(sched["starts_at"]):
+                    fail("the countdown ended but the restore did not start: %s" % got)
+        if rec and rec.get("status") in ("completed", "failed"):
+            break
+        time.sleep(0.25)
+    if rec is None:
+        fail("no restore started after the countdown ended; answers seen: %s" % seen)
+    if "503 unavailable" not in seen:
+        fail("did not observe proxy maintenance during restore: %s" % seen)
+    print("PASS: while the core was down, API calls got 503 unavailable from Caddy (%d times)" % seen["503 unavailable"])
+    print("PASS: restore %s started when the countdown ended; answers seen while it started: %s" % (rec["id"], seen))
     wait_restore(base, state, rec)
+    # With no held copy to fall back to, the supervisor took the upload in: it now holds
+    # the archive under its backup id, marked imported, with the uploaded bytes' SHA-256.
+    if rec.get("backup_id") != state["backup"]["id"]:
+        fail("restore %s names backup %s, want %s" % (rec["id"], rec.get("backup_id"), state["backup"]["id"]))
+    held = [b for b in must(Client(base), 200, "GET", "/api/v1/backups", bearer=state["admin_token"])["data"]
+            if b.get("checksum") == checksum]
+    if [(b["id"], b.get("kind"), b.get("bytes")) for b in held] != [(state["backup"]["id"], "imported", len(parts_body))]:
+        fail("after the restore the supervisor holds %s with sha256 %s, want only %s imported from the upload"
+             % (held, checksum, state["backup"]["id"]))
+    print("PASS: the supervisor imported the archive sent over /mcp (%s, kind imported, sha256 matches)" % state["backup"]["id"])
+
+    # The original admin reads that it finished in the signin step: a sign-in here
+    # would add session and audit rows before the driver compares row counts.
+    state["restore_id"] = rec["id"]
+    save(path, state)
 
 
 def wait_restore(base, state, rec):
@@ -449,6 +760,20 @@ def step_signin(base, path, hashes_before):
         diff = sorted(k for k in want if k in got and got[k] != want[k])
         fail("restored objects differ: missing %s, changed %s, extra %s" % (missing, diff, sorted(set(got) - set(want))))
     print("PASS: original admin signed in; %d restored versions and renditions match their SHA-256" % len(got))
+    if state.get("restore_id"):
+        # Every signed-in user reads that the restore finished, from which backup.
+        end, seen = time.time() + 120, None
+        while time.time() < end:
+            seen = notice(c)
+            if seen["state"] == "finished" and seen.get("restore_id") == state["restore_id"]:
+                break
+            time.sleep(5)
+        if seen["state"] != "finished" or seen["outcome"] != "completed" or seen.get("restore_id") != state["restore_id"]:
+            fail("notice after the restore: %s" % seen)
+        if seen.get("backup_made_at") is None or ts(seen["backup_made_at"]) != backup_time(state["backup"]["id"]):
+            fail("finished notice names the wrong backup time: %s (backup %s)" % (seen, state["backup"]["id"]))
+        print("PASS: the original admin reads that restore %s finished (completed, backup made %s)"
+              % (state["restore_id"], seen["backup_made_at"]))
 
 
 if __name__ == "__main__":

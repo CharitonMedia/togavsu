@@ -91,7 +91,7 @@
       "needs": [
         "docker"
       ],
-      "about": "The supervisor pulls the Matter Clock image by digest and creates, starts, replaces and removes its container on a real Docker engine."
+      "about": "The supervisor pulls the Matter Clock image by digest and creates, starts, replaces and removes its container on a real Docker engine, then backs up and restores the module's rows in a throwaway Postgres 17 and its data volume in one restore."
     },
     "ui-qc": {
       "command": "sh scripts/ci/ui-qc.sh",
@@ -342,7 +342,9 @@
         "update-load",
         "supervisor-suite"
       ],
-      "gaps": []
+      "gaps": [
+        "rollback: no release check yet covers AC-016 F2 (new core started, changes stay, admin emailed), F3 (failed migration undone in place) or F4 (backup restored when the undo can't run); the release-module-api assignment adds them"
+      ]
     },
     "AC-017": {
       "checks": [

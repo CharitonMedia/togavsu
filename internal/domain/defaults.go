@@ -234,3 +234,51 @@ const (
 	ModuleIMAPPort           = 143
 	ModuleIMAPSPort          = 993
 )
+
+// Values of mail.smtp_security, how system mail is encrypted. MailSecurityAuto picks
+// implicit TLS on ModuleSMTPSPort (465) and STARTTLS on any other port.
+const (
+	MailSecurityAuto        = "auto"
+	MailSecuritySTARTTLS    = "starttls"
+	MailSecurityImplicitTLS = "implicit_tls"
+)
+
+// ModuleDataDirMaxLen is the longest path a module may name as container.data_dir.
+const ModuleDataDirMaxLen = 200
+
+// Restore-file lock polling is an internal cancellation granularity, not a firm setting.
+const RestoreFileLockPoll = 25 * time.Millisecond
+
+// RestoreAuditRetryLimit bounds background retries of an incomplete audit replay.
+const RestoreAuditRetryLimit = time.Minute
+
+// RestoreAuditStartupLimit limits the first replay attempt before serving.
+const RestoreAuditStartupLimit = 3 * time.Second
+
+// RestoreReservationCleanupTimeout bounds best-effort cleanup during shutdown.
+const RestoreReservationCleanupTimeout = 2 * time.Second
+
+// SavedAnswerTTL limits how long a session's sensitive POST response is kept in
+// memory. SavedAnswerBackTTL limits its body-free navigation tombstone. These
+// are fixed security/lifecycle bounds, not firm-configurable retention policy.
+const (
+	SavedAnswerTTL     = 2 * time.Minute
+	SavedAnswerBackTTL = time.Hour
+	SavedAnswerEntries = 1024 // fixed upper bound on retained navigation and response records
+)
+
+// CarryoverRecheckLimit bounds database reads while Core is stopped for bring-back.
+const CarryoverRecheckLimit = 15 * time.Second
+
+// CarryoverStartupLimit bounds Core's wait for Supervisor recovery.
+const CarryoverStartupLimit = time.Minute
+
+// CarryoverWriteLimit bounds the write phase while Core is stopped.
+const CarryoverWriteLimit = 2 * time.Minute
+
+// CarryoverWriteLockLimit makes blocked database checks fail before the write deadline.
+const CarryoverWriteLockLimit = 15 * time.Second
+
+// ModuleSnapshotLock is the Postgres advisory lock shared by module decision writers
+// and taken exclusively by the supervisor through backup snapshot export.
+const ModuleSnapshotLock int64 = 6242911242958205267

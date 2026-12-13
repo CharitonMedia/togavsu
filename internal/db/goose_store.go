@@ -40,8 +40,9 @@ func knownMovedMigrations() []movedMigration {
 }
 
 // carryMoved records each moved migration this install already ran under its old number
-// and removes the old number's row.
-func (s *ledgerStore) carryMoved(ctx context.Context, db goosedb.DBTxConn) error {
+// and removes the old number's row. moved reports whether it may have changed a row,
+// also when a later step failed.
+func (s *ledgerStore) carryMoved(ctx context.Context, db goosedb.DBTxConn) (moved bool, err error) {
 	for _, m := range movedMigrations {
 		sum, ok := s.checksums[m.to]
 		if m.owner != s.owner || !ok {
@@ -53,23 +54,26 @@ func (s *ledgerStore) carryMoved(ctx context.Context, db goosedb.DBTxConn) error
 			continue
 		}
 		if err != nil {
-			return err
+			return moved, err
 		}
 		var n int
 		if err := db.QueryRowContext(ctx, Rebind(`SELECT COUNT(*) FROM schema_migrations WHERE owner = ? AND version = ?`, s.dialect), s.owner, m.to).Scan(&n); err != nil {
-			return err
+			return moved, err
 		}
+		// A write whose reply was lost may still have gone in, so the rows count as
+		// changed from here on.
+		moved = true
 		if n == 0 {
 			if err := s.Insert(ctx, db, goosedb.InsertRequest{Version: m.to}); err != nil {
-				return err
+				return moved, err
 			}
 		}
 		// The old number is given up, so a later migration that takes it runs normally.
 		if _, err := db.ExecContext(ctx, Rebind(`DELETE FROM schema_migrations WHERE owner = ? AND version = ?`, s.dialect), s.owner, m.from); err != nil {
-			return err
+			return moved, err
 		}
 	}
-	return nil
+	return moved, nil
 }
 
 func (s *ledgerStore) ensureBaseline(ctx context.Context, db goosedb.DBTxConn) error {

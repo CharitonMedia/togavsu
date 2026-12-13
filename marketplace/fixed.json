@@ -16,6 +16,7 @@
   "trusted_proxies": [],
   "smtp_host": "",
   "smtp_port": 587,
+  "smtp_security": "auto",
   "smtp_user": "",
   "smtp_password_file": "",
   "mail_from": "",

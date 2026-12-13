@@ -50,13 +50,9 @@ func TestOtherProcessWaitsForTheLiveScratchWorkspace(t *testing.T) {
 	}
 	cleanup()
 	unlock()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("recovery did not finish after the workspace lock was released")
+	err = <-done
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

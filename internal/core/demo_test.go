@@ -201,6 +201,10 @@ func TestPublicDemoProduct(t *testing.T) {
 	if pay.Code != 200 || !strings.Contains(pay.Body.String(), "Demo: no card is charged") || strings.Contains(pay.Body.String(), "AffiniPay") {
 		t.Fatal(pay.Code, pay.Body.String())
 	}
+	// A client entering a payment still sees a restore coming.
+	if !strings.Contains(pay.Body.String(), `id="restore-notice"`) || !strings.Contains(pay.Body.String(), `/ui/static/restore-notice.js`) {
+		t.Fatal("the client payment page has no restore countdown", pay.Body.String())
+	}
 	init := demoRequest(a, "POST", "/api/v1/portal/pay/init", `{"purpose":"trust_deposit","matter_id":"`+matter+`"}`, clientCookies, clientCSRF)
 	var initial map[string]any
 	_ = json.Unmarshal(init.Body.Bytes(), &initial)

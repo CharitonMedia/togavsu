@@ -617,7 +617,8 @@ type MatterChoice struct {
 // ponytail: ceiling: the suggestions are PickerMatters' pickable list, so they stop at
 // api.max_page_size readable open matters in list order (newest opened first) and an older
 // matter is not suggested; MatchMatter still finds it when its number or name is typed in
-// full. Upgrade path: a search-as-you-type matter lookup endpoint behind the picker.
+// full. Upgrade path: a writable filter on LookupMatters and the shared matter-pick.js
+// search behind the picker, as the other matter pickers have.
 // Trigger: a firm reports a matter it cannot find in the picker, or the contact page's p95
 // passes 300 ms with the cap in place.
 func (s *Service) MatterChoices(ctx context.Context, p domain.Principal) ([]MatterChoice, error) {

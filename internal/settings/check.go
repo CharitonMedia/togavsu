@@ -492,6 +492,9 @@ func fixedSite(path, fn string) bool {
 		case "ApplyReference", "ApplySynthetic", "insertSynthetic", "sid", "bit":
 			return true
 		}
+	case strings.HasSuffix(slash, "internal/modules/uninstall_prepare.go"):
+		// Fixed lifecycle safety limits in docs/platform/backup-format.md.
+		return fn == "moduleDrainTimeout" || fn == "moduleRecoveryTimeout"
 	case strings.HasSuffix(slash, "internal/modules/events.go"):
 		// Decimal wire encoding and the module specs' fixed five-minute verification
 		// ceiling are protocol rules, never firm tunables. Other functions stay checked.
@@ -509,9 +512,10 @@ func fixedSite(path, fn string) bool {
 		}
 	case strings.HasSuffix(slash, "internal/db/migrate.go"):
 		// Positive migration versions, placeholder numbers, the single held connection,
-		// and the first-match count passed to strings.Replace.
+		// the first-match count passed to strings.Replace, slice positions and the two
+		// words of a goose annotation.
 		switch fn {
-		case "LoadFS", "Apply", "ApplyCount", "Rebind", "migrateOnHeldConn", "gooseNoTransaction":
+		case "LoadFS", "Apply", "ApplyCount", "Rebind", "migrateOnHeldConn", "gooseNoTransaction", "RevertConn", "HasDown", "gooseAnnotation":
 			return true
 		}
 	case strings.HasSuffix(slash, "internal/db/goose_store.go"):
@@ -532,9 +536,10 @@ func fixedSite(path, fn string) bool {
 		// Those exist before the registry can be read. A different function in this file is still reported.
 		return fn == "RunFrom" || fn == "runConfig" || fn == "LoadFrom" || fn == "LoadInstalledFrom"
 	case strings.HasSuffix(slash, "cmd/core/main.go"):
-		// Process status 0, 1 and 2, the argument index of "check" and "migrate", the HTTP read-header
-		// guard against slow clients and the shutdown drain. None is a firm setting.
-		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "healthcheck" || fn == "setupCode" || fn == "setupLink"
+		// Process status 0, 1, 2 and 3, the argument index of "check" and "migrate", the lowest
+		// migration version, the HTTP read-header guard against slow clients and the
+		// shutdown drain. None is a firm setting.
+		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "migrateDown" || fn == "parseVersions" || fn == "healthcheck" || fn == "setupCode" || fn == "setupLink"
 	case strings.HasSuffix(slash, "cmd/core/test_install.go"):
 		// Demo build only. Exit statuses and argument-count checks are command protocol.
 		return fn == "testInstallCommand" || fn == "demoModuleCommand"
@@ -551,13 +556,53 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/core/backups.go"):
 		// Private file modes for the passphrase and uploaded archives, a page size of at
 		// least one, a positive retention, the TCP port range, the length of an upload
-		// token and subtle.ConstantTimeCompare's 1 for equal. None is a firm setting; the
-		// firm's backup tunables are backups.* settings the supervisor reads.
+		// token, subtle.ConstantTimeCompare's 1 for equal and the 300-character cap on a
+		// restore's reason, and the minute a form upload's mark allows for the gap
+		// between writing it and arming the countdown. None is a firm setting; the
+		// firm's backup tunables are backups.* settings the supervisor reads, and a
+		// restore's warning range is backups.restore_warning_minutes' own.
 		switch fn {
-		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "supervisor":
+		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "makeRestore", "restoreRequest", "supervisor", "formUploadDeadline":
 			return true
 		}
 		return false
+	case strings.HasSuffix(slash, "internal/core/restoresched.go"):
+		// How the restore notice reads around the countdown: called off for ten minutes,
+		// finished for a day, the supervisor read once a minute (its newest restore, and
+		// the running one by its id), the bound on a start that runs outside any request,
+		// a backup id's 16-character time prefix, the audit entity's 32-character token
+		// prefix, whole-second rounding, the warning's minutes as a duration and a
+		// countdown given back with no time left starting at once, and the bound on the
+		// audit row for a restore that did not start and on asking what an unsure start
+		// did. The countdown itself
+		// is backups.restore_warning_minutes.
+		switch fn {
+		case "restoreStartTimeout", "calledOffFor", "finishedFor", "noticeCacheFor", "entity", "backupMadeAt",
+			"secondsLeft", "fire", "didNotStart", "newest", "track", "confirm", "arm", "resume":
+			return true
+		}
+		return false
+	case strings.HasSuffix(slash, "internal/core/restoreidem.go"):
+		// Private modes for the file that keeps the restore Idempotency-Key answers and
+		// its folder and lock, and one keyed request at a time. How long an answer is
+		// kept is api.idempotency_retention_hours.
+		return fn == "saveChecked" || fn == "writeDurable" || fn == "lockFile" || fn == "runSlot"
+	case strings.HasSuffix(slash, "internal/core/backup_upload.go"):
+		// Private files and the byte counts and zero offset in Content-Range.
+		switch fn {
+		case "upload", "receiveWhole", "writeChunk", "saveUploadFile":
+			return true
+		}
+		return false
+	case strings.HasSuffix(slash, "internal/core/backup_legacy_copy.go"):
+		// The private copy folder and the decimal Content-Length.
+		return fn == "keepLegacyCopy" || fn == "serveCopyRange"
+	case strings.HasSuffix(slash, "internal/core/byte_range.go"):
+		// Header capture groups and zero-based byte offsets.
+		return fn == "parseByteRange" || fn == "within" || fn == "parseContentRange"
+	case strings.HasSuffix(slash, "internal/core/mcp_transfer.go"):
+		// Response recorder initialization, byte offsets, and the JSON opening brace.
+		return fn == "WriteHeader" || fn == "Write" || fn == "incomplete" || fn == "rpcBinaryReply"
 	case strings.HasSuffix(slash, "internal/core/updates.go"):
 		// The RFC 9562 UUIDv7 layout: a 48-bit millisecond time, the version and variant
 		// bits, and the 8-4-4-4-12 hex grouping.
@@ -692,7 +737,24 @@ func fixedSite(path, fn string) bool {
 		}
 	case strings.HasSuffix(slash, "internal/billing/pdf.go"):
 		// Logo decoding: zero-size image checks and the opaque alpha value of 8-bit color.
-		return fn == "parseLogo" || fn == "flateImage"
+		// Text drawing: the one-run check that keeps an all-Latin-1 string a single Tj.
+		return fn == "parseLogo" || fn == "flateImage" || fn == "text"
+	case strings.HasSuffix(slash, "internal/pdffont/pdffont.go"):
+		// PDF font objects: run indexes, code numbering from 1, descriptor flags and stem
+		// widths, object offsets, subset-tag letters, and the 100-entry bfchar blocks the
+		// CMap format allows. Fixed by the PDF format, not firm limits.
+		switch fn {
+		case "Split", "Use", "Objects", "tag", "toUnicode":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/pdffont/ttf.go"):
+		// TrueType tables: byte offsets, field widths, table tags, cmap formats, glyph
+		// flags and checksum constants of the sfnt format. Not firm limits.
+		switch fn {
+		case "parse", "readCmap", "cmap4", "cmap12", "readLoca", "readAdvances", "scale", "Width",
+			"components", "Subset", "writeSfnt", "checksum", "u16", "u32":
+			return true
+		}
 	case strings.HasSuffix(slash, "internal/billing/money.go"):
 		// Exact multiplication: a zero factor and the int64 overflow check.
 		return fn == "product"
@@ -771,6 +833,28 @@ func fixedSite(path, fn string) bool {
 		// AES-256 needs a 32-byte key, and a non-positive idle time is refused. Fixed
 		// rules of the cipher and of the setting's meaning, not firm limits.
 		return fn == "newUploadKey" || fn == "uploadLife"
+	case strings.HasSuffix(slash, "internal/trust/ledger.go"):
+		// A check claimed by another run deletes no row, and the newest entry is one
+		// entry. Not firm limits.
+		return fn == "flagRebuilt"
+	case strings.HasSuffix(slash, "internal/core/carryovers.go"):
+		// The request key cap is the API contract's maxItems, the audit value names up to
+		// a fixed number of keys before it counts the rest, and counts never go below
+		// zero. Not firm limits.
+		switch fn {
+		case "carryKeys", "carryAudit", "shownCarry", "carryJobShown":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/core/backups_admin.go"):
+		// One list or many: English singular and plural. Not a firm limit.
+		return fn == "carryUnopenedLine"
+	case strings.HasSuffix(slash, "internal/dashboard/backups_tab.go"):
+		// Singular and plural of record labels, and the letters a plural looks at. Not
+		// firm limits.
+		switch fn {
+		case "carrySummary", "CarryCount", "carryPlural":
+			return true
+		}
 	case strings.HasSuffix(slash, "internal/trust/create_notification.go"):
 		// Exactly-one recipient rule; title max is domain.NotificationTitleMaxChars.
 		return fn == "CreateNotification"

@@ -174,6 +174,8 @@ func statusOf(err error) int {
 		return http.StatusConflict
 	case "ai_unavailable":
 		return http.StatusBadGateway
+	case "module_unavailable":
+		return http.StatusServiceUnavailable
 	case "contract_unlinked":
 		return http.StatusConflict
 	case "payload_too_large", "too_large":
@@ -966,8 +968,10 @@ var framePage = template.Must(template.New("frame").Parse(`<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/ui/static/app.css">
 <script nonce="{{.Nonce}}">{{.Bridge}}</script>
+{{if .Notice}}<script src="/ui/static/restore-notice.js" nonce="{{.Nonce}}" defer></script>{{end}}
 </head>
 <body class="module-embed"><main aria-label="{{.Title}}" data-module="{{.Module}}">
+{{if .Notice}}<div class="restore-notice" id="restore-notice" role="status" aria-live="polite" hidden></div>{{end}}
 {{template "iframe" .}}
 </main></body></html>
 {{define "iframe"}}<iframe class="module-frame" title="{{.Title}}" src="{{.Src}}" sandbox="{{.Sandbox}}" referrerpolicy="no-referrer" data-module="{{.Module}}"></iframe>{{end}}`))
@@ -989,7 +993,10 @@ func writeFrameSandbox(w http.ResponseWriter, r *http.Request, screen bool, titl
 	nonce := frameNonce()
 	script := frameBridgeScript(moduleID, staff)
 	bridge := template.JS(script)
-	data := map[string]any{"Title": title, "Src": src, "Nonce": nonce, "Sandbox": sandbox, "Module": moduleID, "Bridge": bridge}
+	// A client portal tab is a page of its own, not the shell: it carries the restore
+	// notice the shell gives staff. A panel or widget inside another page doesn't.
+	notice := !staff && r.Header.Get("Sec-Fetch-Dest") != "iframe"
+	data := map[string]any{"Title": title, "Src": src, "Nonce": nonce, "Sandbox": sandbox, "Module": moduleID, "Bridge": bridge, "Notice": notice}
 	var buf bytes.Buffer
 	if screen && r.Header.Get("Sec-Fetch-Dest") != "iframe" {
 		if err := framePage.ExecuteTemplate(&buf, "iframe", data); err != nil {
@@ -1290,13 +1297,28 @@ func (h *Handler) staffFrameContextToken(w http.ResponseWriter, r *http.Request,
 // In the Compose stack caddy routes /m/{id}/ straight to the module container; this is
 // the same route for a core that serves it itself.
 func (h *Handler) frame(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("module_id")
-	in, err := h.Svc.Installed(r.Context(), id)
-	if err != nil || !in.Enabled || h.Svc.d.Runtime == nil {
-		writeErr(w, domain.NotFound("module"))
+	if answerOpaqueOriginCORS(w, r) {
 		return
 	}
-	h.Svc.proxy(id, "/m/"+id, "").ServeHTTP(w, r)
+	id := r.PathValue("module_id")
+	installed, err := h.Svc.hasInstalledID(r.Context(), id)
+	if err == nil && installed && h.Svc.d.Runtime != nil {
+		var in *Installed
+		in, err = h.Svc.Installed(r.Context(), id)
+		if err == nil && in.Enabled {
+			h.Svc.proxy(id, "/m/"+id, "").ServeHTTP(w, r)
+			return
+		}
+	}
+	applyOpaqueOriginCORS(w.Header(), r)
+	writeErr(w, proxyModuleLookupError(err))
+}
+
+func proxyModuleLookupError(err error) error {
+	if err == nil || (isNotFound(err) && !errors.Is(err, errInstalledManifest)) {
+		return domain.NotFound("module")
+	}
+	return &domain.APIError{Code: "module_unavailable", Message: "The module is temporarily unavailable. Try again."}
 }
 
 // --- include= ---

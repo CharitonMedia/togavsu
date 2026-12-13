@@ -31,8 +31,10 @@ type Service struct {
 	// moduleOn is the module runtime's installed-and-enabled check (SetModuleCheck).
 	moduleOn        func(ctx context.Context, module string) (bool, error)
 	paymentReadable func(context.Context, domain.Principal, domain.Event) bool
-	fileSearch      func(context.Context, domain.Principal, string, int) ([]SearchHit, error)
-	mailFiling      func(ctx context.Context, p domain.Principal, matter domain.ID) error
+	// recordMatter names the matter of another service's audit row (SetAuditMatter).
+	recordMatter func(ctx context.Context, entity string, id domain.ID) (domain.ID, bool)
+	fileSearch   func(context.Context, domain.Principal, string, int) ([]SearchHit, error)
+	mailFiling   func(ctx context.Context, p domain.Principal, matter domain.ID) error
 	// runningPlans names the matter's active or past due payment plans (SetPlanWarnings).
 	runningPlans func(ctx context.Context, matter domain.ID) ([]string, error)
 }
@@ -199,6 +201,7 @@ func (s *Service) viewWall(ctx context.Context, p domain.Principal, matterID dom
 		return view, nil
 	}
 	view.Walled = true
+	view.Allows = domain.PassesWalls(p) // an admin is never walled out
 	for _, wall := range walls {
 		if wall.UserID == p.UserID {
 			view.Allows = true
@@ -207,6 +210,17 @@ func (s *Service) viewWall(ctx context.Context, p domain.Principal, matterID dom
 	}
 	_ = ctx
 	return view, nil
+}
+
+// WallOn reports whether matter id has a wall now and whether that wall lets p in. A
+// matter that isn't there has no wall. The carry-over list uses it to apply walls to
+// work saved before a restore, so it reads the walls the same way every check does.
+func (s *Service) WallOn(ctx context.Context, p domain.Principal, id domain.ID) (walled, allows bool) {
+	v, err := s.viewWall(ctx, p, id)
+	if err != nil {
+		return true, false
+	}
+	return v.Walled, v.Allows
 }
 
 func (s *Service) clientMatter(ctx context.Context, p domain.Principal, matterID domain.ID) bool {
@@ -254,7 +268,8 @@ func (b *batchWalls) View(_ context.Context, p domain.Principal, matterID domain
 	if p.UserID != b.user {
 		return domain.WallView{}, errBatchPrincipal // fail closed: the rows are p's alone
 	}
-	return domain.WallView{Walled: b.walled[matterID], Allows: b.allows[matterID], ClientMatter: b.client[matterID]}, nil
+	walled := b.walled[matterID]
+	return domain.WallView{Walled: walled, Allows: b.allows[matterID] || (walled && domain.PassesWalls(p)), ClientMatter: b.client[matterID]}, nil
 }
 
 // batchWallsFor reads what viewWall and clientMatter read for p, for every matter at

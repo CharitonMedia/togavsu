@@ -21,7 +21,8 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the trust migrations (range 400-499). core.Migrate applies them
+// Migrations returns the trust migrations (range 400-499, and 2390 in the carry-over
+// lane for the rebuild's balance checks). core.Migrate applies them
 // after db.Embedded() and billing's, with owner core. Bank import and matching (range
 // 2290-2299, PRD batch 3 section 7.9) and sign-off (2300-2309, sections 7.7 and 7.8)
 // ship in internal/db/migrations, because trust_matches and
@@ -219,6 +220,18 @@ func (s *Service) lock(ctx context.Context) error {
 		return err
 	}
 	return rows.Close()
+}
+
+// Lock takes trust's write lock (lock) in the transaction ctx carries and holds it until
+// that transaction ends, so the caller reads what every earlier trust write committed and
+// no refund, reversal or other entry commits in between. Billing takes it before it sizes
+// an autopay application from the deposit's remaining amount. Outside a transaction it
+// locks nothing and answers an error.
+func (s *Service) Lock(ctx context.Context) error {
+	if audit.Tx(ctx, s.db) == nil {
+		return errors.New("trust: Lock needs the caller's transaction")
+	}
+	return s.lock(ctx)
 }
 
 func (s *Service) record(ctx context.Context, who domain.Principal, entity string, id domain.ID, field, old, nv, reason string) error {

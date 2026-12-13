@@ -139,6 +139,7 @@ func (m adminMail) MailAdmins(ctx context.Context, subject, body string) error {
 type person struct {
 	ID    domain.ID
 	Email string
+	Roles []domain.Role
 }
 
 // usersWithRole lists active users holding any of roles. Roles are stored whole as JSON
@@ -160,6 +161,7 @@ func usersWithRole(ctx context.Context, pool *sql.DB, roles ...domain.Role) ([]p
 		if err != nil {
 			continue
 		}
+		p.Roles = have
 		pr := domain.Principal{UserID: p.ID, Roles: have}
 		for _, r := range roles {
 			if pr.HasRole(r) {
@@ -173,7 +175,8 @@ func usersWithRole(ctx context.Context, pool *sql.DB, roles ...domain.Role) ([]p
 
 // reviewNotices raises Doc Tender's review-queue notification for each admin and
 // attorney in the shared notifications table (the bell and GET /api/v1/notifications).
-// A notice about a walled matter goes only to readers inside the wall.
+// A notice about a walled matter goes only to readers inside the wall and to admins,
+// whom no wall keeps out.
 type reviewNotices struct {
 	pool  *sql.DB
 	walls domain.WallReader
@@ -188,8 +191,9 @@ func (n reviewNotices) NotifyReviewers(ctx context.Context, kind, title, link st
 	at := domain.UnixMicroUTC(n.now())
 	for _, p := range people {
 		if !matter.IsZero() {
-			v, err := n.walls.View(ctx, domain.Principal{UserID: p.ID}, matter)
-			if err != nil || (v.Walled && !v.Allows) {
+			who := domain.Principal{UserID: p.ID, Roles: p.Roles}
+			v, err := n.walls.View(ctx, who, matter)
+			if err != nil || v.Blocks(who) {
 				continue
 			}
 		}
@@ -384,14 +388,15 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 }
 
 // runDocuments is the documents' background work until ctx ends: Doc Tender's worker
-// (each file as it arrives, retries, the nightly sweep and the daily notice), the drop
-// folder scan, resuming storage moves a stopped core left running, and calendar
-// reminders and the daily invoices.due_soon module events.
+// (each file as it arrives, retries, the nightly sweep and the daily notice), the
+// Files search text rebuild once at start, the drop folder scan, resuming storage moves
+// a stopped core left running, and calendar reminders and the daily invoices.due_soon
+// module events, and the hourly sweep of backup copies kept for an older supervisor.
 // ponytail: ceiling: in-process tickers (drop folder every 10 seconds, reminders every
 // minute) beside Doc Tender's Postgres-leased jobs. Upgrade path: the shared Postgres
 // job queue (PRD 6) runs drop scans, moves and reminders as jobs. Trigger: a second
 // core process, or the job-queue task.
-func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Duration) {
+func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery, sweepEvery time.Duration) {
 	d := a.docs
 	var wg sync.WaitGroup
 	spawn(&wg, func() {
@@ -399,6 +404,7 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Dura
 			log.Printf("core: doc tender worker: %v", err)
 		}
 	})
+	spawn(&wg, func() { rebuildSearchText(ctx, d.Files.RebuildSearchText, log.Printf) })
 	spawn(&wg, func() {
 		if err := d.Files.ResumeMoves(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("core: storage moves: %v", err)
@@ -416,12 +422,23 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Dura
 			}
 			// CORE-41: the daily invoices.due_soon module events ride the same tick.
 			a.runDueSoon(ctx)
+			// PRD 5.7: invoice autopay reads LawPay every payments.plan_poll_minutes.
+			if a.Billing != nil {
+				if err := a.Billing.PollAutopayIfDue(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("core: invoice autopay: %v", err)
+				}
+			}
 			// Payment plans read LawPay every payments.plan_poll_minutes on the same tick.
 			a.runPlanPoll(ctx)
 		})
 	})
 	// Calendar sync pulls every calendar.sync_poll_minutes (batch 3 PRD 6.2).
 	spawn(&wg, func() { d.CalSync.Run(ctx, log.Printf) })
+	// Unfinished backup uploads and copies kept for an older supervisor are
+	// cleared every hour.
+	if a.backups != nil {
+		spawn(&wg, func() { tick(ctx, sweepEvery, func() { a.backups.sweepHourly(ctx) }) })
+	}
 	wg.Wait()
 }
 
@@ -447,5 +464,21 @@ func tick(ctx context.Context, every time.Duration, f func()) {
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// rebuildSearchText writes the Files search text that a carry-over left missing or
+// out of date (files.Service.RebuildSearchText) and logs what it changed and any file
+// it could not read. It runs once each time the background work starts: every
+// bring-back stops and starts the cores, and the background work starts only after a
+// restore's file bytes are back, so a Markdown copy brought back is read once it is in
+// storage. A file it could not read is tried again at the next start.
+func rebuildSearchText(ctx context.Context, rebuild func(context.Context) (files.SearchRebuild, error), logf func(string, ...any)) {
+	n, err := rebuild(ctx)
+	if n != (files.SearchRebuild{}) {
+		logf("core: files search text: wrote %d, removed %d", n.Written, n.Removed)
+	}
+	if err != nil && ctx.Err() == nil {
+		logf("core: files search text: %v", err)
 	}
 }

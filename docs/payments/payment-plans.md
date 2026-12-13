@@ -101,11 +101,11 @@ Walls and roles are checked in the billing service. An agent or module token can
 
 ## Walls
 
-A plan on a walled matter is seen only by people on the wall, on every page, API call, MCP tool and module call. Its emails and links follow the same rule:
+A plan on a walled matter is seen only by people on the wall and by admins, on every page, API call, MCP tool and module call. Its emails and links follow the same rule:
 
 - The payer has to be able to open the plan. On a walled matter that means an active client portal user for the payer's contact who is on the wall. Otherwise offering or changing the plan is refused, so no email or link names the matter.
 - If the wall changes later so the payer is outside it, the payer's emails carry no portal link.
-- Staff emails and notices about the plan go only to the attorney and admins on the wall. The extra missed-charge addresses are on no wall, so for a walled matter they get the email without the client or matter.
+- Staff emails and notices about the plan go only to the attorney if the wall names them, and to the admins, whom no wall keeps out. The extra missed-charge addresses are on no wall, so for a walled matter they get the email without the client or matter.
 - `GET /api/v1/portal/links?kind=plan` (CORE-42) applies the same checks: the caller must read the plan, walls applied, and the payer must be able to open it.
 
 ## Another processor (5.8)
@@ -141,4 +141,4 @@ The same goes for the other ways a session or schedule the core doesn't stand be
 
 ## What's never stored
 
-No card number, bank account number, Hosted Fields token, LawPay key or webhook token is written to a plan table, a page, a log, an event or a response. `TestPLN13PlanHoldsNoSecrets` checks this across pages, API responses, email, logs and every text column in the core tables.
+No card number, bank account number, Hosted Fields token, LawPay key or webhook token is written to a plan table, a page, a log, an event or a response. Nor is a processor's own text, which could repeat one of them: LawPay's error message, a module's error message, the `reason` of `plan.authorization_finished` or `plan.occurrence_failed`, and an error code Togavsu doesn't know. Togavsu keeps only a code it knows, or `unknown`, and its own plain words for it, such as "The payment module declined it." (see `docs/payments/lawpay.md` for LawPay's codes and `docs/payments/autopay.md` for a module's). `TestAutopayModulePLN13KeepsNoProcessorWords` in `pkg/modulekit/coretest` checks this for a module plan. `TestPLN13PlanHoldsNoSecrets` checks this across pages, API responses, email, logs and every text column in the core tables, including after LawPay refuses a schedule, a card change and a cancel with an error message that repeats a card number, bank account, routing number and both Hosted Fields tokens.

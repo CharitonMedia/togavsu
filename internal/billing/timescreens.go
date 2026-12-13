@@ -754,6 +754,8 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 		pg.Activities = h.typeNames(ctx, p, false, pg)
 		h.pickers(ctx, p, pg)
 		pg.Log = h.logFormFrom(ctx, p, pg, r, err)
+		// This is the Quick create fragment, including a refused POST.
+		pg.Path = "/billing/ui/log-time"
 		h.fragment(w, "log_panel", pg)
 	})
 
