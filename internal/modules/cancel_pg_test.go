@@ -2,8 +2,14 @@ package modules_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
@@ -90,5 +96,68 @@ func TestPGPreparedUninstallRecoversAfterRestart(t *testing.T) {
 	}
 	if e.count("SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND uninstall_prepare = '' AND enabled = 1") != 1 || !e.schemaExists("matter-clock") {
 		t.Fatal("recovery did not preserve the enabled module")
+	}
+}
+
+func TestPGStalledModulePreparationReleasesLeaseAndRetries(t *testing.T) {
+	for _, action := range []string{"disable", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			e := newEnv(t)
+			e.installWithQuiesce()
+			e.backups.During = func() { t.Error("backup started without a confirmed drain") }
+			var resumeOK atomic.Bool
+			var drainCalls, resumeCalls atomic.Int32
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				var call struct{ Action string }
+				if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
+					return nil, err
+				}
+				limit := 3 * time.Minute
+				if call.Action == modules.QuiesceActionResume {
+					resumeCalls.Add(1)
+					limit = 30 * time.Second
+				} else {
+					drainCalls.Add(1)
+				}
+				if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > limit {
+					t.Errorf("%s request lacks a deadline within %v", call.Action, limit)
+				}
+				if _, release, err := e.rt.Lease(e.ctx); !errors.Is(err, modules.ErrSupervisorBusy) {
+					if release != nil {
+						release()
+					}
+					t.Errorf("%s ran without a lifecycle lease: %v", call.Action, err)
+				}
+				if call.Action == modules.QuiesceActionResume && resumeOK.Load() {
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"quiet":false}`))}, nil
+				}
+				return nil, context.DeadlineExceeded
+			})}
+			svc := e.service(t, nil, func(d *modules.Deps) { d.HTTP = client })
+			var err error
+			if action == "disable" {
+				_, err = svc.Disable(e.ctx, e.admin, "matter-clock")
+			} else {
+				_, err = svc.Uninstall(e.ctx, e.admin, "matter-clock", modules.UninstallInput{Data: action, Confirmation: "matter-clock"})
+			}
+			if err == nil || drainCalls.Load() != 1 || resumeCalls.Load() != 1 {
+				t.Fatalf("stalled %s: %v, %d drain calls, %d resume calls", action, err, drainCalls.Load(), resumeCalls.Load())
+			}
+			if e.count("SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND uninstall_prepare LIKE 'pause:%' AND enabled = 1") != 1 || !e.schemaExists("matter-clock") {
+				t.Fatal("the preparation intent or module data was lost")
+			}
+			if _, release, err := e.rt.Lease(e.ctx); err != nil {
+				t.Fatalf("lease held after failed recovery: %v", err)
+			} else {
+				release()
+			}
+			resumeOK.Store(true)
+			if err := svc.RecoverPreparedUninstalls(e.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if e.count("SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND uninstall_prepare = '' AND enabled = 1") != 1 {
+				t.Fatal("a successful retry left the preparation intent behind")
+			}
+		})
 	}
 }

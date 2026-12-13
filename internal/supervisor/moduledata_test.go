@@ -932,9 +932,44 @@ func TestOpenRestoreBeforeAConfirmedSwapKeepsModulesStopped(t *testing.T) {
 	}
 }
 
-// Links inside the data folder are kept; a link that leaves the folder, a hard link
-// to something that isn't an earlier file, and an entry written through a link are
-// left out at backup time and refused at restore time.
+func TestModuleDataTarRequiresOneDirectoryRoot(t *testing.T) {
+	dir := tar.Header{Typeflag: tar.TypeDir, Name: moduleDataRoot + "/"}
+	file := tar.Header{Typeflag: tar.TypeReg, Name: moduleDataRoot + "/payload"}
+	for _, tc := range []struct {
+		name    string
+		entries []tar.Header
+		want    error
+	}{
+		{"directory only", []tar.Header{dir}, nil},
+		{"missing", []tar.Header{file}, ErrArchive},
+		{"duplicate", []tar.Header{dir, dir}, ErrUnsafePath},
+		{"symlink", []tar.Header{{Typeflag: tar.TypeSymlink, Name: moduleDataRoot, Linkname: "elsewhere"}, file}, ErrUnsafePath},
+		{"file", []tar.Header{{Typeflag: tar.TypeReg, Name: moduleDataRoot}}, ErrUnsafePath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b bytes.Buffer
+			tw := tar.NewWriter(&b)
+			for _, entry := range tc.entries {
+				if err := tw.WriteHeader(&entry); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			name := filepath.Join(t.TempDir(), "data.tar")
+			if err := os.WriteFile(name, b.Bytes(), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := checkModuleDataTar(name); !errors.Is(err, tc.want) {
+				t.Fatalf("archive check = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// Symlinks below the data root are kept. Hard links to anything other than an
+// earlier file and entries written through a symlink are refused at restore time.
 func TestModuleDataTarLinks(t *testing.T) {
 	type entry struct {
 		flag         byte

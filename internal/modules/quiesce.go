@@ -282,8 +282,8 @@ type quiesceAnswer struct {
 }
 
 // postQuiesce sends one signed call and checks the module's answer against what was
-// asked. A 2xx with no body, or a JSON body with no quiet field, is taken as done. A
-// quiesce answered {"quiet":false} failed: the module isn't holding its writes. A
+// asked. A 2xx with no body is taken as done. A JSON body must explicitly say
+// whether writes are held. A quiesce answered {"quiet":false} failed. A
 // resume answered {"quiet":true} failed, since the module still holds them, unless it
 // names a backup other than this one: that backup quieted it and will resume it, so
 // this call is skipped. Any other answer is a failure.
@@ -312,11 +312,14 @@ func postQuiesce(ctx context.Context, c *http.Client, t quiesceTarget, action, b
 		}
 		return "", fmt.Errorf("module answered %s", resp.Status)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, limits().WebhookBodyBytes))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limits().WebhookBodyBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("reading the module's answer: %w", err)
 	}
-	if len(bytes.TrimSpace(raw)) == zero {
+	if int64(len(raw)) > limits().WebhookBodyBytes {
+		return "", errors.New("the module's answer exceeds the webhook body limit")
+	}
+	if len(raw) == zero {
 		return "", nil
 	}
 	var a quiesceAnswer
@@ -324,7 +327,7 @@ func postQuiesce(ctx context.Context, c *http.Client, t quiesceTarget, action, b
 		return "", errors.New("the module's answer isn't the JSON the quiesce contract asks for")
 	}
 	if a.Quiet == nil {
-		return "", nil
+		return "", errors.New("the module's answer must include a boolean quiet field")
 	}
 	switch {
 	case action == QuiesceActionQuiesce && !*a.Quiet:

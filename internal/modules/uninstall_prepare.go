@@ -6,8 +6,14 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+const (
+	moduleDrainTimeout    = 3 * time.Minute
+	moduleRecoveryTimeout = 30 * time.Second
 )
 
 // A reversible preparation must be durable before asking a module to drain or
@@ -82,13 +88,7 @@ func (s *Service) recoverPreparation(ctx context.Context, r modRow, state string
 			if !ok {
 				return errors.New("start its container: runtime does not support safe uninstall recovery")
 			}
-			err = recoverer.RecoverPrepared(ctx, dep)
-			// An older supervisor cannot have created a module-data volume. Preserve
-			// the core-only upgrade path for database-only modules on that supervisor.
-			if errors.Is(err, ErrSupervisorTooOld) && pkg.Manifest.Container.DataDir == "" {
-				err = s.d.Runtime.Deploy(ctx, dep)
-			}
-			if err != nil {
+			if err := recoverer.RecoverPrepared(ctx, dep); err != nil {
 				return fmt.Errorf("start its container: %w", err)
 			}
 		}
@@ -104,6 +104,8 @@ func (s *Service) recoverPreparation(ctx context.Context, r modRow, state string
 // recoverPreparedUninstall is also called immediately after a failed request. A
 // failure leaves the durable marker for the next background reconciliation.
 func (s *Service) recoverPreparedUninstall(ctx context.Context, r modRow) error {
+	ctx, cancel := context.WithTimeout(ctx, moduleRecoveryTimeout)
+	defer cancel()
 	state, err := s.preparation(ctx, r.ID)
 	if err != nil || state == "" {
 		return err
@@ -115,6 +117,18 @@ func (s *Service) recoverPreparedUninstall(ctx context.Context, r modRow) error 
 		}
 		defer release()
 		ctx = leased
+	}
+	// A restore can replace the row or the intent while the lease is being taken.
+	current, err := s.row(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	currentState, err := s.preparation(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	if current != r || currentState != state {
+		return errors.New("module or preparation changed while acquiring the lifecycle lease")
 	}
 	return s.recoverPreparation(ctx, r, state)
 }
@@ -159,6 +173,8 @@ func (s *Service) RecoverPreparedUninstalls(ctx context.Context) error {
 // the module between the drain and the stop. Its caller releases the lease before
 // calling the supervisor's full-backup operation or running the returned undo.
 func (s *Service) prepareEnabledDelete(ctx context.Context, r modRow) (func(), error) {
+	ctx, cancel := context.WithTimeout(ctx, moduleDrainTimeout)
+	defer cancel()
 	id, err := domain.NewID()
 	if err != nil {
 		return nil, err
@@ -169,14 +185,12 @@ func (s *Service) prepareEnabledDelete(ctx context.Context, r modRow) (func(), e
 	}
 	undo := func() {
 		recoveryCtx := context.WithoutCancel(ctx)
-		current, err := s.row(recoveryCtx, r.ID)
-		if err == nil {
-			err = s.recoverPreparedUninstall(recoveryCtx, current)
-		}
-		if err != nil {
+		if err := s.recoverPreparedUninstall(recoveryCtx, r); err != nil {
 			log.Printf("modules: recover interrupted uninstall of %s: %v", r.ID, err)
 			body := "An uninstall of the module " + r.ID + " stopped before it deleted anything, and Togavsu couldn't put the module back as it was: " + err.Error() + ". Its recovery intent is saved; it will retry after the running maintenance ends."
-			if err := s.tellAdmins(recoveryCtx, r.ID, "Module "+r.ID+" needs a hand after a stopped uninstall", body); err != nil {
+			noticeCtx, cancel := context.WithTimeout(recoveryCtx, moduleRecoveryTimeout)
+			defer cancel()
+			if err := s.tellAdmins(noticeCtx, r.ID, "Module "+r.ID+" needs a hand after a stopped uninstall", body); err != nil {
 				log.Printf("modules: email the admins about %s: %v", r.ID, err)
 			}
 		}
@@ -199,7 +213,7 @@ func (s *Service) prepareEnabledDelete(ctx context.Context, r modRow) (func(), e
 		}
 	}
 	if s.d.Runtime != nil {
-		if err := s.stopWhenFree(ctx, r.ID); err != nil {
+		if err := s.d.Runtime.Stop(ctx, r.ID); err != nil {
 			return undo, fmt.Errorf("stop the module: %w", err)
 		}
 	}

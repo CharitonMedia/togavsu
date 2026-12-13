@@ -172,7 +172,9 @@ To reconnect it:
 
 If the line comes back after the next backup, the email to the admins names the reason the module gave. Send that to the module's author.
 
-A module that doesn't answer the first ask within 3 minutes gets no red line. The backup copies its files as they are, the admins get one email, and the next backup asks it again. That copy still restores, but uninstalling the module with its data deleted never relies on it, so take a new backup first. If the email keeps coming, disable and enable the module.
+A module that doesn't answer the first ask within 3 minutes gets no red line. The backup copies its files as they are, the admins get one email, and the next backup asks it again. That copy still restores, but uninstalling the module with its data deleted never relies on it, so take a new backup first.
+
+If the pause warnings keep coming and you can take the module out of service, click **Disable** under **Installed modules**, then click **Enable** after the stop succeeds. **Disable** keeps the module's data and waits for its writes to finish. If Togavsu can't confirm that the module has finished writing, it leaves the module enabled. Try **Reconnect** and share the warning with the module's author if it continues.
 
 After a restore, a module that was disabled and enabled since the backup was taken has new logins, and the restored records name its old ones. The restore email says so for each such module. Use Reconnect after checking the restored files and version.
 

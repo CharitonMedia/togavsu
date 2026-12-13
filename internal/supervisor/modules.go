@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -320,10 +321,48 @@ func (d *DockerRuntime) RecoverPreparedModule(ctx context.Context, dep ModuleDep
 	}
 	c := found[0]
 	if c.Name != ModuleContainerName(dep.Module) || c.Image != ModuleImageRef(dep.Image, dep.Digest) ||
+		c.Labels["togavsu.role"] != "module" ||
 		c.Labels["togavsu.module.version"] != dep.Version ||
-		c.Labels[moduleDeploymentLabel] != deploymentFingerprint(dep.Secrets) ||
 		c.Labels["togavsu.module.data_dir"] != dep.DataDir {
 		return fmt.Errorf("%w: existing module deployment differs from the recorded deployment", ErrBusy)
 	}
+	if fingerprint, present := c.Labels[moduleDeploymentLabel]; present {
+		if fingerprint != deploymentFingerprint(dep.Secrets) {
+			return fmt.Errorf("%w: existing module deployment differs from the recorded deployment", ErrBusy)
+		}
+	} else if dep.DataDir != "" || !d.matchesLegacyModuleSecrets(ctx, c.ID, dep.Secrets) {
+		return fmt.Errorf("%w: cannot verify the legacy module deployment", ErrBusy)
+	}
 	return d.Start(ctx, c.ID)
+}
+
+// Legacy database-only deployments have no fingerprint label. Verify the
+// installed credentials directly before restarting the existing container.
+func (d *DockerRuntime) matchesLegacyModuleSecrets(ctx context.Context, id string, secrets map[string]string) bool {
+	if len(secrets) == 0 {
+		return false
+	}
+	ctx, cancel := boundDocker(ctx, dockerWaitLimit)
+	defer cancel()
+	for name, want := range secrets {
+		if !d.matchesLegacyModuleSecret(ctx, id, name, want) {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *DockerRuntime) matchesLegacyModuleSecret(ctx context.Context, id, name, want string) bool {
+	archive, err := d.openContainerArchive(ctx, id, ModuleSecretsDir+"/"+name)
+	if err != nil {
+		return false
+	}
+	defer archive.Close()
+	tr := tar.NewReader(io.LimitReader(archive, maxModuleSecretLen+8<<10))
+	h, err := tr.Next()
+	if err != nil || h.Name != name || h.Typeflag != tar.TypeReg || h.Size != int64(len(want)) {
+		return false
+	}
+	raw, err := io.ReadAll(tr)
+	return err == nil && string(raw) == want
 }

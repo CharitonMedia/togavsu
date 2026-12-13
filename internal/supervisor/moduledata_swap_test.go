@@ -171,6 +171,30 @@ func TestModuleSwapScriptMovesTheStagedCopyIn(t *testing.T) {
 	checkLeftovers(t, vol)
 }
 
+func TestModuleSwapScriptRejectsSymlinkRoot(t *testing.T) {
+	vol := swapVolume(t)
+	root := filepath.Join(vol, swapState, "new", moduleDataRoot)
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.Rename(root, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := runSwapStep(vol, "", "swap"); err == nil {
+		t.Fatal("swap followed a symlink at the staged data root")
+	}
+	if err := runSwapStep(vol, "", "discard"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTree(t, vol); !sameTree(got, swapOriginals) {
+		t.Fatalf("changed originals: %s", treeNames(got))
+	}
+	if got := readTree(t, elsewhere); !sameTree(got, swapBackup) {
+		t.Fatalf("changed link target: %s", treeNames(got))
+	}
+}
+
 // A move that fails at any point in the swap puts every current file back.
 func TestModuleSwapScriptFailedMovePutsCurrentFilesBack(t *testing.T) {
 	if _, err := os.Stat("/bin/sh"); err != nil {

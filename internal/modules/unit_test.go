@@ -25,6 +25,12 @@ func code(err error) string {
 	return ""
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
 func sampleManifest(t *testing.T) []byte {
 	t.Helper()
 	files, err := matterclock.Files()
@@ -351,6 +357,37 @@ func TestCoreUpdate2GOccupancyUsesCalendarRead(t *testing.T) {
 	raw := strings.Replace(string(sampleManifest(t)), "permissions:\n", "permissions:\n  - scope: calendar:read\n    reason: Synthetic intake scheduling.\n", 1)
 	if _, err := modules.ParseManifest([]byte(raw)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSupervisorLeaseAcquisitionHonorsDeadline(t *testing.T) {
+	stop := make(chan struct{})
+	defer close(stop)
+	s := &modules.Supervisor{URL: "http://supervisor.invalid", HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-stop:
+			return nil, errors.New("test ended before request cancellation")
+		}
+	})}}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, release, err := s.Lease(ctx)
+		if release != nil {
+			release()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("stalled acquisition: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled acquisition ignored its deadline")
 	}
 }
 

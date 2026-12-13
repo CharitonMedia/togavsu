@@ -222,6 +222,19 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case r.Method == http.MethodDelete && action == "":
 			delete(e.containers, id)
 			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && action == "archive":
+			p := r.URL.Query().Get("path")
+			h := c.files[p]
+			if h == nil {
+				http.NotFound(w, r)
+				return
+			}
+			header := *h
+			header.Name = filepath.Base(p)
+			tw := tar.NewWriter(w)
+			_ = tw.WriteHeader(&header)
+			_, _ = io.WriteString(tw, c.data[p])
+			_ = tw.Close()
 		case r.Method == http.MethodPut && action == "archive":
 			if c.labels["togavsu.role"] == "module-data-helper" {
 				e.steps = append(e.steps, "put:"+r.URL.Query().Get("path"))
@@ -689,10 +702,16 @@ func TestModuleDataFolderIsAVolumeThatOutlivesTheContainer(t *testing.T) {
 // container with a data volume.
 func moduleEngine(t *testing.T) (*DockerRuntime, *fakeEngine, *fakeContainer) {
 	t.Helper()
-	engine := newFakeEngine()
+	rt, engine, c := fakeModuleEngine()
 	docker := httptest.NewServer(engine)
 	t.Cleanup(docker.Close)
-	rt := &DockerRuntime{Client: docker.Client(), BaseURL: docker.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules", HelperImage: "helper:synthetic"}
+	rt.Client, rt.BaseURL = docker.Client(), docker.URL
+	return rt, engine, c
+}
+
+func fakeModuleEngine() (*DockerRuntime, *fakeEngine, *fakeContainer) {
+	engine := newFakeEngine()
+	rt := &DockerRuntime{Network: "togavsu_default", ModuleNetwork: "togavsu_modules", HelperImage: "helper:synthetic"}
 	c := &fakeContainer{id: "m1", name: "togavsu-mod-matter-clock", labels: map[string]string{"togavsu.module": "matter-clock"},
 		files: map[string]*tar.Header{}, data: map[string]string{}, state: "running", networks: map[string]any{"togavsu_modules": map[string]any{}}}
 	engine.containers[c.id] = c
@@ -1504,9 +1523,10 @@ func TestStartModuleRefusesUnsettledVolumeSwap(t *testing.T) {
 }
 
 func TestRecoverPreparedModuleChecksIdentityAndHold(t *testing.T) {
-	rt, engine, c := moduleEngine(t)
+	rt, engine, c := preparedModuleEngine()
 	dep := ModuleDeployment{Module: "matter-clock", Version: "1", Image: "clock", Digest: "sha256:" + strings.Repeat("a", 64), Port: 8080, Egress: "proxy", DataDir: "/var/lib/clock"}
 	c.body = map[string]any{"Image": ModuleImageRef(dep.Image, dep.Digest)}
+	c.labels["togavsu.role"] = "module"
 	c.labels["togavsu.module.version"] = dep.Version
 	c.labels[moduleDeploymentLabel] = deploymentFingerprint(dep.Secrets)
 	c.labels["togavsu.module.data_dir"] = dep.DataDir
@@ -1525,4 +1545,57 @@ func TestRecoverPreparedModuleChecksIdentityAndHold(t *testing.T) {
 	if err := rt.RecoverPreparedModule(ctx, dep); err != nil || c.state != "running" {
 		t.Fatalf("recovery: %v, %s", err, c.state)
 	}
+}
+
+func TestRecoverPreparedModuleVerifiesLegacyCredentials(t *testing.T) {
+	rt, engine, c := preparedModuleEngine()
+	dep := ModuleDeployment{Module: "matter-clock", Version: "1", Image: "clock", Digest: "sha256:" + strings.Repeat("a", 64), Port: 8080, Egress: "proxy",
+		Secrets: map[string]string{"togavsu_db_password": "synthetic-current"}}
+	c.body = map[string]any{"Image": ModuleImageRef(dep.Image, dep.Digest)}
+	c.labels["togavsu.role"] = "module"
+	c.labels["togavsu.module.version"] = dep.Version
+	c.state = "exited"
+	p := ModuleSecretsDir + "/togavsu_db_password"
+	ctx := context.Background()
+	refuse := func() {
+		t.Helper()
+		if err := rt.RecoverPreparedModule(ctx, dep); !errors.Is(err, ErrBusy) || c.state != "exited" {
+			t.Fatalf("recovery should leave container stopped: %v, %s", err, c.state)
+		}
+	}
+	refuse() // missing credentials
+	c.files[p] = &tar.Header{Typeflag: tar.TypeReg, Size: int64(len(dep.Secrets["togavsu_db_password"]))}
+	c.data[p] = "synthetic-outdate"
+	refuse()
+	c.data[p] = dep.Secrets["togavsu_db_password"]
+	c.labels[moduleDeploymentLabel] = "different-fingerprint"
+	refuse()
+	delete(c.labels, moduleDeploymentLabel)
+	c.labels["togavsu.module.version"] = "different-version"
+	refuse()
+	c.labels["togavsu.module.version"] = dep.Version
+	engine.containers["h1"] = &fakeContainer{id: "h1", labels: map[string]string{
+		"togavsu.role": "module-data-helper", "togavsu.helper.module": dep.Module,
+		helperVolume: rt.ModuleVolumeName(dep.Module), helperHeld: c.id,
+	}, state: "created"}
+	refuse()
+	delete(engine.containers, "h1")
+	if err := rt.RecoverPreparedModule(ctx, dep); err != nil || c.state != "running" {
+		t.Fatalf("verified legacy deployment was not recovered: %v, %s", err, c.state)
+	}
+}
+
+type fakeEngineTransport struct{ engine *fakeEngine }
+
+func (f fakeEngineTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	f.engine.ServeHTTP(w, r)
+	return w.Result(), nil
+}
+
+func preparedModuleEngine() (*DockerRuntime, *fakeEngine, *fakeContainer) {
+	rt, engine, c := fakeModuleEngine()
+	rt.Client = &http.Client{Transport: fakeEngineTransport{engine}}
+	rt.BaseURL = "http://docker.invalid"
+	return rt, engine, c
 }

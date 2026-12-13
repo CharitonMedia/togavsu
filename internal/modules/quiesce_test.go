@@ -279,7 +279,11 @@ func TestQuiesceReadsTheModulesAnswer(t *testing.T) {
 		{"quiet", modules.QuiesceActionQuiesce, `{"quiet":true,"backup":"bk1"}`, modules.QuiesceQuiet, ""},
 		{"quiet for stale hold", modules.QuiesceActionQuiesce, `{"quiet":true,"backup":"bk2"}`, modules.QuiesceFailed, "a different backup holds"},
 		{"empty", modules.QuiesceActionQuiesce, ``, modules.QuiesceQuiet, ""},
-		{"no quiet field", modules.QuiesceActionQuiesce, `{}`, modules.QuiesceQuiet, ""},
+		{"no quiet field", modules.QuiesceActionQuiesce, `{}`, modules.QuiesceFailed, "boolean quiet field"},
+		{"null quiet", modules.QuiesceActionQuiesce, `{"quiet":null}`, modules.QuiesceFailed, "boolean quiet field"},
+		{"null answer", modules.QuiesceActionQuiesce, `null`, modules.QuiesceFailed, "boolean quiet field"},
+		{"whitespace answer", modules.QuiesceActionQuiesce, " ", modules.QuiesceFailed, "isn't the JSON"},
+		{"resume no quiet field", modules.QuiesceActionResume, `{}`, modules.QuiesceFailed, "boolean quiet field"},
 		{"not quiet", modules.QuiesceActionQuiesce, `{"quiet":false}`, modules.QuiesceFailed, "isn't holding its writes"},
 		{"not json", modules.QuiesceActionQuiesce, `ok`, modules.QuiesceFailed, "isn't the JSON"},
 		{"resumed", modules.QuiesceActionResume, `{"quiet":false}`, modules.QuiesceResumed, ""},
@@ -288,9 +292,13 @@ func TestQuiesceReadsTheModulesAnswer(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := &quiesceModule{t: t, secret: "secret-a", answer: c.answer}
-			srv := quiesceServer(t, m)
-			got := modules.SendQuiesce(context.Background(), http.DefaultClient, time.Now, c.action, "bk1",
-				[]modules.QuiesceTarget{{Module: "docs", URL: srv.URL + "/quiesce", Secret: m.secret}})
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				response := httptest.NewRecorder()
+				m.ServeHTTP(response, r)
+				return response.Result(), nil
+			})}
+			got := modules.SendQuiesce(context.Background(), client, time.Now, c.action, "bk1",
+				[]modules.QuiesceTarget{{Module: "docs", URL: "http://module.invalid/quiesce", Secret: m.secret}})
 			if len(got) != 1 || got[0].State != c.state || !strings.Contains(got[0].Error, c.err) || (c.err == "" && got[0].Error != "") {
 				t.Fatalf("results: %+v", got)
 			}

@@ -366,7 +366,7 @@ func checkModuleDataTar(file string) error {
 	defer f.Close()
 	tr := tar.NewReader(f)
 	links := newTarLinks()
-	entries := 0
+	rootSeen := false
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -379,6 +379,12 @@ func checkModuleDataTar(file string) error {
 		if name != moduleDataRoot && !strings.HasPrefix(name, moduleDataRoot+"/") {
 			return fmt.Errorf("module data entry %q: %w", hdr.Name, ErrUnsafePath)
 		}
+		if name == moduleDataRoot {
+			if rootSeen || hdr.Typeflag != tar.TypeDir {
+				return fmt.Errorf("module data must have one directory at %s: %w", moduleDataRoot, ErrUnsafePath)
+			}
+			rootSeen = true
+		}
 		if !moduleTarEntryKept(hdr.Typeflag) {
 			return fmt.Errorf("module data entry %q: %w", hdr.Name, ErrUnsafePath)
 		}
@@ -389,10 +395,9 @@ func checkModuleDataTar(file string) error {
 		if _, err := io.Copy(io.Discard, tr); err != nil {
 			return fmt.Errorf("module data: %w", ErrArchive)
 		}
-		entries++
 	}
-	if entries == 0 {
-		return fmt.Errorf("module data is empty: %w", ErrArchive)
+	if !rootSeen {
+		return fmt.Errorf("module data is missing the %s directory: %w", moduleDataRoot, ErrArchive)
 	}
 	return nil
 }
@@ -1232,7 +1237,7 @@ prepare)
   mkdir -m 700 -- "$st" || exit 1
   { printf '%s\n' "$sig" > "$st/sig" && mkdir -m 700 -- "$st/new"; } || { rm -rf -- "$st"; exit 1; } ;;
 swap)
-  ours "$st" && [ -d "$st/new/togavsu-data" ] && [ ! -e "$st/old" ] && [ ! -e "$st/in" ] || exit 1
+  ours "$st" && [ -d "$st/new/togavsu-data" ] && [ ! -L "$st/new/togavsu-data" ] && [ ! -e "$st/old" ] && [ ! -e "$st/in" ] || exit 1
   [ ! -e "$st/new/togavsu-data/$st" ] && [ ! -L "$st/new/togavsu-data/$st" ] || exit 1
   mkdir -m 700 -- "$st/old" || exit 1
   for f in * .[!.]* ..?*; do
@@ -1696,21 +1701,30 @@ func (d *DockerRuntime) helperImage(ctx context.Context) (string, error) {
 // getArchive streams the tar of path in container id into w. Only ctx bounds it,
 // since a large volume takes as long as it takes.
 func (d *DockerRuntime) getArchive(ctx context.Context, id, p string, w io.Writer) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.base()+dockerAPI+"/containers/"+id+"/archive?path="+url.QueryEscape(p), nil)
+	r, err := d.openContainerArchive(ctx, id, p)
 	if err != nil {
 		return err
+	}
+	defer r.Close()
+	_, err = io.Copy(w, r)
+	return err
+}
+
+func (d *DockerRuntime) openContainerArchive(ctx context.Context, id, p string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.base()+dockerAPI+"/containers/"+id+"/archive?path="+url.QueryEscape(p), nil)
+	if err != nil {
+		return nil, err
 	}
 	res, err := d.streamClient().Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		defer res.Body.Close()
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
-		return fmt.Errorf("docker archive %s: %s", res.Status, strings.TrimSpace(string(msg)))
+		return nil, fmt.Errorf("docker archive %s: %s", res.Status, strings.TrimSpace(string(msg)))
 	}
-	_, err = io.Copy(w, res.Body)
-	return err
+	return res.Body, nil
 }
 
 // putArchiveStream extracts the tar in r at p inside container id, keeping each

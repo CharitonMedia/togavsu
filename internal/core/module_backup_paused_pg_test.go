@@ -3,7 +3,11 @@ package core
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -45,6 +49,9 @@ func TestModulesTabFlagsAModulePausedAfterABackup(t *testing.T) {
 	if !strings.Contains(help.body, "Reconnect a module") || !strings.Contains(help.body, "Disable") {
 		t.Fatalf("help topic: %s", help.body)
 	}
+	if out := os.Getenv("TOGAVSU_MODULE_HELP_QC_OUT"); out != "" {
+		checkModuleHelpInBrowser(t, x, out)
+	}
 
 	failing.Store(false)
 	if got, err := x.app.Modules.Quiesce(ctx, modules.QuiesceActionResume, "bk-1", []string{"matter-clock"}); err != nil || len(got) != 1 || got[0].State != modules.QuiesceResumed {
@@ -53,4 +60,27 @@ func TestModulesTabFlagsAModulePausedAfterABackup(t *testing.T) {
 	if tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil); strings.Contains(tab.body, "Paused after a backup") {
 		t.Fatal("still flagged after the module resumed")
 	}
+}
+
+func checkModuleHelpInBrowser(t *testing.T, x *ext, out string) {
+	t.Helper()
+	base, err := url.Parse(x.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cookies []map[string]string
+	for _, cookie := range x.admin.http.Jar.Cookies(base) {
+		cookies = append(cookies, map[string]string{"name": cookie.Name, "value": cookie.Value, "url": base.String()})
+	}
+	plan, err := json.Marshal(map[string]any{"base": base.String(), "cookies": cookies})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "node", "testdata/module-help-qc.cjs", out)
+	cmd.Stdin = strings.NewReader(string(plan))
+	res, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("module help browser QC: %v\n%s", err, res)
+	}
+	t.Logf("module help browser QC:\n%s", res)
 }

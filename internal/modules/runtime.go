@@ -257,6 +257,10 @@ const leaseHeader = "X-Togavsu-Lease"
 // release closes the request or when the core goes away.
 func (s *Supervisor) Lease(ctx context.Context) (context.Context, func(), error) {
 	hold, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	// Honor cancellation while acquiring the lease. Once acquired, the caller
+	// releases it after its steps finish, even if the original request ends.
+	stopAcquiring := context.AfterFunc(ctx, cancel)
+	defer stopAcquiring()
 	req, err := http.NewRequestWithContext(hold, http.MethodPost, strings.TrimRight(s.URL, "/")+"/v1/modules/lease", nil)
 	if err != nil {
 		cancel()
@@ -300,6 +304,9 @@ func (s *Supervisor) Lease(ctx context.Context) (context.Context, func(), error)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || got.Lease == "" {
 		return fail(fmt.Errorf("modules: supervisor lease: no lease in the answer: %v", err))
+	}
+	if !stopAcquiring() || ctx.Err() != nil {
+		return fail(ctx.Err())
 	}
 	release := func() {
 		cancel()

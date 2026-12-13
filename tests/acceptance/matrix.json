@@ -2573,7 +2573,8 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "restore-warning"
     ],
     "implementing_domains": [
       "platform",
@@ -2581,7 +2582,8 @@
       "integrate-practice",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "restore-warning"
     ],
     "pending_dependencies": [
       "platform",
@@ -2589,7 +2591,8 @@
       "integrate-practice",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "restore-warning"
     ],
     "note": "Phase 1 is the audit row on every write. Phase 7 is download, the S3-compatible copy, the network-path copy, and a restore with matching counts.",
     "legacy_failures": [],
@@ -4160,7 +4163,8 @@
       "release",
       "release-final",
       "intake-consult-fees",
-      "intake-portal-invite"
+      "intake-portal-invite",
+      "restore-warning"
     ],
     "implementing_domains": [
       "contracts",
@@ -4170,7 +4174,8 @@
       "ui",
       "integrate-extensions",
       "intake-consult-fees",
-      "intake-portal-invite"
+      "intake-portal-invite",
+      "restore-warning"
     ],
     "pending_dependencies": [
       "contracts",
@@ -4180,7 +4185,8 @@
       "ui",
       "integrate-extensions",
       "intake-consult-fees",
-      "intake-portal-invite"
+      "intake-portal-invite",
+      "restore-warning"
     ],
     "note": "The harness inventory in tests/harness/defaults.py is the list of named defaults, including every Doc Tender category and the conditional labeling, categorizing, and check-model defaults. Phase 1 checks the registry. Phase 5 changes, audits, and resets each resettable default on its own. One working setting does not cover the rest. Fixed rules are not switches.",
     "legacy_failures": [],
