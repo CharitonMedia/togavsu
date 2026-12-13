@@ -35,18 +35,19 @@ For `release-certification` (`--task release-certification`, a `full_acceptance`
 
 ## Code acceptance versus release evidence (owner decision, 2026-12-13)
 
-Code PRs run the required product and release checks and receive independent review. The [Release acceptance workflow](../../.github/workflows/release-acceptance.yml) runs on a release tag push or by manual dispatch with `release_tag` set. For an older tag such as `v1.0.0-alpha.1`, dispatch the workflow from `main` and set `release_tag` to that tag. The job reads the PostgreSQL preparation and cleanup helpers from the workflow commit and runs acceptance from the separate tagged source revision. It uploads the acceptance results even when a check fails. Reusing same-revision test results still reruns signature verification. The historical `release-final.json` records the pending result at its named revision.
+Code PRs run the required product and release checks and receive independent review. The [Release acceptance workflow](../../.github/workflows/release-acceptance.yml) runs on a release tag push or by manual dispatch with `release_tag` set. For an older tag such as `v1.0.0-alpha.1`, dispatch the workflow from `main` and set `release_tag` to that tag. The job reads the PostgreSQL preparation, tagged acceptance and cleanup helpers from the workflow commit and runs the acceptance suite from the tagged source revision. It uploads the acceptance results even when a check fails. Reusing same-revision test results still reruns signature verification. The historical `release-final.json` records the pending result at its named revision.
 
 ### Capture the four certification phases
 
 LawLab's Linux workflow provides automated evidence. Its Docker Engine leaves AC-001 and the Docker Desktop gate pending. The certification report needs a separate full run on a Docker Desktop host. Passing subset runs and published-installer checks cannot change the full run's exit code or gate results.
 
-Run all four phases from an x86-64 WSL 2 Linux distro on a Windows Docker Desktop test host. Enable Docker Desktop's WSL integration for that distro and confirm `uname -m` reports `x86_64` and `docker info --format '{{.OperatingSystem}}'` reports Docker Desktop. The suite executes the Linux WordCraft binary copied from the core image. Check out the exact release tag in the distro's filesystem with a clean working tree. Prepare two disposable Postgres 17 databases with `max_connections=100` and `max_prepared_transactions=100`, the Postgres 17 client, and access to the registry and release assets. Set `TOGAVSU_TEST_DATABASE_URL`, `TOGAVSU_TEST_DATABASE_URL_B`, `TOGAVSU_PG_DUMP` and `TOGAVSU_PSQL` for those databases and tools. The wrapper supplies the core image's WordCraft tools when needed.
+Run all four phases from an x86-64 WSL 2 Linux distro on a Windows Docker Desktop test host. Enable Docker Desktop's WSL integration for that distro and confirm `uname -m` reports `x86_64` and `docker info --format '{{.OperatingSystem}}'` reports Docker Desktop. The suite executes the Linux WordCraft binary copied from the core image. Check out the exact release tag in the distro's filesystem with a clean working tree. Prepare two disposable Postgres 17 databases with `max_connections=100` and `max_prepared_transactions=100`, the Postgres 17 client, and access to the registry and release assets. Set `TOGAVSU_TEST_DATABASE_URL`, `TOGAVSU_TEST_DATABASE_URL_B`, `TOGAVSU_PG_DUMP` and `TOGAVSU_PSQL` for those databases and tools. The tagged acceptance helper builds an amd64 test image from the clean tag's Git tree and extracts WordCraft and the editor from that build's image ID. It clears inherited tool paths before running the tagged suite.
 
-From the tagged checkout, run the following in the WSL 2 Linux shell. Set `TAG` to the checked-out release. The phase directory is outside the checkout, and each phase retains its own logs, results and actual process exit code.
+From the tagged checkout, run the following in the WSL 2 Linux shell. Set `TAG` to the checked-out release and `ACCEPTANCE_HELPER` to the script in the current integration checkout so the procedure works with older tags. The phase directory is outside the checkout, and each phase retains its own logs, results and actual process exit code.
 
 ```sh
 TAG=v1.0.0-alpha.1
+ACCEPTANCE_HELPER=/path/to/integration-checkout/scripts/ci/run-tagged-acceptance.sh
 PHASE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/togavsu-certification.XXXXXX")
 
 capture_phase() (
@@ -60,7 +61,7 @@ capture_phase() (
   mkdir -p "$out"
   code=0
   TOGAVSU_RELEASE_TAG="$TAG" TOGAVSU_ACCEPTANCE_OUT="$out" \
-    sh scripts/ci/full-acceptance.sh || code=$?
+    sh "$ACCEPTANCE_HELPER" || code=$?
   printf '%s\n' "$code" > "$PHASE_DIR/$phase.exit"
   cp "$out/results.json" "$PHASE_DIR/$phase.json"
 )

@@ -57,7 +57,7 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
         self.assertLess(checkout, install)
         self.assertLess(install, run)
         self.assertIn('          echo "$COSIGN_SHA256_AMD64  $RUNNER_TEMP/cosign" | sha256sum -c -', job[install:run])
-        step = job[run:job.index("        run: sh scripts/ci/full-acceptance.sh", run) + 1]
+        step = job[run:job.index('        run: sh "$RUNNER_TEMP/release-acceptance-helpers/run-tagged-acceptance.sh"', run) + 1]
         self.assertIn("          COSIGN_BIN: ${{ runner.temp }}/cosign", step)
         self.assertIn("          GH_TOKEN: ${{ github.token }}", step)
         self.assertIn("          TOGAVSU_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}", step)
@@ -77,7 +77,8 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
             legacy = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=repo, text=True).strip()
             (repo / "scripts/ci").mkdir(parents=True)
             helpers = {"pg-prepared-transactions.sh": "#!/bin/sh\n: prepared\n",
-                       "job-cleanup.sh": "#!/bin/bash\n: cleanup\n"}
+                       "job-cleanup.sh": "#!/bin/bash\n: cleanup\n",
+                       "run-tagged-acceptance.sh": "#!/bin/sh\n: acceptance\n"}
             for name, content in helpers.items():
                 (repo / "scripts/ci" / name).write_text(content)
             subprocess.run(GIT + ["add", "."], cwd=repo, check=True)
@@ -106,6 +107,81 @@ def _exe(path, body):
     with open(path, "w", encoding="utf-8") as f:
         f.write("#!/bin/sh\n" + body)
     os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+
+
+class TaggedAcceptanceTools(unittest.TestCase):
+    def test_extracts_fresh_tools_from_tagged_image_id_and_preserves_suite_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = root / "checkout"
+            (checkout / "scripts/ci").mkdir(parents=True)
+            (checkout / "deploy").mkdir()
+            (checkout / "deploy/core.Dockerfile").write_text("tagged sources\n")
+            (checkout / "scripts/ci/full-acceptance.sh").write_text(
+                'set -eu\n'
+                'test -z "${TOGAVSU_ROOT+x}"\n'
+                'test "$TOGAVSU_REQUIRE_WORDCRAFT_CLI" = 1\n'
+                'test "$TOGAVSU_WORDCRAFT_CLI" = "$TOGAVSU_CORE_TOOLS/wordcraft-cli"\n'
+                'test "$TOGAVSU_EDITOR_DIST" = "$TOGAVSU_CORE_TOOLS/editor"\n'
+                'test "$(cat "$TOGAVSU_WORDCRAFT_CLI")" = tagged-cli\n'
+                'test "$(cat "$TOGAVSU_EDITOR_DIST/index.html")" = tagged-editor\n'
+                'test "$DOCKER_DEFAULT_PLATFORM" = linux/amd64\n'
+                'exit 7\n'
+            )
+            subprocess.run(GIT + ["init", "-q"], cwd=checkout, check=True)
+            subprocess.run(GIT + ["add", "."], cwd=checkout, check=True)
+            subprocess.run(GIT + ["commit", "-qm", "tagged source"], cwd=checkout, check=True)
+            subprocess.run(GIT + ["tag", "v1.0.0"], cwd=checkout, check=True)
+            revision = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=checkout, text=True).strip()
+            fake = root / "docker"
+            fake.write_text(r"""#!/usr/bin/env python3
+import io
+from pathlib import Path
+import os
+import sys
+import tarfile
+
+command, *args = sys.argv[1:]
+assert os.environ["DOCKER_DEFAULT_PLATFORM"] == "linux/amd64"
+with Path(os.environ["TOGAVSU_FAKE_LOG"]).open("a") as log:
+    print(command, *args, file=log)
+if command == "build":
+    assert args[-1] == "-"
+    with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read())) as source:
+        assert source.extractfile("deploy/core.Dockerfile").read() == b"tagged sources\n"
+    Path(args[args.index("--iidfile") + 1]).write_text("sha256:tagged-image")
+elif command == "create":
+    assert args == ["sha256:tagged-image"]
+    print("test-container")
+elif command == "cp":
+    target = Path(args[-1])
+    if args[0].endswith("/wordcraft-cli"):
+        target.write_text("tagged-cli")
+        target.chmod(0o755)
+    else:
+        target.mkdir()
+        (target / "index.html").write_text("tagged-editor")
+elif command != "rm":
+    sys.exit(1)
+""", encoding="utf-8")
+            fake.chmod(0o755)
+            log = root / "docker.log"
+            command = ["sh", os.path.join(ROOT, "scripts/ci/run-tagged-acceptance.sh")]
+            env = dict(os.environ, DOCKER=str(fake), TOGAVSU_FAKE_LOG=str(log), TOGAVSU_RELEASE_TAG="v1.0.0",
+                       TOGAVSU_ROOT="inherited", TOGAVSU_CORE_TOOLS="inherited", TOGAVSU_EDITOR_DIST="inherited",
+                       TOGAVSU_WORDCRAFT_CLI="inherited", TOGAVSU_REQUIRE_WORDCRAFT_CLI="0",
+                       DOCKER_DEFAULT_PLATFORM="linux/arm64")
+            result = subprocess.run(command, cwd=checkout, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+            self.assertIn(f"org.opencontainers.image.revision={revision}", log.read_text())
+            self.assertIn("create sha256:tagged-image", log.read_text())
+
+            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "different revision"], cwd=checkout, check=True)
+            prior_log = log.read_text()
+            result = subprocess.run(command, cwd=checkout, env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires a clean checkout", result.stderr)
+            self.assertEqual(log.read_text(), prior_log)
 
 
 class VerifyRelease(unittest.TestCase):

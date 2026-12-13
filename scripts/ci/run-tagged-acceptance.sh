@@ -1,0 +1,45 @@
+#!/bin/sh
+# The workflow and operators may run this from a tag older than this helper.
+# Build from the tested Git tree and give its acceptance runner the exact image's tools.
+set -eu
+
+tag=${TOGAVSU_RELEASE_TAG:?set TOGAVSU_RELEASE_TAG to the checked-out release tag}
+revision=$(git rev-parse --verify HEAD)
+tagged=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+if [ "$revision" != "$tagged" ] || [ -n "$(git status --porcelain)" ]; then
+  echo "Tagged acceptance requires a clean checkout of $tag" >&2
+  exit 1
+fi
+
+# The legacy runner otherwise trusts these paths or an existing togavsu-core:local.
+unset TOGAVSU_ROOT TOGAVSU_WORDCRAFT_CLI TOGAVSU_CORE_TOOLS TOGAVSU_EDITOR_DIST TOGAVSU_REQUIRE_WORDCRAFT_CLI
+docker=${DOCKER:-docker}
+export DOCKER_DEFAULT_PLATFORM=linux/amd64
+work=$(mktemp -d)
+container=
+cleanup() {
+  if [ -n "$container" ]; then
+    "$docker" rm "$container" >/dev/null || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+git archive --format=tar "$revision" > "$work/source.tar"
+"$docker" build --platform linux/amd64 -f deploy/core.Dockerfile -t togavsu-core:local \
+  --label "org.opencontainers.image.revision=$revision" --iidfile "$work/core-image.id" - < "$work/source.tar"
+mkdir "$work/tools"
+container=$("$docker" create "$(cat "$work/core-image.id")")
+"$docker" cp "$container:/usr/local/bin/wordcraft-cli" "$work/tools/wordcraft-cli"
+"$docker" cp "$container:/usr/share/togavsu/editor" "$work/tools/editor"
+"$docker" rm "$container" >/dev/null
+container=
+test -x "$work/tools/wordcraft-cli"
+test -f "$work/tools/editor/index.html"
+
+export TOGAVSU_CORE_TOOLS="$work/tools"
+export TOGAVSU_WORDCRAFT_CLI="$work/tools/wordcraft-cli" TOGAVSU_EDITOR_DIST="$work/tools/editor"
+export TOGAVSU_REQUIRE_WORDCRAFT_CLI=1
+sh scripts/ci/full-acceptance.sh "$@"

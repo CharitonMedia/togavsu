@@ -66,6 +66,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/release-acceptance-helpers"
           git show "$WORKFLOW_SHA:scripts/ci/pg-prepared-transactions.sh" > "$RUNNER_TEMP/release-acceptance-helpers/pg-prepared-transactions.sh"
           git show "$WORKFLOW_SHA:scripts/ci/job-cleanup.sh" > "$RUNNER_TEMP/release-acceptance-helpers/job-cleanup.sh"
+          git show "$WORKFLOW_SHA:scripts/ci/run-tagged-acceptance.sh" > "$RUNNER_TEMP/release-acceptance-helpers/run-tagged-acceptance.sh"
       - name: Prepared transactions on in Postgres
         run: sh "$RUNNER_TEMP/release-acceptance-helpers/pg-prepared-transactions.sh" ${{ job.services.postgres.id }} ${{ job.services.postgres_b.id }}
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
@@ -97,7 +98,7 @@ jobs:
           COSIGN_BIN: ${{ runner.temp }}/cosign
           GH_TOKEN: ${{ github.token }}
           TOGAVSU_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-        run: sh scripts/ci/full-acceptance.sh
+        run: sh "$RUNNER_TEMP/release-acceptance-helpers/run-tagged-acceptance.sh"
       - name: Acceptance results
         if: always() && steps.checkout.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
