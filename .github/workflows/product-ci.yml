@@ -1,16 +1,20 @@
 name: Product CI
 on:
+  # PRs retain the complete required product suite. Main pushes have separate checks.
   push:
-    branches: [main, batch2]
+    branches: [batch2]
     tags: ['v*']
   pull_request:
+  schedule:
+    - cron: '17 8 * * *' # Daily 02:17 CST / 03:17 CDT
+  workflow_dispatch:
 permissions:
   contents: read
 # Same-repo pushes and pull requests run on the LawLab runners; pull requests from forks stay on GitHub's runners.
 concurrency:
   # A newer push to the same pull request replaces this run. Only a first attempt joins the
   # pull request's group, so a retry of an older run can't cancel the current head's checks.
-  # Retries, and pushes to main, batch2 and tags, get a group per run and attempt, so none waits on or cancels another.
+  # Retries, batch2, tags, scheduled and manual runs retain separate groups and evidence.
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 jobs:
@@ -740,7 +744,7 @@ jobs:
       - name: Scope
         id: scope
         # Full acceptance is evidence only for the final core release assignment
-        # (claude/togavsu-release-final-<id>) and main. There it always runs and fails closed, a
+        # (claude/togavsu-release-final-<id>), batch2 pushes, release tags and manual runs. It fails closed, a
         # missing script included. Since the 2026-11-13 split, the release candidate
         # (claude/togavsu-release-<id>), release-api-coverage and release-perf are proven by their
         # own criteria, not all 52. On those and every other PR, the module release lanes included,
@@ -751,9 +755,9 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
         run: |
           case "$EVENT:$HEAD_REF" in
-            push:*|pull_request:claude/togavsu-release-final-*) echo "applies=true" >> "$GITHUB_OUTPUT" ;;
+            push:*|workflow_dispatch:*|pull_request:claude/togavsu-release-final-*) echo "applies=true" >> "$GITHUB_OUTPUT" ;;
             *) echo "applies=false" >> "$GITHUB_OUTPUT"
-               echo "::notice::Full acceptance runs on the final core release assignment and main only; not applicable to $HEAD_REF." ;;
+               echo "::notice::Full acceptance runs on the final core release assignment, batch2 pushes, release tags and explicit manual runs; not applicable to this event." ;;
           esac
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         if: steps.scope.outputs.applies == 'true'
