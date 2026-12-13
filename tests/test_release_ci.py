@@ -90,8 +90,10 @@ class LiveProductCI(unittest.TestCase):
         self.assertEqual(job[install + 1], "        if: steps.scope.outputs.applies == 'true'")
         step = job[run:job.index("        run: sh scripts/ci/full-acceptance.sh", run) + 1]
         self.assertIn("          COSIGN_BIN: ${{ runner.temp }}/cosign", step)
-        # A tag push is a push, so the scope step runs Full acceptance on it.
-        self.assertIn("            push:*|workflow_dispatch:*|pull_request:claude/togavsu-release-final-*) echo \"applies=true\" >> \"$GITHUB_OUTPUT\" ;;", job)
+        # Release verification runs on tags or explicit dispatch, never on code PRs.
+        self.assertIn("    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))", job)
+        self.assertIn("          GH_TOKEN: ${{ github.token }}", step)
+        self.assertIn("            push:refs/tags/v*|workflow_dispatch:*) echo \"applies=true\" >> \"$GITHUB_OUTPUT\" ;;", job)
 
     def test_cosign_pin_matches_the_release_workflow(self):
         release = _load(RELEASE)

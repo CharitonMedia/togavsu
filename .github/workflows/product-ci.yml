@@ -696,8 +696,8 @@ jobs:
 
   full-acceptance:
     name: Full acceptance
-    # Nightly regression is not release acceptance; do not allocate a runner or services.
-    if: github.event_name != 'schedule'
+    # Release evidence is collected at a release tag or explicit manual verification, not on code PRs.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
       postgres:
@@ -745,21 +745,14 @@ jobs:
         run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }} ${{ job.services.postgres_b.id }}
       - name: Scope
         id: scope
-        # Full acceptance is evidence only for the final core release assignment
-        # (claude/togavsu-release-final-<id>), batch2 pushes, release tags and manual runs. It fails closed, a
-        # missing script included. Since the 2026-11-13 split, the release candidate
-        # (claude/togavsu-release-<id>), release-api-coverage and release-perf are proven by their
-        # own criteria, not all 52. On those and every other PR, the module release lanes included,
-        # it is not evidence, and the controller counts a skipped or failed check as failed, so it
-        # reports not applicable.
+        # This job is release verification only. The required product jobs still run on PRs.
         env:
           EVENT: ${{ github.event_name }}
-          HEAD_REF: ${{ github.head_ref }}
+          REF: ${{ github.ref }}
         run: |
-          case "$EVENT:$HEAD_REF" in
-            push:*|workflow_dispatch:*|pull_request:claude/togavsu-release-final-*) echo "applies=true" >> "$GITHUB_OUTPUT" ;;
-            *) echo "applies=false" >> "$GITHUB_OUTPUT"
-               echo "::notice::Full acceptance runs on the final core release assignment, batch2 pushes, release tags and explicit manual runs; not applicable to this event." ;;
+          case "$EVENT:$REF" in
+            push:refs/tags/v*|workflow_dispatch:*) echo "applies=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Full acceptance requires a release tag or explicit manual run"; exit 1 ;;
           esac
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         if: steps.scope.outputs.applies == 'true'
@@ -793,6 +786,7 @@ jobs:
         env:
           TOGAVSU_ACCEPTANCE_OUT: ${{ runner.temp }}/acceptance
           COSIGN_BIN: ${{ runner.temp }}/cosign
+          GH_TOKEN: ${{ github.token }}
         run: sh scripts/ci/full-acceptance.sh
       - name: Acceptance results
         if: always() && steps.scope.outputs.applies == 'true'

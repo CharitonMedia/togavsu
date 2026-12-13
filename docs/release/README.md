@@ -32,14 +32,11 @@ Subset mode: `TOGAVSU_ACCEPTANCE_IDS=AC-013,AC-016 sh scripts/ci/full-acceptance
 
 For `release-final` (`--task release-final`, a `full_acceptance` assignment) the `full-acceptance` phase must be the full run (`sh scripts/ci/full-acceptance.sh`, all 52 criteria and every gate), not a subset; its other phases (`desktop-install`, `signed-images-updater-load`, `backup-restore`) are subset runs at the same clean revision. The report carries the full run's `release_gates`, and its status is pass only when every phase exited 0, no criterion is pending and every gate passed. `tests/test_full_acceptance.py` (`FinalReleaseReport`) covers it.
 
-## What release-final still needs from the integration lead
+## Code acceptance versus release evidence (owner decision, 2026-12-13)
 
-On a GitHub-hosted lane runner the full run at the release-final revision passes every criterion but AC-001, and the product-suites gate. AC-041's Word check is recorded as operator evidence (#62). These are left, and none can be closed from a lane:
+Code PRs are evaluated by the required product CI and their focused tests. Release evidence is a separate record for a specific tagged revision; it is not a prerequisite to integrating release tooling. The Full acceptance job runs on release tags or explicit manual dispatch, not on PRs. Its result remains strict: no missing evidence is a pass. The existing `release-final.json` is historical evidence for the revision it names, not a current release certification or code merge report.
 
-- AC-001 and the docker-desktop gate: `sh scripts/release/desktop-install.sh` on a clean Windows machine and a clean Mac with Docker Desktop. The script refuses any other engine. Attach its output to the release.
-- The signed-release gate: steps 1 to 4 under "Cutting the release" below, with the off-GitHub signatures, verifiable by `verify-release.sh` in CI.
-
-Until all of these are in, release-final.json stays `pending` with AC-001 in `pending_acceptance_ids`, and nothing is published.
+The alpha `v1.0.0-alpha.1` was published on 2026-12-10. Its release assets include `desktop-install-windows.txt`, `digests.json`, `modules.json`, 15 signed module manifests and the install ZIP. Asset presence is not verification. Review the Windows record, obtain macOS evidence if absent, and verify the exact published tag and signatures separately. AC-041 operator evidence is already tracked on main. Record all outstanding checks honestly against the specific release revision; do not republish or change a tag to satisfy a code PR.
 
 ### Operator evidence
 
@@ -55,7 +52,7 @@ The runner refuses an entry missing any of the first five, or one whose `reprodu
 
 ## Release gates
 
-The gates are decided only by the full run (release-final and main). The first two can't pass from a lane runner (below); the third is the product CI suites.
+The gates are decided only by the full release-verification run. The first two can't pass from a lane runner (below); the third is the product CI suites.
 
 
 | Gate | Check | Passes when |
@@ -207,7 +204,7 @@ independent sources of trust.
 
 ## Proposed CI change
 
-The Full acceptance job is in `.github/workflows/product-ci.yml` (control PRs #46 and #50). It runs all 52 criteria and every gate on release-final and on main, and reports not applicable on the release candidate, which is proven by its subset runs instead. The release candidate proposes no product-ci.yml change. The earlier full-acceptance patch is removed because it is obsolete.
+The Full acceptance job is in `.github/workflows/product-ci.yml` (control PRs #46 and #50). It runs all 52 criteria and every gate on release tags and explicit manual verification. PRs retain the required product checks; the release report is separate. The release candidate proposes no product-ci.yml change. The earlier full-acceptance patch is removed because it is obsolete.
 
 The release workflow is live at `.github/workflows/release.yml` (control PR #61), which also added the `v*` tag trigger, the tag-fetching checkout and the pinned cosign install to Product CI's Full acceptance job. The earlier proposal copy under `docs/release/proposed-ci/` is removed.
 
